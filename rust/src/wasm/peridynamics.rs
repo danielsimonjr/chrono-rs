@@ -4,7 +4,9 @@ mod fill;
 use super::geometry::DATA;
 use crate::{
     math::{Quat, Vec3},
-    peridynamics::{Contact, Error, Implicit, Material, Node, Normalization, Obstacle, System},
+    peridynamics::{
+        Contact, Error, Implicit, LinearElastic, Material, Node, Normalization, Obstacle, System,
+    },
     physics::Nsc,
 };
 use std::cell::RefCell;
@@ -44,7 +46,7 @@ pub extern "C" fn peri_new(
         damping,
         max_stretch,
     };
-    create(material, horizon, Vec3::new(gx, gy, gz), None)
+    create(|nodes| System::new(nodes, material, horizon, Vec3::new(gx, gy, gz)))
 }
 
 /// Use the same node layout as peri_new with a separate final break limit.
@@ -73,10 +75,29 @@ pub extern "C" fn peri_new_implicit(
         tolerance,
         max_iterations,
     };
-    create(material, horizon, Vec3::new(gx, gy, gz), Some(implicit))
+    create(|nodes| System::new_implicit(nodes, material, horizon, Vec3::new(gx, gy, gz), implicit))
 }
 
-fn create(material: Material, horizon: f64, gravity: Vec3, implicit: Option<Implicit>) -> i32 {
+/// Use the same node layout as peri_new with a linear elastic material.
+#[no_mangle]
+pub extern "C" fn peri_new_linear(
+    young: f64,
+    density: f64,
+    horizon: f64,
+    poisson: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+) -> i32 {
+    let material = LinearElastic {
+        young,
+        density,
+        poisson,
+    };
+    create(|nodes| System::new_linear(nodes, material, horizon, Vec3::new(gx, gy, gz)))
+}
+
+fn create(build: impl FnOnce(Vec<Node>) -> Result<System, Error>) -> i32 {
     let model = DATA.with_borrow(|data| {
         if data.is_empty() || data.len() > 8 * 100_000 || !data.len().is_multiple_of(8) {
             return None;
@@ -92,11 +113,7 @@ fn create(material: Material, horizon: f64, gravity: Vec3, implicit: Option<Impl
                 boundary: false,
             });
         }
-        match implicit {
-            Some(options) => System::new_implicit(nodes, material, horizon, gravity, options),
-            None => System::new(nodes, material, horizon, gravity),
-        }
-        .ok()
+        build(nodes).ok()
     });
     let Some(model) = model else {
         return -1;
@@ -104,6 +121,38 @@ fn create(material: Material, horizon: f64, gravity: Vec3, implicit: Option<Impl
     let count = model.bonds().len() as i32;
     MODEL.with(|slot| slot.replace(Some(model)));
     count
+}
+
+/// Write weighted volume, dilatation and elastic energy for each linear node.
+#[no_mangle]
+pub extern "C" fn peri_linear_state() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        let fields = &model.response().fields;
+        if fields.is_empty() {
+            return -1;
+        }
+        DATA.with_borrow_mut(|out| {
+            let size = 3 * fields.len();
+            if out
+                .try_reserve_exact(size.saturating_sub(out.len()))
+                .is_err()
+            {
+                return -1;
+            }
+            out.clear();
+            for field in fields {
+                out.extend([
+                    field.weighted_volume,
+                    field.dilatation,
+                    field.elastic_energy,
+                ]);
+            }
+            out.len() as i32
+        })
+    })
 }
 
 /// Select normalization by intact bonds (0) or the reference network (1).

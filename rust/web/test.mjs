@@ -1057,6 +1057,35 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     const damped = await create();
     near(damped.state().nodes[0].force[0], 0.06);
     assert.equal("pendingBreaks" in initial, false);
+    assert.throws(() => damped.linearState(), RangeError);
+
+    // E=12 and nu=1/8 give K=G=16/3. A single bond has zero
+    // deviatoric extension, so its stiffness is 9 K (Va + Vb) / 2.
+    const linear = options => create({ young: 12, linearElastic: { poisson: 0.125 }, ...options });
+    const pair = await linear({ nodes: [anchor, { ...tip, volume: 2 }] });
+    const reference = pair.linearState();
+    assert.deepEqual(reference.map(n => n.weightedVolume), [3, 1.5]);
+    assert.equal(pair.step(0.1), 0);
+    const deformed = pair.linearState();
+    near(pair.state().nodes[0].force[0], 7.2);
+    near(pair.state().nodes[1].force[0], -7.2);
+    for (const node of deformed) near(node.dilatation, 0.3);
+    near(deformed[0].elasticEnergy, 0.12);
+    near(deformed[1].elasticEnergy, 0.24);
+    near(pair.energy().elastic, 0.36);
+    near(reference[0].dilatation, 0);
+    // Equal compression and extension cancel dilatation at the center.
+    // Its deviatoric force state still contributes 15 G e / 2 per bond.
+    const shear = await linear({ damping: 0, nodes: [{ ...tip, position: [-1, 0, 0] }, anchor, tip] });
+    shear.step(0.1);
+    near(shear.linearState()[1].dilatation, 0);
+    near(shear.state().nodes[1].force[0], 8.8);
+    near(shear.energy().elastic, 0.44);
+    for (const linearElastic of [null, false, {}, { poisson: -1 }, { poisson: 0.5 }, { poisson: NaN }]) {
+        await assert.rejects(create({ linearElastic }), RangeError);
+    }
+    for (const invalid of [{ implicit: {} }, { normalization: "reference" }, { damping: 0.001 },
+        { maxStretch: 0 }, { maxStretch: 1e30 }]) await assert.rejects(linear(invalid), RangeError);
 
     // Implicit Euler with k=60 and m=2 gives v₁=1/(1+dt² k/m).
     const implicit = await create({ damping: 0, maxStretch: 0.05, implicit: { breakStretch: 0.125 } });

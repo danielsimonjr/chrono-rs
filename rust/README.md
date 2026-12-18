@@ -864,6 +864,29 @@ console.log(nodes[1].position, bonds[0].broken, elasticEnergy);
 - `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. In explicit mode, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and by default the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Enable contact as described below to detect collisions between fragments.
 - Rust exposes `peridynamics::System::new(nodes, material, horizon, gravity)`, `step(dt, loads)` with a slice of force vectors, and the cached `response()`. Invalid steps leave the full state unchanged.
 
+#### State-based linear elasticity
+
+Run `node dilatation.mjs > dilatation.csv` to compare uniform expansion with a deformation that stretches one axis and compresses another. The eight-node cube oscillates at two distinct frequencies when the Poisson ratio differs from 0.25. Each case checks strain, force and energy against the discrete analytical solution.
+
+```js
+import { fillPeridynamics, createPeridynamics } from "./chrono.mjs";
+const cube = await fillPeridynamics(source, {
+    type: "box", lengths: [0.2, 0.2, 0.2], spacing: 0.1, horizonFactor: 1.2,
+});
+for (const node of cube.nodes) node.velocity = node.position.map(x => x * 0.5);
+const solid = await createPeridynamics(source, {
+    ...cube, young: 1.2e6, density: 1200, linearElastic: { poisson: 0.4 },
+});
+solid.step(0.00001);
+const { weightedVolume, dilatation, elasticEnergy } = solid.linearState()[0];
+```
+
+- `linearElastic` selects the ordinary state-based model from `ChMatterPeriLinearElastic`. Supply a Poisson ratio strictly between −1 and 0.5. Bulk and shear stiffness then govern volume change and distortion independently.
+- The influence of a neighbor is the horizon divided by its rest distance. Weighted volume sums the influence times squared rest distance and neighbor volume (m⁵). Dilatation is dimensionless. Isolated nodes have zero weight and zero elastic response.
+- Chrono averages force densities from both endpoints. The reported nodal energy in joules follows that convention, including a volumetric contribution of `V K θ² / 4` for volume V, bulk modulus K and dilatation θ. The nodal energies sum to the system's elastic energy.
+- This model uses explicit steps and fixed neighborhoods. It supports contact and obstacles. Omit `implicit`, `maxStretch`, nonzero damping and reference normalization. The C++ force routine does not apply viscous damping or initiate fracture.
+- Rust callers use `System::new_linear(nodes, material, horizon, gravity)` with `LinearElastic { young, density, poisson }` or `LinearElastic::from_shear(young, density, shear)`. Read `response().fields` for the nodal results.
+
 #### Generating particle clouds
 
 Run `node fill.mjs > fill.csv` to inspect the original fracture-demo block and a rotated sphere. The block has 7,500 nodes, 2,210 exposed nodes and 61,499 bonds. Run `node block-impact.mjs > block-impact.csv` to simulate the initial 16 ms of the strike with the original block dimensions, material, sphere, floor and time step. The example checks the arrival time and momentum transfer. It uses the Rust contact solver and stops before floor impact. It does not establish numerical equivalence to the C++ trajectory.
@@ -1162,7 +1185,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
-| chrono_peridynamics | Bond-based elastic forces, damping and brittle fracture | One homogeneous material and horizon, explicit or linearly implicit stepping, optional boundary contact with fragments, dynamic spheres and fixed boxes. |
+| chrono_peridynamics | Bond-based brittle fracture, state-based linear elasticity, particle clouds and contact | One homogeneous material and horizon. Damping, fracture and implicit steps are available for bond-based materials. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |

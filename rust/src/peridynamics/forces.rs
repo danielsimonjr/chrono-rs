@@ -37,6 +37,9 @@ pub(super) fn stiffness(model: &System, bond: &Bond, family: &[f64]) -> f64 {
 }
 
 pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
+    if let Some(law) = &model.linear {
+        return linear::evaluate(model, law);
+    }
     let family = family(model)?;
     let mut breaks = Vec::new();
     let mut forces = vec![Vec3::ZERO; model.nodes.len()];
@@ -95,6 +98,7 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
         return Err(Error::NumericalFailure);
     }
     Ok(Response {
+        fields: Vec::new(),
         forces,
         fractures,
         breaks,

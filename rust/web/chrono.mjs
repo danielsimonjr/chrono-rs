@@ -703,17 +703,31 @@ function packObstacles(obstacles) {
     return data;
 }
 
-// Bond-based peridynamics. External loads are packed XYZ forces in node
+// Bond-based or state-based peridynamics. Loads are packed XYZ forces in node
 // order. The reported forces are internal and exclude both loads and gravity.
 export async function createPeridynamics(source, { nodes, young, density, horizon,
-    damping = 0.001, maxStretch = 1e30, gravity = [0, 0, 0], normalization = "intact",
-    implicit, contact, obstacles } = {}) {
+    damping, maxStretch, gravity = [0, 0, 0], normalization = "intact",
+    implicit, contact, obstacles, linearElastic } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
-    const properties = [young, density, horizon, damping, maxStretch, ...vector(gravity)];
-    check(properties.every(Number.isFinite) && young > 0 && density > 0 && horizon > 0);
-    check(damping >= 0 && maxStretch >= 0);
+    const properties = [young, density, horizon];
+    check(properties.every(x => Number.isFinite(x) && x > 0));
     const useImplicit = implicit !== undefined;
+    const linear = linearElastic !== undefined;
+    if (linear) {
+        check(linearElastic && typeof linearElastic === "object" && !Array.isArray(linearElastic));
+        check(!useImplicit && normalization === "intact" && maxStretch === undefined);
+        check(damping === undefined || damping === 0);
+        const { poisson } = linearElastic;
+        check(Number.isFinite(poisson) && poisson > -1 && poisson < 0.5);
+        properties.push(poisson);
+    } else {
+        if (damping === undefined) damping = 0.001;
+        if (maxStretch === undefined) maxStretch = 1e30;
+        check(Number.isFinite(damping) && damping >= 0 && Number.isFinite(maxStretch) && maxStretch >= 0);
+        properties.push(damping, maxStretch);
+    }
+    properties.push(...vector(gravity));
     if (useImplicit) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
         const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200 } = implicit;
@@ -741,7 +755,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     }
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
-    const build = useImplicit ? wasm.peri_new_implicit : wasm.peri_new;
+    const build = linear ? wasm.peri_new_linear : useImplicit ? wasm.peri_new_implicit : wasm.peri_new;
     const read = useImplicit ? wasm.peri_state_implicit : wasm.peri_state;
     const bonds = build(...properties);
     check(bonds >= 0);
@@ -765,6 +779,15 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             if (broken === -2) throw new RangeError("Peridynamics solver did not converge");
             check(broken >= 0);
             return broken;
+        },
+        linearState() {
+            check(linear);
+            const size = wasm.peri_linear_state();
+            check(size === 3 * n);
+            const data = geometryResult(wasm, size);
+            return Array.from({ length: n }, (_, i) => ({
+                weightedVolume: data[3 * i], dilatation: data[3 * i + 1], elasticEnergy: data[3 * i + 2],
+            }));
         },
         energy() {
             const size = wasm.peri_energy();

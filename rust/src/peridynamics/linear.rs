@@ -1,0 +1,162 @@
+//! Ordinary state-based elasticity from ChMatterPeriLinearElastic::ComputeForces.
+use super::*;
+
+pub(super) fn evaluate(model: &System, law: &LinearLaw) -> Result<Response, Error> {
+    let nodes = &model.nodes;
+    let mut fields: Vec<_> = law
+        .weighted_volume
+        .iter()
+        .map(|&weighted_volume| LinearState {
+            weighted_volume,
+            dilatation: 0.,
+            elastic_energy: 0.,
+        })
+        .collect();
+
+    // The influence function is horizon/rest inside the reference family.
+    // Consequently omega * rest is constant across all bonds.
+    for bond in &model.bonds {
+        let a = &nodes[bond.a];
+        let b = &nodes[bond.b];
+        let length = (b.position - a.position).norm();
+        if length == 0. || !length.is_finite() {
+            return Err(Error::NumericalFailure);
+        }
+        let weighted_extension = law.horizon * (length - bond.rest);
+        fields[bond.a].dilatation += weighted_extension * b.volume;
+        fields[bond.b].dilatation += weighted_extension * a.volume;
+    }
+    for field in &mut fields {
+        if field.weighted_volume > 0. {
+            field.dilatation = 3. * field.dilatation / field.weighted_volume;
+        }
+        field.elastic_energy = 0.25 * law.bulk * field.dilatation * field.dilatation;
+    }
+
+    let mut forces = vec![Vec3::ZERO; nodes.len()];
+    for bond in &model.bonds {
+        let a = &nodes[bond.a];
+        let b = &nodes[bond.b];
+        let delta = b.position - a.position;
+        let length = delta.norm();
+        let extension = length - bond.rest;
+        let omega = law.horizon / bond.rest;
+        // Accumulate shear energy density at each endpoint. Both terms in
+        // the energy have the same half-weight as Chrono's averaged traction.
+        let traction = |field: &mut LinearState, neighbor_volume: f64| {
+            let theta = field.dilatation;
+            let dev = extension - theta * bond.rest / 3.;
+            let shear = 15. * law.shear * dev * omega / field.weighted_volume;
+            field.elastic_energy += 0.25 * shear * dev * neighbor_volume;
+            3. * law.bulk * theta * law.horizon / field.weighted_volume + shear
+        };
+        let ta = traction(&mut fields[bond.a], b.volume);
+        let tb = traction(&mut fields[bond.b], a.volume);
+        let force = (delta / length) * ((0.5 * ta + 0.5 * tb) * a.volume * b.volume);
+        forces[bond.a] += force;
+        forces[bond.b] -= force;
+    }
+    let mut elastic_energy = 0.;
+    for (field, node) in fields.iter_mut().zip(nodes) {
+        field.elastic_energy *= node.volume;
+        elastic_energy += field.elastic_energy;
+    }
+    if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
+        return Err(Error::NumericalFailure);
+    }
+    Ok(Response {
+        forces,
+        fractures: Vec::new(),
+        breaks: Vec::new(),
+        elastic_energy,
+        fields,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chain() -> (System, LinearLaw) {
+        let nodes = [0., 1., 2., 5.]
+            .into_iter()
+            .map(|x| Node {
+                position: Vec3::X * x,
+                velocity: Vec3::X * x,
+                volume: 1.,
+                fixed: false,
+                boundary: false,
+            })
+            .collect();
+        let material = Material {
+            young: 10.,
+            density: 1.,
+            damping: 1.,
+            max_stretch: 0.01,
+        };
+        let model = System::new(nodes, material, 1.5, Vec3::ZERO).unwrap();
+        let law = LinearLaw {
+            bulk: 8.,
+            shear: 4.,
+            horizon: 1.5,
+            weighted_volume: vec![1.5, 3., 1.5, 0.],
+        };
+        (model, law)
+    }
+
+    #[test]
+    fn uniform_expansion_has_only_bulk_energy() {
+        let (mut model, law) = chain();
+        model.nodes[1].position.x = 1.25;
+        model.nodes[2].position.x = 2.5;
+        let response = evaluate(&model, &law).unwrap();
+        for field in &response.fields[..3] {
+            assert_eq!(field.dilatation, 0.75);
+            assert_eq!(field.elastic_energy, 1.125);
+        }
+        assert_eq!(response.fields[3].dilatation, 0.);
+        assert_eq!(response.fields[3].elastic_energy, 0.);
+        assert_eq!(response.elastic_energy, 3.375);
+        assert_eq!(
+            response.forces,
+            [Vec3::X * 13.5, Vec3::ZERO, Vec3::X * -13.5, Vec3::ZERO]
+        );
+        assert!(response.fractures.is_empty() && response.breaks.is_empty());
+    }
+
+    #[test]
+    fn opposite_extensions_induce_deviatoric_energy_at_center() {
+        let (mut model, law) = chain();
+        model.nodes[1].position.x = 1.25;
+        let response = evaluate(&model, &law).unwrap();
+        assert_eq!(response.fields[1].dilatation, 0.);
+        assert_eq!(response.fields[1].elastic_energy, 15. / 16.);
+        assert_eq!(response.elastic_energy, 3.1875);
+        assert_eq!(response.forces[1], Vec3::X * -25.5);
+        for invalid in [0., f64::INFINITY, f64::NAN] {
+            model.nodes[1].position.x = invalid;
+            assert!(matches!(
+                evaluate(&model, &law),
+                Err(Error::NumericalFailure)
+            ));
+        }
+    }
+
+    #[test]
+    fn heterogeneous_bonds_follow_negative_energy_gradient() {
+        let (mut model, mut law) = chain();
+        model.nodes[0].volume = 3.;
+        model.nodes[1].volume = 2.;
+        model.nodes[1].position.y = 0.2;
+        model.bonds[1].rest = 1.25;
+        law.weighted_volume = vec![3., 1.5 * (3. + 1.25), 3.75, 0.];
+        let force = evaluate(&model, &law).unwrap().forces[1];
+        let mut energy = |y| {
+            model.nodes[1].position.y = y;
+            evaluate(&model, &law).unwrap().elastic_energy
+        };
+        let h = 1e-5;
+        let gradient = (energy(0.2 + h) - energy(0.2 - h)) / (2. * h);
+        assert!((gradient + force.y).abs() < 1e-7);
+    }
+}

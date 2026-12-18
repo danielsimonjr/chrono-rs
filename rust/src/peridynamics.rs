@@ -1,4 +1,4 @@
-//! Bond-based peridynamics following Chrono's ChMatterPeriBB and ChMatterPeriBBimplicit.
+//! Bond-based and ordinary state-based peridynamics.
 //!
 //! The initial positions define the stress-free configuration. The reference
 //! neighborhood is fixed except for irreversible tensile fractures. Broken
@@ -11,6 +11,7 @@ mod fill;
 pub use fill::{Cloud, Fill, Shape};
 mod forces;
 mod implicit;
+mod linear;
 mod obstacle;
 pub use obstacle::Obstacle;
 mod step;
@@ -116,11 +117,71 @@ pub struct Energy {
     pub total: f64,
 }
 
+/// Isotropic state-based material following ChMatterPeriLinearElastic.
+/// Young's modulus is in Pa and density in kg/m³.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinearElastic {
+    pub young: f64,
+    pub density: f64,
+    /// Strictly between -1 and 0.5.
+    pub poisson: f64,
+}
+
+impl LinearElastic {
+    /// Convert shear modulus G and Young's modulus E using ν = E/(2G) − 1.
+    pub fn from_shear(young: f64, density: f64, shear: f64) -> Result<Self, Error> {
+        let law = Self {
+            young,
+            density,
+            poisson: 0.5 * (young / shear) - 1.,
+        };
+        law.moduli()?;
+        Ok(law)
+    }
+
+    /// Return the bulk and shear moduli in Pa.
+    pub fn moduli(self) -> Result<(f64, f64), Error> {
+        if !(self.poisson > -1. && self.poisson < 0.5) {
+            return Err(Error::InvalidInput);
+        }
+        let bulk = self.young / (3. * (1. - 2. * self.poisson));
+        let shear = self.young / (2. * (1. + self.poisson));
+        if ![self.density, bulk, shear]
+            .iter()
+            .all(|v| v.is_finite() && *v > 0.)
+        {
+            return Err(Error::InvalidInput);
+        }
+        Ok((bulk, shear))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct LinearLaw {
+    bulk: f64,
+    shear: f64,
+    horizon: f64,
+    weighted_volume: Vec<f64>,
+}
+
+/// One state-based node. Isolated nodes have zero weight and response.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct LinearState {
+    /// Sum of influence times squared rest length times neighbor volume (m⁵).
+    pub weighted_volume: f64,
+    /// Dimensionless volumetric strain.
+    pub dilatation: f64,
+    /// This node's share of recoverable energy in joules.
+    pub elastic_energy: f64,
+}
+
 /// Snapshot before any pending fracture is applied.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Response {
     /// Internal forces (N), including those on fixed supports.
     pub forces: Vec<Vec3>,
+    /// State-based nodal values. Empty for bond-based systems.
+    pub fields: Vec<LinearState>,
     /// Indices due to lose tensile strength on the next successful step.
     pub fractures: Vec<usize>,
     /// Indices due to lose all strength. Can overlap with fractures.
@@ -144,6 +205,7 @@ pub struct System {
     gravity: Vec3,
     time: f64,
     response: Response,
+    linear: Option<LinearLaw>,
     reference_family: Option<Vec<f64>>,
     implicit: Option<Implicit>,
     contact: Option<Contact>,
@@ -160,7 +222,7 @@ impl System {
         horizon: f64,
         gravity: Vec3,
     ) -> Result<Self, Error> {
-        Self::build(nodes, material, horizon, gravity, None)
+        Self::build(nodes, material, horizon, gravity, None, None)
     }
 
     /// Use compliant axial constraints. Fractured bonds can transmit
@@ -180,7 +242,32 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
-        Self::build(nodes, material, horizon, gravity, Some(options))
+        Self::build(nodes, material, horizon, gravity, Some(options), None)
+    }
+
+    /// Start an explicit state-based solid with a fixed reference
+    /// neighborhood. As in Chrono's linear elastic force calculation, the
+    /// material has no bond damage or viscous damping.
+    pub fn new_linear(
+        nodes: Vec<Node>,
+        law: LinearElastic,
+        horizon: f64,
+        gravity: Vec3,
+    ) -> Result<Self, Error> {
+        let (bulk, shear) = law.moduli()?;
+        let material = Material {
+            young: law.young,
+            density: law.density,
+            damping: 0.,
+            max_stretch: f64::MAX,
+        };
+        let linear = LinearLaw {
+            bulk,
+            shear,
+            horizon,
+            weighted_volume: vec![0.; nodes.len()],
+        };
+        Self::build(nodes, material, horizon, gravity, None, Some(linear))
     }
 
     fn build(
@@ -189,6 +276,7 @@ impl System {
         horizon: f64,
         gravity: Vec3,
         implicit: Option<Implicit>,
+        mut linear: Option<LinearLaw>,
     ) -> Result<Self, Error> {
         if nodes.is_empty()
             || (cfg!(target_arch = "wasm32") && nodes.len() > 100_000)
@@ -228,6 +316,17 @@ impl System {
             if rest == 0. {
                 return Err(Error::InvalidInput);
             }
+            if let Some(law) = &mut linear {
+                // The influence horizon/rest cancels one factor of rest.
+                // Reference weights stay constant for this undamaged law.
+                for (i, j) in [(a, b), (b, a)] {
+                    let weight = horizon * rest * nodes[j].volume;
+                    law.weighted_volume[i] += weight;
+                    if weight <= 0. || !law.weighted_volume[i].is_finite() {
+                        return Err(Error::NumericalFailure);
+                    }
+                }
+            }
             bonds.push(Bond {
                 a,
                 b,
@@ -238,6 +337,7 @@ impl System {
         }
         let mut model = Self {
             implicit,
+            linear,
             response: Response::default(),
             reference_family: None,
             contact: None,
@@ -257,7 +357,7 @@ impl System {
     /// conventions agree in the initial undamaged configuration, so the
     /// initial forces and energy are independent of this choice.
     pub fn set_normalization(&mut self, mode: Normalization) -> Result<(), Error> {
-        if self.time != 0. {
+        if self.time != 0. || self.linear.is_some() {
             return Err(Error::InvalidInput);
         }
         match mode {
@@ -362,6 +462,22 @@ mod tests {
             Err(Error::InvalidInput)
         );
         assert!(model.nodes()[0].boundary);
+    }
+
+    #[test]
+    fn linear_moduli_from_shear_match_chrono() {
+        for (young, shear) in [(120., 48.), (100., 100.), (9., 4.)] {
+            let material = LinearElastic::from_shear(young, 1., shear).unwrap();
+            let (k, g) = material.moduli().unwrap();
+            assert!((k - young * shear / (3. * (3. * shear - young))).abs() < 1e-12);
+            assert_eq!(g, shear);
+        }
+        for shear in [0., -1., 1., f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                LinearElastic::from_shear(3., 1., shear),
+                Err(Error::InvalidInput)
+            );
+        }
     }
 
     #[test]
