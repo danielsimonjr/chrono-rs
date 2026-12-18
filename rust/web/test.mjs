@@ -942,6 +942,32 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 }
 
 {
+    // A regular tetrahedron dilates about its centroid. Each of the six
+    // bonds has stiffness 3 E V / L². The four-node breathing mode has
+    // squared frequency 4 k / m and a uniform drift must be unaffected.
+    const vertices = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]];
+    const drift = [0.2, -0.5, 0.3], h = 0.1, damping = 0.02;
+    const model = await createPeridynamics(module, {
+        nodes: vertices.map(position => ({
+            position, velocity: position.map((x, j) => drift[j] + x), volume: 1,
+        })),
+        young: 100, density: 2, horizon: 3, damping, implicit: { tolerance: 1e-13 },
+    });
+    const omega2 = 12 * 100 / (8 * 2);
+    let amplitude = 0, speed = 1;
+    for (let step = 1; step <= 30; ++step) {
+        speed = (speed - h * omega2 * amplitude) / (1 + h * (h + damping) * omega2);
+        amplitude += h * speed;
+        assert.equal(model.step(h), 0);
+        const { nodes } = model.state();
+        vertices.forEach((vertex, i) => vertex.forEach((x, j) => {
+            near(nodes[i].position[j], drift[j] * h * step + x * (1 + amplitude));
+            near(nodes[i].velocity[j], drift[j] + x * speed);
+        }));
+    }
+}
+
+{
     const anchor = { position: [0, 0, 0], volume: 1, fixed: true };
     const tip = { position: [1, 0, 0], volume: 1, velocity: [1, 0, 0] };
     const create = options => createPeridynamics(module, {
@@ -985,6 +1011,50 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.deepEqual(free.state().nodes[1].velocity, [1, 1, -2]);
     const damped = await create();
     near(damped.state().nodes[0].force[0], 0.06);
+    assert.equal("pendingBreaks" in initial, false);
+
+    // Implicit Euler with k=60 and m=2 gives v₁=1/(1+dt² k/m).
+    const implicit = await create({ damping: 0, maxStretch: 0.05, implicit: { breakStretch: 0.125 } });
+    assert.equal(implicit.step(0.1), 0);
+    const opening = implicit.state();
+    near(opening.nodes[1].velocity[0], 10 / 13);
+    near(opening.nodes[1].position[0], 1 + 1 / 13);
+    assert.equal(opening.pendingFractures, 1);
+    assert.equal(opening.pendingBreaks, 0);
+    assert.equal(opening.bonds[0].fractured, false);
+    // A cracked bond loses tensile resistance before the full break.
+    assert.equal(implicit.step(0.1), 0);
+    const cracked = implicit.state();
+    near(cracked.nodes[1].velocity[0], 10 / 13);
+    assert.ok(cracked.bonds[0].fractured && !cracked.bonds[0].broken);
+    assert.equal(cracked.pendingBreaks, 1);
+    assert.equal(implicit.step(0.1), 1);
+    const separated = implicit.state();
+    assert.ok(separated.bonds[0].broken && separated.nodes.every(node => node.boundary));
+    near(separated.nodes[1].velocity[0], 10 / 13);
+    assert.equal(implicit.step(0.1), 0);
+
+    // A fractured bond still pushes back after the faces close.
+    const closing = await create({ damping: 0, maxStretch: 0.05, implicit: { breakStretch: 0.5 } });
+    closing.step(0.1);
+    closing.step(0.1, [0, 0, 0, -60, 0, 0]);
+    const compressed = closing.state();
+    assert.ok(compressed.bonds[0].fractured && !compressed.bonds[0].broken);
+    assert.ok(compressed.nodes[1].position[0] < 1 && compressed.nodes[1].force[0] > 0);
+    const immediate = await create({ damping: 0, maxStretch: 0.05, implicit: {} });
+    immediate.step(0.1);
+    assert.equal(immediate.step(0.1), 1);
+    near(immediate.state().nodes[1].velocity[0], 10 / 13);
+
+    const limited = await create({ damping: 0, implicit: { maxIterations: 1, tolerance: 1e-14 },
+        nodes: [anchor, { position: [1, 0, 0], volume: 1 }, { ...tip, position: [2, 0, 0] }] });
+    const before = limited.state();
+    assert.throws(() => limited.step(0.1), /did not converge/);
+    assert.deepEqual(limited.state(), before);
+    for (const invalid of [true, null, [], { breakStretch: 0.01 }, { breakStretch: Infinity },
+        { maxIterations: 0 }, { maxIterations: 2.5 }, { maxIterations: 100001 }, { tolerance: 0 }, { tolerance: NaN }]) {
+        await assert.rejects(create({ maxStretch: 0.05, implicit: invalid }), RangeError);
+    }
     for (const bad of [
         { nodes: [] }, { nodes: new Array(100001) }, { nodes: [anchor, anchor] },
         { nodes: [anchor, { ...tip, volume: 0 }] },

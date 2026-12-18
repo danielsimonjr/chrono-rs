@@ -1,12 +1,12 @@
-//! Bond forces following ChMatterPeriBB::ComputeForces.
+//! Bond forces following ChMatterPeriBB and ChMatterPeriBBimplicit.
 use super::*;
 
-pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
+pub(super) fn family(model: &System) -> Result<Vec<f64>, Error> {
     // A node's family includes itself. Every bond in this evaluation sees
     // the same intact neighborhood, including bonds about to break.
     let mut family: Vec<_> = model.nodes.iter().map(|node| node.volume).collect();
     for bond in &model.bonds {
-        if !bond.broken {
+        if !bond.broken && !bond.fractured {
             family[bond.a] += model.nodes[bond.b].volume;
             family[bond.b] += model.nodes[bond.a].volume;
         }
@@ -14,6 +14,22 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
     if family.iter().any(|v| !v.is_finite() || *v <= 0.) {
         return Err(Error::NumericalFailure);
     }
+    Ok(family)
+}
+
+pub(super) fn stiffness(model: &System, bond: &Bond, family: &[f64]) -> f64 {
+    // Ganzenmueller's modified PMB model. With nu=1/4, 9 K = 6 E.
+    // Combine the volume weights with the normalization before
+    // multiplying by the modulus, avoiding the product Va * Vb.
+    let a = model.nodes[bond.a].volume;
+    let b = model.nodes[bond.b].volume;
+    let weight = (a / family[bond.a]) * b + (b / family[bond.b]) * a;
+    6. * (model.material.young / bond.rest) * (weight / bond.rest)
+}
+
+pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
+    let family = family(model)?;
+    let mut breaks = Vec::new();
     let mut forces = vec![Vec3::ZERO; model.nodes.len()];
     let mut fractures = Vec::new();
     let mut elastic_energy = 0.;
@@ -34,23 +50,37 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
         let stretch = extension / bond.rest;
         let speed = direction.dot(b.velocity - a.velocity);
 
-        // Ganzenmueller's modified PMB model. With nu=1/4, 9 K = 6 E.
-        // Combine the volume weights with the normalization before
-        // multiplying by the modulus, avoiding the product Va * Vb.
-        let weight =
-            (a.volume / family[bond.a]) * b.volume + (b.volume / family[bond.b]) * a.volume;
-        let stiffness = 6. * (material.young / bond.rest) * (weight / bond.rest);
-        let tension = stiffness * (extension + material.damping * speed);
-        if !stretch.is_finite() || !tension.is_finite() {
+        if !stretch.is_finite() || !speed.is_finite() {
             return Err(Error::NumericalFailure);
+        }
+        let new_fracture = !bond.fractured && stretch > material.max_stretch;
+        if new_fracture {
+            fractures.push(index);
+        }
+        if let Some(options) = model.implicit {
+            if stretch > options.break_stretch {
+                breaks.push(index);
+                continue;
+            }
+        } else if new_fracture {
+            // Explicit bonds exert one final force in the breaking step.
+            breaks.push(index);
+        }
+        let k = stiffness(model, bond, &family);
+        let mut tension = k * (extension + material.damping * speed);
+        if !tension.is_finite() {
+            return Err(Error::NumericalFailure);
+        }
+        let mut elastic_extension = extension;
+        if model.implicit.is_some() && (bond.fractured || new_fracture) {
+            // Unilateral bonds cannot sustain tension or store tensile energy.
+            tension = tension.min(0.);
+            elastic_extension = extension.min(0.);
         }
         let force = direction * tension;
         forces[bond.a] += force;
         forces[bond.b] -= force;
-        elastic_energy += 0.5 * stiffness * extension * extension;
-        if stretch > material.max_stretch {
-            fractures.push(index);
-        }
+        elastic_energy += 0.5 * k * elastic_extension * elastic_extension;
     }
     if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
         return Err(Error::NumericalFailure);
@@ -58,6 +88,7 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
     Ok(Response {
         forces,
         fractures,
+        breaks,
         elastic_energy,
     })
 }
@@ -94,6 +125,7 @@ mod tests {
         // Only the first bond exceeds the threshold. Equality is intact.
         let response = evaluate(&model).unwrap();
         assert_eq!(response.fractures, [0]);
+        assert_eq!(response.breaks, response.fractures);
         assert_eq!(
             response.forces,
             [15. * Vec3::X, 1.5 * Vec3::X, -16.5 * Vec3::X]
@@ -108,6 +140,60 @@ mod tests {
         assert!((next.forces[1] - 18. * Vec3::X).norm() < 1e-12);
         assert_eq!(next.forces[1], -next.forces[2]);
         assert!((next.elastic_energy - 1.125).abs() < 1e-12);
+    }
+
+    fn damaged_pair() -> System {
+        let mut model = chain();
+        model.implicit = Some(Implicit {
+            break_stretch: 0.25,
+            tolerance: 1e-10,
+            max_iterations: 50,
+        });
+        model.bonds[1].broken = true;
+        model
+    }
+
+    #[test]
+    fn fracture_is_unilateral_and_excluded_from_later_family_volumes() {
+        let mut model = damaged_pair();
+        model.nodes[1].position.x = 1.25;
+        let pending = evaluate(&model).unwrap();
+        assert_eq!(pending.fractures, [0]);
+        assert!(pending.breaks.is_empty());
+        assert_eq!(pending.forces, [Vec3::ZERO; 3]);
+        assert_eq!(pending.elastic_energy, 0.);
+        assert_eq!(family(&model).unwrap(), [3., 3., 3.]);
+
+        model.bonds[0].fractured = true;
+        assert_eq!(family(&model).unwrap(), [1., 2., 3.]);
+        model.nodes[1].position.x = 0.75;
+        // The damaged pair uses its new family volumes, giving k=180.
+        let closing = evaluate(&model).unwrap();
+        assert_eq!(closing.forces, [-45. * Vec3::X, 45. * Vec3::X, Vec3::ZERO]);
+        assert_eq!(closing.elastic_energy, 5.625);
+        assert!(closing.fractures.is_empty());
+        assert!(closing.breaks.is_empty());
+
+        // Viscous unloading cannot pull the faces back together.
+        model.nodes[1].velocity = 2. * Vec3::X;
+        let unloading = evaluate(&model).unwrap();
+        assert_eq!(unloading.forces, [Vec3::ZERO; 3]);
+        assert_eq!(unloading.elastic_energy, 5.625);
+    }
+
+    #[test]
+    fn pending_break_removes_even_a_compressive_damping_force() {
+        let mut model = damaged_pair();
+        model.nodes[1].position.x = 1.5;
+        model.nodes[1].velocity = -4. * Vec3::X;
+        for prior in [false, true] {
+            model.bonds[0].fractured = prior;
+            let response = evaluate(&model).unwrap();
+            assert_eq!(response.breaks, [0]);
+            assert_eq!(response.fractures.is_empty(), prior);
+            assert_eq!(response.forces, [Vec3::ZERO; 3]);
+            assert_eq!(response.elastic_energy, 0.);
+        }
     }
 
     #[test]

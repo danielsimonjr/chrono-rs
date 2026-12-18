@@ -629,12 +629,20 @@ function motionInput(wasm, ...vectors) {
 // Bond-based peridynamics. External loads are packed XYZ forces in node
 // order. The reported forces are internal and exclude both loads and gravity.
 export async function createPeridynamics(source, { nodes, young, density, horizon,
-    damping = 0.001, maxStretch = 1e30, gravity = [0, 0, 0] } = {}) {
+    damping = 0.001, maxStretch = 1e30, gravity = [0, 0, 0], implicit } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
-    const properties = [young, density, horizon, damping, maxStretch];
+    const properties = [young, density, horizon, damping, maxStretch, ...vector(gravity)];
     check(properties.every(Number.isFinite) && young > 0 && density > 0 && horizon > 0);
     check(damping >= 0 && maxStretch >= 0);
-    const g = vector(gravity);
+    const useImplicit = implicit !== undefined;
+    if (useImplicit) {
+        check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
+        const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200 } = implicit;
+        check(Number.isFinite(breakStretch) && breakStretch >= maxStretch);
+        check(Number.isFinite(tolerance) && tolerance > 0);
+        check(Number.isInteger(maxIterations) && maxIterations >= 1 && maxIterations <= 100000);
+        properties.push(breakStretch, tolerance, maxIterations);
+    }
     const n = nodes.length;
     const input = new Float64Array(8 * n);
     for (const [i, node] of nodes.entries()) {
@@ -645,30 +653,38 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     }
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
-    const bonds = wasm.peri_new(...properties, ...g);
+    const build = useImplicit ? wasm.peri_new_implicit : wasm.peri_new;
+    const read = useImplicit ? wasm.peri_state_implicit : wasm.peri_state;
+    const bonds = build(...properties);
     check(bonds >= 0);
+    const header = useImplicit ? 4 : 3;
+    const stride = useImplicit ? 5 : 4;
+    const bondStart = header + 10 * n;
     return {
         step(dt, loads = []) {
             check(Number.isFinite(dt) && dt > 0 && (loads?.length === 0 || loads?.length === 3 * n));
             writeVectors(wasm, wasm.mesh_values, loads);
             const broken = wasm.peri_step(dt);
+            if (broken === -2) throw new RangeError("Implicit peridynamics did not converge");
             check(broken >= 0);
             return broken;
         },
         state() {
-            const size = wasm.peri_state();
-            check(size === 3 + 10 * n + 4 * bonds);
+            const size = read();
+            check(size === bondStart + stride * bonds);
             const data = geometryResult(wasm, size);
             const xyz = start => Array.from(data.subarray(start, start + 3));
             return {
                 time: data[0], elasticEnergy: data[1], pendingFractures: data[2],
+                ...(useImplicit ? { pendingBreaks: data[3] } : {}),
                 nodes: Array.from({ length: n }, (_, i) => {
-                    const k = 3 + 10 * i;
+                    const k = header + 10 * i;
                     return { position: xyz(k), velocity: xyz(k + 3), force: xyz(k + 6), boundary: data[k + 9] !== 0 };
                 }),
                 bonds: Array.from({ length: bonds }, (_, i) => {
-                    const k = 3 + 10 * n + 4 * i;
-                    return { a: data[k], b: data[k + 1], rest: data[k + 2], broken: data[k + 3] !== 0 };
+                    const k = bondStart + stride * i;
+                    return { a: data[k], b: data[k + 1], rest: data[k + 2], broken: data[k + 3] !== 0,
+                        ...(useImplicit ? { fractured: data[k + 4] !== 0 } : {}) };
                 }),
             };
         },

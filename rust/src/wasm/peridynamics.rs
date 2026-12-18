@@ -3,7 +3,7 @@
 use super::geometry::DATA;
 use crate::{
     math::Vec3,
-    peridynamics::{Material, Node, System},
+    peridynamics::{Error, Implicit, Material, Node, System},
 };
 use std::cell::RefCell;
 
@@ -34,7 +34,39 @@ pub extern "C" fn peri_new(
         damping,
         max_stretch,
     };
-    let gravity = Vec3::new(gx, gy, gz);
+    create(material, horizon, Vec3::new(gx, gy, gz), None)
+}
+
+/// Use the same node layout as peri_new with a separate final break limit.
+#[no_mangle]
+pub extern "C" fn peri_new_implicit(
+    young: f64,
+    density: f64,
+    horizon: f64,
+    damping: f64,
+    max_stretch: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+    break_stretch: f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> i32 {
+    let material = Material {
+        young,
+        density,
+        damping,
+        max_stretch,
+    };
+    let implicit = Implicit {
+        break_stretch,
+        tolerance,
+        max_iterations,
+    };
+    create(material, horizon, Vec3::new(gx, gy, gz), Some(implicit))
+}
+
+fn create(material: Material, horizon: f64, gravity: Vec3, implicit: Option<Implicit>) -> i32 {
     let model = DATA.with_borrow(|data| {
         if data.is_empty() || data.len() > 8 * 100_000 || !data.len().is_multiple_of(8) {
             return None;
@@ -55,7 +87,11 @@ pub extern "C" fn peri_new(
                 boundary: false,
             });
         }
-        System::new(nodes, material, horizon, gravity).ok()
+        match implicit {
+            Some(options) => System::new_implicit(nodes, material, horizon, gravity, options),
+            None => System::new(nodes, material, horizon, gravity),
+        }
+        .ok()
     });
     let Some(model) = model else {
         return -1;
@@ -78,7 +114,11 @@ pub extern "C" fn peri_step(dt: f64) -> i32 {
                 return -1;
             }
             let loads: Vec<_> = data.chunks_exact(3).map(xyz).collect();
-            model.step(dt, &loads).map_or(-1, |count| count as i32)
+            match model.step(dt, &loads) {
+                Ok(count) => count as i32,
+                Err(Error::NonConvergence) => -2,
+                Err(_) => -1,
+            }
         })
     })
 }
@@ -87,13 +127,25 @@ pub extern "C" fn peri_step(dt: f64) -> i32 {
 /// ten values per node and four per bond in the original index order.
 #[no_mangle]
 pub extern "C" fn peri_state() -> i32 {
+    state(false)
+}
+
+/// Append the pending break count to the header and a fracture flag to
+/// each bond row. The node layout remains unchanged.
+#[no_mangle]
+pub extern "C" fn peri_state_implicit() -> i32 {
+    state(true)
+}
+
+fn state(extended: bool) -> i32 {
     MODEL.with_borrow(|slot| {
         let Some(model) = slot else {
             return -1;
         };
         let response = model.response();
         DATA.with_borrow_mut(|out| {
-            let size = 3 + 10 * model.nodes().len() + 4 * model.bonds().len();
+            let extra = usize::from(extended);
+            let size = 3 + extra + 10 * model.nodes().len() + (4 + extra) * model.bonds().len();
             if out
                 .try_reserve_exact(size.saturating_sub(out.len()))
                 .is_err()
@@ -106,6 +158,9 @@ pub extern "C" fn peri_state() -> i32 {
                 response.elastic_energy,
                 response.fractures.len() as f64,
             ]);
+            if extended {
+                out.push(response.breaks.len() as f64);
+            }
             for (node, force) in model.nodes().iter().zip(response.forces.iter().copied()) {
                 for v in [node.position, node.velocity, force] {
                     out.extend([v.x, v.y, v.z]);
@@ -119,6 +174,9 @@ pub extern "C" fn peri_state() -> i32 {
                     bond.rest,
                     u8::from(bond.broken) as f64,
                 ]);
+                if extended {
+                    out.push(u8::from(bond.fractured) as f64);
+                }
             }
             out.len() as i32
         })

@@ -1,4 +1,4 @@
-//! Bond-based peridynamics following Chrono's ChMatterPeriBB.
+//! Bond-based peridynamics following Chrono's ChMatterPeriBB and ChMatterPeriBBimplicit.
 //!
 //! The initial positions define the stress-free configuration. The reference
 //! neighborhood is fixed except for irreversible tensile fractures. Broken
@@ -6,12 +6,27 @@
 use crate::{math::Vec3, neighbors::NeighborGrid};
 
 mod forces;
+mod implicit;
 mod step;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     InvalidInput,
     NumericalFailure,
+    /// The projected constraint residual did not reach the requested tolerance.
+    NonConvergence,
+}
+
+/// Linearly implicit Euler with projected successive over-relaxation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Implicit {
+    /// Permanently disable a bond above this relative extension.
+    /// This must be at least the material's fracture stretch.
+    pub break_stretch: f64,
+    /// Absolute projected velocity residual in m/s.
+    pub tolerance: f64,
+    /// Sweep limit per step, from 1 through 100,000.
+    pub max_iterations: usize,
 }
 
 /// Uniform 3D micro-brittle material with Poisson's ratio 1/4.
@@ -23,7 +38,7 @@ pub struct Material {
     pub density: f64,
     /// Stiffness-proportional damping (seconds).
     pub damping: f64,
-    /// Break when relative extension strictly exceeds this value.
+    /// Lose tensile strength when relative extension strictly exceeds this value.
     pub max_stretch: f64,
 }
 
@@ -43,6 +58,9 @@ pub struct Bond {
     pub a: usize,
     pub b: usize,
     pub rest: f64,
+    /// True after loss of tensile strength, including after complete breakage.
+    pub fractured: bool,
+    /// A fully broken bond cannot transmit any force.
     pub broken: bool,
 }
 
@@ -51,8 +69,10 @@ pub struct Bond {
 pub struct Response {
     /// Internal forces (N), including those on fixed supports.
     pub forces: Vec<Vec3>,
-    /// Indices of bonds due to break on the next successful step.
+    /// Indices due to lose tensile strength on the next successful step.
     pub fractures: Vec<usize>,
+    /// Indices due to lose all strength. Can overlap with fractures.
+    pub breaks: Vec<usize>,
     /// Recoverable energy in the current intact family (J).
     pub elastic_energy: f64,
 }
@@ -65,16 +85,47 @@ pub struct System {
     gravity: Vec3,
     time: f64,
     response: Response,
+    implicit: Option<Implicit>,
 }
 
 impl System {
     /// Bond every pair within or exactly at the horizon in meters.
     /// Wasm limits the initial cloud to 100,000 nodes and 1,000,000 bonds.
     pub fn new(
+        nodes: Vec<Node>,
+        material: Material,
+        horizon: f64,
+        gravity: Vec3,
+    ) -> Result<Self, Error> {
+        Self::build(nodes, material, horizon, gravity, None)
+    }
+
+    /// Use compliant axial constraints. Fractured bonds can transmit
+    /// compression until their stretch exceeds the complete break threshold.
+    pub fn new_implicit(
+        nodes: Vec<Node>,
+        material: Material,
+        horizon: f64,
+        gravity: Vec3,
+        options: Implicit,
+    ) -> Result<Self, Error> {
+        if !options.break_stretch.is_finite()
+            || options.break_stretch < material.max_stretch
+            || !options.tolerance.is_finite()
+            || options.tolerance <= 0.
+            || !(1..=100_000).contains(&options.max_iterations)
+        {
+            return Err(Error::InvalidInput);
+        }
+        Self::build(nodes, material, horizon, gravity, Some(options))
+    }
+
+    fn build(
         mut nodes: Vec<Node>,
         material: Material,
         horizon: f64,
         gravity: Vec3,
+        implicit: Option<Implicit>,
     ) -> Result<Self, Error> {
         if nodes.is_empty()
             || (cfg!(target_arch = "wasm32") && nodes.len() > 100_000)
@@ -118,10 +169,12 @@ impl System {
                 a,
                 b,
                 rest,
+                fractured: false,
                 broken: false,
             });
         }
         let mut model = Self {
+            implicit,
             response: Response::default(),
             nodes,
             bonds,

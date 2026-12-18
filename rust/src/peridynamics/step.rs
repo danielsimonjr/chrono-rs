@@ -1,11 +1,12 @@
-//! Transactional symplectic Euler advancement of a bond-based solid.
+//! Transactional explicit and implicit advancement of a bond-based solid.
 use super::*;
 
 impl System {
     /// Advance by `dt` seconds and return the number of newly broken bonds.
     /// Supply either no external loads or one world-space force (N) per node.
-    /// Gravity is applied separately. As in ChMatterPeriBB, a bond exceeding
-    /// its stretch limit contributes one final force before breaking.
+    /// Gravity is applied separately. Explicit bonds contribute one final force
+    /// before breaking. Implicit damage changes the current constraint:
+    /// fractured bonds carry only compression and broken bonds are omitted.
     ///
     /// Failed steps preserve all positions, velocities, fracture and boundary
     /// flags, and the clock.
@@ -23,25 +24,14 @@ impl System {
         }
 
         let response = &self.response;
-        let mut next = self.nodes.clone();
-        for (i, node) in next.iter_mut().enumerate() {
-            if node.fixed {
-                node.velocity = Vec3::ZERO;
-                continue;
-            }
-            let mass = self.material.density * node.volume;
-            if !mass.is_finite() || mass <= 0. {
-                return Err(Error::NumericalFailure);
-            }
-            let force = response.forces[i] + loads.get(i).copied().unwrap_or(Vec3::ZERO);
-            node.velocity += (self.gravity + force / mass) * dt;
-            node.position += node.velocity * dt;
-            if !node.velocity.is_finite() || !node.position.is_finite() {
-                return Err(Error::NumericalFailure);
-            }
-        }
-
+        let mut next = match self.implicit {
+            Some(options) => implicit::advance(self, options, dt, loads)?,
+            None => self.explicit_motion(dt, loads)?,
+        };
         for &index in &response.fractures {
+            self.bonds[index].fractured = true;
+        }
+        for &index in &response.breaks {
             let bond = &mut self.bonds[index];
             bond.broken = true;
             next[bond.a].boundary = true;
@@ -55,15 +45,40 @@ impl System {
             Err(error) => {
                 self.nodes = next;
                 for &index in &response.fractures {
+                    self.bonds[index].fractured = false;
+                }
+                for &index in &response.breaks {
                     self.bonds[index].broken = false;
                 }
                 return Err(error);
             }
         };
-        let count = response.fractures.len();
+        let count = response.breaks.len();
         self.response = endpoint;
         self.time = time;
         Ok(count)
+    }
+
+    fn explicit_motion(&self, dt: f64, loads: &[Vec3]) -> Result<Vec<Node>, Error> {
+        let mut next = self.nodes.clone();
+        for (i, node) in next.iter_mut().enumerate() {
+            if node.fixed {
+                node.velocity = Vec3::ZERO;
+                continue;
+            }
+            let mass = self.material.density * node.volume;
+            if !mass.is_finite() || mass <= 0. {
+                return Err(Error::NumericalFailure);
+            }
+            let force = self.response.forces[i] + loads.get(i).copied().unwrap_or(Vec3::ZERO);
+            node.velocity += (self.gravity + force / mass) * dt;
+            node.position += node.velocity * dt;
+            if !node.velocity.is_finite() || !node.position.is_finite() {
+                return Err(Error::NumericalFailure);
+            }
+        }
+
+        Ok(next)
     }
 }
 
