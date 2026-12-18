@@ -10,6 +10,10 @@ use crate::{
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 mod beam;
+mod cloud;
+mod noise;
+pub use cloud::{point_cloud, Cloud, Point};
+pub use noise::Noise;
 mod reduce;
 pub use beam::{Beam, BeamShape, ReturnMode};
 

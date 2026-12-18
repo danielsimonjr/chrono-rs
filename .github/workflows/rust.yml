@@ -34,6 +34,8 @@ jobs:
           node test.mjs chrono_rs.wasm
           node depth-camera.mjs chrono_rs.wasm ../labels.ppm ../normals.ppm > ../depth-camera.pgm
           node lidar-beam.mjs > ../lidar-beam.csv
+          node lidar-cloud.mjs > ../lidar-cloud.csv
+          (cd .. && cargo run --locked --example lidar_cloud -- lidar-cloud.csv)
           node radar.mjs > ../radar.csv
           node radar-clusters.mjs > ../radar-clusters.csv
           node emission.mjs > ../emission.csv

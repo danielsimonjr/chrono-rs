@@ -24,7 +24,7 @@ pub struct Sample {
 // Same engine as std::minstd_rand. Explicit Box–Muller sampling avoids relying
 // on the implementation-defined sequence of std::normal_distribution.
 #[derive(Clone, Copy, Debug)]
-struct Generator(u32);
+pub(crate) struct Generator(pub(crate) u32);
 
 impl Generator {
     fn uniform(&mut self) -> f64 {
@@ -33,7 +33,7 @@ impl Generator {
         f64::from(self.0) / MOD as f64
     }
 
-    fn gaussian(&mut self) -> f64 {
+    pub(crate) fn gaussian(&mut self) -> f64 {
         (-2. * self.uniform().ln()).sqrt() * (std::f64::consts::TAU * self.uniform()).cos()
     }
 

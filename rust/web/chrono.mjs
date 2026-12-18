@@ -55,6 +55,69 @@ function nscParameters(material) {
     return args;
 }
 
+function lidarFrame(wasm, data, geometry, returnsPerBeam) {
+    const [width, height] = geometry;
+    return {
+        width, height, returnsPerBeam, data,
+        pointCloud: options => lidarCloud(wasm, data, width, returnsPerBeam, options),
+        clip(options = {}) {
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { threshold = 0, defaultRange = 0 } = options;
+            check([threshold, defaultRange].every(x => Number.isFinite(x) && x >= 0));
+            writeVectors(wasm, wasm.mesh_values, data);
+            const size = wasm.lidar_clip(...geometry, threshold, defaultRange);
+            check(size === data.length);
+            return lidarFrame(wasm, geometryResult(wasm, size), geometry, returnsPerBeam);
+        },
+        // Dual echoes are strongest then first. Mixed-body means keep their range.
+        hit(column, row = 0, echo = 0) {
+            const beamIndex = index(row, height) * width + index(column, width);
+            const k = 6 * (returnsPerBeam * beamIndex + index(echo, returnsPerBeam));
+            return data[k] === 0 ? null : {
+                range: data[k], intensity: data[k + 1], body: data[k + 2] < 0 ? null : data[k + 2],
+                point: Array.from(data.subarray(k + 3, k + 6)),
+            };
+        },
+    };
+}
+
+// Compact a saved scan into sensor-local points, preserving each echo's index.
+function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options));
+    const { threshold = 0, noise = {}, seed = 1 } = options;
+    check(noise && typeof noise === "object" && !Array.isArray(noise));
+    const { range = 0, horizontal = 0, vertical = 0, intensity = 0 } = noise;
+    const params = [threshold, range, horizontal, vertical, intensity];
+    check(params.every(x => Number.isFinite(x) && x >= 0));
+    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+    writeVectors(wasm, wasm.mesh_values, rays);
+    const result = geometryResult(wasm, wasm.lidar_cloud(...params, seed));
+    const data = result.subarray(1);
+    check(data.length % 5 === 0);
+    const count = data.length / 5;
+    return {
+        nextSeed: result[0], count, data,
+        // ChFilterSavePtCloud writes one headerless XYZI record per point.
+        toCsv() {
+            const rows = new Array(count);
+            for (let i = 0; i < count; i++) {
+                const k = 5 * i;
+                rows[i] = `${data[k + 1]},${data[k + 2]},${data[k + 3]},${data[k + 4]}\n`;
+            }
+            return rows.join("");
+        },
+        point(i) {
+            const k = 5 * index(i, count);
+            const source = data[k];
+            const beam = Math.floor(source / returnsPerBeam);
+            return {
+                source, column: beam % width, row: Math.floor(beam / width), echo: source % returnsPerBeam,
+                position: [data[k + 1], data[k + 2], data[k + 3]], intensity: data[k + 4],
+            };
+        },
+    };
+}
+
 // Process the captured rays, even if the scene has since advanced. Only core
 // points receive a one-based cluster ID. Other positive returns keep ID zero.
 function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
@@ -361,19 +424,8 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
             }
             const size = beam === undefined ? wasm.scan(...args) : wasm.scan_beam(...args);
             check(size === 6 * returnsPerBeam * width * height);
-            const data = geometryResult(wasm, size);
-            return {
-                width, height, returnsPerBeam, data,
-                // Dual echoes are strongest then first. Mixed-body means keep their range.
-                hit(column, row = 0, echo = 0) {
-                    const beamIndex = index(row, height) * width + index(column, width);
-                    const k = 6 * (returnsPerBeam * beamIndex + index(echo, returnsPerBeam));
-                    return data[k] === 0 ? null : {
-                        range: data[k], intensity: data[k + 1], body: data[k + 2] < 0 ? null : data[k + 2],
-                        point: Array.from(data.subarray(k + 3, k + 6)),
-                    };
-                },
-            };
+            const geometry = [width, height, fov, minElevation, maxElevation];
+            return lidarFrame(wasm, geometryResult(wasm, size), geometry, returnsPerBeam);
         },
         // Input velocity is world-space. Returns are sensor-relative, positive for recession.
         radar({ width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100,

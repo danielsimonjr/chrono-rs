@@ -1193,6 +1193,26 @@ const first = scan.hit(50, 0, 1);
 - `"dual"` interleaves strongest and first, even when they coincide. `scan.returnsPerBeam` is two in this mode and one otherwise. The third argument of `hit(column, row, echo)` defaults to zero. The vehicle API accepts the same beam settings.
 - Native Rust exposes `lidar::Lidar::scan_beam(&system, pose, ignore, beam)` with `Beam`, `BeamShape` and `ReturnMode`. Test `range == 0.0` for a miss. Mixed-body means have a positive range and `body: None`.
 
+#### LiDAR intensity clipping and point clouds
+
+Run `node lidar-cloud.mjs > lidar-cloud.csv` to scan a wall, box and sphere. The example checks the measured spread of range, angle and intensity errors and exports headerless X, Y, Z and intensity columns in the format used by `ChFilterSavePtCloud`. From the repository root, run `cargo run --example lidar_cloud -- path/to/lidar-cloud.csv` to compare a native capture with the exported frame. Omit the path to write the native CSV to standard output.
+
+```js
+const scan = system.scan({ width: 101, height: 49, fov: 1.3,
+    minElevation: -0.32, maxElevation: 0.32 });
+const options = { threshold: 0.45, seed: 12345,
+    noise: { range: 0.02, horizontal: 0.001, vertical: 0.0005, intensity: 0.01 } };
+const cloud = scan.pointCloud(options);
+const csv = cloud.toCsv();
+options.seed = cloud.nextSeed; // continue the noise sequence on the next frame
+```
+
+- `scan.clip({ threshold, defaultRange })` returns a new scan with the same dimensions and echo ordering. Intensities strictly below the threshold become zero. Replaced samples have no body and use the specified range in metres on the beam axis. Both options default to zero. With a positive threshold, a positive fallback range also fills missed beams.
+- `scan.pointCloud(options)` keeps only positive returns meeting the threshold, then adds independent Gaussian noise. Neither operation changes the stored scan. You can call either method after the scene advances. A fallback with zero intensity never enters the cloud.
+- `cloud.count` is the number of retained points. `cloud.point(i)` returns the sensor-local `position` in metres, `intensity`, original `column`, `row`, `echo` and flat `source` index. `cloud.data` stores five values per point in source, X, Y, Z and intensity order. The CSV omits the source index.
+- All noise parameters are nonnegative standard deviations, defaulting to zero. Angular noise uses radians and range noise uses metres. Negative measured ranges and intensities are clamped to zero without removing the point. With noise enabled, each retained range above 10⁻⁷ m consumes four Gaussian draws. The unsigned 32-bit seed defaults to one. The shared minstd generator maps seeds modulo 2,147,483,647 and treats zero as one. Reusing a seed reproduces a frame's noise within the same build. The Box–Muller sequence differs from the original C++ and CUDA generators.
+- Rust provides `Lidar::clip(&scan, threshold, default_range)`, `lidar::point_cloud(&scan, threshold, noise, seed)` and `Cloud::write_csv(writer)`. Use `lidar::Noise::default()` for ideal measurements and `cloud.next_seed` for the next frame.
+
 #### Radar
 
 Run `node radar.mjs > radar.csv` to track an approaching box, a receding sphere and a stationary wall from a moving platform. The example checks range, occlusion, relative speed and return strength at 21 instants.
@@ -1301,7 +1321,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
-| chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
+| chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 

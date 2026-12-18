@@ -462,12 +462,71 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     assert.ok(last.range > 4);
     assert.deepEqual(last.point, [last.range, 0, 0]);
     assert.throws(() => dual.hit(1, 0, 2), RangeError);
+    // Misses are skipped but the source index counts every raw echo.
+    const cloud = dual.pointCloud();
+    assert.equal(cloud.count, 2);
+    assert.ok(cloud.data instanceof Float64Array);
+    assert.equal(cloud.data.length, 10);
+    for (const echo of [0, 1]) {
+        const hit = dual.hit(1, 0, echo);
+        assert.deepEqual(cloud.point(echo), { source: 2 + echo, column: 1, row: 0,
+            echo, position: hit.point, intensity: hit.intensity });
+    }
+    assert.equal(cloud.toCsv(), [0, 1].map(i => {
+        const hit = dual.hit(1, 0, i);
+        return [...hit.point, hit.intensity].join(",") + "\n";
+    }).join(""));
+    assert.throws(() => cloud.point(2), RangeError);
+    const strongest = dual.pointCloud({ threshold: dual.hit(1).intensity });
+    assert.equal(strongest.count, 1);
+    assert.deepEqual(strongest.point(0), cloud.point(0));
+    const threshold = dual.hit(1).intensity;
+    const clipped = dual.clip({ threshold, defaultRange: 10 });
+    assert.deepEqual([clipped.width, clipped.height, clipped.returnsPerBeam], [3, 1, 2]);
+    assert.deepEqual(clipped.hit(1), dual.hit(1));
+    assert.deepEqual(clipped.hit(1, 0, 1), { range: 10, intensity: 0, body: null, point: [10, 0, 0] });
+    near(clipped.hit(0).point[0], 10 * Math.SQRT1_2);
+    near(clipped.hit(0).point[1], -10 * Math.SQRT1_2);
+    assert.deepEqual(clipped.pointCloud().data, strongest.data);
+    assert.equal(clipped.clip({ threshold }).hit(1, 0, 1), null);
+    assert.deepEqual(dual.clip().data, dual.data);
+    assert.equal(dual.hit(1, 0, 1).body, foreground);
+    for (const bad of [null, { threshold: NaN }, { threshold: -1 },
+        { defaultRange: -1 }, { defaultRange: Infinity }]) {
+        assert.throws(() => dual.clip(bad), RangeError);
+    }
+    const empty = dual.pointCloud({ threshold: 2 });
+    assert.equal(empty.count, 0);
+    assert.equal(empty.toCsv(), "");
+    assert.throws(() => empty.point(0), RangeError);
+
+    // Two identical beams share the same noise stream as consecutive frames.
+    const noise = { range: 0.02, horizontal: 0.001, vertical: 0.002, intensity: 0.01 };
+    const single = world.scan();
+    const first = single.pointCloud({ noise, seed: 123 });
+    const second = single.pointCloud({ noise, seed: first.nextSeed });
+    const both = world.scan({ height: 2 }).pointCloud({ noise, seed: 123 });
+    assert.deepEqual(first.data, single.pointCloud({ noise, seed: 123 }).data);
+    assert.notDeepEqual(first.data, second.data);
+    assert.deepEqual(both.data.subarray(0, 5), first.data);
+    assert.deepEqual(both.data.subarray(6), second.data.subarray(1));
+    assert.equal(both.point(1).row, 1);
+    assert.equal(both.nextSeed, second.nextSeed);
+    assert.deepEqual(first.toCsv().trim().split(",").map(Number), Array.from(first.data.subarray(1)));
+    for (const bad of [null, { threshold: -1 }, { threshold: Infinity }, { seed: 1.5 }, { seed: -1 },
+        { seed: 2 ** 32 }, { noise: null }, { noise: { range: NaN } }, { noise: { horizontal: -1 } },
+        { noise: { vertical: Infinity } }, { noise: { intensity: -0.1 } }]) {
+        assert.throws(() => single.pointCloud(bad), RangeError);
+    }
     for (const bad of [null, false, [], { sampleRadius: 0 }, { sampleRadius: 1.5 },
         { sampleRadius: 1024 }, { horizontal: -1 }, { vertical: Math.PI + 0.01 },
         { horizontal: NaN }, { shape: "round" }, { mode: "both" }]) {
         assert.throws(() => world.scan({ beam: bad }), RangeError);
     }
     assert.throws(() => world.scan({ width: 2 ** 21, beam: { mode: "dual" } }), RangeError);
+    world.reset();
+    assert.equal(world.scan().pointCloud().count, 0);
+    assert.deepEqual(dual.pointCloud().data, cloud.data);
 }
 {
     // The lower left pixel looks along (1, 2/3, -2/3). Its distance to
@@ -754,6 +813,8 @@ assert.ok(travel > 0.3);
 near(instrumented.scan().hit(0).range, 9 - travel);
 const vehicleBeam = instrumented.scan({ beam: { sampleRadius: 2, mode: "first" } });
 near(vehicleBeam.hit(0).range, 9 - travel);
+near(vehicleBeam.pointCloud().point(0).position[0], 9 - travel);
+near(vehicleBeam.clip({ threshold: 2, defaultRange: 15 }).hit(0).range, 15);
 near(instrumented.depthCamera({ position: [1, 0, 0] }).depth(0), 8 - travel);
 assert.deepEqual(instrumented.segmentationCamera({ labels: [[42, 50]] }).label(0), [42, 50]);
 assert.throws(() => instrumented.segmentationCamera({ labels: [[42, 50]], mount: 0 }), RangeError);

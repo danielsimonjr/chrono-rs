@@ -305,18 +305,22 @@ fn lidar_scan(
                 None => lidar.scan(s, pose, id),
                 Some(beam) => lidar.scan_beam(s, pose, id, beam),
             }?;
-            write_rows(hits, |h| {
-                [
-                    h.range,
-                    h.intensity,
-                    h.body.map_or(-1., |i| i as f64),
-                    h.point.x,
-                    h.point.y,
-                    h.point.z,
-                ]
-            })
+            write_lidar(hits)
         })
         .unwrap_or(0)
+}
+
+fn write_lidar(hits: Vec<crate::lidar::Return>) -> Option<usize> {
+    write_rows(hits, |h| {
+        [
+            h.range,
+            h.intensity,
+            h.body.map_or(-1., |i| i as f64),
+            h.point.x,
+            h.point.y,
+            h.point.z,
+        ]
+    })
 }
 
 /// Supply world velocity for an unmounted radar. Mounted radars inherit
@@ -376,20 +380,108 @@ pub extern "C" fn radar(
         .unwrap_or(0)
 }
 
-/// Process a snapshot from radar(), independent of the current scene.
-#[no_mangle]
-pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
-    let Some(result) = DATA.with_borrow(|data| {
-        if data.len() > 9 * MAX_RAYS || !data.len().is_multiple_of(9) {
+// Saved scans need not refer to the current world. Convert only the body
+// index here and let the native processor validate the floating-point fields.
+fn read_snapshot<T>(
+    width: usize,
+    body_column: usize,
+    unpack: impl Fn(&[f64], Option<usize>) -> T,
+) -> Option<Vec<T>> {
+    DATA.with_borrow(|data| {
+        if data.len() > width * MAX_RAYS || !data.len().is_multiple_of(width) {
             return None;
         }
         let mut returns = Vec::new();
-        returns.try_reserve_exact(data.len() / 9).ok()?;
-        for row in data.chunks_exact(9) {
-            returns.push(radar_return(row)?);
+        returns.try_reserve_exact(data.len() / width).ok()?;
+        for row in data.chunks_exact(width) {
+            let body = match row[body_column] {
+                -1. => None,
+                id if (0.0..=f64::from(u32::MAX)).contains(&id) && id.fract() == 0. => {
+                    Some(id as usize)
+                }
+                _ => return None,
+            };
+            returns.push(unpack(row, body));
         }
-        crate::radar::process(&returns, epsilon, min_neighbors)
-    }) else {
+        Some(returns)
+    })
+}
+
+/// Filter a saved lidar scan. Write the next seed followed by one source
+/// index, XYZ position and intensity per retained point.
+#[no_mangle]
+pub extern "C" fn lidar_cloud(
+    threshold: f64,
+    range: f64,
+    horizontal: f64,
+    vertical: f64,
+    intensity: f64,
+    seed: u32,
+) -> usize {
+    let noise = crate::lidar::Noise {
+        range,
+        horizontal,
+        vertical,
+        intensity,
+    };
+    let Some(cloud) = read_lidar()
+        .and_then(|returns| crate::lidar::point_cloud(&returns, threshold, noise, seed))
+    else {
+        return 0;
+    };
+    write_image(1 + 5 * cloud.points.len(), |data| {
+        data.push(f64::from(cloud.next_seed));
+        for point in cloud.points {
+            let p = point.position;
+            data.extend([point.source as f64, p.x, p.y, p.z, point.intensity]);
+        }
+        Some(())
+    })
+    .unwrap_or(0)
+}
+
+fn read_lidar() -> Option<Vec<crate::lidar::Return>> {
+    read_snapshot(6, 2, |row, body| crate::lidar::Return {
+        range: row[0],
+        intensity: row[1],
+        body,
+        point: Vec3::new(row[3], row[4], row[5]),
+    })
+}
+
+/// Replace low-intensity returns at the original beam angles.
+#[no_mangle]
+pub extern "C" fn lidar_clip(
+    width: usize,
+    height: usize,
+    fov: f64,
+    low: f64,
+    high: f64,
+    threshold: f64,
+    default_range: f64,
+) -> usize {
+    let Some(lidar) = Lidar::new(width, height, fov, low, high, 0., f64::MAX) else {
+        return 0;
+    };
+    read_lidar()
+        .and_then(|scan| lidar.clip(&scan, threshold, default_range))
+        .and_then(write_lidar)
+        .unwrap_or(0)
+}
+
+/// Process a snapshot from radar(), independent of the current scene.
+#[no_mangle]
+pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
+    let Some(result) = read_snapshot(9, 7, |row, body| Return {
+        range: row[0],
+        azimuth: row[1],
+        elevation: row[2],
+        velocity: Vec3::new(row[3], row[4], row[5]),
+        rcs: row[6],
+        body,
+        radial_speed: row[8],
+    })
+    .and_then(|returns| crate::radar::process(&returns, epsilon, min_neighbors)) else {
         return 0;
     };
     let points = result.points.len();
@@ -417,24 +509,6 @@ pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
         Some(())
     })
     .unwrap_or(0)
-}
-
-fn radar_return(row: &[f64]) -> Option<Return> {
-    // Only the body ID needs conversion before native snapshot validation.
-    let body = match row[7] {
-        -1. => None,
-        id if (0.0..=f64::from(u32::MAX)).contains(&id) && id.fract() == 0. => Some(id as usize),
-        _ => return None,
-    };
-    Some(Return {
-        range: row[0],
-        azimuth: row[1],
-        elevation: row[2],
-        velocity: Vec3::new(row[3], row[4], row[5]),
-        rcs: row[6],
-        body,
-        radial_speed: row[8],
-    })
 }
 
 thread_local! {
