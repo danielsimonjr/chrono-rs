@@ -7,6 +7,8 @@ use crate::{math::Vec3, neighbors::NeighborGrid};
 
 mod contact;
 mod energy;
+mod fill;
+pub use fill::{Cloud, Fill, Shape};
 mod forces;
 mod implicit;
 mod obstacle;

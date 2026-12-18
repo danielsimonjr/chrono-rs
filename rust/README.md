@@ -864,6 +864,34 @@ console.log(nodes[1].position, bonds[0].broken, elasticEnergy);
 - `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. In explicit mode, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and by default the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Enable contact as described below to detect collisions between fragments.
 - Rust exposes `peridynamics::System::new(nodes, material, horizon, gravity)`, `step(dt, loads)` with a slice of force vectors, and the cached `response()`. Invalid steps leave the full state unchanged.
 
+#### Generating particle clouds
+
+Run `node fill.mjs > fill.csv` to inspect the original fracture-demo block and a rotated sphere. The block has 7,500 nodes, 2,210 exposed nodes and 61,499 bonds. Run `node block-impact.mjs > block-impact.csv` to simulate the initial 16 ms of the strike with the original block dimensions, material, sphere, floor and time step. The example checks the arrival time and momentum transfer. It uses the Rust contact solver and stops before floor impact. It does not establish numerical equivalence to the C++ trajectory.
+
+```js
+import { fillPeridynamics, createPeridynamics } from "./chrono.mjs";
+const cloud = await fillPeridynamics(source, {
+    type: "box", lengths: [3, 1.5, 3], spacing: 3 / 25,
+    position: [0, -3.4, 0], horizonFactor: 1.6, collisionFactor: 0.4,
+});
+const block = await createPeridynamics(source, {
+    ...cloud, young: 3e9, density: 1000, damping: 0.00001, maxStretch: 0.005,
+});
+```
+
+The returned `nodes`, `horizon` and `contact` can be edited before creating a system. Node volumes sum to the full volume of the shape. Set density to total mass divided by total volume. Horizon and contact radius default to 1.6 and 0.3 times spacing. The optional `position` and scalar-first quaternion `rotation` transform local samples to world space.
+
+| Type | Dimensions in meters | Sampling and boundaries |
+| --- | --- | --- |
+| `box` | Full `lengths` along X, Y and Z | Chrono's cell centers start half a spacing from each negative face. Counts truncate, leaving unused space at positive faces. The outer layers are exposed. |
+| `sphere` | `radius` | Keep cell centers strictly inside. Expose centers less than 0.866025 spacings from the surface. |
+| `cylinder` | `radius` and full `height` along local Z | The general grid sampler fits the bounding dimensions and clips to the cylinder. Set boundary flags manually. |
+| `points` | Array of local XYZ `points` and total `volume` in m³ | Keep input order. Set boundary flags manually. |
+
+Box `randomness` from 0 to 1 adds a positive random offset along each local axis, scaled by spacing. A 32-bit `seed` makes this repeatable with the Rust generator. The sequence can differ from C++. Clouds are limited to 100,000 distinct nodes. Sphere and cylinder grids allow up to 800,000 candidates before clipping.
+
+Rust provides `peridynamics::Fill::new(spacing).generate(shape)` with `Shape::Box`, `Sphere`, `Cylinder` and `Points`. Pass the returned nodes and horizon to the system constructor. Use `cloud.collision_radius` when enabling contact.
+
 #### Implicit bonds and partial fracture
 
 Run `node implicit-bond.mjs > implicit-bond.csv` to compare a stiff damped oscillator with the analytical backward Euler and continuous solutions. The example separates energy lost to the damper from numerical damping. A large step can remain stable while significantly suppressing oscillations. Check accuracy by repeating with smaller steps.

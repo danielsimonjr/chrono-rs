@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -965,6 +965,51 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
             near(nodes[i].velocity[j], drift[j] + x * speed);
         }));
     }
+}
+
+{
+    const fill = options => fillPeridynamics(module, { spacing: 0.5, ...options });
+    const box = { type: "box", lengths: [1.5, 1.5, 1.5] };
+    const cube = await fill(box);
+    assert.equal(cube.nodes.length, 27);
+    assert.equal(cube.nodes.filter(node => node.boundary).length, 26);
+    assert.deepEqual(cube.nodes[13], { position: [0, 0, 0], volume: 0.125, boundary: false });
+    near(cube.horizon, 0.8);
+    near(cube.contact.radius, 0.15);
+    const jitter = { ...box, randomness: 0.75, seed: 0xffffffff };
+    const sample = await fill(jitter);
+    assert.deepEqual(sample, await fill(jitter));
+    assert.notDeepEqual(sample, await fill({ ...jitter, seed: 42 }));
+
+    const ball = await fill({ type: "sphere", radius: 1 });
+    assert.equal(ball.nodes.length, 32);
+    assert.equal(ball.nodes.filter(node => node.boundary).length, 24);
+    near(ball.nodes.reduce((sum, node) => sum + node.volume, 0), 4 * Math.PI / 3);
+    const cylinder = await fill({ type: "cylinder", radius: 1, height: 2 });
+    assert.equal(cylinder.nodes.length, 65);
+    assert.ok(cylinder.nodes.every(node => !node.boundary));
+    near(cylinder.nodes.reduce((sum, node) => sum + node.volume, 0), 2 * Math.PI);
+    const cloud = await fill({ type: "points", points: [[0, 0, 0], [0.5, 0, 0]], volume: 4,
+        position: [1, 2, 3], rotation: [0.5, 0.5, 0.5, 0.5], horizonFactor: 2, collisionFactor: 0.25 });
+    assert.deepEqual(cloud, { horizon: 1, contact: { radius: 0.125 }, nodes: [
+        { position: [1, 2, 3], volume: 2, boundary: false },
+        { position: [1, 2.5, 3], volume: 2, boundary: false },
+    ] });
+    for (const shape of [cube, ball, cylinder, cloud]) {
+        const model = await createPeridynamics(module, { ...shape, young: 10, density: 2 });
+        assert.equal(model.step(0.01), 0);
+        assert.deepEqual(model.state().nodes.map(n => n.boundary), shape.nodes.map(n => n.boundary));
+        near(model.energy().total, 0);
+    }
+    for (const invalid of [
+        { type: "tube" }, { spacing: 0 }, { lengths: [0.1, 1, 1] }, { lengths: [100, 100, 100] },
+        { randomness: -0.1 }, { randomness: 1.1 }, { seed: 2 ** 32 }, { seed: 1.5 },
+        { type: "sphere", radius: 0 }, { type: "sphere", radius: 1, randomness: 0.5 },
+        { type: "cylinder", radius: 1, height: 0 }, { type: "cylinder", radius: -1, height: 2 },
+        { type: "points", points: [], volume: 1 }, { type: "points", points: new Array(100001), volume: 1 },
+        { type: "points", points: [[0, 0, 0]], volume: 0 }, { rotation: [0, 0, 0, 0] },
+        { position: [NaN, 0, 0] }, { horizonFactor: -1 }, { collisionFactor: 0 },
+    ]) await assert.rejects(fill({ ...box, ...invalid }), RangeError);
 }
 
 {

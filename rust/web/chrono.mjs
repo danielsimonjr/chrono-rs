@@ -631,6 +631,57 @@ function motionInput(wasm, ...vectors) {
     writeVectors(wasm, wasm.motion_input, ...vectors);
 }
 
+function periRotation(rotation) {
+    check(rotation?.length === 4);
+    const q = Array.from(rotation);
+    check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    return q;
+}
+
+// Generate a configuration for createPeridynamics. For supplied points,
+// volume is the total volume shared equally among the samples.
+export async function fillPeridynamics(source, { type, lengths, radius, height, points, volume,
+    spacing, position = [0, 0, 0], rotation = [1, 0, 0, 0], horizonFactor = 1.6,
+    collisionFactor = 0.3, randomness = 0, seed = 0 } = {}) {
+    check([spacing, horizonFactor, collisionFactor].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isFinite(randomness) && randomness >= 0 && randomness <= 1);
+    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+    check(type === "box" || randomness === 0);
+    const pose = [...vector(position), ...periRotation(rotation)];
+    let kind, shape;
+    if (type === "box") {
+        kind = 0;
+        shape = vector(lengths);
+        check(shape.every(x => x > 0));
+    } else if (type === "sphere" || type === "cylinder") {
+        kind = type === "sphere" ? 1 : 3;
+        check(Number.isFinite(radius) && radius > 0);
+        shape = [radius];
+        if (type === "cylinder") {
+            check(Number.isFinite(height) && height > 0);
+            shape.push(height);
+        }
+    } else {
+        kind = 2;
+        check(type === "points" && Array.isArray(points) && points.length > 0 && points.length <= 100000);
+        check(Number.isFinite(volume) && volume > 0);
+        shape = new Float64Array(1 + 3 * points.length);
+        shape[0] = volume;
+        for (let i = 0; i < points.length; i++) shape.set(vector(points[i]), 1 + 3 * i);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, pose, shape);
+    const size = wasm.peri_fill(kind, spacing, horizonFactor, collisionFactor, randomness, seed);
+    const count = (size - 2) / 5;
+    check(Number.isInteger(count) && count > 0 && count <= 100000);
+    const data = geometryResult(wasm, size);
+    const nodes = Array.from({ length: count }, (_, i) => {
+        const k = 2 + 5 * i;
+        return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0 };
+    });
+    return { nodes, horizon: data[0], contact: { radius: data[1] } };
+}
+
 function packObstacles(obstacles) {
     check(Array.isArray(obstacles) && obstacles.length <= 256);
     const data = new Float64Array(12 * obstacles.length);
@@ -645,10 +696,8 @@ function packObstacles(obstacles) {
             check(obstacle.type === "box");
             const lengths = vector(obstacle.lengths);
             const { rotation = [1, 0, 0, 0] } = obstacle;
-            check(lengths.every(x => x > 0) && rotation?.length === 4);
-            const q = Array.from(rotation);
-            check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
-            data.set([1, ...position, ...lengths, ...q, 0], 12 * i);
+            check(lengths.every(x => x > 0));
+            data.set([1, ...position, ...lengths, ...periRotation(rotation), 0], 12 * i);
         }
     }
     return data;

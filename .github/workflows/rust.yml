@@ -65,6 +65,8 @@ jobs:
           node plastic-impact.mjs > ../plastic-impact.csv
           node implicit-bond.mjs > ../implicit-bond.csv
           node striker.mjs > ../striker.csv
+          node fill.mjs > ../fill.csv
+          node block-impact.mjs > ../block-impact.csv
           node striker.mjs --compare > ../bond-energy.csv
           node fragments.mjs > ../fragments.csv
           node fracture.mjs > ../fracture.csv
