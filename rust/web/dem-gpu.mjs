@@ -4,8 +4,15 @@ import { shader } from "./dem-shader.mjs";
 
 export async function gpuSolver(options, initial, providedDevice) {
     const { radius, mass, stiffness, damping, gravity, min, max } = options;
+    const material = options.materialParameters;
+    if (material != null && (material.length !== 6 || !Array.from(material).every((v, i) =>
+        Number.isFinite(v) && (i % 3 === 2 ? v <= 0 : Math.fround(v) > 0)))) {
+        throw new RangeError("Invalid DEM material parameters");
+    }
     const { coefficient = 0, stiffness: kt = 0, damping: gamma = 0, mode = "single" } = options.friction ?? {};
-    if (!["single", "multi"].includes(mode) || (mode === "multi" && !(Math.fround(kt) > 0))) {
+    if (!["single", "multi"].includes(mode)
+        || (material && coefficient > 0 && mode !== "multi")
+        || (!material && mode === "multi" && !(Math.fround(kt) > 0))) {
         throw new RangeError("Invalid DEM friction mode or tangential stiffness");
     }
     const multi = mode === "multi" && Math.fround(coefficient) > 0;
@@ -13,8 +20,10 @@ export async function gpuSolver(options, initial, providedDevice) {
     if (![pair, wall].every(x => Number.isFinite(x) && x >= 0)) {
         throw new RangeError("Invalid DEM rolling resistance");
     }
+    const [pairE, pairG, pairBeta, wallE, wallG, wallBeta] = material ?? [0, 0, 0, 0, 0, 0];
     const params = new Float32Array([radius, mass, stiffness, damping, ...gravity, 0, ...min, pair, ...max, wall,
-        coefficient, kt, gamma, Number(multi)]);
+        coefficient, kt, gamma, Number(multi),
+        pairE, pairG, pairBeta, radius / 2, wallE, wallG, wallBeta, radius]);
     const count = initial.length / 6;
     // Each particle owns one row of ordered pair displacements plus six walls.
     // Bound both GPU copies together to 64 MiB. Single-step uses a dummy vec4.
@@ -23,7 +32,7 @@ export async function gpuSolver(options, initial, providedDevice) {
         throw new RangeError("WebGPU multi-step DEM history exceeds 64 MiB");
     }
     const { spins } = options;
-    if ((spins !== undefined && spins.length !== 3 * count) || params.subarray(16).some(x => x < 0)) {
+    if ((spins !== undefined && spins.length !== 3 * count) || params.subarray(16, 19).some(x => x < 0)) {
         throw new RangeError("Invalid DEM spin or friction");
     }
     // Each storage record contains three aligned vec4s. Public snapshots

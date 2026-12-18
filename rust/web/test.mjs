@@ -376,6 +376,40 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 }
 
 {
+    const material = { young: 2e6, poisson: 0.25, restitution: 0.8 };
+    const config = { radius: 0.1, mass: 1, gravity: [0, 0, 0], material,
+        min: [-1, -1, 0], max: [1, 1, 2],
+        particles: [{ position: [0, 0, 0.099], velocity: [0.1, 0, 0] }] };
+    const create = options => createDem(module, { ...config, ...options });
+    for (const invalid of [
+        { stiffness: 1 }, { damping: 0 }, { material: undefined, wallMaterial: material, stiffness: 100 },
+        { material: null }, { material: { ...material, young: 0 } }, { wallMaterial: {} },
+        { material: { ...material, poisson: 0.5 } }, { wallMaterial: { ...material, restitution: 2 } },
+        { friction: {} }, { friction: { coefficient: -1 } }, { friction: { coefficient: NaN } },
+        { friction: { coefficient: 0.3, stiffness: 1 } }, { friction: { coefficient: 0.3, damping: 0 } },
+        { friction: { coefficient: 0.3, mode: "single" } },
+    ]) await assert.rejects(create(invalid), RangeError);
+
+    const free = await create({});
+    const same = await create({ wallMaterial: material });
+    const softer = await create({ wallMaterial: { ...material, young: 1e6 } });
+    const rough = await create({ friction: { coefficient: 0.4 } });
+    const multi = await create({ friction: { coefficient: 0.4, mode: "multi" } });
+    await Promise.all([free, same, softer, rough, multi].map(sim => sim.step(0.0001)));
+    assert.deepEqual(free.checkpoint(), same.checkpoint());
+    assert.deepEqual(rough.checkpoint(), multi.checkpoint());
+    assert.ok(free.particle(0).velocity[2] > softer.particle(0).velocity[2]);
+    assert.equal(free.particle(0).velocity[0], 0.1);
+    assert.ok(rough.particle(0).velocity[0] < 0.1);
+    assert.ok(rough.angularVelocity(0)[1] > 0);
+    const replay = await resumeDem(module, rough.checkpoint());
+    await Promise.all([rough.step(0.0001, 5), replay.step(0.0001, 5)]);
+    assert.deepEqual(replay.snapshot(), rough.snapshot());
+    assert.deepEqual(replay.angularVelocity(0), rough.angularVelocity(0));
+    assert.deepEqual(replay.checkpoint(), rough.checkpoint());
+}
+
+{
     // Isolate a rolling wall contact from a pair of touching spheres.
     // Neither needs tangential sliding friction.
     const config = { radius: 1, mass: 2, stiffness: 200, gravity: [0, 0, 0],

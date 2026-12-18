@@ -36,6 +36,7 @@ jobs:
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node rebound.mjs > ../rebound.csv
           node coast.mjs > ../coast.csv
           node shear.mjs > ../shear.csv
           node rolling.mjs > ../rolling.csv

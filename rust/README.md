@@ -416,7 +416,7 @@ branch.step(0.001);
 
 - Standalone rigid systems, shaft trains and PID controllers provide `checkpoint()` and `restore(bytes)`. The returned Uint8Array is an independent copy. Restore replaces the entire model and its state after validation. Use body, joint, shaft and link IDs from the saved model. Invalid data throws a RangeError and leaves the instance unchanged.
 - Rigid snapshots include joints, drives, winding history, pending loads, contact settings and previous drive reactions. Saving a rigid system temporarily rebuilds a second system to validate the file. Shaft snapshots preserve the unloaded phases and clutch settings. PID snapshots retain gains, integral history and cached output.
-- On the Wasm granular backend, use `const replay = await resumeDem(source, grains.checkpoint())` after the current batch finishes. The checkpoint includes parameters, particle spins, wall reactions and any tangential spring history. Older readers can open files saved without friction, rolling resistance or nonzero spin. The separate `snapshot()` method returns only particle coordinates and velocities. WebGPU and coupled simulations have no checkpoint API for their full state.
+- On the Wasm granular backend, use `const replay = await resumeDem(source, grains.checkpoint())` after the current batch finishes. The checkpoint includes parameters, particle spins, wall reactions and any tangential spring history. Older readers can open coefficient-based files saved without friction, rolling resistance or nonzero spin. The separate `snapshot()` method returns only particle coordinates and velocities. WebGPU and coupled simulations have no checkpoint API for their full state.
 - Native Rust provides `checkpoint` and `from_checkpoint` on `physics::System`, `dem::Dem` and `controller::Pid`. Use `shaft::checkpoint::save` and `shaft::checkpoint::load` for trains. The Rust port uses a versioned little-endian binary format distinct from C++ Chrono's ASCII checkpoints. A CRC-32 detects accidental damage. Use trusted checkpoint sources because the checksum does not authenticate files.
 - To verify the exchange from the repository root after building Wasm, run
 
@@ -573,7 +573,7 @@ const [leftReal, rightReal] = model.expand(response.real);
 
 ### Granular particles
 
-Use `createDem` from `chrono.mjs` for equal spheres in a closed, stationary box. The six walls use the same compliant Hertz law and signed normal damping as the particles. Supply radius in metres, mass per particle in kg, stiffness in N/m and damping in inverse seconds. Choose a step small enough to resolve collisions.
+Use `createDem` from `chrono.mjs` for equal spheres in a closed, stationary box. The six walls use the same compliant Hertz law and signed normal damping as the particles. Supply radius in metres and mass per particle in kg. Choose either explicit stiffness in N/m and damping in inverse seconds or elastic material properties. Choose a step small enough to resolve collisions.
 
 ```js
 import { createDem } from "./chrono.mjs";
@@ -587,6 +587,30 @@ await grains.step(0.0001, 100);
 console.log(grains.time, grains.particle(1));
 grains.dispose();
 ```
+
+#### Material-based contacts
+
+Run `node rebound.mjs > rebound.csv` to compare head-on sphere collisions and wall impacts at three restitution settings and two time steps. To use the material model, omit the explicit stiffness and damping options.
+
+```js
+const impact = await createDem(source, {
+    radius: 0.05, mass: 0.2, gravity: [0, 0, 0],
+    min: [-1, -1, 0], max: [1, 1, 1],
+    material: { young: 1e8, poisson: 0.25, restitution: 0.8 },
+    wallMaterial: { young: 2e8, poisson: 0.3, restitution: 0.6 },
+    friction: { coefficient: 0.35 },
+    particles: [{ position: [0, 0, 0.05], velocity: [0.1, 0, -1] }],
+});
+await impact.step(1e-6, 4000);
+console.log(impact.particle(0));
+impact.dispose();
+```
+
+- Young's modulus is positive in Pa. Poisson's ratio is strictly between −1 and 0.5. Restitution ranges from 0 to 1. The damping calculation uses the smaller restitution of the two materials, floored at 10⁻⁷ before taking its logarithm. Walls default to the sphere material.
+- Hertz normal stiffness and Mindlin shear stiffness vary with overlap. The effective radius and mass are halved for pairs. A positive friction coefficient enables multi-step shear history with material-derived stiffness and damping. Omit friction for normal contact alone. Rolling resistance remains independently configurable and uses the same speed cutoff in both models.
+- In Rust, pass two `dem::Material` values and a friction coefficient to `Dem::from_materials` or `set_materials`. Replacing materials clears shear history. `material_parameters()` returns the effective Young's modulus, shear modulus and damping parameter for each contact type. WebGPU uses the same values in single precision.
+
+#### Sliding and rolling
 
 Run `node rolling.mjs > rolling.csv` to compare a sliding sphere on a rough floor with a frictionless control. The example checks the transition to rolling against the impulse needed to eliminate slip.
 
@@ -747,7 +771,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Linear systems up to 256 coordinates per component and assembled model. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
-| chrono_dem | Equal spheres with spin, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
+| chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |

@@ -1,12 +1,14 @@
 //! Discrete element method for equal spheres in a stationary box.
 //!
-//! The Hertz spring and normal damping terms follow the coefficient-based
+//! The Hertz spring and normal damping terms follow the coefficient-based and material-based
 //! contacts in `src/chrono_dem/gpu/ChDemSMC.cuh` and the plane boundaries in
 //! `ChDemBoundaryConditions.cuh`. This CPU path uses SI units and doubles.
 //! Wall contacts are compliant. Choose a step small enough to resolve each
 //! collision, since a large step can tunnel through neighboring particles.
 
+mod material;
 use crate::{math::Vec3, neighbors::NeighborGrid};
+pub use material::Material;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,6 +113,8 @@ pub struct Dem {
     min: Vec3,
     max: Vec3,
     time: f64,
+    materials: Option<([Material; 2], f64)>,
+    effective: Option<[material::Effective; 2]>,
     friction: Option<Friction>,
     rolling: [f64; 2],
     multi_step: bool,
@@ -163,6 +167,8 @@ impl Dem {
             min,
             max,
             time: 0.,
+            materials: None,
+            effective: None,
             friction: None,
             rolling: [0.; 2],
             multi_step: false,
@@ -190,11 +196,13 @@ impl Dem {
         Some(id)
     }
 
-    /// Enable single-step friction. A zero coefficient restores free sliding.
+    /// Enable single-step friction for a coefficient-based model.
+    /// Material-based models derive their shear law from the materials. A zero coefficient restores free sliding.
     pub fn set_friction(&mut self, friction: Friction) -> bool {
-        if [friction.coefficient, friction.stiffness, friction.damping]
-            .iter()
-            .any(|&x| x < 0. || !x.is_finite())
+        if self.materials.is_some()
+            || [friction.coefficient, friction.stiffness, friction.damping]
+                .iter()
+                .any(|&x| x < 0. || !x.is_finite())
         {
             return false;
         }
@@ -292,9 +300,22 @@ impl Dem {
                            relative: Vec3,
                            effective_mass: f64,
                            arm: Vec3| {
-            let hertz = (overlap / radius).sqrt();
             let speed = relative.dot(normal);
-            let load = hertz * (self.stiffness * overlap - self.damping * effective_mass * speed);
+            let (load, friction, hertz) =
+                if let (Some(properties), Some((_, mu))) = (self.effective, self.materials) {
+                    let (law, effective_radius) = match key {
+                        Contact::Pair(..) => (properties[0], radius / 2.),
+                        Contact::Wall(..) => (properties[1], radius),
+                    };
+                    let (load, friction) =
+                        law.response(effective_radius, effective_mass, overlap, speed, mu)?;
+                    (load, friction, 1.)
+                } else {
+                    let scale = (overlap / radius).sqrt();
+                    let load =
+                        scale * (self.stiffness * overlap - self.damping * effective_mass * speed);
+                    (load, self.friction, scale)
+                };
             let (mine, other, coefficient) = match key {
                 Contact::Pair(i, j) => (self.spins[i], self.spins[j], self.rolling[0]),
                 Contact::Wall(i, _) => (self.spins[i], Vec3::ZERO, self.rolling[1]),
@@ -304,7 +325,7 @@ impl Dem {
                 shear_torque: Vec3::ZERO,
                 rolling_torque: rolling_torque(coefficient, load, arm, other - mine)?,
             };
-            let Some(f) = self.friction.filter(|f| f.coefficient > 0.) else {
+            let Some(f) = friction.filter(|f| f.coefficient > 0.) else {
                 return Ok(result);
             };
             let slip = relative - normal * speed + (mine + other).cross(arm);

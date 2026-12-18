@@ -1,6 +1,6 @@
 use super::geometry::DATA;
 use crate::{
-    dem::{Dem, Friction},
+    dem::{Dem, Friction, Material},
     math::Vec3,
 };
 use std::cell::RefCell;
@@ -44,6 +44,46 @@ pub extern "C" fn dem_add(x: f64, y: f64, z: f64, u: f64, v: f64, w: f64) -> boo
         s.as_mut()
             .and_then(|sim| sim.add_particle(Vec3::new(x, y, z), Vec3::new(u, v, w)))
             .is_some()
+    })
+}
+
+/// Configure both contact types and share the six derived material
+/// parameters with the WebGPU backend through the common output buffer.
+#[no_mangle]
+pub extern "C" fn dem_material(
+    young: f64,
+    poisson: f64,
+    restitution: f64,
+    wall_young: f64,
+    wall_poisson: f64,
+    wall_restitution: f64,
+    coefficient: f64,
+) -> usize {
+    let sphere = Material {
+        young,
+        poisson,
+        restitution,
+    };
+    let wall = Material {
+        young: wall_young,
+        poisson: wall_poisson,
+        restitution: wall_restitution,
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        let Some(sim) = slot else {
+            return 0;
+        };
+        if !sim.set_materials(sphere, wall, coefficient) {
+            return 0;
+        }
+        let Some(params) = sim.material_parameters() else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(params);
+            out.len()
+        })
     })
 }
 

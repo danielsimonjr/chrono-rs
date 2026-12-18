@@ -165,10 +165,12 @@ const assert = require("node:assert/strict");
             const single = await createDem(source, historyOptions);
             const reference = await createDem(source, multiOptions);
             const multi = await createDem(source, {...multiOptions, backend: "webgpu", device});
-            const state = sim => [
-                ...sim.snapshot(),
-                ...historyOptions.particles.flatMap((_, i) => sim.angularVelocity(i)),
-            ];
+            function state(sim) {
+                const values = Array.from(sim.snapshot());
+                const count = values.length / 6;
+                for (let i = 0; i < count; i++) values.push(...sim.angularVelocity(i));
+                return values;
+            }
             let historyError = 0;
             try {
                 for (const n of [1, 3, 4, 2]) {
@@ -206,8 +208,85 @@ const assert = require("node:assert/strict");
                 reference.dispose();
                 multi.dispose();
             }
+
+            // Material contact derives normal and tangential coefficients from
+            // the two surfaces. No explicit spring or damping settings apply.
+            const material = { young: 2e5, poisson: 0.25, restitution: 0.8 };
+            const wallMaterial = { young: 8e5, poisson: 0.3, restitution: 0.6 };
+            const materialOptions = {
+                material, radius: options.radius, mass: options.mass,
+                min: options.min, max: options.max, gravity: [0, 0, 0],
+            };
+            async function materialRun(contact, dt, batches, tolerance, verify) {
+                const settings = {...materialOptions, ...contact};
+                const wasm = await createDem(source, settings);
+                const webgpu = await createDem(source, {...settings, backend: "webgpu", device});
+                let error = 0;
+                try {
+                    for (const n of batches) {
+                        await Promise.all([wasm.step(dt, n), webgpu.step(dt, n)]);
+                        const actual = state(webgpu), expected = state(wasm);
+                        if (actual.length !== 9 * contact.particles.length || expected.length !== actual.length) {
+                            throw new Error("Missing material DEM state");
+                        }
+                        expected.forEach((v, i) => {
+                            const delta = Math.abs(v - actual[i]);
+                            if (!(delta < tolerance)) {
+                                throw new Error(`Material batch ${n}, component ${i}: GPU ${actual[i]} vs Wasm ${v}`);
+                            }
+                            error = Math.max(error, delta);
+                        });
+                        for (const sim of [wasm, webgpu]) verify(sim, n);
+                    }
+                    return error;
+                } finally {
+                    wasm.dispose();
+                    webgpu.dispose();
+                }
+            }
+            // Initial normal speeds are zero, so each first impulse is purely Hertzian.
+            const materialDt = 0.0001;
+            const compliance = m => (1 - m.poisson ** 2) / m.young;
+            const hertz = (other, radius) => 4 / 3 * Math.sqrt(radius * overlap) * overlap /
+                (compliance(material) + compliance(other));
+            const materialError = await materialRun({
+                particles: historyOptions.particles, wallMaterial, friction: { coefficient: 0.6 },
+            }, materialDt, [1, 3, 5], 1e-4, (sim, n) => {
+                if (n === 1) {
+                    const force = speed => speed * options.mass / materialDt;
+                    const pair = hertz(material, options.radius / 2);
+                    const wall = hertz(wallMaterial, options.radius);
+                    if (Math.abs(force(-sim.particle(0).velocity[0]) / pair - 1) > 1e-5 ||
+                        Math.abs(force(sim.particle(2).velocity[2]) / wall - 1) > 1e-5) {
+                        throw new Error(`Incorrect Hertz contact force on ${sim.backend}`);
+                    }
+                }
+                if (!(sim.angularVelocity(0)[2] < 2 && sim.angularVelocity(1)[2] < 0 &&
+                    sim.angularVelocity(2)[1] > 0)) {
+                    throw new Error(`Missing material shear torque on ${sim.backend}`);
+                }
+            });
+
+            // Both contacts begin at tangency, closing at 1 m/s. In the absence
+            // of gravity or friction, the outgoing speeds should approach e.
+            const reboundError = await materialRun({
+                particles: [
+                    { position: [-0.125, 0, 1], velocity: [0.5, 0, 0] },
+                    { position: [0.125, 0, 1], velocity: [-0.5, 0, 0] },
+                    { position: [1, 0, 0.125], velocity: [0, 0, -1] },
+                ],
+            }, 0.00025, [256], 5e-4, sim => {
+                const [a, b, floor] = [0, 1, 2].map(i => sim.particle(i));
+                const pairSpeed = b.velocity[0] - a.velocity[0];
+                if (b.position[0] - a.position[0] <= 2 * options.radius || floor.position[2] <= options.radius ||
+                    Math.abs(pairSpeed - material.restitution) > 0.01 ||
+                    Math.abs(floor.velocity[2] - material.restitution) > 0.01) {
+                    throw new Error(`Unexpected rebound on ${sim.backend}: pair ${pairSpeed}, wall ${floor.velocity[2]}`);
+                }
+            });
             device.destroy();
-            return { maxError, pairError, wallError, rollingError, historyError, fallback: adapter.info.isFallbackAdapter };
+            return { maxError, pairError, wallError, rollingError, historyError,
+                materialError, reboundError, fallback: adapter.info.isFallbackAdapter };
         });
         console.log(result);
         assert.ok(result.maxError < 0.0001);

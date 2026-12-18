@@ -1,6 +1,6 @@
 //! Produce native DEM checkpoints for the Wasm replay in tests/grains.mjs.
 use chrono_rs::{
-    dem::{Dem, Friction},
+    dem::{Dem, Friction, Material},
     math::Vec3,
 };
 use std::{env, fs, path::PathBuf};
@@ -18,12 +18,24 @@ fn main() {
         sim.add_particle(Vec3::new(x, 0.5, 0.049), Vec3::Y).unwrap();
     }
     assert!(sim.set_angular_velocity(0, 5. * Vec3::Z));
-    for mode in ["single", "multi", "rolling"] {
+    for mode in ["single", "multi", "rolling", "material"] {
         let mut sim = sim.clone();
         if mode == "rolling" {
             assert!(sim.set_rolling_resistance(0.01, 0.02));
         }
-        if mode != "single" {
+        if mode == "material" {
+            let sphere = Material {
+                young: 1e6,
+                poisson: 0.25,
+                restitution: 0.85,
+            };
+            let wall = Material {
+                young: 2e6,
+                poisson: 0.3,
+                restitution: 0.65,
+            };
+            assert!(sim.set_materials(sphere, wall, friction.coefficient));
+        } else if mode != "single" {
             assert!(sim.set_multi_step_friction(friction));
         } else {
             assert!(sim.set_friction(friction));

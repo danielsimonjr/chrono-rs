@@ -20,6 +20,10 @@ struct Parameters {
     upper: vec3<f32>,
     wallRolling: f32,
     friction: vec4<f32>, // coefficient, tangential stiffness, damping, multi-step flag
+    // Effective Young and shear moduli, restitution beta, effective radius.
+    // A zero Young modulus selects the coefficient-based law.
+    pairMaterial: vec4<f32>,
+    wallMaterial: vec4<f32>,
 }
 
 @group(0) @binding(0) var<storage, read> particles: array<Particle>;
@@ -53,18 +57,38 @@ struct Contact {
 // Hertz normal load plus a tangential spring and damper.
 fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
            effectiveMass: f32, armLength: f32, spin: vec3<f32>, otherSpin: vec3<f32>,
-           rolling: f32, slot: u32) -> Contact {
+           rolling: f32, material: vec4<f32>, slot: u32) -> Contact {
     var result: Contact;
     if (overlap <= 0.0) {
         clearContact(slot);
         return result;
     }
     let speed = dot(relativeVelocity, normal);
-    let spring = params.stiffness * overlap;
-    let damper = params.damping * effectiveMass * speed;
-    let scale = sqrt(overlap / params.radius);
-    // Retain signed damping during separation, as on the CPU.
-    let load = scale * (spring - damper);
+    var scale = 1.0;
+    var load: f32;
+    var kt = params.friction.y;
+    var damping = params.friction.z * effectiveMass;
+    if (material.x > 0.0) {
+        // ChDemSMC.cuh and ChDemHelpers.cuh include the Hertz factor
+        // directly in the stiffnesses for the material-based law.
+        let q = sqrt(overlap * material.w);
+        let sn = 2.0 * material.x * q;
+        let beta = material.z;
+        let massFactor = (5.0 / 6.0) * effectiveMass;
+        load = (2.0 / 3.0) * sn * overlap + 2.0 * beta * sqrt(massFactor * sn) * speed;
+        kt = 8.0 * material.y * q;
+        damping = -2.0 * beta * sqrt(massFactor * kt);
+        if (!finite(vec3<f32>(load, kt, damping)) || kt <= 0.0) {
+            result.invalid = true;
+            return result;
+        }
+    } else {
+        let spring = params.stiffness * overlap;
+        let damper = params.damping * effectiveMass * speed;
+        scale = sqrt(overlap / params.radius);
+        // Retain signed damping during separation, as on the CPU.
+        load = scale * (spring - damper);
+    }
     result.force = normal * load;
     let arm = -normal * armLength;
     if (params.friction.x > 0.0) {
@@ -77,8 +101,6 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
             return result;
         }
         let limit = params.friction.x * abs(load);
-        let kt = params.friction.y;
-        let damping = params.friction.z * effectiveMass;
         var tangent = vec3<f32>(0.0);
         if (params.friction.w > 0.0) {
             // ChDemHelpers.cuh: transport the spring to the new tangent plane,
@@ -168,7 +190,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let pair = contact(normal, diameter - distanceToCenter,
                            v - particles[j].velocity.xyz, 0.5 * params.mass,
                            0.5 * distanceToCenter, spin, particles[j].spin.xyz,
-                           params.pairRolling, row + j);
+                           params.pairRolling, params.pairMaterial, row + j);
         if (pair.invalid) {
             reject(i);
             return;
@@ -185,9 +207,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let highGap = params.upper[axis] - x[axis];
         let wall = row + count + axis * 2u;
         let low = contact(inward, params.radius - lowGap, v, params.mass, lowGap,
-                          spin, vec3<f32>(0.0), params.wallRolling, wall);
+                          spin, vec3<f32>(0.0), params.wallRolling, params.wallMaterial, wall);
         let high = contact(-inward, params.radius - highGap, v, params.mass, highGap,
-                           spin, vec3<f32>(0.0), params.wallRolling, wall + 1u);
+                           spin, vec3<f32>(0.0), params.wallRolling, params.wallMaterial, wall + 1u);
         if (low.invalid || high.invalid) {
             reject(i);
             return;

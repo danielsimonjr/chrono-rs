@@ -963,18 +963,44 @@ export async function createSoilNode(source, { kPhi = 2e6, kC = 0, n = 1.1, cohe
     };
 }
 
+function demMaterial(material) {
+    check(material !== null && typeof material === "object");
+    const values = [material.young, material.poisson, material.restitution];
+    check(values.every(Number.isFinite));
+    return values;
+}
+
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
-export async function createDem(source, { radius, mass, stiffness, damping = 0, gravity = [0, 0, -9.81],
-    min, max, particles, friction, rollingResistance, backend = "wasm", device }) {
+export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
+    min, max, particles, material, wallMaterial = material, friction, rollingResistance, backend = "wasm", device }) {
     const wasm = await instantiate(source);
     check(["wasm", "webgpu"].includes(backend) && particles.length > 0);
+    if (material !== undefined) {
+        // dem_init requires a positive stiffness until dem_material replaces the contact law.
+        check(stiffness === undefined && damping === undefined);
+        stiffness = 1;
+    } else {
+        check(wallMaterial === undefined);
+    }
+    if (damping === undefined) damping = 0;
     check([radius, mass, stiffness, damping].every(Number.isFinite));
     gravity = vector(gravity);
     min = vector(min);
     max = vector(max);
     check(wasm.dem_init(radius, mass, stiffness, damping, ...gravity, ...min, ...max));
-    if (friction !== undefined) {
+    let materialParameters;
+    if (material !== undefined) {
+        if (friction !== undefined) {
+            check(Number.isFinite(friction?.coefficient));
+            check(friction.stiffness === undefined && friction.damping === undefined);
+            check(friction.mode === undefined || friction.mode === "multi");
+        }
+        const coefficient = friction?.coefficient ?? 0;
+        const count = wasm.dem_material(...demMaterial(material), ...demMaterial(wallMaterial), coefficient);
+        materialParameters = geometryResult(wasm, count);
+        friction = { coefficient, mode: "multi" };
+    } else if (friction !== undefined) {
         check(friction !== null && typeof friction === "object");
         const { coefficient, stiffness, damping, mode = "single" } = friction;
         check(mode === "single" || mode === "multi");
@@ -1004,7 +1030,8 @@ export async function createDem(source, { radius, mass, stiffness, damping = 0, 
         data.set([...p, ...v], i * 6);
     }
     const gpu = backend === "webgpu" ? await (await import("./dem-gpu.mjs")).gpuSolver(
-        { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance }, data, device) : null;
+        { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance, materialParameters },
+        data, device) : null;
     return demApi(wasm, gpu, data);
 }
 

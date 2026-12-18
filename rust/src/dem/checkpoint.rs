@@ -1,7 +1,7 @@
 //! Restart the DEM solver from the last published state. The spatial grid,
 //! force accumulators and trial particles are rebuilt on the next step.
 
-use super::{Contact, Dem, Friction};
+use super::{Contact, Dem, Friction, Material};
 use crate::archive::{Reader, Writer};
 use crate::math::Vec3;
 
@@ -12,6 +12,7 @@ const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
 const HISTORY: u8 = 4;
 const ROLLING: u8 = 8;
+const MATERIALS: u8 = 16;
 // Contact kind, two u32 indices and the world-space tangential displacement.
 const CONTACT_BYTES: usize = 1 + 2 * 4 + 3 * 8;
 const PARTICLE_BYTES: usize = 6 * size_of::<f64>();
@@ -20,8 +21,9 @@ impl Dem {
     /// Save parameters, time, wall reactions and particles in stable ID order.
     /// Multi-step friction also preserves the previous contact displacements.
     /// Rolling resistance coefficients are stored only when enabled.
-    /// Without friction, rolling resistance or spin, the original
-    /// frictionless format is preserved byte for byte.
+    /// Material mode stores sphere and wall properties independently.
+    /// The default coefficient model with no friction, rolling resistance
+    /// or spin preserves the original format byte for byte.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
         w.f64(self.radius)?;
@@ -41,7 +43,7 @@ impl Dem {
             w.vec3(p.velocity)?;
         }
         if self.spins.len() != self.particles.len()
-            || (self.multi_step && self.friction.is_none())
+            || (self.multi_step && self.friction.is_none() && self.materials.is_none())
             || (!self.multi_step && !self.history.is_empty())
         {
             return None;
@@ -49,6 +51,12 @@ impl Dem {
         let mut flags = 0;
         if self.friction.is_some() {
             flags |= FRICTION;
+        }
+        if let Some((_, coefficient)) = self.materials {
+            if self.friction.is_some() || self.multi_step != (coefficient > 0.) {
+                return None;
+            }
+            flags |= MATERIALS;
         }
         if self.spins.iter().any(|&spin| spin != Vec3::ZERO) {
             flags |= SPINS;
@@ -68,6 +76,13 @@ impl Dem {
                 w.f64(friction.coefficient)?;
                 w.f64(friction.stiffness)?;
                 w.f64(friction.damping)?;
+            } else if let Some((materials, coefficient)) = self.materials {
+                for material in materials {
+                    w.f64(material.young)?;
+                    w.f64(material.poisson)?;
+                    w.f64(material.restitution)?;
+                }
+                w.f64(coefficient)?;
             }
             if flags & SPINS != 0 {
                 for &spin in &self.spins {
@@ -131,8 +146,9 @@ impl Dem {
             let flags = r.u8()?;
             let multi_step = flags & HISTORY != 0;
             if flags == 0
-                || flags & !(FRICTION | SPINS | HISTORY | ROLLING) != 0
-                || (multi_step && flags & FRICTION == 0)
+                || flags & !(FRICTION | SPINS | HISTORY | ROLLING | MATERIALS) != 0
+                || (multi_step && flags & (FRICTION | MATERIALS) == 0)
+                || (flags & FRICTION != 0 && flags & MATERIALS != 0)
             {
                 return None;
             }
@@ -148,6 +164,23 @@ impl Dem {
                     dem.set_friction(friction)
                 };
                 if !valid {
+                    return None;
+                }
+            } else if flags & MATERIALS != 0 {
+                let mut material = || {
+                    Some(Material {
+                        young: r.f64()?,
+                        poisson: r.f64()?,
+                        restitution: r.f64()?,
+                    })
+                };
+                let sphere = material()?;
+                let wall = material()?;
+                let coefficient = r.f64()?;
+                // Selecting a contact model resets shear history. Restore it
+                // only after validating and applying the material parameters.
+                if (coefficient > 0.) != multi_step || !dem.set_materials(sphere, wall, coefficient)
+                {
                     return None;
                 }
             }
@@ -177,7 +210,7 @@ impl Dem {
         }
         // Reactions are accumulated across contacts with signed normal
         // damping. Opposing normal terms can cancel while shear remains.
-        if dem.friction.is_none() {
+        if dem.friction.is_none() && dem.materials.is_none() {
             for (i, force) in dem.wall_forces.iter().enumerate() {
                 let axis = [Vec3::X, Vec3::Y, Vec3::Z][i / 2];
                 if force.cross(axis) != Vec3::ZERO {
@@ -307,6 +340,91 @@ mod tests {
         }
     }
 
+    const SPHERE: Material = Material {
+        young: 1e5,
+        poisson: 0.25,
+        restitution: 0.8,
+    };
+    const WALL: Material = Material {
+        young: 2e5,
+        poisson: 0.3,
+        restitution: 0.9,
+    };
+
+    #[test]
+    fn material_mode_replays_with_and_without_friction() {
+        for coefficient in [0., 0.45] {
+            let mut dem = setup();
+            assert!(dem.set_materials(SPHERE, WALL, coefficient));
+            assert!(dem.set_rolling_resistance(0.02, 0.03));
+            dem.add_particle(Vec3::X * 4.05, Vec3::Y).unwrap();
+            dem.add_particle(Vec3::X * 2.1, Vec3::ZERO).unwrap();
+            dem.step(1e-5).unwrap();
+            let bytes = dem.checkpoint().unwrap();
+            let mut restored = Dem::from_checkpoint(&bytes).unwrap();
+            assert!(restored.friction.is_none());
+            let ([sphere, wall], mu) = restored.materials.unwrap();
+            assert_eq!(
+                (sphere.young, wall.young, mu),
+                (SPHERE.young, WALL.young, coefficient)
+            );
+            assert_eq!(restored.multi_step, coefficient > 0.);
+            assert_eq!(restored.history, dem.history);
+            assert_eq!(restored.history.is_empty(), coefficient == 0.);
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            for _ in 0..4 {
+                dem.step(1e-5).unwrap();
+                restored.step(1e-5).unwrap();
+                assert_eq!(restored.checkpoint().unwrap(), dem.checkpoint().unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn changing_to_frictionless_material_preserves_last_shear_reaction() {
+        let mut dem = setup();
+        assert!(dem.set_friction(CONTACT));
+        dem.add_particle(Vec3::X * 4.25, Vec3::Y).unwrap();
+        dem.step(0.001).unwrap();
+        assert_ne!(dem.wall_forces[1].y, 0.);
+        assert!(dem.set_materials(SPHERE, WALL, 0.));
+        let restored = Dem::from_checkpoint(&dem.checkpoint().unwrap()).unwrap();
+        assert_eq!(restored.wall_forces, dem.wall_forces);
+    }
+
+    #[test]
+    fn rejects_conflicting_material_flags_and_invalid_values() {
+        let record = |flags, young, poisson, mu| {
+            let mut w = legacy_particle();
+            for byte in FRICTION_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.u8(flags).unwrap();
+            for x in [young, 0.25, 0.8, 2e5, poisson, 0.9, mu] {
+                w.f64(x).unwrap();
+            }
+            if flags & HISTORY != 0 {
+                w.usize(0).unwrap();
+            }
+            w.finish()
+        };
+        let valid = record(MATERIALS, 1e5, 0.3, 0.);
+        assert_eq!(
+            Dem::from_checkpoint(&valid).unwrap().checkpoint().unwrap(),
+            valid
+        );
+        for bytes in [
+            record(MATERIALS | FRICTION, 1e5, 0.3, 0.),
+            record(MATERIALS | HISTORY, 1e5, 0.3, 0.),
+            record(MATERIALS, 1e5, 0.3, 0.5),
+            record(MATERIALS, 1e5, 0.3, -1.),
+            record(MATERIALS, 0., 0.3, 0.),
+            record(MATERIALS, 1e5, 2., 0.),
+        ] {
+            assert!(Dem::from_checkpoint(&bytes).is_none());
+        }
+    }
+
     #[test]
     fn rolling_only_extension_can_be_removed_without_changing_legacy_bytes() {
         let legacy = legacy_particle().finish();
@@ -421,7 +539,8 @@ mod tests {
         for (flags, data) in [
             (0, &[][..]),
             (HISTORY, &[]),
-            (16, &[]),
+            (32, &[]),
+            (MATERIALS, &[]),
             (ROLLING, &[]),
             (ROLLING, &[0.1]),
             (ROLLING, &[0., 0.]),
