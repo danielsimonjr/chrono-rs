@@ -1,0 +1,188 @@
+//! Rotational spring-damper actuators following
+//! `src/chrono/physics/ChLinkRSDA.cpp`. A link applies a pair of torques.
+//! Use a separate revolute joint when the rotation axis must be constrained.
+
+use crate::{
+    math::{Quat, Vec3},
+    physics::Body,
+};
+use std::f64::consts::{PI, TAU};
+
+/// Coaxial rotational spring with a reference frame on each body.
+#[derive(Clone, Copy, Debug)]
+pub struct Link {
+    a: usize,
+    b: usize,
+    axis_a: Vec3,
+    reference_a: Vec3,
+    reference_b: Vec3,
+    stiffness: f64,
+    damping: f64,
+    preload: f64,
+    last_angle: f64,
+    turns: i64,
+}
+
+fn orientation(body: &Body) -> Option<Quat> {
+    let q = body.orientation;
+    (q.is_finite() && q.norm() >= f64::MIN_POSITIVE).then(|| q.normalized())
+}
+
+impl Link {
+    /// Set zero deflection at the supplied pose. The world axis follows body A
+    /// thereafter. Stiffness is in N m/rad and damping is in N m s/rad.
+    pub fn torsion(
+        a: usize,
+        b: usize,
+        axis_world: Vec3,
+        stiffness: f64,
+        damping: f64,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        if a == b
+            || !axis_world.is_finite()
+            || axis_world.norm() < f64::MIN_POSITIVE
+            || ![stiffness, damping]
+                .into_iter()
+                .all(|x| x.is_finite() && x >= 0.)
+        {
+            return None;
+        }
+        let qa = orientation(bodies.get(a)?)?.conjugate();
+        let qb = orientation(bodies.get(b)?)?.conjugate();
+        let axis = axis_world.normalized();
+        // Build a common transverse reference with a well-conditioned cross product.
+        let basis = if axis.x.abs() < 0.8 { Vec3::X } else { Vec3::Y };
+        let reference = axis.cross(basis).normalized();
+        Some(Self {
+            a,
+            b,
+            axis_a: qa.rotate(axis),
+            reference_a: qa.rotate(reference),
+            reference_b: qb.rotate(reference),
+            stiffness,
+            damping,
+            preload: 0.,
+            last_angle: 0.,
+            turns: 0,
+        })
+    }
+
+    /// Constant applied torque in N m. Positive is along the axis on body B.
+    pub fn with_preload(mut self, torque: f64) -> Option<Self> {
+        self.preload = torque;
+        torque.is_finite().then_some(self)
+    }
+
+    // Equivalent to ChLinkRSDA::CalcAngle on a common rotation axis.
+    // Project the second reference into the transverse frame of the first.
+    fn sample(&self, bodies: &[Body]) -> Option<(Vec3, f64, i64)> {
+        let qa = orientation(bodies.get(self.a)?)?;
+        let qb = orientation(bodies.get(self.b)?)?;
+        let axis = qa.rotate(self.axis_a);
+        let x = qa.rotate(self.reference_a);
+        let y = axis.cross(x);
+        let reference = qb.rotate(self.reference_b);
+        let (s, c) = (reference.dot(y), reference.dot(x));
+        if s.hypot(c) < 1e-12 {
+            return None;
+        }
+        let angle = s.atan2(c);
+        let delta = angle - self.last_angle;
+        let turns = if delta > PI {
+            self.turns.checked_sub(1)?
+        } else if delta < -PI {
+            self.turns.checked_add(1)?
+        } else {
+            self.turns
+        };
+        Some((axis, angle, turns))
+    }
+
+    /// Commit the winding count after a successful step. Each relative
+    /// increment must be smaller than π radians to resolve the turn direction.
+    /// Invalid or singular poses leave the previous winding count intact.
+    pub fn track(&mut self, bodies: &[Body]) {
+        if let Some((_, angle, turns)) = self.sample(bodies) {
+            self.last_angle = angle;
+            self.turns = turns;
+        }
+    }
+
+    /// Current deflection in radians, including completed turns.
+    pub fn angle(&self, bodies: &[Body]) -> Option<f64> {
+        let (_, angle, turns) = self.sample(bodies)?;
+        Some(angle + TAU * turns as f64)
+    }
+
+    /// World-space (body index, force, torque) for A and B. Sampling is
+    /// side-effect free so a rejected step cannot advance the turn counter.
+    pub fn loads(&self, bodies: &[Body]) -> Option<[(usize, Vec3, Vec3); 2]> {
+        let (axis, angle, turns) = self.sample(bodies)?;
+        let deflection = angle + TAU * turns as f64;
+        let rate = axis.dot(bodies[self.b].angular_velocity - bodies[self.a].angular_velocity);
+        let torque = axis * (self.preload - self.stiffness * deflection - self.damping * rate);
+        torque
+            .is_finite()
+            .then_some([(self.a, Vec3::ZERO, -torque), (self.b, Vec3::ZERO, torque)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pair() -> [Body; 2] {
+        [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::X).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn current_pose_is_rest_and_world_axis_follows_first_body() {
+        let mut bodies = pair();
+        bodies[0].orientation = Quat::from_axis_angle(Vec3::X, 0.4);
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::Y, -0.5);
+        let link = Link::torsion(0, 1, 2. * Vec3::Z, 10., 2., &bodies).unwrap();
+        assert!(link.loads(&bodies).unwrap()[1].2.norm() < 1e-12);
+        let rotate = Quat::from_axis_angle(Vec3::Y, PI / 2.);
+        bodies[0].orientation = rotate * bodies[0].orientation;
+        bodies[1].orientation =
+            rotate * Quat::from_axis_angle(Vec3::Z, 0.25) * bodies[1].orientation;
+        bodies[0].angular_velocity = Vec3::X;
+        bodies[1].angular_velocity = 3. * Vec3::X + Vec3::Y;
+        let [(a, fa, ta), (b, fb, tb)] = link.with_preload(1.).unwrap().loads(&bodies).unwrap();
+        assert_eq!((a, b), (0, 1));
+        assert_eq!((fa, fb), (Vec3::ZERO, Vec3::ZERO));
+        assert_eq!(ta, -tb);
+        assert!((tb + 5.5 * Vec3::X).norm() < 1e-12);
+    }
+
+    #[test]
+    fn winding_survives_reversal_and_repeated_trial_loads() {
+        let mut bodies = pair();
+        let mut link = Link::torsion(0, 1, Vec3::Z, 2., 0., &bodies).unwrap();
+        for i in (0..=20).chain((-20..20).rev()) {
+            let angle = i as f64 * 0.8;
+            bodies[1].orientation = Quat::from_axis_angle(Vec3::Z, angle);
+            let load = link.loads(&bodies).unwrap()[1].2;
+            assert!((load.z + 2. * angle).abs() < 1e-12);
+            assert_eq!(load, link.loads(&bodies).unwrap()[1].2);
+            link.track(&bodies);
+            assert!((link.angle(&bodies).unwrap() - angle).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn invalid_inputs_rejected() {
+        let bodies = pair();
+        assert!(Link::torsion(0, 0, Vec3::X, 1., 1., &bodies).is_none());
+        assert!(Link::torsion(0, 2, Vec3::X, 1., 1., &bodies).is_none());
+        assert!(Link::torsion(0, 1, Vec3::ZERO, 1., 1., &bodies).is_none());
+        assert!(Link::torsion(0, 1, Vec3::X, 1., -1., &bodies).is_none());
+        let link = Link::torsion(0, 1, Vec3::X, 1., 1., &bodies).unwrap();
+        assert!(link.with_preload(f64::NAN).is_none());
+        assert!(link.loads(&[]).is_none());
+    }
+}

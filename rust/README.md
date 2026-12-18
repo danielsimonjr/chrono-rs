@@ -55,6 +55,27 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
 
+### Rigid assemblies
+
+Run `node pendulum.mjs > pendulum.csv` in the package to reproduce the double pendulum from `utest_CH_double_pend.cpp`. Two 1 kg bodies pivot about parallel Z axes. The output records positions, velocity, mechanical energy and the gap at the moving hinge every 2 ms. The native integration test checks both joint solvers against an independent two-angle model over 5,000 steps.
+
+```js
+const world = await createSystem(source, [0, -10, 0]);
+const support = world.addBody({ fixed: true });
+const arm = world.addBody({ position: [0.5, 0, 0] });
+world.addRevolute(support, arm, [0, 0, 0], [0, 0, 1]);
+world.addTorsion(support, arm, [0, 0, 1], 5, 0.1);
+world.step(0.0002);
+console.log(world.pointToWorld(arm, [0.5, 0, 0]));
+```
+
+- `addSpherical(a, b, point)` keeps two anchors coincident. `addRevolute(a, b, point, axis)` also restricts rotation to the hinge axis. Specify both point and axis in world coordinates at assembly. `addWeld(a, b)` locks the current relative pose. Use small steps to limit drift from linearized projection.
+- `addSpringAt(a, b, localA, localB, length, stiffness, damping)` uses attachment points in each body's local frame. `addTorsion(a, b, axis, stiffness, damping, preload = 0)` uses a world axis that subsequently follows A and takes the current angle as rest. Positive preload applies torque to B along the axis. Pair it with a hinge for coaxial motion. Keep relative rotation below π per step for turn counting.
+- `setFriction(coefficient, slipSpeed = 0.2)` enables sliding friction for all rigid contacts. Tangential force magnitude is proportional to the normal force and tanh of tangential speed divided by slip speed in m/s. The default coefficient is zero. There is no static friction history.
+- `applyForceAt(id, force, point)` accumulates a load for the next step. `applyImpulseAt(id, impulse, point)` immediately changes velocities. Both take world coordinates. Constraints are enforced at the next step.
+- Use `pointToWorld`, `pointToLocal`, `directionToWorld` and `directionToLocal` with a body ID and vector. `velocityAt(id, point)` takes a world point. `linearMomentum(id)`, `angularMomentum(id)` about the body center and `kineticEnergy(id)` use the current velocities.
+- `massProperties()` combines every body including fixed supports. It returns total mass, center, world inertia about that center, ascending principal moments and corresponding axes as matrix columns. Rust's `composite::with_voids` also supports subtracting components.
+
 ### Truss analysis
 
 Use an independent mesh for pin-jointed bars. This example loads a node restrained in all three directions.
@@ -233,8 +254,8 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Frictionless sphere–sphere, sphere–cuboid and cuboid–cuboid contact with a linear penalty law. Dense overlaps may require quadratic storage. |
-| physics | Rigid bodies, forces, torques, spring dampers and center constraints | Diagonal local inertia. Guides leave rotation free. Distance constraints use a linearized velocity solve, so large steps can cause drift. |
+| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sphere–sphere, sphere–cuboid and cuboid–cuboid contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
+| physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges and welds | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, linear solids, static beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |

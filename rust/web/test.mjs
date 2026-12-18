@@ -334,4 +334,59 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     logger.add(0, [0, 0, 0]);
     near(logger.metrics().duration, 0.001);
 }
+
+{
+    const world = await createSystem(module);
+    const a = world.addBody({ position: [-1, 0, 0], fixed: true });
+    const b = world.addBody({ position: [1, 0, 0] });
+    const properties = world.massProperties();
+    near(properties.mass, 2);
+    assert.deepEqual(properties.center, [0, 0, 0]);
+    assert.deepEqual(properties.moments, [2, 4, 4]);
+    near(properties.inertia[1][1], 4);
+    world.applyImpulseAt(b, [0, 1, 0], [2, 0, 0]);
+    near(world.kineticEnergy(b), 1);
+    near(world.linearMomentum(b)[1], 1);
+    near(world.angularMomentum(b)[2], 1);
+    near(world.velocityAt(b, [2, 0, 0])[1], 2);
+    near(world.pointToLocal(b, [2, 0, 0])[0], 1);
+    world.addWeld(a, b);
+    world.step(0.001);
+    near(world.kineticEnergy(b), 0);
+}
+
+{
+    const world = await createSystem(module);
+    const pivot = world.addBody({ fixed: true });
+    const rotor = world.addBody({});
+    const z = [0, 0, 1], origin = [0, 0, 0];
+    assert.throws(() => world.addRevolute(pivot, rotor, origin, origin));
+    world.addRevolute(pivot, rotor, origin, z);
+    world.addTorsion(pivot, rotor, z, 10, 1, 2);
+    world.applyForceAt(rotor, [0, 1, 0], [1, 0, 0]);
+    world.step(0.01);
+    near(world.state(rotor).angularVelocity[2], 0.03);
+    near(world.directionToWorld(rotor, [1, 0, 0])[1], Math.sin(0.0003));
+    near(world.directionToLocal(rotor, [1, 0, 0])[1], -Math.sin(0.0003));
+    world.reset();
+    world.addBody({ fixed: true });
+    world.addBody({});
+    world.addSpherical(0, 1, origin);
+    world.addSpringAt(0, 1, [1, 0, 0], [0, 1, 0], 0, 1, 0);
+    world.step(0.01);
+    near(world.state(1).angularVelocity[2], -0.01);
+    near(world.state(1).velocity[0], 0);
+}
+
+{
+    const world = await createSystem(module);
+    world.addBody({ box: [4, 4, 1], fixed: true });
+    const ball = world.addBody({ position: [0, 0, 0.99], radius: 0.5 });
+    world.setVelocity(ball, [1, 0, 0]);
+    assert.throws(() => world.setFriction(0.5, 0));
+    world.setFriction(0.5);
+    world.step(0.001);
+    assert.ok(world.state(ball).velocity[0] < 1);
+    assert.ok(world.state(ball).angularVelocity[1] > 0);
+}
 console.log("WebAssembly simulation checks passed");

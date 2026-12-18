@@ -30,6 +30,8 @@ function rigidApi(wasm, gravity, vehicleMounted = false) {
         check(Number.isInteger(i) && i >= 0 && i < count);
         return i;
     };
+    const query = (i, kind, v = [0, 0, 0]) =>
+        Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
@@ -70,6 +72,38 @@ function rigidApi(wasm, gravity, vehicleMounted = false) {
         addSpring(a, b, length, stiffness, damping) {
             check([length, stiffness, damping].every(Number.isFinite));
             check(wasm.spring(id(a), id(b), length, stiffness, damping));
+        },
+        setFriction(coefficient, slipSpeed = 0.2) {
+            check([coefficient, slipSpeed].every(Number.isFinite) && wasm.friction(coefficient, slipSpeed));
+        },
+        pointToWorld: (i, v) => query(i, 0, v),
+        pointToLocal: (i, v) => query(i, 1, v),
+        directionToWorld: (i, v) => query(i, 2, v),
+        directionToLocal: (i, v) => query(i, 3, v),
+        velocityAt: (i, point) => query(i, 4, point),
+        linearMomentum: i => query(i, 5),
+        angularMomentum: i => query(i, 6),
+        kineticEnergy: i => wasm.kinetic_energy(id(i)),
+        massProperties() {
+            const data = Array.from(geometryResult(wasm, wasm.mass_properties()));
+            const matrix = start => [0, 3, 6].map(i => data.slice(start + i, start + i + 3));
+            return { mass: data[0], center: data.slice(1, 4), inertia: matrix(4),
+                moments: data.slice(13, 16), axes: matrix(16) };
+        },
+        applyForceAt(i, force, point) { check(wasm.point_load(id(i), false, ...vector(force), ...vector(point))); },
+        applyImpulseAt(i, impulse, point) { check(wasm.point_load(id(i), true, ...vector(impulse), ...vector(point))); },
+        addSpherical(a, b, point) { check(wasm.anchored_joint(0, id(a), id(b), ...vector(point), 0, 0, 0)); },
+        addRevolute(a, b, point, axis) {
+            check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
+        },
+        addWeld(a, b) { check(wasm.anchored_joint(2, id(a), id(b), 0, 0, 0, 0, 0, 0)); },
+        addSpringAt(a, b, localA, localB, length, stiffness, damping) {
+            check([length, stiffness, damping].every(Number.isFinite));
+            check(wasm.spring_at(id(a), id(b), ...vector(localA), ...vector(localB), length, stiffness, damping));
+        },
+        addTorsion(a, b, axis, stiffness, damping, preload = 0) {
+            check([stiffness, damping, preload].every(Number.isFinite));
+            check(wasm.torsion(id(a), id(b), ...vector(axis), stiffness, damping, preload));
         },
         addDistance(a, b, length, mode = "rod") {
             const kind = ["rod", "max", "min"].indexOf(mode);

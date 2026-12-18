@@ -1,5 +1,6 @@
 //! Rigid bodies with principal-axis inertia, linear spring dampers and
-//! frictionless sphere and cuboid contacts. Quantities are in world coordinates unless noted.
+//! sphere and cuboid contacts with optional sliding friction. Quantities are
+//! in world coordinates unless noted.
 
 use crate::broadphase::Sweep;
 use crate::geometry::{sphere_sphere, Contact, Cuboid, Sphere};
@@ -205,8 +206,11 @@ pub struct System {
     /// Normal Hooke penalty coefficients in N/m and N s/m.
     pub contact_stiffness: f64,
     pub contact_damping: f64,
+    friction: f64,
+    slip_speed: f64,
     bodies: Vec<Body>,
     springs: Vec<Spring>,
+    torsion: Vec<crate::links::Link>,
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Vec<Body>,
@@ -227,12 +231,29 @@ impl System {
             joints: Vec::new(),
             contact_stiffness: 1e4,
             contact_damping: 10.0,
+            friction: 0.0,
+            slip_speed: 0.2,
             bodies: Vec::new(),
             springs: Vec::new(),
+            torsion: Vec::new(),
             time: 0.0,
             next: Vec::new(),
             sweep: Sweep::default(),
         }
+    }
+
+    /// Set global sliding friction for all rigid contacts (disabled by default).
+    /// Each witness applies a force opposing surface slip with magnitude
+    /// `coefficient * normal_force * tanh(slip / slip_speed)`. The default
+    /// scale of 0.2 m/s matches the ChContactSMC PlainCoulomb friction curve.
+    /// There is no static friction history. Invalid values leave settings intact.
+    pub fn set_friction(&mut self, coefficient: f64, slip_speed: f64) -> bool {
+        if !nonnegative(coefficient) || !slip_speed.is_finite() || slip_speed <= 0.0 {
+            return false;
+        }
+        self.friction = coefficient;
+        self.slip_speed = slip_speed;
+        true
     }
 
     pub fn time(&self) -> f64 {
@@ -294,6 +315,24 @@ impl System {
         Ok(())
     }
 
+    /// Add a rotational spring with its rest angle at the current pose.
+    /// The axis is in world space. Positive preload acts on the second body.
+    pub fn add_torsion(
+        &mut self,
+        a: usize,
+        b: usize,
+        axis: Vec3,
+        stiffness: f64,
+        damping: f64,
+        preload: f64,
+    ) -> Result<(), Error> {
+        let link = crate::links::Link::torsion(a, b, axis, stiffness, damping, &self.bodies)
+            .and_then(|l| l.with_preload(preload))
+            .ok_or(Error::InvalidSpring)?;
+        self.torsion.push(link);
+        Ok(())
+    }
+
     fn apply_contacts(&mut self) {
         for &(i, j) in self.sweep.candidates(&self.next) {
             let (before, after) = self.next.split_at_mut(i);
@@ -302,24 +341,34 @@ impl System {
             // Put the cuboid first to match the normal convention of contact_sphere.
             let (a, b) = if b.cuboid.is_some() { (b, a) } else { (a, b) };
             let apply = |a: &mut Body, b: &mut Body, c: Contact| {
-                // Sphere rotation makes no contribution to normal speed.
-                let ra = if a.cuboid.is_some() {
+                // Without friction sphere spin cannot affect the normal force.
+                // Use the full witness arms for sliding, including rolling spheres.
+                let ra = if self.friction > 0.0 || a.cuboid.is_some() {
                     c.point_a - a.position
                 } else {
                     Vec3::ZERO
                 };
-                let rb = if b.cuboid.is_some() {
+                let rb = if self.friction > 0.0 || b.cuboid.is_some() {
                     c.point_b - b.position
                 } else {
                     Vec3::ZERO
                 };
                 let va = a.velocity + a.angular_velocity.cross(ra);
                 let vb = b.velocity + b.angular_velocity.cross(rb);
-                let speed = c.normal.dot(vb - va);
+                let relative = vb - va;
+                let speed = c.normal.dot(relative);
                 // Apply the non-adhesive ChContactSMC Hooke law per witness.
                 let magnitude = -self.contact_stiffness * c.depth - self.contact_damping * speed;
                 if magnitude > 0.0 {
-                    let force = c.normal * magnitude;
+                    let mut force = c.normal * magnitude;
+                    if self.friction > 0.0 {
+                        let tangent = relative - c.normal * speed;
+                        let slip = tangent.norm();
+                        if slip > 0.0 {
+                            let scale = (slip / self.slip_speed).tanh();
+                            force -= (tangent / slip) * (self.friction * scale * magnitude);
+                        }
+                    }
                     a.force -= force;
                     a.torque -= ra.cross(force);
                     b.force += force;
@@ -384,6 +433,13 @@ impl System {
         for spring in &self.springs {
             spring.apply(&mut self.next);
         }
+        for link in &self.torsion {
+            let loads = link.loads(&self.next).ok_or(Error::InvalidSpring)?;
+            for (id, force, torque) in loads {
+                self.next[id].apply_force(force);
+                self.next[id].apply_torque(torque);
+            }
+        }
         self.apply_contacts();
         for body in &mut self.next {
             body.advance(self.gravity, dt)?;
@@ -400,6 +456,9 @@ impl System {
             for body in &self.next {
                 body.validate()?;
             }
+        }
+        for link in &mut self.torsion {
+            link.track(&self.next);
         }
         std::mem::swap(&mut self.bodies, &mut self.next);
         self.time = time;
@@ -621,5 +680,95 @@ mod tests {
         let body = system.body(id).unwrap();
         close(body.velocity, Z * 0.04);
         close(body.angular_velocity, X * 0.94);
+    }
+
+    #[test]
+    fn sliding_ball_spins_up_and_rolling_ball_has_no_slip() {
+        let mut system = System {
+            contact_stiffness: 100.0,
+            ..System::default()
+        };
+        let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(4.0, 4.0, 1.0)).unwrap();
+        floor.fixed = true;
+        system.add_body(floor);
+        let mut ball = Body::new(1.0, Z * 0.9).unwrap();
+        ball.radius = 0.5;
+        ball.velocity = X * 0.2;
+        let id = system.add_body(ball);
+
+        let mut free = system.clone();
+        free.step(0.01).unwrap();
+        close(free.body(id).unwrap().velocity, X * 0.2 + Z * 0.1);
+        close(free.body(id).unwrap().angular_velocity, Vec3::ZERO);
+
+        assert!(system.set_friction(0.5, 0.2));
+        for (mu, speed) in [
+            (-1.0, 0.2),
+            (0.4, 0.0),
+            (f64::NAN, 1.0),
+            (1.0, f64::INFINITY),
+        ] {
+            assert!(!system.set_friction(mu, speed));
+        }
+        let mut rolling = system.clone();
+        rolling.body_mut(id).unwrap().angular_velocity = Y * 0.4;
+        rolling.step(0.01).unwrap();
+        close(rolling.body(id).unwrap().velocity, X * 0.2 + Z * 0.1);
+        close(rolling.body(id).unwrap().angular_velocity, Y * 0.4);
+
+        system.step(0.01).unwrap();
+        // 10 N normal load and slip equal to the regularization speed.
+        let impulse = 0.05 * 1.0_f64.tanh();
+        close(
+            system.body(id).unwrap().velocity,
+            X * (0.2 - impulse) + Z * 0.1,
+        );
+        close(
+            system.body(id).unwrap().angular_velocity,
+            Y * (impulse * 0.5),
+        );
+    }
+
+    #[test]
+    fn spinning_sphere_transfers_tangential_momentum() {
+        let mut system = System {
+            contact_stiffness: 100.0,
+            ..System::default()
+        };
+        assert!(system.set_friction(0.3, 0.01));
+        let mut a = Body::new(1.0, Vec3::ZERO).unwrap();
+        a.radius = 1.0;
+        a.angular_velocity = Z;
+        let mut b = Body::new(1.0, X * 1.9).unwrap();
+        b.radius = 1.0;
+        system.add_body(a);
+        system.add_body(b);
+        system.step(0.01).unwrap();
+        let a = system.body(0).unwrap();
+        let b = system.body(1).unwrap();
+        close(a.velocity + b.velocity, Vec3::ZERO);
+        close(b.velocity, X * 0.1 + Y * 0.03);
+        close(a.angular_velocity, Z * 0.97);
+        close(b.angular_velocity, -Z * 0.03);
+    }
+
+    #[test]
+    fn sliding_friction_opposes_box_twist_at_each_witness() {
+        let mut system = System {
+            contact_stiffness: 100.0,
+            ..System::default()
+        };
+        assert!(system.set_friction(0.5, 0.01));
+        let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(6., 6., 2.)).unwrap();
+        floor.fixed = true;
+        let mut moving = Body::cuboid(1.0, Z * 1.9, Vec3::new(2., 2., 2.)).unwrap();
+        moving.angular_velocity = Z;
+        let id = system.add_body(moving);
+        system.add_body(floor);
+        system.step(0.01).unwrap();
+        let body = system.body(id).unwrap();
+        close(body.velocity, Z * 0.4);
+        // Four 5 N forces at radius sqrt(2), with Izz = 2/3.
+        close(body.angular_velocity, Z * (1.0 - 0.3 * 2.0_f64.sqrt()));
     }
 }
