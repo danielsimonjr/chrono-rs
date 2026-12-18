@@ -892,6 +892,7 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
         <joint name="arm" type="revolute">
             <parent link="base"/><child link="tip"/><axis xyz="0 0 2"/>
             <limit lower="-2" upper="2" effort="10" velocity="3"/>
+            <dynamics damping="0.5" friction="0.25"/>
         </joint>
         <link name="base"/>
     </robot>`;
@@ -908,6 +909,19 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(second.com[1], 4);
     near(second.inertia[0], 2);
     q.clear();
+    // Izz + m*r² = 5. Reuse both poses and check world gravity along -Y.
+    near(first.massMatrix()[0], 5);
+    const gravity = [0, -10, 0], velocity = new Map([["arm", -2]]);
+    const acceleration = new Map([["arm", 3]]);
+    const effort = first.inverseDynamics({ velocity, acceleration, gravity });
+    near(effort.get("arm"), 35);
+    near(second.inverseDynamics({ gravity }).get("arm"), 0);
+    near(first.accelerations({ velocity, effort, gravity }).get("arm"), 3);
+    near(first.passiveEffort(velocity).get("arm"), 1.25);
+    near(first.passiveEffort().get("arm"), 0);
+    assert.throws(() => first.accelerations({ effort: new Map([["missing", 1]]) }));
+    assert.throws(() => first.inverseDynamics({ gravity: [0, NaN, 0] }));
+    assert.throws(() => first.inverseDynamics({ velocity: new Map([["arm", Infinity]]) }));
     near(first.jacobian("tip", [1, 0, 0]).get("arm")[1], 1);
     near(second.jacobian("tip", [1, 0, 0]).get("arm")[0], -1);
     assert.throws(() => model.forward(new Map([["arm", 3]])));
@@ -917,6 +931,8 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     await assert.rejects(parseUrdf(module, "<!DOCTYPE robot>" + text));
     const single = await parseUrdf(module, '<robot name="demo"><link name="α"/></robot>');
     assert.equal(single.forward().com, null);
+    assert.equal(single.forward().massMatrix().length, 0);
+    assert.equal(single.forward().accelerations().size, 0);
     assert.equal(single.forward().jacobian("α").size, 0);
 }
 console.log("WebAssembly simulation checks passed");

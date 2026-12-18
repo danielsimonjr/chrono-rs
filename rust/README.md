@@ -103,7 +103,7 @@ Capsules interact with spheres, oriented boxes and other capsules. Parallel cont
 
 Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
 
-### URDF robot kinematics
+### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.
 
@@ -119,12 +119,33 @@ console.log(columns.get("limb1_joint1"));
 ```
 
 - `source` is the Wasm module or its bytes. The result includes the robot name, root link name, and maps of links and joints in declaration order. A joint reports its parent, child, kind, origin, local axis, positional limits, effort and speed limits, damping and friction. The reader accepts fixed, continuous, revolute and prismatic joints. Revolute and prismatic joints require explicit lower and upper limits.
-- `forward` takes a map of joint names to radians or metres, with missing coordinates set to zero. Fixed joints require zero. Values outside positional limits fail. The optional root pose defaults to identity. Rotations use unit quaternions in wxyz order. Joint speeds, effort limits, friction and damping are metadata. The calculation prescribes poses and does not integrate dynamics.
+- `forward` takes a map of joint names to radians or metres, with missing coordinates set to zero. Fixed joints require zero. Values outside positional limits fail. The optional root pose defaults to identity. Rotations use unit quaternions in wxyz order. Speed and effort limits are metadata. The caller controls time integration.
 - Poses use link frames. The combined center of mass and row-major 3×3 inertia about it use world axes, including each inertial frame’s offset, rotation and products of inertia. Massless links contribute zero. If the whole tree is massless, JavaScript returns null for the center and inertia.
 - `jacobian(linkName, localPoint)` returns one column per joint. Multiply each column by its joint speed and sum to get world linear XYZ and angular XYZ velocity. The point defaults to the link origin. A saved evaluation remains usable after later calls to `forward`.
 - The reader supports element-only UTF-8 XML with ASCII element and attribute names. Limits are 8 MiB, 100,000 elements and 64 nested levels. DTDs, external entities, mimic joints and disconnected trees are rejected. Visuals, collision geometry, transmissions and external resources are ignored. No mesh files are needed.
 
 Native Rust provides `urdf::Robot::parse`, `forward`, `jacobian` and `mass_properties`. Pass a coordinate for every joint in declaration order, including fixed joints. Use the returned poses in link order for mass properties and Jacobians. Native mass aggregation returns an error for a massless robot.
+
+#### Fixed-base dynamics
+
+Run `node gravity.mjs > gravity.csv` to compute RoboSimian holding torques in four poses. The example checks each torque against the change in gravitational potential per radian of joint rotation.
+
+```js
+const velocity = new Map([["limb1_joint1", 0.4]]);
+const acceleration = new Map([["limb1_joint1", 1.2]]);
+const effort = state.inverseDynamics({ velocity, acceleration });
+const recovered = state.accelerations({ velocity, effort });
+console.log(recovered.get("limb1_joint1")); // approximately 1.2 rad/s²
+```
+
+The root stays stationary at its supplied pose. Velocities, accelerations and efforts use maps keyed by joint name. Omitted entries default to zero and fixed joints require zero. Gravity defaults to `[0, 0, -9.81]` in world axes (m/s²). Use radians for rotations and metres for translations.
+
+- `inverseDynamics({ velocity, acceleration, gravity })` uses recursive Newton–Euler dynamics to return the required net torque (N·m) or force (N) per joint. Calling it with no arguments gives gravity compensation.
+- `massMatrix()` returns a row-major Float64Array in declaration order with zero rows and columns for fixed joints. The dense matrix supports up to 512 total joints.
+- `accelerations({ velocity, effort, gravity })` solves for joint accelerations using the moving rows and columns of that matrix. It supports up to 256 moving joints and rejects singular systems.
+- `passiveEffort(velocity)` returns viscous damping and sliding friction, both zero at rest. Add these values to actuator efforts before solving for accelerations, or subtract them from inverse dynamics to get the actuator command. Neither solver automatically applies passive loads, contact forces or joint stops.
+
+Native Rust exposes the same calculations through `Robot::inverse_dynamics(root, q, qd, qdd, gravity)`, `mass_matrix(root, q)`, `accelerations(root, q, qd, effort, gravity)` and `passive_effort(qd)`. Use full slices in declaration order.
 
 ### Rigid assemblies
 
@@ -547,7 +568,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
-| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians and composite inertia | Single rooted tree, fixed and single-axis joints. No mesh loading or dynamic assembly. |
+| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia and fixed-base dynamics | Single rooted tree, fixed and single-axis joints. No mesh loading, floating base or contact assembly. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.

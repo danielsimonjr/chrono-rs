@@ -1,4 +1,4 @@
-//! URDF link trees, forward kinematics and mass properties.
+//! URDF link trees, kinematics and fixed-base dynamics.
 use crate::math::{Frame, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,9 +49,13 @@ pub struct Robot {
 
 type Result<T> = std::result::Result<T, String>;
 
+mod dynamics;
 mod inertia;
 mod joint;
 mod kinematics;
+mod mass;
+mod passive;
+mod rnea;
 mod xml;
 use crate::math::Quat;
 use std::collections::BTreeMap;

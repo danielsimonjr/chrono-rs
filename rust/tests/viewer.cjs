@@ -40,6 +40,20 @@ const fs = require("node:fs");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
         await page.getByText("Step 1 ms").click();
         assert.equal(await time.textContent(), "0.001 s");
+        // Load the packaged robot through browser fetch and exercise both solvers.
+        const error = await page.evaluate(async () => {
+            const { parseUrdf } = await import("./chrono.mjs");
+            const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+            const robot = await parseUrdf(source, await (await fetch("./rs.urdf")).text());
+            const state = robot.forward(new Map([["limb1_joint1", 0.2]]));
+            const velocity = new Map([["limb1_joint1", 0.4]]);
+            const acceleration = new Map([["limb1_joint1", 1.2]]);
+            const effort = state.inverseDynamics({ velocity, acceleration });
+            const recovered = state.accelerations({ velocity, effort });
+            return Math.max(...Array.from(recovered, ([name, value]) =>
+                Math.abs(value - (acceleration.get(name) ?? 0))));
+        });
+        assert.ok(error < 1e-9, `robot acceleration error ${error}`);
         assert.deepEqual(errors, []);
         console.log("Viewer passed on desktop and mobile layouts");
     } finally {

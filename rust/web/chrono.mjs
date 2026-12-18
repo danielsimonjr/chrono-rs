@@ -1177,21 +1177,40 @@ export async function parseUrdf(source, text) {
             damping: data[k + 10], friction: data[k + 11], origin: frame(data, k + 12),
         }];
     }));
+    function jointValues(entries) {
+        check(entries instanceof Map);
+        const values = new Float64Array(jointNames.length);
+        for (const [name, value] of entries) {
+            if (!jointIndex.has(name)) throw new RangeError("Unknown joint " + name);
+            check(Number.isFinite(value));
+            values[jointIndex.get(name)] = value;
+        }
+        return values;
+    }
     return {
         name: names[0], root: linkNames[rootIndex], links, joints,
         forward(q = new Map(), { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
-            check(q instanceof Map && rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+            check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
             const coords = new Float64Array(7 + jointNames.length);
             coords.set(vector(position));
             coords.set(rotation, 3);
-            for (const [name, value] of q) {
-                if (!jointIndex.has(name)) throw new RangeError("Unknown joint " + name);
-                check(Number.isFinite(value));
-                coords[7 + jointIndex.get(name)] = value;
+            coords.set(jointValues(q), 7);
+            function restore() {
+                new Float64Array(wasm.memory.buffer, wasm.urdf_coords() >>> 0, coords.length).set(coords);
             }
             function evaluate(link, point) {
-                new Float64Array(wasm.memory.buffer, wasm.urdf_coords() >>> 0, coords.length).set(coords);
+                restore();
                 return result(wasm.urdf_evaluate(link, ...point));
+            }
+            function dynamics(mode, velocity = new Map(), input = new Map(), gravity = [0, 0, -9.81]) {
+                const speed = jointValues(velocity), load = jointValues(input), g = vector(gravity);
+                restore();
+                const ptr = wasm.urdf_rates() >>> 0;
+                const rates = new Float64Array(wasm.memory.buffer, ptr, 2 * jointNames.length);
+                rates.set(speed);
+                rates.set(load, jointNames.length);
+                const values = result(wasm.urdf_dynamics(mode, ...g));
+                return new Map(jointNames.map((name, i) => [name, values[i]]));
             }
             const values = evaluate(-1, [0, 0, 0]);
             return {
@@ -1199,6 +1218,19 @@ export async function parseUrdf(source, text) {
                 mass: values[0],
                 com: values[0] ? Array.from(values.subarray(1, 4)) : null,
                 inertia: values[0] ? Array.from(values.subarray(4, 13)) : null,
+                massMatrix() {
+                    restore();
+                    return result(wasm.urdf_dynamics(0, 0, 0, 0));
+                },
+                inverseDynamics({ velocity, acceleration, gravity } = {}) {
+                    return dynamics(1, velocity, acceleration, gravity);
+                },
+                accelerations({ velocity, effort, gravity } = {}) {
+                    return dynamics(2, velocity, effort, gravity);
+                },
+                passiveEffort(velocity) {
+                    return dynamics(3, velocity);
+                },
                 jacobian(name, point = [0, 0, 0]) {
                     if (!linkIndex.has(name)) throw new RangeError("Unknown link " + name);
                     const columns = evaluate(linkIndex.get(name), vector(point));

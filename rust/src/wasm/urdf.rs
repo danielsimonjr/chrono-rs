@@ -1,5 +1,6 @@
 //! One parsed tree per Wasm instance. Names use a separate UTF-8 buffer
 //! so arbitrary link names require no JS or JSON escaping.
+mod dynamics;
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::{Frame, Quat, Vec3},

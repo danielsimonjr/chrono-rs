@@ -16,24 +16,45 @@ pub(super) fn parse(link: &Node) -> Result<Option<Inertial>> {
     let (xx, yy, zz) = (entry("ixx")?, entry("iyy")?, entry("izz")?);
     let (xy, xz, yz) = (entry("ixy")?, entry("ixz")?, entry("iyz")?);
     let inertia = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
-    // RoboSimian represents some massless links with a zero tensor.
-    if mass < 0. || (mass == 0. && inertia != [[0.; 3]; 3]) {
-        return Err("invalid link mass or nonzero inertia on a massless link".into());
-    }
-    let properties = MassProperties {
-        mass,
-        com: Vec3::ZERO,
-        inertia,
-    };
-    let (moments, _) = properties.principal().ok_or("invalid inertia tensor")?;
-    if moments.x < -64. * f64::EPSILON * moments.z.abs() {
-        return Err("negative principal moment of inertia".into());
-    }
-    Ok(Some(Inertial {
+    let part = Inertial {
         mass,
         origin: origin(node)?,
         inertia,
-    }))
+    };
+    part.validate()?;
+    Ok(Some(part))
+}
+
+impl Inertial {
+    // Recheck public fields when users edit a parsed tree.
+    pub(super) fn validate(self) -> Result<()> {
+        let Self {
+            mass,
+            origin,
+            inertia,
+        } = self;
+        if !mass.is_finite()
+            || !origin.position.is_finite()
+            || !origin.rotation.is_finite()
+            || (origin.rotation.norm() - 1.).abs() > 1e-10
+        {
+            return Err("invalid inertial frame or mass".into());
+        }
+        // RoboSimian represents some massless links with a zero tensor.
+        if mass < 0. || (mass == 0. && inertia != [[0.; 3]; 3]) {
+            return Err("invalid link mass or nonzero inertia on a massless link".into());
+        }
+        let properties = MassProperties {
+            mass,
+            com: Vec3::ZERO,
+            inertia,
+        };
+        let (moments, _) = properties.principal().ok_or("invalid inertia tensor")?;
+        if moments.x < -64. * f64::EPSILON * moments.z.abs() {
+            return Err("negative principal moment of inertia".into());
+        }
+        Ok(())
+    }
 }
 
 fn checked(frame: Frame) -> Result<Frame> {
