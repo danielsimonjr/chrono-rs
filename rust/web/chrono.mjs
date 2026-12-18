@@ -39,9 +39,11 @@ function rigidApi(wasm, gravity) {
     return {
         reset,
         get time() { return wasm.time(); },
-        addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0 } = {}) {
+        addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
-            const i = wasm.add_body(mass, ...vector(position), fixed, radius);
+            check(box === undefined || radius === 0);
+            const i = box === undefined ? wasm.add_body(mass, ...vector(position), fixed, radius)
+                : wasm.add_box(mass, ...vector(position), fixed, ...vector(box));
             check(i >= 0);
             count++;
             return i;
@@ -278,7 +280,10 @@ export async function createCoupledSystem(source, options) {
 }
 
 export async function createShell(source, gravity = [0, 0, 0]) {
-    const wasm = await instantiate(source);
+    return shellApi(await instantiate(source), gravity);
+}
+
+function shellApi(wasm, gravity) {
     check(wasm.shell_init(...vector(gravity)));
     let nodes = 0, triangles = 0;
     return {
@@ -314,5 +319,127 @@ export async function createShell(source, gravity = [0, 0, 0]) {
                      force: d.slice(10, 13), moment: d.slice(13) };
         },
         step(dt) { check(Number.isFinite(dt) && wasm.shell_step(dt)); },
+    };
+}
+
+export async function createFlexibleSystem(source, options) {
+    const wasm = await instantiate(source);
+    const shell = shellApi(wasm, options.gravity ?? [0, 0, 0]);
+    const fluid = fluidApi(wasm, options);
+    let markers = 0;
+    return {
+        ...shell,
+        get time() { return shell.time; },
+        addParticle: fluid.addParticle,
+        particle: fluid.particle,
+        seed: fluid.seed,
+        attachMarker(triangle, weights) {
+            check(wasm.flex_attach(index(triangle, 0x100000000), ...vector(weights)) === markers);
+            return markers++;
+        },
+        fluidLoad(node) { return sample(wasm.flex_load, 3, index(node, 0x100000000), 0); },
+        markerForce(i) { return sample(wasm.flex_load, 3, index(i, markers), 1); },
+        step(dt) { check(Number.isFinite(dt) && wasm.flex_step(dt)); },
+    };
+}
+
+export const palettes = Object.freeze(["Black body", "Blue", "Brown", "Copper", "Fast", "Inferno",
+    "Jet", "Kindlmann", "Plasma", "Red-blue", "Regolith", "Viridis"]);
+
+export async function createColormap(source) {
+    const wasm = await instantiate(source);
+    return (name, fraction) => {
+        check(Number.isFinite(fraction));
+        return wasm.colormap(index(palettes.indexOf(name), palettes.length), fraction);
+    };
+}
+
+export async function createShaftSystem(source) {
+    const wasm = await instantiate(source);
+    let shafts = 0, links = 0;
+    function endpoints(a, b) {
+        index(a, shafts);
+        index(b, shafts);
+        check(a !== b);
+    }
+    return {
+        addShaft({ inertia, angle = 0, speed = 0, torque = 0, fixed = false }) {
+            check([inertia, angle, speed, torque].every(Number.isFinite) && inertia > 0 && typeof fixed === "boolean");
+            wasm.shaft_add(inertia, angle, speed, torque, fixed);
+            return shafts++;
+        },
+        addGear(a, b, ratio) {
+            endpoints(a, b);
+            check(Number.isFinite(ratio) && ratio !== 0);
+            wasm.shaft_link(a, b, false, ratio, 0);
+            return links++;
+        },
+        addClutch(a, b, capacity, modulation = 1) {
+            endpoints(a, b);
+            check(Number.isFinite(capacity) && capacity >= 0 && Number.isFinite(modulation) && modulation >= 0 && modulation <= 1);
+            wasm.shaft_link(a, b, true, capacity, modulation);
+            return links++;
+        },
+        setTorque(id, torque) {
+            check(Number.isFinite(torque) && wasm.shaft_torque(index(id, shafts), torque));
+        },
+        setModulation(id, value) {
+            check(Number.isFinite(value) && value >= 0 && value <= 1 && wasm.shaft_modulation(index(id, links), value));
+        },
+        step(dt) { check(Number.isFinite(dt) && wasm.shaft_step(dt)); },
+        state(id) {
+            const [angle, speed] = sample(wasm.shaft_read, 2, index(id, shafts));
+            return { angle, speed };
+        },
+        reaction(id) {
+            const torque = wasm.shaft_read(index(id, links), 2);
+            check(Number.isFinite(torque));
+            return torque;
+        },
+    };
+}
+
+async function geometryInput(source, text) {
+    check(typeof text === "string" && text.length > 0);
+    const wasm = await instantiate(source);
+    const bytes = new TextEncoder().encode(text);
+    const offset = wasm.input_buffer(bytes.length) >>> 0;
+    check(offset);
+    new Uint8Array(wasm.memory.buffer, offset, bytes.length).set(bytes);
+    return wasm;
+}
+
+function geometryResult(wasm, count) {
+    check(count > 0);
+    const offset = wasm.output_buffer() >>> 0;
+    return new Float64Array(wasm.memory.buffer, offset, count).slice();
+}
+
+export async function parseObj(source, text) {
+    const wasm = await geometryInput(source, text);
+    const data = geometryResult(wasm, wasm.parse_obj());
+    const [vertices, faces, area, signedVolume, closed] = data;
+    const split = 5 + vertices * 3;
+    return {
+        positions: data.subarray(5, split),
+        normals: data.subarray(split, split + vertices * 3),
+        indices: Uint32Array.from(data.subarray(split + vertices * 3, split + vertices * 3 + faces * 3)),
+        area, signedVolume, closed: Boolean(closed),
+    };
+}
+
+export async function parsePath(source, text, closed = false) {
+    const wasm = await geometryInput(source, text);
+    check(typeof closed === "boolean" && wasm.parse_path(closed));
+    function query(nearest, x, y, z) {
+        const data = geometryResult(wasm, wasm.path_query(nearest, x, y, z));
+        const [segment, t, curvature] = data;
+        return { segment, t, curvature: Number.isFinite(curvature) ? curvature : null,
+            position: Array.from(data.slice(3, 6)), derivative: Array.from(data.slice(6, 9)),
+            secondDerivative: Array.from(data.slice(9, 12)) };
+    }
+    return {
+        sample(t) { check(Number.isFinite(t) && t >= 0 && t <= 1); return query(false, t, 0, 0); },
+        closestPoint(point) { return query(true, ...vector(point)); },
     };
 }

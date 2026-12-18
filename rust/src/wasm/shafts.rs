@@ -1,0 +1,82 @@
+use crate::shaft::{self, Link, Shaft};
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct Train {
+    shafts: Vec<Shaft>,
+    links: Vec<Link>,
+    reactions: Vec<f64>,
+}
+
+thread_local! {
+    static TRAIN:RefCell<Train>=RefCell::new(Train::default());
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_add(inertia: f64, angle: f64, speed: f64, torque: f64, fixed: bool) {
+    TRAIN.with_borrow_mut(|t| {
+        t.shafts.push(Shaft {
+            inertia,
+            angle,
+            speed,
+            torque,
+            fixed,
+        })
+    });
+}
+#[no_mangle]
+pub extern "C" fn shaft_link(a: usize, b: usize, clutch: bool, value: f64, modulation: f64) {
+    TRAIN.with_borrow_mut(|t| {
+        t.links.push(if clutch {
+            Link::Clutch {
+                a,
+                b,
+                capacity: value,
+                modulation,
+            }
+        } else {
+            Link::Gear { a, b, ratio: value }
+        });
+    });
+}
+#[no_mangle]
+pub extern "C" fn shaft_torque(id: usize, torque: f64) -> bool {
+    TRAIN.with_borrow_mut(|t| {
+        let Some(s) = t.shafts.get_mut(id) else {
+            return false;
+        };
+        s.torque = torque;
+        true
+    })
+}
+#[no_mangle]
+pub extern "C" fn shaft_modulation(id: usize, value: f64) -> bool {
+    TRAIN.with_borrow_mut(|t| {
+        let Some(Link::Clutch { modulation, .. }) = t.links.get_mut(id) else {
+            return false;
+        };
+        *modulation = value;
+        true
+    })
+}
+#[no_mangle]
+pub extern "C" fn shaft_step(dt: f64) -> bool {
+    TRAIN.with_borrow_mut(|t| {
+        let Ok(r) = shaft::step(&mut t.shafts, &t.links, dt) else {
+            return false;
+        };
+        t.reactions = r;
+        true
+    })
+}
+#[no_mangle]
+pub extern "C" fn shaft_read(id: usize, i: usize) -> f64 {
+    TRAIN.with_borrow(|t| {
+        match i {
+            0 => t.shafts.get(id).map(|s| s.angle),
+            1 => t.shafts.get(id).map(|s| s.speed),
+            _ => t.reactions.get(id).copied(),
+        }
+        .unwrap_or(f64::NAN)
+    })
+}

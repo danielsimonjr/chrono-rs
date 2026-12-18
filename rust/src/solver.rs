@@ -9,7 +9,8 @@
 #[derive(Clone, Debug)]
 pub struct Constraint {
     jacobian: Vec<(usize, f64)>,
-    unilateral: bool,
+    lower: f64,
+    upper: f64,
     pub bias: f64,
     pub compliance: f64,
     /// Solved impulse, also used as an initial guess when warm starting.
@@ -21,7 +22,8 @@ impl Constraint {
     pub fn bilateral(jacobian: Vec<(usize, f64)>, bias: f64) -> Self {
         Self {
             jacobian,
-            unilateral: false,
+            lower: f64::NEG_INFINITY,
+            upper: f64::INFINITY,
             bias,
             compliance: 0.0,
             lambda: 0.0,
@@ -31,17 +33,23 @@ impl Constraint {
     /// Enforce nonnegative residual and impulse, with at least one equal to zero.
     pub fn unilateral(jacobian: Vec<(usize, f64)>, bias: f64) -> Self {
         Self {
-            unilateral: true,
+            lower: 0.0,
+            ..Self::bilateral(jacobian, bias)
+        }
+    }
+
+    /// Bound the impulse, as in ChConstraintTwoGenericBoxed. At the
+    /// lower bound a positive residual is allowed and vice versa.
+    pub fn bounded(jacobian: Vec<(usize, f64)>, bias: f64, lower: f64, upper: f64) -> Self {
+        Self {
+            lower,
+            upper,
             ..Self::bilateral(jacobian, bias)
         }
     }
 
     fn project(&self, lambda: f64) -> f64 {
-        if self.unilateral {
-            lambda.max(0.0)
-        } else {
-            lambda
-        }
+        lambda.clamp(self.lower, self.upper)
     }
 
     fn residual(&self, velocity: &[f64], lambda: f64) -> Result<f64, SolveError> {
@@ -139,7 +147,10 @@ impl Psor {
         let mut rows = Vec::with_capacity(constraints.len());
         let mut seen = vec![usize::MAX; inverse_mass.len()];
         for (k, c) in constraints.iter().enumerate() {
-            if !c.bias.is_finite()
+            let valid_bounds =
+                c.lower <= c.upper && c.lower < f64::INFINITY && c.upper > f64::NEG_INFINITY;
+            if !valid_bounds
+                || !c.bias.is_finite()
                 || !c.compliance.is_finite()
                 || c.compliance < 0.0
                 || (self.warm_start && !c.lambda.is_finite())
@@ -158,11 +169,7 @@ impl Psor {
             if diagonal == 0.0 {
                 return Err(SolveError::SingularConstraint(k));
             }
-            let lambda = if self.warm_start {
-                c.project(c.lambda)
-            } else {
-                0.0
-            };
+            let lambda = c.project(if self.warm_start { c.lambda } else { 0.0 });
             c.increment(&mut velocity, inverse_mass, lambda)?;
             rows.push((diagonal, lambda));
         }
@@ -184,11 +191,8 @@ impl Psor {
             max_violation = 0.0;
             for (c, &(diagonal, lambda)) in constraints.iter().zip(&rows) {
                 let residual = c.residual(&velocity, lambda)?;
-                let violation = if c.unilateral {
-                    residual.min(diagonal * lambda)
-                } else {
-                    residual
-                };
+                let violation =
+                    residual.clamp(diagonal * (lambda - c.upper), diagonal * (lambda - c.lower));
                 max_violation = max_violation.max(violation.abs());
             }
             if max_violation < self.tolerance {
@@ -279,5 +283,23 @@ mod tests {
             SolveError::InvalidConstraint(0)
         );
         assert_eq!(rows[0].lambda, 5.0);
+    }
+
+    #[test]
+    fn bounded_rows_limit_the_impulse_and_reject_inverted_bounds() {
+        let solver = Psor {
+            tolerance: 1e-10,
+            ..Psor::default()
+        };
+        let mut rows = [Constraint::bounded(vec![(0, 1.0)], 0.0, -1.0, 2.0)];
+        let result = solver.solve(&[1.0], &[-5.0], &mut rows).unwrap();
+        assert!(result.converged);
+        assert_eq!(result.velocity, [-3.0]);
+        assert_eq!(rows[0].lambda, 2.0);
+        rows[0].upper = -2.0;
+        assert_eq!(
+            solver.solve(&[1.0], &[0.0], &mut rows).unwrap_err(),
+            SolveError::InvalidConstraint(0)
+        );
     }
 }

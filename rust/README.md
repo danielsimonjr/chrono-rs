@@ -14,6 +14,21 @@ node rust/web/test.mjs
 cargo doc --no-deps
 ```
 
+The build reads the original palette CSV files in `data/colormaps`. Native tests read the cube and vehicle path fixtures under `data`. Keep the repository layout when building from source.
+
+## Browser viewer
+
+Serve the extracted package with `python3 -m http.server 3000 --bind 127.0.0.1` and open [the viewer](http://127.0.0.1:3000/). The standalone viewer uses WebGL 2 to draw a 512-triangle shell simulated by Rust in WebAssembly. It opens paused at 0.220 s. Reset returns to the undeformed panel. Drag or use arrow keys to orbit. Play advances three 1 ms steps per display frame, so simulation time can differ from wall time.
+
+To build the viewer directory from the repository root after compiling Wasm, run
+
+```sh
+mkdir -p dist
+cp LICENSE rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+```
+
+With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
+
 ## JavaScript users
 
 Copy `rust/web/chrono.mjs`, `target/wasm32-unknown-unknown/release/chrono_rs.wasm` and the repository license into your static application. Serve the files over HTTP. In an ES module in the same directory, run
@@ -32,7 +47,7 @@ console.log(system.time, system.state(bob).position);
 
 Each call to `createSystem` instantiates an independent world. A compiled `WebAssembly.Module` can be shared. Node.js can pass the result of `readFile` directly. Body indices start at zero and are reused after `reset(gravity)`. Discard old indices on reset.
 
-- `addBody({ mass, position, fixed, radius })` defaults to a unit mass at the origin with collision disabled. A positive radius enables sphere contacts. Inertia defaults to unit principal moments independently of radius.
+- `addBody({ mass, position, fixed, radius })` defaults to a unit mass at the origin with collision disabled. A positive radius enables sphere contacts. Use `box: [lengthX, lengthY, lengthZ]` instead for a centered cuboid with solid inertia. Box contact supports external spheres, excluding spheres whose centers are embedded in the box. Sphere inertia defaults to unit principal moments independently of radius.
 - `state(id)` returns position, velocity, orientation in scalar-first quaternion order and angularVelocity. Use `setVelocity`, `setAngularVelocity` and `setInertia` with three-component arrays.
 - `applyForce(id, vector)` and `applyTorque(id, vector)` accumulate world-space loads until the next successful step or `clearLoads(id)`.
 - `addSpring(a, b, restLength, stiffness, damping)` connects centers. `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addGuide(id, axis)` constrains translation along a line through the current center.
@@ -115,6 +130,17 @@ Call `await createShell(source, gravity)` and use `addNode(position, fixed)`, `s
 
 Bending uses adjacent triangles and the current dihedral-angle gradient. Free edges have zero moment. Large-deformation forces can differ from the original BST approximation. The explicit solver requires small steps and does not model plasticity.
 
+### Flexible boundaries
+
+`await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
+
+### Geometry, colors and rotating shafts
+
+- `await parseObj(source, text)` returns flat positions, vertex normals, zero-based triangle indices, area, signedVolume and closed. Use consistently oriented closed surfaces for volume. This geometry reader supports triangles and convex polygons without materials or textures.
+- `await parsePath(source, text, closed)` reads Chrono path text with a count and column count in the header, then rows of 3 or 9 numbers. Use `sample(t)` with a global fraction or `closestPoint([x,y,z])` for approximate projection. Returned derivatives and t are local to the returned segment.
+- `await createColormap(source)` returns a function taking a name from `palettes` and a fraction in [0, 1]. It returns packed RGB. All twelve Chrono tables are embedded at compile time, including first samples in headerless CSVs.
+- `await createShaftSystem(source)` creates a one-dimensional rotational system. Use `addShaft({ inertia, angle, speed, torque, fixed })`, `addGear(a, b, ratio)` and `addClutch(a, b, capacity, modulation)`. The signed ratio is speed B divided by speed A. Applied torque persists until changed with `setTorque`. Set engagement from zero to one with `setModulation`. After `step(dt)`, read `state(shaftId)` and `reaction(linkId)` in radians, rad/s and N·m. The reaction on shaft B is the negative multiplier.
+
 ### Vehicle and sensor calculations
 
 The following methods on a system return measurements or force estimates. They do not automatically apply loads.
@@ -146,15 +172,15 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sweep-and-prune filters candidates for frictionless sphere contact with a linear penalty law. Dense overlaps may require quadratic storage. |
+| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Frictionless sphere–sphere and sphere–cuboid contact with a linear penalty law. No box–box contact. Dense overlaps may require quadratic storage. |
 | physics | Rigid bodies, forces, torques, spring dampers and center constraints | Diagonal local inertia. Guides leave rotation free. Distance constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, linear solids, static beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
-| chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and explicit rigid-body coupling. |
+| chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_vehicle | Simple engine, CVT, torque split, Fiala contact | Individual models. Terrain queries and full vehicle assembly remain external. |
 | chrono_sensor | GPS, IMU, magnetometer | Instantaneous ideal measurements without noise, delay or rendering. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 
-Other core APIs and finite elements, full vehicle and sensor systems, flexible fluid coupling, visualization, GPU backends and existing language bindings still use C++. Keep using the original build for those features.
+Other core APIs and finite elements, full vehicle and sensor systems, the original visualization backends, GPU simulation and existing language bindings still use C++. Keep using the original build for those features.

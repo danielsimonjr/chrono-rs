@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -183,4 +183,50 @@ shell.setLoad(3, [0, 0, -1]);
 shell.step(0.001);
 near(shell.node(3).velocity[2], -0.001);
 assert.ok(shell.triangle(0).curvature.some(x => Math.abs(x) > 0));
+
+const flex = await createFlexibleSystem(module, params);
+for (const p of points.slice(0, 3)) flex.addNode(p);
+flex.addTriangle([0, 1, 2], { density: 60, thickness: 0.1, young: 1000, poisson: 0 });
+assert.throws(() => flex.attachMarker(0, [1, 1, 1]), RangeError);
+flex.attachMarker(0, [0.2, 0.3, 0.5]);
+flex.addParticle([0.3, 0.5, 0.1], [0, 0, 0], 1001);
+flex.step(1e-4);
+const reaction = flex.markerForce(0);
+assert.ok(reaction[2] < 0);
+near(flex.fluidLoad(1)[2], 0.3 * reaction[2]);
+near(flex.particle(0).velocity[2], -reaction[2] * 1e-4);
+
+const boxes = await createSystem(module);
+boxes.addBody({ box: [2, 2, 1], fixed: true });
+boxes.addBody({ radius: 0.1, position: [0, 0, 0.59] });
+boxes.step(0.001);
+near(boxes.state(1).velocity[2], 0.1);
+assert.throws(() => boxes.addBody({ box: [1, 1, 1], radius: 1 }), RangeError);
+const lookup = await createColormap(module);
+for (const name of palettes) assert.notEqual(lookup(name, 0), lookup(name, 1));
+
+const train = await createShaftSystem(module);
+train.addShaft({ inertia: 1, torque: 5 });
+train.addShaft({ inertia: 1 });
+train.addShaft({ inertia: 1, fixed: true });
+const gear = train.addGear(0, 1, -2);
+const clutch = train.addClutch(1, 2, 0.2, 0);
+train.step(0.1);
+near(train.state(0).speed, 0.1);
+near(train.state(1).speed, -0.2);
+near(train.reaction(clutch), 0);
+train.setModulation(clutch, 1);
+train.setTorque(0, 0);
+train.step(0.1);
+near(Math.abs(train.reaction(clutch)), 0.2);
+assert.throws(() => train.setModulation(gear, 0), RangeError);
+
+const triangle = await parseObj(module, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3");
+near(triangle.area, 0.5);
+assert.deepEqual(Array.from(triangle.indices), [0, 1, 2]);
+assert.equal(triangle.closed, false);
+await assert.rejects(parseObj(module, "f 1 2 3"), RangeError);
+const path = await parsePath(module, "2 3\n0 0 0\n2 0 0");
+near(path.sample(0.25).position[0], 0.5);
+near(path.closestPoint([1, 1, 0]).position[0], 1);
 console.log("WebAssembly simulation checks passed");

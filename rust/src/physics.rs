@@ -1,9 +1,9 @@
 //! Rigid bodies with principal-axis inertia, linear spring dampers and
-//! frictionless sphere contacts. Quantities are in world coordinates unless noted.
+//! frictionless sphere–sphere and sphere–cuboid contacts. Quantities are in world coordinates unless noted.
 
 use crate::broadphase::Sweep;
-use crate::geometry::sphere_sphere;
-use crate::math::{Quat, Vec3};
+use crate::geometry::{sphere_sphere, Cuboid, Sphere};
+use crate::math::{Frame, Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -43,8 +43,10 @@ pub struct Body {
     /// Positive moments of inertia in the local frame.
     pub inertia: Vec3,
     pub fixed: bool,
-    /// Radius of a centered collision sphere. Zero disables contact.
+    /// Radius of a centered collision sphere. Zero disables the sphere.
     pub radius: f64,
+    /// Centered collision box, aligned with the local axes. Requires zero radius.
+    pub cuboid: Option<Cuboid>,
     force: Vec3,
     torque: Vec3,
 }
@@ -64,9 +66,25 @@ impl Body {
             inertia: Vec3::new(1.0, 1.0, 1.0),
             fixed: false,
             radius: 0.0,
+            cuboid: None,
             force: Vec3::ZERO,
             torque: Vec3::ZERO,
         })
+    }
+
+    /// Homogeneous solid with full local side lengths. Cuboids only collide
+    /// with spheres, and only while the sphere center remains outside the solid.
+    pub fn cuboid(mass: f64, position: Vec3, lengths: Vec3) -> Result<Self, Error> {
+        let shape = Cuboid::new(lengths).ok_or(Error::InvalidBody)?;
+        let mut body = Self::new(mass, position)?;
+        body.cuboid = Some(shape);
+        body.inertia = shape.gyration() * mass;
+        body.validate()?;
+        Ok(body)
+    }
+
+    pub(crate) fn frame(&self) -> Frame {
+        Frame::new(self.position, self.orientation)
     }
 
     pub fn mass(&self) -> f64 {
@@ -106,6 +124,7 @@ impl Body {
             && self.force.is_finite()
             && self.torque.is_finite()
             && nonnegative(self.radius)
+            && (self.radius == 0.0 || self.cuboid.is_none())
         {
             Ok(())
         } else {
@@ -273,13 +292,30 @@ impl System {
             let (before, after) = self.next.split_at_mut(i);
             let a = &mut after[0];
             let b = &mut before[j];
-            if let Some(c) = sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0) {
+            // Put the cuboid first to match the normal convention of contact_sphere.
+            let (a, b) = if b.cuboid.is_some() { (b, a) } else { (a, b) };
+            let contact = match a.cuboid {
+                Some(shape) => Sphere::new(b.radius)
+                    .and_then(|sphere| shape.contact_sphere(a.frame(), b.position, sphere, 0.0)),
+                None => sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0),
+            };
+            if let Some(c) = contact {
+                // Sphere surface rotation has zero normal velocity. A cuboid's
+                // contact point can have a significant normal velocity from spin.
+                let arm = if a.cuboid.is_some() {
+                    c.point_a - a.position
+                } else {
+                    Vec3::ZERO
+                };
+                let speed = c
+                    .normal
+                    .dot(b.velocity - a.velocity - a.angular_velocity.cross(arm));
                 // ChContactSMC normal Hooke model, clamped to exclude adhesion.
-                let speed = c.normal.dot(b.velocity - a.velocity);
                 let magnitude = -self.contact_stiffness * c.depth - self.contact_damping * speed;
                 if magnitude > 0.0 {
                     let force = c.normal * magnitude;
                     a.force -= force;
+                    a.torque -= arm.cross(force);
                     b.force += force;
                 }
             }
@@ -454,5 +490,64 @@ mod tests {
         system.body_mut(b).unwrap().clear_loads();
         system.step(1.0).unwrap();
         close(system.body(a).unwrap().velocity, X);
+    }
+
+    #[test]
+    fn spinning_cuboid_contact_uses_witness_velocity_and_moment_arm() {
+        for box_first in [true, false] {
+            let mut system = System {
+                contact_stiffness: 100.,
+                contact_damping: 5.,
+                ..System::default()
+            };
+            let mut block = Body::cuboid(3., Vec3::ZERO, Vec3::new(4., 2., 2.)).unwrap();
+            close(block.inertia, Vec3::new(2., 5., 5.));
+            block.angular_velocity = Z * 2.;
+            let mut ball = Body::new(2., Vec3::new(1., 1.4, 0.)).unwrap();
+            ball.radius = 0.5;
+            ball.angular_velocity = X * 4.;
+            let (a, b) = if box_first {
+                (system.add_body(block), system.add_body(ball))
+            } else {
+                let b = system.add_body(ball);
+                (system.add_body(block), b)
+            };
+            system.step(0.01).unwrap();
+            let block = system.body(a).unwrap();
+            let ball = system.body(b).unwrap();
+            // 0.1 m compression + 2 m/s closing speed gives 20 N.
+            close(ball.velocity, Y * 0.1);
+            close(block.velocity, -Y * (0.2 / 3.));
+            close(ball.angular_velocity, X * 4.);
+            close(block.angular_velocity, Z * 1.96);
+        }
+    }
+
+    #[test]
+    fn rotated_fixed_ramp_deflects_ball_along_its_normal() {
+        let mut system = System::default();
+        let mut ramp = Body::cuboid(1., X, Vec3::new(8., 0.2, 1.)).unwrap();
+        ramp.fixed = true;
+        ramp.orientation = Quat::from_axis_angle(Z, std::f64::consts::FRAC_PI_4);
+        let normal = ramp.orientation.rotate(Y);
+        let center = ramp.frame().transform_point(Vec3::new(3., 0.5, 0.));
+        let mut ball = Body::new(1., center).unwrap();
+        ball.radius = 0.5;
+        system.add_body(ramp);
+        system.add_body(ball);
+        system.step(0.001).unwrap();
+        close(system.body(1).unwrap().velocity, normal);
+        close(system.body(0).unwrap().position, X);
+    }
+
+    #[test]
+    fn rejects_invalid_dimensions_and_ambiguous_collision_shape() {
+        assert!(Body::cuboid(1., Vec3::ZERO, X).is_err());
+        let mut block = Body::cuboid(1., Vec3::ZERO, X + Y + Z).unwrap();
+        block.radius = 0.5;
+        let mut system = System::default();
+        system.add_body(block);
+        assert_eq!(system.step(0.01), Err(Error::InvalidBody));
+        assert_eq!(system.time(), 0.);
     }
 }

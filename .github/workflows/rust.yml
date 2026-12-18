@@ -1,9 +1,9 @@
 name: Rust and WebAssembly
 on:
   push:
-    paths: ['rust/**', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'Cargo.*', '.github/workflows/rust.yml']
   pull_request:
-    paths: ['rust/**', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'Cargo.*', '.github/workflows/rust.yml']
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,7 @@ jobs:
       - name: Prepare standalone package
         run: |
           mkdir dist
-          cp LICENSE rust/README.md rust/web/*.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+          cp LICENSE rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
           cd dist
           node test.mjs chrono_rs.wasm
       - uses: actions/upload-artifact@v4

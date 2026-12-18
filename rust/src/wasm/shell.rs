@@ -102,3 +102,35 @@ pub extern "C" fn shell_read_triangle(i: usize, j: usize) -> f64 {
         .unwrap_or(f64::NAN)
     })
 }
+
+use super::fluid::FLUID;
+use crate::flex::Coupling;
+thread_local! {
+    static FLEX:RefCell<Coupling>=RefCell::new(Coupling::default());
+}
+
+#[no_mangle]
+pub extern "C" fn flex_attach(id: usize, a: f64, b: f64, c: f64) -> i32 {
+    MESH.with_borrow(|m| {
+        FLEX.with_borrow_mut(|f| f.attach(m, id, [a, b, c]).map_or(-1, |i| i as i32))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn flex_step(dt: f64) -> bool {
+    MESH.with_borrow_mut(|m| {
+        FLUID.with_borrow_mut(|f| {
+            f.as_mut()
+                .is_some_and(|fluid| FLEX.with_borrow_mut(|c| c.step(fluid, m, dt).is_ok()))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn flex_load(id: usize, marker: bool, i: usize) -> f64 {
+    FLEX.with_borrow(|c| {
+        let v = if marker { c.force(id) } else { c.load(id) };
+        v.and_then(|v| [v.x, v.y, v.z].get(i).copied())
+            .unwrap_or(f64::NAN)
+    })
+}

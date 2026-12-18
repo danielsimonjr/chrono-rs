@@ -212,6 +212,15 @@ impl Mesh {
         self.nodes.get(id)
     }
 
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Vertex indices in the same order supplied when adding the triangle.
+    pub fn triangle_nodes(&self, face: usize) -> Option<[usize; 3]> {
+        self.triangles.get(face).map(|t| t.ids)
+    }
+
     pub fn add_node(&mut self, position: Vec3, fixed: bool) -> Result<usize, Error> {
         if !position.is_finite() {
             return Err(Error::NonFinite);
@@ -332,6 +341,15 @@ impl Mesh {
     /// Explicit internal forces and semi-implicit Euler. Choose dt to resolve
     /// the fastest elastic modes. A failed step preserves all nodal states.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.step_with_loads(dt, &[])
+    }
+
+    // Transient interface forces are added to the force buffer only. They
+    // must never overwrite persistent node loads, even on a rejected step.
+    pub(crate) fn step_with_loads(&mut self, dt: f64, loads: &[Vec3]) -> Result<(), Error> {
+        if !loads.is_empty() && loads.len() != self.nodes.len() {
+            return Err(Error::InvalidNode);
+        }
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -341,6 +359,12 @@ impl Mesh {
         }
         self.forces.clear();
         self.forces.extend(self.nodes.iter().map(|n| n.load));
+        for (force, &load) in self.forces.iter_mut().zip(loads) {
+            *force += load;
+            if !force.is_finite() {
+                return Err(Error::NonFinite);
+            }
+        }
         for face in &self.triangles {
             face.evaluate(&self.nodes, Some(&mut self.forces))?;
         }

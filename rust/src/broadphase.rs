@@ -1,4 +1,4 @@
-//! Sweep sphere bounds on the axis with the widest spread of centers.
+//! Sweep world-space collision bounds on the axis with the widest spread of centers.
 //! Rebuild from the validated state each step so edits to radii and poses
 //! take effect immediately. The scratch buffers retain their capacity.
 
@@ -9,6 +9,7 @@ use crate::physics::Body;
 #[derive(Clone, Debug)]
 struct Interval {
     id: usize,
+    bounds: Aabb,
     min: f64,
     max: f64,
 }
@@ -27,14 +28,24 @@ impl Sweep {
         self.pairs.clear();
         let mut bounds = Aabb::default();
         for (id, body) in bodies.iter().enumerate() {
-            if body.radius > 0.0 {
-                bounds.include(body.position);
-                self.intervals.push(Interval {
-                    id,
-                    min: 0.0,
-                    max: 0.0,
-                });
-            }
+            let aabb = if let Some(shape) = body.cuboid {
+                shape.bounds().transform(body.frame())
+            } else if body.radius > 0.0 {
+                let extent = Vec3::new(body.radius, body.radius, body.radius);
+                Aabb {
+                    min: body.position - extent,
+                    max: body.position + extent,
+                }
+            } else {
+                continue;
+            };
+            bounds.include(body.position);
+            self.intervals.push(Interval {
+                id,
+                bounds: aabb,
+                min: 0.0,
+                max: 0.0,
+            });
         }
         if self.intervals.len() < 2 {
             return &self.pairs;
@@ -48,10 +59,8 @@ impl Sweep {
             |p| p.z
         };
         for interval in &mut self.intervals {
-            let body = &bodies[interval.id];
-            let center = project(body.position);
-            interval.min = center - body.radius;
-            interval.max = center + body.radius;
+            interval.min = project(interval.bounds.min);
+            interval.max = project(interval.bounds.max);
         }
         self.intervals
             .sort_unstable_by(|a, b| a.min.total_cmp(&b.min));
@@ -63,12 +72,10 @@ impl Sweep {
                     break;
                 }
                 let b = &bodies[second.id];
-                if a.fixed && b.fixed {
+                if (a.fixed && b.fixed) || (a.cuboid.is_some() && b.cuboid.is_some()) {
                     continue;
                 }
-                let delta = b.position - a.position;
-                let limit = a.radius + b.radius;
-                if delta.x.abs() <= limit && delta.y.abs() <= limit && delta.z.abs() <= limit {
+                if first.bounds.overlaps(second.bounds) {
                     self.pairs
                         .push((first.id.max(second.id), first.id.min(second.id)));
                 }
@@ -150,5 +157,22 @@ mod tests {
         bodies[1].radius = 0.0;
         bodies[2].fixed = true;
         assert_eq!(sweep.candidates(&bodies), &[(3, 0)]);
+    }
+
+    #[test]
+    fn rebuilds_bounds_after_box_rotation_and_excludes_box_pairs() {
+        let mut box_body = Body::cuboid(1., Vec3::ZERO, Vec3::new(8., 0.2, 0.2)).unwrap();
+        let mut ball = Body::new(1., Vec3::Y * 3.).unwrap();
+        ball.radius = 0.5;
+        let mut sweep = Sweep::default();
+        assert!(sweep
+            .candidates(&[box_body.clone(), box_body.clone(), ball.clone()])
+            .is_empty());
+        box_body.orientation =
+            crate::math::Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
+        assert_eq!(
+            sweep.candidates(&[box_body.clone(), box_body, ball]),
+            &[(2, 0), (2, 1)]
+        );
     }
 }

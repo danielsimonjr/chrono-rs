@@ -139,8 +139,35 @@ pub extern "C" fn sine(
 
 mod beam;
 mod fluid;
+mod geometry;
 mod mesh;
 mod models;
 mod points;
 mod shell;
 mod thermal;
+
+#[no_mangle]
+pub extern "C" fn colormap(id: usize, x: f64) -> u32 {
+    crate::color::Colormap::ALL
+        .get(id)
+        .map_or(0, |m| m.sample(x).rgb24())
+}
+
+#[no_mangle]
+pub extern "C" fn add_box(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+) -> i32 {
+    let Ok(mut b) = Body::cuboid(mass, Vec3::new(x, y, z), Vec3::new(lx, ly, lz)) else {
+        return -1;
+    };
+    b.fixed = fixed;
+    WORLD.with_borrow_mut(|w| w.add_body(b) as i32)
+}
+mod shafts;
