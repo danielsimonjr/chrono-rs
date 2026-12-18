@@ -151,6 +151,7 @@ mod mesh;
 mod mesh_io;
 mod models;
 mod nonlinear;
+mod plasticity;
 mod points;
 mod shell;
 mod thermal;

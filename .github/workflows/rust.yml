@@ -62,6 +62,7 @@ jobs:
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
           node crank.mjs > ../crank.csv
+          node plastic-cycle.mjs > ../plastic-cycle.csv
           node solid-decay.mjs > ../solid-decay.csv
           node solid-motion.mjs > ../solid-motion.csv
           node truss-orbit.mjs > ../truss-orbit.csv

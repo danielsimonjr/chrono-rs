@@ -1267,6 +1267,39 @@ export async function createSampler(source, { rate, lag = 0, seed = 0, model = "
     };
 }
 
+// One elastic-perfectly plastic material point. Supply total engineering
+// strain in xx, yy, zz, xy, yz, xz order. The tangent is a row-major 6x6.
+export async function createVonMises(source, { young, poisson, elasticYield } = {}) {
+    check([young, poisson, elasticYield].every(Number.isFinite));
+    check(young > 0 && poisson > -1 && poisson < 0.5 && elasticYield > 0);
+    const wasm = await instantiate(source);
+    function reset() {
+        check(wasm.plastic_new(young, poisson, elasticYield) === 1);
+    }
+    function response(count) {
+        check(count === 64);
+        const data = geometryResult(wasm, count);
+        return {
+            strain: data.subarray(0, 6), elastic: data.subarray(6, 12),
+            plastic: data.subarray(12, 18), stress: data.subarray(18, 24),
+            equivalentStress: data[24], yieldStress: data[25], elasticEnergy: data[26],
+            dissipated: data[27], tangent: data.subarray(28),
+        };
+    }
+    function evaluate(strain, commit) {
+        check(strain?.length === 6);
+        writeVectors(wasm, wasm.mesh_values, strain);
+        return response(wasm.plastic_update(commit));
+    }
+    reset();
+    return {
+        trial: strain => evaluate(strain, false),
+        update: strain => evaluate(strain, true),
+        state: () => response(wasm.plastic_state()),
+        reset,
+    };
+}
+
 export async function createSoilNode(source, { kPhi = 2e6, kC = 0, n = 1.1, cohesion = 50,
     frictionDegrees = 20, janosi = 0.01, elastic = 5e7, damping = 0 } = {}) {
     const wasm = await instantiate(source);

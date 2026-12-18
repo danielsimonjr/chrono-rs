@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -437,6 +437,57 @@ assert.equal(stream.update(0, [1, 0, 0]), null);
 near(stream.update(0.05, [2, 0, 0]).value[0], 1);
 near(stream.update(0.16, [4.2, 0, 0]).value[0], 3);
 assert.throws(() => stream.update(0, [0, 0, 0]), RangeError);
+{
+    const config = { young: 1000, poisson: 0.25, elasticYield: 0.01 };
+    const point = await createVonMises(module, config);
+    const zero = point.state();
+    near(zero.yieldStress, 8); // 2 G times the engineering yield limit.
+    assert.equal(zero.tangent.length, 36);
+    near(zero.tangent[0], 1200);
+    near(zero.tangent[1], 400);
+    near(zero.tangent[3 * 6 + 3], 400);
+    const hydro = point.trial([0.1, 0.1, 0.1, 0, 0, 0]);
+    near(hydro.equivalentStress, 0);
+    near(hydro.stress[0], 200);
+    near(hydro.dissipated, 0);
+    const shear = point.trial([0, 0, 0, 0.005, 0, 0]);
+    near(shear.stress[3], 2);
+    near(shear.equivalentStress, 2 * Math.sqrt(3));
+    near(shear.elasticEnergy, 0.005);
+
+    // Check a column of the plastic tangent without committing either probe.
+    const strain = new Float64Array([0.02, 0, 0, 0, 0, 0]);
+    const trial = point.trial(strain);
+    const h = 1e-7;
+    const plus = point.trial([0.02, 0, 0, 0, h, 0]);
+    const minus = point.trial([0.02, 0, 0, 0, -h, 0]);
+    const slope = (plus.stress[4] - minus.stress[4]) / (2 * h);
+    assert.ok(Math.abs(slope - trial.tangent[4 * 6 + 4]) < 1e-6);
+    assert.deepEqual(point.state(), zero);
+    assert.deepEqual(point.update(strain), trial);
+    assert.deepEqual(point.state(), trial);
+    near(trial.equivalentStress, 8);
+    near(trial.plastic[0], 0.02 / 3);
+    near(trial.plastic[1], -0.01 / 3);
+    near(trial.elastic[0] + trial.plastic[0], strain[0]);
+    near(trial.elasticEnergy, 0.16);
+    near(trial.dissipated, 8 * 0.02 / 3);
+    for (const invalid of [[], [0, 0, 0, NaN, 0, 0], [1e308, 0, 0, 0, 0, 0]]) {
+        assert.throws(() => point.update(invalid), RangeError);
+    }
+    assert.deepEqual(point.state(), trial);
+    const unloaded = point.update(trial.plastic);
+    near(unloaded.equivalentStress, 0);
+    near(unloaded.elasticEnergy, 0);
+    near(unloaded.dissipated, trial.dissipated);
+    assert.deepEqual(unloaded.plastic, trial.plastic);
+    point.reset();
+    assert.deepEqual(point.state(), zero);
+    for (const bad of [{ young: 0 }, { poisson: -1 }, { poisson: 0.5 }, { elasticYield: 0 }, { elasticYield: Infinity }]) {
+        await assert.rejects(createVonMises(module, { ...config, ...bad }), RangeError);
+    }
+}
+
 const soil = await createSoilNode(module);
 const pressure = soil.step(0.01, { sinkage: 0.05, slipSpeed: 1, patchArea: 1, patchPerimeter: 4 });
 assert.ok(pressure.pressure > 0 && pressure.plasticSinkage > 0 && pressure.shear > 0);

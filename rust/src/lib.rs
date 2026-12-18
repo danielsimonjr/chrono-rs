@@ -40,6 +40,7 @@ pub mod noise;
 pub mod nonlinear;
 pub mod particle;
 pub mod physics;
+pub mod plasticity;
 pub mod powertrain;
 pub mod quadratic;
 pub mod reduction;

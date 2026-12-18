@@ -743,6 +743,27 @@ Rust callers pass one `tetra::Rayleigh` value per tetrahedron to `Network::from_
 
 Run `node solid-decay.mjs > solid-decay.csv` to compare the translating tetrahedron with analytical solutions for the decay of its center velocity and volumetric oscillation. The example disables HHT numerical damping and checks that the mechanical energy loss matches the work of the damping forces.
 
+### Von Mises material point
+
+Run `node plastic-cycle.mjs > plastic-cycle.csv` to preload a sample in shear, reverse the load and close a hysteresis loop. The example checks the area of the loop against plastic work and the analytical result of 1.92 MJ/m³.
+
+```js
+import { createVonMises } from "./chrono.mjs";
+const point = await createVonMises(source, {
+    young: 208e9, poisson: 0.3, elasticYield: 0.0015,
+});
+const candidate = point.trial([0, 0, 0, 0.004, 0, 0]);
+const loaded = point.update(candidate.strain);
+const unloaded = point.update(loaded.plastic); // unload to zero stress
+console.log(unloaded.plastic, unloaded.dissipated);
+```
+
+- This standalone small-strain model follows the strain-based return mapping in `ChContinuumPlasticVonMises`. It represents perfect plasticity without hardening, rate dependence or fracture. The spatial mesh solver still uses elastic tetrahedra.
+- Supply Young’s modulus in Pa, Poisson’s ratio and a positive equivalent strain limit. With shear modulus G, the corresponding yield stress is 2 G times `elasticYield`. The example gives 240 MPa. To start from a yield stress in Pa, divide it by 2 G.
+- Supply **total** engineering strain in xx, yy, zz, xy, yz, xz order. Shear strains are twice their tensor components. `trial` leaves history unchanged, `update` commits a successful response, `state()` reads the last accepted state and `reset()` clears history.
+- The response includes `strain`, `elastic`, `plastic`, `stress`, `equivalentStress`, `yieldStress`, `elasticEnergy` and cumulative plastic work `dissipated`. Energy densities use J/m³. The flat row-major 6 × 6 `tangent` gives stress derivatives with respect to total strain at fixed prior history. At the yield boundary the implementation uses the elastic branch.
+- Rust provides `plasticity::VonMises` with the same operations and a `plasticity::State` with a two-dimensional tangent.
+
 ### Connected components and frequency response
 
 Run `node components.mjs > components.csv` to split the cantilever into two three-element sections and connect them at the midpoint. Six shared coordinates and six internal modes per section replace the original 36 free coordinates. The example compares the amplitude and phase at the tip under a 1 mN cosine force from 0 to 1 Hz.
