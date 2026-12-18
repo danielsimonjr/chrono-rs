@@ -374,7 +374,7 @@ impl System {
         true
     }
 
-    /// Motor effort or gear torque on the output body at the last successful
+    /// Motor effort, gear torque or rack force on body B at the last successful
     /// step, indexed by joint. Joint indices assume insertion order.
     pub fn drive_reaction(&self, id: usize) -> Option<f64> {
         let crate::joints::Joint::Drive(_) = self.joints.get(id)? else {

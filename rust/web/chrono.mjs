@@ -369,6 +369,8 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         addLinearMotor: (a, b, point, axis, speed, maxForce) =>
             drive(1, a, b, point, axis, speed, maxForce),
         addGear: (a, b, axisA, axisB, ratio) => drive(2, a, b, axisA, axisB, ratio),
+        // World directions for the pinion shaft and rack travel. Radius is in metres.
+        addRackPinion: (a, b, shaft, direction, radius) => drive(3, a, b, shaft, direction, radius),
         setMotorSpeed(handle, speed) {
             check(Number.isFinite(speed) && wasm.motor_speed(index(handle, 2 ** 31), speed));
         },

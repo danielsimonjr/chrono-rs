@@ -1166,6 +1166,43 @@ for (const lead of [0.02, -0.02]) {
 }
 
 {
+    const world = await createSystem(module);
+    const origin = [0, 0, 0], shaft = [0, 0, 1], direction = [1, 0, 0];
+    const radius = 0.25, position = [0, -radius, 0];
+    const base = world.addBody({ fixed: true });
+    const pinion = world.addBody();
+    const rack = world.addBody({ position });
+    world.addRevolute(base, pinion, origin, shaft);
+    world.addPrismatic(base, rack, position, direction);
+    for (const invalid of [0, -radius, NaN]) {
+        assert.throws(() => world.addRackPinion(pinion, rack, shaft, direction, invalid), RangeError);
+    }
+    assert.throws(() => world.addRackPinion(pinion, base, shaft, direction, radius), RangeError);
+    assert.throws(() => world.addRackPinion(pinion, rack, origin, direction, radius), RangeError);
+    assert.throws(() => world.addRackPinion(pinion, rack, shaft, origin, radius), RangeError);
+    assert.throws(() => world.addRackPinion(pinion, rack, shaft, shaft, radius), RangeError);
+    const motor = world.addRotationMotor(base, pinion, shaft, 4);
+    const drive = world.addRackPinion(pinion, rack, shaft, direction, radius);
+    assert.throws(() => world.setMotorSpeed(drive, 2), RangeError);
+    world.step(0.1);
+    near(world.state(rack).velocity[0], radius * 4);
+    near(world.state(rack).position[0], 0.1);
+    assert.ok(Math.abs(world.driveReaction(drive) - 10) < 1e-7);
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    for (const system of [world, copy]) {
+        assert.throws(() => system.setMotorSpeed(drive, 2), RangeError);
+        system.setMotorSpeed(motor, -2);
+        system.step(0.1);
+        // The motor and gear velocity constraints each allow a 1e-10 residual.
+        assert.ok(Math.abs(system.state(rack).velocity[0] + 2 * radius) < 2e-10);
+        near(system.state(rack).position[0], 0.05);
+    }
+    assert.deepEqual(copy.state(rack), world.state(rack));
+    assert.deepEqual(copy.state(pinion), world.state(pinion));
+}
+
+{
     const world = await createSystem(module, [0, -9.81, 0]);
     const base = world.addBody({ fixed: true });
     const id = world.addBody({ box: [1, 2, 3], position: [1, 0, 0] });

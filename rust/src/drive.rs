@@ -1,5 +1,5 @@
 //! Velocity constraints following ChLinkMotorRotationSpeed,
-//! ChLinkMotorLinearSpeed and the ideal ratio of ChLinkLockGear.
+//! ChLinkMotorLinearSpeed, ChLinkLockGear and ChLinkMateRackPinion.
 //! A drive contributes one scalar equation. Add a revolute or prismatic
 //! joint separately to constrain the remaining degrees of freedom.
 
@@ -14,6 +14,7 @@ enum Kind {
     Rotation,
     Linear { local_b: Vec3 },
     Gear { axis_b: Vec3, ratio: f64 },
+    RackPinion { axis_b: Vec3, radius: f64 },
 }
 
 /// Motor axes follow body A. Gear axes follow their respective bodies.
@@ -126,7 +127,7 @@ impl Drive {
 
     /// Returns false without changing the drive for gears or nonfinite speeds.
     pub fn set_speed(&mut self, speed: f64) -> bool {
-        if !speed.is_finite() || matches!(self.kind, Kind::Gear { .. }) {
+        if !speed.is_finite() || !matches!(self.kind, Kind::Rotation | Kind::Linear { .. }) {
             return false;
         }
         self.speed = speed;
@@ -146,6 +147,13 @@ impl Drive {
         // The joint solver stores angular velocity in principal coordinates.
         let (angular_a, angular_b) = match self.kind {
             Kind::Gear { axis_b, ratio } => (-self.axis_a * ratio, axis_b),
+            Kind::RackPinion { axis_b, radius } => {
+                let (tangent, angular_a, angular_b) =
+                    rack::contact(first, second, self.axis_a, axis_b, radius).ok_or(())?;
+                jac.extend(components(a, -tangent));
+                jac.extend(components(b, tangent));
+                (angular_a, angular_b)
+            }
             Kind::Rotation => (-self.axis_a, second.rotation.conjugate().rotate(n)),
             Kind::Linear { local_b } => {
                 jac.extend(components(a, -n));
@@ -177,6 +185,7 @@ impl Drive {
 }
 
 mod checkpoint;
+mod rack;
 
 #[cfg(test)]
 mod tests {

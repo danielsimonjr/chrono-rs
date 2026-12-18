@@ -251,6 +251,7 @@ pub extern "C" fn drive_add(
             0 => Drive::rotation(a, b, first, target, cap, bodies),
             1 => Drive::linear(a, b, first, second, target, cap, bodies),
             2 => Drive::gear(a, b, first, second, target, bodies),
+            3 => Drive::rack_pinion(a, b, first, second, target, bodies),
             _ => None,
         };
         let Some(drive) = drive else { return -1 };

@@ -33,6 +33,11 @@ impl Drive {
                 w.vec3(axis_b)?;
                 w.f64(ratio)
             }
+            Kind::RackPinion { axis_b, radius } => {
+                w.u8(3)?;
+                w.vec3(axis_b)?;
+                w.f64(radius)
+            }
         }
     }
 
@@ -61,6 +66,14 @@ impl Drive {
                     return None;
                 }
                 Kind::Gear { axis_b, ratio }
+            }
+            3 if speed == 0.0 && limit.is_none() => {
+                let axis_b = unit_axis(r)?;
+                let radius = r.f64()?;
+                if radius <= 0.0 {
+                    return None;
+                }
+                Kind::RackPinion { axis_b, radius }
             }
             _ => return None,
         };
@@ -105,6 +118,44 @@ mod tests {
         bodies[1].position = Vec3::Z;
         for drive in drives {
             assert_eq!(restore(drive, &bodies), Some(drive));
+        }
+    }
+
+    #[test]
+    fn rack_pinion_preserves_local_axes_and_requires_positive_radius() {
+        let mut bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, -Vec3::Y).unwrap(),
+        ];
+        bodies[0].orientation = Quat::from_axis_angle(Vec3::Y, 0.4);
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::Z, 0.2);
+        let drive = Drive::rack_pinion(0, 1, Vec3::Z, Vec3::X, 0.25, &bodies).unwrap();
+        bodies[0].orientation = Quat::IDENTITY;
+        bodies[1].position += Vec3::X;
+        bodies[1].orientation = Quat::IDENTITY;
+        assert_eq!(restore(drive, &bodies), Some(drive));
+
+        let rack = |axis_b, radius| Drive {
+            kind: Kind::RackPinion { axis_b, radius },
+            ..drive
+        };
+        for invalid in [
+            Drive {
+                speed: 1.0,
+                ..drive
+            },
+            Drive {
+                limit: Some(0.0),
+                ..drive
+            },
+            rack(Vec3::ZERO, 1.0),
+            rack(Vec3::X * 2.0, 1.0),
+            rack(Vec3::X, 0.0),
+            rack(Vec3::X, -1.0),
+            rack(Vec3::X, f64::NAN),
+            rack(Vec3::X, f64::INFINITY),
+        ] {
+            assert_eq!(restore(invalid, &bodies), None);
         }
     }
 

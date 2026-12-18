@@ -11,6 +11,7 @@ use std::{env, fs};
 
 const DT: f64 = 0.005;
 const SPEED: f64 = 16.;
+const RADIUS: f64 = 0.05;
 const MOTOR: usize = 1;
 const PENDULUM: usize = 2;
 
@@ -32,12 +33,17 @@ fn fixture() -> System {
     nut.angular_velocity = Vec3::Z * (2. * std::f64::consts::TAU);
     nut.velocity = Vec3::Z * -0.04;
     let nut = world.add_body(nut);
+    // The rotor also lifts a 1 kg vertical rack against gravity.
+    let start = Vec3::X * RADIUS;
+    let rack = world.add_body(Body::new(1., start).unwrap());
     let bodies = world.bodies();
     world.joints = vec![
         Joint::revolute(ground, rotor, Vec3::ZERO, Vec3::Z, bodies).unwrap(),
         Joint::Drive(Drive::rotation(ground, rotor, Vec3::Z, SPEED, None, bodies).unwrap()),
         Joint::revolute(ground, bob, Vec3::ZERO, Vec3::Z, bodies).unwrap(),
         Joint::screw(ground, nut, Vec3::X * 2., Vec3::Z, -0.02, bodies).unwrap(),
+        Joint::prismatic(ground, rack, start, Vec3::Y, bodies).unwrap(),
+        Joint::Drive(Drive::rack_pinion(rotor, rack, Vec3::Z, Vec3::Y, RADIUS, bodies).unwrap()),
     ];
     world
         .add_torsion(ground, rotor, Vec3::Z, 1.5, 0.25, 0.5)
@@ -75,7 +81,7 @@ fn compare(actual: &System, expected: &System) {
     }
     let torque = actual.drive_reaction(MOTOR).unwrap();
     let angle_before_step = (expected.time() - DT) * SPEED;
-    let expected_torque = 1.5 * angle_before_step + 0.25 * SPEED - 0.5;
+    let expected_torque = 1.5 * angle_before_step + 0.25 * SPEED - 0.5 + 9.81 * RADIUS;
     assert!(
         (torque - expected_torque).abs() < 1e-8,
         "motor torque {torque} vs {expected_torque}"
