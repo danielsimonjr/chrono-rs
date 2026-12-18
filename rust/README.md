@@ -1168,10 +1168,29 @@ Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(
 ### Range and motion sensors
 
 - `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres, boxes and capsules. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
-- `car.addObstacle({ position, radius })` or `car.addObstacle({ position, box })` adds a fixed LiDAR target. These objects are sensor geometry only. Use `car.scan(options)` with a car-local offset and rotation, and `car.gps(reference)` for the vehicle center.
+- `car.addObstacle({ position, radius })` or `car.addObstacle({ position, box })` adds a fixed LiDAR or camera target. These objects are sensor geometry only. Use `car.scan(options)` with a car-local offset and rotation, and `car.gps(reference)` for the vehicle center.
 - Use `scan.hit(column, row)` for a return or null. The flat `scan.data` array contains range, intensity, body ID (−1 on misses) and three local coordinates per pixel. Rows start at minimum elevation and columns at minimum azimuth. Intensity is the absolute incidence cosine with unit reflectivity.
 - `system.rpm(id)` reports local rotation in rpm about each axis. For timed readings, use `await createSampler(source, { rate, lag, model, seed })` and call `update(time, vector)` in timestamp order. It returns the newest delivered reading with acquisition time, or null. Rate is in Hz, lag in seconds. The first call starts the sample clock.
 - Models include "ideal", "normal" with vector mean and stdev, "drift" with additional bias and tau, and "walk" with sigma, walkRate, maxVelocity and maxAcceleration. Apply GPS noise in Cartesian metres before conversion. Seeded Gaussian sequences use Box–Muller and can differ from C++.
+
+#### Depth and segmentation cameras
+
+Run `node depth-camera.mjs chrono_rs.wasm labels.ppm > depth.pgm` to capture a sphere, rotated box and capsule above a floor. The example checks known distances and visibility, and writes images with the top row first.
+
+```js
+const scene = await createSystem(source, [0, 0, 0]);
+scene.addBody({ fixed: true, position: [4, 0, 0], radius: 1 });
+const camera = { width: 321, height: 241, fov: Math.PI / 3, maxDepth: 20 };
+const ranges = scene.depthCamera(camera);
+const masks = scene.segmentationCamera({ ...camera, labels: [[5, 42]] });
+console.log(ranges.depth(160, 120), masks.label(160, 120)); // 3, [5, 42]
+```
+
+- Both calls take a snapshot of spheres, boxes and capsules at the current time. Use the same `position`, scalar-first `rotation` and optional `mount` as LiDAR. The mounting body is hidden. Vehicle methods use offsets in the car frame. The camera faces +X with +Y to its left and +Z above it.
+- Pixels sample their centres. Row zero is the bottom row, and column zero is on the left. Each image supports up to 2,097,152 pixels. The horizontal field of view `fov` is in radians between zero and π, excluding the endpoints. The default is π/2.
+- Depth is distance along a unit ray in metres. The nearest surface strictly between `near` (default 0) and `maxDepth` (default 100) wins. Misses return `maxDepth`. Segmentation uses the same clipping distances. Pass one unsigned 16-bit `[classId, instanceId]` pair per body in insertion order, including hidden bodies. Background pixels read `[0, 0]`. Each image's `data` contains row-major values, with label pairs interleaved.
+- The default `lens` is `"pinhole"`. Select `"radial"` and pass `radial: [k1, k2, k3]` for Chrono's nine-term inverse radial series. Use mild distortion and check calibration at the image edges. Nonpositive scale factors fail the capture. The `"fov"` lens applies the same distortion on both sides of the optical axis, correcting the asymmetric centre-row condition in Chrono's OptiX shader. If the tangent argument reaches π/2, reduce the field of view.
+- In Rust use `camera::DepthCamera::new(width, height, fov, near, max_depth, lens)` with `Lens::Pinhole`, `Lens::Fov` or `Lens::Radial([k1, k2, k3])`. Pass a world pose and optional body to skip to `capture` or `segment`. The latter also takes a slice of `camera::Label`. Work per frame scales with pixel count times visible shape count. These CPU snapshots use collision geometry and body labels. Material textures, exposure timing and camera lag are outside this model.
 
 ### Soil contact
 
@@ -1221,7 +1240,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
-| chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |
+| chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, depth and segmentation cameras, noise and sampling delay | No RGB rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 

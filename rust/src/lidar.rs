@@ -85,7 +85,31 @@ impl Lidar {
     /// `row * width + column`, starting at minimum elevation and azimuth.
     /// Returns None for invalid geometry or failed buffer allocation.
     pub fn scan(&self, system: &System, pose: Frame, ignore: Option<usize>) -> Option<Vec<Return>> {
-        if !pose.position.is_finite() || !pose.rotation.is_finite() || pose.rotation.norm() <= 0. {
+        let scene = Scene::new(system, pose, ignore)?;
+        let mut points = Vec::new();
+        points.try_reserve_exact(self.width * self.height).ok()?;
+        for row in 0..self.height {
+            for column in 0..self.width {
+                points.push(scene.trace(self.direction(column, row)?, self.near, self.far));
+            }
+        }
+        Some(points)
+    }
+}
+
+/// Snapshot of visible collision shapes relative to a sensor's origin.
+pub(crate) struct Scene {
+    rotation: Quat,
+    shapes: Vec<(usize, Shape)>,
+}
+
+fn valid_rotation(rotation: Quat) -> bool {
+    (f64::MIN_POSITIVE..=f64::MAX).contains(&rotation.norm())
+}
+
+impl Scene {
+    pub(crate) fn new(system: &System, pose: Frame, ignore: Option<usize>) -> Option<Self> {
+        if !pose.position.is_finite() || !valid_rotation(pose.rotation) {
             return None;
         }
         let rotation = pose.rotation.normalized();
@@ -101,15 +125,18 @@ impl Lidar {
                 return None;
             }
             let center = body.position - pose.position;
+            if !center.is_finite() {
+                return None;
+            }
             let shape = if body.cuboid.is_some() || body.capsule.is_some() {
-                if body.radius != 0.
-                    || !body.orientation.is_finite()
-                    || body.orientation.norm() <= 0.
-                {
+                if body.radius != 0. || !valid_rotation(body.orientation) {
                     return None;
                 }
                 let inverse = body.orientation.normalized().conjugate();
                 let origin = inverse.rotate(-center);
+                if !origin.is_finite() {
+                    return None;
+                }
                 match (body.cuboid, body.capsule) {
                     (Some(cuboid), None) => Shape::Box {
                         origin,
@@ -134,31 +161,28 @@ impl Lidar {
                     radius: body.radius,
                 }
             };
+            shapes.try_reserve(1).ok()?;
             shapes.push((id, shape));
         }
-        let mut points = Vec::new();
-        points.try_reserve_exact(self.width * self.height).ok()?;
-        for row in 0..self.height {
-            for column in 0..self.width {
-                let local = self.direction(column, row)?;
-                let direction = rotation.rotate(local).normalized();
-                let mut hit = Return::default();
-                let mut far = self.far;
-                for &(id, shape) in &shapes {
-                    if let Some((range, intensity)) = shape.trace(direction, self.near, far) {
-                        far = range;
-                        hit = Return {
-                            range,
-                            intensity: intensity.min(1.),
-                            body: Some(id),
-                            point: local * range,
-                        };
-                    }
-                }
-                points.push(hit);
+        Some(Self { rotation, shapes })
+    }
+
+    /// Trace a sensor-local unit direction between exclusive clipping planes.
+    pub(crate) fn trace(&self, local: Vec3, near: f64, mut far: f64) -> Return {
+        let direction = self.rotation.rotate(local).normalized();
+        let mut hit = Return::default();
+        for &(id, shape) in &self.shapes {
+            if let Some((range, intensity)) = shape.trace(direction, near, far) {
+                far = range;
+                hit = Return {
+                    range,
+                    intensity: intensity.min(1.),
+                    body: Some(id),
+                    point: local * range,
+                };
             }
         }
-        Some(points)
+        hit
     }
 }
 
@@ -419,6 +443,38 @@ mod tests {
         assert_eq!(cap.intensity, ball.intensity);
         system.body_mut(id).unwrap().radius = 1.;
         assert!(lidar.scan(&system, Frame::IDENTITY, None).is_none());
+    }
+
+    #[test]
+    fn scene_rejects_invalid_pose_and_shape_rotation_norms() {
+        let mut system = System::default();
+        let id = system.add_body(Body::cuboid(1., 4. * Vec3::X, Vec3::new(2., 2., 2.)).unwrap());
+        for rotation in [
+            Quat::new(0., 0., 0., 0.),
+            Quat::new(0., f64::from_bits(1), 0., 0.),
+            Quat::new(f64::MAX, f64::MAX, 0., 0.),
+            Quat::new(f64::NAN, 0., 0., 0.),
+        ] {
+            let pose = Frame {
+                position: Vec3::ZERO,
+                rotation,
+            };
+            assert!(Scene::new(&system, pose, Some(id)).is_none());
+            system.body_mut(id).unwrap().orientation = rotation;
+            assert!(Scene::new(&system, Frame::IDENTITY, None).is_none());
+        }
+    }
+
+    #[test]
+    fn scene_retains_geometry_until_rebuilt() {
+        let mut system = System::default();
+        let id = system.add_body(sphere(4. * Vec3::X, 1.));
+        let scene = Scene::new(&system, Frame::IDENTITY, None).unwrap();
+        system.body_mut(id).unwrap().position = 6. * Vec3::Y;
+        assert_eq!(scene.trace(Vec3::X, 0., 10.).point, 3. * Vec3::X);
+        assert_eq!(scene.trace(Vec3::Y, 0., 10.), Return::default());
+        let moved = Scene::new(&system, Frame::IDENTITY, None).unwrap();
+        assert_eq!(moved.trace(Vec3::Y, 0., 10.).range, 5.);
     }
 
     #[test]

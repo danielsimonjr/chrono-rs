@@ -61,6 +61,31 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         check(Number.isInteger(i) && i >= 0 && i < count);
         return i;
     };
+    function camera({ width = 1, height = 1, fov = Math.PI / 2, near = 0, maxDepth = 100,
+                      lens = "pinhole", radial = [0, 0, 0], position = [0, 0, 0],
+                      rotation = [1, 0, 0, 0], mount, labels } = {}, segmented) {
+        check([width, height].every(n => Number.isSafeInteger(n) && n > 0) && width * height <= 2 ** 21);
+        check([fov, near, maxDepth].every(Number.isFinite));
+        check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+        const code = ["pinhole", "fov", "radial"].indexOf(lens);
+        check(code >= 0);
+        const args = [width, height, fov, near, maxDepth, code, ...vector(radial), ...vector(position),
+            ...rotation, mount === undefined ? (vehicleMounted ? -2 : -1) : id(mount)];
+        if (segmented) {
+            check(Array.isArray(labels) && labels.length === count);
+            const pairs = new Float64Array(2 * count);
+            for (let i = 0; i < count; i++) {
+                const pair = labels[i];
+                check(pair?.length === 2);
+                pairs[2 * i] = index(pair[0], 65536);
+                pairs[2 * i + 1] = index(pair[1], 65536);
+            }
+            writeVectors(wasm, wasm.mesh_values, pairs);
+        }
+        const size = segmented ? wasm.segmentation_camera(...args) : wasm.depth_camera(...args);
+        check(size === width * height * (segmented ? 2 : 1));
+        return { width, height, data: geometryResult(wasm, size) };
+    }
     const coefficients = ["friction", "restitution", "stiffness", "damping"];
     const drive = (kind, a, b, first, second, target, limit = Infinity) => {
         check(Number.isFinite(target) && (limit === Infinity || Number.isFinite(limit)));
@@ -292,6 +317,27 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
                         range: data[k], intensity: data[k + 1], body: data[k + 2],
                         point: Array.from(data.subarray(k + 3, k + 6)),
                     };
+                },
+            };
+        },
+        // Bottom-up rows of Euclidean range in metres. Misses read maxDepth.
+        depthCamera(options) {
+            const { width, height, data } = camera(options, false);
+            return {
+                width, height, data,
+                depth(column, row = 0) {
+                    return data[index(row, height) * width + index(column, width)];
+                },
+            };
+        },
+        // Aligned class and instance IDs. Misses read [0, 0].
+        segmentationCamera(options) {
+            const { width, height, data } = camera(options, true);
+            return {
+                width, height, data,
+                label(column, row = 0) {
+                    const k = 2 * (index(row, height) * width + index(column, width));
+                    return [data[k], data[k + 1]];
                 },
             };
         },
@@ -1470,6 +1516,14 @@ export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, spe
         scan(options = {}) {
             check(options.mount === undefined);
             return scene.scan(options);
+        },
+        depthCamera(options = {}) {
+            check(options.mount === undefined);
+            return scene.depthCamera(options);
+        },
+        segmentationCamera(options = {}) {
+            check(options.mount === undefined);
+            return scene.segmentationCamera(options);
         },
         gps(reference) { return scene.toGps(geometryResult(wasm, wasm.car_state()).subarray(1, 4), reference); },
         addHeightfield(center, length, width, mu, columns, heights) {

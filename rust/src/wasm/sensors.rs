@@ -1,8 +1,10 @@
 use super::{geometry::DATA, WORLD};
 use crate::{
+    camera::{DepthCamera, Label, Lens},
     lidar::Lidar,
     math::{Frame, Quat, Vec3},
     noise::{Noise, Sampler},
+    physics::System,
     sensor,
 };
 use std::cell::RefCell;
@@ -16,6 +18,165 @@ pub extern "C" fn rpm(id: usize, axis: usize) -> f64 {
                 [v.x, v.y, v.z].get(axis).copied()
             })
             .unwrap_or(f64::NAN)
+    })
+}
+
+/// Resolve a world (-1), vehicle (-2), or body-relative sensor frame.
+/// Exclude the mounting body from ray intersections.
+fn sensor_pose(
+    system: &System,
+    mount: i32,
+    position: Vec3,
+    rotation: Quat,
+) -> Option<(Frame, Option<usize>)> {
+    let norm = rotation.norm();
+    if !position.is_finite() || !norm.is_finite() || norm < f64::MIN_POSITIVE {
+        return None;
+    }
+    let offset = Frame::new(position, rotation);
+    match mount {
+        -1 => Some((offset, None)),
+        -2 => Some((super::driving::vehicle_pose() * offset, None)),
+        _ => {
+            let id = usize::try_from(mount).ok()?;
+            let body = system.body(id)?;
+            Some((
+                Frame::new(body.position, body.orientation) * offset,
+                Some(id),
+            ))
+        }
+    }
+}
+
+/// Write one depth value per pixel in row-major order.
+#[no_mangle]
+pub extern "C" fn depth_camera(
+    width: usize,
+    height: usize,
+    fov: f64,
+    near: f64,
+    max_depth: f64,
+    lens: i32,
+    k1: f64,
+    k2: f64,
+    k3: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    mount: i32,
+) -> usize {
+    capture(
+        [width, height],
+        [fov, near, max_depth],
+        (lens, [k1, k2, k3]),
+        Vec3::new(x, y, z),
+        Quat::new(w, qx, qy, qz),
+        mount,
+        false,
+    )
+}
+
+/// Read one class and instance ID pair per body. Write one pair per pixel.
+#[no_mangle]
+pub extern "C" fn segmentation_camera(
+    width: usize,
+    height: usize,
+    fov: f64,
+    near: f64,
+    max_depth: f64,
+    lens: i32,
+    k1: f64,
+    k2: f64,
+    k3: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    mount: i32,
+) -> usize {
+    capture(
+        [width, height],
+        [fov, near, max_depth],
+        (lens, [k1, k2, k3]),
+        Vec3::new(x, y, z),
+        Quat::new(w, qx, qy, qz),
+        mount,
+        true,
+    )
+}
+
+fn capture(
+    [width, height]: [usize; 2],
+    [fov, near, max_depth]: [f64; 3],
+    (lens, coefficients): (i32, [f64; 3]),
+    position: Vec3,
+    rotation: Quat,
+    mount: i32,
+    segment: bool,
+) -> usize {
+    let lens = match lens {
+        0 => Lens::Pinhole,
+        1 => Lens::Fov,
+        2 => Lens::Radial(coefficients),
+        _ => return 0,
+    };
+    let Some(camera) = DepthCamera::new(width, height, fov, near, max_depth, lens) else {
+        return 0;
+    };
+    WORLD.with_borrow(|s| {
+        let Some((pose, id)) = sensor_pose(s, mount, position, rotation) else {
+            return 0;
+        };
+        if segment {
+            let Some(labels) = body_labels(s.bodies().len()) else {
+                return 0;
+            };
+            let Some(pixels) = camera.segment(s, pose, id, &labels) else {
+                return 0;
+            };
+            return DATA.with_borrow_mut(|data| {
+                data.clear();
+                if data.try_reserve_exact(pixels.len() * 2).is_err() {
+                    return 0;
+                }
+                for label in pixels {
+                    data.extend([f64::from(label.class_id), f64::from(label.instance_id)]);
+                }
+                data.len()
+            });
+        }
+        let Some(depths) = camera.capture(s, pose, id) else {
+            return 0;
+        };
+        let count = depths.len();
+        DATA.with(|data| data.replace(depths));
+        count
+    })
+}
+
+fn body_labels(count: usize) -> Option<Vec<Label>> {
+    DATA.with_borrow(|data| {
+        if data.len() != 2 * count
+            || data
+                .iter()
+                .any(|&id| !(0.0..=f64::from(u16::MAX)).contains(&id) || id.fract() != 0.)
+        {
+            return None;
+        }
+        let mut labels = Vec::new();
+        labels.try_reserve_exact(count).ok()?;
+        labels.extend(data.chunks_exact(2).map(|pair| Label {
+            class_id: pair[0] as u16,
+            instance_id: pair[1] as u16,
+        }));
+        Some(labels)
     })
 }
 
@@ -40,20 +201,10 @@ pub extern "C" fn scan(
     let Some(lidar) = Lidar::new(width, height, fov, low, high, near, far) else {
         return 0;
     };
-    let rotation = Quat::new(w, qx, qy, qz);
-    if !rotation.norm().is_finite() || rotation.norm() == 0. {
-        return 0;
-    }
-    let offset = Frame::new(Vec3::new(x, y, z), rotation);
     WORLD.with_borrow(|s| {
-        let id = usize::try_from(mount).ok();
-        let pose = if mount == -2 {
-            super::driving::vehicle_pose() * offset
-        } else if let Some(i) = id {
-            let Some(body) = s.body(i) else { return 0 };
-            Frame::new(body.position, body.orientation) * offset
-        } else {
-            offset
+        let Some((pose, id)) = sensor_pose(s, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))
+        else {
+            return 0;
         };
         let Some(hits) = lidar.scan(s, pose, id) else {
             return 0;

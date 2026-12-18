@@ -432,6 +432,53 @@ near(scan.hit(1).range, 4);
 assert.equal(scan.hit(1).body, target);
 assert.deepEqual(scan.hit(1).point, [4, 0, 0]);
 assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
+{
+    // The lower left pixel looks along (1, 2/3, -2/3). Its distance to
+    // the x = 4 face includes both lateral and vertical displacement.
+    scene.addBody({ position: [4.5, 8 / 3, -8 / 3], box: [1, 1, 1] });
+    const optics = { width: 3, height: 3, mount, maxDepth: 20 };
+    const frame = scene.depthCamera(optics);
+    assert.equal(frame.width, 3);
+    assert.equal(frame.height, 3);
+    assert.ok(frame.data instanceof Float64Array);
+    assert.equal(frame.data.length, 9);
+    near(frame.depth(0), 4 * Math.sqrt(17) / 3);
+    near(frame.depth(1, 1), 4);
+    near(frame.depth(0, 2), 20);
+    assert.throws(() => frame.depth(3), RangeError);
+    assert.throws(() => frame.depth(0, -1), RangeError);
+    near(scene.depthCamera({ mount, maxDepth: 3 }).depth(0), 3);
+    near(scene.depthCamera({ mount, position: [1, 0, 0], lens: "fov" }).depth(0), 3);
+    near(scene.depthCamera({ ...optics, lens: "fov" }).depth(0), 20);
+    const radial = scene.depthCamera({ ...optics, lens: "radial", radial: [0.1, 0, 0] });
+    assert.ok(radial.depth(0) > 4 && radial.depth(0) < frame.depth(0));
+    near(scene.depthCamera({ position: [8, 0, 0], rotation: [0, 0, 0, 1] }).depth(0), 2);
+    near(frame.data[0], 4 * Math.sqrt(17) / 3);
+    const labels = [[1, 2], [3, 4], [65535, 0]];
+    const mask = scene.segmentationCamera({ ...optics, labels });
+    assert.deepEqual([mask.width, mask.height, mask.data.length], [3, 3, 18]);
+    assert.deepEqual(mask.label(0), [65535, 0]);
+    assert.deepEqual(mask.label(0, 2), [0, 0]);
+    assert.deepEqual(mask.label(1, 1), labels[target]);
+    assert.throws(() => mask.label(-1), RangeError);
+    assert.throws(() => mask.label(0, 3), RangeError);
+    for (const invalid of [undefined, [], labels.slice(1)]) {
+        assert.throws(() => scene.segmentationCamera({ labels: invalid }), RangeError);
+    }
+    for (const pair of [[0], [0, -1], [65536, 0], [0.1, 0]]) {
+        assert.throws(() => scene.segmentationCamera({ labels: [pair, labels[1], labels[2]] }), RangeError);
+    }
+    scene.addBody({ position: [2, 0, 0], radius: 0.25 });
+    labels.push([3, 5]);
+    assert.deepEqual(scene.segmentationCamera({ labels, mount }).label(0), [3, 5]);
+    near(scene.depthCamera({ mount }).depth(0), 1.75);
+    assert.deepEqual(mask.label(1, 1), [3, 4]);
+    for (const invalid of [{ width: 2 ** 32 }, { height: 1.5 }, { fov: NaN }, { near: -1 },
+        { maxDepth: 0 }, { lens: "unknown" }, { radial: [0, 0] }, { position: [Infinity, 0, 0] },
+        { rotation: [0, 0, 0, 0] }, { mount: -1 }]) {
+        assert.throws(() => scene.depthCamera(invalid), RangeError);
+    }
+}
 const stream = await createSampler(module, { rate: 10, lag: 0.05 });
 assert.equal(stream.update(0, [1, 0, 0]), null);
 near(stream.update(0.05, [2, 0, 0]).value[0], 1);
@@ -557,10 +604,15 @@ near(instrumented.road(20, 20).height, 1);
 near(instrumented.road(20, 20).normal[0], -Math.SQRT1_2);
 instrumented.addObstacle({ radius: 1, position: [0, 10, 0] });
 near(instrumented.scan().hit(0).range, 9);
+near(instrumented.depthCamera().depth(0), 9);
+assert.throws(() => instrumented.depthCamera({ mount: 0 }), RangeError);
 instrumented.step(0.1, {});
 const travel = instrumented.state().position[1];
 assert.ok(travel > 0.3);
 near(instrumented.scan().hit(0).range, 9 - travel);
+near(instrumented.depthCamera({ position: [1, 0, 0] }).depth(0), 8 - travel);
+assert.deepEqual(instrumented.segmentationCamera({ labels: [[42, 50]] }).label(0), [42, 50]);
+assert.throws(() => instrumented.segmentationCamera({ labels: [[42, 50]], mount: 0 }), RangeError);
 assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {

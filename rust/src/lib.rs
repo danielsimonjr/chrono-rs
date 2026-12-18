@@ -4,6 +4,7 @@ pub mod assembly;
 pub mod bce;
 pub mod beam;
 mod broadphase;
+pub mod camera;
 pub mod cms;
 pub mod color;
 pub mod composite;
