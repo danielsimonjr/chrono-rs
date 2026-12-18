@@ -1554,6 +1554,17 @@ export async function createShaftSystem(source) {
             check(maxTorque >= 0);
             return { mode: motorModes[index(code, motorModes.length)], target, maxTorque };
         },
+        // Rest is the unloaded angle of shaft A relative to B in radians.
+        addTorsion(a, b, stiffness, damping = 0, rest = 0) {
+            endpoints(a, b);
+            check([stiffness, damping, rest].every(Number.isFinite) && stiffness >= 0 && damping >= 0);
+            check(wasm.shaft_torsion_add(a, b, stiffness, damping, rest) === links);
+            return links++;
+        },
+        torsionState(id) {
+            const [twist, rate, torque, energy, lossPower] = sample(wasm.shaft_torsion_read, 5, index(id, links));
+            return { twist, rate, torque, energy, lossPower };
+        },
         addGear(a, b, ratio) {
             endpoints(a, b);
             check(Number.isFinite(ratio) && ratio !== 0);

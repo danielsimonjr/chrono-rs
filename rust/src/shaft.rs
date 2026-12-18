@@ -40,6 +40,15 @@ pub enum Link {
         c: usize,
         ratios: [f64; 3],
     },
+    /// Torsion spring and viscous damper. The unloaded angle of A minus B
+    /// is `rest` radians. Twist is unwrapped across multiple revolutions.
+    Torsion {
+        a: usize,
+        b: usize,
+        stiffness: f64,
+        damping: f64,
+        rest: f64,
+    },
     /// Elastic gear teeth with output-side torsional stiffness and damping.
     /// Use [Link::compliant_gear] to initialize the unloaded shaft angles.
     CompliantGear {
@@ -294,10 +303,37 @@ fn advance_train(
 /// Use [advance] for trains containing ratchets. Returns the reaction multiplier
 /// per link in N·m. For two-shaft links, the torque on B is minus the
 /// multiplier and the torque on A is the multiplier times the gear ratio
-/// (one for motors, clutches and freewheels). Use [Link::planetary_torques] for three-shaft links.
+/// (one for all non-gear pairs). Use [Link::planetary_torques] for three-shaft links.
 /// Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
     solve(shafts, links, &[], &[], dt, &mut Vec::new())
+}
+
+// Backward Euler for ChShaftsTorsionSpringDamper and elastic gears:
+// lambda/dt = -k (twist + dt J v_new) - c J v_new. Put this law
+// in the same impulse solve as the ideal gears, clutches and motors.
+fn elastic_row(
+    a: usize,
+    b: usize,
+    ratio: f64,
+    twist: f64,
+    stiffness: f64,
+    damping: f64,
+    dt: f64,
+) -> Result<Constraint, Error> {
+    let effective = dt * stiffness + damping;
+    let bias = if stiffness == 0. {
+        0.
+    } else {
+        twist * (stiffness / effective)
+    };
+    let compliance = 1. / (dt * effective);
+    if !bias.is_finite() || !compliance.is_finite() || compliance <= 0. {
+        return Err(Error::Overflow);
+    }
+    let mut row = Constraint::bilateral(vec![(a, ratio), (b, -1.)], bias);
+    row.compliance = compliance;
+    Ok(row)
 }
 
 fn solve(
@@ -448,6 +484,26 @@ fn solve(
                     Constraint::bilateral(vec![(a, ratio), (b, -1.0)], 0.0),
                 )
             }
+            Link::Torsion {
+                a,
+                b,
+                stiffness,
+                damping,
+                rest,
+            } => {
+                if a >= shafts.len()
+                    || b >= shafts.len()
+                    || a == b
+                    || !torsion::valid(stiffness, damping, rest)
+                {
+                    return Err(Error::InvalidLink(i));
+                }
+                if stiffness == 0. && damping == 0. {
+                    continue;
+                }
+                let twist = shafts[a].angle - shafts[b].angle - rest;
+                (a, b, elastic_row(a, b, 1., twist, stiffness, damping, dt)?)
+            }
             Link::CompliantGear {
                 a,
                 b,
@@ -465,20 +521,12 @@ fn solve(
                 {
                     return Err(Error::InvalidLink(i));
                 }
-                // ChShaftsGear::LoadKRMMatrices with backward Euler:
-                // lambda/dt = -k (slip + dt J v_new) - c J v_new.
-                // Putting this into the velocity residual lets the gear
-                // share the impulse solve with ideal gears and clutches.
                 let slip = ratio * (shafts[a].angle - phase_a) - (shafts[b].angle - phase_b);
-                let effective = dt * stiffness + damping;
-                let bias = slip * (stiffness / effective);
-                let compliance = 1. / (dt * effective);
-                if !bias.is_finite() || !compliance.is_finite() || compliance <= 0. {
-                    return Err(Error::Overflow);
-                }
-                let mut row = Constraint::bilateral(vec![(a, ratio), (b, -1.)], bias);
-                row.compliance = compliance;
-                (a, b, row)
+                (
+                    a,
+                    b,
+                    elastic_row(a, b, ratio, slip, stiffness, damping, dt)?,
+                )
             }
             Link::Clutch {
                 a,
@@ -567,6 +615,8 @@ mod freewheel;
 mod motor;
 pub use motor::MotorMode;
 mod planetary;
+mod torsion;
+pub use torsion::TorsionState;
 
 #[cfg(test)]
 mod tests {

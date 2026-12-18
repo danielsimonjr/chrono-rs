@@ -31,6 +31,13 @@ fn valid(link: Link, count: usize) -> bool {
             limit,
             ..
         } => (a, b, super::motor::valid(target, limit)),
+        Link::Torsion {
+            a,
+            b,
+            stiffness,
+            damping,
+            rest,
+        } => (a, b, super::torsion::valid(stiffness, damping, rest)),
         Link::Freewheel {
             a,
             b,
@@ -248,6 +255,20 @@ fn write_train(
                     w.f64(value)?;
                 }
             }
+            Link::Torsion {
+                a,
+                b,
+                stiffness,
+                damping,
+                rest,
+            } => {
+                w.u8(6)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.f64(stiffness)?;
+                w.f64(damping)?;
+                w.f64(rest)?;
+            }
         }
     }
     w.usize(reactions.len())?;
@@ -337,6 +358,13 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 },
                 target: r.f64()?,
                 limit: if r.bool()? { Some(r.f64()?) } else { None },
+            },
+            6 => Link::Torsion {
+                a,
+                b,
+                stiffness: r.f64()?,
+                damping: r.f64()?,
+                rest: r.f64()?,
             },
             _ => return None,
         };
@@ -751,6 +779,68 @@ mod tests {
         }
         w.usize(1).unwrap();
         w
+    }
+
+    #[test]
+    fn torsion_preserves_rest_angle_and_replays() {
+        for (stiffness, damping) in [(12., 0.5), (0., 0.5), (12., 0.), (0., 0.)] {
+            let mut shafts = [
+                Shaft {
+                    angle: 0.25,
+                    speed: 2.,
+                    ..SHAFT
+                },
+                SHAFT,
+            ];
+            let links = [Link::Torsion {
+                a: 0,
+                b: 1,
+                stiffness,
+                damping,
+                rest: -0.125,
+            }];
+            let reactions = step(&mut shafts, &links, 0.01).unwrap();
+            let bytes = save(&shafts, &links, &reactions).unwrap();
+            let mut restored = load(&bytes).unwrap();
+            assert_eq!(save_train(&restored).unwrap(), bytes);
+            for _ in 0..3 {
+                let expected = step(&mut shafts, &links, 0.01).unwrap();
+                restored.step(0.01).unwrap();
+                assert_eq!(restored.shafts, shafts);
+                assert_eq!(restored.reactions, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_torsion_records() {
+        for (b, stiffness, damping, rest) in [
+            (0, 1., 1., 0.),
+            (2, 1., 1., 0.),
+            (1, -1., 0., 0.),
+            (1, 0., -1., 0.),
+            (1, 1., 0., f64::NAN),
+        ] {
+            let link = Link::Torsion {
+                a: 0,
+                b,
+                stiffness,
+                damping,
+                rest,
+            };
+            assert!(save(&[SHAFT; 2], &[link], &[]).is_none());
+            if rest.is_finite() {
+                let mut w = single_link_header(2);
+                w.u8(6).unwrap();
+                w.usize(0).unwrap();
+                w.usize(b).unwrap();
+                w.f64(stiffness).unwrap();
+                w.f64(damping).unwrap();
+                w.f64(rest).unwrap();
+                w.usize(0).unwrap();
+                assert!(load(&w.finish()).is_none());
+            }
+        }
     }
 
     #[test]

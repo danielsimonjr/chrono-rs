@@ -373,6 +373,40 @@ assert.throws(() => train.planetaryTorques(gear), RangeError);
 assert.throws(() => train.freewheelState(clutch), RangeError);
 assert.throws(() => train.motorState(gear), RangeError);
 assert.throws(() => train.setMotorTarget(clutch, 1), RangeError);
+assert.throws(() => train.torsionState(gear), RangeError);
+
+{
+    const shafts = await createShaftSystem(module);
+    const a = shafts.addShaft({ inertia: 2, angle: 2, speed: 1 });
+    const b = shafts.addShaft({ inertia: 2, angle: 0.5, speed: -1 });
+    assert.throws(() => shafts.addTorsion(a, a, 1), RangeError);
+    for (const args of [[-1], [NaN], [2, -1], [0, Infinity], [1, 2, NaN]]) {
+        assert.throws(() => shafts.addTorsion(a, b, ...args), RangeError);
+    }
+    const spring = shafts.addTorsion(a, b, 8, 2, 0.5);
+    assert.deepEqual(shafts.torsionState(spring), { twist: 1, rate: 2, torque: -12, energy: 4, lossPower: 8 });
+    // Reduced inertia is one. Backward Euler gives rate = (2 - 8 dt)/(1 + 2 dt + 8 dt²).
+    shafts.step(0.5);
+    const state = shafts.torsionState(spring);
+    near(state.rate, -0.5);
+    near(state.twist, 0.75);
+    near(state.torque, -5);
+    near(state.energy, 2.25);
+    near(state.lossPower, 0.5);
+    near(shafts.reaction(spring), state.torque);
+    near(shafts.state(a).speed, -0.25);
+    near(shafts.state(b).speed, 0.25);
+    const copy = await createShaftSystem(module);
+    copy.restore(shafts.checkpoint());
+    assert.deepEqual(copy.torsionState(spring), state);
+    for (const system of [shafts, copy]) {
+        const idle = system.addTorsion(a, b, 0);
+        system.step(0.25);
+        near(system.reaction(idle), 0);
+        near(system.torsionState(idle).energy, 0);
+    }
+    assert.deepEqual(copy.checkpoint(), shafts.checkpoint());
+}
 
 for (const [mode, target, limit, effort] of [
     ["speed", 3, undefined, 8],

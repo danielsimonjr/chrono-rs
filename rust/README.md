@@ -1158,6 +1158,14 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 - On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
 - Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
 
+### Shaft springs and dampers
+
+On a shaft system, `addTorsion(a, b, stiffness, damping = 0, rest = 0)` joins two shafts with a torsion spring and viscous damper. Supply nonnegative stiffness in N·m/rad, nonnegative damping in N·m·s/rad and the unloaded angle of A relative to B in radians. Zero stiffness gives a pure damper. Setting both coefficients to zero disables the coupling.
+
+Call `torsionState(id)` for the current unwrapped `twist` (angle A − angle B − rest), relative angular speed `rate`, torque on A in N·m, stored spring `energy` in joules and damping `lossPower` in watts. Shaft B receives the opposite torque. In Rust use `shaft::Link::torsion` and `torsion_state`. The solver evaluates spring and damper torque implicitly at the end of the step.
+
+Run `node shaft-torsion.mjs chrono_rs.wasm shaft-torsion.bin > shaft-torsion.csv` for two freely rotating shafts with an initial half-radian twist. Choose a new checkpoint filename or omit it. From the repository root, run `cargo run --locked --example shaft_torsion -- path/to/shaft-torsion.bin path/to/shaft-torsion.csv` to replay the checkpoint and check the energy balance. Over three seconds the damper dissipates 14.26 J. Backward Euler removes another 0.71 J at the 1 ms step size. Reduce the step to limit this numerical damping.
+
 ### Shaft motors
 
 On a shaft system, `addMotor(a, b, mode, target, maxTorque = Infinity)` returns a link ID. Use two distinct shafts. Positive commands act on A relative to B. Ground B for a motor with a fixed housing.

@@ -102,6 +102,45 @@ pub extern "C" fn shaft_motor_read(id: usize, field: usize) -> f64 {
     })
 }
 
+/// Add a torsional spring and damper with the specified rest angle in radians.
+#[no_mangle]
+pub extern "C" fn shaft_torsion_add(
+    a: usize,
+    b: usize,
+    stiffness: f64,
+    damping: f64,
+    rest: f64,
+) -> i32 {
+    TRAIN.with_borrow_mut(|train| {
+        let Some(link) = Link::torsion(a, b, stiffness, damping, rest, &train.shafts) else {
+            return -1;
+        };
+        append_id(&mut train.links, link)
+    })
+}
+
+/// Current twist, relative speed, torque, stored energy and dissipated power.
+#[no_mangle]
+pub extern "C" fn shaft_torsion_read(id: usize, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some(state) = train
+            .links
+            .get(id)
+            .and_then(|link| link.torsion_state(&train.shafts))
+        else {
+            return f64::NAN;
+        };
+        match field {
+            0 => state.twist,
+            1 => state.rate,
+            2 => state.torque,
+            3 => state.energy,
+            4 => state.loss_power,
+            _ => f64::NAN,
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn shaft_freewheel(
     a: usize,

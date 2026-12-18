@@ -67,6 +67,8 @@ jobs:
           node capsule.mjs > ../capsule.csv
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
+          node shaft-torsion.mjs chrono_rs.wasm ../shaft-torsion.bin > ../shaft-torsion.csv
+          (cd .. && cargo run --locked --example shaft_torsion -- shaft-torsion.bin shaft-torsion.csv)
           node shaft-motor.mjs chrono_rs.wasm ../shaft-motor.bin > ../shaft-motor.csv
           (cd .. && cargo run --locked --example shaft_motor -- shaft-motor.bin shaft-motor.csv)
           node automatic.mjs chrono_rs.wasm ../automatic.bin > ../automatic.csv
