@@ -22,6 +22,14 @@ pub struct Constraint {
 }
 
 impl Constraint {
+    pub(crate) fn shifted(&self, offset: usize) -> Self {
+        let mut row = self.clone();
+        for (index, _) in &mut row.jacobian {
+            *index += offset;
+        }
+        row
+    }
+
     /// Enforce zero residual. Each (degree of freedom, coefficient) index must be unique.
     pub fn bilateral(jacobian: Vec<(usize, f64)>, bias: f64) -> Self {
         Self {

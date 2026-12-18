@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createShaftCoupledSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -353,6 +353,65 @@ near(boxes.state(1).velocity[2], 0.1);
 assert.throws(() => boxes.addBody({ box: [1, 1, 1], radius: 1 }), RangeError);
 const lookup = await createColormap(module);
 for (const name of palettes) assert.notEqual(lookup(name, 0), lookup(name, 1));
+
+{
+    const sim = await createShaftCoupledSystem(module);
+    const { world, train } = sim;
+    for (const part of [world, train]) {
+        for (const key of ["step", "reset", "checkpoint", "restore"]) assert.equal(key in part, false);
+    }
+    const rotor = world.addBody();
+    world.setInertia(rotor, [1, 1, 2]);
+    const shaft = train.addShaft({ inertia: 1, speed: 3 });
+    const ground = train.addShaft({ inertia: 1, fixed: true });
+    const motor = train.addMotor(shaft, ground, "torque", 0);
+    const axis = [0, 0, 1];
+    assert.throws(() => sim.coupleRotation(shaft, rotor, [0, 0, 0]), RangeError);
+    assert.throws(() => sim.coupleRotation(2 ** 32, rotor, axis), RangeError);
+    assert.throws(() => sim.coupleRotation(shaft, 1, axis), RangeError);
+    const link = sim.coupleRotation(shaft, rotor, axis);
+    assert.throws(() => sim.reaction(link), RangeError);
+    assert.throws(() => sim.step(0), RangeError);
+    sim.step(0.1);
+    near(sim.time, 0.1);
+    near(world.time, sim.time);
+    near(world.state(rotor).angularVelocity[2], 1);
+    near(train.state(shaft).speed, 1);
+    near(sim.reaction(link), -20);
+    const replay = await createShaftCoupledSystem(module);
+    const saved = sim.checkpoint();
+    replay.restore(saved);
+    near(replay.reaction(link), -20);
+    assert.throws(() => replay.restore(saved.subarray(0, saved.length - 1)), RangeError);
+    for (const system of [sim, replay]) {
+        system.train.setMotorTarget(motor, 6);
+        system.step(0.1);
+        near(system.world.state(rotor).angularVelocity[2], 1.2);
+        near(system.train.state(shaft).speed, 1.2);
+    }
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+    assert.equal(replay.world.addBody(), 1);
+    assert.equal(replay.train.addShaft({ inertia: 1 }), 2);
+    assert.equal(replay.train.addClutch(0, 2, 1), 1);
+    replay.restore(saved);
+    assert.throws(() => replay.world.state(1), RangeError);
+    assert.throws(() => replay.train.state(2), RangeError);
+    assert.equal(replay.train.addClutch(0, 1, 1), 1);
+}
+{
+    const sim = await createShaftCoupledSystem(module);
+    const body = sim.world.addBody();
+    const shaft = sim.train.addShaft({ inertia: 1 });
+    // Local X points along world Y. The offset gives a moment arm of two.
+    sim.world.setOrientation(body, [Math.SQRT1_2, 0, 0, Math.SQRT1_2]);
+    sim.world.setVelocity(body, [0, 6, 0]);
+    const link = sim.coupleTranslation(shaft, body, [1, 0, 0], [0, 2, 0]);
+    sim.step(0.1);
+    near(sim.train.state(shaft).speed, 1);
+    near(sim.world.state(body).velocity[1], 5);
+    near(sim.world.state(body).angularVelocity[2], 2);
+    near(sim.reaction(link), 10);
+}
 
 const train = await createShaftSystem(module);
 train.addShaft({ inertia: 1, torque: 5 });

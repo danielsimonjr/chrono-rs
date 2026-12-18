@@ -9,6 +9,7 @@ pub mod cms;
 pub mod color;
 pub mod composite;
 pub mod controller;
+pub mod coupled;
 pub mod curve;
 pub mod dem;
 mod dense;

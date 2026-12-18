@@ -207,6 +207,7 @@ pub enum Error {
     InvalidConverter(usize),
     InvalidEngine(usize),
     InvalidTransmission(usize),
+    World(crate::physics::Error),
     Solve(SolveError),
     NoConvergence,
     Overflow,
@@ -215,13 +216,20 @@ pub enum Error {
 /// Step shafts and commit freewheel records only on success. Returns the
 /// same per-link reaction multipliers as [step].
 pub fn advance(shafts: &mut [Shaft], links: &mut [Link], dt: f64) -> Result<Vec<f64>, Error> {
-    advance_train(shafts, links, &[], &[], dt)
+    advance_train(shafts, links, &[], &[], dt, None)
 }
 
 impl checkpoint::Train {
     /// Apply engine and converter torques at the initial velocities, then solve
     /// all mechanical links together. A failed step leaves the train intact.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.step_with(dt, None)
+    }
+    pub(crate) fn step_with(
+        &mut self,
+        dt: f64,
+        driver: Option<crate::coupled::Driver<'_>>,
+    ) -> Result<(), Error> {
         if !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidStep);
         }
@@ -262,6 +270,7 @@ impl checkpoint::Train {
             &self.converters,
             &self.engines,
             dt,
+            driver,
         );
         self.links.truncate(count);
         let mut reactions = result?;
@@ -288,9 +297,10 @@ fn advance_train(
     converters: &[converter::Converter],
     engines: &[engine::Engine],
     dt: f64,
+    driver: Option<crate::coupled::Driver<'_>>,
 ) -> Result<Vec<f64>, Error> {
     let mut updates = Vec::new();
-    let reactions = solve(shafts, links, converters, engines, dt, &mut updates)?;
+    let reactions = solve(shafts, links, converters, engines, dt, &mut updates, driver)?;
     for (i, angle) in updates {
         if let Link::Freewheel { record, .. } = &mut links[i] {
             *record = Some(angle);
@@ -306,7 +316,7 @@ fn advance_train(
 /// (one for all non-gear pairs). Use [Link::planetary_torques] for three-shaft links.
 /// Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
-    solve(shafts, links, &[], &[], dt, &mut Vec::new())
+    solve(shafts, links, &[], &[], dt, &mut Vec::new(), None)
 }
 
 // Backward Euler for ChShaftsTorsionSpringDamper and elastic gears:
@@ -343,6 +353,7 @@ fn solve(
     engines: &[engine::Engine],
     dt: f64,
     updates: &mut Vec<(usize, f64)>,
+    driver: Option<crate::coupled::Driver<'_>>,
 ) -> Result<Vec<f64>, Error> {
     if !dt.is_finite() || dt <= 0.0 {
         return Err(Error::InvalidStep);
@@ -554,17 +565,22 @@ fn solve(
         }
     }
 
-    let solver = Psor {
-        tolerance: 1e-10,
-        max_iterations: 500,
-        ..Psor::default()
+    let velocity = if let Some(driver) = driver {
+        driver.solve(shafts, &inverse, &free, &mut rows, dt)?
+    } else {
+        let solver = Psor {
+            tolerance: 1e-10,
+            max_iterations: 500,
+            ..Psor::default()
+        };
+        let result = solver
+            .solve(&inverse, &free, &mut rows)
+            .map_err(Error::Solve)?;
+        if !result.converged {
+            return Err(Error::NoConvergence);
+        }
+        result.velocity
     };
-    let result = solver
-        .solve(&inverse, &free, &mut rows)
-        .map_err(Error::Solve)?;
-    if !result.converged {
-        return Err(Error::NoConvergence);
-    }
     for ((i, scale), row) in active.into_iter().zip(rows) {
         reactions[i] = (row.lambda / dt) / scale;
         if !reactions[i].is_finite()
@@ -577,7 +593,7 @@ fn solve(
     }
     if shafts
         .iter()
-        .zip(&result.velocity)
+        .zip(&velocity)
         .any(|(s, v)| !(s.angle + dt * v).is_finite())
     {
         return Err(Error::Overflow);
@@ -594,13 +610,13 @@ fn solve(
         } = trial
         {
             *record = Some(*extreme);
-            let angle = |id: usize| shafts[id].angle + dt * result.velocity[id];
+            let angle = |id: usize| shafts[id].angle + dt * velocity[id];
             *extreme = freewheel::evaluate(trial, angle(a) - angle(b))
                 .ok_or(Error::Overflow)?
                 .0;
         }
     }
-    for (shaft, speed) in shafts.iter_mut().zip(result.velocity) {
+    for (shaft, speed) in shafts.iter_mut().zip(velocity) {
         shaft.speed = speed;
         shaft.angle += dt * speed;
     }

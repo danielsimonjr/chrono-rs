@@ -1,6 +1,8 @@
 //! Stage bytes in the same input buffer as geometry. Decode completely before
 //! replacing the active state. The JavaScript wrapper copies the buffer out.
-use super::{controller::PID, dem::SYSTEM, geometry::INPUT, shafts::TRAIN, WORLD};
+use super::{
+    controller::PID, coupled::COUPLINGS, dem::SYSTEM, geometry::INPUT, shafts::TRAIN, WORLD,
+};
 use crate::{controller::Pid, dem::Dem, physics::System};
 
 #[no_mangle]
@@ -10,6 +12,9 @@ pub extern "C" fn checkpoint_save(kind: u32) -> usize {
         1 => PID.with_borrow(Pid::checkpoint),
         2 => SYSTEM.with_borrow(|sim| sim.as_ref()?.checkpoint()),
         3 => TRAIN.with_borrow(crate::shaft::checkpoint::save_train),
+        4 => COUPLINGS.with_borrow(|c| {
+            WORLD.with_borrow(|world| TRAIN.with_borrow(|train| c.checkpoint(world, train)))
+        }),
         _ => None,
     };
     let Some(bytes) = bytes else { return 0 };
@@ -55,6 +60,16 @@ pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
             };
             let count = train.shafts.len();
             TRAIN.with(|slot| slot.replace(train));
+            count as i32
+        }
+        4 => {
+            let Some((c, world, train)) = crate::coupled::Couplings::restore(bytes) else {
+                return -1;
+            };
+            let count = world.bodies().len();
+            WORLD.with(|slot| slot.replace(world));
+            TRAIN.with(|slot| slot.replace(train));
+            COUPLINGS.with(|slot| slot.replace(c));
             count as i32
         }
         _ => -1,

@@ -28,7 +28,7 @@ function sample(fn, size, ...args) {
 }
 
 export async function createSystem(source, gravity = [0, 0, 0]) {
-    return rigidApi(await instantiate(source), gravity, false, true);
+    return rigidApi(await instantiate(source), gravity, { standalone: true });
 }
 
 function saveCheckpoint(wasm, kind) {
@@ -140,10 +140,10 @@ function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
     return { noise, points, clusters };
 }
 
-function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
-    let count = 0;
+function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled } = {}) {
+    const counts = coupled ?? { bodies: 0 };
     const id = (i) => {
-        check(Number.isInteger(i) && i >= 0 && i < count);
+        check(Number.isInteger(i) && i >= 0 && i < counts.bodies);
         return i;
     };
     function sensorPose(width, height, position = [0, 0, 0], rotation = [1, 0, 0, 0], mount) {
@@ -161,9 +161,9 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         const args = [width, height, fov, near, maxDepth, code, ...vector(radial),
             ...sensorPose(width, height, position, rotation, mount)];
         if (label !== undefined) {
-            check(Array.isArray(labels) && labels.length === count);
-            const pairs = new Float64Array(2 * count);
-            for (let i = 0; i < count; i++) {
+            check(Array.isArray(labels) && labels.length === counts.bodies);
+            const pairs = new Float64Array(2 * counts.bodies);
+            for (let i = 0; i < counts.bodies; i++) {
                 const pair = labels[i];
                 check(pair?.length === 2);
                 pairs[2 * i] = index(pair[0], 65536);
@@ -199,15 +199,18 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
-        count = 0;
+        counts.bodies = 0;
     };
     reset(gravity);
     return {
-        reset,
+        ...(coupled ? {} : {
+            reset,
+            step(dt) { check(Number.isFinite(dt) && wasm.step(dt)); },
+        }),
         ...loadApi(wasm, id),
         ...(standalone ? {
             checkpoint: () => saveCheckpoint(wasm, 0),
-            restore(bytes) { count = loadCheckpoint(wasm, 0, bytes); },
+            restore(bytes) { counts.bodies = loadCheckpoint(wasm, 0, bytes); },
         } : {}),
         get time() { return wasm.time(); },
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box, capsule } = {}) {
@@ -225,7 +228,7 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
                 i = wasm.add_body(mass, ...p, fixed, radius);
             }
             check(i >= 0);
-            count++;
+            counts.bodies++;
             return i;
         },
         state(i) {
@@ -403,7 +406,6 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
             check(wasm.distance(id(a), id(b), length, kind));
         },
         addGuide(i, axis) { check(wasm.guide(id(i), ...vector(axis))); },
-        step(dt) { check(Number.isFinite(dt) && wasm.step(dt)); },
         sine(x, amplitude, hz, phase = 0, shift = 0) {
             return sample(wasm.sine, 4, x, amplitude, hz, phase, shift);
         },
@@ -451,8 +453,8 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
             const pose = sensorPose(width, height, position, rotation, mount);
             const speed = velocity === undefined ? [0, 0, 0] : vector(velocity);
             if (backscatter !== undefined) {
-                check(backscatter?.length === count);
-                for (let i = 0; i < count; i++) check(backscatter[i] >= 0);
+                check(backscatter?.length === counts.bodies);
+                for (let i = 0; i < counts.bodies; i++) check(backscatter[i] >= 0);
             }
             writeVectors(wasm, wasm.mesh_values, backscatter ?? []);
             const size = wasm.radar(width, height, fov, verticalFov, near, far, ...pose, ...speed);
@@ -1493,16 +1495,19 @@ export async function createPid(source, kp = 1, ki = 0, kd = 0) {
 }
 
 export async function createShaftSystem(source) {
-    const wasm = await instantiate(source);
-    let shafts = 0, links = 0;
+    return shaftApi(await instantiate(source));
+}
+
+function shaftApi(wasm, coupled) {
+    const counts = coupled ?? { shafts: 0, links: 0 };
     function endpoints(a, b) {
-        index(a, shafts);
-        index(b, shafts);
+        index(a, counts.shafts);
+        index(b, counts.shafts);
         check(a !== b);
     }
     function threeShafts(a, b, c) {
         endpoints(a, b);
-        index(c, shafts);
+        index(c, counts.shafts);
         check(c !== a && c !== b);
     }
     function writeMaps(first, second, valid) {
@@ -1524,15 +1529,18 @@ export async function createShaftSystem(source) {
     const validThrottle = value => Number.isFinite(value) && value >= 0 && value <= 1;
     const motorModes = ["speed", "position", "torque"];
     return {
-        checkpoint: () => saveCheckpoint(wasm, 3),
-        restore(bytes) {
-            shafts = loadCheckpoint(wasm, 3, bytes);
-            links = wasm.shaft_link_count();
-        },
+        ...(coupled ? {} : {
+            checkpoint: () => saveCheckpoint(wasm, 3),
+            restore(bytes) {
+                counts.shafts = loadCheckpoint(wasm, 3, bytes);
+                counts.links = wasm.shaft_link_count();
+            },
+            step(dt) { check(Number.isFinite(dt) && wasm.shaft_step(dt)); },
+        }),
         addShaft({ inertia, angle = 0, speed = 0, torque = 0, fixed = false }) {
             check([inertia, angle, speed, torque].every(Number.isFinite) && inertia > 0 && typeof fixed === "boolean");
             wasm.shaft_add(inertia, angle, speed, torque, fixed);
-            return shafts++;
+            return counts.shafts++;
         },
         // Targets are A minus B in rad/s or unwrapped radians at step end,
         // or signed torque in N·m on A with the opposite torque on B.
@@ -1541,14 +1549,14 @@ export async function createShaftSystem(source) {
             const code = motorModes.indexOf(mode);
             check(code >= 0 && Number.isFinite(target));
             check(maxTorque === Infinity || (Number.isFinite(maxTorque) && maxTorque >= 0));
-            check(wasm.shaft_motor_add(a, b, code, target, maxTorque) === links);
-            return links++;
+            check(wasm.shaft_motor_add(a, b, code, target, maxTorque) === counts.links);
+            return counts.links++;
         },
         setMotorTarget(id, value) {
-            check(Number.isFinite(value) && wasm.shaft_motor_target(index(id, links), value));
+            check(Number.isFinite(value) && wasm.shaft_motor_target(index(id, counts.links), value));
         },
         motorState(id) {
-            const [code, target] = sample(wasm.shaft_motor_read, 2, index(id, links));
+            const [code, target] = sample(wasm.shaft_motor_read, 2, index(id, counts.links));
             // An unlimited motor returns +Infinity for its third field.
             const maxTorque = wasm.shaft_motor_read(id, 2);
             check(maxTorque >= 0);
@@ -1558,18 +1566,18 @@ export async function createShaftSystem(source) {
         addTorsion(a, b, stiffness, damping = 0, rest = 0) {
             endpoints(a, b);
             check([stiffness, damping, rest].every(Number.isFinite) && stiffness >= 0 && damping >= 0);
-            check(wasm.shaft_torsion_add(a, b, stiffness, damping, rest) === links);
-            return links++;
+            check(wasm.shaft_torsion_add(a, b, stiffness, damping, rest) === counts.links);
+            return counts.links++;
         },
         torsionState(id) {
-            const [twist, rate, torque, energy, lossPower] = sample(wasm.shaft_torsion_read, 5, index(id, links));
+            const [twist, rate, torque, energy, lossPower] = sample(wasm.shaft_torsion_read, 5, index(id, counts.links));
             return { twist, rate, torque, energy, lossPower };
         },
         addGear(a, b, ratio) {
             endpoints(a, b);
             check(Number.isFinite(ratio) && ratio !== 0);
             wasm.shaft_link(a, b, false, ratio, 0);
-            return links++;
+            return counts.links++;
         },
         // Constrain the weighted sum of the three shaft speeds to zero.
         // An ordinary ratio t gives speedC - speedA = t * (speedB - speedA).
@@ -1577,11 +1585,11 @@ export async function createShaftSystem(source) {
             threeShafts(a, b, c);
             const weights = Number.isFinite(ratios) ? [1 - ratios, ratios, -1] : vector(ratios);
             check(weights.filter(x => x !== 0).length >= 2);
-            check(wasm.shaft_planetary(a, b, c, ...weights) === links);
-            return links++;
+            check(wasm.shaft_planetary(a, b, c, ...weights) === counts.links);
+            return counts.links++;
         },
         planetaryTorques(link) {
-            return sample(wasm.shaft_planetary_torque, 3, index(link, links));
+            return sample(wasm.shaft_planetary_torque, 3, index(link, counts.links));
         },
         // Impeller, turbine and stator. Converter IDs are independent of link IDs.
         addTorqueConverter(a, b, c, capacity, torqueRatio) {
@@ -1647,7 +1655,7 @@ export async function createShaftSystem(source) {
             endpoints(a, b);
             check([ratio, stiffness, damping].every(Number.isFinite));
             check(wasm.shaft_compliant(a, b, ratio, stiffness, damping));
-            return links++;
+            return counts.links++;
         },
         gearLoad(radiusA, radiusB, torqueB, pressure = 0, helix = 0, stiffness = 0) {
             const params = [radiusA, radiusB, torqueB, pressure, helix, stiffness];
@@ -1661,7 +1669,7 @@ export async function createShaftSystem(source) {
             endpoints(a, b);
             check(Number.isFinite(capacity) && capacity >= 0 && Number.isFinite(modulation) && modulation >= 0 && modulation <= 1);
             wasm.shaft_link(a, b, true, capacity, modulation);
-            return links++;
+            return counts.links++;
         },
         // Zero pitch jams immediately on reversal. A toothed ratchet allows
         // backlash up to the last tooth, with pitch and phase in radians.
@@ -1675,28 +1683,60 @@ export async function createShaftSystem(source) {
                 check(options.pitch === undefined && Number.isSafeInteger(teeth) && teeth > 0);
             }
             const spacing = teeth === undefined ? pitch : 2 * Math.PI / teeth;
-            check(wasm.shaft_freewheel(a, b, forward, spacing, phase) === links);
-            return links++;
+            check(wasm.shaft_freewheel(a, b, forward, spacing, phase) === counts.links);
+            return counts.links++;
         },
         freewheelState(id) {
-            const [record, gap] = sample(wasm.shaft_freewheel_read, 2, index(id, links));
+            const [record, gap] = sample(wasm.shaft_freewheel_read, 2, index(id, counts.links));
             return { record, gap };
         },
         setTorque(id, torque) {
-            check(Number.isFinite(torque) && wasm.shaft_torque(index(id, shafts), torque));
+            check(Number.isFinite(torque) && wasm.shaft_torque(index(id, counts.shafts), torque));
         },
         setModulation(id, value) {
-            check(Number.isFinite(value) && value >= 0 && value <= 1 && wasm.shaft_modulation(index(id, links), value));
+            check(Number.isFinite(value) && value >= 0 && value <= 1 && wasm.shaft_modulation(index(id, counts.links), value));
         },
-        step(dt) { check(Number.isFinite(dt) && wasm.shaft_step(dt)); },
         state(id) {
-            const [angle, speed] = sample(wasm.shaft_read, 2, index(id, shafts));
+            const [angle, speed] = sample(wasm.shaft_read, 2, index(id, counts.shafts));
             return { angle, speed };
         },
         reaction(id) {
-            const torque = wasm.shaft_read(index(id, links), 2);
+            const torque = wasm.shaft_read(index(id, counts.links), 2);
             check(Number.isFinite(torque));
             return torque;
+        },
+    };
+}
+
+// Rigid bodies and shafts share a clock, constraint solve and checkpoint.
+// Both the coupling axis and the translation anchor are body-local.
+export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
+    const wasm = await instantiate(source);
+    const counts = { bodies: 0, shafts: 0, links: 0 };
+    const world = rigidApi(wasm, gravity, { coupled: counts });
+    const train = shaftApi(wasm, counts);
+    function couple(kind, shaft, body, axis, point) {
+        const id = wasm.coupling_add(kind, index(shaft, counts.shafts), index(body, counts.bodies),
+            ...vector(axis), ...vector(point));
+        check(id >= 0);
+        return id;
+    }
+    return {
+        world, train,
+        get time() { return world.time; },
+        coupleRotation: (shaft, body, axis) => couple(0, shaft, body, axis, [0, 0, 0]),
+        coupleTranslation: (shaft, body, axis, point) => couple(1, shaft, body, axis, point),
+        reaction(id) {
+            const value = wasm.coupling_read(index(id, 2 ** 31));
+            check(Number.isFinite(value));
+            return value;
+        },
+        step(dt) { check(Number.isFinite(dt) && wasm.shaft_coupled_step(dt)); },
+        checkpoint: () => saveCheckpoint(wasm, 4),
+        restore(bytes) {
+            counts.bodies = loadCheckpoint(wasm, 4, bytes);
+            counts.shafts = wasm.shaft_count();
+            counts.links = wasm.shaft_link_count();
         },
     };
 }
@@ -1778,7 +1818,7 @@ export async function parsePath(source, text, closed = false) {
 
 export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, speed = 0, friction = 0.8 } = {}) {
     const wasm = await instantiate(source);
-    const scene = rigidApi(wasm, [0, 0, 0], true);
+    const scene = rigidApi(wasm, [0, 0, 0], { vehicleMounted: true });
     const validFriction = mu => Number.isFinite(mu) && mu >= 0 && mu <= 1;
     check([yaw, speed].every(Number.isFinite) && validFriction(friction));
     check(wasm.car_init(...vector(position), yaw, speed, friction));

@@ -594,6 +594,14 @@ impl System {
         dt: f64,
         apply: impl FnOnce(&mut [Body]),
     ) -> Result<(), Error> {
+        self.step_inner(dt, apply, None)
+    }
+    pub(crate) fn step_inner(
+        &mut self,
+        dt: f64,
+        apply: impl FnOnce(&mut [Body]),
+        shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+    ) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -650,11 +658,11 @@ impl System {
             .nsc
             .filter(|_| !self.hits.is_empty())
             .map(|m| (m, self.hits.as_slice()));
-        let reactions = if !self.joints.is_empty() || contacts.is_some() {
+        let reactions = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
             let reactions = crate::joints::project(
                 self.joint_solver,
-                &self.joints,
-                &self.reactions,
+                (&self.joints, &self.reactions),
+                shafts,
                 contacts,
                 &self.bodies,
                 &mut self.next,

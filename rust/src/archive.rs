@@ -41,6 +41,12 @@ impl Writer {
         self.0.extend(u32::try_from(v).ok()?.to_le_bytes());
         Some(())
     }
+    pub(crate) fn bytes(&mut self, bytes: &[u8]) -> Option<()> {
+        self.0.try_reserve(bytes.len().checked_add(4)?).ok()?;
+        self.usize(bytes.len())?;
+        self.0.extend_from_slice(bytes);
+        Some(())
+    }
     pub(crate) fn i64(&mut self, v: i64) -> Option<()> {
         self.0.extend(v.to_le_bytes());
         Some(())
@@ -98,6 +104,12 @@ impl<'a> Reader<'a> {
     }
     pub(crate) fn usize(&mut self) -> Option<usize> {
         usize::try_from(u32::from_le_bytes(self.take()?)).ok()
+    }
+    pub(crate) fn bytes(&mut self) -> Option<&'a [u8]> {
+        let len = self.usize()?;
+        let (bytes, rest) = self.0.split_at_checked(len)?;
+        self.0 = rest;
+        Some(bytes)
     }
     pub(crate) fn count(&mut self, min_record_bytes: usize) -> Option<usize> {
         let count = self.usize()?;

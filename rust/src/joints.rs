@@ -277,15 +277,15 @@ fn angular_rows(
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
 pub(crate) fn project(
     solver: Solver,
-    joints: &[Joint],
-    previous_reactions: &[f64],
+    (joints, previous_reactions): (&[Joint], &[f64]),
+    shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<(crate::physics::Nsc, &[crate::physics::Hit])>,
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
 ) -> Result<Vec<f64>, ()> {
     let mut reactions = vec![0.; joints.len()];
-    if joints.is_empty() && contacts.is_none() {
+    if joints.is_empty() && contacts.is_none() && shafts.is_none() {
         return Ok(reactions);
     }
     let mut inv = Vec::with_capacity(6 * bodies.len());
@@ -428,6 +428,10 @@ pub(crate) fn project(
             }
         }
     }
+    let start = constraints.len();
+    if let Some(extra) = &shafts {
+        extra.append(previous, &mut inv, &mut free, &mut constraints)?;
+    }
     let solution = if let Some((material, hits)) = contacts {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
@@ -474,6 +478,13 @@ pub(crate) fn project(
     // 1e-7 after the full sweep budget. Joint-only solves keep their own bound.
     if !solution.converged && (contacts.is_none() || solution.max_violation > 1e-7) {
         return Err(());
+    }
+    if let Some(extra) = shafts {
+        extra.finish(
+            &solution.velocity[6 * bodies.len()..],
+            &constraints[start..],
+            dt,
+        )?;
     }
     for ((body, old), v) in bodies
         .iter_mut()
