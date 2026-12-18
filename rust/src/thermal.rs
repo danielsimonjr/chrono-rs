@@ -4,7 +4,7 @@
 //! Exterior surfaces are insulated unless loaded or held at temperature.
 
 use crate::{
-    linear::{CsrMatrix, LinearError},
+    linear::{CsrMatrix, LinearError, SparseLu},
     math::Vec3,
     tetra::shape_gradients,
 };
@@ -41,6 +41,8 @@ struct Element {
 pub struct ThermalMesh {
     nodes: Vec<Node>,
     elements: Vec<Element>,
+    // K + C/dt depends only on mesh topology, material and step size.
+    direct: Option<(f64, SparseLu)>,
 }
 
 impl ThermalMesh {
@@ -54,6 +56,7 @@ impl ThermalMesh {
         if !position.is_finite() || !temperature.is_finite() {
             return Err(Error::NonFinite);
         }
+        self.direct = None;
         self.nodes.push(Node {
             position,
             temperature,
@@ -86,6 +89,7 @@ impl ThermalMesh {
         if !nodal_capacity.is_finite() || nodal_capacity <= 0. {
             return Err(Error::InvalidMaterial);
         }
+        self.direct = None;
         self.elements.push(Element {
             nodes,
             gradients,
@@ -144,18 +148,29 @@ impl ThermalMesh {
         if reached.contains(&false) {
             return Err(Error::UnanchoredComponent);
         }
-        self.solve(None)
+        self.solve(None, false)
     }
 
     /// Advance by dt seconds with backward Euler. On failure no temperatures change.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        if !dt.is_finite() || dt <= 0. {
-            return Err(Error::InvalidStep);
-        }
-        self.solve(Some(dt))
+        self.solve(Some(dt), false)
     }
 
-    fn solve(&mut self, dt: Option<f64>) -> Result<(), Error> {
+    /// Backward Euler with a cached sparse LU factorization. Changing power
+    /// or temperature leaves the factors valid. Adding a node or element
+    /// invalidates them. Factor storage is limited to one million entries.
+    pub fn step_direct(&mut self, dt: f64) -> Result<(), Error> {
+        self.solve(Some(dt), true)
+    }
+
+    fn solve(&mut self, dt: Option<f64>, direct: bool) -> Result<(), Error> {
+        if dt.is_some_and(|h| !h.is_finite() || h <= 0.) {
+            return Err(Error::InvalidStep);
+        }
+        let cached = self
+            .direct
+            .as_ref()
+            .filter(|(h, _)| direct && Some(*h) == dt);
         // Solve for increments: (K + C/dt) ΔT = P - K T. Prescribed
         // temperatures have zero increment, so omit their rows and columns.
         let mut rhs = Vec::new();
@@ -175,6 +190,9 @@ impl ThermalMesh {
             for (&i, &gi) in e.nodes.iter().zip(&e.gradients) {
                 let Some(r) = row[i] else { continue };
                 rhs[r] += e.volume * gi.dot(flux);
+                if cached.is_some() {
+                    continue;
+                }
                 if let Some(dt) = dt {
                     entries.push((r, r, e.nodal_capacity / dt));
                 }
@@ -185,10 +203,22 @@ impl ThermalMesh {
                 }
             }
         }
-        let matrix = CsrMatrix::from_triplets(rhs.len(), entries).map_err(Error::Solve)?;
-        let mut next = matrix
-            .solve(&rhs, 1e-11, 4 * rhs.len() + 32)
-            .map_err(Error::Solve)?;
+        let mut next = if let Some((_, factor)) = cached {
+            factor.solve(&rhs)
+        } else {
+            let matrix = CsrMatrix::from_triplets(rhs.len(), entries).map_err(Error::Solve)?;
+            if let (true, Some(h)) = (direct, dt) {
+                let factor = matrix
+                    .factor_lu_with_limit(1_000_000)
+                    .map_err(Error::Solve)?;
+                let solution = factor.solve(&rhs).map_err(Error::Solve)?;
+                self.direct = Some((h, factor));
+                Ok(solution)
+            } else {
+                matrix.solve(&rhs, 1e-11, 4 * rhs.len() + 32)
+            }
+        }
+        .map_err(Error::Solve)?;
         for (temp, node) in next.iter_mut().zip(self.nodes.iter().filter(|n| !n.fixed)) {
             *temp += node.temperature;
             if !temp.is_finite() {
@@ -262,6 +292,33 @@ mod tests {
         for i in 0..4 {
             assert!((mesh.heat_flux(i).unwrap() - Vec3::new(-2., -4., -6.)).norm() < 1e-10);
         }
+    }
+
+    #[test]
+    fn direct_steps_follow_power_changes_and_rebuild_on_mesh_edits() {
+        let mut direct = unit_tetra(false);
+        let mut iterative = direct.clone();
+        for (dt, power) in [(0.25, 3.), (0.25, -5.), (1., 2.), (1., 0.)] {
+            direct.set_power(2, power).unwrap();
+            iterative.set_power(2, power).unwrap();
+            direct.step_direct(dt).unwrap();
+            iterative.step(dt).unwrap();
+            assert_eq!(direct.direct.as_ref().unwrap().0, dt);
+            for id in 0..4 {
+                assert!(
+                    (direct.temperature(id).unwrap() - iterative.temperature(id).unwrap()).abs()
+                        < 1e-10
+                );
+            }
+        }
+        direct.add_tetra([0, 1, 2, 3], 3., 4., 2.).unwrap();
+        assert!(direct.direct.is_none());
+        direct.step_direct(1.).unwrap();
+        let before = direct.temperature(1);
+        direct.add_node(-Vec3::X, 20., false).unwrap();
+        assert!(direct.direct.is_none());
+        assert!(direct.step_direct(1.).is_err());
+        assert_eq!(direct.temperature(1), before);
     }
 
     #[test]

@@ -449,6 +449,24 @@ console.log(result.x, result.iterations, result.relativeResidual); // x ≈ [1, 
 - The WebAssembly interface accepts up to 100,000 unknowns, 1,000,000 triplets and 100,000 iterations. GMRES allows a restart size from 1 to 256 and up to 4,000,000 entries in the basis, counting the smaller of restart size, dimension and iteration budget.
 - Native Rust exposes `linear::CsrMatrix::from_triplets` and `solve_krylov(rhs, initial, options)` with `KrylovOptions`, `KrylovMethod` and `KrylovSolution`. Existing conjugate gradient and MINRES methods still check symmetry.
 
+### Reusing a sparse LU factorization
+
+Run `node influence.mjs > influence.csv` to calculate how a tracer release at each interior grid point affects a downstream sensor. One transposed solve gives the sensor response for every source. The example checks those predictions against individual forward solves using the same factors.
+
+```js
+import { factorSparse } from "./chrono.mjs";
+const lu = await factorSparse(source, {
+    size: 2, entries: [[0, 1, 2], [1, 0, 1], [1, 1, 3]],
+});
+const x = lu.solve([4, 7]);           // [1, 2]
+const adjoint = lu.solveTranspose([2, 8]); // [1, 2]
+console.log(lu.storedEntries);
+```
+
+- Each call to `factorSparse` creates an independent Wasm instance. Both solve methods are synchronous and return a fresh Float64Array. In Rust use `CsrMatrix::factor_lu()` followed by `SparseLu::solve` or `solve_transpose`.
+- The factorization uses partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies throughout elimination, including temporary fill. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
+- Singular pivots, nonfinite arithmetic and storage exhaustion return errors. Near-singular matrices can still give inaccurate results. Check the residual for sensitive applications.
+
 ### Truss analysis
 
 Use an independent mesh for pin-jointed bars. This example loads a node restrained in all three directions.
@@ -476,6 +494,7 @@ All factories accept the same Wasm bytes or compiled module as `createSystem`. N
 
 - A structural mesh can mix bars and tetrahedra. Call `mesh.addTetra([a,b,c,d], { density, young, poisson })` and read `mesh.stress(id)` in xx, yy, zz, xy, yz, xz order in Pa. Solid IDs are independent of bar IDs. The assembled model assumes small displacements. Rust also provides `Tetra::corotated` for evaluating a single element under large rotations.
 - `await createThermalMesh(source)` creates an independent heat model. Use `addNode(position, temperature, fixed)`, `addTetra(ids, { conductivity, density, specificHeat })` and `setPower(node, watts)`. Call `step(seconds)` for backward Euler or `solveSteady()` with at least one fixed temperature per connected component. Read `temperature(node)` and `heatFlux(element)` in W/m². Fixed temperatures are prescribed throughout the solve.
+- For repeated backward Euler steps, use `stepDirect(seconds)` or Rust's `ThermalMesh::step_direct`. The first call factors the thermal matrix using sparse LU with a limit of 1,000,000 stored entries. Later calls reuse those factors while the mesh and step size stay unchanged, even when nodal power changes. Adding nodes or elements invalidates the cache. The existing `step` method uses conjugate gradient.
 - `await solveFrame(source, nodes, beams)` solves a static 3D Euler–Bernoulli frame. Each node supplies `position` and optional `fixed`, `force`, `torque`. Each beam supplies endpoint IDs `a`, `b`, an `up` vector defining local Y, and axial, torsional and bending rigidities `ea`, `gj`, `eiy`, `eiz`. The result contains translation in metres and small rotation in radians per node. Fully clamp enough nodes to remove rigid modes.
 
 ### Import meshes and export simulation results
@@ -787,7 +806,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
-| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES and BiCGSTAB | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
+| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB and sparse LU | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Linear systems up to 256 coordinates per component and assembled model. No floating reference frames or nonlinear static correction. |

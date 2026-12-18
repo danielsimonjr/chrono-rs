@@ -57,3 +57,8 @@ pub extern "C" fn heat_flux(id: usize, i: usize) -> f64 {
             .unwrap_or(f64::NAN)
     })
 }
+
+#[no_mangle]
+pub extern "C" fn heat_step_direct(dt: f64) -> bool {
+    HEAT.with_borrow_mut(|m| m.step_direct(dt).is_ok())
+}

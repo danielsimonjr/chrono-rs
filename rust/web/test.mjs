@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse } from "./chrono.mjs";
+import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -109,6 +109,15 @@ near(heat.temperature(3), 24);
 heat.solveSteady();
 near(heat.temperature(3), 32);
 near(heat.heatFlux(0)[2], -72);
+heat.setPower(3, 0);
+heat.stepDirect(1);
+near(heat.temperature(3), 28);
+heat.setPower(3, 2);
+heat.stepDirect(1);
+near(heat.temperature(3), 26);
+assert.throws(() => heat.stepDirect(0), RangeError);
+heat.stepDirect(2);
+near(heat.temperature(3), 24);
 
 const frame = await solveFrame(module, [
     { position: [0, 0, 0], fixed: true },
@@ -144,6 +153,37 @@ near(frame[1].rotation[2], -0.015);
         { tolerance: 0 }, { precondition: 1 }, { maxIterations: 100001 }, { maxIterations: 1.5 },
         { restart: 0 }, { restart: 257 }, { restart: 50, rhs: new Float64Array(100000) },
     ]) await assert.rejects(solve(invalid), RangeError);
+}
+
+{
+    // Off-diagonal pivot, unsorted coordinates and a repeated entry.
+    const entries = [[1, 1, 1], [0, 1, 1], [1, 0, 4], [0, 1, 1]];
+    const factor = options => factorSparse(module, { size: 2, entries, ...options });
+    const lu = await factor();
+    assert.equal(lu.storedEntries, 3);
+    const x = lu.solve(new Float64Array([4, 6]));
+    const diagonal = await factor({ entries: [[0, 0, 2], [1, 1, 2]] });
+    assert.deepEqual(diagonal.solve([4, 6]), new Float64Array([2, 3]));
+    assert.deepEqual(lu.solveTranspose([8, 4]), new Float64Array([1, 2]));
+    assert.deepEqual(lu.solve([-2, 7]), new Float64Array([2, -1]));
+    assert.deepEqual(x, new Float64Array([1, 2]));
+    assert.throws(() => lu.solve([4]), RangeError);
+    assert.throws(() => lu.solveTranspose([0, NaN]), RangeError);
+    assert.deepEqual(lu.solve([4, 6]), x);
+    await assert.rejects(factor({ maxEntries: 2 }), /storage limit/);
+    // Eliminating the first column fills both missing off-diagonals.
+    const fill = { size: 3, entries: [
+        [0, 0, 2], [0, 1, 1], [0, 2, 1], [1, 0, 1], [1, 1, 2], [2, 0, 1], [2, 2, 2],
+    ] };
+    await assert.rejects(factor({ ...fill, maxEntries: 8 }), /storage limit/);
+    const full = await factor({ ...fill, maxEntries: 9 });
+    assert.equal(full.storedEntries, 9);
+    assert.deepEqual(full.solve([7, 5, 7]), new Float64Array([1, 2, 3]));
+    await assert.rejects(factor({ entries: [[0, 0, 1]] }), /numerical breakdown/);
+    for (const invalid of [
+        { size: 0 }, { size: 2.5 }, { size: 100001 }, { maxEntries: 0 }, { maxEntries: 1000001 },
+        { entries: [[0, 2, 1]] }, { entries: [[1, 0, NaN]] }, { entries: new Array(1000001) },
+    ]) await assert.rejects(factor(invalid), RangeError);
 }
 
 const fluid = await createFluid(module, {

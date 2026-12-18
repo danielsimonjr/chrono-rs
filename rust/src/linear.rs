@@ -9,7 +9,9 @@
 mod bicgstab;
 mod gmres;
 mod krylov;
+mod lu;
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
+pub use lu::SparseLu;
 
 fn norm(values: &[f64]) -> f64 {
     values.iter().fold(0., |r, &v| r.hypot(v))
@@ -23,6 +25,8 @@ pub enum LinearError {
     NotPositiveDefinite,
     NumericalBreakdown,
     NoConvergence,
+    /// Sparse factorization would exceed its stored entry budget.
+    StorageLimit,
 }
 
 #[derive(Debug, Clone)]
