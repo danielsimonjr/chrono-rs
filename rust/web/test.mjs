@@ -934,6 +934,29 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     for (const dt of [0, -1, NaN, Infinity, "1"]) assert.throws(() => first.step(dt));
     assert.throws(() => first.step(0.1, { effort: new Map([["missing", 1]]) }));
     assert.throws(() => first.energy({ gravity: [0, Infinity, 0] }));
+    // The massless base leaves an unconstrained rotational degree of freedom.
+    assert.throws(() => first.stepFloating(0.01), /singular/);
+    const floating = await parseUrdf(module, text.replace('<link name="base"/>',
+        `<link name="base"><inertial><mass value="3"/>
+            <inertia ixx="2" ixy="0" ixz="0" iyy="2" iyz="0" izz="2"/>
+        </inertial></link>`));
+    const pose = floating.forward();
+    const matrix = pose.floatingMassMatrix();
+    assert.equal(matrix.length, 49);
+    near(matrix[0], 5);
+    near(matrix[48], 5);
+    near(matrix[5 * 7 + 6], 5);
+    const falling = pose.stepFloating(0.1, { linear: [1, 0, 0], gravity });
+    near(falling.linear[1], -1);
+    near(falling.root.position[0], 0.1);
+    near(falling.root.position[1], -0.1);
+    near(falling.root.rotation[0], 1);
+    near(falling.velocity.get("arm"), 0);
+    const spin = pose.stepFloating(0.01, { effort: applied, gravity: [0, 0, 0] });
+    assert.ok(spin.angular[2] < 0 && spin.velocity.get("arm") > 0);
+    near(5 * spin.linear[1] + 2 * (spin.angular[2] + spin.velocity.get("arm")), 0);
+    assert.throws(() => pose.stepFloating(0.01, { angular: [0, 1, NaN] }));
+    assert.throws(() => pose.stepFloating(0));
     near(first.passiveEffort().get("arm"), 0);
     assert.throws(() => first.accelerations({ effort: new Map([["missing", 1]]) }));
     assert.throws(() => first.inverseDynamics({ gravity: [0, NaN, 0] }));

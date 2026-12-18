@@ -1,4 +1,4 @@
-//! Fixed-base recursive Newton–Euler inverse dynamics in world axes.
+//! Fixed- and floating-base recursive Newton–Euler inverse dynamics in world axes.
 
 use super::{Inertial, Kind, Result, Robot};
 use crate::math::{Frame, Vec3};
@@ -56,12 +56,64 @@ impl Robot {
         qdd: &[f64],
         gravity: Vec3,
     ) -> Result<Vec<f64>> {
-        if !gravity.is_finite() || !root.position.is_finite() {
-            return Err("invalid gravity or base position".into());
+        let base = Motion {
+            acceleration: -gravity,
+            ..Motion::default()
+        };
+        let (effort, _) = self.rnea(root, q, qd, qdd, base)?;
+        Ok(effort)
+    }
+
+    /// Gravity and velocity bias for a floating root. The first six entries
+    /// are the world force and moment about the root origin (XYZ each).
+    /// Joint efforts follow in declaration order, including zeros for fixed
+    /// joints. All generalized accelerations are zero. Only the world angular
+    /// velocity of the base matters because uniform translation adds no load.
+    pub fn floating_bias(
+        &self,
+        root: Frame,
+        q: &[f64],
+        qd: &[f64],
+        omega: Vec3,
+        gravity: Vec3,
+    ) -> Result<Vec<f64>> {
+        let base = Motion {
+            acceleration: -gravity,
+            omega,
+            alpha: Vec3::ZERO,
+        };
+        let (effort, mut load) = self.rnea(root, q, qd, &vec![0.; self.joints.len()], base)?;
+        if let Some(part) = self.links[self.root].inertial {
+            let own = part.wrench(root, base)?;
+            load.force += own.force;
+            load.moment += own.moment;
+        }
+        let Wrench { force, moment } = load;
+        if !force.is_finite() || !moment.is_finite() {
+            return Err("floating base load overflow".into());
+        }
+        let mut bias = Vec::with_capacity(6 + effort.len());
+        bias.extend([force.x, force.y, force.z, moment.x, moment.y, moment.z]);
+        bias.extend(effort);
+        Ok(bias)
+    }
+
+    // Return the joint efforts and the wrench needed at the root origin to
+    // drive its descendants. Only a floating base also needs its own inertia.
+    fn rnea(
+        &self,
+        root: Frame,
+        q: &[f64],
+        qd: &[f64],
+        qdd: &[f64],
+        base: Motion,
+    ) -> Result<(Vec<f64>, Wrench)> {
+        if !base.acceleration.is_finite() || !base.omega.is_finite() || !root.position.is_finite() {
+            return Err("invalid gravity, base velocity or base position".into());
         }
         self.validate_rates(qd)?;
         self.validate_rates(qdd)?;
-        // Translate the world origin to the fixed base to avoid cancellation
+        // Translate the world origin to the base to avoid cancellation
         // in short lever arms far from the world origin.
         let poses = self.forward(
             Frame {
@@ -71,7 +123,7 @@ impl Robot {
             q,
         )?;
         let mut motions = vec![Motion::default(); self.links.len()];
-        motions[self.root].acceleration = -gravity;
+        motions[self.root] = base;
         let mut axes = vec![Vec3::ZERO; self.joints.len()];
         for &id in &self.order {
             let joint = &self.joints[id];
@@ -123,14 +175,11 @@ impl Robot {
             if !effort[id].is_finite() || !load.force.is_finite() || !load.moment.is_finite() {
                 return Err(format!("load overflow at joint {}", joint.name));
             }
-            // The fixed base's reaction is not a generalized effort.
-            if joint.parent != self.root {
-                let offset = poses[child].position - poses[joint.parent].position;
-                loads[joint.parent].force += load.force;
-                loads[joint.parent].moment += load.moment + offset.cross(load.force);
-            }
+            let offset = poses[child].position - poses[joint.parent].position;
+            loads[joint.parent].force += load.force;
+            loads[joint.parent].moment += load.moment + offset.cross(load.force);
         }
-        Ok(effort)
+        Ok((effort, loads[self.root]))
     }
 }
 
@@ -208,6 +257,82 @@ mod tests {
         // ω = (3,0,2), α = (0,6,0), Iω = (12.4,0.9,12.6).
         assert!((effort[0] - (1.8 + 2.7)).abs() < 1e-12);
         assert!((effort[1] - (0.6 - 1.8)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn floating_root_includes_gyroscopic_and_offset_com_loads() {
+        let model = Robot::parse(
+            r#"<robot name="body">
+            <link name="base"><inertial><mass value="2"/><origin xyz="1 0 0"/>
+            <inertia ixx="2" iyy="3" izz="4" ixy="0" ixz="0" iyz="0"/>
+            </inertial></link></robot>"#,
+        )
+        .unwrap();
+        let bias = model
+            .floating_bias(
+                Frame::IDENTITY,
+                &[],
+                &[],
+                Vec3::new(1., 2., 0.),
+                -Vec3::Z * 10.,
+            )
+            .unwrap();
+        // Offset force gives (0,-20,4) and ω × Iω contributes another 2 about Z.
+        assert_eq!(bias, [-8., 4., 20., 0., -20., 6.]);
+        for x in [f64::NAN, f64::MAX] {
+            assert!(model
+                .floating_bias(Frame::IDENTITY, &[], &[], Vec3::Y * x, Vec3::ZERO)
+                .is_err());
+        }
+    }
+
+    #[test]
+    fn floating_wrench_transmits_coriolis_and_joint_loads_to_root() {
+        let robot = Robot::parse(POLAR).unwrap();
+        let q = [0., 2., 0.];
+        let qd = [0., 4., 2.];
+        let root = Frame::new(
+            Vec3::Y * 1e20,
+            Quat::from_axis_angle(Vec3::X, core::f64::consts::FRAC_PI_2),
+        );
+        // The radial slider rotates about world -Y at 3 rad/s including the base.
+        let bias = robot
+            .floating_bias(root, &q, &qd, -Vec3::Y, Vec3::ZERO)
+            .unwrap();
+        let expected = [-54., 0., 48., 0., -144., 0., 0., -54., 144.];
+        assert_eq!(bias.len(), expected.len());
+        for (value, target) in bias.iter().zip(expected) {
+            assert!((value - target).abs() < 1e-10);
+        }
+        let gravity = -Vec3::Z * 9.81;
+        let stationary = robot
+            .floating_bias(root, &q, &qd, Vec3::ZERO, gravity)
+            .unwrap();
+        assert_eq!(
+            stationary[6..],
+            robot
+                .inverse_dynamics(root, &q, &qd, &[0.; 3], gravity)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn locked_tree_matches_a_single_rigid_body() {
+        let model = Robot::parse(include_str!("../../../data/robot/r2d2/r2d2.urdf")).unwrap();
+        let q = vec![0.; model.joints.len()];
+        let root = Frame::new(Vec3::Y, Quat::from_axis_angle(Vec3::X, 0.63));
+        let omega = Vec3::new(0.2, -1., 2.1);
+        let gravity = Vec3::new(0., 0., -9.81);
+        let bias = model.floating_bias(root, &q, &q, omega, gravity).unwrap();
+        let body = model
+            .mass_properties(&model.forward(root, &q).unwrap())
+            .unwrap();
+        let arm = body.com - root.position;
+        let force = (omega.cross(omega.cross(arm)) - gravity) * body.mass;
+        let [x, y, z] = body.inertia.map(|[a, b, c]| Vec3::new(a, b, c).dot(omega));
+        let moment = arm.cross(force) + omega.cross(Vec3::new(x, y, z));
+        assert!((Vec3::new(bias[0], bias[1], bias[2]) - force).norm() < 1e-10);
+        assert!((Vec3::new(bias[3], bias[4], bias[5]) - moment).norm() < 1e-10);
     }
 
     #[test]

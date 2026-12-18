@@ -1227,6 +1227,10 @@ export async function parseUrdf(source, text) {
                     restore();
                     return result(wasm.urdf_dynamics(0, 0, 0, 0));
                 },
+                floatingMassMatrix() {
+                    restore();
+                    return result(wasm.urdf_dynamics(5, 0, 0, 0));
+                },
                 inverseDynamics({ velocity, acceleration, gravity } = {}) {
                     return dynamics(1, velocity, acceleration, gravity);
                 },
@@ -1240,6 +1244,18 @@ export async function parseUrdf(source, text) {
                     check(Number.isFinite(dt) && dt > 0);
                     const next = result(wasm.urdf_step(dt, ...prepare(velocity, effort, gravity)));
                     return { position: jointMap(next), velocity: jointMap(next, jointNames.length) };
+                },
+                stepFloating(dt, { velocity, effort, gravity, linear = [0, 0, 0], angular = [0, 0, 0] } = {}) {
+                    check(Number.isFinite(dt) && dt > 0);
+                    const v = vector(linear), w = vector(angular);
+                    const next = result(wasm.urdf_step_floating(dt, ...prepare(velocity, effort, gravity), ...v, ...w));
+                    return {
+                        root: frame(next, 0),
+                        linear: Array.from(next.subarray(7, 10)),
+                        angular: Array.from(next.subarray(10, 13)),
+                        position: jointMap(next, 13),
+                        velocity: jointMap(next, 13 + jointNames.length),
+                    };
                 },
                 energy({ velocity, gravity } = {}) {
                     const [kinetic, potential] = result(wasm.urdf_dynamics(4, ...prepare(velocity, undefined, gravity)));

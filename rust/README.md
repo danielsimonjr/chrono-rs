@@ -170,6 +170,30 @@ console.log(energy.kinetic, energy.potential);
 - `energy({ velocity, gravity })` returns kinetic and gravitational potential energy in joules. Potential includes the fixed root and uses the world origin as its zero.
 - Rust provides `Robot::step(root, q, qd, effort, gravity, dt)` returning a `JointState` and `Robot::energy(root, q, qd, gravity)` returning a pair of energies. Stepping has the same size and inertia requirements as `accelerations`. Invalid inputs or failure of the coupled velocity solve return an error and leave the input state unchanged.
 
+#### Floating-base motion
+
+Run `node freefall.mjs > freefall.csv` to launch RoboSimian with a moving shoulder. The example checks that the base reacts to the actuator while the center of mass follows the discrete free-fall trajectory. It records the error in linear velocity and the angular momentum about the center of mass. Semi-implicit Euler uses the updated velocity for displacement, so the reference gravity term after time `t` is `g t (t + dt) / 2`.
+
+```js
+let flight = {
+    root: { position: [0, 0, 3] }, linear: [1, 0, 0], angular: [0, 0, 0],
+    position: new Map(), velocity: new Map(),
+};
+for (let i = 0; i < 100; ++i) {
+    const pose = robot.forward(flight.position, flight.root);
+    flight = pose.stepFloating(0.005, {
+        linear: flight.linear, angular: flight.angular, velocity: flight.velocity,
+        effort: new Map([["limb1_joint2", i < 40 ? 14 : 0]]),
+    });
+}
+console.log(flight.root, flight.position.get("limb1_joint2"));
+```
+
+- `stepFloating` takes the same commands, joint velocities and gravity as `step`. Supply world linear velocity at the root link origin in m/s and world angular velocity in rad/s. Both default to zero. The result includes the updated root pose, both base velocities and both joint maps. Pass all five fields into the next evaluation as shown above.
+- `floatingMassMatrix()` is row-major. Its first six rows and columns correspond to world linear XYZ and angular XYZ at the root origin. All joints follow in declaration order. The first six entries of the matrix times the velocity vector give linear momentum and angular momentum about the root origin. The fixed-base `energy` calculation omits base motion.
+- The solver eliminates the six base velocities, solves the constrained joint problem and recovers base motion from the joint impulses. It requires nonsingular base and reduced joint inertia. A massless base with a single movable child may be singular. Gravity is uniform. Ground contact, self-collision and external wrenches are unsupported here.
+- Native Rust exposes `urdf::FloatingState` with `root`, `linear`, `angular` and `joints: JointState`. Use `Robot::step_floating(&state, effort, gravity, dt)`, `floating_mass_matrix(root, q)` and `floating_bias(root, q, qd, angular, gravity)`. The bias contains the base force and moment followed by joint efforts at zero generalized acceleration.
+
 ### Rigid assemblies
 
 Run `node pendulum.mjs > pendulum.csv` in the package to reproduce the double pendulum from `utest_CH_double_pend.cpp`. Two 1 kg bodies pivot about parallel Z axes. The output records positions, velocity, mechanical energy and the gap at the moving hinge every 2 ms. The native integration test checks both joint solvers against an independent two-angle model over 5,000 steps.
@@ -591,7 +615,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
-| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia and fixed-base dynamics | Single rooted tree, fixed and single-axis joints. No mesh loading, floating base or contact assembly. |
+| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. No mesh loading or contact assembly. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.

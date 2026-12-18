@@ -1,4 +1,4 @@
-//! URDF link trees, kinematics and fixed-base dynamics.
+//! URDF link trees, kinematics and fixed or floating-base dynamics.
 use crate::math::{Frame, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,11 +49,22 @@ pub struct Robot {
 
 type Result<T> = std::result::Result<T, String>;
 
-/// Coordinates and rates after a fixed-base time step, in joint declaration order.
+/// Joint coordinates and rates, in joint declaration order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JointState {
     pub position: Vec<f64>,
     pub velocity: Vec<f64>,
+}
+
+/// Free root pose and velocities in world axes, plus relative joint motion.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloatingState {
+    pub root: Frame,
+    /// Velocity at the root link origin in metres per second.
+    pub linear: Vec3,
+    /// Angular velocity in radians per second.
+    pub angular: Vec3,
+    pub joints: JointState,
 }
 
 mod dynamics;
@@ -64,6 +75,7 @@ mod kinematics;
 mod mass;
 mod passive;
 mod rnea;
+mod schur;
 mod step;
 mod velocity;
 mod xml;

@@ -50,6 +50,8 @@ const fs = require("node:fs");
             const acceleration = new Map([["limb1_joint1", 1.2]]);
             const effort = state.inverseDynamics({ velocity, acceleration });
             const recovered = state.accelerations({ velocity, effort });
+            const fall = state.stepFloating(0.01);
+            if (!(Math.abs(fall.linear[2] + 0.0981) < 1e-10)) throw Error("invalid free fall");
             const next = state.step(0.001, { velocity, effort });
             const energy = robot.forward(next.position).energy({ velocity: next.velocity });
             if (!(energy.kinetic > 0 && Number.isFinite(energy.potential))) throw Error("invalid robot energy");

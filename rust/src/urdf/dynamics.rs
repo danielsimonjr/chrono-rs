@@ -20,7 +20,7 @@ impl Robot {
         root: Frame,
         q: &[f64],
         active: &[usize],
-    ) -> Result<(Vec<f64>, Cholesky)> {
+    ) -> Result<Vec<f64>> {
         let n = self.joints.len();
         let size = active.len();
         if size > MAX_DOF {
@@ -37,8 +37,13 @@ impl Robot {
                 reduced.push(mass[i * n + j]);
             }
         }
+        Ok(reduced)
+    }
+
+    pub(super) fn joint_factor(reduced: &[f64]) -> Result<Cholesky> {
+        let size = reduced.len().isqrt();
         let factor =
-            Cholesky::new(&reduced).map_err(|_| "singular or invalid moving-joint mass matrix")?;
+            Cholesky::new(reduced).map_err(|_| "singular or invalid moving-joint mass matrix")?;
         // Roundoff can leave a tiny positive pivot for redundant joints.
         // Compare to each coordinate's own inertia, since units can differ.
         for i in 0..size {
@@ -47,7 +52,7 @@ impl Robot {
                 return Err("numerically singular moving-joint mass matrix".into());
             }
         }
-        Ok((reduced, factor))
+        Ok(factor)
     }
 
     /// Solve M(q) q̈ = effort − inverse_dynamics(q, q̇, 0, gravity).
@@ -75,7 +80,7 @@ impl Robot {
         if active.is_empty() {
             return Ok(result);
         }
-        let (_, factor) = self.reduced_mass(root, q, &active)?;
+        let factor = Self::joint_factor(&self.reduced_mass(root, q, &active)?)?;
         let rhs: Vec<_> = active.iter().map(|&i| effort[i] - bias[i]).collect();
         let solved = factor
             .solve(&rhs)

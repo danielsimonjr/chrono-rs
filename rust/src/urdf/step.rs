@@ -1,6 +1,13 @@
-//! Semi-implicit time stepping for a fixed-base URDF tree.
-use super::{velocity, JointState, Result, Robot};
-use crate::math::{Frame, Vec3};
+//! Semi-implicit time stepping for fixed and floating URDF trees.
+use super::{schur, velocity, FloatingState, JointState, Result, Robot};
+use crate::math::{Frame, Quat, Vec3};
+
+struct Inputs<'a> {
+    q: &'a [f64],
+    qd: &'a [f64],
+    effort: &'a [f64],
+    dt: f64,
+}
 
 impl Robot {
     /// Advance by `dt` seconds. Supply one position, velocity and commanded
@@ -18,11 +25,81 @@ impl Robot {
         gravity: Vec3,
         dt: f64,
     ) -> Result<JointState> {
+        self.check_command(effort, dt)?;
+        let active = self.active_joints();
+        let bias = self.inverse_dynamics(root, q, qd, &vec![0.; self.joints.len()], gravity)?;
+        let mut matrix = if active.is_empty() {
+            if let Some(part) = self.links[self.root].inertial {
+                part.validate()?;
+            }
+            Vec::new()
+        } else {
+            self.reduced_mass(root, q, &active)?
+        };
+        self.advance_joints(Inputs { q, qd, effort, dt }, &active, &mut matrix, &bias)
+    }
+
+    /// Advance a freely moving tree under uniform gravity and internal actuators.
+    /// Velocities are in world axes at the root origin. Joint limits and passive
+    /// loads follow [Self::step]. No ground or inter-link contact is applied.
+    pub fn step_floating(
+        &self,
+        state: &FloatingState,
+        effort: &[f64],
+        gravity: Vec3,
+        dt: f64,
+    ) -> Result<FloatingState> {
+        self.check_command(effort, dt)?;
+        if !state.linear.is_finite() || !state.angular.is_finite() {
+            return Err("invalid floating base velocity".into());
+        }
+        let q = &state.joints.position;
+        let qd = &state.joints.velocity;
+        let active = self.active_joints();
+        if active.len() > crate::dense::MAX_DOF {
+            return Err("too many moving joints for floating dynamics".into());
+        }
+        let bias = self.floating_bias(state.root, q, qd, state.angular, gravity)?;
+        let mass = self.floating_mass_matrix(state.root, q)?;
+        // Eliminate the free base first. Recover its reaction to the actual
+        // constrained joint velocities, including any travel stop impulses.
+        let mut reduced = schur::reduce(&mass, &bias, &active)?;
+        let joints = self.advance_joints(
+            Inputs { q, qd, effort, dt },
+            &active,
+            &mut reduced.matrix,
+            &reduced.bias,
+        )?;
+        let delta: Vec<_> = active
+            .iter()
+            .map(|&id| joints.velocity[id] - qd[id])
+            .collect();
+        let [x, y, z, wx, wy, wz] = reduced.base_delta(dt, &delta)?;
+        let linear = state.linear + Vec3::new(x, y, z);
+        let angular = state.angular + Vec3::new(wx, wy, wz);
+        let position = state.root.position + linear * dt;
+        let angle = angular.norm() * dt;
+        if !position.is_finite() || !angle.is_finite() {
+            return Err("floating base motion overflow".into());
+        }
+        let root = Frame::new(
+            position,
+            Quat::from_axis_angle(angular, angle) * state.root.rotation,
+        );
+        Ok(FloatingState {
+            root,
+            linear,
+            angular,
+            joints,
+        })
+    }
+
+    fn check_command(&self, effort: &[f64], dt: f64) -> Result<()> {
         if !dt.is_finite() || dt <= 0. {
             return Err("expected a positive finite time step".into());
         }
         self.validate_rates(effort)?;
-        let active = self.active_joints();
+
         for joint in &self.joints {
             if [
                 joint.damping,
@@ -40,19 +117,26 @@ impl Robot {
             }
         }
 
+        Ok(())
+    }
+
+    fn advance_joints(
+        &self,
+        input: Inputs<'_>,
+        active: &[usize],
+        matrix: &mut [f64],
+        bias: &[f64],
+    ) -> Result<JointState> {
+        let Inputs { q, qd, effort, dt } = input;
         let mut speed = vec![0.; self.joints.len()];
-        let bias = self.inverse_dynamics(root, q, qd, &speed, gravity)?;
         let mut position = q.to_vec();
         if active.is_empty() {
-            if let Some(part) = self.links[self.root].inertial {
-                part.validate()?;
-            }
             return Ok(JointState {
                 position,
                 velocity: speed,
             });
         }
-        let (mut matrix, factor) = self.reduced_mass(root, q, &active)?;
+        let factor = Self::joint_factor(matrix)?;
         let n = active.len();
         let initial: Vec<_> = active.iter().map(|&id| qd[id]).collect();
         let mut rhs = Vec::with_capacity(n);
@@ -92,7 +176,7 @@ impl Robot {
         } else {
             initial
         };
-        let next = velocity::solve(&matrix, &rhs, &friction, &bounds, &initial)?;
+        let next = velocity::solve(matrix, &rhs, &friction, &bounds, &initial)?;
         for (&id, v) in active.iter().zip(next) {
             let value = dt.mul_add(v, q[id]);
             if !value.is_finite() {
