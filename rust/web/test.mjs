@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -536,5 +536,36 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.throws(() => model.step([1, NaN, 2]));
     assert.deepEqual(model.state(), projected);
     await assert.rejects(createDynamics(module, { nodes, tetrahedra, modes: 4 }));
+}
+
+{
+    const ids = [0, 1, 2, 3, 4, 5];
+    const part = x => ({
+        nodes: [{ position: [x, 0, 0], fixed: true }, { position: [0, 0, 0] }],
+        beams: [{ a: 0, b: 1, up: [0, 1, 0], ea: 100, gj: 10, eiy: 5, eiz: 5,
+            massPerLength: 3, polarInertiaPerLength: 0.1 }],
+        boundary: ids, connect: ids,
+    });
+    const model = await createAssembly(module, { parts: [part(-1), part(1)], modes: 6 });
+    assert.equal(model.dofs, 6);
+    const force = [1, 0, 0, 0, 0, 0];
+    const load = model.projectLoad([force, force]);
+    near(load[0], 2);
+    const equilibrium = model.harmonic(0, { load });
+    near(equilibrium.real[0], 0.01);
+    near(equilibrium.imaginary[0], 0);
+    const resonance = 10 / (2 * Math.PI);
+    assert.throws(() => model.harmonic(resonance, { load }));
+    const response = model.harmonic(resonance, { load, alpha: 1 });
+    near(response.imaginary[0], -0.1);
+    model.initialize({ dt: 0.01, load, displacement: equilibrium.real });
+    model.step(load);
+    const [first, second] = model.expand(model.state().displacement);
+    near(first[0], 0.01);
+    assert.deepEqual(first, second);
+    assert.throws(() => model.expand(force.slice(1)));
+    assert.throws(() => model.projectLoad([force]));
+    await assert.rejects(createAssembly(module, { parts: [{...part(1), connect: [0, 1, 2, 3, 4, 4]}] }));
+    await assert.rejects(createAssembly(module, { parts: [{...part(1), boundary: [0, 1, 2, 3, 4, 6]}] }));
 }
 console.log("WebAssembly simulation checks passed");

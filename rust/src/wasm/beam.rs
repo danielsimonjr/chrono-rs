@@ -1,3 +1,4 @@
+mod parts;
 use super::geometry::DATA;
 use crate::{
     beam::{self, Beam, Displacement, Node},
@@ -109,7 +110,10 @@ struct Motion {
 // most three vectors are needed (initial displacement, velocity and load).
 #[no_mangle]
 pub extern "C" fn motion_input(len: usize) -> *mut f64 {
-    if len > 3 * crate::dense::MAX_DOF && len > 2 * FRAME.with_borrow(|f| f.beams.len()) {
+    if len > 3 * crate::dense::MAX_DOF
+        && len > 2 * FRAME.with_borrow(|f| f.beams.len())
+        && len > parts::input_size()
+    {
         return std::ptr::null_mut();
     }
     DATA.with_borrow_mut(|values| {
@@ -155,29 +159,49 @@ pub extern "C" fn motion_assemble(solid: bool, count: usize) -> usize {
             })
         };
         let Some((k, m)) = matrices else { return 0 };
-        let n = m.len().isqrt();
-        if n == 0 || count > n {
+        set_matrices(f, k, m, count)
+    })
+}
+
+fn set_matrices(f: &mut Frame, k: Vec<f64>, m: Vec<f64>, count: usize) -> usize {
+    let n = m.len().isqrt();
+    if n == 0 || count > n {
+        return 0;
+    }
+    f.modes = if count == 0 {
+        vec![]
+    } else {
+        let Ok(modes) = modal::modes(&k, &m, count) else {
             return 0;
+        };
+        modes
+    };
+    f.motion = None;
+    f.stiffness = k;
+    f.mass = m;
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        for mode in &f.modes {
+            out.push(mode.frequency);
+            out.extend(&mode.shape);
         }
-        f.modes = if count == 0 {
-            vec![]
-        } else {
-            let Ok(modes) = modal::modes(&k, &m, count) else {
+    });
+    n
+}
+
+#[no_mangle]
+pub extern "C" fn motion_harmonic(frequency: f64, alpha: f64, beta: f64) -> usize {
+    FRAME.with_borrow(|f| {
+        DATA.with_borrow_mut(|out| {
+            let Ok(response) =
+                crate::harmonic::solve(&f.stiffness, &f.mass, out, frequency, alpha, beta)
+            else {
                 return 0;
             };
-            modes
-        };
-        f.motion = None;
-        f.stiffness = k;
-        f.mass = m;
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            for mode in &f.modes {
-                out.push(mode.frequency);
-                out.extend(&mode.shape);
-            }
-        });
-        n
+            *out = response.real;
+            out.extend(response.imaginary);
+            out.len()
+        })
     })
 }
 

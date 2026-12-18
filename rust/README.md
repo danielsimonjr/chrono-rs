@@ -166,6 +166,31 @@ console.log(frame.state().displacement[1]);
 - The model assumes small displacements, linear elasticity and constant matrices. It uses consistent mass matrices where the corresponding C++ elements use lumped mass. The beam model neglects transverse shear and transverse rotary inertia. The Newmark average-acceleration method reuses the factorization for each step.
 - In Rust, use `beam::assemble` or `solid_modes::assemble` to obtain row-major stiffness and mass matrices. Pass them to `modal::modes`, `reduction::Reduction` and `newmark::Newmark` as needed.
 
+### Connected components and frequency response
+
+Run `node components.mjs > components.csv` to split the cantilever into two three-element sections and connect them at the midpoint. Six shared coordinates and six internal modes per section replace the original 36 free coordinates. The example compares the amplitude and phase at the tip under a 1 mN cosine force from 0 to 1 Hz.
+
+Both `createDynamics` and `createAssembly` expose `harmonic(frequency, { load, alpha, beta })`. Frequency is in Hz. The last argument is optional and uses the original nodal loads and zero damping by default. The returned `real` and `imaginary` vectors describe the steady displacement Re(x exp(iωt)). Use `Math.hypot(real[i], imaginary[i])` for amplitude and `Math.atan2(imaginary[i], real[i])` for phase in radians. Zero Hz gives static equilibrium. Singular systems, including exact undamped resonances, throw a RangeError. The solve leaves the time history unchanged.
+
+```js
+// left and right each contain nodes and beams. The left root is clamped.
+const shared = [0, 1, 2, 3, 4, 5];
+const model = await createAssembly(source, {
+    modes: 4,
+    parts: [
+        { ...left, boundary: [12, 13, 14, 15, 16, 17], connect: shared, retain: 6 },
+        { ...right, boundary: shared, connect: shared, retain: 6 },
+    ],
+});
+const response = model.harmonic(0.12, { alpha: 0.05, beta: 0.002 });
+const [leftReal, rightReal] = model.expand(response.real);
+```
+
+- Each part is a beam frame or tetrahedral mesh. List its local free coordinate indices in `boundary`. Match each to a global index in `connect`. Indices start at zero with no gaps globally. A global index may appear once per part. Shared indices enforce equality, so match the physical point, axis and units across parts.
+- Craig–Bampton reduction retains the boundary coordinates and `retain` fixed-interface vibration modes. Zero modes gives static Guyan condensation. Fixing the boundary must restrain every interior mechanism. Truncation can change the response to interior loads. Increase the retained count to check accuracy.
+- Each part before reduction and the final assembly support up to 256 coordinates apiece. Global vectors contain boundary coordinates by global index, then private modes in part order. `projectLoad([leftForce, rightForce])` converts full local load vectors to a global load, summing shared contributions. Apply a shared load once. `expand(globalVector)` returns one full free-coordinate vector per part.
+- The top-level `modes` count requests frequencies and mode shapes of the assembled system. The same Newmark and modal superposition API applies to these global coordinates. Rust callers can use `cms::Component`, `assembly::Assembly` and `harmonic::solve`.
+
 ### Granular particles
 
 Use `createDem` from `chrono.mjs` for frictionless spheres in a closed, stationary box. The six walls use the same compliant Hertz law and signed normal damping as the particles. Supply radius in metres, mass per particle in kg, stiffness in N/m and damping in inverse seconds. Choose a step small enough to resolve collisions.
@@ -323,7 +348,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, linear solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
-| modal | Natural frequencies, mode shapes and modal superposition | Symmetric undamped modes up to 256 free coordinates. Component mode synthesis remains in C++. |
+| modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Linear systems up to 256 coordinates per component and assembled model. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |

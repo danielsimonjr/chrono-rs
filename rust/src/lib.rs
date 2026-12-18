@@ -1,8 +1,10 @@
 #![doc = include_str!("../README.md")]
 mod archive;
+pub mod assembly;
 pub mod bce;
 pub mod beam;
 mod broadphase;
+pub mod cms;
 pub mod color;
 pub mod composite;
 pub mod controller;
@@ -19,6 +21,7 @@ pub mod fsi;
 pub mod functions;
 pub mod gear;
 pub mod geometry;
+pub mod harmonic;
 pub mod joints;
 pub mod kinematics;
 pub mod lidar;

@@ -359,13 +359,18 @@ function motionInput(wasm, ...vectors) {
     }
 }
 
-export async function createDynamics(source, { nodes, beams, tetrahedra, modes = 0 }) {
+export async function createDynamics(source, { modes = 0, ...definition }) {
+    const wasm = await instantiate(source);
+    const { dofs, loads } = buildDynamics(wasm, definition, modes);
+    return dynamicsApi(wasm, dofs, modes, loads);
+}
+
+function buildDynamics(wasm, { nodes, beams, tetrahedra }, modes) {
     check(Array.isArray(nodes) && (Array.isArray(beams) !== Array.isArray(tetrahedra)));
     const solid = Array.isArray(tetrahedra);
     const stride = solid ? 3 : 6;
     const dofs = stride * nodes.filter(node => !node.fixed).length;
     check(dofs > 0 && dofs <= 256 && Number.isInteger(modes) && modes >= 0 && modes <= dofs);
-    const wasm = await instantiate(source);
     buildFrame(wasm, nodes, solid ? [] : beams);
     if (solid) {
         for (const { ids, young, poisson, density } of tetrahedra) {
@@ -377,19 +382,68 @@ export async function createDynamics(source, { nodes, beams, tetrahedra, modes =
         motionInput(wasm, beams.map(b => b.massPerLength), beams.map(b => b.polarInertiaPerLength));
     }
     check(wasm.motion_assemble(solid, modes) === dofs);
-    const values = modes ? geometryResult(wasm, (dofs + 1) * modes) : [];
-    const zero = new Float64Array(dofs);
     const loads = [];
     for (const { fixed, force = [0, 0, 0], torque = [0, 0, 0] } of nodes) {
         if (solid) check(vector(torque).every(x => x === 0));
         if (!fixed) loads.push(...force, ...(solid ? [] : torque));
     }
+    return { dofs, loads };
+}
+
+export async function createAssembly(source, { parts, modes = 0 }) {
+    check(Array.isArray(parts) && parts.length > 0);
+    check(Number.isInteger(modes) && modes >= 0 && modes <= 256);
+    const wasm = await instantiate(source);
+    const sizes = [], loads = [];
+    for (const { boundary, connect, retain = 0, ...definition } of parts) {
+        const part = buildDynamics(wasm, definition, 0);
+        check(boundary?.length > 0 && boundary.length === connect?.length);
+        check(Number.isInteger(retain) && retain >= 0 && retain <= part.dofs - boundary.length);
+        motionInput(wasm, boundary, connect);
+        check(wasm.component_add(retain));
+        sizes.push(part.dofs);
+        loads.push(part.loads);
+    }
+    const dofs = wasm.component_join(modes);
+    check(dofs > 0);
+    // Copy mode data before projecting the default forces into the shared buffer.
+    const values = modes ? geometryResult(wasm, (dofs + 1) * modes) : [];
+    function projectLoad(vectors) {
+        check(vectors?.length === sizes.length && sizes.every((n, i) => vectors[i]?.length === n));
+        motionInput(wasm, ...vectors);
+        return geometryResult(wasm, wasm.component_transform(false));
+    }
+    return {
+        ...dynamicsApi(wasm, dofs, modes, projectLoad(loads), values),
+        projectLoad,
+        expand(coordinates) {
+            check(coordinates?.length === dofs);
+            motionInput(wasm, coordinates);
+            const data = geometryResult(wasm, wasm.component_transform(true));
+            let offset = 0;
+            return sizes.map(n => {
+                const part = data.subarray(offset, offset + n);
+                offset += n;
+                return part;
+            });
+        },
+    };
+}
+
+function dynamicsApi(wasm, dofs, modes, loads, values = modes ? geometryResult(wasm, (dofs + 1) * modes) : []) {
+    const zero = new Float64Array(dofs);
     return {
         dofs,
         modes: Array.from({ length: modes }, (_, i) => {
             const start = i * (dofs + 1);
             return { frequency: values[start], shape: values.slice(start + 1, start + 1 + dofs) };
         }),
+        harmonic(frequency, { load = loads, alpha = 0, beta = 0 } = {}) {
+            check([frequency, alpha, beta].every(Number.isFinite) && load?.length === dofs);
+            motionInput(wasm, load);
+            const data = geometryResult(wasm, wasm.motion_harmonic(frequency, alpha, beta));
+            return { real: data.subarray(0, dofs), imaginary: data.subarray(dofs) };
+        },
         initialize({ dt, alpha = 0, beta = 0, retain = 0, displacement = zero, velocity = zero, load = loads }) {
             check([dt, alpha, beta].every(Number.isFinite) && Number.isInteger(retain) && retain >= 0 && retain <= modes);
             check([displacement, velocity, load].every(v => v?.length === dofs));
