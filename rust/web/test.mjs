@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr } from "./chrono.mjs";
+import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -216,6 +216,54 @@ near(frame[1].rotation[2], -0.015);
         { maxEntries: 0 }, { maxEntries: 1000001 }, { entries: [[2, 2, 1]] },
         { entries: [[3, 0, 1]] }, { entries: [[1, 1, NaN]] }, { entries: new Array(1000001) },
     ]) await assert.rejects(factor(invalid), RangeError);
+}
+
+{
+    // A = [[1+i, 2], [0, 3-i]]. Both test loads give x = [1+2i, 2-i].
+    const entries = [[1, 1, 3, -1], [0, 0, 1, 0], [0, 1, 2, 0], [0, 0, 0, 1]];
+    const factor = options => factorComplex(module, { size: 2, entries, ...options });
+    const lu = await factor();
+    assert.ok(Number.isInteger(lu.storedEntries) && lu.storedEntries > 0);
+    const first = lu.solve([3, 5], new Float64Array([1, -5]));
+    const adjoint = lu.solveAdjoint([3, 9], [1, 3]);
+    const realLoad = lu.solve([2, 0]);
+    near(realLoad.real[0], 1);
+    near(realLoad.imaginary[0], -1);
+    for (const { real, imaginary } of [first, adjoint]) {
+        assert.ok(real instanceof Float64Array && real.length === 2);
+        assert.ok(imaginary instanceof Float64Array && imaginary.length === 2);
+        near(real[0], 1);
+        near(real[1], 2);
+        near(imaginary[0], 2);
+        near(imaginary[1], -1);
+    }
+    assert.throws(() => lu.solve([1]), RangeError);
+    assert.throws(() => lu.solveAdjoint([1, 2], [3]), RangeError);
+    assert.throws(() => lu.solve([1, 2], [0, Infinity]), RangeError);
+    await assert.rejects(factor({ maxEntries: 1 }), /storage limit/);
+    for (const bad of [
+        { size: 0 }, { size: 50001 }, { maxEntries: 1000001 }, { entries: new Array(250001) },
+        { entries: [[0, 0, 1]] }, { entries: [[0, 0, 1, NaN]] }, { entries: [[0, 2, 1, 0]] },
+    ]) await assert.rejects(factor(bad), RangeError);
+
+    // At omega = 2 rad/s, K - omega² M + i omega (alpha M + beta K) = 2 + 2i.
+    const oscillator = options => factorHarmonic(module, {
+        size: 1, stiffness: [[0, 0, 10]], mass: [[0, 0, 2]], frequency: 1 / Math.PI,
+        alpha: 0.25, beta: 0.05, ...options,
+    });
+    const response = await oscillator();
+    const load = response.solve([4]);
+    near(load.real[0], 1);
+    near(load.imaginary[0], -1);
+    near(response.solveAdjoint([4]).imaginary[0], 1);
+    near(response.solve([0], [4]).real[0], 1);
+    near((await oscillator({ frequency: 0 })).solve([5]).real[0], 0.5);
+    near(lu.solve([2, 0]).imaginary[0], -1);
+    for (const bad of [
+        { frequency: -1 }, { frequency: NaN }, { alpha: -1 }, { beta: Infinity },
+        { size: 50001 }, { maxEntries: 0 }, { stiffness: [[0, 0, 1, 0]] },
+        { mass: [[0, 1, 1]] }, { mass: new Array(250000) },
+    ]) await assert.rejects(oscillator(bad), RangeError);
 }
 
 const fluid = await createFluid(module, {

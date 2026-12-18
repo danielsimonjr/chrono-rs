@@ -467,6 +467,30 @@ console.log(lu.storedEntries);
 - The factorization uses partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies throughout elimination, including temporary fill. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
 - Singular pivots, nonfinite arithmetic and storage exhaustion return errors. Near-singular matrices can still give inaccurate results. Check the residual for sensitive applications.
 
+### Sparse harmonic response and complex systems
+
+Run `node resonance.mjs > resonance.csv` to sweep the driving frequency of a 512-mass chain fixed at both ends. The example compares the computed motion with the analytical response of a single vibration mode.
+
+```js
+import { factorHarmonic, factorComplex } from "./chrono.mjs";
+const model = await factorHarmonic(source, {
+    size: 2, frequency: 3, alpha: 0.2, beta: 0.001,
+    stiffness: [[0, 0, 800], [0, 1, -400], [1, 0, -400], [1, 1, 800]],
+    mass: [[0, 0, 1], [1, 1, 1]],
+});
+const { real, imaginary } = model.solve([1, 0]);
+const amplitude = Math.hypot(real[1], imaginary[1]);
+const phase = Math.atan2(imaginary[1], real[1]); // radians
+
+const a = await factorComplex(source, { size: 1, entries: [[0, 0, 2, 1]] });
+const x = a.solve([3], [4]);       // (2 + i) x = 3 + 4i
+const y = a.solveAdjoint([3], [4]); // (2 - i) y = 3 + 4i
+```
+
+- `factorHarmonic` forms K − ω² M + i ω (α M + β K) with ω = 2π times the frequency in Hz. Both damping coefficients default to zero. Supply all nonzeros as zero-based triplets, including both triangles of symmetric matrices. The caller is responsible for physical consistency, including symmetry and positive mass. Reuse the factor for new loads at the same frequency.
+- `factorComplex` accepts general square matrices as `[row, column, real, imaginary]` entries. Both interfaces sum repeated coordinates. The second argument of each solve is the imaginary load and defaults to zero. The adjoint solves the conjugate transpose system.
+- Rust exposes `harmonic::factor_sparse` and `linear::ComplexLu::from_triplets`. The solver interleaves real and imaginary coordinates in a real system of twice the order. Each complex entry can produce four real entries before fill-in. Wasm accepts up to 50,000 complex unknowns and 250,000 input entries in total. Both `storedEntries` and `maxEntries` count real entries under the sparse LU convention above. Near an undamped resonance, check the residual and sensitivity to small frequency changes.
+
 ### Sparse least squares
 
 Run `node calibration.mjs > calibration.csv` to fit stiffness, damping and preload from two synthetic force records. Both trials share the same 80 displacement and speed samples. From the source root, run `cargo run --locked --example calibration -- path/to/calibration.csv` to refit the measurements in Rust and compare the rigid-body spring's restoring force with every WebAssembly prediction.
@@ -825,10 +849,10 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
-| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, sparse LU and sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
+| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
-| modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Linear systems up to 256 coordinates per component and assembled model. No floating reference frames or nonlinear static correction. |
+| modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |

@@ -1,14 +1,18 @@
-//! Sparse solve ABI. INPUT contains little-endian f64 (row, column, value)
-//! triplets or vectors. Each Wasm instance stores its most recent successful
-//! LU and QR factors independently of one another and of iterative queries.
+//! Sparse solve ABI. INPUT uses little-endian f64 for indices and values.
+//! Each Wasm instance retains independent real LU, QR and complex LU factors.
+//! Harmonic response uses the same complex factor slot as general systems.
 
 use super::geometry::{DATA, INPUT};
-use crate::linear::{CsrMatrix, KrylovMethod, KrylovOptions, LinearError, SparseLu, SparseQr};
+use crate::harmonic;
+use crate::linear::{
+    ComplexLu, CsrMatrix, KrylovMethod, KrylovOptions, LinearError, SparseLu, SparseQr,
+};
 use std::cell::RefCell;
 
 type Triplet = (usize, usize, f64);
 
 thread_local! {
+    static COMPLEX_FACTOR: RefCell<Option<ComplexLu>> = const { RefCell::new(None) };
     static QR_FACTOR: RefCell<Option<SparseQr>> = const { RefCell::new(None) };
     static LU_FACTOR: RefCell<Option<(usize, SparseLu)>> = const { RefCell::new(None) };
 }
@@ -36,21 +40,25 @@ fn index(value: f64, n: usize) -> Result<usize, LinearError> {
     }
 }
 
-fn read_entries(matrix: &[u8], rows: usize, columns: usize) -> Result<Vec<Triplet>, LinearError> {
-    let mut entries = Vec::with_capacity(matrix.len() / 24);
-    for triple in matrix.chunks_exact(24) {
-        let row = index(f64::from_le_bytes(triple[..8].try_into().unwrap()), rows)?;
-        let col = index(
-            f64::from_le_bytes(triple[8..16].try_into().unwrap()),
-            columns,
-        )?;
-        let value = f64::from_le_bytes(triple[16..].try_into().unwrap());
-        if !value.is_finite() {
-            return Err(LinearError::InvalidEntry);
-        }
-        entries.push((row, col, value));
+// A complex entry extends a real triplet by one imaginary component.
+fn read_entry(bytes: &[u8], rows: usize, columns: usize) -> Result<Triplet, LinearError> {
+    let row = index(f64::from_le_bytes(bytes[..8].try_into().unwrap()), rows)?;
+    let col = index(
+        f64::from_le_bytes(bytes[8..16].try_into().unwrap()),
+        columns,
+    )?;
+    let value = f64::from_le_bytes(bytes[16..24].try_into().unwrap());
+    if !value.is_finite() {
+        return Err(LinearError::InvalidEntry);
     }
-    Ok(entries)
+    Ok((row, col, value))
+}
+
+fn read_entries(matrix: &[u8], rows: usize, columns: usize) -> Result<Vec<Triplet>, LinearError> {
+    matrix
+        .chunks_exact(24)
+        .map(|bytes| read_entry(bytes, rows, columns))
+        .collect()
 }
 
 fn read_vectors(vectors: &[u8]) -> Result<Vec<f64>, LinearError> {
@@ -219,6 +227,96 @@ pub extern "C" fn sparse_qr_solve() -> i32 {
                 out.extend(solution.x);
             });
             Ok((factor.columns() + 1) as i32)
+        })
+        .unwrap_or_else(error_code)
+}
+
+fn valid_complex_size(n: usize, nnz: usize, max_entries: usize) -> bool {
+    (1..=50_000).contains(&n) && nnz <= 250_000 && (1..=1_000_000).contains(&max_entries)
+}
+
+fn store_complex(factor: ComplexLu) -> i32 {
+    let count = factor.stored_entries();
+    COMPLEX_FACTOR.with(|slot| slot.replace(Some(factor)));
+    count as i32
+}
+
+/// Read (row, column, real, imaginary) quadruples and factor a complex matrix.
+#[no_mangle]
+pub extern "C" fn sparse_complex_factor(n: usize, nnz: usize, max_entries: usize) -> i32 {
+    if !valid_complex_size(n, nnz, max_entries) {
+        return -1;
+    }
+    INPUT
+        .with_borrow(|input| {
+            if input.len() != 32 * nnz {
+                return Err(LinearError::InvalidInput);
+            }
+            let mut entries = Vec::with_capacity(nnz);
+            for bytes in input.chunks_exact(32) {
+                let (row, col, real) = read_entry(bytes, n, n)?;
+                let imaginary = f64::from_le_bytes(bytes[24..].try_into().unwrap());
+                if !imaginary.is_finite() {
+                    return Err(LinearError::InvalidEntry);
+                }
+                entries.push((row, col, real, imaginary));
+            }
+            ComplexLu::from_triplets_with_limit(n, entries, max_entries)
+        })
+        .map(store_complex)
+        .unwrap_or_else(error_code)
+}
+
+/// Read real stiffness triplets followed by real mass triplets. A successful
+/// factorization replaces the previous complex system.
+#[no_mangle]
+pub extern "C" fn sparse_harmonic_factor(
+    n: usize,
+    nk: usize,
+    nm: usize,
+    frequency: f64,
+    alpha: f64,
+    beta: f64,
+    max_entries: usize,
+) -> i32 {
+    let Some(nnz) = nk.checked_add(nm) else {
+        return -1;
+    };
+    if !valid_complex_size(n, nnz, max_entries) {
+        return -1;
+    }
+    INPUT
+        .with_borrow(|input| {
+            if input.len() != 24 * nnz {
+                return Err(LinearError::InvalidInput);
+            }
+            let (stiffness, mass) = input.split_at(24 * nk);
+            let k = read_entries(stiffness, n, n)?;
+            let m = read_entries(mass, n, n)?;
+            harmonic::factor_sparse(n, &k, &m, frequency, alpha, beta, max_entries)
+        })
+        .map(store_complex)
+        .unwrap_or_else(error_code)
+}
+
+/// Read and write the real components followed by the imaginary components.
+/// Set adjoint to solve against the conjugate transpose of the stored system.
+#[no_mangle]
+pub extern "C" fn sparse_complex_solve(adjoint: bool) -> i32 {
+    COMPLEX_FACTOR
+        .with_borrow(|slot| {
+            let factor = slot.as_ref().ok_or(LinearError::InvalidInput)?;
+            let n = factor.size();
+            let rhs = rhs_input(2 * n)?;
+            let (real, imaginary) = rhs.split_at(n);
+            let (mut x, y) = if adjoint {
+                factor.solve_adjoint(real, imaginary)?
+            } else {
+                factor.solve(real, imaginary)?
+            };
+            x.extend(y);
+            DATA.with(|out| out.replace(x));
+            Ok((2 * n) as i32)
         })
         .unwrap_or_else(error_code)
 }

@@ -450,31 +450,39 @@ export async function solveFrame(source, nodes, beams) {
     });
 }
 
+function sparseWriter(wasm, count) {
+    // The byte buffer has no f64 alignment guarantee. Write little-endian
+    // doubles directly into Wasm memory to avoid a second triplet allocation.
+    const size = 8 * count;
+    const offset = wasm.input_buffer(size) >>> 0;
+    check(offset);
+    const input = new DataView(wasm.memory.buffer, offset, size);
+    let cursor = 0;
+    return value => {
+        check(Number.isFinite(value));
+        input.setFloat64(cursor, value, true);
+        cursor += 8;
+    };
+}
+
+function writeEntries(put, entries, rows, columns, width = 3) {
+    for (const entry of entries) {
+        check(entry?.length === width);
+        put(index(entry[0], rows));
+        put(index(entry[1], columns));
+        put(entry[2]);
+        if (width === 4) put(entry[3]);
+    }
+}
+
 function writeSparse(wasm, rows, columns, entries, ...vectors) {
     check(Number.isInteger(rows) && rows > 0 && rows <= 100000);
     check(Number.isInteger(columns) && columns > 0 && columns <= rows);
     check(Array.isArray(entries) && entries.length <= 1000000);
     check(vectors.every(v => v?.length === rows));
     const nnz = entries.length;
-    // The byte buffer has no f64 alignment guarantee. Write little-endian
-    // doubles directly into Wasm memory to avoid a second triplet allocation.
-    const size = 8 * (3 * nnz + vectors.length * rows);
-    const offset = wasm.input_buffer(size) >>> 0;
-    check(offset);
-    const input = new DataView(wasm.memory.buffer, offset, size);
-    let cursor = 0;
-    const put = value => {
-        check(Number.isFinite(value));
-        input.setFloat64(cursor, value, true);
-        cursor += 8;
-    };
-    for (let i = 0; i < nnz; i++) {
-        const entry = entries[i];
-        check(entry?.length === 3);
-        put(index(entry[0], rows));
-        put(index(entry[1], columns));
-        put(entry[2]);
-    }
+    const put = sparseWriter(wasm, 3 * nnz + vectors.length * rows);
+    writeEntries(put, entries, rows, columns);
     for (const v of vectors) {
         for (let i = 0; i < rows; i++) put(v[i]);
     }
@@ -545,6 +553,52 @@ export async function factorSparseQr(source, { rows, columns, entries, maxEntrie
             return { x: result.subarray(1), residualNorm: result[0] };
         },
     };
+}
+
+function complexFactor(wasm, size, count) {
+    const storedEntries = sparseCount(count);
+    const zero = new Float64Array(size);
+    function solve(adjoint, real, imaginary = zero) {
+        writeSparse(wasm, size, size, [], real, imaginary);
+        const n = sparseCount(wasm.sparse_complex_solve(adjoint));
+        check(n === 2 * size);
+        const data = geometryResult(wasm, n);
+        return { real: data.subarray(0, size), imaginary: data.subarray(size) };
+    }
+    return {
+        storedEntries,
+        solve: (real, imaginary) => solve(false, real, imaginary),
+        solveAdjoint: (real, imaginary) => solve(true, real, imaginary),
+    };
+}
+
+function checkComplexSize(size, maxEntries) {
+    check(Number.isInteger(size) && size > 0 && size <= 50000);
+    check(Number.isInteger(maxEntries) && maxEntries > 0 && maxEntries <= 1000000);
+}
+
+// Each complex entry is [row, column, real, imaginary]. The adjoint is A*.
+export async function factorComplex(source, { size, entries, maxEntries = 1000000 } = {}) {
+    const wasm = await instantiate(source);
+    checkComplexSize(size, maxEntries);
+    check(Array.isArray(entries) && entries.length <= 250000);
+    const put = sparseWriter(wasm, 4 * entries.length);
+    writeEntries(put, entries, size, size, 4);
+    return complexFactor(wasm, size, wasm.sparse_complex_factor(size, entries.length, maxEntries));
+}
+
+// Real stiffness and mass triplets, frequency in Hz and Rayleigh damping.
+export async function factorHarmonic(source, { size, stiffness, mass, frequency,
+    alpha = 0, beta = 0, maxEntries = 1000000 } = {}) {
+    const wasm = await instantiate(source);
+    checkComplexSize(size, maxEntries);
+    check([frequency, alpha, beta].every(value => Number.isFinite(value) && value >= 0));
+    check(Array.isArray(stiffness) && Array.isArray(mass) && stiffness.length + mass.length <= 250000);
+    const put = sparseWriter(wasm, 3 * (stiffness.length + mass.length));
+    writeEntries(put, stiffness, size, size);
+    writeEntries(put, mass, size, size);
+    const count = wasm.sparse_harmonic_factor(size, stiffness.length, mass.length, frequency, alpha, beta, maxEntries);
+    return complexFactor(wasm, size, count);
 }
 
 // The input allocation can grow Wasm memory. Take a view only afterwards.

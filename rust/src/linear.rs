@@ -7,10 +7,12 @@
 //! [CsrMatrix::solve_krylov] also accepts nonsymmetric matrices.
 
 mod bicgstab;
+mod complex;
 mod gmres;
 mod krylov;
 mod lu;
 mod qr;
+pub use complex::ComplexLu;
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
 pub use lu::SparseLu;
 pub use qr::{LeastSquares, SparseQr};

@@ -1,6 +1,9 @@
 //! Steady-state response of a linear structure to harmonic loading.
 //! Uses the same Rayleigh damping convention as [crate::newmark].
 
+mod sparse;
+pub use sparse::factor_sparse;
+
 use crate::{
     dense::{validate, Cholesky},
     linear::LinearError,

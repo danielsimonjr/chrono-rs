@@ -36,6 +36,7 @@ jobs:
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node resonance.mjs > ../resonance.csv
           node calibration.mjs > ../calibration.csv
           (cd .. && cargo run --locked --example calibration -- calibration.csv)
           node influence.mjs > ../influence.csv
