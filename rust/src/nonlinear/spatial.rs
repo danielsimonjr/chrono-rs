@@ -3,7 +3,7 @@ use crate::{
     fea::{Bar, BarState, Mesh, Node, Solid},
     linear::LinearError,
     math::Vec3,
-    tetra::Corotated,
+    tetra::{Corotated, Rayleigh},
 };
 use LinearError::{InvalidInput, NumericalBreakdown};
 
@@ -11,7 +11,7 @@ use LinearError::{InvalidInput, NumericalBreakdown};
 pub(super) struct SpatialMesh {
     nodes: Vec<Node>,
     bars: Vec<Bar>,
-    solids: Vec<Solid>,
+    solids: Vec<(Solid, Rayleigh)>,
     gravity: Vec3,
     // First translation index of each free node. Supports have no equations.
     offsets: Vec<Option<usize>>,
@@ -23,7 +23,25 @@ fn xyz(a: Vec3) -> [f64; 3] {
 }
 
 impl SpatialMesh {
+    #[cfg(test)]
     pub(super) fn new(mesh: &Mesh) -> Result<Self, LinearError> {
+        Self::with_damping(mesh, &[])
+    }
+
+    pub(super) fn with_damping(mesh: &Mesh, damping: &[Rayleigh]) -> Result<Self, LinearError> {
+        if !damping.is_empty() && damping.len() != mesh.solids.len() {
+            return Err(InvalidInput);
+        }
+        for law in damping {
+            law.validate().map_err(|_| InvalidInput)?;
+        }
+        let solids = mesh
+            .solids
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, solid)| (solid, damping.get(i).copied().unwrap_or_default()))
+            .collect();
         let mut dofs = 0;
         let mut offsets = Vec::with_capacity(mesh.nodes.len());
         for node in &mesh.nodes {
@@ -38,7 +56,7 @@ impl SpatialMesh {
         Ok(Self {
             nodes: mesh.nodes.clone(),
             bars: mesh.bars.clone(),
-            solids: mesh.solids.clone(),
+            solids,
             gravity: mesh.gravity,
             offsets,
             dofs,
@@ -75,12 +93,32 @@ impl SpatialMesh {
         x: &[f64],
         v: &[f64],
     ) -> Result<Corotated, LinearError> {
-        let solid = self.solids.get(index).ok_or(InvalidInput)?;
+        let (solid, _) = self.solids.get(index).ok_or(InvalidInput)?;
         let nodes = self.configuration(x, v)?;
         solid
             .element
             .corotated(solid.ids.map(|id| nodes[id].position))
             .map_err(|_| NumericalBreakdown)
+    }
+
+    pub(super) fn damping_forces(
+        &self,
+        index: usize,
+        x: &[f64],
+        v: &[f64],
+    ) -> Result<[Vec3; 4], LinearError> {
+        let (solid, law) = self.solids.get(index).ok_or(InvalidInput)?;
+        let nodes = self.configuration(x, v)?;
+        if *law == Rayleigh::default() {
+            return Ok([Vec3::ZERO; 4]);
+        }
+        let positions = solid.ids.map(|id| nodes[id].position);
+        let velocities = solid.ids.map(|id| nodes[id].velocity);
+        let (force, _) = solid
+            .element
+            .rayleigh_tangent(positions, velocities, *law, 0., 0.)
+            .map_err(|_| NumericalBreakdown)?;
+        Ok(force)
     }
 
     pub(super) fn evaluate(
@@ -136,21 +174,10 @@ impl SpatialMesh {
                 }
             }
         }
-        for solid in &self.solids {
+        for (solid, law) in &self.solids {
             let positions = solid.ids.map(|id| nodes[id].position);
             let offsets = solid.ids.map(|id| self.offsets[id]);
-            // Initialization needs only the restoring forces. Newton iterations
-            // also need the negative derivative in current world coordinates.
-            let state = if kx == 0. {
-                solid
-                    .element
-                    .corotated(positions)
-                    .map_err(|_| NumericalBreakdown)?
-            } else {
-                let (state, block) = solid
-                    .element
-                    .corotated_tangent(positions)
-                    .map_err(|_| NumericalBreakdown)?;
+            let mut scatter = |block: &[[f64; 12]; 12], scale: f64| {
                 for (a, &row) in offsets.iter().enumerate() {
                     let Some(row) = row else {
                         continue;
@@ -162,14 +189,41 @@ impl SpatialMesh {
                         for i in 0..3 {
                             for j in 0..3 {
                                 tangent[(row + i) * n + column + j] +=
-                                    kx * block[3 * a + i][3 * b + j];
+                                    scale * block[3 * a + i][3 * b + j];
                             }
                         }
                     }
                 }
-                state
             };
-            for (offset, local) in offsets.into_iter().zip(state.forces) {
+            let mut forces = if kx == 0. {
+                solid
+                    .element
+                    .corotated(positions)
+                    .map_err(|_| NumericalBreakdown)?
+                    .forces
+            } else {
+                let (state, block) = solid
+                    .element
+                    .corotated_tangent(positions)
+                    .map_err(|_| NumericalBreakdown)?;
+                scatter(&block, kx);
+                state.forces
+            };
+            if *law != Rayleigh::default() {
+                let velocities = solid.ids.map(|id| nodes[id].velocity);
+                let (viscous, block) = solid
+                    .element
+                    .rayleigh_tangent(positions, velocities, *law, kx, cv)
+                    .map_err(|_| NumericalBreakdown)?;
+                for (force, extra) in forces.iter_mut().zip(viscous) {
+                    *force += extra;
+                }
+                // The damping block already includes both integration weights.
+                if kx != 0. || cv != 0. {
+                    scatter(&block, 1.);
+                }
+            }
+            for (offset, local) in offsets.into_iter().zip(forces) {
                 if let Some(row) = offset {
                     for (j, value) in xyz(local).into_iter().enumerate() {
                         force[row + j] += value;
@@ -295,26 +349,72 @@ mod tests {
 
     #[test]
     fn deformed_damped_truss_tangent_matches_all_residual_columns() {
-        check_tangent(false);
+        check_tangent(None);
     }
 
     #[test]
     fn mixed_bar_and_solid_tangent_matches_all_residual_columns() {
-        check_tangent(true);
+        check_tangent(Some(Rayleigh::default()));
     }
 
-    fn check_tangent(include_solid: bool) {
+    #[test]
+    fn damped_mixed_tangent_matches_all_residual_columns() {
+        check_tangent(Some(Rayleigh {
+            alpha: 0.6,
+            beta: 0.12,
+        }));
+    }
+
+    #[test]
+    fn per_solid_damping_is_separate_from_elastic_response() {
+        let mut mesh = Mesh::default();
+        for point in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z, -Vec3::Z] {
+            mesh.add_node(point, false).unwrap();
+        }
+        mesh.add_tetra([0, 1, 2, 3], 24., 100., 0.25).unwrap();
+        mesh.add_tetra([0, 2, 1, 4], 24., 100., 0.25).unwrap();
+        let zero = Rayleigh::default();
+        let law = Rayleigh {
+            alpha: 2.,
+            beta: 0.1,
+        };
+        assert!(matches!(
+            SpatialMesh::with_damping(&mesh, &[law]),
+            Err(InvalidInput)
+        ));
+        assert!(matches!(
+            SpatialMesh::with_damping(&mesh, &[zero, Rayleigh { alpha: -1., ..law }]),
+            Err(InvalidInput)
+        ));
+        let model = SpatialMesh::with_damping(&mesh, &[zero, law]).unwrap();
+        let x = [0.; 15];
+        let v = [1., 0., 0.].repeat(5);
+        // Uniform translation excites only mass damping, with 1 kg per
+        // corner of the second solid. Shared nodes receive this force once.
+        assert_eq!(model.solid(1, &x, &v).unwrap().forces, [Vec3::ZERO; 4]);
+        assert_eq!(model.damping_forces(0, &x, &v).unwrap(), [Vec3::ZERO; 4]);
+        for force in model.damping_forces(1, &x, &v).unwrap() {
+            assert!((force + 2. * Vec3::X).norm() < 1e-12);
+        }
+        let (force, _) = model.evaluate(&x, &v, &x, 0., 0.).unwrap();
+        for (id, f) in force.chunks_exact(3).enumerate() {
+            let expected = if id == 3 { 0. } else { -2. };
+            assert!((Vec3::new(f[0], f[1], f[2]) - expected * Vec3::X).norm() < 1e-12);
+        }
+    }
+
+    fn check_tangent(damping: Option<Rayleigh>) {
         let mut mesh = Mesh::default();
         mesh.add_node(Vec3::X, false).unwrap();
         mesh.add_node(Vec3::ZERO, true).unwrap();
         mesh.add_node(Vec3::Y, false).unwrap();
         mesh.add_bar(1, 0, 1., 4., 120., 0.03).unwrap();
         mesh.add_bar(0, 2, 1., 3., 80., 0.12).unwrap();
-        if include_solid {
+        if damping.is_some() {
             mesh.add_node(Vec3::Z, true).unwrap();
             mesh.add_tetra([1, 0, 2, 3], 24., 90., 0.3).unwrap();
         }
-        let truss = SpatialMesh::new(&mesh).unwrap();
+        let truss = SpatialMesh::with_damping(&mesh, damping.as_slice()).unwrap();
         let x = [0.12, -0.21, 0.13, 0.15, -0.07, 0.22];
         let v = [0.4, 1.5, -0.3, 0.17, 0.19, -1.2];
         let (kx, cv) = (0.37, 0.81);

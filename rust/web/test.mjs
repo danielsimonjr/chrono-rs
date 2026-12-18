@@ -875,8 +875,11 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
         else assert.throws(() => sim.bar(0), RangeError);
         if (options.tetrahedra) assert.throws(() => sim.solid(0), RangeError);
         else {
-            near(sim.solid(0).stress[2], 6);
-            near(sim.solid(0).forces[3][2], -1);
+            const element = sim.solid(0);
+            near(element.stress[2], 6);
+            near(element.forces[3][2], -1);
+            assert.deepEqual(element.dampingForces, Array(4).fill([0, 0, 0]));
+            near(element.totalForces[3][2], -1);
             const before = sim.state();
             assert.throws(() => sim.initialize({ displacement: [0, 0, -2] }), RangeError);
             assert.deepEqual(sim.state(), before);
@@ -905,8 +908,32 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     // Symmetric shear gives engineering strain 0.02 and shear stress 6 Pa.
     free.initialize({ displacement: [0, 0, 0, 0, 0.01, 0, 0.01, 0, 0, 0, 0, 0] });
     near(free.solid(0).strainEnergyDensity, 0.06);
+
+    // Each free tip has m = 1 kg and k = 100 N/m. Give the second element
+    // Rayleigh damping c = 2m + 0.03k = 5 N s/m, leaving the first undamped.
+    const damped = await create({
+        nodes: [...nodes, ...nodes.map(({ position: [x, y, z], fixed }) => ({ position: [x + 2, y, z], fixed }))],
+        tetrahedra: [solid, { ...solid, ids: [4, 5, 6, 7], alpha: 2, beta: 0.03 }],
+    });
+    damped.initialize({ displacement: [0, 0, 0.01, 0, 0, 0.01], velocity: [0, 0, 1, 0, 0, 1] });
+    const first = damped.solid(0), second = damped.solid(1);
+    near(first.dampingForces[3][2], 0);
+    near(first.totalForces[3][2], -1);
+    near(second.forces[3][2], -1);
+    near(second.dampingForces[3][2], -5);
+    near(second.dampingForces[0][2], 3);
+    near(second.totalForces[3][2], -6);
+    near(second.strainEnergyDensity, first.strainEnergyDensity);
+    near(damped.state().acceleration[5], -6);
+    damped.step(0.01);
+    const current = damped.state();
+    near(current.acceleration[5], -100 * current.displacement[5] - 5 * current.velocity[5]);
+    near(damped.solid(1).totalForces[3][2], current.acceleration[5]);
+    assert.ok(current.velocity[5] < current.velocity[2]);
     for (const bad of [
         { tetrahedra: [] }, { tetrahedra: [null] }, { tetrahedra: [{ ...solid, ids: [0, 1, 2, 4] }] },
+        { tetrahedra: [{ ...solid, alpha: -1 }] }, { tetrahedra: [{ ...solid, beta: -0.1 }] },
+        { tetrahedra: [{ ...solid, alpha: NaN }] }, { tetrahedra: [{ ...solid, beta: Infinity }] },
         { tetrahedra: [{ ...solid, poisson: 0.5 }] }, { bars: [bar], tetrahedra: Array(4096).fill(solid) },
     ]) await assert.rejects(create(bad), RangeError);
 }

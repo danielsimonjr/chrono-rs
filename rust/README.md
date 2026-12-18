@@ -720,19 +720,28 @@ const model = await createSpatialNetwork(source, {
         { position: [0, 1, 0], fixed: true },
         { position: [0, 0, 1] },
     ],
-    tetrahedra: [{ ids: [0, 1, 2, 3], density: 1000, young: 1e6, poisson: 0.25 }],
+    tetrahedra: [{ ids: [0, 1, 2, 3], density: 1000, young: 1e6, poisson: 0.25,
+        alpha: 0.8, beta: 0.001 }],
     hhtAlpha: -0.1,
 });
 model.step(0.001, [10, 0, -100]);
-const { strain, stress, forces, strainEnergyDensity } = model.solid(0);
+const { strain, stress, forces, dampingForces, totalForces, strainEnergyDensity } = model.solid(0);
 ```
 
 - Use the truss network conventions for supports, loads, time stepping and state. Each tetrahedron contributes one quarter of its mass to each vertex. Optional `bars` add their own mass and forces. Wasm accepts up to 4,096 elements in total, 4,096 nodes and 85 free nodes.
-- `solid(i)` uses the index within `tetrahedra`. Strain and stress are in the rotating element frame in xx, yy, zz, xy, yz, xz order, with engineering shear strains and stress in Pa. The four restoring forces are world XYZ vectors in connectivity order. Multiply `strainEnergyDensity` in J/m³ by the undeformed volume for elastic energy.
-- The solids are isotropic and linearly elastic in the rotating frame. They have no material damping or plastic flow. Degenerate or inverted configurations cause an error and preserve the previous state. Reduce the time step if an intermediate iterate reverses orientation.
+- `solid(i)` uses the index within `tetrahedra`. Strain and stress are in the rotating element frame in xx, yy, zz, xy, yz, xz order, with engineering shear strains and stress in Pa. The arrays `forces`, `dampingForces` and `totalForces` contain the elastic forces, damping forces and their sum. Each holds four world XYZ vectors in connectivity order. Multiply `strainEnergyDensity` in J/m³ by the undeformed volume for elastic energy.
+- The solids are isotropic and linearly elastic in the rotating frame. Plastic flow is unsupported. Degenerate or inverted configurations cause an error and preserve the previous state. Reduce the time step if an intermediate iterate reverses orientation.
 - Native Rust exposes `nonlinear::Network::from_mesh`, `Network::solid_state`, `tetra::Corotated::strain_energy_density` and `Tetra::corotated_tangent`. The latter returns the response and the negative derivative of the restoring forces with respect to the twelve position coordinates.
 
 Run `node solid-motion.mjs > solid-motion.csv` to simulate a regular tetrahedron rotated by 60 degrees and translating at constant speed. It expands and contracts uniformly. The example checks its stress, vertex forces, energy and motion at three time resolutions.
+
+### Per-element Rayleigh damping
+
+Set `alpha` in inverse seconds and `beta` in seconds on each tetrahedron in `createSpatialNetwork`. Both coefficients are nonnegative and default to zero. The mass term acts on absolute vertex velocities, so it also slows rigid translation. The stiffness term applies the reference stiffness to velocities in the rotating frame. The Newton solve accounts for changes in that frame. These physical forces are independent of the numerical damping selected by `hhtAlpha`.
+
+Rust callers pass one `tetra::Rayleigh` value per tetrahedron to `Network::from_damped_mesh`. An empty slice gives the same undamped solids as `Network::from_mesh`. Bars keep their own damping coefficients. Use `Network::solid_damping_forces` for the viscous contribution and `Network::solid_state` for the elastic response.
+
+Run `node solid-decay.mjs > solid-decay.csv` to compare the translating tetrahedron with analytical solutions for the decay of its center velocity and volumetric oscillation. The example disables HHT numerical damping and checks that the mechanical energy loss matches the work of the damping forces.
 
 ### Connected components and frequency response
 

@@ -17,7 +17,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::InvalidMaterial => "invalid density, Young's modulus or Poisson ratio",
+            Self::InvalidMaterial => "invalid density, elastic constants or damping coefficients",
             Self::Degenerate => "singular tetrahedron",
             Self::Inverted => "tetrahedron orientation reversed during deformation",
             Self::NumericalFailure => "tetrahedron calculation failed or overflowed",
@@ -26,6 +26,31 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Rayleigh damping for one corotational solid. The velocity operator uses
+/// lumped mass and the reference stiffness rotated into world coordinates.
+/// Both coefficients default to zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rayleigh {
+    /// Mass-proportional coefficient in inverse seconds.
+    pub alpha: f64,
+    /// Stiffness-proportional coefficient in seconds.
+    pub beta: f64,
+}
+
+impl Rayleigh {
+    /// Reject nonfinite or negative coefficients before assembly.
+    pub fn validate(self) -> Result<(), Error> {
+        if [self.alpha, self.beta]
+            .into_iter()
+            .all(|v| v.is_finite() && v >= 0.)
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidMaterial)
+        }
+    }
+}
 
 /// Stress and strain use the element frame. Forces use world coordinates.
 #[derive(Clone, Copy, Debug)]

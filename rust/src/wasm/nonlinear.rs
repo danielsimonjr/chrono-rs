@@ -6,7 +6,9 @@ use super::{
 };
 use crate::{
     linear::LinearError,
+    math::Vec3,
     nonlinear::{Network, Options, Spring},
+    tetra::Rayleigh,
 };
 use std::cell::RefCell;
 
@@ -82,20 +84,36 @@ fn install(result: Result<Network, LinearError>) -> i32 {
     }
 }
 
+enum MeshKind {
+    Truss,
+    Spatial,
+    Damped,
+}
+
 /// Use the current mesh as the truss definition. Network vectors contain
 /// XYZ components for free nodes in insertion order.
 #[no_mangle]
 pub extern "C" fn network_truss(hht_alpha: f64, tolerance: f64, max_iterations: usize) -> i32 {
-    start_mesh(hht_alpha, tolerance, max_iterations, false)
+    start_mesh(hht_alpha, tolerance, max_iterations, MeshKind::Truss)
 }
 
 /// Accept tetrahedral solids and bars together, using the same free-node order.
 #[no_mangle]
 pub extern "C" fn network_spatial(hht_alpha: f64, tolerance: f64, max_iterations: usize) -> i32 {
-    start_mesh(hht_alpha, tolerance, max_iterations, true)
+    start_mesh(hht_alpha, tolerance, max_iterations, MeshKind::Spatial)
 }
 
-fn start_mesh(hht_alpha: f64, tolerance: f64, max_iterations: usize, allow_solids: bool) -> i32 {
+/// Read one Rayleigh [alpha, beta] pair per solid, in mesh insertion order.
+#[no_mangle]
+pub extern "C" fn network_spatial_damped(
+    hht_alpha: f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> i32 {
+    start_mesh(hht_alpha, tolerance, max_iterations, MeshKind::Damped)
+}
+
+fn start_mesh(hht_alpha: f64, tolerance: f64, max_iterations: usize, kind: MeshKind) -> i32 {
     if !(1..=100).contains(&max_iterations) {
         return -1;
     }
@@ -107,15 +125,27 @@ fn start_mesh(hht_alpha: f64, tolerance: f64, max_iterations: usize, allow_solid
     let result = MESH.with_borrow(|mesh| {
         if mesh.nodes.len() > 4096
             || mesh.bars.len() + mesh.solids.len() > 4096
-            || (!allow_solids && !mesh.solids.is_empty())
+            || (matches!(kind, MeshKind::Truss) && !mesh.solids.is_empty())
             || !(1..=85).contains(&mesh.nodes.iter().filter(|node| !node.fixed).count())
         {
             return Err(LinearError::InvalidInput);
         }
-        if allow_solids {
-            Network::from_mesh(mesh, options)
-        } else {
-            Network::from_truss(mesh, options)
+        match kind {
+            MeshKind::Truss => Network::from_truss(mesh, options),
+            MeshKind::Spatial => Network::from_mesh(mesh, options),
+            MeshKind::Damped => DATA.with_borrow(|data| {
+                if data.len() != 2 * mesh.solids.len() {
+                    return Err(LinearError::InvalidInput);
+                }
+                let damping: Vec<_> = data
+                    .chunks_exact(2)
+                    .map(|row| Rayleigh {
+                        alpha: row[0],
+                        beta: row[1],
+                    })
+                    .collect();
+                Network::from_damped_mesh(mesh, options, &damping)
+            }),
         }
     });
     install(result)
@@ -152,9 +182,31 @@ pub extern "C" fn network_solid(i: usize) -> i32 {
                 out.clear();
                 out.extend(solid.strain);
                 out.extend(solid.stress);
-                for force in solid.forces {
-                    out.extend([force.x, force.y, force.z]);
-                }
+                append_forces(out, solid.forces);
+                out.len() as i32
+            }),
+            Err(error) => error_code(error),
+        }
+    })
+}
+
+fn append_forces(out: &mut Vec<f64>, forces: [Vec3; 4]) {
+    for f in forces {
+        out.extend([f.x, f.y, f.z]);
+    }
+}
+
+/// Write the four world-space damping forces in tetrahedron node order.
+#[no_mangle]
+pub extern "C" fn network_damping(i: usize) -> i32 {
+    NETWORK.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        match model.solid_damping_forces(i) {
+            Ok(forces) => DATA.with_borrow_mut(|out| {
+                out.clear();
+                append_forces(out, forces);
                 out.len() as i32
             }),
             Err(error) => error_code(error),

@@ -1,4 +1,6 @@
 //! Consistent derivative of the polar-corotated restoring force.
+mod rayleigh;
+
 use super::{polar_rotation, to_local, to_world, Corotated, Error, Tetra, Vec3};
 
 /// For `F = R U` and `dR = R [ω]×`, differentiating the symmetry of U gives
@@ -14,6 +16,16 @@ fn spin_inverse([a, b, c]: [Vec3; 3]) -> Result<[Vec3; 3], Error> {
         return Err(Error::NumericalFailure);
     }
     Ok(cofactors.map(|v| v / det))
+}
+
+// For a unit variation at node i, Rᵀ dF = q grad(N_i)ᵀ.
+fn spin(inverse: [Vec3; 3], gradient: Vec3, q: Vec3) -> Vec3 {
+    let axial = gradient.cross(q);
+    Vec3::new(
+        inverse[0].dot(axial),
+        inverse[1].dot(axial),
+        inverse[2].dot(axial),
+    )
 }
 
 impl Tetra {
@@ -36,14 +48,8 @@ impl Tetra {
         for col in 0..12 {
             let node = col / 3;
             let axis = [Vec3::X, Vec3::Y, Vec3::Z][col % 3];
-            // For a unit variation at node i, Rᵀ dF = q grad(N_i)ᵀ.
             let q = to_local(rotation, axis);
-            let axial = self.gradients[node].cross(q);
-            let omega = Vec3::new(
-                inverse[0].dot(axial),
-                inverse[1].dot(axial),
-                inverse[2].dot(axial),
-            );
+            let omega = spin(inverse, self.gradients[node], q);
             // d(Rᵀ p) = Rᵀ dp − ω × (Rᵀ p). The gradient used by
             // internal_forces cancels the common translation at node zero.
             let mut variation = local.map(|p| p.cross(omega));

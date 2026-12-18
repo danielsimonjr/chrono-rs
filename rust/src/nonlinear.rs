@@ -8,6 +8,8 @@ use crate::{
     dense::MAX_DOF,
     fea::{BarState, Mesh},
     linear::LinearError,
+    math::Vec3,
+    tetra::Rayleigh,
 };
 
 mod newton;
@@ -123,12 +125,23 @@ impl Network {
     /// Take an independent snapshot of a mesh containing axial bars, four-node
     /// tetrahedra, or both. Solids use lumped mass and small elastic strains
     /// in the corotating frame. Inverted elements cause a numerical failure.
-    /// The clock starts at
-    /// zero with the current displacement, velocity, gravity and nodal forces.
+    /// The clock starts at zero with the current displacement, velocity,
+    /// gravity and nodal forces.
     /// Each free node contributes three consecutive XYZ coordinates in mesh
     /// order. The loads passed to initialize and step are additional forces.
     /// Fixed nodes remain at their reference positions.
     pub fn from_mesh(mesh: &Mesh, options: Options) -> Result<Self, LinearError> {
+        Self::from_damped_mesh(mesh, options, &[])
+    }
+
+    /// Like [Self::from_mesh], with one pair of Rayleigh damping coefficients
+    /// per tetrahedron in insertion order. An empty slice disables solid
+    /// damping. Bar damping is always taken from the mesh.
+    pub fn from_damped_mesh(
+        mesh: &Mesh,
+        options: Options,
+        damping: &[Rayleigh],
+    ) -> Result<Self, LinearError> {
         if (mesh.solids.is_empty() && mesh.bars.is_empty()) || !mesh.gravity.is_finite() {
             return Err(LinearError::InvalidInput);
         }
@@ -147,7 +160,7 @@ impl Network {
         }
         let mut model = Self::build(
             masses,
-            Elements::Spatial(spatial::SpatialMesh::new(mesh)?),
+            Elements::Spatial(spatial::SpatialMesh::with_damping(mesh, damping)?),
             options,
         )?;
         model.initialize(&displacement, &velocity, &vec![0.; model.masses.len()])?;
@@ -164,13 +177,23 @@ impl Network {
     }
 
     /// Return element-frame engineering strain and stress, plus world-frame
-    /// restoring forces in the tetrahedron's local node order. The index is
+    /// elastic restoring forces in the tetrahedron's local node order. The index is
     /// the tetrahedron ID returned by [Mesh::add_tetra].
     pub fn solid_state(&self, index: usize) -> Result<crate::tetra::Corotated, LinearError> {
         let Elements::Spatial(mesh) = &self.elements else {
             return Err(LinearError::InvalidInput);
         };
         mesh.solid(index, &self.state.displacement, &self.state.velocity)
+    }
+
+    /// World-space damping forces on the four vertices in connectivity order.
+    /// Add to [Self::solid_state] forces to obtain the total internal forces
+    /// contributed by this element.
+    pub fn solid_damping_forces(&self, index: usize) -> Result<[Vec3; 4], LinearError> {
+        let Elements::Spatial(mesh) = &self.elements else {
+            return Err(LinearError::InvalidInput);
+        };
+        mesh.damping_forces(index, &self.state.displacement, &self.state.velocity)
     }
 
     fn evaluate(

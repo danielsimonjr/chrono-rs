@@ -672,8 +672,22 @@ export async function createTrussNetwork(source, options = {}) {
 
 export async function createSpatialNetwork(source, { tetrahedra = [], ...options } = {}) {
     const wasm = await instantiate(source);
-    const api = spatialApi(wasm, options, tetrahedra, wasm.network_spatial);
+    let damped = false;
+    const api = spatialApi(wasm, options, tetrahedra, (...settings) => {
+        const coefficients = new Float64Array(2 * tetrahedra.length);
+        for (const [i, { alpha = 0, beta = 0 }] of tetrahedra.entries()) {
+            check(Number.isFinite(alpha) && alpha >= 0 && Number.isFinite(beta) && beta >= 0);
+            coefficients[2 * i] = alpha;
+            coefficients[2 * i + 1] = beta;
+            if (alpha || beta) damped = true;
+        }
+        if (!damped) return wasm.network_spatial(...settings);
+        writeVectors(wasm, wasm.mesh_values, coefficients);
+        return wasm.network_spatial_damped(...settings);
+    });
     const count = tetrahedra.length;
+    const forceRows = values => Array.from({ length: 4 }, (_, j) =>
+        Array.from(values.subarray(3 * j, 3 * j + 3)));
     return {
         ...api,
         // Strain and stress are in the element frame, forces in world XYZ
@@ -688,11 +702,12 @@ export async function createSpatialNetwork(source, { tetrahedra = [], ...options
             // Engineering shear strains already account for both tensor entries.
             const strainEnergyDensity = 0.5 * strain.reduce((sum, e, j) => sum + e * stress[j], 0);
             check(Number.isFinite(strainEnergyDensity));
-            return {
-                strain, stress, strainEnergyDensity,
-                forces: Array.from({ length: 4 }, (_, j) =>
-                    Array.from(data.subarray(12 + j * 3, 15 + j * 3))),
-            };
+            const forces = forceRows(data.subarray(12));
+            if (damped) networkStatus(wasm.network_damping(i), 12);
+            const dampingForces = forceRows(damped ? geometryResult(wasm, 12) : new Float64Array(12));
+            const totalForces = forces.map((row, j) => row.map((value, k) => value + dampingForces[j][k]));
+            check(totalForces.every(row => row.every(Number.isFinite)));
+            return { strain, stress, strainEnergyDensity, forces, dampingForces, totalForces };
         },
     };
 }
