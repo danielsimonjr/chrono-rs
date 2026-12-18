@@ -1,7 +1,7 @@
 //! Portable state of the rigid solver. Scratch arrays, sweep candidates and
 //! trial bodies are rebuilt from the committed state on the next step.
 
-use super::{nonnegative, Body, Cuboid, Nsc, Spring, System};
+use super::{nonnegative, Body, Cuboid, Material, Nsc, Spring, System};
 use crate::{
     archive::{Reader, Writer},
     geometry::Capsule,
@@ -11,12 +11,58 @@ use crate::{
 };
 
 const TAG: [u8; 4] = *b"RIGD";
-// Optional trailers appear once each in this order. Omitting either feature
+// Optional trailers appear once each in this order. Omitting unused features
 // preserves the exact earlier layout, including the checksum.
 const LOAD_TAG: [u8; 4] = *b"LD01";
 const NSC_TAG: [u8; 4] = *b"NS01";
+const BODY_TAG: [u8; 4] = *b"BM01";
 
 impl Body {
+    fn has_contact_overrides(&self) -> bool {
+        self.family != 0 || self.mask != u16::MAX || self.material != Material::default()
+    }
+
+    fn write_contact(&self, w: &mut Writer) -> Option<()> {
+        w.u8(self.family)?;
+        for byte in self.mask.to_le_bytes() {
+            w.u8(byte)?;
+        }
+        let m = self.material;
+        let fields = [m.friction, m.restitution, m.stiffness, m.damping];
+        let mut flags = 0;
+        for (bit, field) in fields.iter().enumerate() {
+            flags |= u8::from(field.is_some()) << bit;
+        }
+        w.u8(flags)?;
+        for value in fields.into_iter().flatten() {
+            w.f64(value)?;
+        }
+        Some(())
+    }
+
+    fn read_contact(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        self.family = r.u8()?;
+        self.mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
+        let flags = r.u8()?;
+        if flags > 0x0f {
+            return None;
+        }
+        let m = &mut self.material;
+        let fields = [
+            &mut m.friction,
+            &mut m.restitution,
+            &mut m.stiffness,
+            &mut m.damping,
+        ];
+        for (bit, field) in fields.into_iter().enumerate() {
+            if flags & (1 << bit) != 0 {
+                *field = Some(r.f64()?);
+            }
+        }
+        self.validate().ok()?;
+        self.has_contact_overrides().then_some(())
+    }
+
     fn write(&self, w: &mut Writer) -> Option<()> {
         w.f64(self.mass)?;
         w.vec3(self.position)?;
@@ -68,7 +114,8 @@ impl Body {
 impl System {
     /// Capture the committed system, including pending loads, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
-    /// offsets and NSC materials are preserved. Returns None for an invalid state.
+    /// offsets, NSC settings, body materials and collision filters are preserved.
+    /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
         w.f64(self.time)?;
@@ -129,6 +176,22 @@ impl System {
             w.f64(material.bounce_threshold)?;
             w.f64(material.recovery)?;
             w.f64(material.max_recovery_speed)?;
+        }
+        let overrides = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.has_contact_overrides());
+        let count = overrides.clone().count();
+        if count != 0 {
+            for byte in BODY_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, body) in overrides {
+                w.usize(id)?;
+                body.write_contact(&mut w)?;
+            }
         }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
@@ -197,7 +260,11 @@ impl System {
         }
         while !r.done() {
             match [r.u8()?, r.u8()?, r.u8()?, r.u8()?] {
-                LOAD_TAG if system.loads.is_empty() && system.bushings.is_empty() => {
+                LOAD_TAG
+                    if system.nsc.is_none()
+                        && system.loads.is_empty()
+                        && system.bushings.is_empty() =>
+                {
                     for _ in 0..r.count(BodyLoad::MIN_BYTES)? {
                         system.loads.push(BodyLoad::read(&mut r, &system.bodies)?);
                     }
@@ -208,7 +275,7 @@ impl System {
                         return None;
                     }
                 }
-                NSC_TAG => {
+                NSC_TAG if system.nsc.is_none() => {
                     let material = Nsc {
                         friction: r.f64()?,
                         restitution: r.f64()?,
@@ -220,7 +287,24 @@ impl System {
                         return None;
                     }
                     system.nsc = Some(material);
-                    break; // NSC is always the last trailer.
+                }
+                BODY_TAG => {
+                    // Strictly increasing IDs keep the sparse records canonical.
+                    // Each starts with a u32 ID, u8 family, u16 mask and u8 flags.
+                    let count = r.count(8)?;
+                    if count == 0 || count > system.bodies.len() {
+                        return None;
+                    }
+                    let mut previous = None;
+                    for _ in 0..count {
+                        let id = r.usize()?;
+                        if previous.is_some_and(|p| id <= p) {
+                            return None;
+                        }
+                        system.bodies.get_mut(id)?.read_contact(&mut r)?;
+                        previous = Some(id);
+                    }
+                    break; // Body settings must be last.
                 }
                 _ => return None,
             }
@@ -337,7 +421,7 @@ mod tests {
         assert!(System::from_checkpoint(&w.finish()).is_none());
     }
 
-    fn legacy_empty() -> Writer {
+    fn legacy_bodies(count: usize) -> Writer {
         let mut w = Writer::new(TAG);
         w.f64(0.0).unwrap();
         w.vec3(Vec3::ZERO).unwrap();
@@ -346,7 +430,11 @@ mod tests {
         }
         w.u8(0).unwrap();
         // Version 1 body, spring, torsion, joint and reaction counts.
-        for _ in 0..5 {
+        w.usize(count).unwrap();
+        for _ in 0..count {
+            Body::new(1.0, Vec3::ZERO).unwrap().write(&mut w).unwrap();
+        }
+        for _ in 0..4 {
             w.usize(0).unwrap();
         }
         w
@@ -354,7 +442,7 @@ mod tests {
 
     #[test]
     fn legacy_layout_and_loader_reject_unknown_or_partial_trailers() {
-        let bytes = legacy_empty().finish();
+        let bytes = legacy_bodies(0).finish();
         assert_eq!(System::new(Vec3::ZERO).checkpoint().unwrap(), bytes);
         assert_eq!(
             System::from_checkpoint(&bytes)
@@ -369,7 +457,7 @@ mod tests {
             (LOAD_TAG, 1, 0),
             (LOAD_TAG, 0, 1),
         ] {
-            let mut w = legacy_empty();
+            let mut w = legacy_bodies(0);
             for byte in tag {
                 w.u8(byte).unwrap();
             }
@@ -387,23 +475,102 @@ mod tests {
         max_recovery_speed: 1.5,
     };
 
+    fn attach_load(system: &mut System) {
+        system
+            .add_load(BodyLoad {
+                body: 0,
+                vector: Vec3::Z,
+                local: false,
+                point: Some(Vec3::ZERO),
+                point_local: true,
+                reaction: None,
+                modulation: crate::loads::Modulation::Constant(1.0),
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn sparse_body_settings_preserve_defaults_loads_and_nsc() {
+        let legacy = legacy_bodies(3).finish();
+        let mut system = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(system.checkpoint().unwrap(), legacy);
+        for enabled in [false, true] {
+            if enabled {
+                system.nsc = Some(MATERIAL);
+                attach_load(&mut system);
+            }
+            let original = system.checkpoint().unwrap();
+            let mut modified = System::from_checkpoint(&original).unwrap();
+            modified.bodies[0].material = Material {
+                friction: Some(0.0),
+                restitution: Some(0.6),
+                stiffness: Some(125.0),
+                damping: Some(1.5),
+            };
+            modified.bodies[2].family = 15;
+            modified.bodies[2].mask = 0xa501;
+            modified.bodies[2].material.damping = Some(0.0);
+            let saved = modified.checkpoint().unwrap();
+            let prefix = original.len() - 4;
+            assert_eq!(&saved[..prefix], &original[..prefix]);
+            assert_eq!(&saved[prefix..prefix + 8], b"BM01\x02\x00\x00\x00");
+            let restored = System::from_checkpoint(&saved).unwrap();
+            for (actual, expected) in restored.bodies.iter().zip(&modified.bodies) {
+                assert_eq!(actual.material, expected.material);
+                assert_eq!(actual.family, expected.family);
+                assert_eq!(actual.mask, expected.mask);
+            }
+            assert_eq!(restored.nsc, system.nsc);
+            assert_eq!(restored.loads, system.loads);
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+        }
+    }
+
+    #[test]
+    fn rejects_noncanonical_or_invalid_body_settings() {
+        let archive = |ids: &[usize], family, flags, values: &[f64]| {
+            let mut w = legacy_bodies(2);
+            for byte in BODY_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                for byte in [family, 0xff, 0xff, flags] {
+                    w.u8(byte).unwrap();
+                }
+                for &v in values {
+                    w.f64(v).unwrap();
+                }
+            }
+            w.finish()
+        };
+        assert!(System::from_checkpoint(&archive(&[0, 1], 1, 0, &[])).is_some());
+        for bytes in [
+            archive(&[], 1, 0, &[]),
+            archive(&[1, 1], 1, 0, &[]),
+            archive(&[1, 0], 1, 0, &[]),
+            archive(&[2], 1, 0, &[]),
+            archive(&[0], 0, 0, &[]),
+            archive(&[0], 16, 0, &[]),
+            archive(&[0], 1, 16, &[]),
+            archive(&[0], 1, 1, &[]),
+            archive(&[0], 1, 1, &[-0.1]),
+            archive(&[0], 1, 2, &[1.1]),
+            archive(&[0], 1, 4, &[-0.1]),
+            archive(&[0], 1, 8, &[-0.1]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
     #[test]
     fn nsc_trailer_is_independent_of_persistent_loads() {
         let mut system = System::new(Vec3::ZERO);
         system.add_body(Body::new(2.0, Vec3::ZERO).unwrap());
         for with_load in [false, true] {
             if with_load {
-                system
-                    .add_load(BodyLoad {
-                        body: 0,
-                        vector: Vec3::Z,
-                        local: false,
-                        point: Some(Vec3::ZERO),
-                        point_local: true,
-                        reaction: None,
-                        modulation: crate::loads::Modulation::Constant(1.0),
-                    })
-                    .unwrap();
+                attach_load(&mut system);
             }
             let legacy = system.checkpoint().unwrap();
             assert_eq!(System::from_checkpoint(&legacy).unwrap().nsc, None);
@@ -434,7 +601,7 @@ mod tests {
         assert!(system.checkpoint().is_none());
         let values = [0.35, 0.8, 0.1, 0.2, 1.5];
         for end in 0..values.len() {
-            let mut w = legacy_empty();
+            let mut w = legacy_bodies(0);
             for b in NSC_TAG {
                 w.u8(b).unwrap();
             }
@@ -443,7 +610,7 @@ mod tests {
             }
             assert!(System::from_checkpoint(&w.finish()).is_none());
         }
-        let mut w = legacy_empty();
+        let mut w = legacy_bodies(0);
         for _ in 0..2 {
             for b in NSC_TAG {
                 w.u8(b).unwrap();

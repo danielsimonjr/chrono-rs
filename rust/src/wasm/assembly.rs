@@ -269,3 +269,94 @@ pub extern "C" fn set_nsc(
     });
     WORLD.with_borrow_mut(|system| system.set_nsc(material))
 }
+
+// Each unset coefficient inherits the current global setting, including
+// after switching between the smooth and non-smooth contact laws.
+#[no_mangle]
+pub extern "C" fn body_material(
+    id: usize,
+    fields: u32,
+    friction: f64,
+    restitution: f64,
+    stiffness: f64,
+    damping: f64,
+) -> bool {
+    let material = crate::physics::Material {
+        friction: (fields & 1 != 0).then_some(friction),
+        restitution: (fields & 2 != 0).then_some(restitution),
+        stiffness: (fields & 4 != 0).then_some(stiffness),
+        damping: (fields & 8 != 0).then_some(damping),
+    };
+    if fields > 15 || !material.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.material = material;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn collision_filter(id: usize, family: u32, mask: u32) -> bool {
+    if family >= 16 || mask > u16::MAX as u32 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.family = family as u8;
+        body.mask = mask as u16;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn surface_settings(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let m = body.material;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([f64::from(body.family), f64::from(body.mask)]);
+            for value in [m.friction, m.restitution, m.stiffness, m.damping] {
+                out.push(value.unwrap_or(-1.));
+            }
+            out.len()
+        })
+    })
+}
+
+/// Return 13 scalars per active witness, zero for no contact and -1 on error.
+#[no_mangle]
+pub extern "C" fn contact_geometry() -> i32 {
+    WORLD.with_borrow_mut(|system| {
+        let Ok(hits) = system.contacts() else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            let Some(len) = hits
+                .len()
+                .checked_mul(13)
+                .filter(|n| *n <= i32::MAX as usize)
+            else {
+                return -1;
+            };
+            if out.try_reserve(len).is_err() {
+                return -1;
+            }
+            for hit in hits {
+                let c = hit.contact;
+                out.extend([hit.a as f64, hit.b as f64, c.depth, c.effective_radius]);
+                for v in [c.normal, c.point_a, c.point_b] {
+                    out.extend([v.x, v.y, v.z]);
+                }
+            }
+            len as i32
+        })
+    })
+}

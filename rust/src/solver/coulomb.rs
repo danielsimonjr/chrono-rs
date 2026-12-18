@@ -68,9 +68,57 @@ pub fn solve(
     tolerance: f64,
     max_iterations: usize,
 ) -> Result<Solution, SolveError> {
-    if !friction.is_finite()
-        || friction < 0.0
-        || !tolerance.is_finite()
+    if !friction.is_finite() || friction < 0.0 {
+        return Err(SolveError::InvalidSettings);
+    }
+    solve_with(
+        inverse_mass,
+        free_velocity,
+        constraints,
+        joint_rows,
+        |_| friction,
+        tolerance,
+        max_iterations,
+    )
+}
+
+/// Like [solve], with one finite, nonnegative coefficient per contact triple
+/// in the order following the initial joint rows.
+pub fn solve_pairs(
+    inverse_mass: &[f64],
+    free_velocity: &[f64],
+    constraints: &mut [Constraint],
+    joint_rows: usize,
+    friction: &[f64],
+    tolerance: f64,
+    max_iterations: usize,
+) -> Result<Solution, SolveError> {
+    if friction.len() != constraints.len().saturating_sub(joint_rows) / 3
+        || friction.iter().any(|&mu| !mu.is_finite() || mu < 0.0)
+    {
+        return Err(SolveError::InvalidSettings);
+    }
+    solve_with(
+        inverse_mass,
+        free_velocity,
+        constraints,
+        joint_rows,
+        |i| friction[i],
+        tolerance,
+        max_iterations,
+    )
+}
+
+fn solve_with(
+    inverse_mass: &[f64],
+    free_velocity: &[f64],
+    constraints: &mut [Constraint],
+    joint_rows: usize,
+    friction: impl Fn(usize) -> f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> Result<Solution, SolveError> {
+    if !tolerance.is_finite()
         || tolerance < 0.0
         || max_iterations == 0
         || joint_rows > constraints.len()
@@ -95,12 +143,13 @@ pub fn solve(
         for (joint, row) in joints.iter().zip(&mut rows) {
             scalar_step(joint, row, inverse_mass, &mut velocity)?;
         }
-        for (contact, group) in contacts
+        for (index, (contact, group)) in contacts
             .chunks_exact(3)
             .zip(rows[joint_rows..].chunks_exact_mut(3))
+            .enumerate()
         {
             scalar_step(&contact[0], &mut group[0], inverse_mass, &mut velocity)?;
-            let (next, _) = tangent_step(contact, group, &velocity, friction)?;
+            let (next, _) = tangent_step(contact, group, &velocity, friction(index))?;
             for (i, value) in next.into_iter().enumerate() {
                 let lambda = &mut group[i + 1].1;
                 contact[i + 1].increment(&mut velocity, inverse_mass, value - *lambda)?;
@@ -122,11 +171,12 @@ pub fn solve(
             let residual = c.residual(&velocity, lambda)?;
             max_violation = max_violation.max(c.violation(residual, diagonal, lambda));
         }
-        for (contact, group) in contacts
+        for (index, (contact, group)) in contacts
             .chunks_exact(3)
             .zip(rows[joint_rows..].chunks_exact(3))
+            .enumerate()
         {
-            let (_, violation) = tangent_step(contact, group, &velocity, friction)?;
+            let (_, violation) = tangent_step(contact, group, &velocity, friction(index))?;
             max_violation = max_violation.max(violation);
         }
         if max_violation < tolerance {
@@ -247,5 +297,43 @@ mod tests {
         rows[2] = Constraint::unilateral(vec![(2, 1.)], 0.);
         assert_eq!(run(&mut rows, 0), SolveError::InvalidConstraint(2));
         assert_eq!(rows[0].lambda, 7.0);
+    }
+
+    #[test]
+    fn independent_contact_friction_after_joint_rows() {
+        let mut rows = vec![Constraint::bilateral(vec![(6, 1.)], -1.)];
+        rows.extend(contact());
+        rows.extend([
+            Constraint::unilateral(vec![(3, 1.)], 0.),
+            Constraint::bilateral(vec![(4, 1.)], 0.),
+            Constraint::bilateral(vec![(5, 1.)], 0.),
+        ]);
+        let free = [-2., 1., 0., -2., 1., 0., 0.];
+        let result = solve_pairs(&[1.; 7], &free, &mut rows, 1, &[0.25, 1.], 1e-11, 100).unwrap();
+        assert!(result.converged);
+        // Contact one slides at its limit, while contact two sticks.
+        assert_eq!(result.velocity[1], 0.5);
+        assert!(result.velocity[4].abs() < 1e-11);
+        assert_eq!(result.velocity[6], 1.);
+        assert_eq!(rows[2].lambda, -0.5);
+        assert!((rows[5].lambda + 1.).abs() < 1e-11);
+    }
+
+    #[test]
+    fn pair_coefficients_must_match_triples_and_be_finite_nonnegative() {
+        let mut rows = contact();
+        rows[0].lambda = 7.;
+        for mu in [&[][..], &[0., 1.], &[-0.1], &[f64::NAN], &[f64::INFINITY]] {
+            assert_eq!(
+                solve_pairs(&[1.; 3], &[0.; 3], &mut rows, 0, mu, 1e-10, 10).unwrap_err(),
+                SolveError::InvalidSettings
+            );
+            assert_eq!(rows[0].lambda, 7.);
+        }
+        assert!(
+            solve_pairs(&[], &[], &mut [], 0, &[], 1e-10, 10)
+                .unwrap()
+                .converged
+        );
     }
 }

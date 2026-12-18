@@ -68,11 +68,32 @@ world.setNsc({
 ```
 
 - `setNsc()` uses the defaults above. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
-- One material applies to all rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. A closing speed above the bounce threshold activates restitution. Recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance. The solver uses the larger of the bounce speed and the capped recovery speed. All speeds are in m/s.
+- These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. A closing speed above the bounce threshold activates restitution. Recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance. The solver uses the larger of the bounce speed and the capped recovery speed. All speeds are in m/s.
 - Each active contact adds a normal impulse and two tangential components. The solver limits their combined tangential magnitude to the friction coefficient times the normal impulse. It solves these rows together with the joints by projected Gauss–Seidel. `setJointSolver` applies on steps without active NSC contacts. The mixed solver targets a maximum projected velocity residual of 1e-9 and accepts up to 1e-7 after 4,096 sweeps. Larger residuals fail the step without committing changes.
 - Collision detection checks overlap at the beginning of a step. Exact tangency alone generates no impulse. Choose small steps to avoid missing fast impacts. Deep stacks and redundant constraints can converge slowly. There is no rolling resistance or adhesion.
 
 Run `node incline.mjs > incline.csv` to compare 15° and 35° inclines with friction coefficient 0.5. The first block should stick. The second should accelerate downhill at about 1.609 m/s². The example starts with a 10 µm overlap and disables recovery to isolate friction.
+
+### Surface materials and collision filters
+
+Run `node materials.mjs > materials.csv` to slide three blocks over a common floor with friction coefficients 0.1, 0.3 and 0.6. The example compares each speed and stopping distance to the constant-deceleration solution.
+
+```js
+world.setNsc({ friction: 1 });
+world.setMaterial(block, { friction: 0.3, restitution: 0.2 });
+world.setMaterial(floor, { restitution: 0.6 });
+world.setCollisionFilter(block, 1, 1 << 0);
+world.setCollisionFilter(floor, 0, 1 << 1);
+console.log(world.surfaceSettings(block), world.contacts());
+```
+
+- `setMaterial(id, options)` replaces all overrides on a body. Omit the options to clear them. Each omitted coefficient uses the current world setting. The pair takes the lower friction coefficient and, for impulse contacts, the lower restitution. To enable bounce, both surfaces need a positive restitution, either explicitly or through the default.
+- For penalty contacts, `stiffness` in N/m and `damping` in N·s/m combine by arithmetic mean. Defaults are 10,000 and 10 respectively. Use `setFriction` for the penalty friction default. All coefficients must be finite and nonnegative. Restitution cannot exceed one.
+- `setCollisionFilter(id, family = 0, mask = 65535)` assigns one family from 0 to 15 and a 16-bit mask. A pair is eligible only if each mask includes the bit for the other family. A zero mask disables rigid collisions while leaving the shape visible to lidar. Filters do not disable joints or loads.
+- `surfaceSettings(id)` returns the family, mask and explicit material overrides. Checkpoints only add records for bodies that differ from defaults. Files with overrides require a reader with support for this feature.
+- `contacts()` returns an array of current geometric contacts, excluding fixed–fixed pairs. Each entry has body IDs `a` and `b`, a world `normal` from A toward B, witness points `pointA` and `pointB`, signed `depth` (negative during penetration) and `effectiveRadius`. Multiple points can belong to one pair. Queries recompute geometry without stepping or applying forces.
+
+Rust callers can set `Body::material`, `family` and `mask` directly. Use `physics::Material::default()` to inherit all coefficients. `System::contacts()` returns a borrowed slice of `physics::Hit` records on success.
 
 ### Capsule collisions
 

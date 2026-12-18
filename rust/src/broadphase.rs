@@ -1,5 +1,5 @@
 //! Sweep world-space collision bounds on the axis with the widest spread of centers.
-//! Rebuild from the validated state each step so edits to radii and poses
+//! Rebuild from the validated state each step so edits to shapes, poses and masks
 //! take effect immediately. The scratch buffers retain their capacity.
 
 use crate::geometry::Aabb;
@@ -9,6 +9,7 @@ use crate::physics::Body;
 #[derive(Clone, Debug)]
 struct Interval {
     id: usize,
+    family_bit: u16,
     bounds: Aabb,
     min: f64,
     max: f64,
@@ -28,6 +29,12 @@ impl Sweep {
         self.pairs.clear();
         let mut bounds = Aabb::default();
         for (id, body) in bodies.iter().enumerate() {
+            let Some(family_bit) = 1u16.checked_shl(u32::from(body.family)) else {
+                continue;
+            };
+            if body.mask == 0 {
+                continue;
+            }
             let aabb = if let Some(shape) = body.cuboid {
                 shape.bounds().transform(body.frame())
             } else if let Some(shape) = body.capsule {
@@ -44,6 +51,7 @@ impl Sweep {
             bounds.include(body.position);
             self.intervals.push(Interval {
                 id,
+                family_bit,
                 bounds: aabb,
                 min: 0.0,
                 max: 0.0,
@@ -74,7 +82,11 @@ impl Sweep {
                     break;
                 }
                 let b = &bodies[second.id];
-                if a.fixed && b.fixed {
+                // ChCollisionModel requires each mask to admit the other family.
+                if (a.fixed && b.fixed)
+                    || a.mask & second.family_bit == 0
+                    || b.mask & first.family_bit == 0
+                {
                     continue;
                 }
                 if first.bounds.overlaps(second.bounds) {
@@ -98,6 +110,8 @@ mod tests {
         for (i, a) in bodies.iter().enumerate() {
             for (j, b) in bodies[..i].iter().enumerate() {
                 if !(a.fixed && b.fixed)
+                    && a.mask.checked_shr(b.family.into()).unwrap_or(0) & 1 != 0
+                    && b.mask.checked_shr(a.family.into()).unwrap_or(0) & 1 != 0
                     && sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0).is_some()
                 {
                     pairs.push((i, j));
@@ -122,6 +136,8 @@ mod tests {
                 body.position = Vec3::new((i % 5) as f64, (i % 7) as f64, (i % 11) as f64)
                     - axis * ((i * 43) % 19) as f64;
                 body.fixed = !body.fixed;
+                body.family = ((i + 1) % 16) as u8;
+                body.mask = 0xb79fu16.rotate_left(i as u32);
             }
             let pairs = sweep.candidates(&bodies);
             let actual: Vec<_> = pairs
@@ -177,5 +193,47 @@ mod tests {
             sweep.candidates(&[box_body.clone(), box_body, ball]),
             &[(1, 0), (2, 0), (2, 1)]
         );
+    }
+
+    #[test]
+    fn mixed_shapes_require_mutual_masks_and_follow_family_edits() {
+        let mut ball = Body::new(1., Vec3::ZERO).unwrap();
+        ball.radius = 1.;
+        let block = Body::cuboid(1., Vec3::X * 0.5, Vec3::new(2., 2., 2.)).unwrap();
+        let cap = Body::capsule(1., -Vec3::X * 0.5, 1., 1.).unwrap();
+        let mut bodies = [ball, block, cap];
+        let mut sweep = Sweep::default();
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0), (2, 0), (2, 1)]);
+
+        bodies[1].family = 15;
+        bodies[2].family = 3;
+        bodies[0].mask = 1 << 15;
+        // Sphere admits the box but not the capsule. Both still admit it.
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0), (2, 1)]);
+        bodies[1].mask = 1 << 3;
+        assert_eq!(sweep.candidates(&bodies), &[(2, 1)]);
+        bodies[2].mask = 1 << 15;
+        bodies[2].family = 0;
+        assert!(sweep.candidates(&bodies).is_empty());
+        bodies[1].mask = 1;
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0), (2, 1)]);
+        bodies[1].mask = 0;
+        assert!(sweep.candidates(&bodies).is_empty());
+    }
+
+    #[test]
+    fn family_fifteen_can_collide_with_itself_and_invalid_ids_are_skipped() {
+        let mut ball = Body::new(1., Vec3::ZERO).unwrap();
+        ball.radius = 1.;
+        ball.family = 15;
+        ball.mask = 0x8000;
+        let mut bodies = [ball.clone(), ball];
+        let mut sweep = Sweep::default();
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0)]);
+        bodies[0].mask = u16::MAX;
+        for family in [16, 31, u8::MAX] {
+            bodies[1].family = family;
+            assert!(sweep.candidates(&bodies).is_empty());
+        }
     }
 }

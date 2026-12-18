@@ -6,7 +6,7 @@ use crate::geometry::{sphere_sphere, Contact, Sphere};
 
 /// Body IDs are ordered to match the witness points and A-to-B normal.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Hit {
+pub struct Hit {
     pub a: usize,
     pub b: usize,
     pub contact: Contact,

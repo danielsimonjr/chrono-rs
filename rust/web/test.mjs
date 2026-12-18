@@ -845,4 +845,43 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
         assert.ok(Math.abs(position[2] - (id - 0.5)) < 1e-5);
     }
 }
+{
+    const world = await createSystem(module);
+    world.setNsc({ friction: 1, recovery: 0, restitution: 1 });
+    const floor = world.addBody({ fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
+    const ball = world.addBody({ radius: 0.5, position: [0, 0, 0.499] });
+    const material = { friction: 0, restitution: 0.25, stiffness: 7000, damping: 5 };
+    world.setMaterial(ball, material);
+    world.setCollisionFilter(ball, 15, 1);
+    world.setCollisionFilter(floor, 0, 0x8000);
+    world.setVelocity(ball, [1, 0, -2]);
+    const saved = world.checkpoint();
+    const [hit] = world.contacts();
+    assert.equal(hit.a, floor);
+    assert.equal(hit.b, ball);
+    near(hit.normal[2], 1);
+    near(hit.depth, -0.001);
+    near(hit.pointB[2] - hit.pointA[2], hit.depth);
+    near(hit.effectiveRadius, 0.5);
+    assert.deepEqual(world.checkpoint(), saved);
+    for (const bad of [{ friction: -1 }, { restitution: 1.2 }, { damping: Infinity },
+                       { stiffness: -1 }, { typo: 1 }]) {
+        assert.throws(() => world.setMaterial(ball, bad));
+    }
+    assert.throws(() => world.setCollisionFilter(ball, 16, 0));
+    assert.throws(() => world.setCollisionFilter(ball, 1, -1));
+    assert.deepEqual(world.checkpoint(), saved);
+    world.setCollisionFilter(floor, 0, 1);
+    assert.deepEqual(world.contacts(), []);
+    world.step(0.001);
+    near(world.state(ball).velocity[2], -2);
+    world.restore(saved);
+    assert.deepEqual(world.surfaceSettings(ball), { family: 15, mask: 1, material });
+    world.step(0.001);
+    near(world.state(ball).velocity[2], 0.5);
+    near(world.state(ball).velocity[0], 1);
+    world.setMaterial(ball);
+    world.setCollisionFilter(ball);
+    assert.deepEqual(world.surfaceSettings(ball), { family: 0, mask: 65535, material: {} });
+}
 console.log("WebAssembly simulation checks passed");

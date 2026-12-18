@@ -52,6 +52,7 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         check(Number.isInteger(i) && i >= 0 && i < count);
         return i;
     };
+    const coefficients = ["friction", "restitution", "stiffness", "damping"];
     const drive = (kind, a, b, first, second, target, limit = Infinity) => {
         check(Number.isFinite(target) && (limit === Infinity || Number.isFinite(limit)));
         const handle = wasm.drive_add(kind, id(a), id(b), ...vector(first), ...vector(second), target, limit);
@@ -114,6 +115,43 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         addSpring(a, b, length, stiffness, damping) {
             check([length, stiffness, damping].every(Number.isFinite));
             check(wasm.spring(id(a), id(b), length, stiffness, damping));
+        },
+        setMaterial(body, material = {}) {
+            check(material && typeof material === "object" && !Array.isArray(material));
+            check(Object.keys(material).every(key => coefficients.includes(key)));
+            let fields = 0;
+            const values = coefficients.map((key, i) => {
+                const value = material[key];
+                if (value === undefined) return 0;
+                check(Number.isFinite(value));
+                fields |= 1 << i;
+                return value;
+            });
+            check(wasm.body_material(id(body), fields, ...values));
+        },
+        setCollisionFilter(body, family = 0, mask = 0xffff) {
+            check(Number.isInteger(family) && family >= 0 && family < 16);
+            check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);
+            check(wasm.collision_filter(id(body), family, mask));
+        },
+        surfaceSettings(body) {
+            const [family, mask, ...values] = geometryResult(wasm, wasm.surface_settings(id(body)));
+            const material = {};
+            values.forEach((value, i) => {
+                if (value >= 0) material[coefficients[i]] = value;
+            });
+            return { family, mask, material };
+        },
+        contacts() {
+            const count = wasm.contact_geometry();
+            if (!count) return [];
+            const data = geometryResult(wasm, count);
+            const xyz = start => Array.from(data.subarray(start, start + 3));
+            return Array.from({ length: count / 13 }, (_, i) => {
+                const k = i * 13;
+                return { a: data[k], b: data[k + 1], depth: data[k + 2], effectiveRadius: data[k + 3],
+                    normal: xyz(k + 4), pointA: xyz(k + 7), pointB: xyz(k + 10) };
+            });
         },
         setNsc(material = {}) {
             if (material === null) {

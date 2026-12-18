@@ -416,15 +416,22 @@ pub(crate) fn project(
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
         let joint_rows = constraints.len();
+        let mut friction = Vec::with_capacity(hits.len());
         for hit in hits {
-            contact::append(hit, material, previous, dt, &mut constraints)?;
+            let pair = previous
+                .get(hit.a)
+                .ok_or(())?
+                .material
+                .nsc(previous.get(hit.b).ok_or(())?.material, material);
+            friction.push(pair.friction);
+            contact::append(hit, pair, previous, dt, &mut constraints)?;
         }
-        crate::solver::coulomb::solve(
+        crate::solver::coulomb::solve_pairs(
             &inv,
             &free,
             &mut constraints,
             joint_rows,
-            material.friction,
+            &friction,
             1e-9,
             4096,
         )

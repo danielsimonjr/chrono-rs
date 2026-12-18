@@ -3,12 +3,14 @@
 //! in world coordinates unless noted.
 
 mod contact;
+mod material;
+pub use material::Material;
 
 use crate::broadphase::Sweep;
 use crate::geometry::{Capsule, Cuboid};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
-pub(crate) use contact::Hit;
+pub use contact::Hit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -54,6 +56,12 @@ pub struct Body {
     pub cuboid: Option<Cuboid>,
     /// Centered capsule with its axis along local Z. Exclusive with other shapes.
     pub capsule: Option<Capsule>,
+    /// Per-surface overrides of the world's contact parameters.
+    pub material: Material,
+    /// Collision family in 0..=15.
+    pub family: u8,
+    /// Allowed partner families, one bit per family. Both masks must admit a pair.
+    pub mask: u16,
     force: Vec3,
     torque: Vec3,
 }
@@ -75,6 +83,9 @@ impl Body {
             radius: 0.0,
             cuboid: None,
             capsule: None,
+            material: Material::default(),
+            family: 0,
+            mask: u16::MAX,
             force: Vec3::ZERO,
             torque: Vec3::ZERO,
         })
@@ -142,6 +153,8 @@ impl Body {
             && norm > 0.0
             && self.force.is_finite()
             && self.torque.is_finite()
+            && self.family < 16
+            && self.material.valid()
             && nonnegative(self.radius)
             && (self.radius == 0.0 || (self.cuboid.is_none() && self.capsule.is_none()))
             && (self.cuboid.is_none() || self.capsule.is_none())
@@ -451,20 +464,37 @@ impl System {
         Ok(())
     }
 
+    /// Recompute contact geometry at the committed pose, including any
+    /// edits to body shapes or filters. No forces are applied. The returned
+    /// slice borrows the same scratch storage as the integrator.
+    pub fn contacts(&mut self) -> Result<&[Hit], Error> {
+        for body in &self.bodies {
+            body.validate()?;
+        }
+        contact::detect(&mut self.sweep, &self.bodies, &mut self.hits);
+        Ok(&self.hits)
+    }
+
     fn apply_contacts(&mut self) {
         for &Hit { a, b, contact: c } in &self.hits {
             let [a, b] = self
                 .next
                 .get_disjoint_mut([a, b])
                 .expect("sweep pairs refer to distinct bodies");
+            let (friction, stiffness, damping) = a.material.penalty(
+                b.material,
+                self.friction,
+                self.contact_stiffness,
+                self.contact_damping,
+            );
             // Without friction sphere spin cannot affect the normal force.
             // Use the full witness arms for sliding, including rolling spheres.
-            let ra = if self.friction > 0.0 || a.radius == 0. {
+            let ra = if friction > 0.0 || a.radius == 0. {
                 c.point_a - a.position
             } else {
                 Vec3::ZERO
             };
-            let rb = if self.friction > 0.0 || b.radius == 0. {
+            let rb = if friction > 0.0 || b.radius == 0. {
                 c.point_b - b.position
             } else {
                 Vec3::ZERO
@@ -474,15 +504,15 @@ impl System {
             let relative = vb - va;
             let speed = c.normal.dot(relative);
             // Apply the non-adhesive ChContactSMC Hooke law per witness.
-            let magnitude = -self.contact_stiffness * c.depth - self.contact_damping * speed;
+            let magnitude = -stiffness * c.depth - damping * speed;
             if magnitude > 0.0 {
                 let mut force = c.normal * magnitude;
-                if self.friction > 0.0 {
+                if friction > 0.0 {
                     let tangent = relative - c.normal * speed;
                     let slip = tangent.norm();
                     if slip > 0.0 {
                         let scale = (slip / self.slip_speed).tanh();
-                        force -= (tangent / slip) * (self.friction * scale * magnitude);
+                        force -= (tangent / slip) * (friction * scale * magnitude);
                     }
                 }
                 a.force -= force;

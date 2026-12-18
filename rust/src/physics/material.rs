@@ -1,0 +1,158 @@
+//! Pair composition following ChContactMaterialCompositionStrategy in
+//! src/chrono/physics/ChContactMaterial.h.
+
+use super::{nonnegative, Nsc};
+
+/// Optional body contact coefficients. Each omitted field inherits the
+/// corresponding system value before the two surfaces are combined.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Material {
+    /// Coulomb friction coefficient for both contact models.
+    pub friction: Option<f64>,
+    /// Fraction of incident speed restored by non-smooth contact.
+    pub restitution: Option<f64>,
+    /// Normal penalty stiffness in N/m.
+    pub stiffness: Option<f64>,
+    /// Normal penalty damping in N s/m.
+    pub damping: Option<f64>,
+}
+
+impl Material {
+    /// Coefficients must be finite and nonnegative. Restitution cannot exceed one.
+    pub fn valid(self) -> bool {
+        self.friction.is_none_or(nonnegative)
+            && self.restitution.is_none_or(|e| (0.0..=1.0).contains(&e))
+            && self.stiffness.is_none_or(nonnegative)
+            && self.damping.is_none_or(nonnegative)
+    }
+
+    pub(crate) fn nsc(self, other: Self, default: Nsc) -> Nsc {
+        Nsc {
+            friction: self
+                .friction
+                .unwrap_or(default.friction)
+                .min(other.friction.unwrap_or(default.friction)),
+            restitution: self
+                .restitution
+                .unwrap_or(default.restitution)
+                .min(other.restitution.unwrap_or(default.restitution)),
+            ..default
+        }
+    }
+
+    pub(crate) fn penalty(
+        self,
+        other: Self,
+        friction: f64,
+        stiffness: f64,
+        damping: f64,
+    ) -> (f64, f64, f64) {
+        (
+            self.friction
+                .unwrap_or(friction)
+                .min(other.friction.unwrap_or(friction)),
+            self.stiffness
+                .unwrap_or(stiffness)
+                .midpoint(other.stiffness.unwrap_or(stiffness)),
+            self.damping
+                .unwrap_or(damping)
+                .midpoint(other.damping.unwrap_or(damping)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inherits_per_surface_before_combining() {
+        let defaults = Nsc {
+            friction: 0.4,
+            restitution: 0.7,
+            ..Nsc::default()
+        };
+        let a = Material {
+            friction: Some(0.8),
+            damping: Some(8.),
+            ..Material::default()
+        };
+        let b = Material {
+            restitution: Some(0.3),
+            stiffness: Some(120.),
+            ..Material::default()
+        };
+        assert_eq!(
+            a.nsc(b, defaults),
+            Nsc {
+                restitution: 0.3,
+                ..defaults
+            }
+        );
+        assert_eq!(a.nsc(b, defaults), b.nsc(a, defaults));
+        assert_eq!(a.penalty(b, 0.4, 80., 4.), (0.4, 100., 6.));
+        assert_eq!(a.penalty(b, 0.4, 80., 4.), b.penalty(a, 0.4, 80., 4.));
+    }
+
+    #[test]
+    fn explicit_values_replace_defaults_and_zero_is_distinct_from_missing() {
+        let a = Material {
+            friction: Some(1.1),
+            restitution: Some(0.5),
+            stiffness: Some(0.),
+            damping: Some(0.),
+        };
+        let b = Material {
+            friction: Some(0.9),
+            restitution: Some(1.),
+            stiffness: Some(80.),
+            damping: Some(4.),
+        };
+        assert!(a.valid() && b.valid());
+        let pair = a.nsc(b, Nsc::default());
+        assert_eq!(pair.friction, 0.9);
+        assert_eq!(pair.restitution, 0.5);
+        assert_eq!(a.penalty(b, 0., 90., 5.), (0.9, 40., 2.));
+    }
+
+    #[test]
+    fn averaging_preserves_extreme_finite_coefficients() {
+        let m = Material::default();
+        let tiny = f64::from_bits(1);
+        assert!(m.valid());
+        assert_eq!(m.nsc(m, Nsc::default()), Nsc::default());
+        assert_eq!(m.penalty(m, 0., f64::MAX, tiny), (0., f64::MAX, tiny));
+    }
+
+    #[test]
+    fn rejects_nonphysical_coefficients() {
+        let d = Material::default();
+        for value in [f64::NAN, f64::INFINITY, -0.01] {
+            assert!(!Material {
+                friction: Some(value),
+                ..d
+            }
+            .valid());
+            assert!(!Material {
+                stiffness: Some(value),
+                ..d
+            }
+            .valid());
+            assert!(!Material {
+                damping: Some(value),
+                ..d
+            }
+            .valid());
+            assert!(!Material {
+                restitution: Some(value),
+                ..d
+            }
+            .valid());
+        }
+        assert!(!Material {
+            restitution: Some(1.01),
+            ..d
+        }
+        .valid());
+    }
+}
