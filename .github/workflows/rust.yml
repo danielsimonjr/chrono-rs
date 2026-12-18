@@ -67,6 +67,7 @@ jobs:
           node capsule.mjs > ../capsule.csv
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
+          node lead-screw.mjs > ../lead-screw.csv
           node crank.mjs > ../crank.csv
           node plastic-impact.mjs > ../plastic-impact.csv
           node implicit-bond.mjs > ../implicit-bond.csv

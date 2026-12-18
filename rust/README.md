@@ -358,6 +358,7 @@ Joint geometry uses world coordinates at assembly. Each point or direction then 
 | `addPointLine(a, b, point, axis)` | `Joint::point_line` | A point on B moves along a line on A. Rotation is free. |
 | `addPointPlane(a, b, point, normal)` | `Joint::point_plane` | A point on B stays in a plane on A. Rotation is free. |
 | `addCylindrical(a, b, point, axis)` | `Joint::cylindrical` | Translation along the axis and rotation about it. |
+| `addScrew(a, b, point, axis, lead)` | `Joint::screw` | Couple axial travel to rotation. The signed lead gives metres per revolution. |
 | `addPlanar(a, b, point, normal)` | `Joint::planar` | Translation in the plane and rotation about its normal. |
 | `addUniversal(a, b, point, axisA, axisB)` | `Joint::universal` | Rotation around two perpendicular axes at a shared point. |
 | `addRevoluteSpherical(a, b, pivot, axis, ball)` | `Joint::revolute_spherical` | A massless link holds a ball on B at a fixed radius from a pivot on A. The ball travels in a circle and B can spin freely. |
@@ -395,6 +396,10 @@ Native Rust exposes `particle::Emitter`, `Config` and a separate `event::MassDis
 
 ### Motors and sliders
 
+Run `node lead-screw.mjs > lead-screw.csv` to back-drive two frictionless screws with 100 N of axial thrust. The screws have leads of +20 and −20 mm per revolution. They travel the same distance and spin in opposite directions. The example compares spin and travel against constant-acceleration motion, accounting for the position error from the 1 ms semi-implicit Euler step.
+
+The initial pose sets zero travel and twist. A positive turn follows the right-hand rule about the supplied axis on A. The solver corrects drift to the nearest thread, so a displacement jump exceeding half a lead can change which turn the joint follows. Use a nonzero lead and keep steps small enough to resolve rotation. The joint models an ideal thread without friction, backlash or end stops.
+
 Run `node crank.mjs > crank.csv` in the package for one complete revolution of a slider crank. The crank starts from rest and an ideal motor immediately imposes π rad/s. The first torque sample therefore includes the startup impulse divided by the 1 ms step. The script compares the piston position and speed to an analytical solution throughout the cycle.
 
 - `addPrismatic(a, b, point, axis)` fixes relative orientation and allows sliding along an axis attached to A. Enter the point and axis in world coordinates at assembly.
@@ -405,7 +410,7 @@ Run `node crank.mjs > crank.csv` in the package for one complete revolution of a
 
 ### Save and resume
 
-Run `node resume.mjs replay.bin > replay.csv` in the extracted package. The example reads the bundled native checkpoint, advances a motor and pendulum from 1.2 to 1.5 seconds in Wasm, and saves the result with a pending torque. Choose a new output filename each time or omit it to print only the CSV.
+Run `node resume.mjs replay.bin > replay.csv` in the extracted package. The example reads the bundled native checkpoint, advances a motor, a left-handed screw and a pendulum from 1.2 to 1.5 seconds in Wasm, and saves the result with a pending torque. Choose a new output filename each time or omit it to print only the CSV.
 
 ```js
 const saved = world.checkpoint();

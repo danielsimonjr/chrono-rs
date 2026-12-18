@@ -17,7 +17,8 @@ const motorTorque = time => 1.5 * 16 * (time - dt) + 0.25 * 16 - 0.5;
 assert(Math.abs(world.time - 1.2) < 1e-12);
 assert(Math.abs(world.driveReaction(1) - motorTorque(world.time)) < 1e-8);
 assert.deepEqual(world.state(0).position, [0, 0, 0]);
-assert.throws(() => world.state(3));
+assert.throws(() => world.state(4));
+assert(Math.abs(world.state(3).position[2] + 0.04 * world.time) < 1e-9);
 
 // A truncated snapshot must leave the current world and pending loads intact.
 const saved = world.checkpoint();
@@ -27,6 +28,7 @@ assert.deepEqual(world.checkpoint(), saved);
 
 for (let i = 0; i < 60; ++i) {
     world.step(dt);
+    assert(Math.abs(world.state(3).position[2] + 0.04 * world.time) < 1e-9, "screw travel");
     assert(Math.abs(world.driveReaction(1) - motorTorque(world.time)) < 1e-8, "torsion winding lost");
 }
 assert(Math.abs(world.state(1).angularVelocity[2] - 16) < 1e-9);

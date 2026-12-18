@@ -27,11 +27,17 @@ fn fixture() -> System {
     let ground = world.add_body(anchor);
     let rotor = world.add_body(Body::new(1., Vec3::ZERO).unwrap());
     let bob = world.add_body(Body::new(2., Vec3::X).unwrap());
+    // A left-handed screw spinning at two revolutions per second.
+    let mut nut = Body::new(1., Vec3::X * 2.).unwrap();
+    nut.angular_velocity = Vec3::Z * (2. * std::f64::consts::TAU);
+    nut.velocity = Vec3::Z * -0.04;
+    let nut = world.add_body(nut);
     let bodies = world.bodies();
     world.joints = vec![
         Joint::revolute(ground, rotor, Vec3::ZERO, Vec3::Z, bodies).unwrap(),
         Joint::Drive(Drive::rotation(ground, rotor, Vec3::Z, SPEED, None, bodies).unwrap()),
         Joint::revolute(ground, bob, Vec3::ZERO, Vec3::Z, bodies).unwrap(),
+        Joint::screw(ground, nut, Vec3::X * 2., Vec3::Z, -0.02, bodies).unwrap(),
     ];
     world
         .add_torsion(ground, rotor, Vec3::Z, 1.5, 0.25, 0.5)

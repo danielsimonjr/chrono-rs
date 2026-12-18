@@ -40,6 +40,17 @@ pub enum Joint {
         axis_a: Vec3,
         relative: Quat,
     },
+    /// ChLinkLockScrew. One positive turn of B about A's axis advances
+    /// the anchor on B by the signed lead in metres.
+    Screw {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        relative: Quat,
+        lead: f64,
+    },
     /// The anchor on B follows a line or plane on A. An optional axis
     /// on B stays parallel to A's axis for cylindrical and planar pairs.
     Slide {
@@ -352,6 +363,7 @@ pub(crate) fn project(
                 }
                 angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)?;
             }
+            Joint::Screw { .. } => screw::append(joint, previous, dt, &mut constraints)?,
             Joint::Slide { .. } => slide::append(joint, previous, dt, &mut constraints)?,
             Joint::RevoluteSpherical { .. } => {
                 rev_sph::append(joint, previous, dt, &mut constraints)?
@@ -496,6 +508,7 @@ pub(crate) fn project(
 mod checkpoint;
 mod contact;
 mod rev_sph;
+mod screw;
 mod slide;
 mod universal;
 

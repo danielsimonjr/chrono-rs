@@ -347,6 +347,11 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         addCylindrical(a, b, point, axis) {
             check(wasm.anchored_joint(6, id(a), id(b), ...vector(point), ...vector(axis)));
         },
+        // Signed axial travel in metres per full revolution about the world-space axis.
+        addScrew(a, b, point, axis, lead) {
+            check(Number.isFinite(lead) && lead !== 0);
+            check(wasm.screw_joint(id(a), id(b), ...vector(point), ...vector(axis), lead));
+        },
         addPlanar(a, b, point, axis) {
             check(wasm.anchored_joint(7, id(a), id(b), ...vector(point), ...vector(axis)));
         },

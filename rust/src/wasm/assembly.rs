@@ -34,6 +34,30 @@ pub extern "C" fn anchored_joint(
     })
 }
 
+/// Attach a screw with a world-space axis and signed travel per revolution.
+#[no_mangle]
+pub extern "C" fn screw_joint(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    lead: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let point = Vec3::new(x, y, z);
+        let axis = Vec3::new(u, v, w);
+        let Some(joint) = Joint::screw(a, b, point, axis, lead, world.bodies()) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
 /// Both joint types take three world-space vectors. The final vector
 /// is B's bearing axis or the initial center of the ball joint.
 #[no_mangle]

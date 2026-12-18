@@ -131,6 +131,24 @@ impl Joint {
                 w.vec3(axis_a)?;
                 w.f64(length)
             }
+            Self::Screw {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                relative,
+                lead,
+            } => {
+                w.u8(7)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(axis_a)?;
+                w.quat(relative)?;
+                w.f64(lead)
+            }
         }
     }
 
@@ -229,6 +247,26 @@ impl Joint {
                     length,
                 }
             }
+            7 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let axis_a = axis(r)?;
+                let relative = relative_rotation(r)?;
+                let lead = r.f64()?;
+                if !(lead / std::f64::consts::TAU).is_normal() {
+                    return None;
+                }
+                Self::Screw {
+                    a,
+                    b,
+                    local_a,
+                    local_b,
+                    axis_a,
+                    relative,
+                    lead,
+                }
+            }
             _ => return None,
         })
     }
@@ -299,6 +337,43 @@ mod tests {
         ] {
             assert_eq!(restore(joint, &b), Some(joint));
         }
+    }
+
+    #[test]
+    fn screw_preserves_local_frames_and_handedness() {
+        let b = bodies();
+        for lead in [0.012, -0.012] {
+            let joint = Joint::screw(0, 1, Vec3::Y * 0.25, Vec3::X + Vec3::Z, lead, &b).unwrap();
+            assert_eq!(restore(joint, &b), Some(joint));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_screw_frames_and_leads() {
+        let b = bodies();
+        let screw = |axis_a, relative, lead| Joint::Screw {
+            a: 0,
+            b: 1,
+            local_a: Vec3::ZERO,
+            local_b: Vec3::X,
+            axis_a,
+            relative,
+            lead,
+        };
+        for lead in [
+            0.,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            assert_eq!(restore(screw(Vec3::Z, Quat::IDENTITY, lead), &b), None);
+        }
+        assert_eq!(restore(screw(Vec3::ZERO, Quat::IDENTITY, 1.), &b), None);
+        assert_eq!(
+            restore(screw(Vec3::X, Quat::new(2., 0., 0., 0.), -1.), &b),
+            None
+        );
     }
 
     #[test]
@@ -392,7 +467,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_joint_tags_and_incomplete_rows() {
-        for tag in [0, 1, 2, 3, 4, 5, 6, 255] {
+        for tag in [0, 1, 2, 3, 4, 5, 6, 7, 255] {
             let mut writer = Writer::new(*b"TEST");
             writer.u8(tag).unwrap();
             let bytes = writer.finish();

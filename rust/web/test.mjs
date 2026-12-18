@@ -1128,6 +1128,30 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.throws(() => world.setMotorSpeed(motor, 1));
 }
 
+for (const lead of [0.02, -0.02]) {
+    const world = await createSystem(module);
+    const base = world.addBody({ fixed: true }), screw = world.addBody();
+    const origin = [0, 0, 0], axis = [0, 0, 1];
+    assert.throws(() => world.addScrew(base, screw, origin, origin, lead), RangeError);
+    assert.throws(() => world.addScrew(base, base, origin, axis, lead), RangeError);
+    assert.throws(() => world.addScrew(base, screw, origin, axis, 0), RangeError);
+    assert.throws(() => world.addScrew(base, screw, origin, axis, NaN), RangeError);
+    world.addScrew(base, screw, origin, axis, lead);
+    world.addRotationMotor(base, screw, axis, 2 * Math.PI);
+    // Save after 1.25 turns, so orientation alone cannot identify axial travel.
+    for (let step = 0; step < 80; step++) world.step(1 / 64);
+    near(world.state(screw).position[2], 1.25 * lead);
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    for (let step = 80; step < 128; step++) {
+        world.step(1 / 64);
+        copy.step(1 / 64);
+    }
+    near(copy.state(screw).position[2], 2 * lead);
+    near(copy.state(screw).velocity[2], lead);
+    assert.deepEqual(copy.state(screw), world.state(screw));
+}
+
 {
     const world = await createSystem(module);
     const base = world.addBody({fixed: true}), a = world.addBody({}), b = world.addBody({});
