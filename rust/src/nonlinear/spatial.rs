@@ -3,7 +3,7 @@ use crate::{
     fea::{Bar, BarState, Mesh, Node, Solid},
     linear::LinearError,
     math::Vec3,
-    plasticity::VonMises,
+    plasticity::MaterialPoint,
     tetra::{Corotated, Rayleigh},
 };
 use LinearError::{InvalidInput, NumericalBreakdown};
@@ -107,7 +107,7 @@ impl SpatialMesh {
         index: usize,
         x: &[f64],
         v: &[f64],
-        material: &VonMises,
+        material: &MaterialPoint,
     ) -> Result<Corotated, LinearError> {
         let (solid, _) = self.solids.get(index).ok_or(InvalidInput)?;
         let nodes = self.configuration(x, v)?;
@@ -125,7 +125,7 @@ impl SpatialMesh {
         &self,
         x: &[f64],
         v: &[f64],
-        history: &mut [Option<Box<VonMises>>],
+        history: &mut [Option<Box<MaterialPoint>>],
     ) -> Result<(), LinearError> {
         if history.is_empty() {
             return Ok(());
@@ -189,7 +189,7 @@ impl SpatialMesh {
         load: &[f64],
         kx: f64,
         cv: f64,
-        history: &[Option<Box<VonMises>>],
+        history: &[Option<Box<MaterialPoint>>],
     ) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
         let n = self.dofs;
         if load.len() != n || (!history.is_empty() && history.len() != self.solids.len()) {
@@ -335,6 +335,7 @@ fn bar_tangent(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plasticity::{DruckerPrager, VonMises};
 
     #[test]
     fn rigid_rotation_preserves_length_and_creates_no_viscous_force() {
@@ -446,7 +447,7 @@ mod tests {
         mesh.add_tetra([0, 1, 2, 3], 24., 100., 0.25).unwrap();
         let model = SpatialMesh::new(&mesh).unwrap();
         let initial = VonMises::new(100., 0.25, 0.01).unwrap();
-        let mut history = [Some(Box::new(initial.clone()))];
+        let mut history = [Some(Box::new(MaterialPoint::from(initial.clone())))];
         let x = [0.03, 0., 0.];
         let zero = [0.; 3];
         let (trial, _) = model
@@ -480,6 +481,44 @@ mod tests {
             model.evaluate_material(&x, &zero, &zero, 0., 0., &[None, None]),
             Err(InvalidInput)
         ));
+    }
+
+    #[test]
+    fn hydrostatic_tension_only_yields_the_pressure_sensitive_solid() {
+        let mut mesh = Mesh::default();
+        mesh.add_node(Vec3::ZERO, true).unwrap();
+        let mut x = Vec::new();
+        for point in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::Z] {
+            mesh.add_node(point, false).unwrap();
+            x.extend(xyz(0.02 * point));
+        }
+        mesh.add_tetra([0, 1, 2, 3], 24., 1200., 0.25).unwrap();
+        mesh.add_tetra([0, 2, 1, 4], 24., 1200., 0.25).unwrap();
+        let model = SpatialMesh::new(&mesh).unwrap();
+        let mut history = [
+            Some(Box::new(MaterialPoint::from(
+                VonMises::new(1200., 0.25, 0.01).unwrap(),
+            ))),
+            Some(Box::new(MaterialPoint::from(
+                DruckerPrager::new(1200., 0.25, 12., 0.2, 0.1).unwrap(),
+            ))),
+        ];
+        let zero = [0.; 12];
+        let (force, _) = model
+            .evaluate_material(&x, &zero, &zero, 1., 0., &history)
+            .unwrap();
+        // Both tetrahedra see 2% isotropic expansion. The first retains
+        // 3 K * 0.02 = 48 Pa, the second reaches the 20 Pa tensile apex.
+        // Each Z tip receives one sixth of the corresponding normal stress.
+        assert!((force[8] + 48. / 6.).abs() < 1e-12);
+        assert!((force[11] - 20. / 6.).abs() < 1e-12);
+        model.commit_material(&x, &zero, &mut history).unwrap();
+        assert_eq!(history[0].as_ref().unwrap().state().dissipated, 0.);
+        assert!(history[1].as_ref().unwrap().state().dissipated > 0.);
+        let unloaded = model
+            .solid_material(1, &zero, &zero, history[1].as_ref().unwrap())
+            .unwrap();
+        assert!((unloaded.stress[0] + 28.).abs() < 1e-10);
     }
 
     #[test]
@@ -537,7 +576,9 @@ mod tests {
         let (kx, cv) = (0.37, 0.81);
         let history = if plastic {
             // Yield in uniaxial extension before changing the loading axes.
-            let mut history = vec![Some(Box::new(VonMises::new(90., 0.3, 0.01).unwrap()))];
+            let mut history = vec![Some(Box::new(MaterialPoint::from(
+                VonMises::new(90., 0.3, 0.01).unwrap(),
+            )))];
             truss
                 .commit_material(&[0.04, 0., 0., 0., 0., 0.], &[0.; 6], &mut history)
                 .unwrap();

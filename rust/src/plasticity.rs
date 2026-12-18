@@ -1,5 +1,4 @@
-//! Isotropic small-strain plasticity following the strain-based radial
-//! return of `ChContinuumPlasticVonMises::ComputeReturnMapping`.
+//! Small-strain von Mises and Drucker–Prager plasticity for isotropic materials.
 //!
 //! Supply total strain in xx, yy, zz, xy, yz, xz order. Shear strains
 //! are engineering values, twice the off-diagonal tensor entries. Stress
@@ -8,6 +7,8 @@
 use crate::tetra::Error;
 use return_map::{equivalent_stress, project};
 
+mod drucker;
+pub use drucker::DruckerPrager;
 mod return_map;
 mod tangent;
 
@@ -164,5 +165,79 @@ impl VonMises {
     pub fn update(&mut self, strain: [f64; 6]) -> Result<State, Error> {
         self.state = self.trial(strain)?;
         Ok(self.state)
+    }
+}
+
+/// Yield parameters for a solid. Its elastic moduli come from the element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum YieldLaw {
+    /// Equivalent yield strain.
+    VonMises(f64),
+    /// Shear intercept in Pa and dimensionless pressure and flow coefficients.
+    DruckerPrager {
+        intercept: f64,
+        alpha: f64,
+        dilatancy: f64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum MaterialPoint {
+    VonMises(VonMises),
+    DruckerPrager(DruckerPrager),
+}
+
+impl From<VonMises> for MaterialPoint {
+    fn from(point: VonMises) -> Self {
+        Self::VonMises(point)
+    }
+}
+
+impl From<DruckerPrager> for MaterialPoint {
+    fn from(point: DruckerPrager) -> Self {
+        Self::DruckerPrager(point)
+    }
+}
+
+impl MaterialPoint {
+    pub(crate) fn reset(&mut self) {
+        match self {
+            Self::VonMises(point) => point.reset(),
+            Self::DruckerPrager(point) => point.reset(),
+        }
+    }
+    pub(crate) fn from_lame(lambda: f64, mu: f64, law: YieldLaw) -> Result<Self, Error> {
+        match law {
+            YieldLaw::VonMises(limit) => VonMises::from_lame(lambda, mu, limit).map(Self::from),
+            YieldLaw::DruckerPrager {
+                intercept,
+                alpha,
+                dilatancy,
+            } => {
+                DruckerPrager::from_moduli(lambda + (2. / 3.) * mu, mu, intercept, alpha, dilatancy)
+                    .map(Self::from)
+            }
+        }
+    }
+
+    pub(crate) fn state(&self) -> &State {
+        match self {
+            Self::VonMises(point) => point.state(),
+            Self::DruckerPrager(point) => point.state(),
+        }
+    }
+
+    pub(crate) fn trial(&self, strain: [f64; 6]) -> Result<State, Error> {
+        match self {
+            Self::VonMises(point) => point.trial(strain),
+            Self::DruckerPrager(point) => point.trial(strain),
+        }
+    }
+
+    pub(crate) fn update(&mut self, strain: [f64; 6]) -> Result<State, Error> {
+        match self {
+            Self::VonMises(point) => point.update(strain),
+            Self::DruckerPrager(point) => point.update(strain),
+        }
     }
 }

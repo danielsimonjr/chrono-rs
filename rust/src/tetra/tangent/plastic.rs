@@ -1,8 +1,8 @@
-//! Polar pullback of the von Mises incremental potential and its Hessian.
+//! Polar pullback of trial stress and the consistent material tangent.
 use super::{
     polar_rotation, spin, spin_inverse, to_local, to_world, Corotated, Error, Tetra, Vec3,
 };
-use crate::plasticity::{State, VonMises};
+use crate::plasticity::{MaterialPoint, State};
 
 type Columns = [Vec3; 3];
 
@@ -30,7 +30,7 @@ struct Trial {
 }
 
 impl Tetra {
-    fn polar_trial(&self, positions: [Vec3; 4], material: &VonMises) -> Result<Trial, Error> {
+    fn polar_trial(&self, positions: [Vec3; 4], material: &MaterialPoint) -> Result<Trial, Error> {
         let gradient = self.gradient(positions);
         let rotation = polar_rotation(gradient)?;
         let stretch = gradient.map(|v| to_local(rotation, v));
@@ -73,7 +73,7 @@ impl Tetra {
     pub(crate) fn plastic_response(
         &self,
         positions: [Vec3; 4],
-        material: &VonMises,
+        material: &MaterialPoint,
     ) -> Result<(Corotated, State), Error> {
         let trial = self.polar_trial(positions, material)?;
         Ok((trial.response, trial.state))
@@ -84,7 +84,7 @@ impl Tetra {
     pub(crate) fn plastic_tangent(
         &self,
         positions: [Vec3; 4],
-        material: &VonMises,
+        material: &MaterialPoint,
     ) -> Result<(Corotated, State, [[f64; 12]; 12]), Error> {
         let Trial {
             rotation,
@@ -95,6 +95,13 @@ impl Tetra {
             state,
             response,
         } = self.polar_trial(positions, material)?;
+        // A nonassociated flow rule gives a nonsymmetric material tangent.
+        // Mirror only when the actual constitutive derivative is symmetric.
+        let symmetric = state
+            .tangent
+            .iter()
+            .enumerate()
+            .all(|(i, row)| (0..i).all(|j| row[j] == state.tangent[j][i]));
         let mut k = [[0.; 12]; 12];
         for col in 0..12 {
             let node = col / 3;
@@ -121,7 +128,8 @@ impl Tetra {
                 inverse,
                 commutator(du, stress) + commutator(stretch, ds) - dh_p,
             );
-            for (i, &grad) in self.gradients.iter().enumerate().skip(node) {
+            let first = if symmetric { node } else { 0 };
+            for (i, &grad) in self.gradients.iter().enumerate().skip(first) {
                 let local = to_world(stress, grad) + skew.cross(grad);
                 let change = omega.cross(local) + to_world(ds, grad) + dp.cross(grad);
                 let column = to_world(rotation, change) * self.volume;
@@ -130,9 +138,11 @@ impl Tetra {
                 }
                 for (axis, value) in [column.x, column.y, column.z].into_iter().enumerate() {
                     let row = 3 * i + axis;
-                    if row >= col {
+                    if !symmetric || row >= col {
                         k[row][col] = value;
-                        k[col][row] = value;
+                        if symmetric {
+                            k[col][row] = value;
+                        }
                     }
                 }
             }
@@ -144,9 +154,12 @@ impl Tetra {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::Quat;
+    use crate::{
+        math::Quat,
+        plasticity::{DruckerPrager, VonMises},
+    };
 
-    fn fixture() -> (Tetra, VonMises, [Vec3; 4]) {
+    fn fixture() -> (Tetra, MaterialPoint, [Vec3; 4]) {
         let reference = [Vec3::ZERO, Vec3::Y, Vec3::X * 1.3, Vec3::Z * 1.5];
         let element = Tetra::new(reference, 2., 300., 0.24).unwrap();
         let mut material = VonMises::new(300., 0.24, 0.015).unwrap();
@@ -159,7 +172,7 @@ mod tests {
                 0.97 * p.z + 0.01 * p.x,
             )) + Vec3::new(0.25, -1., 0.5)
         });
-        (element, material, positions)
+        (element, material.into(), positions)
     }
 
     #[test]
@@ -177,6 +190,38 @@ mod tests {
         }
         assert!(force.norm() < 1e-13);
         assert!(torque.norm() < 1e-13);
+    }
+
+    #[test]
+    fn nonassociated_cone_preserves_both_triangles_of_the_world_tangent() {
+        let (element, _, positions) = fixture();
+        let mut material =
+            MaterialPoint::from(DruckerPrager::new(300., 0.24, 2., 0.15, 0.04).unwrap());
+        material.update([0.05, -0.02, -0.03, 0., 0., 0.]).unwrap();
+        let (_, state, k) = element.plastic_tangent(positions, &material).unwrap();
+        assert!(state.dissipated > material.state().dissipated);
+        let mut asymmetry = 0_f64;
+        let h = 1e-6;
+        for col in 0..12 {
+            let sample = |delta| {
+                let mut x = positions;
+                x[col / 3] += [Vec3::X, Vec3::Y, Vec3::Z][col % 3] * delta;
+                element.plastic_response(x, &material).unwrap().0.forces
+            };
+            let plus = sample(h);
+            let minus = sample(-h);
+            for row in 0..12 {
+                let df = (minus[row / 3] - plus[row / 3]) / (2. * h);
+                let expected = [df.x, df.y, df.z][row % 3];
+                assert!(
+                    (k[row][col] - expected).abs() < 1e-7,
+                    "{row},{col}: {} vs {expected}",
+                    k[row][col]
+                );
+                asymmetry = asymmetry.max((k[row][col] - k[col][row]).abs());
+            }
+        }
+        assert!(asymmetry > 1e-3);
     }
 
     #[test]

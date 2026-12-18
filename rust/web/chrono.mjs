@@ -675,14 +675,23 @@ export async function createSpatialNetwork(source, { tetrahedra = [], ...options
     let damped = false;
     const plastic = new Set();
     const api = spatialApi(wasm, options, tetrahedra, (...settings) => {
-        const width = tetrahedra.some(t => t.elasticYield !== undefined) ? 3 : 2;
+        // Preserve the compact layouts used by earlier elastic and von Mises builds.
+        const hasCone = tetrahedra.some(t => t.druckerPrager !== undefined);
+        const width = hasCone ? 6 : tetrahedra.some(t => t.elasticYield !== undefined) ? 3 : 2;
         const coefficients = new Float64Array(width * tetrahedra.length);
-        for (const [i, { alpha = 0, beta = 0, elasticYield }] of tetrahedra.entries()) {
+        for (const [i, { alpha = 0, beta = 0, elasticYield, druckerPrager }] of tetrahedra.entries()) {
             check(Number.isFinite(alpha) && alpha >= 0 && Number.isFinite(beta) && beta >= 0);
             coefficients[width * i] = alpha;
             coefficients[width * i + 1] = beta;
             if (alpha || beta) damped = true;
-            if (elasticYield !== undefined) {
+            if (druckerPrager !== undefined) {
+                check(elasticYield === undefined && druckerPrager && typeof druckerPrager === "object");
+                check(Object.keys(druckerPrager).every(key => ["intercept", "alpha", "dilatancy"].includes(key)));
+                const { intercept, alpha: slope, dilatancy = 0 } = druckerPrager;
+                checkCone(intercept, slope, dilatancy);
+                plastic.add(i);
+                coefficients.set([intercept, slope, dilatancy], width * i + 3);
+            } else if (elasticYield !== undefined) {
                 check(Number.isFinite(elasticYield) && elasticYield > 0);
                 plastic.add(i);
                 coefficients[width * i + 2] = elasticYield;
@@ -690,6 +699,7 @@ export async function createSpatialNetwork(source, { tetrahedra = [], ...options
         }
         if (!damped && !plastic.size) return wasm.network_spatial(...settings);
         writeVectors(wasm, wasm.mesh_values, coefficients);
+        if (hasCone) return wasm.network_spatial_materials(...settings);
         return plastic.size ? wasm.network_spatial_plastic(...settings) : wasm.network_spatial_damped(...settings);
     });
     const count = tetrahedra.length;
@@ -1278,38 +1288,76 @@ export async function createSampler(source, { rate, lag = 0, seed = 0, model = "
     };
 }
 
-function plasticResponse(wasm, count) {
-    check(count === 64);
+function plasticResponse(wasm, count, expected = 64) {
+    check(count === expected);
     const data = geometryResult(wasm, count);
-    return {
+    const result = {
         strain: data.subarray(0, 6), elastic: data.subarray(6, 12),
         plastic: data.subarray(12, 18), stress: data.subarray(18, 24),
         equivalentStress: data[24], yieldStress: data[25], elasticEnergy: data[26],
-        dissipated: data[27], tangent: data.subarray(28),
+        dissipated: data[27], tangent: data.subarray(28, 64),
     };
+    if (count === 67) {
+        result.meanStress = data[64];
+        result.radius = data[65];
+        result.yieldFunction = data[66];
+    }
+    return result;
 }
 
-// One elastic-perfectly plastic material point. Supply total engineering
-// strain in xx, yy, zz, xy, yz, xz order. The tangent is a row-major 6x6.
-export async function createVonMises(source, { young, poisson, elasticYield } = {}) {
-    check([young, poisson, elasticYield].every(Number.isFinite));
-    check(young > 0 && poisson > -1 && poisson < 0.5 && elasticYield > 0);
-    const wasm = await instantiate(source);
+// Total engineering strain in xx, yy, zz, xy, yz, xz order. The tangent is
+// the row-major 6x6 derivative of stress with respect to the supplied strain.
+function materialPoint(wasm, initialize, update, state, expected) {
     function reset() {
-        check(wasm.plastic_new(young, poisson, elasticYield) === 1);
+        check(initialize() === 1);
     }
     function evaluate(strain, commit) {
         check(strain?.length === 6);
         writeVectors(wasm, wasm.mesh_values, strain);
-        return plasticResponse(wasm, wasm.plastic_update(commit));
+        return plasticResponse(wasm, update(commit), expected);
     }
     reset();
     return {
         trial: strain => evaluate(strain, false),
         update: strain => evaluate(strain, true),
-        state: () => plasticResponse(wasm, wasm.plastic_state()),
+        state: () => plasticResponse(wasm, state(), expected),
         reset,
     };
+}
+
+export async function createVonMises(source, { young, poisson, elasticYield } = {}) {
+    check([young, poisson, elasticYield].every(Number.isFinite));
+    check(young > 0 && poisson > -1 && poisson < 0.5 && elasticYield > 0);
+    const wasm = await instantiate(source);
+    return materialPoint(wasm, () => wasm.plastic_new(young, poisson, elasticYield),
+        wasm.plastic_update, wasm.plastic_state, 64);
+}
+
+function checkCone(intercept, alpha, dilatancy) {
+    check([intercept, alpha, dilatancy].every(Number.isFinite));
+    check(intercept >= 0 && alpha >= dilatancy && dilatancy >= 0 && (intercept > 0 || alpha > 0));
+}
+
+// Supply either cone parameters or Mohr-Coulomb cohesion and angle in radians.
+export async function createDruckerPrager(source, { young, poisson, intercept, alpha,
+    cohesion, phi, inner, dilatancy = 0 } = {}) {
+    check([young, poisson, dilatancy].every(Number.isFinite));
+    check(young > 0 && poisson > -1 && poisson < 0.5 && dilatancy >= 0);
+    const mohr = cohesion !== undefined || phi !== undefined;
+    if (mohr) {
+        check(intercept === undefined && alpha === undefined);
+        check(Number.isFinite(cohesion) && cohesion >= 0 && Number.isFinite(phi) && phi >= 0 && phi < Math.PI / 2);
+        check(inner === undefined || typeof inner === "boolean");
+        // Rust checks dilatancy against the slope after converting the cone.
+    } else {
+        check(inner === undefined);
+        checkCone(intercept, alpha, dilatancy);
+    }
+    const wasm = await instantiate(source);
+    const initialize = mohr
+        ? () => wasm.drucker_mohr(young, poisson, cohesion, phi, inner ?? true, dilatancy)
+        : () => wasm.drucker_new(young, poisson, intercept, alpha, dilatancy);
+    return materialPoint(wasm, initialize, wasm.drucker_update, wasm.drucker_state, 67);
 }
 
 export async function createSoilNode(source, { kPhi = 2e6, kC = 0, n = 1.1, cohesion = 50,

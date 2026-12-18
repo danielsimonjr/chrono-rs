@@ -5,9 +5,11 @@ use super::{
     mesh::{bar_values, MESH},
 };
 use crate::{
+    fea::Mesh,
     linear::LinearError,
     math::Vec3,
     nonlinear::{Network, Options, Spring},
+    plasticity::YieldLaw,
     tetra::Rayleigh,
 };
 use std::cell::RefCell;
@@ -89,6 +91,7 @@ enum MeshKind {
     Spatial,
     Damped,
     Plastic,
+    Materials,
 }
 
 /// Use the current mesh as the truss definition. Network vectors contain
@@ -125,6 +128,46 @@ pub extern "C" fn network_spatial_plastic(
     start_mesh(hht_alpha, tolerance, max_iterations, MeshKind::Plastic)
 }
 
+/// Per-solid rows contain Rayleigh alpha and beta, von Mises yield strain,
+/// then Drucker–Prager intercept, slope and dilatancy. Zero yield parameters
+/// select an elastic solid independently of its damping.
+#[no_mangle]
+pub extern "C" fn network_spatial_materials(
+    hht_alpha: f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> i32 {
+    start_mesh(hht_alpha, tolerance, max_iterations, MeshKind::Materials)
+}
+
+fn material_mesh(mesh: &Mesh, options: Options, width: usize) -> Result<Network, LinearError> {
+    DATA.with_borrow(|data| {
+        if data.len() != width * mesh.solids.len() || data.iter().any(|v| !v.is_finite() || *v < 0.)
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut damping = Vec::with_capacity(mesh.solids.len());
+        let mut laws = Vec::with_capacity(mesh.solids.len());
+        for row in data.chunks_exact(width) {
+            damping.push(Rayleigh {
+                alpha: row[0],
+                beta: row[1],
+            });
+            laws.push(match &row[2..] {
+                [] | [0.] | [0., 0., 0., 0.] => None,
+                [limit] | [limit, 0., 0., 0.] => Some(YieldLaw::VonMises(*limit)),
+                [0., intercept, alpha, dilatancy] => Some(YieldLaw::DruckerPrager {
+                    intercept: *intercept,
+                    alpha: *alpha,
+                    dilatancy: *dilatancy,
+                }),
+                _ => return Err(LinearError::InvalidInput),
+            });
+        }
+        Network::from_material_mesh(mesh, options, &damping, &laws)
+    })
+}
+
 fn start_mesh(hht_alpha: f64, tolerance: f64, max_iterations: usize, kind: MeshKind) -> i32 {
     if !(1..=100).contains(&max_iterations) {
         return -1;
@@ -145,32 +188,9 @@ fn start_mesh(hht_alpha: f64, tolerance: f64, max_iterations: usize, kind: MeshK
         match kind {
             MeshKind::Truss => Network::from_truss(mesh, options),
             MeshKind::Spatial => Network::from_mesh(mesh, options),
-            MeshKind::Damped | MeshKind::Plastic => DATA.with_borrow(|data| {
-                let plastic = matches!(kind, MeshKind::Plastic);
-                let width = if plastic { 3 } else { 2 };
-                if data.len() != width * mesh.solids.len() {
-                    return Err(LinearError::InvalidInput);
-                }
-                let damping: Vec<_> = data
-                    .chunks_exact(width)
-                    .map(|row| Rayleigh {
-                        alpha: row[0],
-                        beta: row[1],
-                    })
-                    .collect();
-                if !plastic {
-                    return Network::from_damped_mesh(mesh, options, &damping);
-                }
-                let mut limits = Vec::with_capacity(mesh.solids.len());
-                for row in data.chunks_exact(width) {
-                    let limit = row[2];
-                    if !limit.is_finite() || limit < 0. {
-                        return Err(LinearError::InvalidInput);
-                    }
-                    limits.push((limit > 0.).then_some(limit));
-                }
-                Network::from_plastic_mesh(mesh, options, &damping, &limits)
-            }),
+            MeshKind::Damped => material_mesh(mesh, options, 2),
+            MeshKind::Plastic => material_mesh(mesh, options, 3),
+            MeshKind::Materials => material_mesh(mesh, options, 6),
         }
     });
     install(result)

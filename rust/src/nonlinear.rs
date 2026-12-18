@@ -9,7 +9,7 @@ use crate::{
     fea::{BarState, Mesh},
     linear::LinearError,
     math::Vec3,
-    plasticity::VonMises,
+    plasticity::{MaterialPoint, YieldLaw},
     tetra::Rayleigh,
 };
 
@@ -41,7 +41,7 @@ impl Default for Options {
 
 // An empty vector keeps the elastic path allocation free for history.
 // On mixed meshes only plastic elements allocate a material point.
-type History = Vec<Option<Box<VonMises>>>;
+type History = Vec<Option<Box<MaterialPoint>>>;
 
 /// Latest accepted endpoint. All vectors are in mass order.
 #[derive(Clone, Debug, PartialEq)]
@@ -165,6 +165,25 @@ impl Network {
         if !limits.is_empty() && limits.len() != mesh.solids.len() {
             return Err(LinearError::InvalidInput);
         }
+        let laws: Vec<_> = limits
+            .iter()
+            .map(|limit| limit.map(YieldLaw::VonMises))
+            .collect();
+        Self::from_material_mesh(mesh, options, damping, &laws)
+    }
+
+    /// Mix elastic and plastic solids. Supply one optional yield law per
+    /// tetrahedron in insertion order, or an empty slice for elastic solids.
+    /// Each solid starts with independent virgin history.
+    pub fn from_material_mesh(
+        mesh: &Mesh,
+        options: Options,
+        damping: &[Rayleigh],
+        laws: &[Option<YieldLaw>],
+    ) -> Result<Self, LinearError> {
+        if !laws.is_empty() && laws.len() != mesh.solids.len() {
+            return Err(LinearError::InvalidInput);
+        }
         if (mesh.solids.is_empty() && mesh.bars.is_empty()) || !mesh.gravity.is_finite() {
             return Err(LinearError::InvalidInput);
         }
@@ -186,9 +205,9 @@ impl Network {
             Elements::Spatial(spatial::SpatialMesh::with_damping(mesh, damping)?),
             options,
         )?;
-        if limits.iter().any(Option::is_some) {
-            for (solid, limit) in mesh.solids.iter().zip(limits) {
-                let point = limit
+        if laws.iter().any(Option::is_some) {
+            for (solid, law) in mesh.solids.iter().zip(laws) {
+                let point = law
                     .map(|value| solid.element.material_point(value).map(Box::new))
                     .transpose()
                     .map_err(|_| LinearError::InvalidInput)?;
@@ -218,7 +237,7 @@ impl Network {
             .history
             .get(index)
             .and_then(Option::as_deref)
-            .map(VonMises::state)
+            .map(MaterialPoint::state)
             .ok_or(LinearError::InvalidInput)
     }
 
@@ -283,7 +302,7 @@ impl Network {
         load: &[f64],
         kx: f64,
         cv: f64,
-        history: &[Option<Box<VonMises>>],
+        history: &[Option<Box<MaterialPoint>>],
     ) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
         match &self.elements {
             Elements::Spatial(mesh) => mesh.evaluate_material(x, v, load, kx, cv, history),

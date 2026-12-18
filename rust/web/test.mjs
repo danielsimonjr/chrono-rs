@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -486,6 +486,66 @@ assert.throws(() => stream.update(0, [0, 0, 0]), RangeError);
     for (const bad of [{ young: 0 }, { poisson: -1 }, { poisson: 0.5 }, { elasticYield: 0 }, { elasticYield: Infinity }]) {
         await assert.rejects(createVonMises(module, { ...config, ...bad }), RangeError);
     }
+}
+
+{
+    const elastic = { young: 1000, poisson: 0.25 };
+    const cone = { intercept: 4, alpha: 0.1 };
+    const make = options => createDruckerPrager(module, { ...elastic, ...options });
+    const point = await make(cone);
+    const initial = point.state();
+    near(initial.yieldFunction, -4);
+    // Compression increases shear strength. At mean stress -20 the
+    // admissible radius is 4 - 3 * 0.1 * (-20) = 10 Pa.
+    const confined = point.trial([-0.01, -0.01, -0.01, 0.02, 0, 0]);
+    near(confined.meanStress, -20);
+    near(confined.radius, 8);
+    near(confined.yieldFunction, -2);
+    near(confined.dissipated, 0);
+    const apex = point.trial([0.01, 0.01, 0.01, 0, 0, 0]);
+    near(apex.meanStress, cone.intercept / (3 * cone.alpha));
+    near(apex.radius, 0);
+    near(apex.yieldFunction, 0);
+    const shear = new Float64Array([0, 0, 0, 0.02, 0, 0]);
+    const trial = point.trial(shear);
+    assert.deepEqual(point.state(), initial);
+    assert.deepEqual(point.update(shear), trial);
+    near(trial.radius, 4);
+    near(trial.meanStress, 0);
+    near(trial.yieldFunction, 0);
+    near(trial.plastic[3], 0.01);
+    near(trial.dissipated, 0.04);
+    assert.equal(trial.tangent.length, 36);
+    // Nonassociated flow has a nonsymmetric stress derivative.
+    near(trial.tangent[3], 0);
+    near(trial.tangent[18], -200);
+    assert.throws(() => point.update([0, 0, 0, NaN, 0, 0]), RangeError);
+    assert.deepEqual(point.state(), trial);
+    point.reset();
+    assert.deepEqual(point.state(), initial);
+
+    // Check both Mohr-Coulomb fits against the equivalent explicit cone.
+    const cohesion = 4, phi = Math.PI / 6;
+    for (const inner of [true, false]) {
+        const denominator = Math.sqrt(3) * (3 + (inner ? -1 : 1) * Math.sin(phi));
+        const alpha = 2 * Math.sin(phi) / denominator;
+        const intercept = 6 * cohesion * Math.cos(phi) / denominator;
+        const direct = await make({ intercept, alpha, dilatancy: 0.05 });
+        const fitted = await make({ cohesion, phi, dilatancy: 0.05, ...(inner ? {} : { inner }) });
+        const response = fitted.update([0, 0, 0, 0.05, 0, 0]);
+        const expected = direct.update(response.strain);
+        near(response.meanStress, expected.meanStress);
+        near(response.radius, expected.radius);
+        near(response.yieldFunction, 0);
+        assert.ok(response.meanStress < 0);
+    }
+    for (const bad of [
+        {}, { intercept: 1 }, { alpha: 0.1 }, { intercept: 0, alpha: 0 }, { ...cone, intercept: -1 },
+        { ...cone, dilatancy: -0.1 }, { ...cone, dilatancy: 0.11 }, { ...cone, young: 0 },
+        { ...cone, poisson: 0.5 }, { ...cone, cohesion }, { ...cone, phi }, { ...cone, inner: true },
+        { cohesion, phi, inner: 1 }, { cohesion, phi: -0.1 }, { cohesion, phi: Math.PI / 2 },
+        { cohesion: -1, phi }, { cohesion, phi, dilatancy: 1 }, { cohesion: 0, phi: 0 },
+    ]) await assert.rejects(make(bad), RangeError);
 }
 
 const soil = await createSoilNode(module);
@@ -1024,6 +1084,48 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(yielded.material.dissipated, 0.04);
     for (const elasticYield of [0, -1, NaN, Infinity, null]) {
         await assert.rejects(create({ tetrahedra: [{ ...solid, elasticYield }] }), RangeError);
+    }
+
+    // A single network can use all three laws. Distinguish the cone slope
+    // from the outer Rayleigh alpha by prescribing a nonzero apex velocity.
+    const cone = { intercept: 5, alpha: 0.1, dilatancy: 0.04 };
+    const materials = await create({
+        nodes: [0, 2, 4].flatMap(dx => nodes.map(({ position: [x, y, z], fixed }) =>
+            ({ position: [x + dx, y, z], fixed }))),
+        tetrahedra: [
+            solid,
+            { ...solid, ids: [4, 5, 6, 7], alpha: 2, beta: 0.03, druckerPrager: cone },
+            { ...yielding, ids: [8, 9, 10, 11] },
+        ],
+    });
+    materials.initialize({ displacement: [0, 0, 0.02, 0, 0, 0.02, 0, 0, 0.02],
+        velocity: [0, 0, 0, 0, 0, 0.2, 0, 0, 0] });
+    near(materials.solid(0).stress[2], 12);
+    assert.equal(materials.solid(0).material, undefined);
+    near(materials.solid(2).stress[2], 8);
+    const dp = materials.solid(1);
+    const point = await createDruckerPrager(module, { ...solid, ...cone });
+    const response = point.update(dp.strain);
+    near(dp.strain[2], 0.02);
+    near(dp.stress[2], response.stress[2]);
+    near(dp.forces[3][2], -response.stress[2] / 6);
+    near(dp.dampingForces[3][2], -1);
+    near(dp.material.plastic[2], response.plastic[2]);
+    near(dp.strainEnergyDensity, response.elasticEnergy);
+    near(dp.material.dissipated, response.dissipated);
+    assert.ok(dp.material.dissipated > 0);
+    assert.equal(dp.material.tangent.length, 36);
+    materials.step(0.001);
+    const advanced = materials.solid(1);
+    near(advanced.material.dissipated, point.update(advanced.strain).dissipated);
+    materials.initialize();
+    near(materials.solid(1).material.dissipated, 0);
+    const defaultFlow = await create({ tetrahedra: [{ ...solid, druckerPrager: { intercept: 5, alpha: 0.1 } }] });
+    assert.equal(defaultFlow.solid(0).material.dissipated, 0);
+    await assert.rejects(create({ tetrahedra: [{ ...yielding, druckerPrager: cone }] }), RangeError);
+    for (const druckerPrager of [null, {}, { intercept: 0, alpha: 0 }, { ...cone, alpha: NaN },
+        { ...cone, dilatancy: 0.2 }, { ...cone, intercept: -1 }, { cohesion: 2, phi: 0.2 }]) {
+        await assert.rejects(create({ tetrahedra: [{ ...solid, druckerPrager }] }), RangeError);
     }
     for (const bad of [
         { tetrahedra: [] }, { tetrahedra: [null] }, { tetrahedra: [{ ...solid, ids: [0, 1, 2, 4] }] },

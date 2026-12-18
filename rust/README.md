@@ -764,6 +764,26 @@ console.log(unloaded.plastic, unloaded.dissipated);
 - The response includes `strain`, `elastic`, `plastic`, `stress`, `equivalentStress`, `yieldStress`, `elasticEnergy` and cumulative plastic work `dissipated`. Energy densities use J/m³. The flat row-major 6 × 6 `tangent` gives stress derivatives with respect to total strain at fixed prior history. At the yield boundary the implementation uses the elastic branch.
 - Rust provides `plasticity::VonMises` with the same operations and a `plasticity::State` with a two-dimensional tangent.
 
+### Pressure-dependent yielding
+
+Run `node confinement.mjs > confinement.csv` for a direct shear test at 0, 50 and 100 kPa of confining pressure. With zero dilatancy the normal strains remain fixed and the shear strength rises from 24.0 to 58.6 to 93.3 kPa.
+
+```js
+import { createDruckerPrager } from "./chrono.mjs";
+const soil = await createDruckerPrager(source, {
+    young: 50e6, poisson: 0.25, cohesion: 20000,
+    phi: Math.PI / 6, inner: true, dilatancy: 0,
+});
+const sample = soil.update([0, 0, 0, 0.005, 0, 0]);
+console.log(sample.stress[3], sample.meanStress, sample.radius, sample.yieldFunction);
+```
+
+The API shares the von Mises strain convention and history operations. Use `intercept` in Pa and dimensionless `alpha` for a direct cone, or supply Mohr–Coulomb cohesion in Pa and friction angle `phi` in radians from zero up to but excluding π/2. The inner fit (default) uses Chrono's denominator √3 (3 − sin φ). The outer fit uses √3 (3 + sin φ). Rust exposes `plasticity::DruckerPrager::new` and `from_mohr_coulomb`.
+
+Tension is positive. The yield function is `sqrt(J2) + alpha * I1 - intercept`, where `radius` is √J2 and `meanStress` is I1/3. The equivalent von Mises threshold `yieldStress` changes with pressure. The dimensionless flow coefficient `dilatancy` ranges from zero (default) to `alpha` (associated flow). Nonassociated flow can produce a nonsymmetric tangent.
+
+The surface and conversions follow `ChContinuumDruckerPrager`. Rust uses an implicit backward Euler correction on the cone face and a tensile cutoff at the apex even with zero dilatancy. Chrono's C++ incremental approximation can give different loading histories. The model has no hardening or fracture.
+
 ### Plastic deformation in tetrahedral meshes
 
 Run `node plastic-impact.mjs > plastic-impact.csv` for a unit tetrahedron with a clamped base. The initial downward tip velocity drives the element beyond yield. The analytical loading and unloading curves predict 5 mm of peak compression, 1.33 mm of residual compression at zero axial force and 0.64 J of plastic work.
@@ -786,10 +806,14 @@ const { material } = impact.solid(0);
 console.log(material.plastic, material.dissipated);
 ```
 
-- Assign `elasticYield` to individual tetrahedra using the strain convention above. Omit it for elastic elements. Bars and Rayleigh damping remain available. The stiffness-proportional damping term uses the original elastic stiffness.
+- Assign `elasticYield` to individual tetrahedra using the strain convention above. For pressure-dependent yielding, supply `druckerPrager: { intercept: 24000, alpha: 0.23, dilatancy: 0 }` instead. Omit both options for elastic elements. The nested cone slope is independent of the element's Rayleigh coefficient `alpha`. Bars and Rayleigh damping remain available. The stiffness-proportional damping term uses the original elastic stiffness.
 - Each tetrahedron has one constant strain field. `solid(i).strain` reports total engineering strain. A yielding material also exposes `solid(i).material` with the same history and tangent as the standalone point. Multiply `dissipated` by the reference volume to obtain plastic work in joules.
 - Newton iterations use trial responses. A converged substep passes its plastic strain to the next substep. Failure anywhere in `stepRamp` restores the entire starting state. Calling `initialize` clears all previous history and applies the supplied initial deformation once.
 - In Rust, call `Network::from_plastic_mesh(&mesh, options, &damping, &limits)` with one `Option<f64>` per solid. Use `None` for elastic elements. Pass empty slices to disable the corresponding feature across the mesh. `solid_state(i)` reports elastic strain for energy calculations. `solid_plastic_state(i)` provides the complete material response for elements with plasticity enabled.
+
+- To mix laws in Rust, call `Network::from_material_mesh` with one `Option<plasticity::YieldLaw>` per solid. Choose `VonMises(limit)` or `DruckerPrager { intercept, alpha, dilatancy }`. Both return the common material state. The extra pressure diagnostics are available on the standalone Drucker–Prager point.
+
+Run `node pressure-mesh.mjs > pressure-mesh.csv` to compare two tetrahedra sharing a fixed base. A downward velocity compresses the upper element and stretches the lower one. The example checks yield onset, axial forces and peak displacement against analytical predictions.
 
 ### Connected components and frequency response
 

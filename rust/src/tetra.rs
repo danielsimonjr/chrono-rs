@@ -154,8 +154,11 @@ impl Tetra {
         Ok(element)
     }
 
-    pub(crate) fn material_point(&self, limit: f64) -> Result<crate::plasticity::VonMises, Error> {
-        crate::plasticity::VonMises::from_lame(self.lambda, self.mu, limit)
+    pub(crate) fn material_point(
+        &self,
+        law: crate::plasticity::YieldLaw,
+    ) -> Result<crate::plasticity::MaterialPoint, Error> {
+        crate::plasticity::MaterialPoint::from_lame(self.lambda, self.mu, law)
     }
 
     pub fn volume(&self) -> f64 {
