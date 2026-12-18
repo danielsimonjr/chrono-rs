@@ -449,6 +449,54 @@ export async function solveFrame(source, nodes, beams) {
     });
 }
 
+// Solve a square sparse system from zero-based [row, column, value] entries.
+export async function solveSparse(source, { entries, rhs, initial, method = "gmres", tolerance = 1e-10,
+    maxIterations = 1000, restart = 30, precondition = true } = {}) {
+    const solver = ["gmres", "bicgstab"].indexOf(method);
+    const n = rhs?.length;
+    const nnz = entries?.length;
+    const guess = initial !== undefined;
+    check(solver >= 0 && Number.isInteger(n) && n > 0 && n <= 100000);
+    check(Array.isArray(entries) && nnz <= 1000000 && (!guess || initial?.length === n));
+    check(Number.isFinite(tolerance) && tolerance > 0 && typeof precondition === "boolean");
+    check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
+    check(Number.isInteger(restart) && restart >= 0 && restart <= 256);
+    if (solver === 0) check(restart > 0 && n * Math.min(restart, n, maxIterations) <= 4000000);
+
+    const wasm = await instantiate(source);
+    // The byte buffer has no f64 alignment guarantee. Write little-endian
+    // doubles directly into Wasm memory to avoid a second triplet allocation.
+    const size = 8 * (3 * nnz + (guess ? 2 : 1) * n);
+    const offset = wasm.input_buffer(size) >>> 0;
+    check(offset);
+    const input = new DataView(wasm.memory.buffer, offset, size);
+    let cursor = 0;
+    const put = value => {
+        check(Number.isFinite(value));
+        input.setFloat64(cursor, value, true);
+        cursor += 8;
+    };
+    for (let i = 0; i < nnz; i++) {
+        const entry = entries[i];
+        check(entry?.length === 3);
+        put(index(entry[0], n));
+        put(index(entry[1], n));
+        put(entry[2]);
+    }
+    for (let i = 0; i < n; i++) put(rhs[i]);
+    if (guess) for (let i = 0; i < n; i++) put(initial[i]);
+
+    const count = wasm.sparse_solve(solver, n, nnz, guess, tolerance, maxIterations, restart, precondition);
+    if (count < 0) {
+        const errors = ["Invalid sparse solver input or limits", "Invalid sparse matrix entry",
+            "Sparse solver numerical breakdown", "Sparse solver did not converge"];
+        throw new RangeError(errors[-count - 1] ?? "Sparse solver failed");
+    }
+    check(count === n + 2);
+    const result = geometryResult(wasm, count);
+    return { x: result.subarray(2), iterations: result[0], relativeResidual: result[1] };
+}
+
 // The input allocation can grow Wasm memory. Take a view only afterwards.
 function motionInput(wasm, ...vectors) {
     const size = vectors.reduce((n, v) => n + v.length, 0);

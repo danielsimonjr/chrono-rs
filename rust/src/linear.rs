@@ -1,9 +1,19 @@
-//! Sparse linear solves for symmetric systems.
+//! Sparse linear solves for symmetric and nonsymmetric systems.
 //!
 //! Uses the matrix-vector and diagonal preconditioning approach of Chrono's
 //! `ChIterativeSolverLS` with compressed sparse row (CSR) storage. Use
 //! [CsrMatrix::solve] for positive definite matrices and
-//! [CsrMatrix::solve_minres] for indefinite systems such as constrained dynamics.
+//! [CsrMatrix::solve_minres] for symmetric indefinite systems such as constrained dynamics.
+//! [CsrMatrix::solve_krylov] also accepts nonsymmetric matrices.
+
+mod bicgstab;
+mod gmres;
+mod krylov;
+pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
+
+fn norm(values: &[f64]) -> f64 {
+    values.iter().fold(0., |r, &v| r.hypot(v))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinearError {
@@ -104,7 +114,7 @@ impl CsrMatrix {
         }
     }
 
-    fn validate(
+    fn validate_input(
         &self,
         rhs: &[f64],
         tolerance: f64,
@@ -119,7 +129,17 @@ impl CsrMatrix {
         {
             return Err(LinearError::InvalidInput);
         }
-        for i in 0..n {
+        Ok(())
+    }
+
+    fn validate(
+        &self,
+        rhs: &[f64],
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> Result<(), LinearError> {
+        self.validate_input(rhs, tolerance, max_iterations)?;
+        for i in 0..rhs.len() {
             for k in self.offsets[i]..self.offsets[i + 1] {
                 let a = self.values[k];
                 let b = self.entry(self.columns[k], i);

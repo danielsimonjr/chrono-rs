@@ -36,6 +36,8 @@ jobs:
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node transport.mjs > ../transport.csv
+          (cd .. && cargo run --locked --example transport -- transport.csv)
           node rebound.mjs > ../rebound.csv
           node coast.mjs > ../coast.csv
           node shear.mjs > ../shear.csv

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -116,6 +116,35 @@ const frame = await solveFrame(module, [
 ], [{ a: 0, b: 1, up: [0, 1, 0], ea: 1e6, gj: 100, eiy: 200, eiz: 400 }]);
 near(frame[1].translation[1], -0.02);
 near(frame[1].rotation[2], -0.015);
+
+{
+    // Unsorted triplets, including a repeated diagonal coordinate.
+    const entries = [[1, 1, 3], [0, 0, 1], [0, 1, 1], [1, 0, 2], [0, 0, 3]];
+    const rhs = new Float64Array([6, 8]);
+    const solve = options => solveSparse(module, { entries, rhs, ...options });
+    for (const options of [{}, { method: "bicgstab", precondition: false, restart: 0 }]) {
+        const { x, iterations, relativeResidual } = await solve(options);
+        assert.ok(x instanceof Float64Array && x.length === 2);
+        near(x[0], 1);
+        near(x[1], 2);
+        assert.ok(Number.isInteger(iterations) && iterations > 0);
+        assert.ok(relativeResidual >= 0 && relativeResidual <= 1e-10);
+        const exact = await solve({ ...options, initial: new Float64Array([1, 2]) });
+        assert.equal(exact.iterations, 0);
+        assert.deepEqual(exact.x, new Float64Array([1, 2]));
+    }
+    await assert.rejects(solve({ maxIterations: 1 }), /did not converge/);
+    await assert.rejects(solve({ entries: [], precondition: false }), /numerical breakdown/);
+    await assert.rejects(solve({ entries: [[0, 0, 1e308], [0, 0, 1e308]] }), /matrix entry/);
+    for (const invalid of [
+        { entries: [[-1, 0, 1]] }, { entries: [[1, 2, 1]] }, { entries: [[0.5, 0, 1]] },
+        { entries: [[0, 0, Infinity]] }, { entries: [[0, 0]] }, { entries: new Array(1000001) },
+        { rhs: [] }, { rhs: [6, NaN] }, { rhs: new Float64Array(100001) },
+        { initial: [1] }, { initial: [1, Infinity] }, { method: "unknown" },
+        { tolerance: 0 }, { precondition: 1 }, { maxIterations: 100001 }, { maxIterations: 1.5 },
+        { restart: 0 }, { restart: 257 }, { restart: 50, rhs: new Float64Array(100000) },
+    ]) await assert.rejects(solve(invalid), RangeError);
+}
 
 const fluid = await createFluid(module, {
     h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001, gravity: [0, 0, -10],

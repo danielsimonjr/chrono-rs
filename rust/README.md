@@ -428,6 +428,27 @@ cargo run --locked --example checkpoint -- verify target/wasm.bin
 
 The final command checks the returned state and another 80 native steps against an uninterrupted reference. Cross-platform trigonometric rounding can produce small differences.
 
+### Nonsymmetric sparse systems
+
+Run `node transport.mjs > transport.csv` in the package to solve steady advection and diffusion on four grids. The example compares restarted GMRES and BiCGSTAB against an analytical concentration profile and checks flux balance. From the source root, run `cargo run --locked --example transport -- path/to/transport.csv` to compare the WebAssembly profiles with native Rust.
+
+```js
+import { solveSparse } from "./chrono.mjs";
+const result = await solveSparse(source, {
+    entries: [[0, 0, 4], [0, 1, -1], [1, 0, 2], [1, 1, 3]],
+    rhs: [2, 8], initial: [0, 0],
+    method: "gmres", restart: 30, precondition: true,
+    tolerance: 1e-10, maxIterations: 1000,
+});
+console.log(result.x, result.iterations, result.relativeResidual); // x ≈ [1, 2]
+```
+
+- Supply zero-based row, column and value triplets for a real square matrix. The right-hand side determines its size. Duplicate entries add together. Both solvers accept an optional initial vector. The zero right-hand side returns a zero solution.
+- The example shows the defaults. Set `method: "bicgstab"` for a fixed number of workspace vectors. GMRES retains up to `restart` basis vectors, with the iteration budget shared across restarts. Right diagonal preconditioning uses unit scaling when a diagonal magnitude is at most 10⁻⁹, following `ChIterativeSolverLS.cpp`.
+- The returned relative residual is the Euclidean norm of `rhs - A*x` divided by the norm of `rhs`, with zero defined for a zero load. Invalid inputs, numerical breakdown and iteration exhaustion throw a RangeError. BiCGSTAB can break down even for nonsingular matrices. Try GMRES in that case.
+- The WebAssembly interface accepts up to 100,000 unknowns, 1,000,000 triplets and 100,000 iterations. GMRES allows a restart size from 1 to 256 and up to 4,000,000 entries in the basis, counting the smaller of restart size, dimension and iteration budget.
+- Native Rust exposes `linear::CsrMatrix::from_triplets` and `solve_krylov(rhs, initial, options)` with `KrylovOptions`, `KrylovMethod` and `KrylovSolution`. Existing conjugate gradient and MINRES methods still check symmetry.
+
 ### Truss analysis
 
 Use an independent mesh for pin-jointed bars. This example loads a node restrained in all three directions.
@@ -766,7 +787,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
-| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein and sparse MINRES | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
+| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES and BiCGSTAB | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Linear systems up to 256 coordinates per component and assembled model. No floating reference frames or nonlinear static correction. |

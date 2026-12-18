@@ -145,6 +145,7 @@ mod emitter;
 mod fluid;
 mod geometry;
 mod hydraulic;
+mod linear;
 mod loads;
 mod mesh;
 mod mesh_io;
