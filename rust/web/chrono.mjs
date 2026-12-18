@@ -1383,3 +1383,62 @@ export async function parseUrdf(source, text, assets = new Map()) {
         },
     };
 }
+
+// Prescribed cylinder speed or a translating mass coupled at each RK4 stage.
+export async function createHydraulic(source, config = {}) {
+    const wasm = await instantiate(source);
+    const defaults = geometryResult(wasm, wasm.hydraulic_query(3));
+    const { pump = defaults[0], tank = defaults[1], oilBulk = defaults[2],
+        hoseBulk = defaults[3], cylinderBulk = defaults[4], hoses = defaults.slice(5, 8),
+        cylinder = {}, valve = {}, throttle = false } = config;
+    check(typeof throttle === "boolean" || (throttle && typeof throttle === "object"));
+    const { pistonDiameter = defaults[8], rodDiameter = defaults[9],
+        lengths = defaults.slice(10, 12) } = cylinder;
+    const { limit = defaults[12], deadZone = defaults[13], frequency = defaults[14],
+        nominalFlow = defaults[15], nominalDrop = defaults[16] } = valve;
+    const throttleConfig = typeof throttle === "object" ? throttle : {};
+    const { diameter = defaults[18], density = defaults[19], limit: throttleLimit = defaults[20],
+        discharge = defaults[21] } = throttleConfig;
+    check(lengths?.length === 2);
+    const params = [pump, tank, oilBulk, hoseBulk, cylinderBulk, ...vector(hoses),
+        pistonDiameter, rodDiameter, lengths[0], lengths[1], limit, deadZone, frequency,
+        nominalFlow, nominalDrop, Number(Boolean(throttle)), diameter, density, throttleLimit, discharge];
+    check(params.every(Number.isFinite));
+
+    function query(mode, state, command, dt, load) {
+        const { spool, pressure, stroke, speed } = state;
+        const args = [spool, ...vector(pressure), stroke, speed, command, dt];
+        if (load !== undefined) {
+            const { mass, force = 0, stiffness = 0, damping = 0 } = load;
+            args.push(mass, force, stiffness, damping);
+        }
+        check(args.every(Number.isFinite));
+        const ptr = wasm.hydraulic_input() >>> 0;
+        const input = new Float64Array(wasm.memory.buffer, ptr, 34);
+        input.set(params);
+        input.set(args, 22);
+        const n = wasm.hydraulic_query(mode);
+        if (n < 0) {
+            const offset = wasm.diagnostic_buffer() >>> 0;
+            throw new RangeError(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, offset, -n)));
+        }
+        return geometryResult(wasm, n);
+    }
+
+    function initial() {
+        return { spool: defaults[22], pressure: Array.from(defaults.slice(23, 26)), stroke: 0, speed: 0 };
+    }
+    query(0, initial(), 0, 0);
+    return {
+        initial,
+        evaluate(state, command = 0) {
+            const values = query(0, state, command, 0);
+            return { force: values[0], flows: Array.from(values.slice(1, 3)),
+                throttleFlow: values[3], spoolRate: values[4], pressureRates: Array.from(values.slice(5)) };
+        },
+        step(state, command, dt, load) {
+            const values = query(load === undefined ? 1 : 2, state, command, dt, load);
+            return { spool: values[0], pressure: Array.from(values.slice(1, 4)), stroke: values[4], speed: values[5] };
+        },
+    };
+}

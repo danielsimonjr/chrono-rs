@@ -42,8 +42,11 @@ const fs = require("node:fs");
         assert.equal(await time.textContent(), "0.001 s");
         // Load the packaged robot through browser fetch and exercise both solvers.
         const error = await page.evaluate(async () => {
-            const { parseUrdf, parseCollada } = await import("./chrono.mjs");
+            const { parseUrdf, parseCollada, createHydraulic } = await import("./chrono.mjs");
             const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+            const cylinder = await createHydraulic(source);
+            const motion = cylinder.step(cylinder.initial(), 0.6, 0.0001, { mass: 150 });
+            if (!(motion.spool > 0 && motion.speed < 0)) throw Error("invalid hydraulic step");
             const tip = await (await fetch("./l_finger_tip.dae")).arrayBuffer();
             const mesh = await parseCollada(source, tip);
             if (mesh.indices.length !== 3000 || mesh.positions.length !== 1506) throw Error("invalid DAE mesh");

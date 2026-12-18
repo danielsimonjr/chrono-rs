@@ -119,3 +119,9 @@ pub extern "C" fn path_query(nearest: bool, x: f64, y: f64, z: f64) -> usize {
         })
     })
 }
+
+/// Read diagnostics returned through the shared input byte buffer.
+#[no_mangle]
+pub extern "C" fn diagnostic_buffer() -> *const u8 {
+    INPUT.with_borrow(|bytes| bytes.as_ptr())
+}

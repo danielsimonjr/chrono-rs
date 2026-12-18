@@ -103,6 +103,31 @@ Capsules interact with spheres, oriented boxes and other capsules. Parallel cont
 
 Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
 
+### Hydraulic cylinders and valves
+
+Run `node hydraulic.mjs > hydraulic.csv` in the package to extend and retract a cylinder lifting a 150 kg mass. The command reverses at 0.12 s. The script checks the spool response against the exact first-order solution, compares two time steps and checks the load impulse against the change in momentum.
+
+```js
+import { createHydraulic } from "./chrono.mjs";
+const actuator = await createHydraulic(source);
+const load = { mass: 150, force: -150 * 9.81, stiffness: 1e5, damping: 4000 };
+let state = actuator.initial();
+for (let i = 0; i < 1200; ++i) {
+    state = actuator.step(state, 0.6, 0.0001, load);
+}
+console.log(state.stroke, state.speed, actuator.evaluate(state, 0.6).force);
+```
+
+- `initial()` returns an independent state. Stroke and speed start at zero. Positive motion extends the rod. The normalized spool starts at zero and the piston, rod and optional line pressures start at 3.3 MPa, 4.4 MPa and zero. Supply all three pressure entries in pascals even when the line is inactive.
+- `evaluate(state, command)` returns cylinder force in N, two valve flows and throttle flow in m³/s, spool rate in 1/s and three pressure rates in Pa/s. A positive first flow enters the piston chamber. A positive second flow leaves the rod chamber. Commands are clamped to the interval from −1 to 1.
+- `step(state, command, dt)` advances stroke in metres at the supplied constant speed in m/s and integrates the pressures and spool. Passing a fourth argument couples a translating mass in kg. External force in N is positive for extension. A spring in N/m opposes displacement from zero stroke and a damper in N·s/m opposes velocity. All three load terms default to zero.
+- Set `pump`, `tank`, `oilBulk`, `hoseBulk` and `cylinderBulk` in Pa and `hoses` as three volumes in m³. The optional `cylinder` object accepts `pistonDiameter`, `rodDiameter` and two initial chamber `lengths` in metres. The last 8 mm of travel engage the end dampers. Steps that close either chamber completely are rejected.
+- The `valve` object accepts `frequency` in Hz, normalized `deadZone`, `nominalFlow` in m³/s, `nominalDrop` and linearization `limit` in Pa. The default is a 35 Hz valve rated at 24 L/min at 35 bar. The dead zone uses the C++ constructor value of 0.000001.
+- The default model follows `ChHydraulicActuator2`. Set `throttle: true` for `ChHydraulicActuator3` or pass an object with `diameter` in metres, oil `density` in kg/m³, pressure `limit` in Pa and dimensionless `discharge`. As in the C++ equations, the third pressure responds to the valve and throttle flow imbalance without changing the first two pressure rates.
+- Both modes use explicit fourth-order Runge–Kutta with a constant command during each step. Stiff hydraulic lines may require very small steps. Check convergence by halving the time step. The model has no cavitation or pressure relief and can produce negative pressures.
+
+Native Rust exposes `hydraulic::Actuator`, `State`, `Load`, `Cylinder`, `Valve` and `Throttle`. Pass stroke and speed separately to `evaluate`, `step` and `step_mass`. The prescribed-speed method returns only the hydraulic state. The coupled method returns the updated hydraulic state, stroke and speed. The native integration tests use eight C++ reference cases for each actuator variant.
+
 ### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.
@@ -681,6 +706,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | geometry, collision | Sphere, cuboid and capsule properties, bounds and queries | Linear penalty or non-smooth impulses with Coulomb friction. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
+| hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion or one translating load. No direct attachment to rigid bodies. |
 | solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein and sparse MINRES | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |

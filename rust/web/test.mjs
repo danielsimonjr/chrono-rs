@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -1091,5 +1091,39 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
         assert.throws(() => pose.selfLoads({ selfContact: { ...selfContact, pairs: invalid } }));
     }
     assert.throws(() => pose.step(0.001, { selfContact: { ...selfContact, stiffness: -1 } }));
+}
+{
+    const two = await createHydraulic(module);
+    const three = await createHydraulic(module, { throttle: true });
+    const state = { ...two.initial(), spool: 0.75, stroke: 0.02, speed: 0.1 };
+    state.pressure[2] = 5.3e6;
+    const result = three.evaluate(state, 2);
+    // Same reference point as the C++ hydraulic circuit regression test.
+    near(result.force, -11295.906969605789);
+    near(result.spoolRate, 54.977871437821378);
+    near(result.throttleFlow, 0.0015516826421320784);
+    near(result.flows[0], 0.00033252282413607137);
+    near(result.pressureRates[2] / -3529704163.277379, 1);
+    const simple = two.evaluate(state, 1);
+    assert.deepEqual(simple.pressureRates.slice(0, 2), result.pressureRates.slice(0, 2));
+    near(simple.pressureRates[2], 0);
+    const prescribed = two.step(state, 1, 0.0001);
+    near(prescribed.stroke, 0.02001);
+    near(prescribed.speed, 0.1);
+    near(prescribed.pressure[2], state.pressure[2]);
+    near(state.stroke, 0.02);
+    const mass = two.step(state, 1, 0.0001, { mass: 200 });
+    assert.ok(mass.speed < state.speed);
+    const custom = await createHydraulic(module, {
+        cylinder: { rodDiameter: 0 }, valve: { frequency: 10 }, throttle: { diameter: 0.003 },
+    });
+    near(custom.evaluate(custom.initial(), 1).spoolRate, 20 * Math.PI);
+    near(custom.evaluate(state).throttleFlow, result.throttleFlow / 4);
+    assert.throws(() => two.step(state, 0, -1));
+    assert.throws(() => two.step(state, 0, 0.01, { mass: 0 }));
+    assert.throws(() => two.evaluate({ ...state, stroke: 0.16 }));
+    await assert.rejects(createHydraulic(module, { oilBulk: 0 }));
+    await assert.rejects(createHydraulic(module, { cylinder: { rodDiameter: 0.09 } }));
+    assert.deepEqual(two.evaluate(state, 1), simple);
 }
 console.log("WebAssembly simulation checks passed");
