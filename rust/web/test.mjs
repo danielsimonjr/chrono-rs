@@ -1058,6 +1058,93 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(damped.state().nodes[0].force[0], 0.06);
     assert.equal("pendingBreaks" in initial, false);
     assert.throws(() => damped.linearState(), RangeError);
+    assert.throws(() => damped.liquidState(), RangeError);
+
+    const liquidPair = options => createPeridynamics(module, {
+        nodes: [anchor, { ...tip, position: [0.5, 0, 0], volume: 2 }],
+        density: 2, horizon: 1, liquid: {}, ...options,
+    });
+    const water = await liquidPair();
+    const properties = water.liquidState();
+    // Include the self contribution and weight the neighbor by its mass.
+    const selfWeight = 315 / (64 * Math.PI);
+    const weight = selfWeight * (1 - 0.5 ** 2) ** 3;
+    for (const [i, mass] of [2, 4].entries()) {
+        const density = mass * selfWeight + (6 - mass) * weight;
+        near(properties[i].density, density);
+        near(properties[i].pressure, 100 * (density - 2));
+        near(properties[i].volume, mass / density);
+    }
+    assert.deepEqual(water.state().bonds, []);
+    assert.throws(() => water.linearState(), RangeError);
+    const defaults = await liquidPair({ liquid: { pressureStiffness: 100, viscosity: 0.01 } });
+    assert.deepEqual(defaults.state(), water.state());
+    const viscous = await liquidPair({ liquid: { pressureStiffness: 0, viscosity: 2 } });
+    const drag = properties[0].volume * properties[1].volume * 45 / Math.PI;
+    near(viscous.state().nodes[0].force[0], drag);
+    near(viscous.state().nodes[1].force[0], -drag);
+    // With pressure and viscosity disabled, a moving sample crosses
+    // the horizon twice and its density follows the current neighbors.
+    const crossing = await liquidPair({ nodes: [anchor, { ...tip, position: [-1.5, 0, 0] }],
+        liquid: { viscosity: 0, pressureStiffness: 0 } });
+    const isolated = crossing.liquidState();
+    const together = 2 * (selfWeight + weight);
+    for (const expected of [together, together, 2 * selfWeight]) {
+        assert.equal(crossing.step(1), 0);
+        for (const sample of crossing.liquidState()) {
+            near(sample.density, expected);
+            near(sample.volume, 2 / expected);
+            near(sample.pressure, 0);
+        }
+        assert.deepEqual(crossing.state().bonds, []);
+    }
+    assert.deepEqual(crossing.liquidState(), isolated);
+    for (const liquid of [false, null, [], { viscosity: -1 }, { viscosity: NaN },
+        { pressureStiffness: -1 }, { pressureStiffness: Infinity }]) {
+        await assert.rejects(liquidPair({ liquid }), RangeError);
+    }
+    for (const invalid of [{ springs: {} }, { young: 10 }, { damping: 0 }, { maxStretch: 0 },
+        { implicit: {} }, { linearElastic: { poisson: 0.25 } }, { normalization: "reference" }]) {
+        await assert.rejects(liquidPair(invalid), RangeError);
+    }
+
+    const springPair = options => createPeridynamics(module, {
+        nodes: [anchor, tip], density: 2, horizon: 1.5, springs: {}, ...options,
+    });
+    const spring = await springPair({ nodes: [anchor, { ...tip, volume: 2 }] });
+    near(spring.state().nodes[0].force[0], 10);
+    spring.step(0.1);
+    const sprung = spring.state();
+    // Initial damper force slows the 4 kg tip to 0.75 m/s. Spring and
+    // damper each supply 7.5 N, independent of node volume.
+    near(sprung.nodes[1].velocity[0], 0.75);
+    near(sprung.nodes[0].force[0], 15);
+    near(sprung.nodes[1].force[0], -15);
+    near(spring.energy().elastic, 50 * 0.075 ** 2);
+    assert.throws(() => spring.linearState(), RangeError);
+    const transverse = await springPair({ nodes: [anchor, { ...tip, velocity: [0, 2, 0] }] });
+    near(transverse.state().nodes[0].force[0], 0);
+    const fragile = await springPair({ springs: { stiffness: 16, damping: 0, maxStretch: 0.125 } });
+    assert.equal(fragile.step(0.125), 0);
+    near(fragile.state().nodes[0].force[0], 2);
+    near(fragile.energy().elastic, 0.125);
+    assert.equal(fragile.step(0.125), 0);
+    const failed = fragile.state();
+    assert.equal(failed.pendingFractures, 1);
+    assert.equal(failed.bonds[0].broken, false);
+    near(failed.nodes[1].force[0], 0);
+    near(failed.elasticEnergy, 0);
+    assert.equal(fragile.step(0.125), 1);
+    assert.equal(fragile.state().bonds[0].broken, true);
+    near(fragile.state().nodes[1].velocity[0], 0.875);
+    for (const springs of [null, true, [], { stiffness: 0 }, { stiffness: Infinity }, { damping: -1 },
+        { damping: NaN }, { maxStretch: -1 }, { maxStretch: null }, { maxStretch: Infinity }]) {
+        await assert.rejects(springPair({ springs }), RangeError);
+    }
+    for (const invalid of [{ young: 10 }, { damping: 0 }, { maxStretch: 0 }, { implicit: {} },
+        { linearElastic: { poisson: 0.25 } }, { normalization: "reference" }]) {
+        await assert.rejects(springPair(invalid), RangeError);
+    }
 
     // E=12 and nu=1/8 give K=G=16/3. A single bond has zero
     // deviatoric extension, so its stiffness is 9 K (Va + Vb) / 2.

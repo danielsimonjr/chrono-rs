@@ -1,10 +1,10 @@
-//! Transactional explicit and implicit advancement of a bond-based solid.
+//! Transactional explicit and implicit advancement of a particle system.
 use super::*;
 
 impl System {
     /// Advance by `dt` seconds and return the number of newly broken bonds.
     /// Supply either no external loads or one world-space force (N) per node.
-    /// Gravity is applied separately. Explicit bonds contribute one final force
+    /// Gravity is applied separately. Explicit micro-brittle bonds contribute one final force
     /// before breaking. Implicit damage changes the current constraint:
     /// fractured bonds carry only compression and broken bonds are omitted.
     ///
@@ -77,7 +77,7 @@ impl System {
                 node.velocity = Vec3::ZERO;
                 continue;
             }
-            let mass = self.material.density * node.volume;
+            let mass = self.density() * node.volume;
             if !mass.is_finite() || mass <= 0. {
                 return Err(Error::NumericalFailure);
             }

@@ -703,29 +703,51 @@ function packObstacles(obstacles) {
     return data;
 }
 
-// Bond-based or state-based peridynamics. Loads are packed XYZ forces in node
+// Solid or liquid peridynamics. Loads are packed XYZ forces in node
 // order. The reported forces are internal and exclude both loads and gravity.
 export async function createPeridynamics(source, { nodes, young, density, horizon,
     damping, maxStretch, gravity = [0, 0, 0], normalization = "intact",
-    implicit, contact, obstacles, linearElastic } = {}) {
+    implicit, contact, obstacles, linearElastic, springs, liquid } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
-    const properties = [young, density, horizon];
-    check(properties.every(x => Number.isFinite(x) && x > 0));
+    check([density, horizon].every(x => Number.isFinite(x) && x > 0));
+    let properties, constructor;
     const useImplicit = implicit !== undefined;
     const linear = linearElastic !== undefined;
-    if (linear) {
+    const fluid = liquid !== undefined;
+    if (springs !== undefined || fluid) {
+        check(!linear && !useImplicit && normalization === "intact");
+        check(young === undefined && damping === undefined && maxStretch === undefined);
+    } else {
+        check(Number.isFinite(young) && young > 0);
+    }
+    if (fluid) {
+        check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
+        const { viscosity = 0.01, pressureStiffness = 100 } = liquid;
+        check([viscosity, pressureStiffness].every(x => Number.isFinite(x) && x >= 0));
+        constructor = "peri_new_liquid";
+        properties = [density, horizon, viscosity, pressureStiffness];
+    } else if (springs !== undefined) {
+        check(springs && typeof springs === "object" && !Array.isArray(springs));
+        const { stiffness = 100, damping: viscous = 10, maxStretch: limit } = springs;
+        check(Number.isFinite(stiffness) && stiffness > 0 && Number.isFinite(viscous) && viscous >= 0);
+        check(limit === undefined || (Number.isFinite(limit) && limit >= 0));
+        constructor = "peri_new_springs";
+        properties = [density, horizon, stiffness, viscous, limit ?? -1];
+    } else if (linear) {
         check(linearElastic && typeof linearElastic === "object" && !Array.isArray(linearElastic));
         check(!useImplicit && normalization === "intact" && maxStretch === undefined);
         check(damping === undefined || damping === 0);
         const { poisson } = linearElastic;
         check(Number.isFinite(poisson) && poisson > -1 && poisson < 0.5);
-        properties.push(poisson);
+        constructor = "peri_new_linear";
+        properties = [young, density, horizon, poisson];
     } else {
         if (damping === undefined) damping = 0.001;
         if (maxStretch === undefined) maxStretch = 1e30;
         check(Number.isFinite(damping) && damping >= 0 && Number.isFinite(maxStretch) && maxStretch >= 0);
-        properties.push(damping, maxStretch);
+        constructor = useImplicit ? "peri_new_implicit" : "peri_new";
+        properties = [young, density, horizon, damping, maxStretch];
     }
     properties.push(...vector(gravity));
     if (useImplicit) {
@@ -755,9 +777,8 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     }
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
-    const build = linear ? wasm.peri_new_linear : useImplicit ? wasm.peri_new_implicit : wasm.peri_new;
     const read = useImplicit ? wasm.peri_state_implicit : wasm.peri_state;
-    const bonds = build(...properties);
+    const bonds = wasm[constructor](...properties);
     check(bonds >= 0);
     if (normalization === "reference") check(wasm.peri_normalization(1) === 0);
     if (flags) {
@@ -779,6 +800,15 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             if (broken === -2) throw new RangeError("Peridynamics solver did not converge");
             check(broken >= 0);
             return broken;
+        },
+        liquidState() {
+            check(fluid);
+            const size = wasm.peri_liquid_state();
+            check(size === 3 * n);
+            const data = geometryResult(wasm, size);
+            return Array.from({ length: n }, (_, i) => ({
+                density: data[3 * i], pressure: data[3 * i + 1], volume: data[3 * i + 2],
+            }));
         },
         linearState() {
             check(linear);

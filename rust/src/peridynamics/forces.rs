@@ -26,26 +26,28 @@ pub(super) fn intact_volumes(model: &System) -> Result<Vec<f64>, Error> {
     Ok(family)
 }
 
-pub(super) fn stiffness(model: &System, bond: &Bond, family: &[f64]) -> f64 {
+pub(super) fn stiffness(model: &System, bond: &Bond, family: &[f64], young: f64) -> f64 {
     // Ganzenmueller's modified PMB model. With nu=1/4, 9 K = 6 E.
     // Combine the volume weights with the normalization before
     // multiplying by the modulus, avoiding the product Va * Vb.
     let a = model.nodes[bond.a].volume;
     let b = model.nodes[bond.b].volume;
     let weight = (a / family[bond.a]) * b + (b / family[bond.b]) * a;
-    6. * (model.material.young / bond.rest) * (weight / bond.rest)
+    6. * (young / bond.rest) * (weight / bond.rest)
 }
 
 pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
-    if let Some(law) = &model.linear {
-        return linear::evaluate(model, law);
-    }
+    let material = match &model.law {
+        Law::Linear(law) => return linear::evaluate(model, law),
+        Law::Springs(law) => return springs::evaluate(model, law),
+        Law::Liquid(law, horizon) => return liquid::evaluate(model, law, *horizon),
+        Law::Brittle(law) => law,
+    };
     let family = family(model)?;
     let mut breaks = Vec::new();
     let mut forces = vec![Vec3::ZERO; model.nodes.len()];
     let mut fractures = Vec::new();
     let mut elastic_energy = 0.;
-    let material = &model.material;
     for (index, bond) in model.bonds.iter().enumerate() {
         if bond.broken {
             continue;
@@ -78,7 +80,7 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
             // Explicit bonds exert one final force in the breaking step.
             breaks.push(index);
         }
-        let k = stiffness(model, bond, &family);
+        let k = stiffness(model, bond, &family, material.young);
         let mut tension = k * (extension + material.damping * speed);
         if !tension.is_finite() {
             return Err(Error::NumericalFailure);
@@ -98,6 +100,7 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
         return Err(Error::NumericalFailure);
     }
     Ok(Response {
+        liquid: Vec::new(),
         fields: Vec::new(),
         forces,
         fractures,

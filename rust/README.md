@@ -858,11 +858,43 @@ const { nodes, bonds, elasticEnergy } = sample.state();
 console.log(nodes[1].position, bonds[0].broken, elasticEnergy);
 ```
 
-- Initial positions define the stress-free reference cloud. Every distinct pair at or within the horizon (m) gets a permanent index. Coincident initial points are invalid. Node mass equals density (kg/m³) times reference volume (m³). Fixed nodes have zero velocity. Wasm supports up to 100,000 nodes and 1,000,000 initial bonds.
+- For solids, initial positions define the stress-free reference cloud. Every distinct pair at or within the horizon (m) gets a permanent index. Coincident initial points are invalid. Node mass equals density (kg/m³) times reference volume (m³). Fixed nodes have zero velocity. Wasm supports up to 100,000 nodes and 1,000,000 initial bonds or current liquid pairs.
 - The modified micro-brittle law follows `ChMatterPeriBB` with Poisson's ratio 1/4. For initial length L, volumes V and neighborhood volumes W including each node itself, the stiffness is `6 E Va Vb (1/Wa + 1/Wb) / L²`. Axial damping equals stiffness times `damping` (default 0.001 s). The default relative tensile stretch limit is 1e30.
 - By default, `step(dt, loads)` uses symplectic Euler. Choose a small stable time step in seconds. Optional loads are a flat XYZ force array in newtons per node. Gravity defaults to zero. The return value counts newly broken bonds.
-- `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. In explicit mode, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and by default the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Enable contact as described below to detect collisions between fragments.
+- `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. For explicit micro-brittle bonds, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and by default the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Enable contact as described below to detect collisions between fragments.
 - Rust exposes `peridynamics::System::new(nodes, material, horizon, gravity)`, `step(dt, loads)` with a slice of force vectors, and the cached `response()`. Invalid steps leave the full state unchanged.
+
+#### Axial springs and dashpots
+
+Run `node spring-chain.mjs > spring-chain.csv` to compare a nine-node chain against the discrete solution for two vibration modes. The example checks displacement, speed, force and stored energy at 401 sample times.
+
+```js
+const chain = await createPeridynamics(bytes, {
+    nodes, density: 1000, horizon: 0.11,
+    springs: { stiffness: 10000, damping: 10, maxStretch: 0.05 }
+});
+```
+
+Rust exposes `System::new_springs(nodes, springs, horizon, gravity)` with a `peridynamics::Springs` material. Each initial neighbor pair follows `ChMatterPeriSprings`. Tension equals stiffness (default 100 N/m in JS) times extension plus damping (default 10 N·s/m) times axial relative speed. This explicit model uses constant bond coefficients. Omit `maxStretch` (Rust `max_stretch: None`) for unbreakable springs.
+
+When extension divided by rest length exceeds the limit, the spring immediately contributes zero force and energy. The next successful step commits the break and marks both endpoints as boundary nodes. Two details differ from C++ `ChMatterPeriSpringsBreakable`. Rust accumulates equal and opposite forces in newtons without dividing by particle volume, and breaking a spring preserves the forces from all other springs at both endpoints.
+
+#### Experimental compressible liquid
+
+Run `node liquid.mjs > liquid.csv` to follow three sliding layers of particles. The example disables pressure to isolate viscous dissipation. It checks density against a direct sum over all 27 particles, tracks momentum and compares the loss of kinetic energy with discrete viscous work.
+
+```js
+const fluid = await createPeridynamics(bytes, {
+    nodes, density: 1000, horizon: 0.04,
+    liquid: { viscosity: 0.01, pressureStiffness: 100 }
+});
+fluid.step(0.0001);
+const fields = fluid.liquidState();
+```
+
+Rust exposes `System::new_liquid(nodes, Liquid { density, viscosity, pressure_stiffness }, horizon, gravity)` and `response().liquid`. Each particle reports current density (kg/m³), gauge pressure (Pa) and volume (m³). Mass stays fixed at reference density times initial volume. The values above show the JS defaults for dynamic viscosity (Pa·s) and pressure stiffness (m²/s²). Both must be nonnegative. Each explicit step rebuilds the neighbor list within the horizon. There are no permanent bonds. Choose a time step small enough to resolve pressure waves and viscous relaxation. The energy report excludes fluid compression energy.
+
+The C++ `demo_PERI_fluid` disables its untested `ChMatterPeriLiquid` simulation. This adaptation makes several changes. The poly6 sum includes the particle itself and weights each neighbor by its own mass, keeping isolated densities positive. Pressure equals stiffness times the difference between local and reference densities, including negative pressures below the reference density. The pressure gradient uses a unit direction. Both pressure and viscosity multiply the two current particle volumes and apply equal and opposite forces in newtons. Viscosity opposes relative motion. These changes affect numerical results.
 
 #### State-based linear elasticity
 
@@ -1185,7 +1217,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
-| chrono_peridynamics | Bond-based brittle fracture, state-based linear elasticity, particle clouds and contact | One homogeneous material and horizon. Damping, fracture and implicit steps are available for bond-based materials. |
+| chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |

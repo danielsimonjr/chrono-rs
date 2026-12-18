@@ -1,6 +1,6 @@
 //! Bond-based and ordinary state-based peridynamics.
 //!
-//! The initial positions define the stress-free configuration. The reference
+//! For solids the initial positions define the stress-free configuration. The reference
 //! neighborhood is fixed except for irreversible tensile fractures. Broken
 //! bonds keep their indices so clients can track damage across steps.
 use crate::{math::Vec3, neighbors::NeighborGrid};
@@ -12,8 +12,10 @@ pub use fill::{Cloud, Fill, Shape};
 mod forces;
 mod implicit;
 mod linear;
+mod liquid;
 mod obstacle;
 pub use obstacle::Obstacle;
+mod springs;
 mod step;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +119,65 @@ pub struct Energy {
     pub total: f64,
 }
 
+/// Identical axial springs joining every pair within the reference horizon.
+/// Stiffness (N/m) and damping (N s/m) apply directly to each bond.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Springs {
+    /// Mass per unit volume, kg/m³.
+    pub density: f64,
+    pub stiffness: f64,
+    pub damping: f64,
+    /// Optional tensile extension limit as a fraction of reference length.
+    pub max_stretch: Option<f64>,
+}
+
+/// Experimental weakly compressible liquid inspired by ChMatterPeriLiquid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Liquid {
+    /// Reference density (kg/m³).
+    pub density: f64,
+    /// Dynamic viscosity (Pa s).
+    pub viscosity: f64,
+    /// Pressure change per unit density change (m²/s²).
+    pub pressure_stiffness: f64,
+}
+
+/// Current liquid properties. Reference volumes and particle masses stay fixed.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LiquidState {
+    /// Poly6 density (kg/m³).
+    pub density: f64,
+    /// Gauge pressure (Pa).
+    pub pressure: f64,
+    /// Mass divided by current density (m³).
+    pub volume: f64,
+}
+
+const PAIR_LIMIT: usize = if cfg!(target_arch = "wasm32") {
+    1_000_000
+} else {
+    usize::MAX
+};
+
+#[derive(Debug, Clone, PartialEq)]
+enum Law {
+    Liquid(Liquid, f64),
+    Brittle(Material),
+    Linear(LinearLaw),
+    Springs(Springs),
+}
+
+impl Law {
+    fn density(&self) -> f64 {
+        match self {
+            Self::Brittle(m) => m.density,
+            Self::Linear(m) => m.density,
+            Self::Springs(m) => m.density,
+            Self::Liquid(m, _) => m.density,
+        }
+    }
+}
+
 /// Isotropic state-based material following ChMatterPeriLinearElastic.
 /// Young's modulus is in Pa and density in kg/m³.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,6 +219,7 @@ impl LinearElastic {
 
 #[derive(Debug, Clone, PartialEq)]
 struct LinearLaw {
+    density: f64,
     bulk: f64,
     shear: f64,
     horizon: f64,
@@ -180,7 +242,9 @@ pub struct LinearState {
 pub struct Response {
     /// Internal forces (N), including those on fixed supports.
     pub forces: Vec<Vec3>,
-    /// State-based nodal values. Empty for bond-based systems.
+    /// Current liquid properties per particle. Empty for solids.
+    pub liquid: Vec<LiquidState>,
+    /// State-based nodal values. Empty for other materials.
     pub fields: Vec<LinearState>,
     /// Indices due to lose tensile strength on the next successful step.
     pub fractures: Vec<usize>,
@@ -201,11 +265,10 @@ struct Motion {
 pub struct System {
     nodes: Vec<Node>,
     bonds: Vec<Bond>,
-    material: Material,
+    law: Law,
     gravity: Vec3,
     time: f64,
     response: Response,
-    linear: Option<LinearLaw>,
     reference_family: Option<Vec<f64>>,
     implicit: Option<Implicit>,
     contact: Option<Contact>,
@@ -222,7 +285,7 @@ impl System {
         horizon: f64,
         gravity: Vec3,
     ) -> Result<Self, Error> {
-        Self::build(nodes, material, horizon, gravity, None, None)
+        Self::build(nodes, Law::Brittle(material), horizon, gravity, None)
     }
 
     /// Use compliant axial constraints. Fractured bonds can transmit
@@ -242,7 +305,13 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
-        Self::build(nodes, material, horizon, gravity, Some(options), None)
+        Self::build(
+            nodes,
+            Law::Brittle(material),
+            horizon,
+            gravity,
+            Some(options),
+        )
     }
 
     /// Start an explicit state-based solid with a fixed reference
@@ -255,43 +324,87 @@ impl System {
         gravity: Vec3,
     ) -> Result<Self, Error> {
         let (bulk, shear) = law.moduli()?;
-        let material = Material {
-            young: law.young,
-            density: law.density,
-            damping: 0.,
-            max_stretch: f64::MAX,
-        };
         let linear = LinearLaw {
+            density: law.density,
             bulk,
             shear,
             horizon,
             weighted_volume: vec![0.; nodes.len()],
         };
-        Self::build(nodes, material, horizon, gravity, None, Some(linear))
+        Self::build(nodes, Law::Linear(linear), horizon, gravity, None)
+    }
+
+    /// Start an explicit liquid simulation. Neighbor pairs are recomputed
+    /// at each step and never appear as persistent bonds.
+    pub fn new_liquid(
+        nodes: Vec<Node>,
+        liquid: Liquid,
+        horizon: f64,
+        gravity: Vec3,
+    ) -> Result<Self, Error> {
+        if ![liquid.viscosity, liquid.pressure_stiffness]
+            .iter()
+            .all(|x| x.is_finite() && *x >= 0.)
+        {
+            return Err(Error::InvalidInput);
+        }
+        Self::build(nodes, Law::Liquid(liquid, horizon), horizon, gravity, None)
+    }
+
+    /// Start an explicit spring network. Extension beyond the optional
+    /// threshold removes that spring's force immediately. Neighboring
+    /// springs continue to act even when they share the same node.
+    pub fn new_springs(
+        nodes: Vec<Node>,
+        springs: Springs,
+        horizon: f64,
+        gravity: Vec3,
+    ) -> Result<Self, Error> {
+        if !springs.stiffness.is_finite()
+            || springs.stiffness <= 0.
+            || !springs.damping.is_finite()
+            || springs.damping < 0.
+            || springs
+                .max_stretch
+                .is_some_and(|v| !v.is_finite() || v < 0.)
+        {
+            return Err(Error::InvalidInput);
+        }
+        Self::build(nodes, Law::Springs(springs), horizon, gravity, None)
+    }
+
+    /// Reference density for the current material in kg/m³.
+    pub fn density(&self) -> f64 {
+        self.law.density()
     }
 
     fn build(
         mut nodes: Vec<Node>,
-        material: Material,
+        mut law: Law,
         horizon: f64,
         gravity: Vec3,
         implicit: Option<Implicit>,
-        mut linear: Option<LinearLaw>,
     ) -> Result<Self, Error> {
+        if let Law::Brittle(material) = &law {
+            if !material.young.is_finite()
+                || material.young <= 0.
+                || ![material.max_stretch, material.damping]
+                    .iter()
+                    .all(|x| x.is_finite() && *x >= 0.)
+            {
+                return Err(Error::InvalidInput);
+            }
+        }
+        let density = law.density();
         if nodes.is_empty()
             || (cfg!(target_arch = "wasm32") && nodes.len() > 100_000)
             || !gravity.is_finite()
-            || ![material.young, material.density, horizon]
-                .iter()
-                .all(|x| x.is_finite() && *x > 0.)
-            || ![material.max_stretch, material.damping]
-                .iter()
-                .all(|x| x.is_finite() && *x >= 0.)
+            || ![density, horizon].iter().all(|x| x.is_finite() && *x > 0.)
         {
             return Err(Error::InvalidInput);
         }
         for n in &mut nodes {
-            let mass = n.volume * material.density;
+            let mass = n.volume * density;
             if !n.position.is_finite() || !n.velocity.is_finite() || !mass.is_finite() || mass <= 0.
             {
                 return Err(Error::InvalidInput);
@@ -300,15 +413,33 @@ impl System {
                 n.velocity = Vec3::ZERO;
             }
         }
-        let positions: Vec<_> = nodes.iter().map(|n| n.position).collect();
-        let limit = if cfg!(target_arch = "wasm32") {
-            1_000_000
+        let bonds = if matches!(law, Law::Liquid(..)) {
+            Vec::new()
         } else {
-            usize::MAX
+            Self::reference_bonds(&nodes, &mut law, horizon)?
         };
+        let mut model = Self {
+            implicit,
+            law,
+            response: Response::default(),
+            reference_family: None,
+            contact: None,
+            impacts: Vec::new(),
+            obstacles: Vec::new(),
+            nodes,
+            bonds,
+            gravity,
+            time: 0.,
+        };
+        model.response = forces::evaluate(&model)?;
+        Ok(model)
+    }
+
+    fn reference_bonds(nodes: &[Node], law: &mut Law, horizon: f64) -> Result<Vec<Bond>, Error> {
+        let positions: Vec<_> = nodes.iter().map(|n| n.position).collect();
         let mut grid = NeighborGrid::default();
         let pairs = grid
-            .search(&positions, horizon, true, limit)
+            .search(&positions, horizon, true, PAIR_LIMIT)
             .ok_or(Error::InvalidInput)?;
         let mut bonds = Vec::with_capacity(pairs.len());
         for &(a, b) in pairs {
@@ -316,7 +447,7 @@ impl System {
             if rest == 0. {
                 return Err(Error::InvalidInput);
             }
-            if let Some(law) = &mut linear {
+            if let Law::Linear(law) = law {
                 // The influence horizon/rest cancels one factor of rest.
                 // Reference weights stay constant for this undamaged law.
                 for (i, j) in [(a, b), (b, a)] {
@@ -335,29 +466,14 @@ impl System {
                 broken: false,
             });
         }
-        let mut model = Self {
-            implicit,
-            linear,
-            response: Response::default(),
-            reference_family: None,
-            contact: None,
-            impacts: Vec::new(),
-            obstacles: Vec::new(),
-            nodes,
-            bonds,
-            material,
-            gravity,
-            time: 0.,
-        };
-        model.response = forces::evaluate(&model)?;
-        Ok(model)
+        Ok(bonds)
     }
 
     /// Choose a bond stiffness convention before the first step. Both
     /// conventions agree in the initial undamaged configuration, so the
     /// initial forces and energy are independent of this choice.
     pub fn set_normalization(&mut self, mode: Normalization) -> Result<(), Error> {
-        if self.time != 0. || self.linear.is_some() {
+        if self.time != 0. || !matches!(self.law, Law::Brittle(_)) {
             return Err(Error::InvalidInput);
         }
         match mode {

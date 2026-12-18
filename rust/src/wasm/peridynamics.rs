@@ -5,7 +5,8 @@ use super::geometry::DATA;
 use crate::{
     math::{Quat, Vec3},
     peridynamics::{
-        Contact, Error, Implicit, LinearElastic, Material, Node, Normalization, Obstacle, System,
+        Contact, Error, Implicit, LinearElastic, Liquid, Material, Node, Normalization, Obstacle,
+        Springs, System,
     },
     physics::Nsc,
 };
@@ -97,6 +98,46 @@ pub extern "C" fn peri_new_linear(
     create(|nodes| System::new_linear(nodes, material, horizon, Vec3::new(gx, gy, gz)))
 }
 
+/// Use the same node layout as peri_new. A limit of -1 disables fracture.
+#[no_mangle]
+pub extern "C" fn peri_new_springs(
+    density: f64,
+    horizon: f64,
+    stiffness: f64,
+    damping: f64,
+    limit: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+) -> i32 {
+    let material = Springs {
+        density,
+        stiffness,
+        damping,
+        max_stretch: (limit != -1.).then_some(limit),
+    };
+    create(|nodes| System::new_springs(nodes, material, horizon, Vec3::new(gx, gy, gz)))
+}
+
+/// Initialize a liquid with the same particle rows as peri_new and no bonds.
+#[no_mangle]
+pub extern "C" fn peri_new_liquid(
+    density: f64,
+    horizon: f64,
+    viscosity: f64,
+    pressure_stiffness: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+) -> i32 {
+    let material = Liquid {
+        density,
+        viscosity,
+        pressure_stiffness,
+    };
+    create(|nodes| System::new_liquid(nodes, material, horizon, Vec3::new(gx, gy, gz)))
+}
+
 fn create(build: impl FnOnce(Vec<Node>) -> Result<System, Error>) -> i32 {
     let model = DATA.with_borrow(|data| {
         if data.is_empty() || data.len() > 8 * 100_000 || !data.len().is_multiple_of(8) {
@@ -130,28 +171,50 @@ pub extern "C" fn peri_linear_state() -> i32 {
         let Some(model) = slot else {
             return -1;
         };
-        let fields = &model.response().fields;
-        if fields.is_empty() {
+        node_rows(model.response().fields.iter().map(|field| {
+            [
+                field.weighted_volume,
+                field.dilatation,
+                field.elastic_energy,
+            ]
+        }))
+    })
+}
+
+/// Write density, pressure and current volume for each liquid particle.
+#[no_mangle]
+pub extern "C" fn peri_liquid_state() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        node_rows(
+            model
+                .response()
+                .liquid
+                .iter()
+                .map(|field| [field.density, field.pressure, field.volume]),
+        )
+    })
+}
+
+fn node_rows(rows: impl ExactSizeIterator<Item = [f64; 3]>) -> i32 {
+    if rows.len() == 0 {
+        return -1;
+    }
+    DATA.with_borrow_mut(|out| {
+        let size = 3 * rows.len();
+        if out
+            .try_reserve_exact(size.saturating_sub(out.len()))
+            .is_err()
+        {
             return -1;
         }
-        DATA.with_borrow_mut(|out| {
-            let size = 3 * fields.len();
-            if out
-                .try_reserve_exact(size.saturating_sub(out.len()))
-                .is_err()
-            {
-                return -1;
-            }
-            out.clear();
-            for field in fields {
-                out.extend([
-                    field.weighted_volume,
-                    field.dilatation,
-                    field.elastic_energy,
-                ]);
-            }
-            out.len() as i32
-        })
+        out.clear();
+        for row in rows {
+            out.extend(row);
+        }
+        out.len() as i32
     })
 }
 

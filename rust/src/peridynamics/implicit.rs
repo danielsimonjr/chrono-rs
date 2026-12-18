@@ -21,7 +21,7 @@ pub(super) fn advance(
             free.extend([0.; 3]);
             continue;
         }
-        let mass = model.material.density * node.volume;
+        let mass = model.density() * node.volume;
         let external = loads.get(i).copied().unwrap_or(Vec3::ZERO);
         let force = if options.is_none() {
             model.response.forces[i] + external
@@ -131,8 +131,11 @@ fn append_bonds(
     dt: f64,
     constraints: &mut Vec<Constraint>,
 ) -> Result<(), Error> {
+    let Law::Brittle(material) = &model.law else {
+        return Err(Error::InvalidInput);
+    };
     let family = forces::family(model)?;
-    let interval = dt + model.material.damping;
+    let interval = dt + material.damping;
     for bond in &model.bonds {
         if bond.broken {
             continue;
@@ -167,13 +170,13 @@ fn append_bonds(
         // Jv measures separation speed. A positive impulse resists closure,
         // so a fractured bond can push but cannot pull its endpoints.
         let bias = extension / interval;
-        let mut row = if bond.fractured || stretch > model.material.max_stretch {
+        let mut row = if bond.fractured || stretch > material.max_stretch {
             Constraint::unilateral(jacobian, bias)
         } else {
             Constraint::bilateral(jacobian, bias)
         };
         // Intact impulse = −dt K (extension + (dt + damping) Jv_next).
-        let stiffness = forces::stiffness(model, bond, &family);
+        let stiffness = forces::stiffness(model, bond, &family, material.young);
         row.compliance = (dt * interval).recip() / stiffness;
         if !row.compliance.is_finite() || row.compliance <= 0. {
             return Err(Error::NumericalFailure);
@@ -194,8 +197,8 @@ mod tests {
         max_iterations: 100,
     };
 
-    fn chain(count: usize) -> System {
-        let nodes = (0..count)
+    fn chain_nodes(count: usize) -> Vec<Node> {
+        (0..count)
             .map(|i| Node {
                 position: Vec3::X * i as f64,
                 velocity: Vec3::ZERO,
@@ -203,7 +206,11 @@ mod tests {
                 fixed: i == 0,
                 boundary: false,
             })
-            .collect();
+            .collect()
+    }
+
+    fn chain(count: usize) -> System {
+        let nodes = chain_nodes(count);
         let material = Material {
             young: 10.,
             density: 2.,
@@ -297,6 +304,44 @@ mod tests {
                 .x,
             -4.
         );
+    }
+
+    #[test]
+    fn explicit_spring_impulse_precedes_inelastic_contact() {
+        let mut nodes = chain_nodes(3);
+        nodes[1].velocity = Vec3::X;
+        nodes[2].position.x = 2.25;
+        nodes[2].velocity = -Vec3::X;
+        let springs = Springs {
+            density: 2.,
+            stiffness: 16.,
+            damping: 0.,
+            max_stretch: None,
+        };
+        let mut model = System::new_springs(nodes, springs, 1., Vec3::ZERO).unwrap();
+        model
+            .set_contact(
+                Contact {
+                    radius: 0.5,
+                    material: crate::physics::Nsc::default(),
+                },
+                &[false, true, true],
+            )
+            .unwrap();
+
+        // Initial free flight stretches the anchored spring and closes the gap.
+        model.step(0.125, &[]).unwrap();
+        assert!(model.impacts.is_empty());
+        assert_eq!(model.response.forces[1], -2. * Vec3::X);
+
+        // The spring contributes -0.25 N s to the pair's zero initial momentum.
+        // Contact shares this across both 2 kg nodes.
+        model.step(0.125, &[]).unwrap();
+        assert_eq!(model.impacts.len(), 1);
+        let expected = -0.0625 * Vec3::X;
+        assert!((model.nodes[1].velocity - expected).norm() < 1e-11);
+        assert!((model.nodes[2].velocity - expected).norm() < 1e-11);
+        assert!((model.impacts[0].impulse - 1.875 * Vec3::X).norm() < 1e-11);
     }
 
     #[test]

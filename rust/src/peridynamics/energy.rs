@@ -52,7 +52,7 @@ impl System {
         let mut rotation = Sum::default();
         let mut potential = Sum::default();
         for node in &self.nodes {
-            let mass = node.volume * self.material.density;
+            let mass = node.volume * self.density();
             translation.kinetic(mass, node.velocity);
             potential.gravity(mass, self.gravity, node.position);
         }

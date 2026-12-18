@@ -65,6 +65,7 @@ pub(super) fn evaluate(model: &System, law: &LinearLaw) -> Result<Response, Erro
         return Err(Error::NumericalFailure);
     }
     Ok(Response {
+        liquid: Vec::new(),
         forces,
         fractures: Vec::new(),
         breaks: Vec::new(),
@@ -96,6 +97,7 @@ mod tests {
         };
         let model = System::new(nodes, material, 1.5, Vec3::ZERO).unwrap();
         let law = LinearLaw {
+            density: 1.,
             bulk: 8.,
             shear: 4.,
             horizon: 1.5,
