@@ -1,4 +1,4 @@
-//! Nonlinear HHT dynamics for scalar spring networks and spatial pin-jointed trusses.
+//! Nonlinear HHT dynamics for springs, spatial bars and corotational tetrahedra.
 //!
 //! Each free coordinate has a constant positive mass. Forces are evaluated at
 //! both endpoints of each step. The nonlinear solve uses the exact tangent at
@@ -11,8 +11,8 @@ use crate::{
 };
 
 mod newton;
+mod spatial;
 mod spring;
-mod truss;
 pub use spring::Spring;
 
 /// Integration and nonlinear convergence settings.
@@ -65,7 +65,7 @@ pub struct Network {
 #[derive(Clone, Debug)]
 enum Elements {
     Springs(Vec<Spring>),
-    Truss(truss::Truss),
+    Spatial(spatial::SpatialMesh),
 }
 
 impl Network {
@@ -111,13 +111,25 @@ impl Network {
         })
     }
 
-    /// Take an independent snapshot of a bar-only mesh. The clock starts at
+    /// Take a snapshot of a bar-only mesh. See [Self::from_mesh] for the
+    /// coordinate convention and support for mixed solids and bars.
+    pub fn from_truss(mesh: &Mesh, options: Options) -> Result<Self, LinearError> {
+        if !mesh.solids.is_empty() {
+            return Err(LinearError::InvalidInput);
+        }
+        Self::from_mesh(mesh, options)
+    }
+
+    /// Take an independent snapshot of a mesh containing axial bars, four-node
+    /// tetrahedra, or both. Solids use lumped mass and small elastic strains
+    /// in the corotating frame. Inverted elements cause a numerical failure.
+    /// The clock starts at
     /// zero with the current displacement, velocity, gravity and nodal forces.
     /// Each free node contributes three consecutive XYZ coordinates in mesh
     /// order. The loads passed to initialize and step are additional forces.
     /// Fixed nodes remain at their reference positions.
-    pub fn from_truss(mesh: &Mesh, options: Options) -> Result<Self, LinearError> {
-        if !mesh.solids.is_empty() || mesh.bars.is_empty() || !mesh.gravity.is_finite() {
+    pub fn from_mesh(mesh: &Mesh, options: Options) -> Result<Self, LinearError> {
+        if (mesh.solids.is_empty() && mesh.bars.is_empty()) || !mesh.gravity.is_finite() {
             return Err(LinearError::InvalidInput);
         }
         let mut masses = Vec::new();
@@ -133,7 +145,11 @@ impl Network {
             displacement.extend([x.x, x.y, x.z]);
             velocity.extend([v.x, v.y, v.z]);
         }
-        let mut model = Self::build(masses, Elements::Truss(truss::Truss::new(mesh)?), options)?;
+        let mut model = Self::build(
+            masses,
+            Elements::Spatial(spatial::SpatialMesh::new(mesh)?),
+            options,
+        )?;
         model.initialize(&displacement, &velocity, &vec![0.; model.masses.len()])?;
         Ok(model)
     }
@@ -141,10 +157,20 @@ impl Network {
     /// Current length, strain, elastic stress and damped axial force.
     /// The bar index follows the original mesh insertion order.
     pub fn truss_bar(&self, index: usize) -> Result<BarState, LinearError> {
-        let Elements::Truss(truss) = &self.elements else {
+        let Elements::Spatial(mesh) = &self.elements else {
             return Err(LinearError::InvalidInput);
         };
-        truss.bar(index, &self.state.displacement, &self.state.velocity)
+        mesh.bar(index, &self.state.displacement, &self.state.velocity)
+    }
+
+    /// Return element-frame engineering strain and stress, plus world-frame
+    /// restoring forces in the tetrahedron's local node order. The index is
+    /// the tetrahedron ID returned by [Mesh::add_tetra].
+    pub fn solid_state(&self, index: usize) -> Result<crate::tetra::Corotated, LinearError> {
+        let Elements::Spatial(mesh) = &self.elements else {
+            return Err(LinearError::InvalidInput);
+        };
+        mesh.solid(index, &self.state.displacement, &self.state.velocity)
     }
 
     fn evaluate(
@@ -156,7 +182,7 @@ impl Network {
         cv: f64,
     ) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
         match &self.elements {
-            Elements::Truss(truss) => truss.evaluate(x, v, load, kx, cv),
+            Elements::Spatial(mesh) => mesh.evaluate(x, v, load, kx, cv),
             Elements::Springs(springs) => self.evaluate_springs(springs, x, v, load, kx, cv),
         }
     }

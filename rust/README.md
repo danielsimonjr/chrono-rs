@@ -707,6 +707,33 @@ console.log(truss.bar(0).force, truss.state().displacement);
 - The solver recomputes the force derivative during each Newton iteration and uses pivoted LU for the resulting system. The derivative includes changes in the direction of the damping force. The model permits large rotations with linear axial elasticity. It omits bending, plasticity and contact. Coincident endpoints are invalid.
 - Wasm accepts up to 4,096 nodes and 4,096 bars, with 1 to 85 free nodes. Each free node needs positive mass. In Rust, `nonlinear::Network::from_truss(&mesh, options)` snapshots a bar-only `fea::Mesh` including its current motion, starts a new clock at zero and leaves the original mesh independent. Use `truss_bar(i)` for the updated element state.
 
+### Solids with large rotations
+
+Use `createSpatialNetwork` for four-node tetrahedra alone or joined to bars at common nodes. The model separates rigid rotation from small elastic strain by polar decomposition. It recomputes the rotation and its derivative during the Newton solve.
+
+```js
+import { createSpatialNetwork } from "./chrono.mjs";
+const model = await createSpatialNetwork(source, {
+    nodes: [
+        { position: [0, 0, 0], fixed: true },
+        { position: [1, 0, 0], fixed: true },
+        { position: [0, 1, 0], fixed: true },
+        { position: [0, 0, 1] },
+    ],
+    tetrahedra: [{ ids: [0, 1, 2, 3], density: 1000, young: 1e6, poisson: 0.25 }],
+    hhtAlpha: -0.1,
+});
+model.step(0.001, [10, 0, -100]);
+const { strain, stress, forces, strainEnergyDensity } = model.solid(0);
+```
+
+- Use the truss network conventions for supports, loads, time stepping and state. Each tetrahedron contributes one quarter of its mass to each vertex. Optional `bars` add their own mass and forces. Wasm accepts up to 4,096 elements in total, 4,096 nodes and 85 free nodes.
+- `solid(i)` uses the index within `tetrahedra`. Strain and stress are in the rotating element frame in xx, yy, zz, xy, yz, xz order, with engineering shear strains and stress in Pa. The four restoring forces are world XYZ vectors in connectivity order. Multiply `strainEnergyDensity` in J/m³ by the undeformed volume for elastic energy.
+- The solids are isotropic and linearly elastic in the rotating frame. They have no material damping or plastic flow. Degenerate or inverted configurations cause an error and preserve the previous state. Reduce the time step if an intermediate iterate reverses orientation.
+- Native Rust exposes `nonlinear::Network::from_mesh`, `Network::solid_state`, `tetra::Corotated::strain_energy_density` and `Tetra::corotated_tangent`. The latter returns the response and the negative derivative of the restoring forces with respect to the twelve position coordinates.
+
+Run `node solid-motion.mjs > solid-motion.csv` to simulate a regular tetrahedron rotated by 60 degrees and translating at constant speed. It expands and contracts uniformly. The example checks its stress, vertex forces, energy and motion at three time resolutions.
+
 ### Connected components and frequency response
 
 Run `node components.mjs > components.csv` to split the cantilever into two three-element sections and connect them at the midpoint. Six shared coordinates and six internal modes per section replace the original 36 free coordinates. The example compares the amplitude and phase at the tip under a 1 mN cosine force from 0 to 1 Hz.
@@ -928,7 +955,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
 | solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
-| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks and 3D trusses | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
+| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |

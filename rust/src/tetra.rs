@@ -4,6 +4,8 @@
 
 use crate::math::Vec3;
 
+mod tangent;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidMaterial,
@@ -31,6 +33,18 @@ pub struct Corotated {
     pub strain: [f64; 6],
     pub stress: [f64; 6],
     pub forces: [Vec3; 4],
+}
+
+impl Corotated {
+    /// Elastic energy per unit reference volume in J/m³. Engineering shear
+    /// strains already include the factor of two for off-diagonal entries.
+    pub fn strain_energy_density(&self) -> f64 {
+        self.stress
+            .iter()
+            .zip(self.strain)
+            .map(|(s, e)| 0.5 * s * e)
+            .sum()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -182,14 +196,18 @@ impl Tetra {
     /// The input is the current world position of each vertex. Small strains
     /// are assumed even when the rigid rotation is large.
     pub fn corotated(&self, positions: [Vec3; 4]) -> Result<Corotated, Error> {
-        let [x, y, z] = polar_rotation(self.gradient(positions))?;
+        let rotation = polar_rotation(self.gradient(positions))?;
+        self.response(positions, rotation)
+    }
+
+    fn response(&self, positions: [Vec3; 4], rotation: [Vec3; 3]) -> Result<Corotated, Error> {
         let u = std::array::from_fn(|i| {
-            let d = positions[i] - positions[0];
-            Vec3::new(x.dot(d), y.dot(d), z.dot(d)) - (self.reference[i] - self.reference[0])
+            to_local(rotation, positions[i] - positions[0])
+                - (self.reference[i] - self.reference[0])
         });
         let strain = self.strain(u);
         let stress = self.constitutive(strain);
-        let forces = self.restoring(stress).map(|f| x * f.x + y * f.y + z * f.z);
+        let forces = self.restoring(stress).map(|f| to_world(rotation, f));
         if !forces.iter().all(|f| f.is_finite()) {
             return Err(Error::NumericalFailure);
         }
@@ -199,6 +217,14 @@ impl Tetra {
             forces,
         })
     }
+}
+
+fn to_local([x, y, z]: [Vec3; 3], v: Vec3) -> Vec3 {
+    Vec3::new(x.dot(v), y.dot(v), z.dot(v))
+}
+
+fn to_world([x, y, z]: [Vec3; 3], v: Vec3) -> Vec3 {
+    x * v.x + y * v.y + z * v.z
 }
 
 // Newton polar iteration R' = (R + R^(-T))/2, using column cofactors.

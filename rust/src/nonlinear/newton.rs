@@ -6,8 +6,12 @@ use crate::{
     linear::{CsrMatrix, LinearError},
 };
 
-fn solve_correction(tangent: &[f64], rhs: &[f64], is_truss: bool) -> Result<Vec<f64>, LinearError> {
-    if !is_truss {
+fn solve_correction(
+    tangent: &[f64],
+    rhs: &[f64],
+    is_spatial: bool,
+) -> Result<Vec<f64>, LinearError> {
+    if !is_spatial {
         return Cholesky::new(tangent)?.solve(rhs);
     }
     // Geometric stiffness under compression can be indefinite. Axial
@@ -107,7 +111,7 @@ pub(super) fn advance(
         let correction = solve_correction(
             &tangent,
             &rhs,
-            matches!(model.elements, super::Elements::Truss(_)),
+            matches!(model.elements, super::Elements::Spatial(_)),
         )?;
         for (a, delta) in acceleration.iter_mut().zip(correction) {
             *a += delta;
@@ -125,7 +129,7 @@ mod tests {
     use crate::nonlinear::Options;
 
     #[test]
-    fn truss_correction_pivots_on_a_nonsymmetric_tangent() {
+    fn spatial_correction_pivots_on_a_nonsymmetric_tangent() {
         let tangent = [0., 2., 3., -1.];
         let rhs = [-4., 5.];
         assert_eq!(solve_correction(&tangent, &rhs, true).unwrap(), [1., -2.]);

@@ -665,11 +665,44 @@ export async function createSpringNetwork(source, { masses, springs, ...options 
 
 // Vectors contain XYZ triples for free nodes in input order. Step loads
 // supplement the persistent nodal loads and gravity supplied at construction.
-export async function createTrussNetwork(source, { nodes, bars, gravity = [0, 0, 0], ...options } = {}) {
-    const settings = networkSettings(options);
+export async function createTrussNetwork(source, options = {}) {
     const wasm = await instantiate(source);
+    return spatialApi(wasm, options, [], wasm.network_truss);
+}
+
+export async function createSpatialNetwork(source, { tetrahedra = [], ...options } = {}) {
+    const wasm = await instantiate(source);
+    const api = spatialApi(wasm, options, tetrahedra, wasm.network_spatial);
+    const count = tetrahedra.length;
+    return {
+        ...api,
+        // Strain and stress are in the element frame, forces in world XYZ
+        // in the element's input node order.
+        solid(i) {
+            const size = wasm.network_solid(index(i, count));
+            networkStatus(size, 24);
+            const data = geometryResult(wasm, size);
+            check(data.every(Number.isFinite));
+            const strain = Array.from(data.subarray(0, 6));
+            const stress = Array.from(data.subarray(6, 12));
+            // Engineering shear strains already account for both tensor entries.
+            const strainEnergyDensity = 0.5 * strain.reduce((sum, e, j) => sum + e * stress[j], 0);
+            check(Number.isFinite(strainEnergyDensity));
+            return {
+                strain, stress, strainEnergyDensity,
+                forces: Array.from({ length: 4 }, (_, j) =>
+                    Array.from(data.subarray(12 + j * 3, 15 + j * 3))),
+            };
+        },
+    };
+}
+
+function spatialApi(wasm, { nodes, bars = [], gravity = [0, 0, 0], ...options }, tetrahedra, build) {
+    const settings = networkSettings(options);
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 4096);
-    check(Array.isArray(bars) && bars.length > 0 && bars.length <= 4096);
+    check(Array.isArray(bars) && Array.isArray(tetrahedra));
+    const elements = bars.length + tetrahedra.length;
+    check(elements > 0 && elements <= 4096);
     const mesh = meshApi(wasm, gravity);
     let free = 0;
     for (const node of nodes) {
@@ -684,8 +717,12 @@ export async function createTrussNetwork(source, { nodes, bars, gravity = [0, 0,
         check(bar && typeof bar === "object");
         mesh.addBar(bar.a, bar.b, bar);
     }
+    for (const tetra of tetrahedra) {
+        check(tetra && typeof tetra === "object");
+        mesh.addTetra(tetra.ids, tetra);
+    }
     const count = bars.length;
-    networkStatus(wasm.network_truss(...settings));
+    networkStatus(build(...settings));
     return {
         ...networkApi(wasm, 3 * free),
         bar(i) {

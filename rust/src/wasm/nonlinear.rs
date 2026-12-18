@@ -1,4 +1,4 @@
-//! One nonlinear spring or truss network per Wasm instance. DATA is a temporary
+//! One nonlinear spring or spatial network per Wasm instance. DATA is a temporary
 //! buffer for construction, initial conditions, applied loads and state reads.
 use super::{
     geometry::DATA,
@@ -86,6 +86,16 @@ fn install(result: Result<Network, LinearError>) -> i32 {
 /// XYZ components for free nodes in insertion order.
 #[no_mangle]
 pub extern "C" fn network_truss(hht_alpha: f64, tolerance: f64, max_iterations: usize) -> i32 {
+    start_mesh(hht_alpha, tolerance, max_iterations, false)
+}
+
+/// Accept tetrahedral solids and bars together, using the same free-node order.
+#[no_mangle]
+pub extern "C" fn network_spatial(hht_alpha: f64, tolerance: f64, max_iterations: usize) -> i32 {
+    start_mesh(hht_alpha, tolerance, max_iterations, true)
+}
+
+fn start_mesh(hht_alpha: f64, tolerance: f64, max_iterations: usize, allow_solids: bool) -> i32 {
     if !(1..=100).contains(&max_iterations) {
         return -1;
     }
@@ -96,13 +106,17 @@ pub extern "C" fn network_truss(hht_alpha: f64, tolerance: f64, max_iterations: 
     };
     let result = MESH.with_borrow(|mesh| {
         if mesh.nodes.len() > 4096
-            || mesh.bars.len() > 4096
-            || !mesh.solids.is_empty()
+            || mesh.bars.len() + mesh.solids.len() > 4096
+            || (!allow_solids && !mesh.solids.is_empty())
             || !(1..=85).contains(&mesh.nodes.iter().filter(|node| !node.fixed).count())
         {
             return Err(LinearError::InvalidInput);
         }
-        Network::from_truss(mesh, options)
+        if allow_solids {
+            Network::from_mesh(mesh, options)
+        } else {
+            Network::from_truss(mesh, options)
+        }
     });
     install(result)
 }
@@ -118,6 +132,29 @@ pub extern "C" fn network_bar(i: usize) -> i32 {
             Ok(bar) => DATA.with_borrow_mut(|out| {
                 out.clear();
                 out.extend(bar_values(bar));
+                out.len() as i32
+            }),
+            Err(error) => error_code(error),
+        }
+    })
+}
+
+/// Write corotated strain and stress, then four world-space forces in
+/// tetrahedron node order. Each force occupies three consecutive XYZ slots.
+#[no_mangle]
+pub extern "C" fn network_solid(i: usize) -> i32 {
+    NETWORK.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        match model.solid_state(i) {
+            Ok(solid) => DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.extend(solid.strain);
+                out.extend(solid.stress);
+                for force in solid.forces {
+                    out.extend([force.x, force.y, force.z]);
+                }
                 out.len() as i32
             }),
             Err(error) => error_code(error),

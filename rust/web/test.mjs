@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -854,6 +854,61 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
         { bars: Array(4097).fill(bar) }, { bars: [{ ...bar, b: 2 }] }, { bars: [{ ...bar, area: 0 }] },
         { gravity: [0, NaN, 0] }, { hhtAlpha: 0.1 }, { maxIterations: 101 },
     ]) await assert.rejects(create(invalid), RangeError);
+}
+
+{
+    const nodes = points.map((position, i) => ({ position, fixed: i !== 3 }));
+    const solid = { ids: [0, 1, 2, 3], density: 24, young: 600, poisson: 0 };
+    const bar = { a: 0, b: 3, area: 1, density: 2, young: 100 };
+    const create = options => createSpatialNetwork(module, { nodes, tetrahedra: [solid], ...options });
+    // Axial stiffness and lumped tip mass are 100 N/m and 1 kg for each
+    // element. Exercise all three combinations with the same equilibrium.
+    for (const [options, count] of [[{}, 1], [{ bars: [bar], tetrahedra: [] }, 1], [{ bars: [bar] }, 2]]) {
+        const sim = await create(options);
+        const load = [0, 0, count];
+        sim.initialize({ load });
+        near(sim.state().acceleration[2], 1);
+        sim.initialize({ load, displacement: [0, 0, 0.01] });
+        sim.step(0.01, load);
+        near(sim.state().displacement[2], 0.01);
+        if (options.bars) near(sim.bar(0).force, 1);
+        else assert.throws(() => sim.bar(0), RangeError);
+        if (options.tetrahedra) assert.throws(() => sim.solid(0), RangeError);
+        else {
+            near(sim.solid(0).stress[2], 6);
+            near(sim.solid(0).forces[3][2], -1);
+            const before = sim.state();
+            assert.throws(() => sim.initialize({ displacement: [0, 0, -2] }), RangeError);
+            assert.deepEqual(sim.state(), before);
+        }
+    }
+
+    // A 1% stretch along local Z rotates to world X. Opposite internal
+    // forces act on the origin and apex, with transverse nodes unloaded.
+    const free = await create({ nodes: points.map(position => ({ position })) });
+    free.initialize({ displacement: [0, 0, 0, -1, 0, -1, 0, 0, 0, 1.01, 0, -1] });
+    const { strain, stress, forces, strainEnergyDensity } = free.solid(0);
+    near(strainEnergyDensity, 0.03);
+    assert.equal(strain.length, 6);
+    assert.equal(stress.length, 6);
+    for (let i = 0; i < 6; i++) {
+        near(strain[i], i === 2 ? 0.01 : 0);
+        near(stress[i], i === 2 ? 6 : 0);
+    }
+    assert.equal(forces.length, 4);
+    for (const [i, force] of forces.entries()) {
+        assert.equal(force.length, 3);
+        near(force[0], [1, 0, 0, -1][i]);
+        near(force[1], 0);
+        near(force[2], 0);
+    }
+    // Symmetric shear gives engineering strain 0.02 and shear stress 6 Pa.
+    free.initialize({ displacement: [0, 0, 0, 0, 0.01, 0, 0.01, 0, 0, 0, 0, 0] });
+    near(free.solid(0).strainEnergyDensity, 0.06);
+    for (const bad of [
+        { tetrahedra: [] }, { tetrahedra: [null] }, { tetrahedra: [{ ...solid, ids: [0, 1, 2, 4] }] },
+        { tetrahedra: [{ ...solid, poisson: 0.5 }] }, { bars: [bar], tetrahedra: Array(4096).fill(solid) },
+    ]) await assert.rejects(create(bad), RangeError);
 }
 
 {

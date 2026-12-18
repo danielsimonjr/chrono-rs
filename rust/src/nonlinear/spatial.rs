@@ -1,15 +1,17 @@
-//! Current-configuration axial force and exact Newton tangent for 3D bars.
+//! Current-configuration forces and Newton tangents for bars and tetrahedra.
 use crate::{
-    fea::{Bar, BarState, Mesh, Node},
+    fea::{Bar, BarState, Mesh, Node, Solid},
     linear::LinearError,
     math::Vec3,
+    tetra::Corotated,
 };
 use LinearError::{InvalidInput, NumericalBreakdown};
 
 #[derive(Clone, Debug)]
-pub(super) struct Truss {
+pub(super) struct SpatialMesh {
     nodes: Vec<Node>,
     bars: Vec<Bar>,
+    solids: Vec<Solid>,
     gravity: Vec3,
     // First translation index of each free node. Supports have no equations.
     offsets: Vec<Option<usize>>,
@@ -20,7 +22,7 @@ fn xyz(a: Vec3) -> [f64; 3] {
     [a.x, a.y, a.z]
 }
 
-impl Truss {
+impl SpatialMesh {
     pub(super) fn new(mesh: &Mesh) -> Result<Self, LinearError> {
         let mut dofs = 0;
         let mut offsets = Vec::with_capacity(mesh.nodes.len());
@@ -36,6 +38,7 @@ impl Truss {
         Ok(Self {
             nodes: mesh.nodes.clone(),
             bars: mesh.bars.clone(),
+            solids: mesh.solids.clone(),
             gravity: mesh.gravity,
             offsets,
             dofs,
@@ -64,6 +67,20 @@ impl Truss {
         let nodes = self.configuration(x, v)?;
         let (_, state) = bar.evaluate(&nodes).map_err(|_| NumericalBreakdown)?;
         Ok(state)
+    }
+
+    pub(super) fn solid(
+        &self,
+        index: usize,
+        x: &[f64],
+        v: &[f64],
+    ) -> Result<Corotated, LinearError> {
+        let solid = self.solids.get(index).ok_or(InvalidInput)?;
+        let nodes = self.configuration(x, v)?;
+        solid
+            .element
+            .corotated(solid.ids.map(|id| nodes[id].position))
+            .map_err(|_| NumericalBreakdown)
     }
 
     pub(super) fn evaluate(
@@ -119,6 +136,47 @@ impl Truss {
                 }
             }
         }
+        for solid in &self.solids {
+            let positions = solid.ids.map(|id| nodes[id].position);
+            let offsets = solid.ids.map(|id| self.offsets[id]);
+            // Initialization needs only the restoring forces. Newton iterations
+            // also need the negative derivative in current world coordinates.
+            let state = if kx == 0. {
+                solid
+                    .element
+                    .corotated(positions)
+                    .map_err(|_| NumericalBreakdown)?
+            } else {
+                let (state, block) = solid
+                    .element
+                    .corotated_tangent(positions)
+                    .map_err(|_| NumericalBreakdown)?;
+                for (a, &row) in offsets.iter().enumerate() {
+                    let Some(row) = row else {
+                        continue;
+                    };
+                    for (b, &column) in offsets.iter().enumerate() {
+                        let Some(column) = column else {
+                            continue;
+                        };
+                        for i in 0..3 {
+                            for j in 0..3 {
+                                tangent[(row + i) * n + column + j] +=
+                                    kx * block[3 * a + i][3 * b + j];
+                            }
+                        }
+                    }
+                }
+                state
+            };
+            for (offset, local) in offsets.into_iter().zip(state.forces) {
+                if let Some(row) = offset {
+                    for (j, value) in xyz(local).into_iter().enumerate() {
+                        force[row + j] += value;
+                    }
+                }
+            }
+        }
         if force.iter().chain(&tangent).any(|f| !f.is_finite()) {
             return Err(NumericalBreakdown);
         }
@@ -160,7 +218,7 @@ mod tests {
         mesh.add_node(Vec3::ZERO, true).unwrap();
         mesh.add_node(Vec3::X, false).unwrap();
         mesh.add_bar(0, 1, 1., 4., 100., 0.1).unwrap();
-        let truss = Truss::new(&mesh).unwrap();
+        let truss = SpatialMesh::new(&mesh).unwrap();
         // Rotate a unit bar from X to Y. A velocity along -X is now
         // purely transverse, although parallel to its reference axis.
         let x = [-1., 1., 0.];
@@ -192,7 +250,7 @@ mod tests {
         mesh.set_load(0, 2. * Vec3::X).unwrap();
         mesh.set_load(1, 100. * Vec3::Z).unwrap();
         mesh.set_load(2, -5. * Vec3::Y).unwrap();
-        let truss = Truss::new(&mesh).unwrap();
+        let truss = SpatialMesh::new(&mesh).unwrap();
         let (force, mass) = truss
             .evaluate(&[0.; 6], &[0.; 6], &[1.; 6], 0., 0.)
             .unwrap();
@@ -210,14 +268,53 @@ mod tests {
     }
 
     #[test]
+    fn rotated_translated_tetrahedron_has_no_stress_or_restoring_force() {
+        let mut mesh = Mesh::default();
+        for point in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
+            mesh.add_node(point, false).unwrap();
+        }
+        mesh.add_tetra([0, 1, 2, 3], 24., 100., 0.25).unwrap();
+        let model = SpatialMesh::new(&mesh).unwrap();
+        // A quarter turn about Z followed by a common translation (2,3,4).
+        let x = [2., 3., 4., 1., 4., 4., 1., 2., 4., 2., 3., 4.];
+        let state = model.solid(0, &x, &[0.; 12]).unwrap();
+        assert_eq!(state.stress, [0.; 6]);
+        let (force, mass) = model.evaluate(&x, &[0.; 12], &[0.; 12], 0., 0.).unwrap();
+        assert_eq!(force, [0.; 12]);
+        for (i, value) in mass.into_iter().enumerate() {
+            assert_eq!(value, f64::from(i % 13 == 0));
+        }
+        assert!(matches!(model.solid(1, &x, &[0.; 12]), Err(InvalidInput)));
+        let mut inverted = x;
+        inverted[11] -= 2.;
+        assert!(matches!(
+            model.solid(0, &inverted, &[0.; 12]),
+            Err(NumericalBreakdown)
+        ));
+    }
+
+    #[test]
     fn deformed_damped_truss_tangent_matches_all_residual_columns() {
+        check_tangent(false);
+    }
+
+    #[test]
+    fn mixed_bar_and_solid_tangent_matches_all_residual_columns() {
+        check_tangent(true);
+    }
+
+    fn check_tangent(include_solid: bool) {
         let mut mesh = Mesh::default();
         mesh.add_node(Vec3::X, false).unwrap();
         mesh.add_node(Vec3::ZERO, true).unwrap();
         mesh.add_node(Vec3::Y, false).unwrap();
         mesh.add_bar(1, 0, 1., 4., 120., 0.03).unwrap();
         mesh.add_bar(0, 2, 1., 3., 80., 0.12).unwrap();
-        let truss = Truss::new(&mesh).unwrap();
+        if include_solid {
+            mesh.add_node(Vec3::Z, true).unwrap();
+            mesh.add_tetra([1, 0, 2, 3], 24., 90., 0.3).unwrap();
+        }
+        let truss = SpatialMesh::new(&mesh).unwrap();
         let x = [0.12, -0.21, 0.13, 0.15, -0.07, 0.22];
         let v = [0.4, 1.5, -0.3, 0.17, 0.19, -1.2];
         let (kx, cv) = (0.37, 0.81);
