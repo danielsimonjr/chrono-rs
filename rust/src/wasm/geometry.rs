@@ -35,23 +35,37 @@ pub extern "C" fn parse_obj() -> usize {
         let Ok(mesh) = TriangleMesh::from_obj(text) else {
             return 0;
         };
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            out.extend([
-                mesh.vertices().len() as f64,
-                mesh.faces().len() as f64,
-                mesh.area(),
-                mesh.signed_volume(),
-                u8::from(mesh.is_closed()) as f64,
-            ]);
-            for v in mesh.vertices().iter().chain(mesh.vertex_normals().iter()) {
-                out.extend([v.x, v.y, v.z]);
-            }
-            for face in mesh.faces() {
-                out.extend(face.map(|i| i as f64));
-            }
-            out.len()
-        })
+        surface_data(&mesh)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn parse_stl() -> usize {
+    INPUT.with_borrow(|bytes| {
+        let Ok(mesh) = TriangleMesh::from_stl(bytes) else {
+            return 0;
+        };
+        surface_data(&mesh)
+    })
+}
+
+fn surface_data(mesh: &TriangleMesh) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            mesh.vertices().len() as f64,
+            mesh.faces().len() as f64,
+            mesh.area(),
+            mesh.signed_volume(),
+            u8::from(mesh.is_closed()) as f64,
+        ]);
+        for v in mesh.vertices().iter().chain(mesh.vertex_normals().iter()) {
+            out.extend([v.x, v.y, v.z]);
+        }
+        for face in mesh.faces() {
+            out.extend(face.map(|i| i as f64));
+        }
+        out.len()
     })
 }
 

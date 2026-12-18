@@ -93,6 +93,7 @@ pub struct GroundLoads {
     pub max_depth: f64,
 }
 
+mod assets;
 mod collision;
 pub use collision::{Collider, Shape};
 mod dynamics;
@@ -158,7 +159,7 @@ fn origin(node: &Node) -> Result<Frame> {
 impl Robot {
     /// Read a single rooted tree. Link and joint indices follow XML order,
     /// independently of the order in which forward kinematics visits links.
-    /// Reads primitive colliders. Visuals and external assets are not loaded.
+    /// Reads primitives and mesh references. Attach external geometry with [Self::attach_mesh].
     pub fn parse(text: &str) -> Result<Self> {
         let doc = xml::parse(text)?;
         if doc.name != "robot" {

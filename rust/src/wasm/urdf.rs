@@ -1,5 +1,6 @@
 //! One parsed tree per Wasm instance. Names use a separate UTF-8 buffer
 //! so arbitrary link names require no JS or JSON escaping.
+mod assets;
 mod dynamics;
 use super::geometry::{DATA, INPUT};
 use crate::{
@@ -88,14 +89,22 @@ pub extern "C" fn urdf_parse() -> i32 {
             for collider in &link.collisions {
                 out.push(index as f64);
                 pose(out, collider.origin);
-                out.extend(match collider.shape {
+                out.extend(match &collider.shape {
                     Shape::Unsupported => [0.; 4],
-                    Shape::Sphere { radius } => [1., radius, 0., 0.],
+                    Shape::Sphere { radius } => [1., *radius, 0., 0.],
                     Shape::Box { size } => [2., size.x, size.y, size.z],
-                    Shape::Cylinder { radius, length } => [3., radius, length, 0.],
+                    Shape::Cylinder { radius, length } => [3., *radius, *length, 0.],
+                    Shape::Mesh {
+                        filename, scale, ..
+                    } => {
+                        names.push(0);
+                        names.extend(filename.as_bytes());
+                        [4., scale.x, scale.y, scale.z]
+                    }
                 });
             }
         }
+        out[0] = names.len() as f64;
         out.len() as i32
     });
     INPUT.with(|slot| slot.replace(names));

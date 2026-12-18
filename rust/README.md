@@ -25,7 +25,7 @@ To build the viewer directory from the repository root after compiling Wasm, run
 ```sh
 mkdir -p dist
 cargo run --locked --example checkpoint -- save target/native.bin
-cp target/native.bin data/robot/robosimian/rs.urdf data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+cp target/native.bin data/robot/robosimian/rs.urdf data/robot/robosimian/stl/robosim_sled_coll.stl data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
 ```
 
 With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
@@ -122,7 +122,7 @@ console.log(columns.get("limb1_joint1"));
 - `forward` takes a map of joint names to radians or metres, with missing coordinates set to zero. Fixed joints require zero. Values outside positional limits fail. The optional root pose defaults to identity. Rotations use unit quaternions in wxyz order. Only the time stepper enforces speed and effort limits.
 - Poses use link frames. The combined center of mass and row-major 3×3 inertia about it use world axes, including each inertial frame’s offset, rotation and products of inertia. Massless links contribute zero. If the whole tree is massless, JavaScript returns null for the center and inertia.
 - `jacobian(linkName, localPoint)` returns one column per joint. Multiply each column by its joint speed and sum to get world linear XYZ and angular XYZ velocity. The point defaults to the link origin. A saved evaluation remains usable after later calls to `forward`.
-- The reader supports element-only UTF-8 XML with ASCII element and attribute names. Limits are 8 MiB, 100,000 elements and 64 nested levels. DTDs, external entities, mimic joints and disconnected trees are rejected. Visuals, transmissions and external resources are ignored. No mesh files are needed.
+- The reader supports element-only UTF-8 XML with ASCII element and attribute names. Limits are 8 MiB, 100,000 elements and 64 nested levels. DTDs, external entities, mimic joints and disconnected trees are rejected. Visuals and transmissions are ignored. No external resources are opened automatically.
 
 Native Rust provides `urdf::Robot::parse`, `forward`, `jacobian` and `mass_properties`. Pass a coordinate for every joint in declaration order, including fixed joints. Use the returned poses in link order for mass properties and Jacobians. Native mass aggregation returns an error for a massless robot.
 
@@ -206,12 +206,28 @@ console.log(loads.contacts, loads.maxDepth, loads.force);
 const lifted = low.stepFloating(0.001, { ground });
 ```
 
-- Each link's `collisions` array lists local origins and shapes in XML order. A sphere has a radius, a box has full XYZ side lengths in `size`, and a cylinder has a radius and length along local Z. Dimensions are in metres. Meshes and other unsupported shapes have kind `unsupported` and contribute no contact. All collision groups participate.
+- Each link's `collisions` array lists local origins and shapes in XML order. A sphere has a radius, a box has full XYZ side lengths in `size`, and a cylinder has a radius and length along local Z. Dimensions are in metres. Mesh references have kind `mesh`. Unresolved meshes and shapes marked `unsupported` contribute no contact. All collision groups participate.
 - Pass `ground` to `stepFloating` to enable the plane. Omitting it preserves free flight. The required positive `stiffness` is in N/m per sample. World Z height in metres, damping in N·s/m and the friction coefficient default to zero. The positive slip speed defaults to 0.01 m/s.
 - `groundLoads({ ground, velocity, linear, angular })` evaluates the current pose without stepping. It returns world `force` and `torque` about the root origin, joint `effort`, the count of penetrating samples and maximum depth in metres. The stepper applies these forces separately from actuator limits. Avoid adding them to the command.
 - Contact samples are the sphere bottom, all eight box vertices and eight points per cylinder rim including the lowest point. Each penetrating sample contributes an upward force of `max(0, stiffness * depth - damping * verticalSpeed)`. Sliding friction opposes horizontal motion, increasing linearly up to the Coulomb limit at `slipSpeed`. Penetrating samples count even when separating with zero force.
 - These explicit forces depend on sample count and allow some penetration. Reduce the time step for stiff contact, high damping or light links. Check step convergence before interpreting peak forces. The query limits the number of penetrating samples times the link count to four million.
 - Rust provides `Robot::ground_loads(&state, ground)` and `Robot::step_ground(&state, effort, gravity, dt, ground)`. Supply a `urdf::Ground` with all five parameters, using `slip_speed` for slip speed. The first six entries of `GroundLoads::effort` give the root force and moment, followed by joint efforts.
+
+#### Supplying collision meshes
+
+Run `node sled.mjs > sled.csv` to lower RoboSimian onto its sled with the limbs raised. The demo compares the primitive-only model and the model with the sled attached, then checks the contact forces and moments against an independent reading of the binary STL.
+
+```js
+const sled = await (await fetch("./robosim_sled_coll.stl")).arrayBuffer();
+const assets = new Map([["./stl/robosim_sled_coll.stl", sled]]);
+const equipped = await parseUrdf(source, xml, assets);
+console.log(equipped.links.get("sled").collisions);
+```
+
+- The optional third argument maps **exact collision filenames** in the XML to OBJ or STL data. Pass a string for text or use a Uint8Array or ArrayBuffer. The JavaScript loader selects the format by extension and accepts up to 8 MiB per supplied asset. It rejects unknown keys, unsupported formats and invalid geometry. It does no path resolution or network access. COLLADA files require conversion.
+- A mesh entry reports `filename`, local `origin`, XYZ `scale` and `vertexCount`. An omitted asset has zero vertices. Repeated references share the same input, each with its own nonzero scale applied before the local transform. Negative components mirror the geometry.
+- Ground contact samples each distinct position referenced by a triangle once per instance. The robot supports 250,000 mesh samples in total. Finer tessellation can increase the total force at a given penetration. This method does not compute triangle intersections or collisions between links.
+- Native Rust accepts `robot.attach_mesh(filename, &mesh)` with a `surface::TriangleMesh` from `from_obj(text)`, `from_stl(bytes)` or `new(vertices, faces)`. Replacement affects all matching references and validation errors leave the previous samples intact.
 
 ### Rigid assemblies
 
@@ -546,6 +562,7 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 
 ### Geometry, colors and rotating shafts
 
+- `await parseStl(source, asset)` reads ASCII or binary STL up to 8 MiB. It returns the same fields as `parseObj`, welding exact position matches and deriving normals from face winding.
 - `await parseObj(source, text)` returns flat positions, vertex normals, zero-based triangle indices, area, signedVolume and closed. Use consistently oriented closed surfaces for volume. This geometry reader supports triangles and convex polygons without materials or textures.
 - `await parsePath(source, text, closed)` reads Chrono path text with a count and column count in the header, then rows of 3 or 9 numbers. Use `sample(t)` with a global fraction or `closestPoint([x,y,z])` for approximate projection. Returned derivatives and t are local to the returned segment.
 - `await createColormap(source)` returns a function taking a name from `palettes` and a fraction in [0, 1]. It returns packed RGB. All twelve Chrono tables are embedded at compile time, including first samples in headerless CSVs.
@@ -634,7 +651,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
-| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive contact with a horizontal plane. No mesh loading or self-collision. |
+| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. No self-collision. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.

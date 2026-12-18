@@ -1,6 +1,8 @@
 //! Sampled penalty contacts with a stationary horizontal plane.
-use super::{support, FloatingState, Ground, GroundLoads, Result, Robot};
+use super::{support, FloatingState, Ground, GroundLoads, Result, Robot, Shape};
 use crate::math::Vec3;
+
+use super::collision::MAX_MESH_SAMPLES;
 
 impl Ground {
     fn force(self, depth: f64, velocity: Vec3) -> Result<Vec3> {
@@ -30,7 +32,8 @@ impl Robot {
     ///
     /// Efforts are world force and moment at the root origin followed by
     /// joint efforts in declaration order. Work is capped at four million
-    /// link visits across all penetrating sample Jacobians.
+    /// link visits across all penetrating sample Jacobians. A query can
+    /// sample up to 250,000 mesh vertices, including those above ground.
     pub fn ground_loads(&self, state: &FloatingState, ground: Ground) -> Result<GroundLoads> {
         if !ground.height.is_finite()
             || !ground.stiffness.is_finite()
@@ -61,6 +64,7 @@ impl Robot {
             contacts: 0,
             max_depth: 0.,
         };
+        let mut remaining_mesh_samples = MAX_MESH_SAMPLES;
         let max_contacts = 4_000_000 / self.links.len();
         let linear = |col: &[f64; 6]| Vec3::new(col[0], col[1], col[2]);
         for (id, link) in self.links.iter().enumerate() {
@@ -72,7 +76,12 @@ impl Robot {
                 {
                     return Err("invalid collider origin".into());
                 }
-                for point in support::points(collider.shape, poses[id] * origin)? {
+                if let Shape::Mesh { vertices, .. } = &collider.shape {
+                    remaining_mesh_samples = remaining_mesh_samples
+                        .checked_sub(vertices.len())
+                        .ok_or("ground mesh sample limit exceeded")?;
+                }
+                for point in support::points(&collider.shape, poses[id] * origin)? {
                     let depth = height - point.z;
                     if !point.is_finite() || !depth.is_finite() {
                         return Err("ground contact geometry overflow".into());
@@ -174,6 +183,40 @@ mod tests {
         let loads = robot.ground_loads(&state, GROUND).unwrap();
         assert_eq!(loads.contacts, 4);
         assert_eq!(loads.effort, [0., 0., 40., 0., -40., 0., 0.]);
+    }
+
+    #[test]
+    fn mesh_contacts_use_loaded_vertices_only() {
+        let (mut robot, state) = fixture();
+        let mesh = |vertices| Shape::Mesh {
+            filename: "tool.obj".into(),
+            scale: Vec3::new(-2., 1., 0.5),
+            vertices,
+        };
+        robot.links[1].collisions[0].shape = mesh(vec![]);
+        assert_eq!(robot.ground_loads(&state, GROUND).unwrap().contacts, 0);
+        robot.links[1].collisions[0].shape = mesh(vec![Vec3::new(1., 0., -1.), Vec3::Z]);
+        let loads = robot.ground_loads(&state, GROUND).unwrap();
+        assert_eq!(loads.contacts, 1);
+        assert_eq!(loads.effort, [0., 0., 10., 0., 10., 0., 0.]);
+    }
+
+    #[test]
+    fn sample_budget_includes_nonpenetrating_vertices_across_links() {
+        let (mut robot, state) = fixture();
+        let mesh = |n| Shape::Mesh {
+            filename: "fixture.stl".into(),
+            scale: Vec3::new(1., 1., 1.),
+            vertices: (0..n).map(|i| Vec3::new(i as f64, 0., 1.)).collect(),
+        };
+        robot.links[0].collisions.push(crate::urdf::Collider {
+            origin: Frame::IDENTITY,
+            shape: mesh(MAX_MESH_SAMPLES - 1),
+        });
+        robot.links[1].collisions[0].shape = mesh(1);
+        assert_eq!(robot.ground_loads(&state, GROUND).unwrap().contacts, 0);
+        robot.links[1].collisions[0].shape = mesh(2);
+        assert!(robot.ground_loads(&state, GROUND).is_err());
     }
 
     #[test]

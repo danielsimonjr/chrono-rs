@@ -1,9 +1,9 @@
 name: Rust and WebAssembly
 on:
   push:
-    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
   pull_request:
-    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
 permissions:
   contents: read
 jobs:
@@ -27,13 +27,14 @@ jobs:
       - name: Prepare standalone package
         run: |
           mkdir dist
-          cp target/native.bin data/robot/robosimian/rs.urdf data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+          cp target/native.bin data/robot/robosimian/rs.urdf data/robot/robosimian/stl/robosim_sled_coll.stl data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
           cd dist
           node test.mjs chrono_rs.wasm
           node emission.mjs > ../emission.csv
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node sled.mjs > ../sled.csv
           node landing.mjs > ../landing.csv
           node freefall.mjs > ../freefall.csv
           node servo.mjs > ../servo.csv

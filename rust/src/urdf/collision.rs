@@ -1,8 +1,10 @@
-//! URDF primitive collision geometry in link coordinates.
+//! URDF collision geometry in link coordinates.
 use super::{child, number, origin, required, vector, xml::Node, Result};
 use crate::math::{Frame, Vec3};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) const MAX_MESH_SAMPLES: usize = 250_000;
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Collider {
     /// Pose of the geometry center relative to the link frame.
     pub origin: Frame,
@@ -10,7 +12,7 @@ pub struct Collider {
 }
 
 /// Dimensions in metres.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Sphere {
         radius: f64,
@@ -24,8 +26,23 @@ pub enum Shape {
         radius: f64,
         length: f64,
     },
-    /// Mesh or other unhandled geometry. No external resources are loaded.
+    /// URDF parsing records the reference without loading external assets.
+    Mesh {
+        filename: String,
+        /// Component-wise factors in mesh coordinates, including reflections.
+        scale: Vec3,
+        /// Unique, unscaled vertices. Empty until the mesh is supplied.
+        vertices: Vec<Vec3>,
+    },
+    /// Unhandled geometry.
     Unsupported,
+}
+
+pub(super) fn validate_scale(scale: Vec3) -> Result<()> {
+    if !scale.is_finite() || scale.x == 0. || scale.y == 0. || scale.z == 0. {
+        return Err("mesh scale requires three finite, nonzero components".into());
+    }
+    Ok(())
 }
 
 fn shape(node: &Node) -> Result<Shape> {
@@ -51,6 +68,20 @@ fn shape(node: &Node) -> Result<Shape> {
             radius: dimension("radius")?,
             length: dimension("length")?,
         },
+        "mesh" => {
+            let filename = required(node, "filename")?.to_owned();
+            let scale = node
+                .attr("scale")
+                .map(vector)
+                .transpose()?
+                .unwrap_or(Vec3::new(1., 1., 1.));
+            validate_scale(scale)?;
+            Shape::Mesh {
+                filename,
+                scale,
+                vertices: Vec::new(),
+            }
+        }
         _ => Shape::Unsupported,
     })
 }
@@ -101,12 +132,36 @@ mod tests {
                 length: 2.
             }
         );
-        assert_eq!(shapes[2].shape, Shape::Unsupported);
+        assert_eq!(
+            shapes[2].shape,
+            Shape::Mesh {
+                filename: "package://body.stl".into(),
+                scale: Vec3::new(1., 1., 1.),
+                vertices: vec![],
+            }
+        );
         assert_eq!(
             shapes[3].shape,
             Shape::Box {
                 size: Vec3::new(3., 2., 1.)
             }
+        );
+    }
+
+    #[test]
+    fn mesh_preserves_signed_scale_and_unknown_shapes_stay_unsupported() {
+        let mesh = xml::parse("<mesh filename='arm.obj' scale='-2 1 .5'/>").unwrap();
+        assert_eq!(
+            shape(&mesh).unwrap(),
+            Shape::Mesh {
+                filename: "arm.obj".into(),
+                scale: Vec3::new(-2., 1., 0.5),
+                vertices: vec![],
+            }
+        );
+        assert_eq!(
+            shape(&xml::parse("<plane/>").unwrap()).unwrap(),
+            Shape::Unsupported
         );
     }
 
@@ -123,7 +178,12 @@ mod tests {
             "<geometry><box size='1 2'/></geometry>",
             "<geometry><cylinder length='1'/></geometry>",
             "<geometry><cylinder radius='1' length='-2'/></geometry>",
-            "<origin xyz='0 inf 0'/><geometry><mesh/></geometry>",
+            "<geometry><mesh/></geometry>",
+            "<geometry><mesh filename='  '/></geometry>",
+            "<geometry><mesh filename='a' scale='1 0 1'/></geometry>",
+            "<geometry><mesh filename='a' scale='1 1 NaN'/></geometry>",
+            "<geometry><mesh filename='a' scale='1 1'/></geometry>",
+            "<origin xyz='0 inf 0'/><geometry><mesh filename='a'/></geometry>",
         ] {
             let node =
                 xml::parse(&format!("<link><collision>{contents}</collision></link>")).unwrap();

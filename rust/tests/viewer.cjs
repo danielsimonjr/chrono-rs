@@ -44,7 +44,11 @@ const fs = require("node:fs");
         const error = await page.evaluate(async () => {
             const { parseUrdf } = await import("./chrono.mjs");
             const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
-            const robot = await parseUrdf(source, await (await fetch("./rs.urdf")).text());
+            const sled = await (await fetch("./robosim_sled_coll.stl")).arrayBuffer();
+            const assets = new Map([["./stl/robosim_sled_coll.stl", sled]]);
+            const robot = await parseUrdf(source, await (await fetch("./rs.urdf")).text(), assets);
+            const colliders = Array.from(robot.links.values()).flatMap(link => link.collisions);
+            if (!colliders.some(c => c.kind === "mesh" && c.vertexCount === 621)) throw Error("missing sled");
             const state = robot.forward(new Map([["limb1_joint1", 0.2]]));
             const velocity = new Map([["limb1_joint1", 0.4]]);
             const acceleration = new Map([["limb1_joint1", 1.2]]);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -221,10 +221,21 @@ train.step(0.1);
 near(Math.abs(train.reaction(clutch)), 0.2);
 assert.throws(() => train.setModulation(gear, 0), RangeError);
 
+const stlTriangle = await parseStl(module, `solid tri
+facet normal 0 0 1
+outer loop
+vertex 0 0 0
+vertex 1 0 0
+vertex 0 1 0
+endloop
+endfacet
+endsolid tri`);
+await assert.rejects(parseStl(module, new Uint8Array(83)), RangeError);
 const triangle = await parseObj(module, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3");
 near(triangle.area, 0.5);
 assert.deepEqual(Array.from(triangle.indices), [0, 1, 2]);
 assert.equal(triangle.closed, false);
+assert.deepEqual(stlTriangle, triangle);
 await assert.rejects(parseObj(module, "f 1 2 3"), RangeError);
 const path = await parsePath(module, "2 3\n0 0 0\n2 0 0");
 near(path.sample(0.25).position[0], 0.5);
@@ -987,10 +998,12 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     </link></robot>`;
     const robot = await parseUrdf(module, xml);
     const shapes = robot.links.get("body").collisions;
-    assert.deepEqual(shapes.map(s => s.kind), ["sphere", "box", "cylinder", "unsupported"]);
+    assert.deepEqual(shapes.map(s => s.kind), ["sphere", "box", "cylinder", "mesh"]);
     assert.deepEqual(shapes[1].size, [1, 2, 3]);
     assert.deepEqual(shapes[2].origin.position, [0, 0, 3]);
     assert.equal(shapes[2].length, 2);
+    assert.equal(shapes[3].filename, "unused.obj");
+    assert.equal(shapes[3].vertexCount, 0);
     const ground = { stiffness: 1000, damping: 10, friction: 0.5 };
     const pose = robot.forward(new Map(), { position: [0, 0, 0.49] });
     const linear = [1, 0, -1];
@@ -1008,5 +1021,30 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.throws(() => pose.groundLoads({ ground: { stiffness: -1 } }));
     assert.throws(() => pose.stepFloating(0.1, { ground: { ...ground, slipSpeed: 0 } }));
     await assert.rejects(parseUrdf(module, xml.replace('radius="0.5"', 'radius="0"')));
+}
+{
+    const key = "package://tool/é.OBJ";
+    const xml = `<robot name="plate"><link name="base"/>
+        <link name="pad">
+            <collision><geometry><mesh filename="${key}" scale="-2 1 2"/></geometry></collision>
+            <collision><origin xyz="0 0 2"/><geometry><mesh filename="${key}"/></geometry></collision>
+        </link>
+        <joint name="fixed" type="fixed"><parent link="base"/><child link="pad"/></joint>
+    </robot>`;
+    const obj = "v 0 0 -0.1\nv 1 0 -0.1\nv 0 1 -0.1\nv 0 0 -2\nf 1 2 3";
+    const robot = await parseUrdf(module, xml, new Map([[key, obj]]));
+    const [first, second] = robot.links.get("pad").collisions;
+    assert.deepEqual(first.scale, [-2, 1, 2]);
+    assert.equal(first.vertexCount, 3);
+    assert.equal(second.vertexCount, 3);
+    assert.deepEqual([...robot.joints.keys()], ["fixed"]);
+    const load = robot.forward().groundLoads({ ground: { stiffness: 100 } });
+    assert.equal(load.contacts, 3);
+    near(load.force[2], 60);
+    near(load.torque[1], 40);
+    await assert.rejects(parseUrdf(module, xml, new Map([[key, "v 0 0 0"]])));
+    await assert.rejects(parseUrdf(module, xml, new Map([["other.obj", obj]])), /Unknown/);
+    await assert.rejects(parseUrdf(module, xml.replaceAll(key, "pad.stl"),
+        new Map([["pad.stl", new Uint8Array(90)]])), /STL/);
 }
 console.log("WebAssembly simulation checks passed");

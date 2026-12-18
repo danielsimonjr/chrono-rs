@@ -789,7 +789,23 @@ function geometryResult(wasm, count) {
 
 export async function parseObj(source, text) {
     const wasm = await geometryInput(source, text);
-    const data = geometryResult(wasm, wasm.parse_obj());
+    return surfaceData(geometryResult(wasm, wasm.parse_obj()));
+}
+
+function writeSurface(wasm, asset) {
+    const bytes = typeof asset === "string" ? new TextEncoder().encode(asset)
+        : asset instanceof ArrayBuffer ? new Uint8Array(asset) : asset;
+    check(bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= 8 * 1024 * 1024);
+    writeBytes(wasm, bytes);
+}
+
+export async function parseStl(source, asset) {
+    const wasm = await instantiate(source);
+    writeSurface(wasm, asset);
+    return surfaceData(geometryResult(wasm, wasm.parse_stl()));
+}
+
+function surfaceData(data) {
     const [vertices, faces, area, signedVolume, closed] = data;
     const split = 5 + vertices * 3;
     return {
@@ -1145,7 +1161,8 @@ export async function parseMesh(source, format, text, elements) {
 
 // The model is immutable in Rust. Each JS evaluation retains its own
 // coordinates so a later forward() cannot change an earlier Jacobian.
-export async function parseUrdf(source, text) {
+export async function parseUrdf(source, text, assets = new Map()) {
+    check(assets instanceof Map);
     const wasm = await geometryInput(source, text);
     const decode = length => new TextDecoder().decode(
         new Uint8Array(wasm.memory.buffer, wasm.urdf_text() >>> 0, length));
@@ -1157,7 +1174,10 @@ export async function parseUrdf(source, text) {
     const [nameBytes, n, rootIndex] = data;
     const names = decode(nameBytes).split("\0");
     const linkNames = names.slice(1, 1 + n);
-    const jointNames = names.slice(1 + n);
+    // A rooted tree has n-1 joints. Mesh filenames follow in collider order.
+    const jointNames = names.slice(1 + n, 2 * n);
+    let meshName = 2 * n;
+    const meshes = new Map();
     const indices = names => new Map(names.map((name, i) => [name, i]));
     const linkIndex = indices(linkNames), jointIndex = indices(jointNames);
     const frame = (v, k) => ({
@@ -1166,12 +1186,33 @@ export async function parseUrdf(source, text) {
     });
     const links = new Map(linkNames.map((name, i) => [name, { mass: data[3 + i], collisions: [] }]));
     for (let k = 3 + n + 19 * jointNames.length; k < data.length; k += 12) {
-        const kind = ["unsupported", "sphere", "box", "cylinder"][data[k + 8]];
+        const kind = ["unsupported", "sphere", "box", "cylinder", "mesh"][data[k + 8]];
         const shape = { kind, origin: frame(data, k + 1) };
         if (kind === "box") shape.size = Array.from(data.subarray(k + 9, k + 12));
         if (kind === "sphere" || kind === "cylinder") shape.radius = data[k + 9];
         if (kind === "cylinder") shape.length = data[k + 10];
-        links.get(linkNames[data[k]]).collisions.push(shape);
+        const collisions = links.get(linkNames[data[k]]).collisions;
+        if (kind === "mesh") {
+            shape.filename = names[meshName++];
+            shape.scale = Array.from(data.subarray(k + 9, k + 12));
+            shape.vertexCount = 0;
+            if (!meshes.has(shape.filename)) {
+                meshes.set(shape.filename, { link: data[k], collider: collisions.length, shapes: [] });
+            }
+            meshes.get(shape.filename).shapes.push(shape);
+        }
+        collisions.push(shape);
+    }
+    for (const [filename, asset] of assets) {
+        const entry = meshes.get(filename);
+        if (!entry) throw new RangeError("Unknown URDF collision mesh " + filename);
+        const extension = filename.toLowerCase();
+        const format = extension.endsWith(".obj") ? 0 : extension.endsWith(".stl") ? 1 : -1;
+        if (format < 0) throw new RangeError("Expected OBJ or STL for " + filename);
+        writeSurface(wasm, asset);
+        const count = wasm.urdf_attach_mesh(entry.link, entry.collider, format);
+        if (count < 0) throw new RangeError(filename + " " + decode(-count));
+        for (const shape of entry.shapes) shape.vertexCount = count;
     }
     function plane(ground) {
         check(ground && typeof ground === "object");

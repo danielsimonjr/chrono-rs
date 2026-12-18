@@ -54,7 +54,7 @@ impl Robot {
 
     /// Step a floating robot against a horizontal compliant plane.
     /// Loads use the current pose and velocity. Resolve the contact time
-    /// scale with small steps. Mesh colliders and self-contact are omitted.
+    /// scale with small steps. Unresolved meshes and self-contact are omitted.
     pub fn step_ground(
         &self,
         state: &FloatingState,

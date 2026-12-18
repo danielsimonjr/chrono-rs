@@ -4,7 +4,7 @@ use crate::math::{Frame, Vec3};
 use core::f64::consts::FRAC_1_SQRT_2;
 
 /// Return world-space samples before filtering by the plane height.
-pub(super) fn points(shape: Shape, pose: Frame) -> Result<Vec<Vec3>> {
+pub(super) fn points(shape: &Shape, pose: Frame) -> Result<Vec<Vec3>> {
     if !pose.position.is_finite()
         || !pose.rotation.is_finite()
         || (pose.rotation.norm() - 1.).abs() > 1e-10
@@ -12,8 +12,22 @@ pub(super) fn points(shape: Shape, pose: Frame) -> Result<Vec<Vec3>> {
         return Err("invalid collision pose".into());
     }
     let positive = |d: f64| d.is_finite() && d > 0.;
-    let samples = match shape {
+    let samples = match *shape {
         Shape::Unsupported => Vec::new(),
+        Shape::Mesh {
+            scale,
+            ref vertices,
+            ..
+        } => {
+            super::collision::validate_scale(scale)?;
+            vertices
+                .iter()
+                .map(|v| {
+                    let local = Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
+                    pose.transform_point(local)
+                })
+                .collect()
+        }
         Shape::Sphere { radius } => {
             if !positive(radius) {
                 return Err("invalid collision sphere radius".into());
@@ -76,11 +90,11 @@ mod tests {
     fn sphere_bottom_and_all_box_corners() {
         let pose = Frame::new(Vec3::new(1., 2., 3.), Quat::from_axis_angle(Vec3::X, 0.7));
         assert_eq!(
-            points(Shape::Sphere { radius: 2. }, pose).unwrap(),
+            points(&Shape::Sphere { radius: 2. }, pose).unwrap(),
             [Vec3::new(1., 2., 1.)]
         );
         let samples = points(
-            Shape::Box {
+            &Shape::Box {
                 size: Vec3::new(2., 4., 6.),
             },
             pose,
@@ -94,7 +108,7 @@ mod tests {
             );
             assert!(!samples[..i].contains(&samples[i]));
         }
-        assert!(points(Shape::Unsupported, pose).unwrap().is_empty());
+        assert!(points(&Shape::Unsupported, pose).unwrap().is_empty());
     }
 
     #[test]
@@ -105,7 +119,7 @@ mod tests {
         );
         let axis = pose.rotation.rotate(Vec3::Z);
         let samples = points(
-            Shape::Cylinder {
+            &Shape::Cylinder {
                 radius: 2.,
                 length: 6.,
             },
@@ -131,7 +145,7 @@ mod tests {
         for angle in [0., core::f64::consts::PI] {
             let pose = Frame::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::X, angle));
             let samples = points(
-                Shape::Cylinder {
+                &Shape::Cylinder {
                     radius: 1.,
                     length: 4.,
                 },
@@ -141,6 +155,26 @@ mod tests {
             assert_eq!(samples[0], pose.transform_point(Vec3::new(1., 0., -2.)));
             assert_eq!(samples[8], pose.transform_point(Vec3::new(1., 0., 2.)));
         }
+    }
+
+    #[test]
+    fn mesh_scales_in_local_axes_before_rotation() {
+        let pose = Frame::new(
+            Vec3::X,
+            Quat::from_axis_angle(Vec3::Z, core::f64::consts::FRAC_PI_2),
+        );
+        let mesh = |scale, vertices| Shape::Mesh {
+            filename: "fixture.obj".into(),
+            scale,
+            vertices,
+        };
+        let scale = Vec3::new(-2., 3., 0.5);
+        assert!(points(&mesh(scale, vec![]), pose).unwrap().is_empty());
+        let world = points(&mesh(scale, vec![Vec3::new(1., 2., 3.)]), pose).unwrap();
+        assert!((world[0] - Vec3::new(-5., -2., 1.5)).norm() < 1e-12);
+        assert!(points(&mesh(Vec3::ZERO, vec![]), pose).is_err());
+        assert!(points(&mesh(scale, vec![Vec3::X * f64::MAX]), pose).is_err());
+        assert!(points(&mesh(scale, vec![Vec3::new(f64::NAN, 0., 0.)]), pose).is_err());
     }
 
     #[test]
@@ -160,15 +194,15 @@ mod tests {
                     length: d,
                 },
             ] {
-                assert!(points(shape, Frame::IDENTITY).is_err());
+                assert!(points(&shape, Frame::IDENTITY).is_err());
             }
         }
         let bad = Frame {
             position: Vec3::ZERO,
             rotation: Quat::new(0., 0., 0., 0.),
         };
-        assert!(points(Shape::Sphere { radius: 1. }, bad).is_err());
+        assert!(points(&Shape::Sphere { radius: 1. }, bad).is_err());
         let huge = Frame::new(-Vec3::Z * f64::MAX, Quat::IDENTITY);
-        assert!(points(Shape::Sphere { radius: f64::MAX }, huge).is_err());
+        assert!(points(&Shape::Sphere { radius: f64::MAX }, huge).is_err());
     }
 }
