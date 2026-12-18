@@ -376,6 +376,41 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 }
 
 {
+    // Isolate a rolling wall contact from a pair of touching spheres.
+    // Neither needs tangential sliding friction.
+    const config = { radius: 1, mass: 2, stiffness: 200, gravity: [0, 0, 0],
+        min: [-5, -5, 0], max: [5, 5, 5],
+        particles: [
+            { position: [-3, 0, 0.75], angularVelocity: [0, 2, 0] },
+            { position: [0, 0, 3], angularVelocity: [0, 2, 0] },
+            { position: [1.75, 0, 3] },
+        ] };
+    const create = rollingResistance => createDem(module, { ...config, rollingResistance });
+    for (const invalid of [null, 0.2, [], { pair: -1 }, { wall: -1 }, { pair: NaN }, { wall: Infinity },
+        { pair: "0" }, { wall: null }]) {
+        await assert.rejects(create(invalid), RangeError);
+    }
+    const free = await create({});
+    const wall = await create({ wall: 0.1 });
+    const pair = await create({ pair: 0.2 });
+    const both = await create({ wall: 0.1, pair: 0.2 });
+    await Promise.all([free, wall, pair, both].map(sim => sim.step(0.001)));
+    assert.equal(free.angularVelocity(0)[1], 2);
+    assert.equal(free.angularVelocity(1)[1], 2);
+    assert.ok(wall.angularVelocity(0)[1] < 2);
+    assert.equal(wall.angularVelocity(1)[1], 2);
+    assert.equal(pair.angularVelocity(0)[1], 2);
+    assert.ok(pair.angularVelocity(1)[1] < 2);
+    assert.deepEqual(both.angularVelocity(0), wall.angularVelocity(0));
+    assert.deepEqual(both.angularVelocity(1), pair.angularVelocity(1));
+    assert.deepEqual(both.snapshot(), free.snapshot());
+    const replay = await resumeDem(module, both.checkpoint());
+    await Promise.all([both.step(0.001, 4), replay.step(0.001, 4)]);
+    for (const i of [0, 1, 2]) assert.deepEqual(replay.angularVelocity(i), both.angularVelocity(i));
+    assert.deepEqual(replay.checkpoint(), both.checkpoint());
+}
+
+{
     const sim = await createDem(module, { radius: 0.125, mass: 1, stiffness: 1000,
         gravity: [0, 0, 0], min: [-1, -1, 0], max: [1, 1, 2],
         particles: [{ position: [0, 0, 0.1] }] });

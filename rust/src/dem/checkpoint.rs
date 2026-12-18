@@ -11,6 +11,7 @@ const FRICTION_TAG: [u8; 4] = *b"DF01";
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
 const HISTORY: u8 = 4;
+const ROLLING: u8 = 8;
 // Contact kind, two u32 indices and the world-space tangential displacement.
 const CONTACT_BYTES: usize = 1 + 2 * 4 + 3 * 8;
 const PARTICLE_BYTES: usize = 6 * size_of::<f64>();
@@ -18,7 +19,8 @@ const PARTICLE_BYTES: usize = 6 * size_of::<f64>();
 impl Dem {
     /// Save parameters, time, wall reactions and particles in stable ID order.
     /// Multi-step friction also preserves the previous contact displacements.
-    /// Without friction and with zero angular velocities, the original
+    /// Rolling resistance coefficients are stored only when enabled.
+    /// Without friction, rolling resistance or spin, the original
     /// frictionless format is preserved byte for byte.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -44,20 +46,22 @@ impl Dem {
         {
             return None;
         }
-        let has_spins = self.spins.iter().any(|&spin| spin != Vec3::ZERO);
-        if self.friction.is_some() || has_spins {
+        let mut flags = 0;
+        if self.friction.is_some() {
+            flags |= FRICTION;
+        }
+        if self.spins.iter().any(|&spin| spin != Vec3::ZERO) {
+            flags |= SPINS;
+        }
+        if self.multi_step {
+            flags |= HISTORY;
+        }
+        if self.rolling != [0.; 2] {
+            flags |= ROLLING;
+        }
+        if flags != 0 {
             for byte in FRICTION_TAG {
                 w.u8(byte)?;
-            }
-            let mut flags = 0;
-            if self.friction.is_some() {
-                flags |= FRICTION;
-            }
-            if has_spins {
-                flags |= SPINS;
-            }
-            if self.multi_step {
-                flags |= HISTORY;
             }
             w.u8(flags)?;
             if let Some(friction) = self.friction {
@@ -65,7 +69,7 @@ impl Dem {
                 w.f64(friction.stiffness)?;
                 w.f64(friction.damping)?;
             }
-            if has_spins {
+            if flags & SPINS != 0 {
                 for &spin in &self.spins {
                     w.vec3(spin)?;
                 }
@@ -82,6 +86,10 @@ impl Dem {
                     w.usize(b)?;
                     w.vec3(displacement)?;
                 }
+            }
+            if flags & ROLLING != 0 {
+                w.f64(self.rolling[0])?;
+                w.f64(self.rolling[1])?;
             }
         }
         Some(w.finish())
@@ -123,7 +131,7 @@ impl Dem {
             let flags = r.u8()?;
             let multi_step = flags & HISTORY != 0;
             if flags == 0
-                || flags & !(FRICTION | SPINS | HISTORY) != 0
+                || flags & !(FRICTION | SPINS | HISTORY | ROLLING) != 0
                 || (multi_step && flags & FRICTION == 0)
             {
                 return None;
@@ -158,6 +166,13 @@ impl Dem {
             }
             if multi_step {
                 dem.read_history(&mut r)?;
+            }
+            if flags & ROLLING != 0 {
+                let pair = r.f64()?;
+                let wall = r.f64()?;
+                if (pair == 0. && wall == 0.) || !dem.set_rolling_resistance(pair, wall) {
+                    return None;
+                }
             }
         }
         // Reactions are accumulated across contacts with signed normal
@@ -293,6 +308,48 @@ mod tests {
     }
 
     #[test]
+    fn rolling_only_extension_can_be_removed_without_changing_legacy_bytes() {
+        let legacy = legacy_particle().finish();
+        for [pair, wall] in [[0.12, 0.], [0., 0.34]] {
+            let mut dem = Dem::from_checkpoint(&legacy).unwrap();
+            assert!(dem.set_rolling_resistance(pair, wall));
+            let bytes = dem.checkpoint().unwrap();
+            assert_eq!(&bytes[legacy.len() - 4..legacy.len() + 1], b"DF01\x08");
+            let mut restored = Dem::from_checkpoint(&bytes).unwrap();
+            assert!(restored.friction.is_none());
+            assert_eq!(restored.rolling, [pair, wall]);
+            assert!(restored.set_rolling_resistance(0., 0.));
+            assert_eq!(restored.checkpoint().unwrap(), legacy);
+        }
+    }
+
+    #[test]
+    fn rolling_replays_with_and_without_tangential_history() {
+        for history in [false, true] {
+            let mut dem = setup();
+            if history {
+                assert!(dem.set_multi_step_friction(CONTACT));
+            }
+            assert!(dem.set_rolling_resistance(0.02, 0.03));
+            dem.add_particle(Vec3::X * 4.25, Vec3::Y).unwrap();
+            dem.add_particle(Vec3::X * 2.5, Vec3::ZERO).unwrap();
+            assert!(dem.set_angular_velocity(0, Vec3::Z));
+            dem.step(0.001).unwrap();
+            let bytes = dem.checkpoint().unwrap();
+            let mut restored = Dem::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.rolling, [0.02, 0.03]);
+            assert_eq!(restored.multi_step, history);
+            assert_eq!(!restored.history.is_empty(), history);
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            for _ in 0..5 {
+                dem.step(0.001).unwrap();
+                restored.step(0.001).unwrap();
+                assert_eq!(restored.checkpoint().unwrap(), dem.checkpoint().unwrap());
+            }
+        }
+    }
+
+    #[test]
     fn multi_step_replays_particle_and_wall_contacts() {
         let mut dem = setup();
         assert!(dem.set_multi_step_friction(CONTACT));
@@ -364,7 +421,12 @@ mod tests {
         for (flags, data) in [
             (0, &[][..]),
             (HISTORY, &[]),
-            (8, &[]),
+            (16, &[]),
+            (ROLLING, &[]),
+            (ROLLING, &[0.1]),
+            (ROLLING, &[0., 0.]),
+            (ROLLING, &[-0.1, 0.]),
+            (ROLLING, &[0., -0.1]),
             (FRICTION, &[-1., 1., 1.]),
             (FRICTION, &[1., 1.]),
             (SPINS, &[1., 1.]),

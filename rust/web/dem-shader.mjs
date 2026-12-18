@@ -15,8 +15,10 @@ struct Parameters {
     damping: f32,
     gravity: vec3<f32>,
     dt: f32,
-    lower: vec4<f32>,
-    upper: vec4<f32>,
+    lower: vec3<f32>,
+    pairRolling: f32,
+    upper: vec3<f32>,
+    wallRolling: f32,
     friction: vec4<f32>, // coefficient, tangential stiffness, damping, multi-step flag
 }
 
@@ -49,9 +51,9 @@ struct Contact {
 }
 
 // Hertz normal load plus a tangential spring and damper.
-// The opposite contact arm on the other sphere makes the spins add.
 fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
-           effectiveMass: f32, armLength: f32, spinSum: vec3<f32>, slot: u32) -> Contact {
+           effectiveMass: f32, armLength: f32, spin: vec3<f32>, otherSpin: vec3<f32>,
+           rolling: f32, slot: u32) -> Contact {
     var result: Contact;
     if (overlap <= 0.0) {
         clearContact(slot);
@@ -64,9 +66,10 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
     // Retain signed damping during separation, as on the CPU.
     let load = scale * (spring - damper);
     result.force = normal * load;
+    let arm = -normal * armLength;
     if (params.friction.x > 0.0) {
-        let arm = -normal * armLength;
-        let slip = relativeVelocity - speed * normal + cross(spinSum, arm);
+        // Opposite contact arms make the spins add for sliding.
+        let slip = relativeVelocity - speed * normal + cross(spin + otherSpin, arm);
         let slipSpeed = length(slip);
         // An overflowing norm would otherwise give a zero Coulomb scale.
         if (!finite(vec3<f32>(slipSpeed))) {
@@ -105,6 +108,19 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
         result.force += tangent;
         result.torque = cross(arm, tangent);
     }
+    // ChDemHelpers.cuh Schwartz rolling resistance uses relative spin,
+    // independent of sliding. The cutoff is a contact speed in m/s.
+    if (rolling > 0.0) {
+        let rotational = cross(otherSpin - spin, arm);
+        let speedAtContact = length(rotational);
+        if (!finite(vec3<f32>(speedAtContact))) {
+            result.invalid = true;
+            return result;
+        }
+        if (speedAtContact >= 1e-4) {
+            result.torque += rolling * abs(load) * cross(arm, rotational / speedAtContact);
+        }
+    }
     return result;
 }
 
@@ -120,7 +136,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let v = particles[i].velocity.xyz;
     let spin = particles[i].spin.xyz;
     let diameter = 2.0 * params.radius;
-    let span = params.upper.xyz - params.lower.xyz;
+    let span = params.upper - params.lower;
     let positive = vec3<f32>(diameter, params.mass, params.stiffness);
     if (!finite(x) || !finite(v) || !finite(spin) || particles[i].position.w != 0.0 ||
         !finite(positive) || any(positive <= vec3<f32>(0.0)) ||
@@ -151,7 +167,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let pair = contact(normal, diameter - distanceToCenter,
                            v - particles[j].velocity.xyz, 0.5 * params.mass,
-                           0.5 * distanceToCenter, spin + particles[j].spin.xyz, row + j);
+                           0.5 * distanceToCenter, spin, particles[j].spin.xyz,
+                           params.pairRolling, row + j);
         if (pair.invalid) {
             reject(i);
             return;
@@ -167,8 +184,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let lowGap = x[axis] - params.lower[axis];
         let highGap = params.upper[axis] - x[axis];
         let wall = row + count + axis * 2u;
-        let low = contact(inward, params.radius - lowGap, v, params.mass, lowGap, spin, wall);
-        let high = contact(-inward, params.radius - highGap, v, params.mass, highGap, spin, wall + 1u);
+        let low = contact(inward, params.radius - lowGap, v, params.mass, lowGap,
+                          spin, vec3<f32>(0.0), params.wallRolling, wall);
+        let high = contact(-inward, params.radius - highGap, v, params.mass, highGap,
+                           spin, vec3<f32>(0.0), params.wallRolling, wall + 1u);
         if (low.invalid || high.invalid) {
             reject(i);
             return;

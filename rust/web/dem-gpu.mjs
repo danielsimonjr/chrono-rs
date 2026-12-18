@@ -9,7 +9,11 @@ export async function gpuSolver(options, initial, providedDevice) {
         throw new RangeError("Invalid DEM friction mode or tangential stiffness");
     }
     const multi = mode === "multi" && Math.fround(coefficient) > 0;
-    const params = new Float32Array([radius, mass, stiffness, damping, ...gravity, 0, ...min, 0, ...max, 0,
+    const { pair = 0, wall = 0 } = options.rollingResistance ?? {};
+    if (![pair, wall].every(x => Number.isFinite(x) && x >= 0)) {
+        throw new RangeError("Invalid DEM rolling resistance");
+    }
+    const params = new Float32Array([radius, mass, stiffness, damping, ...gravity, 0, ...min, pair, ...max, wall,
         coefficient, kt, gamma, Number(multi)]);
     const count = initial.length / 6;
     // Each particle owns one row of ordered pair displacements plus six walls.

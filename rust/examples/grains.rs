@@ -18,9 +18,12 @@ fn main() {
         sim.add_particle(Vec3::new(x, 0.5, 0.049), Vec3::Y).unwrap();
     }
     assert!(sim.set_angular_velocity(0, 5. * Vec3::Z));
-    for mode in ["single", "multi"] {
+    for mode in ["single", "multi", "rolling"] {
         let mut sim = sim.clone();
-        if mode == "multi" {
+        if mode == "rolling" {
+            assert!(sim.set_rolling_resistance(0.01, 0.02));
+        }
+        if mode != "single" {
             assert!(sim.set_multi_step_friction(friction));
         } else {
             assert!(sim.set_friction(friction));

@@ -48,10 +48,10 @@ const assert = require("node:assert/strict");
             cpu.dispose();
             gpu.dispose();
 
-            async function frictionStep(name, particles, coefficient, verify) {
+            const sliding = coefficient => ({ coefficient, stiffness: 1200, damping: 16 });
+            async function frictionStep(name, particles, contact, verify) {
                 const settings = {
-                    ...options, particles, gravity: [0, 0, 0],
-                    friction: { coefficient, stiffness: 1200, damping: 16 },
+                    ...options, particles, gravity: [0, 0, 0], ...contact,
                 };
                 const wasm = await createDem(source, settings);
                 const webgpu = await createDem(source, {...settings, backend: "webgpu", device});
@@ -98,7 +98,7 @@ const assert = require("node:assert/strict");
             const pairError = await frictionStep("pair", [
                 { position: [-0.109375, 0, 1], angularVelocity: [0, 0, 2] },
                 { position: [0.109375, 0, 1] },
-            ], 0.5, sim => {
+            ], { friction: sliding(0.5) }, sim => {
                 const a = sim.particle(0).velocity, b = sim.particle(1).velocity;
                 return a[1] < 0 && b[1] > 0 && Math.abs(a[1] + b[1]) < 1e-6
                     && sim.angularVelocity(0)[2] < 2 && sim.angularVelocity(1)[2] < 0;
@@ -106,11 +106,47 @@ const assert = require("node:assert/strict");
             // Sliding at the lower Z wall reaches the Coulomb cap and spins up the sphere.
             const wallError = await frictionStep("wall", [
                 { position: [0, 0, 0.09375], velocity: [1, 0, 0], angularVelocity: [0, 2, 0] },
-            ], 0.02, sim => {
+            ], { friction: sliding(0.02) }, sim => {
                 const [vx, , vz] = sim.particle(0).velocity;
                 return vx < 1 && vz > 0 && Math.abs(1 - vx - 0.02 * vz) < 1e-6
                     && sim.angularVelocity(0)[1] > 2;
             });
+
+            // Equal overlaps give the same normal load, but the rolling arms
+            // are half the center distance for the pair and the wall gap below.
+            const pairArm = 0.109375, wallArm = 0.09375;
+            const rollers = [
+                { position: [-pairArm, 0, 1], angularVelocity: [3, 0, 2] },
+                { position: [pairArm, 0, 1], angularVelocity: [0, 0, 1] },
+                { position: [1, 0, wallArm], angularVelocity: [0, 2, 3] },
+                // The tangential speed is below 1e-4 m/s despite the axial spin.
+                { position: [-1, 0, wallArm], angularVelocity: [0, 1 / 1024, 3] },
+            ];
+            const rollingResistance = { pair: 0.04, wall: 0.07 };
+            const inertia = 0.4 * options.mass * options.radius ** 2;
+            const overlap = options.radius - wallArm;
+            const normalImpulse = 0.001 * options.stiffness * overlap * Math.sqrt(overlap / options.radius);
+            let rollingError = 0;
+            for (const contact of [{}, { rollingResistance }, { rollingResistance, friction: sliding(0.5) }]) {
+                const name = !contact.rollingResistance ? "default rolling" :
+                    contact.friction ? "rolling and sliding" : "rolling only";
+                const error = await frictionStep(name, rollers, contact, sim => {
+                    const pairLoss = (contact.rollingResistance?.pair ?? 0) * normalImpulse * pairArm / inertia;
+                    const wallLoss = (contact.rollingResistance?.wall ?? 0) * normalImpulse * wallArm / inertia;
+                    // Sliding torque follows the measured tangential impulse.
+                    // Rolling torque is opposite on the two spheres and leaves axial spin alone.
+                    const pairSlip = sim.particle(0).velocity[1] * options.mass * pairArm / inertia;
+                    const wallSlip = -sim.particle(2).velocity[0] * options.mass * wallArm / inertia;
+                    const slowSlip = -sim.particle(3).velocity[0] * options.mass * wallArm / inertia;
+                    const [a, b, floor, slow] = rollers.map((_, i) => sim.angularVelocity(i));
+                    const near = (v, expected) => Math.abs(v - expected) < 1e-5;
+                    return (contact.friction ? pairSlip < 0 && wallSlip < 0 : pairSlip === 0 && wallSlip === 0)
+                        && near(a[2], 2 + pairSlip - pairLoss) && near(b[2], 1 + pairSlip + pairLoss)
+                        && near(floor[1], 2 + wallSlip - wallLoss) && near(slow[1], 1 / 1024 + slowSlip)
+                        && near(a[0], 3) && near(floor[2], 3) && near(slow[2], 3);
+                });
+                rollingError = Math.max(rollingError, error);
+            }
 
             // Two isolated persistent contacts, both below the Coulomb cap.
             // The pair slips along Y and the floor contact slips along X.
@@ -171,7 +207,7 @@ const assert = require("node:assert/strict");
                 multi.dispose();
             }
             device.destroy();
-            return { maxError, pairError, wallError, historyError, fallback: adapter.info.isFallbackAdapter };
+            return { maxError, pairError, wallError, rollingError, historyError, fallback: adapter.info.isFallbackAdapter };
         });
         console.log(result);
         assert.ok(result.maxError < 0.0001);

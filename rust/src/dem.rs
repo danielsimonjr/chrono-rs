@@ -42,6 +42,34 @@ enum Contact {
     Wall(usize, usize),
 }
 
+struct ContactLoad {
+    force: Vec3,
+    shear_torque: Vec3,
+    rolling_torque: Vec3,
+}
+
+// Schwartz resistance from ChDemHelpers.cuh::computeRollingAngAcc. The
+// double cross product removes relative twist about the contact normal.
+fn rolling_torque(
+    coefficient: f64,
+    load: f64,
+    arm: Vec3,
+    relative_spin: Vec3,
+) -> Result<Vec3, Error> {
+    if coefficient == 0. {
+        return Ok(Vec3::ZERO);
+    }
+    let velocity = relative_spin.cross(arm);
+    let speed = velocity.norm();
+    if !speed.is_finite() {
+        return Err(Error::NonFinite);
+    }
+    if speed < 1e-4 {
+        return Ok(Vec3::ZERO);
+    }
+    Ok(arm.cross(velocity / speed) * (coefficient * load.abs()))
+}
+
 impl Friction {
     // ChDemHelpers.cuh projects the spring onto the current contact plane.
     // Sliding resets its extension to match the capped total force.
@@ -84,6 +112,7 @@ pub struct Dem {
     max: Vec3,
     time: f64,
     friction: Option<Friction>,
+    rolling: [f64; 2],
     multi_step: bool,
     history: BTreeMap<Contact, Vec3>,
     spins: Vec<Vec3>,
@@ -135,6 +164,7 @@ impl Dem {
             max,
             time: 0.,
             friction: None,
+            rolling: [0.; 2],
             multi_step: false,
             history: BTreeMap::new(),
             spins: Vec::new(),
@@ -182,6 +212,17 @@ impl Dem {
             return false;
         }
         self.multi_step = true;
+        true
+    }
+
+    /// Set dimensionless Schwartz rolling resistance for sphere pairs and
+    /// walls independently of sliding friction. Both default to zero.
+    /// Changing these values preserves any tangential spring displacement.
+    pub fn set_rolling_resistance(&mut self, pair: f64, wall: f64) -> bool {
+        if !pair.is_finite() || !wall.is_finite() || pair < 0. || wall < 0. {
+            return false;
+        }
+        self.rolling = [pair, wall];
         true
     }
 
@@ -250,34 +291,44 @@ impl Dem {
                            overlap: f64,
                            relative: Vec3,
                            effective_mass: f64,
-                           arm: Vec3,
-                           spin: Vec3| {
+                           arm: Vec3| {
             let hertz = (overlap / radius).sqrt();
             let speed = relative.dot(normal);
             let load = hertz * (self.stiffness * overlap - self.damping * effective_mass * speed);
-            let force = normal * load;
-            let Some(f) = self.friction.filter(|f| f.coefficient > 0.) else {
-                return Ok((force, Vec3::ZERO));
+            let (mine, other, coefficient) = match key {
+                Contact::Pair(i, j) => (self.spins[i], self.spins[j], self.rolling[0]),
+                Contact::Wall(i, _) => (self.spins[i], Vec3::ZERO, self.rolling[1]),
             };
-            let slip = relative - normal * speed + spin.cross(arm);
-            if self.multi_step {
+            let mut result = ContactLoad {
+                force: normal * load,
+                shear_torque: Vec3::ZERO,
+                rolling_torque: rolling_torque(coefficient, load, arm, other - mine)?,
+            };
+            let Some(f) = self.friction.filter(|f| f.coefficient > 0.) else {
+                return Ok(result);
+            };
+            let slip = relative - normal * speed + (mine + other).cross(arm);
+            let tangent = if self.multi_step {
                 let mut displacement =
                     self.history.get(&key).copied().unwrap_or(Vec3::ZERO) + slip * dt;
                 let tangent =
                     f.multi_step(&mut displacement, normal, slip, effective_mass, hertz, load)?;
                 next_history.insert(key, displacement);
-                return Ok((force + tangent, arm.cross(tangent)));
-            }
-            let magnitude = slip.norm();
-            if !magnitude.is_finite() {
-                return Err(Error::NonFinite);
-            }
-            if magnitude == 0. {
-                return Ok((force, Vec3::ZERO));
-            }
-            let resistance = hertz * (f.stiffness * dt + f.damping * effective_mass);
-            let tangent = -slip * resistance.min(f.coefficient * load.abs() / magnitude);
-            Ok((force + tangent, arm.cross(tangent)))
+                tangent
+            } else {
+                let magnitude = slip.norm();
+                if !magnitude.is_finite() {
+                    return Err(Error::NonFinite);
+                }
+                if magnitude == 0. {
+                    return Ok(result);
+                }
+                let resistance = hertz * (f.stiffness * dt + f.damping * effective_mass);
+                -slip * resistance.min(f.coefficient * load.abs() / magnitude)
+            };
+            result.force += tangent;
+            result.shear_torque = arm.cross(tangent);
+            Ok(result)
         };
         for &(i, j) in pairs {
             let a = self.particles[i];
@@ -296,19 +347,20 @@ impl Dem {
             };
             // Opposite arms and opposite forces give the same torque on
             // both spheres. Use their common contact point at the midpoint.
-            let (force, torque) = contact(
+            let pair = contact(
                 Contact::Pair(i, j),
                 normal,
                 diameter - distance,
                 a.velocity - b.velocity,
                 self.mass / 2.,
                 -normal * (0.5 * distance),
-                self.spins[i] + self.spins[j],
             )?;
-            self.trial_spins[i] += torque;
-            self.trial_spins[j] += torque;
-            self.forces[i] += force;
-            self.forces[j] -= force;
+            // Rolling resistance is a couple with opposite signs, while
+            // shear produces equal moments about the two particle centers.
+            self.trial_spins[i] += pair.shear_torque + pair.rolling_torque;
+            self.trial_spins[j] += pair.shear_torque - pair.rolling_torque;
+            self.forces[i] += pair.force;
+            self.forces[j] -= pair.force;
         }
         self.next.clear();
         let mut reactions = [Vec3::ZERO; 6];
@@ -329,18 +381,17 @@ impl Dem {
             {
                 let overlap = radius - distance;
                 if overlap > 0. {
-                    let (wall, torque) = contact(
+                    let wall = contact(
                         Contact::Wall(i, side),
                         normal,
                         overlap,
                         p.velocity,
                         self.mass,
                         -normal * distance,
-                        self.spins[i],
                     )?;
-                    self.trial_spins[i] += torque;
-                    force += wall;
-                    *reaction -= wall;
+                    self.trial_spins[i] += wall.shear_torque + wall.rolling_torque;
+                    force += wall.force;
+                    *reaction -= wall.force;
                 }
             }
             let velocity = p.velocity + dt * (self.gravity + force / self.mass);

@@ -78,6 +78,14 @@ fn set_friction(
 }
 
 #[no_mangle]
+pub extern "C" fn dem_rolling(pair: f64, wall: f64) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sim| sim.set_rolling_resistance(pair, wall))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn dem_set_spin(id: usize, x: f64, y: f64, z: f64) -> bool {
     SYSTEM.with_borrow_mut(|slot| {
         slot.as_mut()

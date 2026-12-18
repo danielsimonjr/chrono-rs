@@ -966,7 +966,7 @@ export async function createSoilNode(source, { kPhi = 2e6, kC = 0, n = 1.1, cohe
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
 export async function createDem(source, { radius, mass, stiffness, damping = 0, gravity = [0, 0, -9.81],
-    min, max, particles, friction, backend = "wasm", device }) {
+    min, max, particles, friction, rollingResistance, backend = "wasm", device }) {
     const wasm = await instantiate(source);
     check(["wasm", "webgpu"].includes(backend) && particles.length > 0);
     check([radius, mass, stiffness, damping].every(Number.isFinite));
@@ -983,6 +983,13 @@ export async function createDem(source, { radius, mass, stiffness, damping = 0, 
         check(configure(coefficient, stiffness, damping));
         friction = { coefficient, stiffness, damping, mode };
     }
+    if (rollingResistance !== undefined) {
+        check(rollingResistance !== null && typeof rollingResistance === "object" && !Array.isArray(rollingResistance));
+        const { pair = 0, wall = 0 } = rollingResistance;
+        check([pair, wall].every(value => Number.isFinite(value) && value >= 0));
+        check(wasm.dem_rolling(pair, wall));
+        rollingResistance = { pair, wall };
+    }
     const data = new Float64Array(particles.length * 6);
     const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;
     for (const [i, particle] of particles.entries()) {
@@ -997,7 +1004,7 @@ export async function createDem(source, { radius, mass, stiffness, damping = 0, 
         data.set([...p, ...v], i * 6);
     }
     const gpu = backend === "webgpu" ? await (await import("./dem-gpu.mjs")).gpuSolver(
-        { radius, mass, stiffness, damping, gravity, min, max, friction, spins }, data, device) : null;
+        { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance }, data, device) : null;
     return demApi(wasm, gpu, data);
 }
 
