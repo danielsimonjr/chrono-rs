@@ -21,8 +21,24 @@ pub extern "C" fn urdf_rates() -> *mut f64 {
     })
 }
 
+enum Query {
+    Dynamics(i32),
+    Step(f64),
+}
+
 #[no_mangle]
 pub extern "C" fn urdf_dynamics(mode: i32, gx: f64, gy: f64, gz: f64) -> i32 {
+    evaluate(Query::Dynamics(mode), Vec3::new(gx, gy, gz))
+}
+
+/// Read velocity and actuator effort from RATES. Return the next positions
+/// followed by the next velocities without mutating the caller's inputs.
+#[no_mangle]
+pub extern "C" fn urdf_step(dt: f64, gx: f64, gy: f64, gz: f64) -> i32 {
+    evaluate(Query::Step(dt), Vec3::new(gx, gy, gz))
+}
+
+fn evaluate(query: Query, gravity: Vec3) -> i32 {
     let result = ROBOT.with_borrow(|slot| {
         let robot = slot.as_ref().ok_or("missing robot")?;
         COORDS.with_borrow(|coords| {
@@ -31,7 +47,7 @@ pub extern "C" fn urdf_dynamics(mode: i32, gx: f64, gy: f64, gz: f64) -> i32 {
                 rotation: Quat::new(coords[3], coords[4], coords[5], coords[6]),
             };
             let q = &coords[7..];
-            if mode == 0 {
+            if let Query::Dynamics(0) = query {
                 return robot.mass_matrix(root, q);
             }
             RATES.with_borrow(|rates| {
@@ -39,11 +55,19 @@ pub extern "C" fn urdf_dynamics(mode: i32, gx: f64, gy: f64, gz: f64) -> i32 {
                     return Err("missing joint rates".into());
                 }
                 let (qd, second) = rates.split_at(q.len());
-                let gravity = Vec3::new(gx, gy, gz);
-                match mode {
-                    1 => robot.inverse_dynamics(root, q, qd, second, gravity),
-                    2 => robot.accelerations(root, q, qd, second, gravity),
-                    3 => robot.passive_effort(qd),
+                match query {
+                    Query::Dynamics(1) => robot.inverse_dynamics(root, q, qd, second, gravity),
+                    Query::Dynamics(2) => robot.accelerations(root, q, qd, second, gravity),
+                    Query::Dynamics(3) => robot.passive_effort(qd),
+                    Query::Dynamics(4) => {
+                        let (kinetic, potential) = robot.energy(root, q, qd, gravity)?;
+                        Ok(vec![kinetic, potential])
+                    }
+                    Query::Step(dt) => {
+                        let mut state = robot.step(root, q, qd, second, gravity, dt)?;
+                        state.position.extend(state.velocity);
+                        Ok(state.position)
+                    }
                     _ => Err("invalid URDF dynamics mode".into()),
                 }
             })

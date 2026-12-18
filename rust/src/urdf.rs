@@ -49,13 +49,23 @@ pub struct Robot {
 
 type Result<T> = std::result::Result<T, String>;
 
+/// Coordinates and rates after a fixed-base time step, in joint declaration order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JointState {
+    pub position: Vec<f64>,
+    pub velocity: Vec<f64>,
+}
+
 mod dynamics;
+mod energy;
 mod inertia;
 mod joint;
 mod kinematics;
 mod mass;
 mod passive;
 mod rnea;
+mod step;
+mod velocity;
 mod xml;
 use crate::math::Quat;
 use std::collections::BTreeMap;

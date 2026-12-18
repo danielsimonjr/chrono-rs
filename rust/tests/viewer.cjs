@@ -50,6 +50,9 @@ const fs = require("node:fs");
             const acceleration = new Map([["limb1_joint1", 1.2]]);
             const effort = state.inverseDynamics({ velocity, acceleration });
             const recovered = state.accelerations({ velocity, effort });
+            const next = state.step(0.001, { velocity, effort });
+            const energy = robot.forward(next.position).energy({ velocity: next.velocity });
+            if (!(energy.kinetic > 0 && Number.isFinite(energy.potential))) throw Error("invalid robot energy");
             return Math.max(...Array.from(recovered, ([name, value]) =>
                 Math.abs(value - (acceleration.get(name) ?? 0))));
         });

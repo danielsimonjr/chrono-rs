@@ -1202,15 +1202,20 @@ export async function parseUrdf(source, text) {
                 restore();
                 return result(wasm.urdf_evaluate(link, ...point));
             }
-            function dynamics(mode, velocity = new Map(), input = new Map(), gravity = [0, 0, -9.81]) {
+            function prepare(velocity = new Map(), input = new Map(), gravity = [0, 0, -9.81]) {
                 const speed = jointValues(velocity), load = jointValues(input), g = vector(gravity);
                 restore();
                 const ptr = wasm.urdf_rates() >>> 0;
                 const rates = new Float64Array(wasm.memory.buffer, ptr, 2 * jointNames.length);
                 rates.set(speed);
                 rates.set(load, jointNames.length);
-                const values = result(wasm.urdf_dynamics(mode, ...g));
-                return new Map(jointNames.map((name, i) => [name, values[i]]));
+                return g;
+            }
+            function jointMap(values, offset = 0) {
+                return new Map(jointNames.map((name, i) => [name, values[offset + i]]));
+            }
+            function dynamics(mode, velocity, input, gravity) {
+                return jointMap(result(wasm.urdf_dynamics(mode, ...prepare(velocity, input, gravity))));
             }
             const values = evaluate(-1, [0, 0, 0]);
             return {
@@ -1230,6 +1235,15 @@ export async function parseUrdf(source, text) {
                 },
                 passiveEffort(velocity) {
                     return dynamics(3, velocity);
+                },
+                step(dt, { velocity, effort, gravity } = {}) {
+                    check(Number.isFinite(dt) && dt > 0);
+                    const next = result(wasm.urdf_step(dt, ...prepare(velocity, effort, gravity)));
+                    return { position: jointMap(next), velocity: jointMap(next, jointNames.length) };
+                },
+                energy({ velocity, gravity } = {}) {
+                    const [kinetic, potential] = result(wasm.urdf_dynamics(4, ...prepare(velocity, undefined, gravity)));
+                    return { kinetic, potential };
                 },
                 jacobian(name, point = [0, 0, 0]) {
                     if (!linkIndex.has(name)) throw new RangeError("Unknown link " + name);

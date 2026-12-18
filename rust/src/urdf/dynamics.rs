@@ -7,6 +7,49 @@ use crate::{
 };
 
 impl Robot {
+    pub(super) fn active_joints(&self) -> Vec<usize> {
+        self.joints
+            .iter()
+            .enumerate()
+            .filter_map(|(id, joint)| (joint.kind != Kind::Fixed).then_some(id))
+            .collect()
+    }
+
+    pub(super) fn reduced_mass(
+        &self,
+        root: Frame,
+        q: &[f64],
+        active: &[usize],
+    ) -> Result<(Vec<f64>, Cholesky)> {
+        let n = self.joints.len();
+        let size = active.len();
+        if size > MAX_DOF {
+            return Err(format!(
+                "forward dynamics supports at most {MAX_DOF} moving joints"
+            ));
+        }
+        let mass = self.mass_matrix(root, q)?;
+        // A fixed attachment contributes inertia to its moving ancestors,
+        // but its own zero row and column must be excluded from the solve.
+        let mut reduced = Vec::with_capacity(size * size);
+        for &i in active {
+            for &j in active {
+                reduced.push(mass[i * n + j]);
+            }
+        }
+        let factor =
+            Cholesky::new(&reduced).map_err(|_| "singular or invalid moving-joint mass matrix")?;
+        // Roundoff can leave a tiny positive pivot for redundant joints.
+        // Compare to each coordinate's own inertia, since units can differ.
+        for i in 0..size {
+            let diagonal = i * size + i;
+            if factor.lower()[diagonal].powi(2) <= 64.0 * f64::EPSILON * reduced[diagonal] {
+                return Err("numerically singular moving-joint mass matrix".into());
+            }
+        }
+        Ok((reduced, factor))
+    }
+
     /// Solve M(q) q̈ = effort − inverse_dynamics(q, q̇, 0, gravity).
     ///
     /// All arrays follow joint declaration order, with zero entries for fixed
@@ -26,44 +69,14 @@ impl Robot {
         self.validate_rates(qd)?;
         self.validate_rates(effort)?;
         let n = self.joints.len();
-        let active: Vec<_> = self
-            .joints
-            .iter()
-            .enumerate()
-            .filter_map(|(id, joint)| (joint.kind != Kind::Fixed).then_some(id))
-            .collect();
-        let size = active.len();
-        if size > MAX_DOF {
-            return Err(format!(
-                "forward dynamics supports at most {MAX_DOF} moving joints"
-            ));
-        }
+        let active = self.active_joints();
         let mut result = vec![0.0; n];
         let bias = self.inverse_dynamics(root, q, qd, &result, gravity)?;
         if active.is_empty() {
             return Ok(result);
         }
-        let mass = self.mass_matrix(root, q)?;
-        // A fixed attachment contributes inertia to its moving ancestors,
-        // but its own zero row and column must be excluded from the solve.
-        let mut reduced = Vec::with_capacity(size * size);
-        let mut rhs = Vec::with_capacity(size);
-        for &i in &active {
-            rhs.push(effort[i] - bias[i]);
-            for &j in &active {
-                reduced.push(mass[i * n + j]);
-            }
-        }
-        let factor =
-            Cholesky::new(&reduced).map_err(|_| "singular or invalid moving-joint mass matrix")?;
-        // Roundoff can leave a tiny positive pivot for redundant joints.
-        // Compare to each coordinate's own inertia, since units can differ.
-        for i in 0..size {
-            let diagonal = i * size + i;
-            if factor.lower()[diagonal].powi(2) <= 64.0 * f64::EPSILON * reduced[diagonal] {
-                return Err("numerically singular moving-joint mass matrix".into());
-            }
-        }
+        let (_, factor) = self.reduced_mass(root, q, &active)?;
+        let rhs: Vec<_> = active.iter().map(|&i| effort[i] - bias[i]).collect();
         let solved = factor
             .solve(&rhs)
             .map_err(|_| "nonfinite joint acceleration or effort")?;

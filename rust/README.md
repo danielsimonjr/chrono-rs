@@ -119,7 +119,7 @@ console.log(columns.get("limb1_joint1"));
 ```
 
 - `source` is the Wasm module or its bytes. The result includes the robot name, root link name, and maps of links and joints in declaration order. A joint reports its parent, child, kind, origin, local axis, positional limits, effort and speed limits, damping and friction. The reader accepts fixed, continuous, revolute and prismatic joints. Revolute and prismatic joints require explicit lower and upper limits.
-- `forward` takes a map of joint names to radians or metres, with missing coordinates set to zero. Fixed joints require zero. Values outside positional limits fail. The optional root pose defaults to identity. Rotations use unit quaternions in wxyz order. Speed and effort limits are metadata. The caller controls time integration.
+- `forward` takes a map of joint names to radians or metres, with missing coordinates set to zero. Fixed joints require zero. Values outside positional limits fail. The optional root pose defaults to identity. Rotations use unit quaternions in wxyz order. Only the time stepper enforces speed and effort limits.
 - Poses use link frames. The combined center of mass and row-major 3×3 inertia about it use world axes, including each inertial frame’s offset, rotation and products of inertia. Massless links contribute zero. If the whole tree is massless, JavaScript returns null for the center and inertia.
 - `jacobian(linkName, localPoint)` returns one column per joint. Multiply each column by its joint speed and sum to get world linear XYZ and angular XYZ velocity. The point defaults to the link origin. A saved evaluation remains usable after later calls to `forward`.
 - The reader supports element-only UTF-8 XML with ASCII element and attribute names. Limits are 8 MiB, 100,000 elements and 64 nested levels. DTDs, external entities, mimic joints and disconnected trees are rejected. Visuals, collision geometry, transmissions and external resources are ignored. No mesh files are needed.
@@ -146,6 +146,29 @@ The root stays stationary at its supplied pose. Velocities, accelerations and ef
 - `passiveEffort(velocity)` returns viscous damping and sliding friction, both zero at rest. Add these values to actuator efforts before solving for accelerations, or subtract them from inverse dynamics to get the actuator command. Neither solver automatically applies passive loads, contact forces or joint stops.
 
 Native Rust exposes the same calculations through `Robot::inverse_dynamics(root, q, qd, qdd, gravity)`, `mass_matrix(root, q)`, `accelerations(root, q, qd, effort, gravity)` and `passive_effort(qd)`. Use full slices in declaration order.
+
+#### Simulating robot motion
+
+Run `node servo.mjs > servo.csv` to move a RoboSimian shoulder through 0.4 radians and hold it under a disturbance. The controller uses inverse dynamics for gravity and motion compensation, plus feedback from measured position and speed.
+
+```js
+let motion = { position: new Map(), velocity: new Map() };
+for (let i = 0; i < 100; ++i) {
+    const pose = robot.forward(motion.position);
+    const command = pose.inverseDynamics(); // support against gravity
+    const joint = "limb1_joint2";
+    command.set(joint, command.get(joint) + 12);
+    motion = pose.step(0.001, { velocity: motion.velocity, effort: command });
+}
+const energy = robot.forward(motion.position).energy({ velocity: motion.velocity });
+console.log(energy.kinetic, energy.potential);
+```
+
+- `step(dt, { velocity, effort, gravity })` takes a positive time step in seconds and returns new position and velocity maps. Each call starts from the saved pose. Pass the same stationary root to every `forward` call. Omitted speeds and commands default to zero.
+- Supply actuator commands directly. The solver caps each command at the joint effort limit and applies damping and Coulomb friction implicitly. Avoid adding `passiveEffort` again. Friction can hold a stationary joint up to its sliding friction magnitude.
+- Semi-implicit Euler updates position with the new speed. The solver bounds that speed by both the joint speed limit and the remaining travel divided by the time step. Stops affect coupled joints through the mass matrix. The solver does not locate impacts within a step or model rebound. Use small steps and check convergence by halving the step size.
+- `energy({ velocity, gravity })` returns kinetic and gravitational potential energy in joules. Potential includes the fixed root and uses the world origin as its zero.
+- Rust provides `Robot::step(root, q, qd, effort, gravity, dt)` returning a `JointState` and `Robot::energy(root, q, qd, gravity)` returning a pair of energies. Stepping has the same size and inertia requirements as `accelerations`. Invalid inputs or failure of the coupled velocity solve return an error and leave the input state unchanged.
 
 ### Rigid assemblies
 
