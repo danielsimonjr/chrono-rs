@@ -23,6 +23,10 @@ Implemented almost entirely in C++, Chrono also provides Python and C# APIs. The
 - [Build and install instructions](https://api.projectchrono.org/install_guides.html)
 
 
+### Rust and WebAssembly
+
+The [Rust port](rust/README.md) provides a standalone subset of Chrono with native and JavaScript APIs. Build it with Cargo independently of CMake. See the [coverage and limitations](rust/README.md#coverage) before migrating a simulation.
+
 ### Documentation
 
 - C++ API reference

@@ -1,0 +1,453 @@
+//! Rigid bodies with principal-axis inertia, linear spring dampers and
+//! frictionless sphere contacts. Quantities are in world coordinates unless noted.
+
+use crate::geometry::sphere_sphere;
+use crate::math::{Quat, Vec3};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidBody,
+    InvalidSpring,
+    InvalidStep,
+    InvalidEnvironment,
+    ConstraintFailure,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidBody => "invalid body state or load",
+            Self::InvalidSpring => "invalid spring endpoints or coefficients",
+            Self::InvalidStep => "time step must advance time by a finite positive amount",
+            Self::InvalidEnvironment => "invalid gravity or contact coefficients",
+            Self::ConstraintFailure => "joint constraint projection failed",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+fn nonnegative(value: f64) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
+#[derive(Clone, Debug)]
+pub struct Body {
+    mass: f64,
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// Rotation from local principal axes to world axes.
+    pub orientation: Quat,
+    pub angular_velocity: Vec3,
+    /// Positive moments of inertia in the local frame.
+    pub inertia: Vec3,
+    pub fixed: bool,
+    /// Radius of a centered collision sphere. Zero disables contact.
+    pub radius: f64,
+    force: Vec3,
+    torque: Vec3,
+}
+
+impl Body {
+    /// Create a stationary body with unit principal moments and no collision shape.
+    pub fn new(mass: f64, position: Vec3) -> Result<Self, Error> {
+        if !mass.is_finite() || mass <= 0.0 || !position.is_finite() {
+            return Err(Error::InvalidBody);
+        }
+        Ok(Self {
+            mass,
+            position,
+            velocity: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            angular_velocity: Vec3::ZERO,
+            inertia: Vec3::new(1.0, 1.0, 1.0),
+            fixed: false,
+            radius: 0.0,
+            force: Vec3::ZERO,
+            torque: Vec3::ZERO,
+        })
+    }
+
+    pub fn mass(&self) -> f64 {
+        self.mass
+    }
+
+    /// Accumulate a force through the center of mass for the next successful step.
+    pub fn apply_force(&mut self, force: Vec3) {
+        self.force += force;
+    }
+
+    pub fn apply_torque(&mut self, torque: Vec3) {
+        self.torque += torque;
+    }
+
+    pub fn apply_force_at(&mut self, force: Vec3, world_point: Vec3) {
+        self.apply_force(force);
+        self.apply_torque((world_point - self.position).cross(force));
+    }
+
+    pub fn clear_loads(&mut self) {
+        self.force = Vec3::ZERO;
+        self.torque = Vec3::ZERO;
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        let norm = self.orientation.norm();
+        if self.position.is_finite()
+            && self.velocity.is_finite()
+            && self.angular_velocity.is_finite()
+            && self.inertia.is_finite()
+            && self.inertia.x > 0.0
+            && self.inertia.y > 0.0
+            && self.inertia.z > 0.0
+            && norm.is_finite()
+            && norm > 0.0
+            && self.force.is_finite()
+            && self.torque.is_finite()
+            && nonnegative(self.radius)
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidBody)
+        }
+    }
+
+    fn advance(&mut self, gravity: Vec3, dt: f64) -> Result<(), Error> {
+        if !self.fixed {
+            self.velocity += (gravity + self.force / self.mass) * dt;
+            self.position += self.velocity * dt;
+
+            // ChBody::ComputeGyro and IntLoadResidual_F evaluate Euler's equation
+            // in the body frame, where the inertia tensor stays constant.
+            let q = self.orientation;
+            let w = q.conjugate().rotate(self.angular_velocity);
+            let i = self.inertia;
+            let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+            let torque = q.conjugate().rotate(self.torque) - w.cross(momentum);
+            let alpha = Vec3::new(torque.x / i.x, torque.y / i.y, torque.z / i.z);
+            self.angular_velocity += q.rotate(alpha) * dt;
+            let speed = self.angular_velocity.norm();
+            let angle = speed * dt;
+            if !angle.is_finite() {
+                return Err(Error::InvalidBody);
+            }
+            if angle > 0.0 {
+                let delta = Quat::from_axis_angle(self.angular_velocity / speed, angle);
+                self.orientation = (delta * q).normalized();
+            }
+        }
+        self.validate()?;
+        self.clear_loads();
+        Ok(())
+    }
+}
+
+/// ChLinkTSDA with linear stiffness, viscous damping and no preload.
+#[derive(Clone, Debug)]
+pub struct Spring {
+    pub a: usize,
+    pub b: usize,
+    /// Attachment points in the respective body frames.
+    pub local_a: Vec3,
+    pub local_b: Vec3,
+    pub rest_length: f64,
+    pub stiffness: f64,
+    pub damping: f64,
+}
+
+impl Spring {
+    fn apply(&self, bodies: &mut [Body]) {
+        let a = &bodies[self.a];
+        let b = &bodies[self.b];
+        let ra = a.orientation.rotate(self.local_a);
+        let rb = b.orientation.rotate(self.local_b);
+        let pa = a.position + ra;
+        let pb = b.position + rb;
+        let length = (pb - pa).norm();
+        if length == 0.0 {
+            return; // The spring axis is undefined at coincident endpoints.
+        }
+        let axis = (pb - pa) / length;
+        let va = a.velocity + a.angular_velocity.cross(ra);
+        let vb = b.velocity + b.angular_velocity.cross(rb);
+        let rate = axis.dot(vb - va);
+        let force = axis * (self.stiffness * (length - self.rest_length) + self.damping * rate);
+        bodies[self.a].apply_force_at(force, pa);
+        bodies[self.b].apply_force_at(force * -1.0, pb);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct System {
+    pub gravity: Vec3,
+    pub joints: Vec<crate::joints::Joint>,
+    /// Normal Hooke penalty coefficients in N/m and N s/m.
+    pub contact_stiffness: f64,
+    pub contact_damping: f64,
+    bodies: Vec<Body>,
+    springs: Vec<Spring>,
+    time: f64,
+    // Reused so a failed step cannot consume loads or partially advance the system.
+    next: Vec<Body>,
+}
+
+impl Default for System {
+    fn default() -> Self {
+        Self::new(Vec3::ZERO)
+    }
+}
+
+impl System {
+    pub fn new(gravity: Vec3) -> Self {
+        Self {
+            gravity,
+            joints: Vec::new(),
+            contact_stiffness: 1e4,
+            contact_damping: 10.0,
+            bodies: Vec::new(),
+            springs: Vec::new(),
+            time: 0.0,
+            next: Vec::new(),
+        }
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    pub fn add_body(&mut self, body: Body) -> usize {
+        let id = self.bodies.len();
+        self.bodies.push(body);
+        id
+    }
+
+    pub fn body(&self, id: usize) -> Option<&Body> {
+        self.bodies.get(id)
+    }
+
+    pub fn body_mut(&mut self, id: usize) -> Option<&mut Body> {
+        self.bodies.get_mut(id)
+    }
+
+    /// Connect two centers of mass.
+    pub fn add_spring(
+        &mut self,
+        a: usize,
+        b: usize,
+        rest_length: f64,
+        stiffness: f64,
+        damping: f64,
+    ) -> Result<(), Error> {
+        self.add_link(Spring {
+            a,
+            b,
+            local_a: Vec3::ZERO,
+            local_b: Vec3::ZERO,
+            rest_length,
+            stiffness,
+            damping,
+        })
+    }
+
+    pub fn add_link(&mut self, link: Spring) -> Result<(), Error> {
+        if link.a == link.b
+            || link.a >= self.bodies.len()
+            || link.b >= self.bodies.len()
+            || !link.local_a.is_finite()
+            || !link.local_b.is_finite()
+            || !nonnegative(link.rest_length)
+            || !nonnegative(link.stiffness)
+            || !nonnegative(link.damping)
+        {
+            return Err(Error::InvalidSpring);
+        }
+        self.springs.push(link);
+        Ok(())
+    }
+
+    fn apply_contacts(&mut self) {
+        for i in 0..self.next.len() {
+            let (before, after) = self.next.split_at_mut(i);
+            let a = &mut after[0];
+            if a.radius == 0.0 {
+                continue;
+            }
+            for b in before {
+                if b.radius == 0.0 || (a.fixed && b.fixed) {
+                    continue;
+                }
+                if let Some(c) = sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0) {
+                    // ChContactSMC normal Hooke model, clamped to exclude adhesion.
+                    let speed = c.normal.dot(b.velocity - a.velocity);
+                    let magnitude =
+                        -self.contact_stiffness * c.depth - self.contact_damping * speed;
+                    if magnitude > 0.0 {
+                        let force = c.normal * magnitude;
+                        a.force -= force;
+                        b.force += force;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
+    /// fastest spring or contact oscillation. Errors leave the state unchanged.
+    pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        if !self.gravity.is_finite()
+            || !nonnegative(self.contact_stiffness)
+            || !nonnegative(self.contact_damping)
+        {
+            return Err(Error::InvalidEnvironment);
+        }
+        self.next.clone_from(&self.bodies);
+        for body in &mut self.next {
+            body.validate()?;
+            body.orientation = body.orientation.normalized();
+            if body.fixed {
+                body.velocity = Vec3::ZERO;
+                body.angular_velocity = Vec3::ZERO;
+            }
+        }
+        for spring in &self.springs {
+            spring.apply(&mut self.next);
+        }
+        self.apply_contacts();
+        for body in &mut self.next {
+            body.advance(self.gravity, dt)?;
+        }
+        if !self.joints.is_empty() {
+            crate::joints::project(&self.joints, &self.bodies, &mut self.next, dt)
+                .map_err(|_| Error::ConstraintFailure)?;
+            for body in &self.next {
+                body.validate()?;
+            }
+        }
+        std::mem::swap(&mut self.bodies, &mut self.next);
+        self.time = time;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const X: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+    const Y: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    const Z: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+
+    fn close(actual: Vec3, expected: Vec3) {
+        assert!(
+            (actual - expected).norm() < 1e-12,
+            "{actual:?} vs {expected:?}"
+        );
+    }
+
+    #[test]
+    fn gravity_and_off_center_force() {
+        let mut system = System::new(Y * -10.0);
+        let mut body = Body::new(2.0, X).unwrap();
+        body.inertia = Vec3::new(1.0, 1.0, 2.0);
+        body.apply_force_at(Y * 4.0, X * 2.0);
+        let id = system.add_body(body);
+        system.step(0.5).unwrap();
+        let body = system.body(id).unwrap();
+        close(body.velocity, Y * -4.0);
+        close(body.position, X - Y * 2.0);
+        close(body.angular_velocity, Z);
+        close(
+            body.orientation.rotate(X),
+            X * 0.5_f64.cos() + Y * 0.5_f64.sin(),
+        );
+        system.step(0.5).unwrap();
+        let body = system.body(id).unwrap();
+        close(body.velocity, Y * -9.0);
+        close(body.angular_velocity, Z);
+    }
+
+    #[test]
+    fn gyroscopic_acceleration_in_rotated_principal_axes() {
+        let mut system = System::default();
+        let mut body = Body::new(1.0, Vec3::ZERO).unwrap();
+        body.inertia = Vec3::new(2.0, 3.0, 4.0);
+        let q = Quat::from_axis_angle(X, std::f64::consts::FRAC_PI_2);
+        body.orientation = q;
+        body.angular_velocity = q.rotate(X + Y);
+        let id = system.add_body(body);
+        system.step(0.1).unwrap();
+        close(
+            system.body(id).unwrap().angular_velocity,
+            q.rotate(X + Y - Z * 0.025),
+        );
+    }
+
+    #[test]
+    fn damped_link_between_fixed_and_moving_anchors() {
+        let mut system = System::default();
+        let mut base = Body::new(1.0, Vec3::ZERO).unwrap();
+        base.fixed = true;
+        let a = system.add_body(base);
+        let mut moving = Body::new(2.0, X * 2.0).unwrap();
+        moving.velocity = X;
+        let b = system.add_body(moving);
+        system
+            .add_link(Spring {
+                a,
+                b,
+                local_a: Y,
+                local_b: Y,
+                rest_length: 1.0,
+                stiffness: 10.0,
+                damping: 2.0,
+            })
+            .unwrap();
+        system.step(0.1).unwrap();
+        close(system.body(a).unwrap().position, Vec3::ZERO);
+        close(system.body(b).unwrap().velocity, X * 0.4);
+        close(system.body(b).unwrap().angular_velocity, Z * 1.2);
+    }
+
+    #[test]
+    fn sphere_contact_conserves_momentum_and_cannot_pull() {
+        let mut system = System::default();
+        let mut left = Body::new(1.0, Vec3::ZERO).unwrap();
+        left.radius = 1.0;
+        let mut right = Body::new(2.0, X * 1.9).unwrap();
+        right.radius = 1.0;
+        let a = system.add_body(left);
+        let b = system.add_body(right);
+        system.step(0.001).unwrap();
+        close(system.body(a).unwrap().velocity, X * -1.0);
+        close(system.body(b).unwrap().velocity, X * 0.5);
+        system.contact_damping = 1e4;
+        system.step(0.001).unwrap();
+        close(system.body(a).unwrap().velocity, X * -1.0);
+        close(system.body(b).unwrap().velocity, X * 0.5);
+    }
+
+    #[test]
+    fn failed_step_preserves_time_state_and_loads() {
+        assert!(Body::new(0.0, Vec3::ZERO).is_err());
+        let mut system = System::default();
+        let a = system.add_body(Body::new(1.0, Vec3::ZERO).unwrap());
+        let b = system.add_body(Body::new(1.0, Y).unwrap());
+        assert_eq!(
+            system.add_spring(a, b + 1, 1.0, 1.0, 0.0),
+            Err(Error::InvalidSpring)
+        );
+        assert_eq!(system.step(f64::NAN), Err(Error::InvalidStep));
+        system.body_mut(a).unwrap().apply_force(X);
+        system.body_mut(b).unwrap().apply_force(Y * f64::MAX);
+        assert_eq!(system.step(2.0), Err(Error::InvalidBody));
+        assert_eq!(system.time(), 0.0);
+        close(system.body(a).unwrap().position, Vec3::ZERO);
+        system.body_mut(b).unwrap().clear_loads();
+        system.step(1.0).unwrap();
+        close(system.body(a).unwrap().velocity, X);
+    }
+}

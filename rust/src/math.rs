@@ -1,0 +1,313 @@
+//! Double-precision geometry following ChVector3, ChQuaternion and ChFrame
+//! in src/chrono/core. Rotations are active, right-handed and in radians.
+
+use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vec3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+impl Vec3 {
+    pub const ZERO: Self = Self::new(0., 0., 0.);
+    pub const X: Self = Self::new(1., 0., 0.);
+    pub const Y: Self = Self::new(0., 1., 0.);
+    pub const Z: Self = Self::new(0., 0., 1.);
+
+    pub const fn new(x: f64, y: f64, z: f64) -> Self {
+        Self { x, y, z }
+    }
+
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+    }
+
+    pub fn dot(self, rhs: Self) -> f64 {
+        self.x * rhs.x + self.y * rhs.y + self.z * rhs.z
+    }
+
+    pub fn cross(self, rhs: Self) -> Self {
+        Self::new(
+            self.y * rhs.z - self.z * rhs.y,
+            self.z * rhs.x - self.x * rhs.z,
+            self.x * rhs.y - self.y * rhs.x,
+        )
+    }
+
+    pub fn norm_squared(self) -> f64 {
+        self.dot(self)
+    }
+
+    pub fn norm(self) -> f64 {
+        self.x.hypot(self.y).hypot(self.z)
+    }
+
+    /// Chrono uses the positive x axis for a vector of zero length.
+    #[must_use]
+    pub fn normalized(self) -> Self {
+        let length = self.norm();
+        if length < f64::MIN_POSITIVE {
+            Self::X
+        } else if length.is_infinite() && self.is_finite() {
+            // A representable direction can have an unrepresentable length.
+            let scaled = self / f64::MAX;
+            scaled / scaled.norm()
+        } else {
+            self / length
+        }
+    }
+}
+
+impl Add for Vec3 {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        Self::new(self.x + rhs.x, self.y + rhs.y, self.z + rhs.z)
+    }
+}
+
+impl Sub for Vec3 {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self {
+        Self::new(self.x - rhs.x, self.y - rhs.y, self.z - rhs.z)
+    }
+}
+
+impl Neg for Vec3 {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y, -self.z)
+    }
+}
+
+impl Mul<f64> for Vec3 {
+    type Output = Self;
+    fn mul(self, rhs: f64) -> Self {
+        Self::new(self.x * rhs, self.y * rhs, self.z * rhs)
+    }
+}
+
+impl Mul<Vec3> for f64 {
+    type Output = Vec3;
+    fn mul(self, rhs: Vec3) -> Vec3 {
+        rhs * self
+    }
+}
+
+impl Div<f64> for Vec3 {
+    type Output = Self;
+    fn div(self, rhs: f64) -> Self {
+        Self::new(self.x / rhs, self.y / rhs, self.z / rhs)
+    }
+}
+
+impl AddAssign for Vec3 {
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
+    }
+}
+
+impl SubAssign for Vec3 {
+    fn sub_assign(&mut self, rhs: Self) {
+        *self = *self - rhs;
+    }
+}
+
+impl MulAssign<f64> for Vec3 {
+    fn mul_assign(&mut self, rhs: f64) {
+        *self = *self * rhs;
+    }
+}
+
+impl DivAssign<f64> for Vec3 {
+    fn div_assign(&mut self, rhs: f64) {
+        *self = *self / rhs;
+    }
+}
+
+/// Scalar-first quaternion. Use a unit quaternion for rotations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quat {
+    pub w: f64,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+impl Default for Quat {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Quat {
+    pub const IDENTITY: Self = Self::new(1., 0., 0., 0.);
+
+    pub const fn new(w: f64, x: f64, y: f64, z: f64) -> Self {
+        Self { w, x, y, z }
+    }
+
+    /// Normalizes the axis, using positive x for a zero axis.
+    pub fn from_axis_angle(axis: Vec3, angle: f64) -> Self {
+        let (sin, cos) = (angle * 0.5).sin_cos();
+        let v = axis.normalized() * sin;
+        Self::new(cos, v.x, v.y, v.z)
+    }
+
+    pub fn vector(self) -> Vec3 {
+        Vec3::new(self.x, self.y, self.z)
+    }
+
+    pub fn is_finite(self) -> bool {
+        self.w.is_finite() && self.vector().is_finite()
+    }
+
+    pub fn norm(self) -> f64 {
+        self.w.hypot(self.x).hypot(self.y.hypot(self.z))
+    }
+
+    /// Chrono uses the identity rotation for a quaternion of zero length.
+    #[must_use]
+    pub fn normalized(self) -> Self {
+        let length = self.norm();
+        if length < f64::MIN_POSITIVE {
+            Self::IDENTITY
+        } else if length.is_infinite() && self.is_finite() {
+            self.divided_by(f64::MAX).normalized()
+        } else {
+            self.divided_by(length)
+        }
+    }
+
+    fn divided_by(self, d: f64) -> Self {
+        Self::new(self.w / d, self.x / d, self.y / d, self.z / d)
+    }
+
+    #[must_use]
+    pub fn conjugate(self) -> Self {
+        Self::new(self.w, -self.x, -self.y, -self.z)
+    }
+
+    /// Apply a unit quaternion to a local direction.
+    pub fn rotate(self, direction: Vec3) -> Vec3 {
+        let v = self.vector();
+        let t = 2. * v.cross(direction);
+        direction + self.w * t + v.cross(t)
+    }
+}
+
+impl Mul for Quat {
+    type Output = Self;
+
+    /// Hamilton product. The right-hand rotation acts first.
+    fn mul(self, rhs: Self) -> Self {
+        let (a, b) = (self.vector(), rhs.vector());
+        let v = self.w * b + rhs.w * a + a.cross(b);
+        Self::new(self.w * rhs.w - a.dot(b), v.x, v.y, v.z)
+    }
+}
+
+/// Pose of a local coordinate system relative to its parent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Frame {
+    pub position: Vec3,
+    pub rotation: Quat,
+}
+
+impl Frame {
+    pub const IDENTITY: Self = Self {
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+    };
+
+    pub fn new(position: Vec3, rotation: Quat) -> Self {
+        Self {
+            position,
+            rotation: rotation.normalized(),
+        }
+    }
+
+    pub fn transform_point(self, local: Vec3) -> Vec3 {
+        self.position + self.rotation.rotate(local)
+    }
+
+    pub fn inverse_transform_point(self, parent: Vec3) -> Vec3 {
+        self.rotation.conjugate().rotate(parent - self.position)
+    }
+
+    #[must_use]
+    pub fn inverse(self) -> Self {
+        let rotation = self.rotation.conjugate();
+        Self {
+            position: rotation.rotate(-self.position),
+            rotation,
+        }
+    }
+}
+
+impl Mul for Frame {
+    type Output = Self;
+
+    fn mul(self, local: Self) -> Self {
+        Self::new(
+            self.transform_point(local.position),
+            self.rotation * local.rotation,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::f64::consts::FRAC_PI_2;
+
+    fn near(actual: Vec3, expected: Vec3) {
+        assert!(
+            (actual - expected).norm() < 1e-12,
+            "{actual:?} != {expected:?}"
+        );
+    }
+
+    #[test]
+    fn vector_products() {
+        assert_eq!(Vec3::X.cross(Vec3::Y), Vec3::Z);
+        let a = Vec3::new(-3., 4., 0.);
+        assert_eq!(a.norm(), 5.);
+        assert_eq!(a.cross(Vec3::Z).dot(a), 0.);
+        near(a.normalized(), Vec3::new(-0.6, 0.8, 0.));
+    }
+
+    #[test]
+    fn normalization_limits() {
+        assert_eq!(Vec3::ZERO.normalized(), Vec3::X);
+        assert_eq!(Quat::new(0., 0., 0., 0.).normalized(), Quat::IDENTITY);
+        let huge = Vec3::new(f64::MAX, f64::MAX, 0.);
+        near(huge.normalized(), (Vec3::X + Vec3::Y).normalized());
+        let q = Quat::new(f64::MAX, 0., 0., f64::MAX).normalized();
+        near(q.rotate(Vec3::X), Vec3::Y);
+        assert!(!Quat::new(f64::NAN, 0., 0., 0.).is_finite());
+    }
+
+    #[test]
+    fn rotation_order_and_handedness() {
+        let x = Quat::from_axis_angle(Vec3::X, FRAC_PI_2);
+        let z = Quat::from_axis_angle(2. * Vec3::Z, FRAC_PI_2);
+        near((x * z).rotate(Vec3::X), Vec3::Z);
+        near((z * x).rotate(Vec3::X), Vec3::Y);
+        near(z.conjugate().rotate(Vec3::Y), Vec3::X);
+    }
+
+    #[test]
+    fn nested_frames_round_trip() {
+        let parent = Frame::new(Vec3::X, Quat::from_axis_angle(Vec3::Z, FRAC_PI_2));
+        let child = Frame::new(Vec3::Y, Quat::from_axis_angle(Vec3::X, FRAC_PI_2));
+        let world = parent * child;
+        near(world.position, Vec3::ZERO);
+        let p = Vec3::new(2., 3., 4.);
+        let transformed = parent.transform_point(child.transform_point(p));
+        near(world.transform_point(p), transformed);
+        near(world.inverse_transform_point(transformed), p);
+        near(world.inverse().transform_point(transformed), p);
+    }
+}

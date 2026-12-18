@@ -1,0 +1,296 @@
+// Copyright (c) 2014, 2024 projectchrono.org. BSD license, see LICENSE.
+//! Scalar motion laws from `src/chrono/functions/ChFunction*.cpp`.
+//! Each sample contains the value and its first three derivatives with respect to x.
+//! Non-finite inputs, empty polynomials and invalid intervals return four NaNs.
+
+use std::f64::consts::TAU;
+
+pub type Sample = [f64; 4];
+const INVALID: Sample = [f64::NAN; 4];
+
+/// Second-order forward difference used by ChFunctionBase. A signal need only
+/// be defined at and after the evaluation point.
+pub fn forward_derivative(f: impl Fn(f64) -> f64, x: f64) -> f64 {
+    let step = (4e-6_f64).max(1e-12 * x.abs());
+    let h = (x + step) - x;
+    let y = f(x);
+    (4.0 * (f(x + h) - y) - (f(x + 2.0 * h) - y)) / (2.0 * h)
+}
+
+pub fn constant(value: f64) -> Sample {
+    if value.is_finite() {
+        [value, 0.0, 0.0, 0.0]
+    } else {
+        INVALID
+    }
+}
+
+pub fn ramp(x: f64, intercept: f64, slope: f64) -> Sample {
+    if ![x, intercept, slope].into_iter().all(f64::is_finite) {
+        return INVALID;
+    }
+    [intercept + slope * x, slope, 0.0, 0.0]
+}
+
+/// Sinusoid with frequency in cycles per unit of x and phase in radians.
+pub fn sine(x: f64, amplitude: f64, frequency_hz: f64, phase_rad: f64, shift: f64) -> Sample {
+    if ![x, amplitude, frequency_hz, phase_rad, shift]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return INVALID;
+    }
+    let w = TAU * frequency_hz;
+    let (s, c) = (w * x + phase_rad).sin_cos();
+    let y = amplitude * s;
+    let dy = amplitude * w * c;
+    [y + shift, dy, -w * w * y, -w * w * dy]
+}
+
+/// Coefficients in ascending powers, starting with the constant term.
+pub fn polynomial(x: f64, coefficients: &[f64]) -> Sample {
+    if !x.is_finite() || coefficients.is_empty() {
+        return INVALID;
+    }
+    // Horner's method differentiated through each multiply-add.
+    let mut p = [0.0; 4];
+    for &c in coefficients.iter().rev() {
+        if !c.is_finite() {
+            return INVALID;
+        }
+        p[3] = x * p[3] + 3.0 * p[2];
+        p[2] = x * p[2] + 2.0 * p[1];
+        p[1] = x * p[1] + p[0];
+        p[0] = x * p[0] + c;
+    }
+    p
+}
+
+/// Cubic rise. As in ChFunctionPoly23, the endpoints use the interior derivatives.
+pub fn poly23(x: f64, amplitude: f64, start: f64, end: f64) -> Sample {
+    let width = end - start;
+    if ![x, amplitude, width].into_iter().all(f64::is_finite) || width <= 0.0 {
+        return INVALID;
+    }
+    if x < start {
+        return constant(0.0);
+    }
+    if x > end {
+        return constant(amplitude);
+    }
+    let t = (x - start) / width;
+    [
+        amplitude * t * t * (3.0 - 2.0 * t),
+        amplitude / width * 6.0 * t * (1.0 - t),
+        amplitude / width.powi(2) * (6.0 - 12.0 * t),
+        -12.0 * amplitude / width.powi(3),
+    ]
+}
+
+/// Quintic rise with zero velocity and acceleration at both ends.
+pub fn poly345(x: f64, height: f64, width: f64) -> Sample {
+    if ![x, height, width].into_iter().all(f64::is_finite) || width <= 0.0 {
+        return INVALID;
+    }
+    if x <= 0.0 {
+        return constant(0.0);
+    }
+    if x >= width {
+        return constant(height);
+    }
+    let t = x / width;
+    let q = t * (1.0 - t);
+    [
+        height * t.powi(3) * (10.0 + t * (-15.0 + 6.0 * t)),
+        height / width * 30.0 * q * q,
+        height / width.powi(2) * 60.0 * q * (1.0 - 2.0 * t),
+        height / width.powi(3) * (60.0 - 360.0 * q),
+    ]
+}
+
+pub fn cycloidal(x: f64, height: f64, width: f64) -> Sample {
+    sine_step(x, 0.0, 0.0, width, height)
+}
+
+/// Cycloidal transition from (x1, y1) to (x2, y2).
+pub fn sine_step(x: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> Sample {
+    let width = x2 - x1;
+    let height = y2 - y1;
+    if ![x, width, height].into_iter().all(f64::is_finite) || width <= 0.0 {
+        return INVALID;
+    }
+    if x <= x1 {
+        return constant(y1);
+    }
+    if x >= x2 {
+        return constant(y2);
+    }
+    let t = (x - x1) / width;
+    let (s, c) = (TAU * t).sin_cos();
+    [
+        y1 + height * (t - s / TAU),
+        height / width * (1.0 - c),
+        TAU * height / width.powi(2) * s,
+        TAU * TAU * height / width.powi(3) * c,
+    ]
+}
+
+/// Piecewise linear table with clamped ends or linear extrapolation.
+#[derive(Clone, Debug)]
+pub struct Interpolator {
+    points: Vec<(f64, f64)>,
+    extrapolate: bool,
+}
+
+impl Interpolator {
+    /// Accept unordered input. Reject duplicate abscissas and non-finite data.
+    pub fn new(mut points: Vec<(f64, f64)>, extrapolate: bool) -> Option<Self> {
+        if points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+            return None;
+        }
+        points.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        if points.windows(2).any(|p| p[0].0 == p[1].0) {
+            return None;
+        }
+        Some(Self {
+            points,
+            extrapolate,
+        })
+    }
+
+    fn value_slope(&self, x: f64) -> (f64, f64) {
+        let p = &self.points;
+        if p.is_empty() {
+            return (0.0, 0.0);
+        }
+        let last = p.len() - 1;
+        if last == 0 || (!self.extrapolate && x <= p[0].0) {
+            return (p[0].1, 0.0);
+        }
+        if !self.extrapolate && x >= p[last].0 {
+            return (p[last].1, 0.0);
+        }
+        // At an interior knot use the segment to the right.
+        let i = p.partition_point(|&(u, _)| u <= x).clamp(1, last);
+        let (a, ya) = p[i - 1];
+        let (b, yb) = p[i];
+        let slope = (yb - ya) / (b - a);
+        let value = if x >= b {
+            yb + slope * (x - b)
+        } else {
+            ya + slope * (x - a)
+        };
+        (value, slope)
+    }
+
+    /// Higher derivatives follow ChFunctionInterp's forward differences of
+    /// the slope. They can be large when the stencil crosses a knot.
+    pub fn sample(&self, x: f64) -> Sample {
+        if !x.is_finite() {
+            return INVALID;
+        }
+        let (y, dy) = self.value_slope(x);
+        let d2 = |t| forward_derivative(|s| self.value_slope(s).1, t);
+        [y, dy, d2(x), forward_derivative(d2, x)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < 1e-11, "{actual} vs {expected}");
+    }
+
+    #[test]
+    fn basic_laws() {
+        assert_eq!(constant(2.0), [2.0, 0.0, 0.0, 0.0]);
+        assert_eq!(ramp(3.0, 2.0, -1.0), [-1.0, -1.0, 0.0, 0.0]);
+        assert_eq!(
+            sine(0.25, 2.0, 2.0, -TAU / 2.0, 3.0),
+            [3.0, 4.0 * TAU, 0.0, -16.0 * TAU.powi(3)]
+        );
+        assert_eq!(
+            polynomial(2.0, &[0., 0., 0., 0., 0., 1.]),
+            [32., 80., 160., 240.]
+        );
+    }
+
+    #[test]
+    fn motion_law_endpoints() {
+        assert_eq!(poly23(1., 2., 1., 3.), [0., 0., 3., -3.]);
+        assert_eq!(poly23(3., 2., 1., 3.), [2., 0., -3., -3.]);
+        assert_eq!(poly23(3.1, 2., 1., 3.), constant(2.));
+        for law in [poly345, cycloidal] {
+            assert_eq!(law(0., 2., 2.), constant(0.));
+            assert_eq!(law(2., 2., 2.), constant(2.));
+            assert!(law(1., 2., 0.).iter().all(|y| y.is_nan()));
+        }
+        assert_eq!(poly345(1., 2., 2.), [1., 1.875, 0., -7.5]);
+        let [y, dy, d2, d3] = sine_step(2., 1., 3., 3., 1.);
+        near(y, 2.);
+        near(dy, -2.);
+        near(d2, 0.);
+        near(d3, TAU * TAU / 4.);
+    }
+
+    // Cases from src/tests/unit_tests/core/utest_CH_ChFunctions.cpp
+    #[test]
+    fn default_derivatives() {
+        for (w, tol1, tol2) in [(1.0, 1e-9, 1e-3), (100.0, 1e-6, 1e-4)] {
+            let d = |x| forward_derivative(|t| (w * t).sin(), x);
+            for i in 0..=1000 {
+                let x = 0.01 * i as f64;
+                assert!((d(x) / w - (w * x).cos()).abs() < tol1);
+                assert!((forward_derivative(d, x) / (w * w) + (w * x).sin()).abs() < tol2);
+            }
+        }
+        near(forward_derivative(|t| 2.0 * t, 1e11), 2.0);
+    }
+
+    #[test]
+    fn linear_interpolation() {
+        let points = vec![
+            (0., 2.7),
+            (0.1, 0.3),
+            (9.8, 13.5),
+            (-1.7, -11.7),
+            (-1., -15.),
+            (11.3, -2.4),
+        ];
+        let clamp = Interpolator::new(points.clone(), false).unwrap();
+        let extrapolate = Interpolator::new(points, true).unwrap();
+        for (x, y) in [
+            (-1.7, -11.7),
+            (0., 2.7),
+            (0.05, 1.5),
+            (-1.5, -177. / 14.),
+            (-0.7, -9.69),
+            (3.7, 5043. / 970.), // exact result, C++ test rounds to 2012/387
+            (11.3, -2.4),
+        ] {
+            near(clamp.sample(x)[0], y);
+            near(extrapolate.sample(x)[0], y);
+        }
+        near(clamp.sample(0.)[1], -24.);
+        assert_eq!(clamp.sample(-5.), constant(-11.7));
+        assert_eq!(clamp.sample(18.3), constant(-2.4));
+        near(extrapolate.sample(-5.)[0], 27. / 7.);
+        near(extrapolate.sample(18.3)[0], -76.6);
+    }
+
+    #[test]
+    fn degenerate_tables() {
+        assert!(Interpolator::new(vec![(-0., 1.), (0., 2.)], false).is_none());
+        assert!(Interpolator::new(vec![(f64::NAN, 0.)], true).is_none());
+        assert_eq!(
+            Interpolator::new(vec![], true).unwrap().sample(1.),
+            constant(0.)
+        );
+        assert_eq!(
+            Interpolator::new(vec![(1., 3.)], true).unwrap().sample(2.),
+            constant(3.)
+        );
+    }
+}

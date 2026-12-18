@@ -1,0 +1,138 @@
+//! One isolated system per WebAssembly instance. Only numbers cross the ABI.
+use crate::{
+    functions,
+    joints::{Joint, Mode},
+    math::Vec3,
+    physics::{Body, System},
+};
+use std::cell::RefCell;
+
+thread_local! {
+    static WORLD: RefCell<System> = RefCell::new(System::default());
+}
+
+#[no_mangle]
+pub extern "C" fn reset(x: f64, y: f64, z: f64) -> bool {
+    let gravity = Vec3::new(x, y, z);
+    if !gravity.is_finite() {
+        return false;
+    }
+    WORLD.with(|w| w.replace(System::new(gravity)));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn time() -> f64 {
+    WORLD.with_borrow(System::time)
+}
+
+#[no_mangle]
+pub extern "C" fn add_body(mass: f64, x: f64, y: f64, z: f64, fixed: bool, radius: f64) -> i32 {
+    let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
+        return -1;
+    };
+    if radius < 0.0 || !radius.is_finite() {
+        return -1;
+    }
+    body.fixed = fixed;
+    body.radius = radius;
+    WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
+
+#[no_mangle]
+pub extern "C" fn state(id: usize, index: usize) -> f64 {
+    WORLD.with_borrow(|w| {
+        let Some(b) = w.body(id) else { return f64::NAN };
+        let (p, v, q, r) = (b.position, b.velocity, b.orientation, b.angular_velocity);
+        [
+            p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, r.x, r.y, r.z,
+        ]
+        .get(index)
+        .copied()
+        .unwrap_or(f64::NAN)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_vector(id: usize, kind: u32, x: f64, y: f64, z: f64) -> bool {
+    let v = Vec3::new(x, y, z);
+    if !v.is_finite() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|w| {
+        let Some(b) = w.body_mut(id) else {
+            return false;
+        };
+        match kind {
+            0 => b.velocity = v,
+            1 => b.angular_velocity = v,
+            2 => b.apply_force(v),
+            3 => b.apply_torque(v),
+            5 => b.clear_loads(),
+            4 if x > 0.0 && y > 0.0 && z > 0.0 => b.inertia = v,
+            _ => return false,
+        }
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn spring(a: usize, b: usize, length: f64, k: f64, d: f64) -> bool {
+    WORLD.with_borrow_mut(|w| w.add_spring(a, b, length, k, d).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn distance(a: usize, b: usize, length: f64, kind: u32) -> bool {
+    let mode = match kind {
+        0 => Mode::Rod,
+        1 => Mode::MaxDistance,
+        2 => Mode::MinDistance,
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(|w| {
+        if a == b
+            || w.body(a).is_none()
+            || w.body(b).is_none()
+            || !length.is_finite()
+            || length <= 0.0
+        {
+            return false;
+        }
+        w.joints.push(Joint::Distance { a, b, length, mode });
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn guide(body: usize, x: f64, y: f64, z: f64) -> bool {
+    let axis = Vec3::new(x, y, z);
+    WORLD.with_borrow_mut(|w| {
+        let Some(b) = w.body(body) else { return false };
+        if b.fixed || !axis.norm().is_finite() || axis.norm() == 0.0 {
+            return false;
+        }
+        let origin = b.position;
+        w.joints.push(Joint::Guide { body, origin, axis });
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn step(dt: f64) -> bool {
+    WORLD.with_borrow_mut(|w| w.step(dt).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn sine(
+    x: f64,
+    amplitude: f64,
+    hz: f64,
+    phase: f64,
+    shift: f64,
+    order: usize,
+) -> f64 {
+    functions::sine(x, amplitude, hz, phase, shift)
+        .get(order)
+        .copied()
+        .unwrap_or(f64::NAN)
+}
