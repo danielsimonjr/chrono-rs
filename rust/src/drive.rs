@@ -12,9 +12,19 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Rotation,
-    Linear { local_b: Vec3 },
-    Gear { axis_b: Vec3, ratio: f64 },
-    RackPinion { axis_b: Vec3, radius: f64 },
+    Linear {
+        local_b: Vec3,
+    },
+    Gear {
+        axis_b: Vec3,
+        ratio: f64,
+    },
+    RackPinion {
+        axis_b: Vec3,
+        radius: f64,
+        pressure: f64,
+        helix: f64,
+    },
 }
 
 /// Motor axes follow body A. Gear axes follow their respective bodies.
@@ -137,6 +147,7 @@ impl Drive {
     pub(crate) fn append(
         &self,
         previous: &[Body],
+        previous_force: f64,
         dt: f64,
         constraints: &mut Vec<Constraint>,
     ) -> Result<(), ()> {
@@ -147,11 +158,24 @@ impl Drive {
         // The joint solver stores angular velocity in principal coordinates.
         let (angular_a, angular_b) = match self.kind {
             Kind::Gear { axis_b, ratio } => (-self.axis_a * ratio, axis_b),
-            Kind::RackPinion { axis_b, radius } => {
-                let (tangent, angular_a, angular_b) =
-                    rack::contact(first, second, self.axis_a, axis_b, radius).ok_or(())?;
-                jac.extend(components(a, -tangent));
-                jac.extend(components(b, tangent));
+            Kind::RackPinion {
+                axis_b,
+                radius,
+                pressure,
+                helix,
+            } => {
+                let (direction, angular_a, angular_b) = rack::contact(
+                    first,
+                    second,
+                    self.axis_a,
+                    axis_b,
+                    radius,
+                    [pressure, helix],
+                    previous_force,
+                )
+                .ok_or(())?;
+                jac.extend(components(a, -direction));
+                jac.extend(components(b, direction));
                 (angular_a, angular_b)
             }
             Kind::Rotation => (-self.axis_a, second.rotation.conjugate().rotate(n)),

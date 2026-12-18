@@ -43,7 +43,14 @@ fn fixture() -> System {
         Joint::revolute(ground, bob, Vec3::ZERO, Vec3::Z, bodies).unwrap(),
         Joint::screw(ground, nut, Vec3::X * 2., Vec3::Z, -0.02, bodies).unwrap(),
         Joint::prismatic(ground, rack, start, Vec3::Y, bodies).unwrap(),
-        Joint::Drive(Drive::rack_pinion(rotor, rack, Vec3::Z, Vec3::Y, RADIUS, bodies).unwrap()),
+        // Orient the rack tangent downward so the lifting reaction is
+        // negative and selects the opposite flank after restore.
+        Joint::Drive(
+            Drive::rack_pinion(rotor, rack, Vec3::Z, -Vec3::Y, RADIUS, bodies)
+                .unwrap()
+                .with_rack_angles(20_f64.to_radians(), 15_f64.to_radians())
+                .unwrap(),
+        ),
     ];
     world
         .add_torsion(ground, rotor, Vec3::Z, 1.5, 0.25, 0.5)

@@ -405,9 +405,23 @@ Run `node crank.mjs > crank.csv` in the package for one complete revolution of a
 - `addPrismatic(a, b, point, axis)` fixes relative orientation and allows sliding along an axis attached to A. Enter the point and axis in world coordinates at assembly.
 - `addRotationMotor(a, b, axis, speed, maxTorque)` controls B relative to A in rad/s. Pair it with a revolute joint for a supported shaft. `addLinearMotor(a, b, point, axis, speed, maxForce)` sets the rate of separation along A’s axis in m/s. Pair it with a prismatic joint for a guided slide. Each motor enforces only one velocity component. Omit the final argument for unlimited effort. With a limit, the motor can fall short of its target.
 - `addGear(a, b, axisA, axisB, ratio)` on a rigid system constrains projected angular velocities to ωB = ratio × ωA. Use world axes at assembly. The signed ratio represents an ideal transmission with no tooth geometry or phase correction.
-- `addRackPinion(a, b, shaft, direction, radius)` couples pinion A to rack B at the pitch point. Use the body origins for the pinion center and a point on the rack line. Supply world directions at assembly and a positive pitch radius in metres. With shaft +Z and rack direction +X, a rack below the pinion (−Y) moves at +radius × ω, while one above moves at −radius × ω. The rack direction must have a component perpendicular to the shaft and the rack must lie on a definite side of the shaft. Add a revolute bearing and prismatic guide separately. The ideal model uses zero pressure and helix angles, enforces velocity only and reports tangential force on B in newtons. Run `node rack-pinion.mjs > rack-pinion.csv` to check a loaded drive through a reversal.
+- `addRackPinion(a, b, shaft, direction, radius, pressure = 0, helix = 0)` couples pinion A to rack B at the pitch point. Use the body origins for the pinion center and a point on the rack line. Supply world directions at assembly and a positive pitch radius in metres. With shaft +Z and rack direction +X, a rack below the pinion (−Y) moves at +radius × ω, while one above moves at −radius × ω. The rack direction must have a component perpendicular to the shaft and the rack must lie on a definite side of the shaft. Add a revolute bearing and prismatic guide separately. The ideal model enforces velocity only and reports tangential force on B in newtons. Run `node rack-pinion.mjs > rack-pinion.csv` to check a loaded drive through a reversal.
 - Motors and gears return joint handles. Use `setMotorSpeed(handle, speed)` before stepping to change a motor target. After stepping, `driveReaction(handle)` reports the signed effort on B in N or N·m along its positive drive direction. Discard handles on reset.
 - `await createPid(source, kp, ki, kd)` provides `update(error, time)`, `terms()`, `setGains(kp, ki, kd)` and `reset()`. Supply absolute simulation time in seconds. Repeated times reuse the previous output, initially zero. A backward timestamp clears the history. The three weighted terms use trapezoidal integration and a backward difference. Apply actuator limits separately.
+
+### Rack tooth forces
+
+The optional angles use radians. Supply a pressure angle from zero up to but excluding π/2 and a signed helix angle strictly between −π/2 and π/2. In Rust, call `with_rack_angles(pressure, helix)` on the drive returned by `Drive::rack_pinion`. The helix parameter follows the sign of Chrono’s `SetPitchAngle`.
+
+For a unit shaft axis **z**, let **x** be the normalized rack direction projected perpendicular to **z**, and **y** = **z** × **x**. Orient **y** toward the rack for a separating force. With tangential reaction F, the force on the rack has components
+
+- F along **x**
+- s F tan(pressure) / cos(helix) along **y**
+- F tan(helix) along **z**
+
+The previous step selects the tooth flank. The sign s is −1 for a negative previous reaction and +1 otherwise. At startup or reversal the pressure component can point inward for one step. The model assumes continuous engagement without backlash, tooth separation or friction. Without guides, radial and axial motion also affect the rolling constraint.
+
+Run `node rack-loads.mjs > rack-loads.csv` to compare forces inferred from rack momentum with the analytical projection in 80 combinations of angles and loads.
 
 ### Save and resume
 

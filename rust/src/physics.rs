@@ -654,6 +654,7 @@ impl System {
             let reactions = crate::joints::project(
                 self.joint_solver,
                 &self.joints,
+                &self.reactions,
                 contacts,
                 &self.bodies,
                 &mut self.next,

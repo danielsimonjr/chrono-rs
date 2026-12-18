@@ -369,8 +369,17 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         addLinearMotor: (a, b, point, axis, speed, maxForce) =>
             drive(1, a, b, point, axis, speed, maxForce),
         addGear: (a, b, axisA, axisB, ratio) => drive(2, a, b, axisA, axisB, ratio),
-        // World directions for the pinion shaft and rack travel. Radius is in metres.
-        addRackPinion: (a, b, shaft, direction, radius) => drive(3, a, b, shaft, direction, radius),
+        // World directions for the pinion shaft and rack travel. Radius in metres, angles in radians.
+        addRackPinion(a, b, shaft, direction, radius, pressure = 0, helix = 0) {
+            if (pressure === 0 && helix === 0) return drive(3, a, b, shaft, direction, radius);
+            check(Number.isFinite(radius) && radius > 0);
+            check(Number.isFinite(pressure) && pressure >= 0 && pressure < Math.PI / 2);
+            check(Number.isFinite(helix) && Math.abs(helix) < Math.PI / 2);
+            const handle = wasm.rack_pinion_add(id(a), id(b), ...vector(shaft), ...vector(direction),
+                radius, pressure, helix);
+            check(handle >= 0);
+            return handle;
+        },
         setMotorSpeed(handle, speed) {
             check(Number.isFinite(speed) && wasm.motor_speed(index(handle, 2 ** 31), speed));
         },

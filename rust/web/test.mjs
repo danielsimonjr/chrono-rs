@@ -1202,6 +1202,35 @@ for (const lead of [0.02, -0.02]) {
     assert.deepEqual(copy.state(pinion), world.state(pinion));
 }
 
+for (const helix of [-0.3, 0, 0.3]) {
+    // A free rack reveals both transverse components of the contact impulse.
+    const world = await createSystem(module);
+    const pinion = world.addBody({ fixed: true });
+    const radius = 0.25, pressure = 0.4;
+    const rack = world.addBody({ position: [0, -radius, 0] });
+    const args = [pinion, rack, [0, 0, 1], [1, 0, 0], radius];
+    for (const angles of [[-0.1], [Math.PI / 2], [NaN], [0, -Math.PI / 2], [0, Math.PI / 2], [0, Infinity]]) {
+        assert.throws(() => world.addRackPinion(...args, ...angles), RangeError);
+    }
+    const drive = world.addRackPinion(...args, pressure, helix);
+    const push = (system, sign) => {
+        system.setVelocity(rack, [1, 0, 0]);
+        system.step(0.01);
+        const [x, y, z] = system.state(rack).velocity;
+        assert.ok(system.driveReaction(drive) < 0);
+        // The shaft crossed with rack travel defines the +Y pressure normal.
+        near(y / (x - 1), sign * Math.tan(pressure) / Math.cos(helix));
+        near(z / (x - 1), Math.tan(helix));
+    };
+    push(world, 1);
+    // The negative reaction changes the pressure-angle sign on the next step.
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    push(world, -1);
+    push(copy, -1);
+    assert.deepEqual(copy.state(rack), world.state(rack));
+}
+
 {
     const world = await createSystem(module, [0, -9.81, 0]);
     const base = world.addBody({ fixed: true });

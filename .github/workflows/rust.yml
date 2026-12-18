@@ -67,6 +67,7 @@ jobs:
           node capsule.mjs > ../capsule.csv
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
+          node rack-loads.mjs > ../rack-loads.csv
           node rack-pinion.mjs > ../rack-pinion.csv
           node lead-screw.mjs > ../lead-screw.csv
           node crank.mjs > ../crank.csv

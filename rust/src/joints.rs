@@ -278,6 +278,7 @@ fn angular_rows(
 pub(crate) fn project(
     solver: Solver,
     joints: &[Joint],
+    previous_reactions: &[f64],
     contacts: Option<(crate::physics::Nsc, &[crate::physics::Hit])>,
     previous: &[Body],
     bodies: &mut [Body],
@@ -370,7 +371,10 @@ pub(crate) fn project(
             }
             Joint::Drive(drive) => {
                 let start = constraints.len();
-                drive.append(previous, dt, &mut constraints)?;
+                // The last successful step selects the loaded flank on angled
+                // racks. Newly added drives have no reaction history yet.
+                let prior = previous_reactions.get(index).copied().unwrap_or_default();
+                drive.append(previous, prior, dt, &mut constraints)?;
                 if constraints.len() != start + 1 {
                     return Err(());
                 }

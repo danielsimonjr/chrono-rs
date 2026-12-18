@@ -33,10 +33,21 @@ impl Drive {
                 w.vec3(axis_b)?;
                 w.f64(ratio)
             }
-            Kind::RackPinion { axis_b, radius } => {
-                w.u8(3)?;
+            Kind::RackPinion {
+                axis_b,
+                radius,
+                pressure,
+                helix,
+            } => {
+                let angled = pressure != 0.0 || helix != 0.0;
+                w.u8(if angled { 4 } else { 3 })?;
                 w.vec3(axis_b)?;
-                w.f64(radius)
+                w.f64(radius)?;
+                if angled {
+                    w.f64(pressure)?;
+                    w.f64(helix)?;
+                }
+                Some(())
             }
         }
     }
@@ -67,13 +78,30 @@ impl Drive {
                 }
                 Kind::Gear { axis_b, ratio }
             }
-            3 if speed == 0.0 && limit.is_none() => {
+            tag @ (3 | 4) if speed == 0.0 && limit.is_none() => {
                 let axis_b = unit_axis(r)?;
                 let radius = r.f64()?;
                 if radius <= 0.0 {
                     return None;
                 }
-                Kind::RackPinion { axis_b, radius }
+                let (pressure, helix) = if tag == 4 {
+                    let pressure = r.f64()?;
+                    let helix = r.f64()?;
+                    if (pressure == 0.0 && helix == 0.0)
+                        || !super::rack::valid_angles(pressure, helix)
+                    {
+                        return None;
+                    }
+                    (pressure, helix)
+                } else {
+                    (0.0, 0.0)
+                };
+                Kind::RackPinion {
+                    axis_b,
+                    radius,
+                    pressure,
+                    helix,
+                }
             }
             _ => return None,
         };
@@ -136,7 +164,12 @@ mod tests {
         assert_eq!(restore(drive, &bodies), Some(drive));
 
         let rack = |axis_b, radius| Drive {
-            kind: Kind::RackPinion { axis_b, radius },
+            kind: Kind::RackPinion {
+                axis_b,
+                radius,
+                pressure: 0.0,
+                helix: 0.0,
+            },
             ..drive
         };
         for invalid in [
@@ -156,6 +189,53 @@ mod tests {
             rack(Vec3::X, f64::INFINITY),
         ] {
             assert_eq!(restore(invalid, &bodies), None);
+        }
+    }
+
+    // Build an independent record so the original tag and byte layout are tested.
+    fn rack_record(angles: Option<(f64, f64)>) -> Vec<u8> {
+        let mut w = Writer::new(*b"TEST");
+        w.usize(0).unwrap();
+        w.usize(1).unwrap();
+        w.vec3(Vec3::Z).unwrap();
+        w.f64(0.0).unwrap();
+        w.bool(false).unwrap();
+        w.u8(if angles.is_some() { 4 } else { 3 }).unwrap();
+        w.vec3(Vec3::X).unwrap();
+        w.f64(0.25).unwrap();
+        if let Some((pressure, helix)) = angles {
+            w.f64(pressure).unwrap();
+            w.f64(helix).unwrap();
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn rack_angles_preserve_legacy_layout_and_reject_invalid_records() {
+        use std::f64::consts::FRAC_PI_2;
+        let bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, -Vec3::Y).unwrap(),
+        ];
+        let rack = Drive::rack_pinion(0, 1, Vec3::Z, Vec3::X, 0.25, &bodies).unwrap();
+        for angles in [None, Some((0.25, 0.0)), Some((0.0, -0.1)), Some((0.4, 0.2))] {
+            let (pressure, helix) = angles.unwrap_or_default();
+            let drive = rack.with_rack_angles(pressure, helix).unwrap();
+            let mut w = Writer::new(*b"TEST");
+            drive.write(&mut w).unwrap();
+            assert_eq!(w.finish(), rack_record(angles));
+            assert_eq!(restore(drive, &bodies), Some(drive));
+        }
+        for angles in [
+            (0.0, 0.0),
+            (-0.1, 0.0),
+            (FRAC_PI_2, 0.0),
+            (0.0, FRAC_PI_2),
+            (0.0, -FRAC_PI_2),
+        ] {
+            let bytes = rack_record(Some(angles));
+            let mut r = Reader::new(&bytes, *b"TEST").unwrap();
+            assert_eq!(Drive::read(&mut r, &bodies), None);
         }
     }
 

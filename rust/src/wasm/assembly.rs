@@ -1,6 +1,9 @@
 //! Multibody assembly operations on the instance's rigid-body system.
 use super::{geometry::DATA, Joint, Vec3, WORLD};
-use crate::physics::Spring;
+use crate::{
+    drive::Drive,
+    physics::{Spring, System},
+};
 
 #[no_mangle]
 pub extern "C" fn anchored_joint(
@@ -227,6 +230,41 @@ pub extern "C" fn mass_properties() -> usize {
     })
 }
 
+fn insert_drive(world: &mut System, drive: Option<Drive>) -> i32 {
+    let Some(drive) = drive else { return -1 };
+    let id = world.joints.len();
+    world.joints.push(Joint::Drive(drive));
+    id as i32
+}
+
+#[no_mangle]
+pub extern "C" fn rack_pinion_add(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    radius: f64,
+    pressure: f64,
+    helix: f64,
+) -> i32 {
+    WORLD.with_borrow_mut(|world| {
+        let drive = Drive::rack_pinion(
+            a,
+            b,
+            Vec3::new(x, y, z),
+            Vec3::new(u, v, w),
+            radius,
+            world.bodies(),
+        )
+        .and_then(|drive| drive.with_rack_angles(pressure, helix));
+        insert_drive(world, drive)
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn drive_add(
     kind: u32,
@@ -241,7 +279,6 @@ pub extern "C" fn drive_add(
     target: f64,
     limit: f64,
 ) -> i32 {
-    use crate::drive::Drive;
     WORLD.with_borrow_mut(|world| {
         let first = Vec3::new(x, y, z);
         let second = Vec3::new(u, v, w);
@@ -254,10 +291,7 @@ pub extern "C" fn drive_add(
             3 => Drive::rack_pinion(a, b, first, second, target, bodies),
             _ => None,
         };
-        let Some(drive) = drive else { return -1 };
-        let id = world.joints.len();
-        world.joints.push(Joint::Drive(drive));
-        id as i32
+        insert_drive(world, drive)
     })
 }
 
