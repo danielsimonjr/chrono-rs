@@ -250,3 +250,22 @@ pub extern "C" fn motor_speed(id: usize, speed: f64) -> bool {
 pub extern "C" fn drive_reaction(id: usize) -> f64 {
     WORLD.with_borrow(|world| world.drive_reaction(id).unwrap_or(f64::NAN))
 }
+
+#[no_mangle]
+pub extern "C" fn set_nsc(
+    enabled: bool,
+    friction: f64,
+    restitution: f64,
+    bounce_threshold: f64,
+    recovery: f64,
+    max_recovery_speed: f64,
+) -> bool {
+    let material = enabled.then_some(crate::physics::Nsc {
+        friction,
+        restitution,
+        bounce_threshold,
+        recovery,
+        max_recovery_speed,
+    });
+    WORLD.with_borrow_mut(|system| system.set_nsc(material))
+}

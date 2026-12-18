@@ -115,6 +115,17 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
             check([length, stiffness, damping].every(Number.isFinite));
             check(wasm.spring(id(a), id(b), length, stiffness, damping));
         },
+        setNsc(material = {}) {
+            if (material === null) {
+                check(wasm.set_nsc(false, 0, 0, 0, 0, 0));
+                return;
+            }
+            check(typeof material === "object" && !Array.isArray(material));
+            const { friction = 0.5, restitution = 0, bounceThreshold = 0.1,
+                recovery = 0.2, maxRecoverySpeed = 0.6 } = material;
+            const args = [friction, restitution, bounceThreshold, recovery, maxRecoverySpeed];
+            check(args.every(Number.isFinite) && wasm.set_nsc(true, ...args));
+        },
         setFriction(coefficient, slipSpeed = 0.2) {
             check([coefficient, slipSpeed].every(Number.isFinite) && wasm.friction(coefficient, slipSpeed));
         },

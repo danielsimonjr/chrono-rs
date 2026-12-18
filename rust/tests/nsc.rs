@@ -1,0 +1,195 @@
+//! Rigid-body non-smooth contact under impact, static friction and joint loads.
+//! Start with a small overlap to activate strict contact detection. Disable
+//! penetration recovery so its velocity bias cannot mask the impulse response.
+
+use chrono_rs::{
+    joints::Joint,
+    math::{Quat, Vec3},
+    physics::{Body, Nsc, System},
+};
+
+fn sphere(mass: f64, center: Vec3) -> Body {
+    let mut body = Body::new(mass, center).unwrap();
+    body.radius = 0.5;
+    body
+}
+
+fn system(gravity: Vec3, friction: f64, restitution: f64) -> System {
+    let mut world = System::new(gravity);
+    assert!(world.set_nsc(Some(Nsc {
+        friction,
+        restitution,
+        recovery: 0.,
+        ..Nsc::default()
+    })));
+    world
+}
+
+fn near(a: Vec3, b: Vec3) {
+    assert!((a - b).norm() < 1e-7, "{a:?} vs {b:?}");
+}
+
+#[test]
+fn unequal_oblique_impact_preserves_momentum_and_tangential_motion() {
+    let mut world = system(Vec3::ZERO, 0., 0.6);
+    let mut a = sphere(2., Vec3::ZERO);
+    let mut b = sphere(3., 0.999 * Vec3::X);
+    a.velocity = 3. * Vec3::X + Vec3::Y;
+    b.velocity = -Vec3::X - Vec3::Z;
+    a.angular_velocity = 5. * Vec3::Z;
+    let before = a.linear_momentum() + b.linear_momentum();
+    let kinetic = a.kinetic_energy() + b.kinetic_energy();
+    let left = world.add_body(a);
+    let right = world.add_body(b);
+    world.step(0.001).unwrap();
+    let a = world.body(left).unwrap();
+    let b = world.body(right).unwrap();
+    // The impact impulse is (1+e) times the reduced mass times closing speed.
+    let impulse = 1.6 * (2. * 3. / 5.) * 4.;
+    near(a.velocity, (3. - impulse / 2.) * Vec3::X + Vec3::Y);
+    near(b.velocity, (-1. + impulse / 3.) * Vec3::X - Vec3::Z);
+    near(a.angular_velocity, 5. * Vec3::Z);
+    near(b.angular_velocity, Vec3::ZERO);
+    near(a.linear_momentum() + b.linear_momentum(), before);
+    let lost = kinetic - a.kinetic_energy() - b.kinetic_energy();
+    assert!((lost - 0.5 * 1.2 * (1. - 0.6_f64.powi(2)) * 4_f64.powi(2)).abs() < 1e-7);
+}
+
+#[test]
+fn sliding_impact_saturates_friction_without_creating_angular_momentum() {
+    let mut world = system(Vec3::ZERO, 0.2, 0.);
+    let mut a = sphere(2., Vec3::ZERO);
+    let b = sphere(3., 0.999 * Vec3::X);
+    // The oblique slip excites both tangent rows of the Coulomb disk.
+    let tangent = Vec3::new(0., 0.6, 0.8);
+    a.velocity = 4. * Vec3::X + 10. * tangent;
+    let before = a.linear_momentum();
+    let left = world.add_body(a);
+    let right = world.add_body(b);
+    world.step(0.001).unwrap();
+    let a = world.body(left).unwrap();
+    let b = world.body(right).unwrap();
+    let normal_impulse = 4. * (2. * 3. / 5.);
+    near(
+        b.linear_momentum(),
+        normal_impulse * (Vec3::X + 0.2 * tangent),
+    );
+    near(a.linear_momentum() + b.linear_momentum(), before);
+    near(
+        a.angular_momentum_about(Vec3::ZERO) + b.angular_momentum_about(Vec3::ZERO),
+        Vec3::ZERO,
+    );
+}
+
+#[test]
+fn slow_impact_stops_without_rebounding_below_threshold() {
+    let mut world = system(Vec3::ZERO, 0., 1.);
+    let mut a = sphere(2., Vec3::ZERO);
+    let mut b = sphere(3., 0.999 * Vec3::X);
+    a.velocity = 0.03 * Vec3::X;
+    b.velocity = -0.02 * Vec3::X;
+    world.add_body(a);
+    world.add_body(b);
+    world.step(0.01).unwrap();
+    for body in world.bodies() {
+        near(body.velocity, Vec3::ZERO);
+    }
+}
+
+fn incline(world: &mut System, tilt: f64) -> Quat {
+    let rotation = Quat::from_axis_angle(Vec3::Y, tilt);
+    let mut ramp =
+        Body::cuboid(1., rotation.rotate(-0.5 * Vec3::Z), Vec3::new(8., 4., 1.)).unwrap();
+    ramp.orientation = rotation;
+    ramp.fixed = true;
+    world.add_body(ramp);
+    rotation
+}
+
+#[test]
+fn box_sticks_on_incline_but_slides_without_friction() {
+    let gravity = -9.81 * Vec3::Z;
+    let tilt = 0.25_f64;
+    // The static coefficient 0.5 exceeds tan(tilt). For zero friction the
+    // exact downhill acceleration is the gravity component along the ramp.
+    for friction in [0.5, 0.] {
+        let mut world = system(gravity, friction, 0.);
+        let rotation = incline(&mut world, tilt);
+        let start = rotation.rotate(0.249 * Vec3::Z);
+        let mut block = Body::cuboid(2., start, Vec3::new(1., 1., 0.5)).unwrap();
+        block.orientation = rotation;
+        let id = world.add_body(block);
+        let downhill = rotation.rotate(Vec3::X);
+        let acceleration = if friction == 0. {
+            gravity.dot(downhill) * downhill
+        } else {
+            Vec3::ZERO
+        };
+        let dt = 0.002;
+        for n in 1..=200 {
+            world.step(dt).unwrap();
+            let t = n as f64 * dt;
+            let body = world.body(id).unwrap();
+            near(body.velocity, acceleration * t);
+            // Semi-implicit Euler uses the new velocity for displacement.
+            near(body.position, start + acceleration * (0.5 * t * (t + dt)));
+            near(body.angular_velocity, Vec3::ZERO);
+        }
+    }
+}
+
+#[test]
+fn guided_plunger_balances_oblique_contact_then_detaches() {
+    let mut world = system(-10. * Vec3::Z, 0., 0.);
+    let rotation = incline(&mut world, 0.6);
+    let start = rotation.rotate(0.499 * Vec3::Z);
+    let plunger = world.add_body(sphere(2., start));
+    world.joints.push(Joint::Guide {
+        body: plunger,
+        origin: start,
+        axis: Vec3::Z,
+    });
+    // The normal impulse has a horizontal component. Only a coupled joint
+    // and contact solve can cancel it while keeping the plunger supported.
+    let dt = 0.01;
+    for _ in 0..40 {
+        world.body_mut(plunger).unwrap().apply_force(-8. * Vec3::Z);
+        world.step(dt).unwrap();
+        let body = world.body(plunger).unwrap();
+        near(body.position, start);
+        near(body.velocity, Vec3::ZERO);
+    }
+    // Upward acceleration is 60/2 - 10 = 20 m/s². No tensile contact is allowed.
+    world.body_mut(plunger).unwrap().apply_force(60. * Vec3::Z);
+    world.step(dt).unwrap();
+    let body = world.body(plunger).unwrap();
+    near(body.velocity, 0.2 * Vec3::Z);
+    near(body.position, start + 0.002 * Vec3::Z);
+    assert!(body.position.dot(rotation.rotate(Vec3::Z)) > body.radius);
+}
+
+#[test]
+fn stack_settles_from_exact_tangency() {
+    let mut world = System::new(-9.81 * Vec3::Z);
+    assert!(world.set_nsc(Some(Nsc::default())));
+    let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(12., 12., 1.)).unwrap();
+    floor.fixed = true;
+    world.add_body(floor);
+    for i in 0..3 {
+        world
+            .add_body(Body::cuboid(1., Vec3::Z * (i as f64 + 0.5), Vec3::new(1., 1., 1.)).unwrap());
+    }
+    for i in 0..180 {
+        world
+            .step(0.002)
+            .unwrap_or_else(|error| panic!("step {i}: {error}"));
+    }
+    for (i, body) in world.bodies().iter().enumerate().skip(1) {
+        assert!(
+            (body.position - Vec3::Z * (i as f64 - 0.5)).norm() < 1e-5,
+            "{:?}",
+            body.position
+        );
+        assert!(body.velocity.norm() < 1e-6);
+    }
+}

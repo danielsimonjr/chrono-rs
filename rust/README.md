@@ -56,11 +56,29 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
 
+### Non-smooth rigid contact
+
+The default contact model uses springs and dampers. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
+
+```js
+world.setNsc({
+    friction: 0.5, restitution: 0, bounceThreshold: 0.1,
+    recovery: 0.2, maxRecoverySpeed: 0.6
+});
+```
+
+- `setNsc()` uses the defaults above. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
+- One material applies to all rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. A closing speed above the bounce threshold activates restitution. Recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance. The solver uses the larger of the bounce speed and the capped recovery speed. All speeds are in m/s.
+- Each active contact adds a normal impulse and two tangential components. The solver limits their combined tangential magnitude to the friction coefficient times the normal impulse. It solves these rows together with the joints by projected Gauss–Seidel. `setJointSolver` applies on steps without active NSC contacts. The mixed solver targets a maximum projected velocity residual of 1e-9 and accepts up to 1e-7 after 4,096 sweeps. Larger residuals fail the step without committing changes.
+- Collision detection checks overlap at the beginning of a step. Exact tangency alone generates no impulse. Choose small steps to avoid missing fast impacts. Deep stacks and redundant constraints can converge slowly. There is no rolling resistance or adhesion.
+
+Run `node incline.mjs > incline.csv` to compare 15° and 35° inclines with friction coefficient 0.5. The first block should stick. The second should accelerate downhill at about 1.609 m/s². The example starts with a 10 µm overlap and disables recovery to isolate friction.
+
 ### Capsule collisions
 
 Use `world.addBody({ mass: 0.5, capsule: [0.1, 0.4] })` to create a solid with a radius of 0.1 m and a straight section of 0.4 m along local Z. The hemispherical ends bring the total length to 0.6 m. Radius must be positive. A zero straight length gives the inertia of a solid sphere. Choose only one collision shape per body. The native constructor is `Body::capsule(mass, position, radius, height)`.
 
-Capsules interact with spheres, oriented boxes and other capsules. Parallel contact can produce two contact points, each receiving a penalty force. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
+Capsules interact with spheres, oriented boxes and other capsules. Parallel contact can produce two contact points, each receiving a separate force or impulse. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
 
 Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
 
@@ -80,7 +98,7 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 
 - `addSpherical(a, b, point)` keeps two anchors coincident. `addRevolute(a, b, point, axis)` also restricts rotation to the hinge axis. Specify both point and axis in world coordinates at assembly. `addWeld(a, b)` locks the current relative pose. Use small steps to limit drift from linearized projection.
 - `addSpringAt(a, b, localA, localB, length, stiffness, damping)` uses attachment points in each body's local frame. `addTorsion(a, b, axis, stiffness, damping, preload = 0)` uses a world axis that subsequently follows A and takes the current angle as rest. Positive preload applies torque to B along the axis. Pair it with a hinge for coaxial motion. Keep relative rotation below π per step for turn counting.
-- `setFriction(coefficient, slipSpeed = 0.2)` enables sliding friction for all rigid contacts. Tangential force magnitude is proportional to the normal force and tanh of tangential speed divided by slip speed in m/s. The default coefficient is zero. There is no static friction history.
+- `setFriction(coefficient, slipSpeed = 0.2)` enables sliding friction for the penalty model. Tangential force magnitude is proportional to the normal force and tanh of tangential speed divided by slip speed in m/s. The default coefficient is zero. There is no static friction history.
 - `applyForceAt(id, force, point)` accumulates a load for the next step. `applyImpulseAt(id, impulse, point)` immediately changes velocities. Both take world coordinates. Constraints are enforced at the next step.
 - Use `pointToWorld`, `pointToLocal`, `directionToWorld` and `directionToLocal` with a body ID and vector. `velocityAt(id, point)` takes a world point. `linearMomentum(id)`, `angularMomentum(id)` about the body center and `kineticEnergy(id)` use the current velocities.
 - `massProperties()` combines every body including fixed supports. It returns total mass, center, world inertia about that center, ascending principal moments and corresponding axes as matrix columns. Rust's `composite::with_voids` also supports subtracting components.
@@ -475,10 +493,10 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Sphere, cuboid and capsule properties, bounds and queries | Pairwise contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
+| geometry, collision | Sphere, cuboid and capsule properties, bounds and queries | Linear penalty or non-smooth impulses with Coulomb friction. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
-| solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
+| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein and sparse MINRES | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Linear systems up to 256 coordinates per component and assembled model. No floating reference frames or nonlinear static correction. |

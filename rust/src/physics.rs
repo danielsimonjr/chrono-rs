@@ -2,10 +2,13 @@
 //! sphere, capsule and cuboid contacts with optional sliding friction. Quantities are
 //! in world coordinates unless noted.
 
+mod contact;
+
 use crate::broadphase::Sweep;
-use crate::geometry::{sphere_sphere, Capsule, Contact, Cuboid, Sphere};
+use crate::geometry::{Capsule, Cuboid};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
+pub(crate) use contact::Hit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -23,7 +26,7 @@ impl std::fmt::Display for Error {
             Self::InvalidSpring => "invalid spring endpoints or coefficients",
             Self::InvalidStep => "time step must advance time by a finite positive amount",
             Self::InvalidEnvironment => "invalid gravity or contact coefficients",
-            Self::ConstraintFailure => "joint constraint projection failed",
+            Self::ConstraintFailure => "joint or contact constraint projection failed",
         })
     }
 }
@@ -214,6 +217,41 @@ impl Spring {
     }
 }
 
+/// Non-smooth rigid contact parameters shared by all collision pairs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Nsc {
+    /// Coulomb coefficient for both sticking and sliding.
+    pub friction: f64,
+    /// Fraction of incident normal speed restored on impact.
+    pub restitution: f64,
+    /// Minimum incident speed for restitution, in metres per second.
+    pub bounce_threshold: f64,
+    /// Fraction of penetration corrected per step.
+    pub recovery: f64,
+    /// Limit on the separation speed used for penetration correction.
+    pub max_recovery_speed: f64,
+}
+impl Default for Nsc {
+    fn default() -> Self {
+        Self {
+            friction: 0.5,
+            restitution: 0.,
+            bounce_threshold: 0.1,
+            recovery: 0.2,
+            max_recovery_speed: 0.6,
+        }
+    }
+}
+impl Nsc {
+    pub fn valid(&self) -> bool {
+        nonnegative(self.friction)
+            && (0.0..=1.0).contains(&self.restitution)
+            && nonnegative(self.bounce_threshold)
+            && (0.0..=1.0).contains(&self.recovery)
+            && nonnegative(self.max_recovery_speed)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct System {
     pub gravity: Vec3,
@@ -236,6 +274,8 @@ pub struct System {
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Vec<Body>,
     sweep: Sweep,
+    hits: Vec<Hit>,
+    pub(crate) nsc: Option<Nsc>,
 }
 
 impl Default for System {
@@ -264,10 +304,26 @@ impl System {
             time: 0.0,
             next: Vec::new(),
             sweep: Sweep::default(),
+            hits: Vec::new(),
+            nsc: None,
         }
     }
 
-    /// Set global sliding friction for all rigid contacts (disabled by default).
+    /// Use hard contact impulses. Passing None restores the existing penalty
+    /// settings. Invalid material values leave the current model unchanged.
+    pub fn set_nsc(&mut self, material: Option<Nsc>) -> bool {
+        if material.is_some_and(|m| !m.valid()) {
+            return false;
+        }
+        self.nsc = material;
+        true
+    }
+
+    pub fn nsc(&self) -> Option<Nsc> {
+        self.nsc
+    }
+
+    /// Set global sliding friction for penalty contacts (disabled by default).
     /// Each witness applies a force opposing surface slip with magnitude
     /// `coefficient * normal_force * tanh(slip / slip_speed)`. The default
     /// scale of 0.2 m/s matches the ChContactSMC PlainCoulomb friction curve.
@@ -396,85 +452,43 @@ impl System {
     }
 
     fn apply_contacts(&mut self) {
-        for &(i, j) in self.sweep.candidates(&self.next) {
-            let (before, after) = self.next.split_at_mut(i);
-            let a = &mut after[0];
-            let b = &mut before[j];
-            // Order mixed pairs by the normal convention of each narrow phase.
-            let (a, b) = if b.cuboid.is_some() || (a.radius > 0. && b.capsule.is_some()) {
-                (b, a)
+        for &Hit { a, b, contact: c } in &self.hits {
+            let [a, b] = self
+                .next
+                .get_disjoint_mut([a, b])
+                .expect("sweep pairs refer to distinct bodies");
+            // Without friction sphere spin cannot affect the normal force.
+            // Use the full witness arms for sliding, including rolling spheres.
+            let ra = if self.friction > 0.0 || a.radius == 0. {
+                c.point_a - a.position
             } else {
-                (a, b)
+                Vec3::ZERO
             };
-            let apply = |a: &mut Body, b: &mut Body, c: Contact| {
-                // Without friction sphere spin cannot affect the normal force.
-                // Use the full witness arms for sliding, including rolling spheres.
-                let ra = if self.friction > 0.0 || a.radius == 0. {
-                    c.point_a - a.position
-                } else {
-                    Vec3::ZERO
-                };
-                let rb = if self.friction > 0.0 || b.radius == 0. {
-                    c.point_b - b.position
-                } else {
-                    Vec3::ZERO
-                };
-                let va = a.velocity + a.angular_velocity.cross(ra);
-                let vb = b.velocity + b.angular_velocity.cross(rb);
-                let relative = vb - va;
-                let speed = c.normal.dot(relative);
-                // Apply the non-adhesive ChContactSMC Hooke law per witness.
-                let magnitude = -self.contact_stiffness * c.depth - self.contact_damping * speed;
-                if magnitude > 0.0 {
-                    let mut force = c.normal * magnitude;
-                    if self.friction > 0.0 {
-                        let tangent = relative - c.normal * speed;
-                        let slip = tangent.norm();
-                        if slip > 0.0 {
-                            let scale = (slip / self.slip_speed).tanh();
-                            force -= (tangent / slip) * (self.friction * scale * magnitude);
-                        }
-                    }
-                    a.force -= force;
-                    a.torque -= ra.cross(force);
-                    b.force += force;
-                    b.torque += rb.cross(force);
-                }
+            let rb = if self.friction > 0.0 || b.radius == 0. {
+                c.point_b - b.position
+            } else {
+                Vec3::ZERO
             };
-            match (a.cuboid, b.cuboid, a.capsule, b.capsule) {
-                (Some(first), _, _, Some(second)) => {
-                    for c in first.contact_capsule(a.frame(), second, b.frame()) {
-                        apply(a, b, c);
+            let va = a.velocity + a.angular_velocity.cross(ra);
+            let vb = b.velocity + b.angular_velocity.cross(rb);
+            let relative = vb - va;
+            let speed = c.normal.dot(relative);
+            // Apply the non-adhesive ChContactSMC Hooke law per witness.
+            let magnitude = -self.contact_stiffness * c.depth - self.contact_damping * speed;
+            if magnitude > 0.0 {
+                let mut force = c.normal * magnitude;
+                if self.friction > 0.0 {
+                    let tangent = relative - c.normal * speed;
+                    let slip = tangent.norm();
+                    if slip > 0.0 {
+                        let scale = (slip / self.slip_speed).tanh();
+                        force -= (tangent / slip) * (self.friction * scale * magnitude);
                     }
                 }
-                (_, _, Some(first), Some(second)) => {
-                    for c in first.contact_capsule(a.frame(), second, b.frame()) {
-                        apply(a, b, c);
-                    }
-                }
-                (_, _, Some(first), None) => {
-                    if let Some(c) = first.contact_sphere(a.frame(), b.position, b.radius, 0.) {
-                        apply(a, b, c);
-                    }
-                }
-                (Some(first), Some(second), _, _) => {
-                    for c in first.contact_cuboid(a.frame(), second, b.frame()) {
-                        apply(a, b, c);
-                    }
-                }
-                (Some(shape), None, _, _) => {
-                    if let Some(c) = Sphere::new(b.radius)
-                        .and_then(|s| shape.contact_sphere(a.frame(), b.position, s, 0.0))
-                    {
-                        apply(a, b, c);
-                    }
-                }
-                _ => {
-                    if let Some(c) = sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0)
-                    {
-                        apply(a, b, c);
-                    }
-                }
+                a.force -= force;
+                a.torque -= ra.cross(force);
+                b.force += force;
+                b.torque += rb.cross(force);
             }
         }
     }
@@ -530,14 +544,22 @@ impl System {
                 self.next[id].apply_torque(torque);
             }
         }
-        self.apply_contacts();
+        contact::detect(&mut self.sweep, &self.next, &mut self.hits);
+        if self.nsc.is_none() {
+            self.apply_contacts();
+        }
         for body in &mut self.next {
             body.advance(self.gravity, dt)?;
         }
-        if !self.joints.is_empty() {
+        let contacts = self
+            .nsc
+            .filter(|_| !self.hits.is_empty())
+            .map(|m| (m, self.hits.as_slice()));
+        if !self.joints.is_empty() || contacts.is_some() {
             let reactions = crate::joints::project(
                 self.joint_solver,
                 &self.joints,
+                contacts,
                 &self.bodies,
                 &mut self.next,
                 dt,

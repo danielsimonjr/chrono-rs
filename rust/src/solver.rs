@@ -2,10 +2,11 @@
 //!
 //! Based on the bilateral and unilateral updates in `src/chrono/solver/ChSolverPSOR.cpp`
 //! (Alessandro Tasora and Radu Serban, Project Chrono, BSD-3-Clause).
-//! Inputs are free velocities and a diagonal inverse mass matrix. Friction
-//! cones, stiffness blocks and non-diagonal inertia are outside this solver.
+//! Inputs are free velocities and a diagonal inverse mass matrix. The
+//! coulomb module handles grouped contact rows with a friction disk.
 
 mod bb;
+pub mod coulomb;
 pub use bb::Bb;
 
 /// A sparse row with residual `J * velocity + bias + compliance * lambda`.

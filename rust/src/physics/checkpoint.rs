@@ -1,7 +1,7 @@
 //! Portable state of the rigid solver. Scratch arrays, sweep candidates and
 //! trial bodies are rebuilt from the committed state on the next step.
 
-use super::{nonnegative, Body, Cuboid, Spring, System};
+use super::{nonnegative, Body, Cuboid, Nsc, Spring, System};
 use crate::{
     archive::{Reader, Writer},
     geometry::Capsule,
@@ -11,9 +11,10 @@ use crate::{
 };
 
 const TAG: [u8; 4] = *b"RIGD";
-// Versioned optional trailer. Systems without persistent loads retain the
-// original byte layout, including their checksum.
+// Optional trailers appear once each in this order. Omitting either feature
+// preserves the exact earlier layout, including the checksum.
 const LOAD_TAG: [u8; 4] = *b"LD01";
+const NSC_TAG: [u8; 4] = *b"NS01";
 
 impl Body {
     fn write(&self, w: &mut Writer) -> Option<()> {
@@ -66,8 +67,8 @@ impl Body {
 
 impl System {
     /// Capture the committed system, including pending loads, winding history
-    /// and the last drive reactions. Persistent loads and bushing plastic
-    /// offsets are preserved. Returns None for an invalid state.
+    /// and the last drive reactions. Persistent loads, bushing plastic
+    /// offsets and NSC materials are preserved. Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
         w.f64(self.time)?;
@@ -118,6 +119,16 @@ impl System {
             for mount in &self.bushings {
                 mount.write(&mut w)?;
             }
+        }
+        if let Some(material) = self.nsc {
+            for byte in NSC_TAG {
+                w.u8(byte)?;
+            }
+            w.f64(material.friction)?;
+            w.f64(material.restitution)?;
+            w.f64(material.bounce_threshold)?;
+            w.f64(material.recovery)?;
+            w.f64(material.max_recovery_speed)?;
         }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
@@ -184,20 +195,34 @@ impl System {
             }
             system.reactions.push(value);
         }
-        if !r.done() {
-            for byte in LOAD_TAG {
-                if r.u8()? != byte {
-                    return None;
+        while !r.done() {
+            match [r.u8()?, r.u8()?, r.u8()?, r.u8()?] {
+                LOAD_TAG if system.loads.is_empty() && system.bushings.is_empty() => {
+                    for _ in 0..r.count(BodyLoad::MIN_BYTES)? {
+                        system.loads.push(BodyLoad::read(&mut r, &system.bodies)?);
+                    }
+                    for _ in 0..r.count(Bushing::MIN_BYTES)? {
+                        system.bushings.push(Bushing::read(&mut r, &system.bodies)?);
+                    }
+                    if system.loads.is_empty() && system.bushings.is_empty() {
+                        return None;
+                    }
                 }
-            }
-            for _ in 0..r.count(BodyLoad::MIN_BYTES)? {
-                system.loads.push(BodyLoad::read(&mut r, &system.bodies)?);
-            }
-            for _ in 0..r.count(Bushing::MIN_BYTES)? {
-                system.bushings.push(Bushing::read(&mut r, &system.bodies)?);
-            }
-            if system.loads.is_empty() && system.bushings.is_empty() {
-                return None;
+                NSC_TAG => {
+                    let material = Nsc {
+                        friction: r.f64()?,
+                        restitution: r.f64()?,
+                        bounce_threshold: r.f64()?,
+                        recovery: r.f64()?,
+                        max_recovery_speed: r.f64()?,
+                    };
+                    if !material.valid() {
+                        return None;
+                    }
+                    system.nsc = Some(material);
+                    break; // NSC is always the last trailer.
+                }
+                _ => return None,
             }
         }
         r.done().then_some(system)
@@ -352,6 +377,82 @@ mod tests {
             w.usize(mounts).unwrap();
             assert!(System::from_checkpoint(&w.finish()).is_none());
         }
+    }
+
+    const MATERIAL: Nsc = Nsc {
+        friction: 0.35,
+        restitution: 0.8,
+        bounce_threshold: 0.1,
+        recovery: 0.2,
+        max_recovery_speed: 1.5,
+    };
+
+    #[test]
+    fn nsc_trailer_is_independent_of_persistent_loads() {
+        let mut system = System::new(Vec3::ZERO);
+        system.add_body(Body::new(2.0, Vec3::ZERO).unwrap());
+        for with_load in [false, true] {
+            if with_load {
+                system
+                    .add_load(BodyLoad {
+                        body: 0,
+                        vector: Vec3::Z,
+                        local: false,
+                        point: Some(Vec3::ZERO),
+                        point_local: true,
+                        reaction: None,
+                        modulation: crate::loads::Modulation::Constant(1.0),
+                    })
+                    .unwrap();
+            }
+            let legacy = system.checkpoint().unwrap();
+            assert_eq!(System::from_checkpoint(&legacy).unwrap().nsc, None);
+            system.nsc = Some(MATERIAL);
+            let saved = system.checkpoint().unwrap();
+            // The NSC record is appended immediately before the CRC.
+            let prefix = legacy.len() - 4;
+            assert_eq!(saved.len(), legacy.len() + 44);
+            assert_eq!(&saved[..prefix], &legacy[..prefix]);
+            assert_eq!(&saved[prefix..prefix + 4], b"NS01");
+            let mut restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.nsc, Some(MATERIAL));
+            assert_eq!(restored.loads, system.loads);
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            restored.nsc = None;
+            assert_eq!(restored.checkpoint().unwrap(), legacy);
+            system.nsc = None;
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_partial_and_repeated_nsc_records() {
+        let mut system = System::new(Vec3::ZERO);
+        system.nsc = Some(Nsc {
+            restitution: 1.5,
+            ..MATERIAL
+        });
+        assert!(system.checkpoint().is_none());
+        let values = [0.35, 0.8, 0.1, 0.2, 1.5];
+        for end in 0..values.len() {
+            let mut w = legacy_empty();
+            for b in NSC_TAG {
+                w.u8(b).unwrap();
+            }
+            for &value in &values[..end] {
+                w.f64(value).unwrap();
+            }
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+        let mut w = legacy_empty();
+        for _ in 0..2 {
+            for b in NSC_TAG {
+                w.u8(b).unwrap();
+            }
+            for value in values {
+                w.f64(value).unwrap();
+            }
+        }
+        assert!(System::from_checkpoint(&w.finish()).is_none());
     }
 
     // Construct body records independently of Body::write so an encoding

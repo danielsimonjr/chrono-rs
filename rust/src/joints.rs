@@ -267,12 +267,13 @@ fn angular_rows(
 pub(crate) fn project(
     solver: Solver,
     joints: &[Joint],
+    contacts: Option<(crate::physics::Nsc, &[crate::physics::Hit])>,
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
 ) -> Result<Vec<f64>, ()> {
     let mut reactions = vec![0.; joints.len()];
-    if joints.is_empty() {
+    if joints.is_empty() && contacts.is_none() {
         return Ok(reactions);
     }
     let mut inv = Vec::with_capacity(6 * bodies.len());
@@ -411,24 +412,44 @@ pub(crate) fn project(
             }
         }
     }
-    if constraints.is_empty() {
+    let solution = if let Some((material, hits)) = contacts {
+        // Keep joint row indices stable so motor reactions still address
+        // their original rows in the combined solve.
+        let joint_rows = constraints.len();
+        for hit in hits {
+            contact::append(hit, material, previous, dt, &mut constraints)?;
+        }
+        crate::solver::coulomb::solve(
+            &inv,
+            &free,
+            &mut constraints,
+            joint_rows,
+            material.friction,
+            1e-9,
+            4096,
+        )
+    } else if constraints.is_empty() {
         return Ok(reactions);
-    }
-    let solution = match solver {
-        Solver::Psor => Psor {
-            tolerance: 1e-10,
-            max_iterations: 768,
-            ..Psor::default()
+    } else {
+        match solver {
+            Solver::Psor => Psor {
+                tolerance: 1e-10,
+                max_iterations: 768,
+                ..Psor::default()
+            }
+            .solve(&inv, &free, &mut constraints),
+            Solver::BarzilaiBorwein => Bb {
+                max_iterations: 256,
+                ..Bb::default()
+            }
+            .solve(&inv, &free, &mut constraints),
         }
-        .solve(&inv, &free, &mut constraints),
-        Solver::BarzilaiBorwein => Bb {
-            max_iterations: 256,
-            ..Bb::default()
-        }
-        .solve(&inv, &free, &mut constraints),
     }
     .map_err(|_| ())?;
-    if !solution.converged {
+    // Near-redundant contact rows on stacked faces can stall at a few
+    // nanometres per second. Aim for 1e-9 and reject residuals above
+    // 1e-7 after the full sweep budget. Joint-only solves keep their own bound.
+    if !solution.converged && (contacts.is_none() || solution.max_violation > 1e-7) {
         return Err(());
     }
     for ((body, old), v) in bodies
@@ -466,6 +487,7 @@ pub(crate) fn project(
 }
 
 mod checkpoint;
+mod contact;
 mod rev_sph;
 mod slide;
 mod universal;

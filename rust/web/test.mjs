@@ -795,4 +795,54 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(particle.height, 1.6);
     near(particle.mass, 100 * Math.PI * 0.2 ** 2 * (1.6 + 4 * 0.2 / 3));
 }
+{
+    const world = await createSystem(module);
+    const wall = world.addBody({ radius: 0.5, fixed: true });
+    const ball = world.addBody({ radius: 0.5, position: [0.999, 0, 0] });
+    world.setVelocity(ball, [-2, 0, 0]);
+    const penalty = world.checkpoint();
+    world.setNsc({ restitution: 0.75, friction: 0 });
+    const saved = world.checkpoint();
+    for (const bad of [{ friction: -1 }, { restitution: 1.1 }, { bounceThreshold: -1 },
+        { recovery: 2 }, { maxRecoverySpeed: NaN }, false]) {
+        assert.throws(() => world.setNsc(bad));
+    }
+    assert.deepEqual(world.checkpoint(), saved);
+    world.setNsc(null);
+    assert.deepEqual(world.checkpoint(), penalty);
+    world.restore(saved);
+    world.step(0.001);
+    near(world.state(ball).velocity[0], 1.5);
+
+    // An unlimited motor driving into the wall conflicts with nonpenetration.
+    // A failed solve must leave the pending load and time available for retry.
+    world.restore(saved);
+    const motor = world.addLinearMotor(wall, ball, [0, 0, 0], [1, 0, 0], -1);
+    world.applyForce(ball, [1, 0, 0]);
+    const before = world.checkpoint();
+    assert.throws(() => world.step(0.001));
+    assert.deepEqual(world.checkpoint(), before);
+    world.setMotorSpeed(motor, 2);
+    world.step(0.001);
+    near(world.state(ball).velocity[0], 2);
+    near(world.driveReaction(motor), 3999);
+
+    world.restore(penalty);
+    world.setVelocity(ball, [0, 0, 0]);
+    world.setNsc({ recovery: 1, maxRecoverySpeed: 0.2 });
+    world.step(0.001);
+    near(world.state(ball).velocity[0], 0.2);
+}
+{
+    const world = await createSystem(module, [0, 0, -9.81]);
+    world.setNsc();
+    world.addBody({ fixed: true, box: [12, 12, 1], position: [0, 0, -0.5] });
+    for (let i = 0; i < 5; ++i) world.addBody({ box: [1, 1, 1], position: [0, 0, i + 0.5] });
+    for (let i = 0; i < 100; ++i) world.step(0.002);
+    for (let id = 1; id <= 5; ++id) {
+        const { velocity, position } = world.state(id);
+        assert.ok(Math.hypot(...velocity) < 1e-5);
+        assert.ok(Math.abs(position[2] - (id - 0.5)) < 1e-5);
+    }
+}
 console.log("WebAssembly simulation checks passed");
