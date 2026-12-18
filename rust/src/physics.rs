@@ -289,6 +289,15 @@ impl System {
     /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
     /// fastest spring or contact oscillation. Errors leave the state unchanged.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.step_with_loads(dt, |_| {})
+    }
+
+    // Apply transient coupling loads to the trial buffer only.
+    pub(crate) fn step_with_loads(
+        &mut self,
+        dt: f64,
+        apply: impl FnOnce(&mut [Body]),
+    ) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -308,6 +317,7 @@ impl System {
                 body.angular_velocity = Vec3::ZERO;
             }
         }
+        apply(&mut self.next);
         for spring in &self.springs {
             spring.apply(&mut self.next);
         }

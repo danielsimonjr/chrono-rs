@@ -1,0 +1,186 @@
+//! Explicit two-way coupling of a rigid system and equal-mass SPH particles.
+//! Boundary markers are attached in body-local coordinates. Their reaction
+//! forces act at the attachment points, including the associated torque.
+use crate::{
+    fluid::{self, Fluid, Marker},
+    math::Vec3,
+    physics::{self, System},
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidAttachment,
+    ClockMismatch,
+    Fluid(fluid::Error),
+    Rigid(physics::Error),
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Load {
+    pub force: Vec3,
+    pub torque: Vec3,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Boundary {
+    points: Vec<Vec3>,
+    acceleration: Vec3,
+    angular_acceleration: Vec3,
+    load: Load,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Coupling {
+    boundaries: BTreeMap<usize, Boundary>,
+    markers: Vec<Marker>,
+}
+
+impl Coupling {
+    /// Use a fixed body to model a stationary wall. Points must be finite.
+    pub fn attach(&mut self, system: &System, id: usize, points: &[Vec3]) -> Result<(), Error> {
+        if system.body(id).is_none() || points.is_empty() || points.iter().any(|p| !p.is_finite()) {
+            return Err(Error::InvalidAttachment);
+        }
+        self.boundaries
+            .entry(id)
+            .or_default()
+            .points
+            .extend_from_slice(points);
+        Ok(())
+    }
+
+    /// Resultant world-space fluid force and torque about the body center
+    /// during the most recent successful step. Initially zero.
+    pub fn load(&self, id: usize) -> Option<Load> {
+        self.boundaries.get(&id).map(|b| b.load)
+    }
+
+    /// Use previous-step accelerations for the Adami pressure extrapolation.
+    /// Integrate fluid and rigid bodies on a common clock, rolling both back
+    /// if either update fails. Keep the same systems attached between calls.
+    pub fn step(&mut self, fluid: &mut Fluid, system: &mut System, dt: f64) -> Result<(), Error> {
+        let time = fluid.time();
+        if time != system.time() {
+            return Err(Error::ClockMismatch);
+        }
+        self.markers.clear();
+        let mut motion = Vec::with_capacity(self.boundaries.len());
+        for (&id, wall) in &self.boundaries {
+            let b = system.body(id).ok_or(Error::InvalidAttachment)?;
+            let (v, w) = if b.fixed {
+                (Vec3::ZERO, Vec3::ZERO)
+            } else {
+                (b.velocity, b.angular_velocity)
+            };
+            motion.push((v, w));
+            let q = b.orientation.normalized();
+            for p in &wall.points {
+                let r = q.rotate(*p);
+                let acceleration = if b.fixed {
+                    Vec3::ZERO
+                } else {
+                    wall.acceleration + wall.angular_acceleration.cross(r) + w.cross(w.cross(r))
+                };
+                self.markers.push(Marker {
+                    position: b.position + r,
+                    velocity: v + w.cross(r),
+                    acceleration,
+                });
+            }
+        }
+        let forces = fluid
+            .step_markers(dt, &self.markers)
+            .map_err(Error::Fluid)?;
+        let mut offset = 0;
+        let mut loads = Vec::with_capacity(motion.len());
+        for (&id, wall) in &self.boundaries {
+            let mut load = Load::default();
+            let center = system.body(id).unwrap().position;
+            for _ in &wall.points {
+                let f = forces[offset];
+                load.force += f;
+                load.torque += (self.markers[offset].position - center).cross(f);
+                offset += 1;
+            }
+            loads.push((id, load));
+        }
+        let result = system.step_with_loads(dt, |bodies| {
+            for &(id, load) in &loads {
+                bodies[id].apply_force(load.force);
+                bodies[id].apply_torque(load.torque);
+            }
+        });
+        if let Err(e) = result {
+            fluid.undo_step(time);
+            return Err(Error::Rigid(e));
+        }
+        for ((id, load), (v, w)) in loads.into_iter().zip(motion) {
+            let b = system.body(id).unwrap();
+            let wall = self.boundaries.get_mut(&id).unwrap();
+            wall.acceleration = (b.velocity - v) / dt;
+            wall.angular_acceleration = (b.angular_velocity - w) / dt;
+            wall.load = load;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{joints::Joint, physics::Body};
+
+    fn setup() -> (Fluid, System, Coupling) {
+        let mut f = Fluid::new(0.1, 1., 1000., 20., 0.001, Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::new(0.1, 0.2, 0.), Vec3::ZERO, 1001.)
+            .unwrap();
+        let mut s = System::default();
+        s.add_body(Body::new(2., Vec3::ZERO).unwrap());
+        let mut c = Coupling::default();
+        c.attach(&s, 0, &[Vec3::Y * 0.2]).unwrap();
+        (f, s, c)
+    }
+
+    #[test]
+    fn action_reaction_and_moment_arm() {
+        let (mut f, mut s, mut c) = setup();
+        let dt = 1e-4;
+        c.step(&mut f, &mut s, dt).unwrap();
+        let load = c.load(0).unwrap();
+        assert!(load.force.x < 0.);
+        assert!((load.torque.z + 0.2 * load.force.x).abs() < 1e-12);
+        assert!((s.body(0).unwrap().angular_velocity.z - load.torque.z * dt).abs() < 1e-12);
+        for _ in 0..50 {
+            c.step(&mut f, &mut s, dt).unwrap();
+            let momentum = f.particle(0).unwrap().velocity + s.body(0).unwrap().velocity * 2.;
+            assert!(momentum.norm() < 1e-10);
+        }
+        assert_eq!(f.time(), s.time());
+    }
+
+    #[test]
+    fn failed_projection_restores_both_systems_and_loads() {
+        let (mut f, mut s, mut c) = setup();
+        let initial = *f.particle(0).unwrap();
+        s.body_mut(0).unwrap().apply_force(Vec3::Z * 2.);
+        s.joints.push(Joint::Guide {
+            body: 42,
+            origin: Vec3::ZERO,
+            axis: Vec3::X,
+        });
+        assert_eq!(
+            c.step(&mut f, &mut s, 1e-4),
+            Err(Error::Rigid(physics::Error::ConstraintFailure))
+        );
+        assert_eq!(f.particle(0), Some(&initial));
+        assert_eq!(f.time(), 0.);
+        assert_eq!(s.time(), 0.);
+        assert_eq!(c.load(0).unwrap().force, Vec3::ZERO);
+        s.joints.clear();
+        c.step(&mut f, &mut s, 1e-4).unwrap();
+        assert_eq!(s.body(0).unwrap().velocity.z, 1e-4);
+        s.step(1e-4).unwrap();
+        assert_eq!(c.step(&mut f, &mut s, 1e-4), Err(Error::ClockMismatch));
+    }
+}

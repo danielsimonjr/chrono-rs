@@ -1,10 +1,10 @@
-//! CPU weakly compressible SPH for equal-mass fluid particles in free space.
+//! CPU weakly compressible SPH for equal-mass fluid particles and prescribed walls.
 //!
 //! Implements the laminar branch of `CfdCalcDvDt_D` in
 //! `src/chrono_fsi/sph/physics/SphForceWCSPH.cu`. Uses continuity to evolve
 //! density. Defaults to an isothermal equation of state and cubic spline.
-//! The caller selects a stable time step. No boundary markers, density
-//! diffusion, particle shifting or rigid body coupling are applied.
+//! The caller selects a stable time step. Density diffusion and particle
+//! shifting are disabled. Use [Fluid::step_markers] for Adami boundaries.
 
 use crate::{
     math::Vec3,
@@ -18,6 +18,72 @@ pub struct Particle {
     pub velocity: Vec3,
     pub density: f64,
     pub pressure: f64,
+}
+
+/// Kinematics of a boundary condition enforcing (BCE) point at step start.
+/// For stationary walls, leave velocity and acceleration at their zero defaults.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Marker {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub acceleration: Vec3,
+}
+
+impl Marker {
+    fn at(self, t: f64) -> Result<Self, Error> {
+        let velocity = self.velocity + self.acceleration * t;
+        let position = self.position + (self.velocity + self.acceleration * (0.5 * t)) * t;
+        if !position.is_finite() || !velocity.is_finite() || !self.acceleration.is_finite() {
+            return Err(Error::InvalidState);
+        }
+        Ok(Self {
+            position,
+            velocity,
+            acceleration: self.acceleration,
+        })
+    }
+}
+
+// Fluid-only sums in CfdAdamiBC_D. Wall markers never contribute to each
+// other's extrapolation, even when several layers occupy one kernel support.
+#[derive(Clone, Copy, Debug, Default)]
+struct WallAverage {
+    weight: f64,
+    pressure: f64,
+    velocity: Vec3,
+    density_offset: Vec3,
+}
+
+impl WallAverage {
+    fn ghost(self, model: Model, marker: Marker) -> Result<Particle, Error> {
+        if self.weight <= 1e-8 {
+            return Ok(Particle {
+                position: marker.position,
+                velocity: Vec3::ZERO,
+                pressure: 0.,
+                density: model.rest_density,
+            });
+        }
+        let velocity = 2. * marker.velocity - self.velocity / self.weight;
+        let pressure = (self.pressure
+            + (model.gravity - marker.acceleration).dot(self.density_offset))
+            / self.weight;
+        let density = model.eos.density(
+            pressure,
+            model.rest_density,
+            model.sound_speed,
+            model.base_pressure,
+        );
+        if !velocity.is_finite() || !pressure.is_finite() || !density.is_finite() || density <= 0. {
+            return Err(Error::InvalidState);
+        }
+        Ok(Particle {
+            position: marker.position,
+            velocity,
+            pressure,
+            density,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,15 +136,25 @@ struct Rate {
 }
 
 // Retain stage buffers across steps, including the grid used for both passes.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 struct Workspace {
     grid: NeighborGrid,
     positions: Vec<Vec3>,
     rates: Vec<Rate>,
+    walls: Vec<Marker>,
+    averages: Vec<WallAverage>,
+    ghosts: Vec<Particle>,
 }
 
 impl Workspace {
-    fn evaluate(&mut self, model: Model, particles: &[Particle]) -> Result<(), Error> {
+    fn evaluate(
+        &mut self,
+        model: Model,
+        particles: &[Particle],
+        markers: &[Marker],
+        offset: f64,
+        reactions: &mut [Vec3],
+    ) -> Result<(), Error> {
         self.positions.clear();
         self.rates.clear();
         for p in particles {
@@ -89,15 +165,53 @@ impl Workspace {
                 density_rate: 0.,
             });
         }
+        let n = particles.len();
+        self.walls.clear();
+        self.averages.clear();
+        self.ghosts.clear();
+        reactions.fill(Vec3::ZERO);
+        for &marker in markers {
+            let wall = marker.at(offset)?;
+            self.positions.push(wall.position);
+            self.walls.push(wall);
+            self.averages.push(WallAverage::default());
+        }
         let kernel = model.kernel;
         let radius = kernel.support_radius(model.h);
         let pairs = self
             .grid
             .pairs(&self.positions, radius)
             .ok_or(Error::InvalidGrid)?;
+        // The grid returns i < j. Appending walls after fluid particles
+        // ensures every mixed pair has its wall at j.
+        if !markers.is_empty() {
+            for &(i, j) in pairs {
+                if i >= n || j < n {
+                    continue;
+                }
+                let p = particles[i];
+                let r = self.positions[j] - p.position;
+                let w = kernel.value(r.norm(), model.h);
+                let sum = &mut self.averages[j - n];
+                sum.weight += w;
+                sum.pressure += p.pressure * w;
+                sum.velocity += p.velocity * w;
+                sum.density_offset += r * (p.density * w);
+            }
+            for (&sum, &wall) in self.averages.iter().zip(&self.walls) {
+                self.ghosts.push(sum.ghost(model, wall)?);
+            }
+        }
         for &(i, j) in pairs {
+            if i >= n {
+                continue;
+            }
             let a = particles[i];
-            let b = particles[j];
+            let b = if j < n {
+                particles[j]
+            } else {
+                self.ghosts[j - n]
+            };
             let r = a.position - b.position;
             let v = a.velocity - b.velocity;
             let grad = kernel.gradient(r, model.h);
@@ -106,7 +220,6 @@ impl Workspace {
             // particle gets the same density rate and opposite acceleration.
             let drho = model.mass * v.dot(grad);
             self.rates[i].density_rate += drho;
-            self.rates[j].density_rate += drho;
 
             let pressure = a.pressure / a.density.powi(2) + b.pressure / b.density.powi(2);
             // Chrono's default epsMinMarkersDis regularizes the viscous term.
@@ -115,13 +228,21 @@ impl Workspace {
                 8. * model.viscosity * r.dot(grad) / distance_sq / (a.density + b.density).powi(2);
             let acceleration = model.mass * (viscous * v - pressure * grad);
             self.rates[i].acceleration += acceleration;
-            self.rates[j].acceleration -= acceleration;
+            if j < n {
+                self.rates[j].density_rate += drho;
+                self.rates[j].acceleration -= acceleration;
+            } else {
+                reactions[j - n] -= model.mass * acceleration;
+                if !reactions[j - n].is_finite() {
+                    return Err(Error::InvalidState);
+                }
+            }
         }
         Ok(())
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Fluid {
     model: Model,
     particles: Vec<Particle>,
@@ -209,28 +330,48 @@ impl Fluid {
     /// Explicit midpoint RK2. Evaluate velocity, acceleration and density
     /// rate at the half step. Failed steps leave all particles and time intact.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        self.advance(dt, true)
+        self.advance(dt, true, &[]).map(|_| ())
     }
 
     /// First-order forward Euler, as in SphFluidDynamics::EulerStep.
     pub fn step_euler(&mut self, dt: f64) -> Result<(), Error> {
-        self.advance(dt, false)
+        self.advance(dt, false, &[]).map(|_| ())
     }
 
-    fn advance(&mut self, dt: f64, midpoint: bool) -> Result<(), Error> {
+    /// Advance by midpoint RK2 with no-slip Adami boundary markers.
+    /// Returns the force in newtons exerted by the fluid on each marker at
+    /// the midpoint, in input order. Each marker represents one particle
+    /// volume. Its acceleration is held constant for the marker prediction.
+    /// The caller advances marker kinematics between calls. Errors leave
+    /// particle state and time unchanged.
+    pub fn step_markers(&mut self, dt: f64, markers: &[Marker]) -> Result<Vec<Vec3>, Error> {
+        self.advance(dt, true, markers)
+    }
+
+    fn advance(&mut self, dt: f64, midpoint: bool, markers: &[Marker]) -> Result<Vec<Vec3>, Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
         }
-        self.workspace.evaluate(self.model, &self.particles)?;
+        let mut reactions = vec![Vec3::ZERO; markers.len()];
+        self.workspace
+            .evaluate(self.model, &self.particles, markers, 0., &mut reactions)?;
         if midpoint {
             self.write_stage(dt / 2.)?;
-            self.workspace.evaluate(self.model, &self.stage)?;
+            self.workspace
+                .evaluate(self.model, &self.stage, markers, dt / 2., &mut reactions)?;
         }
         self.write_stage(dt)?;
         std::mem::swap(&mut self.particles, &mut self.stage);
         self.time = time;
-        Ok(())
+        Ok(reactions)
+    }
+
+    /// Restore the previous state immediately after a successful fluid step
+    /// when another subsystem rejects the coupled step.
+    pub(crate) fn undo_step(&mut self, previous_time: f64) {
+        std::mem::swap(&mut self.particles, &mut self.stage);
+        self.time = previous_time;
     }
 
     fn write_stage(&mut self, dt: f64) -> Result<(), Error> {
@@ -311,5 +452,75 @@ mod tests {
         assert_eq!(f.time(), 0.);
         f.step(0.01).unwrap();
         assert_eq!(f.time(), 0.01);
+    }
+
+    #[test]
+    fn fixed_wall_extrapolates_hydrostatic_pressure() {
+        let mut f = Fluid::new(1., 2., 1., 10., 0., -10. * Vec3::Y).unwrap();
+        f.add_particle(Vec3::Y, Vec3::ZERO, 1.).unwrap();
+        let dt = 0.01;
+        let forces = f.step_markers(dt, &[Marker::default()]).unwrap();
+        // A marker one meter below the fluid gets pressure 10, density 1.1.
+        // With zero initial velocity the RK2 midpoint positions are unchanged.
+        let grad = 0.75 / std::f64::consts::PI;
+        let expected = -2. * 2. * 10. * grad / 1.1_f64.powi(2);
+        assert!((forces[0].y - expected).abs() < 1e-12);
+        let impulse = 2. * (f.particles()[0].velocity + 10. * dt * Vec3::Y);
+        assert!((impulse + forces[0] * dt).norm() < 1e-12);
+    }
+
+    #[test]
+    fn falling_wall_and_fluid_share_free_fall() {
+        let gravity = -10. * Vec3::Y;
+        let mut f = Fluid::new(1., 1., 1., 10., 1., gravity).unwrap();
+        f.add_particle(Vec3::Y, Vec3::X, 1.).unwrap();
+        let marker = Marker {
+            position: Vec3::ZERO,
+            velocity: Vec3::X,
+            acceleration: gravity,
+        };
+        let forces = f.step_markers(0.1, &[marker]).unwrap();
+        assert!(forces[0].norm() < 1e-12);
+        assert_eq!(f.particles()[0].velocity, Vec3::X - Vec3::Y);
+    }
+
+    #[test]
+    fn moving_wall_transfers_shear_and_preserves_marker_order() {
+        let mut f = Fluid::new(1., 2., 1., 10., 1., Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::Y, Vec3::ZERO, 1.).unwrap();
+        let wall = Marker {
+            velocity: Vec3::X,
+            ..Marker::default()
+        };
+        let distant = Marker {
+            position: 10. * Vec3::Y,
+            ..wall
+        };
+        let dt = 0.01;
+        let forces = f.step_markers(dt, &[distant, wall]).unwrap();
+        assert_eq!(forces[0], Vec3::ZERO);
+        assert!(forces[1].x < 0.);
+        let impulse = f.particles()[0].velocity * 2.;
+        assert!((impulse + forces[1] * dt).norm() < 1e-12);
+    }
+
+    #[test]
+    fn marker_failure_and_coupled_undo_preserve_initial_state() {
+        let mut f = Fluid::new(1., 1., 1., 1., 0., Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::Y, Vec3::X, 1.).unwrap();
+        let initial = f.particles().to_vec();
+        let invalid = Marker {
+            acceleration: -2. * Vec3::Y,
+            ..Marker::default()
+        };
+        assert_eq!(f.step_markers(0.01, &[invalid]), Err(Error::InvalidState));
+        assert_eq!(f.particles(), initial);
+        assert_eq!(f.time(), 0.);
+        let previous = f.time();
+        f.step_markers(0.01, &[Marker::default()]).unwrap();
+        assert_ne!(f.particles(), initial);
+        f.undo_step(previous);
+        assert_eq!(f.particles(), initial);
+        assert_eq!(f.time(), previous);
     }
 }

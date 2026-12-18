@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -136,4 +136,51 @@ near(longRange.particle(0).pressure, 10);
 longRange.step(0.0001, "euler");
 assert.ok(longRange.particle(1).velocity[0] > 0);
 await assert.rejects(createFluid(module, { ...params, kernel: "unknown" }), RangeError);
+
+const coupled = await createCoupledSystem(module, params);
+const solid = coupled.addBody({ mass: 2 });
+coupled.attachMarker(solid, [0, 0.2, 0]);
+coupled.addParticle([0.1, 0.2, 0], [0, 0, 0], 1001);
+coupled.step(0.0001);
+const load = coupled.fluidLoad(solid);
+assert.ok(load.force[0] < 0);
+near(load.torque[2], -0.2 * load.force[0]);
+near(coupled.particle(0).velocity[0], -2 * coupled.state(solid).velocity[0]);
+assert.throws(() => coupled.attachMarker(2 ** 32, [0, 0, 0]), RangeError);
+assert.throws(() => coupled.step(0), RangeError);
+near(coupled.time, 0.0001);
+
+const tank = await createCoupledSystem(module, { ...params, gravity: [0, 0, -9.81] });
+const wall = tank.addBody({ fixed: true });
+assert.ok(tank.attachShape(wall, { shape: "container", size: [0.6, 0.6, 0.6], spacing: 0.1, layers: 2 }) > 0);
+const added = tank.seed({ shape: "box", center: [0, 0, -0.15], size: [0.4, 0.4, 0.1], spacing: 0.1 });
+assert.equal(added, 50);
+let impulse = 0;
+for (let i = 0; i < 1000; i++) {
+    tank.step(0.0001);
+    impulse += tank.fluidLoad(wall).force[2] * 0.0001;
+}
+let momentum = 0;
+for (let i = 0; i < added; i++) {
+    const p = tank.particle(i);
+    assert.ok(p.position[2] > -0.3 && p.density > 0);
+    momentum += params.mass * p.velocity[2];
+}
+near(momentum + impulse, -9.81 * added * params.mass * tank.time);
+near(tank.state(wall).position[2], 0);
+assert.ok(impulse < 0);
+
+const shell = await createShell(module);
+for (const [i, p] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]].entries()) shell.addNode(p, i !== 3);
+const ply = { density: 1000, thickness: 0.003, young: 1e6, poisson: 0.25 };
+shell.addTriangle([0, 1, 2], ply);
+assert.throws(() => shell.addTriangle([1, 2, 3], ply), RangeError);
+shell.addTriangle([1, 3, 2], [ply, { density: 1000, thickness: 0.003, ex: 1e6, ey: 5e5,
+    gxy: 2e5, poisson: 0.2, angle: Math.PI / 4 }]);
+near(shell.node(3).mass, 1);
+near(shell.triangle(1).area, 0.5);
+shell.setLoad(3, [0, 0, -1]);
+shell.step(0.001);
+near(shell.node(3).velocity[2], -0.001);
+assert.ok(shell.triangle(0).curvature.some(x => Math.abs(x) > 0));
 console.log("WebAssembly simulation checks passed");

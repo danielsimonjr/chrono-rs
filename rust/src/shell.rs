@@ -1,0 +1,471 @@
+//! Rotation-free Basic Shell Triangles following ChElementShellBST.
+//! A triangle uses its three vertices for membrane action and the vertex
+//! across each shared edge for bending. Boundary edges have zero moment.
+//! Material axes start along the edge from vertex zero to vertex one.
+
+pub use crate::fea::Node;
+use crate::{
+    math::Vec3,
+    shell_material::{Layer, Material},
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidNode,
+    InvalidFace,
+    InvalidMaterial,
+    InvalidTopology,
+    MasslessNode,
+    InvalidStep,
+    NonFinite,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidNode => "unknown shell node",
+            Self::InvalidFace => "unknown or degenerate shell triangle",
+            Self::InvalidMaterial => "invalid shell thickness, density or material",
+            Self::InvalidTopology => "duplicate face, nonmanifold edge or inconsistent winding",
+            Self::MasslessNode => "free shell node has no attached triangle",
+            Self::InvalidStep => "time must advance by a finite positive amount",
+            Self::NonFinite => "non-finite shell state or load",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ply {
+    pub material: Material,
+    pub density: f64,
+    pub thickness: f64,
+    /// Fiber rotation about the face normal in radians.
+    pub angle: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct State {
+    /// Current area in square meters.
+    pub area: f64,
+    pub normal: Vec3,
+    /// Membrane strain, curvature and resultants in local (xx, yy, xy) order.
+    pub strain: Vec3,
+    pub curvature: Vec3,
+    pub force: Vec3,
+    pub moment: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Hinge {
+    opposite: usize,
+    angle: f64,
+    weight: Vec3,
+}
+
+#[derive(Clone, Debug)]
+struct Triangle {
+    ids: [usize; 3],
+    area: f64,
+    dx: [f64; 3],
+    dy: [f64; 3],
+    section: Layer,
+    hinges: [Option<Hinge>; 3],
+}
+
+fn geometry([a, b, c]: [Vec3; 3]) -> Result<(Vec3, f64), Error> {
+    let cross = (b - a).cross(c - a);
+    let twice_area = cross.norm();
+    if !twice_area.is_finite()
+        || twice_area <= 16.0 * f64::EPSILON * (b - a).norm() * (c - a).norm()
+    {
+        return Err(Error::InvalidFace);
+    }
+    Ok((cross / twice_area, twice_area * 0.5))
+}
+
+fn angle(normal: Vec3, adjacent: Vec3, edge: Vec3) -> f64 {
+    normal.cross(edge).dot(adjacent).atan2(normal.dot(adjacent))
+}
+
+impl Triangle {
+    fn new(ids: [usize; 3], nodes: &[Node], section: Layer) -> Result<Self, Error> {
+        let p = ids.map(|i| nodes[i].reference);
+        let (normal, area) = geometry(p)?;
+        let x = (p[1] - p[0]).normalized();
+        let y = normal.cross(x);
+        let gradient = |i: usize| normal.cross(p[(i + 2) % 3] - p[(i + 1) % 3]) / (2.0 * area);
+        let dx = std::array::from_fn(|i| gradient(i).dot(x));
+        let dy = std::array::from_fn(|i| gradient(i).dot(y));
+        Ok(Self {
+            ids,
+            area,
+            dx,
+            dy,
+            section,
+            hinges: [None; 3],
+        })
+    }
+
+    fn hinge(&self, nodes: &[Node], i: usize, opposite: usize) -> Result<Hinge, Error> {
+        let p = self.ids.map(|j| nodes[j].reference);
+        let (normal, _) = geometry(p)?;
+        let a = p[(i + 1) % 3];
+        let b = p[(i + 2) % 3];
+        let edge = b - a;
+        let (adjacent, other_area) = geometry([a, nodes[opposite].reference, b])?;
+        let (x, y) = (self.dx[i], self.dy[i]);
+        // h_main / (h_main + h_adjacent) since both heights share a base.
+        let ratio = self.area / (self.area + other_area);
+        let weight =
+            Vec3::new(x * x, y * y, -2.0 * x * y) * (4.0 * self.area * ratio / edge.norm());
+        Ok(Hinge {
+            opposite,
+            angle: angle(normal, adjacent, edge.normalized()),
+            weight,
+        })
+    }
+
+    fn evaluate(&self, nodes: &[Node], forces: Option<&mut [Vec3]>) -> Result<State, Error> {
+        let p = self.ids.map(|id| nodes[id].position);
+        let (normal, area) = geometry(p)?;
+        let derivative = |d: [f64; 3]| (p[1] - p[0]) * d[1] + (p[2] - p[0]) * d[2];
+        let x = derivative(self.dx);
+        let y = derivative(self.dy);
+        let strain = Vec3::new(0.5 * (x.dot(x) - 1.0), 0.5 * (y.dot(y) - 1.0), x.dot(y));
+        let mut curvature = Vec3::ZERO;
+        let mut adjacent_geometry = [(Vec3::ZERO, 0.0); 3];
+        for (i, hinge) in self.hinges.iter().enumerate() {
+            let Some(h) = hinge else { continue };
+            let a = p[(i + 1) % 3];
+            let b = p[(i + 2) % 3];
+            let geom = geometry([a, nodes[h.opposite].position, b])?;
+            adjacent_geometry[i] = geom;
+            let delta = angle(normal, geom.0, (b - a).normalized()) - h.angle;
+            // Wrap the angle difference at the atan2 branch cut.
+            curvature += h.weight * delta.sin().atan2(delta.cos());
+        }
+        let (force, moment) = self.section.stress(strain, curvature);
+        if !force.is_finite() || !moment.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        if let Some(f) = forces {
+            for (i, &id) in self.ids.iter().enumerate() {
+                let (dx, dy) = (self.dx[i], self.dy[i]);
+                f[id] -= (x * (force.x * dx + force.z * dy) + y * (force.y * dy + force.z * dx))
+                    * self.area;
+                let Some(h) = self.hinges[i] else { continue };
+                let (adjacent, other_area) = adjacent_geometry[i];
+                let a = self.ids[(i + 1) % 3];
+                let b = self.ids[(i + 2) % 3];
+                let edge = nodes[b].position - nodes[a].position;
+                let length = edge.norm();
+                let torque = -self.area * moment.dot(h.weight);
+                // Exact dihedral derivative at the current geometry. Each
+                // opposite vertex has gradient normal / altitude. Distribute
+                // its reaction at the perpendicular foot on the shared edge.
+                for (k, n, s) in [(id, normal, area), (h.opposite, adjacent, other_area)] {
+                    let load = n * (torque * length / (2.0 * s));
+                    let t = (nodes[k].position - nodes[a].position).dot(edge / length) / length;
+                    f[k] += load;
+                    f[a] -= load * (1.0 - t);
+                    f[b] -= load * t;
+                }
+            }
+        }
+        Ok(State {
+            area,
+            normal,
+            strain,
+            curvature,
+            force,
+            moment,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    pub gravity: Vec3,
+    nodes: Vec<Node>,
+    triangles: Vec<Triangle>,
+    // Directed edge -> face and local index of the opposite vertex.
+    edges: BTreeMap<(usize, usize), (usize, usize)>,
+    time: f64,
+    forces: Vec<Vec3>,
+    next: Vec<Node>,
+}
+
+impl Mesh {
+    pub fn new(gravity: Vec3) -> Self {
+        Self {
+            gravity,
+            ..Self::default()
+        }
+    }
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+    pub fn node(&self, id: usize) -> Option<&Node> {
+        self.nodes.get(id)
+    }
+
+    pub fn add_node(&mut self, position: Vec3, fixed: bool) -> Result<usize, Error> {
+        if !position.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let id = self.nodes.len();
+        self.nodes.push(Node {
+            reference: position,
+            position,
+            fixed,
+            velocity: Vec3::ZERO,
+            load: Vec3::ZERO,
+            mass: 0.0,
+        });
+        Ok(id)
+    }
+
+    /// Set a persistent world-space nodal load in newtons.
+    pub fn set_load(&mut self, id: usize, load: Vec3) -> Result<(), Error> {
+        if !load.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        self.nodes.get_mut(id).ok_or(Error::InvalidNode)?.load = load;
+        Ok(())
+    }
+
+    pub fn add_triangle(
+        &mut self,
+        ids: [usize; 3],
+        material: Material,
+        density: f64,
+        thickness: f64,
+    ) -> Result<usize, Error> {
+        self.add_laminate(
+            ids,
+            &[Ply {
+                material,
+                density,
+                thickness,
+                angle: 0.0,
+            }],
+        )
+    }
+
+    /// Add a centered stack of plies from bottom to top. Adjacent triangles
+    /// must traverse their shared edge in opposite directions.
+    pub fn add_laminate(&mut self, ids: [usize; 3], plies: &[Ply]) -> Result<usize, Error> {
+        if ids.iter().any(|&id| id >= self.nodes.len()) {
+            return Err(Error::InvalidNode);
+        }
+        if plies.is_empty() {
+            return Err(Error::InvalidMaterial);
+        }
+        let mut z = -0.5 * plies.iter().map(|p| p.thickness).sum::<f64>();
+        let mut layers = Vec::with_capacity(plies.len());
+        let mut density = 0.0;
+        for ply in plies {
+            if !ply.density.is_finite()
+                || ply.density <= 0.0
+                || !ply.thickness.is_finite()
+                || ply.thickness <= 0.0
+            {
+                return Err(Error::InvalidMaterial);
+            }
+            let top = z + ply.thickness;
+            layers.push(
+                ply.material
+                    .layer(z, top, ply.angle)
+                    .map_err(|_| Error::InvalidMaterial)?,
+            );
+            density += ply.density * ply.thickness;
+            z = top;
+        }
+        let section = Layer::laminate(&layers).map_err(|_| Error::InvalidMaterial)?;
+        let mut face = Triangle::new(ids, &self.nodes, section)?;
+        let mass = density * face.area / 3.0;
+        if mass <= 0.0
+            || ids
+                .iter()
+                .any(|&id| !(self.nodes[id].mass + mass).is_finite())
+        {
+            return Err(Error::InvalidMaterial);
+        }
+        let edges: [_; 3] = std::array::from_fn(|i| (ids[(i + 1) % 3], ids[(i + 2) % 3]));
+        let mut updates = [None; 3];
+        for (i, &(a, b)) in edges.iter().enumerate() {
+            if self.edges.contains_key(&(a, b)) {
+                return Err(Error::InvalidTopology);
+            }
+            if let Some(&(other, j)) = self.edges.get(&(b, a)) {
+                let neighbor = &self.triangles[other];
+                if neighbor.ids[j] == ids[i] {
+                    return Err(Error::InvalidTopology);
+                }
+                face.hinges[i] = Some(face.hinge(&self.nodes, i, neighbor.ids[j])?);
+                updates[i] = Some((other, j, neighbor.hinge(&self.nodes, j, ids[i])?));
+            }
+        }
+        face.evaluate(&self.nodes, None)?;
+        let index = self.triangles.len();
+        for (i, edge) in edges.into_iter().enumerate() {
+            self.edges.insert(edge, (index, i));
+            self.nodes[ids[i]].mass += mass;
+            if let Some((other, j, hinge)) = updates[i] {
+                self.triangles[other].hinges[j] = Some(hinge);
+            }
+        }
+        self.triangles.push(face);
+        Ok(index)
+    }
+
+    pub fn triangle_state(&self, id: usize) -> Result<State, Error> {
+        self.triangles
+            .get(id)
+            .ok_or(Error::InvalidFace)?
+            .evaluate(&self.nodes, None)
+    }
+
+    /// Explicit internal forces and semi-implicit Euler. Choose dt to resolve
+    /// the fastest elastic modes. A failed step preserves all nodal states.
+    pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        if !self.gravity.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        self.forces.clear();
+        self.forces.extend(self.nodes.iter().map(|n| n.load));
+        for face in &self.triangles {
+            face.evaluate(&self.nodes, Some(&mut self.forces))?;
+        }
+        self.next.clone_from(&self.nodes);
+        for (node, &force) in self.next.iter_mut().zip(&self.forces) {
+            if node.fixed {
+                continue;
+            }
+            if node.mass == 0.0 {
+                return Err(Error::MasslessNode);
+            }
+            node.velocity += (self.gravity + force / node.mass) * dt;
+            node.position += node.velocity * dt;
+            if !node.position.is_finite() || !node.velocity.is_finite() {
+                return Err(Error::NonFinite);
+            }
+        }
+        for face in &self.triangles {
+            face.evaluate(&self.next, None)?;
+        }
+        std::mem::swap(&mut self.nodes, &mut self.next);
+        self.time = time;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn material() -> Material {
+        Material::isotropic(1000., 0.).unwrap()
+    }
+
+    fn panel() -> Mesh {
+        let mut mesh = Mesh::default();
+        for p in [Vec3::ZERO, Vec3::X, Vec3::Y, -Vec3::Y] {
+            mesh.add_node(p, p != Vec3::Y).unwrap();
+        }
+        mesh.add_triangle([0, 1, 2], material(), 60., 0.1).unwrap();
+        mesh.add_triangle([1, 0, 3], material(), 60., 0.1).unwrap();
+        mesh
+    }
+
+    #[test]
+    fn membrane_response_and_mass() {
+        let mut mesh = panel();
+        assert_eq!(mesh.node(0).unwrap().mass, 2.);
+        assert_eq!(mesh.node(2).unwrap().mass, 1.);
+        mesh.set_load(2, Vec3::Y * 10.).unwrap();
+        mesh.step(0.1).unwrap();
+        let face = mesh.triangle_state(0).unwrap();
+        assert!((face.area - 0.55).abs() < 1e-12);
+        assert!((face.strain - Vec3::Y * 0.105).norm() < 1e-12);
+        assert!((face.force - Vec3::Y * 10.5).norm() < 1e-12);
+        assert_eq!(face.moment, Vec3::ZERO);
+        assert_eq!(mesh.node(0).unwrap().position, Vec3::ZERO);
+    }
+
+    #[test]
+    fn fold_resists_bending_and_preserves_rigid_motion() {
+        let mut mesh = panel();
+        for n in &mut mesh.nodes {
+            let p = n.position;
+            n.position = Vec3::new(-p.y, 3. + p.x, 2.);
+        }
+        let state = mesh.triangle_state(0).unwrap();
+        assert_eq!(state.strain, Vec3::ZERO);
+        assert_eq!(state.curvature, Vec3::ZERO);
+        mesh.set_load(2, Vec3::Z).unwrap();
+        mesh.step(0.1).unwrap();
+        mesh.set_load(2, Vec3::ZERO).unwrap();
+        let state = mesh.triangle_state(0).unwrap();
+        assert!((state.curvature.y - 0.01_f64.atan()).abs() < 1e-12);
+        assert!(state.moment.y > 0.);
+        mesh.step(0.1).unwrap();
+        assert!(mesh.node(2).unwrap().velocity.z < 0.1);
+    }
+
+    #[test]
+    fn elastic_force_is_negative_energy_gradient() {
+        let mut mesh = panel();
+        mesh.nodes[2].position += Vec3::new(0.01, -0.02, 0.3);
+        mesh.nodes[3].position += Vec3::new(-0.03, 0.01, 0.1);
+        let mut forces = [Vec3::ZERO; 4];
+        for t in &mesh.triangles {
+            t.evaluate(&mesh.nodes, Some(&mut forces)).unwrap();
+        }
+        let energy = |mesh: &Mesh| {
+            mesh.triangles
+                .iter()
+                .map(|t| {
+                    let state = t.evaluate(&mesh.nodes, None).unwrap();
+                    0.5 * t.area
+                        * (state.strain.dot(state.force) + state.curvature.dot(state.moment))
+                })
+                .sum::<f64>()
+        };
+        for (i, f) in forces.iter().enumerate() {
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                let p = mesh.nodes[i].position;
+                let h = 1e-6;
+                mesh.nodes[i].position = p + axis * h;
+                let plus = energy(&mesh);
+                mesh.nodes[i].position = p - axis * h;
+                let minus = energy(&mesh);
+                mesh.nodes[i].position = p;
+                assert!((f.dot(axis) + (plus - minus) / (2. * h)).abs() < 1e-8);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_topology_and_collapse_leave_mesh_unchanged() {
+        let mut mesh = panel();
+        for ids in [[0, 1, 3], [2, 1, 0]] {
+            assert_eq!(
+                mesh.add_triangle(ids, material(), 60., 0.1),
+                Err(Error::InvalidTopology)
+            );
+        }
+        assert_eq!(mesh.node(2).unwrap().mass, 1.);
+        mesh.set_load(2, -Vec3::Y).unwrap();
+        assert_eq!(mesh.step(1.), Err(Error::InvalidFace));
+        assert_eq!(mesh.time(), 0.);
+        assert_eq!(mesh.node(2).unwrap().position, Vec3::Y);
+    }
+}

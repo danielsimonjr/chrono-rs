@@ -3,7 +3,7 @@ use crate::{fluid::Fluid, math::Vec3};
 use std::cell::RefCell;
 
 thread_local! {
-    static FLUID: RefCell<Option<Fluid>> = const {RefCell::new(None)};
+    pub(super) static FLUID: RefCell<Option<Fluid>> = const {RefCell::new(None)};
 }
 
 #[no_mangle]
@@ -89,4 +89,40 @@ pub extern "C" fn fluid_read(id: usize, i: usize) -> f64 {
 #[no_mangle]
 pub extern "C" fn fluid_time() -> f64 {
     FLUID.with_borrow(|f| f.as_ref().map_or(f64::NAN, Fluid::time))
+}
+
+use super::WORLD;
+use crate::fsi::Coupling;
+
+thread_local! {
+    pub(super) static COUPLING:RefCell<Coupling>=RefCell::new(Coupling::default());
+}
+
+#[no_mangle]
+pub extern "C" fn attach_marker(id: usize, x: f64, y: f64, z: f64) -> bool {
+    WORLD.with_borrow(|s| {
+        COUPLING.with_borrow_mut(|c| c.attach(s, id, &[Vec3::new(x, y, z)]).is_ok())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coupled_step(dt: f64) -> bool {
+    WORLD.with_borrow_mut(|s| {
+        FLUID.with_borrow_mut(|f| {
+            f.as_mut()
+                .is_some_and(|fluid| COUPLING.with_borrow_mut(|c| c.step(fluid, s, dt).is_ok()))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_load(id: usize, i: usize) -> f64 {
+    COUPLING.with_borrow(|c| {
+        let Some(l) = c.load(id) else { return f64::NAN };
+        let (f, t) = (l.force, l.torque);
+        [f.x, f.y, f.z, t.x, t.y, t.z]
+            .get(i)
+            .copied()
+            .unwrap_or(f64::NAN)
+    })
 }

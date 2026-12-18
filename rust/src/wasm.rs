@@ -141,4 +141,6 @@ mod beam;
 mod fluid;
 mod mesh;
 mod models;
+mod points;
+mod shell;
 mod thermal;

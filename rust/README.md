@@ -85,7 +85,35 @@ console.log(fluid.time, fluid.particle(0));
 
 Use a smoothing length `h` in metres, particle mass in kg, density in kg/m³, sound speed in m/s and dynamic viscosity in Pa·s. Particle velocity defaults to zero and density defaults to the reference density. The result includes position, velocity, density and pressure in Pa. Choose a step small enough to resolve acoustic and viscous time scales. Midpoint RK2 is the default. Use `step(dt, "euler")` for forward Euler.
 
-Set `kernel` to "cubic" (default), "quadratic", "wendland" or "quintic". The first three have support radius 2h and the last has radius 3h. Set `eos` to "isothermal" (default) or "tait". Only Tait accepts nonzero `basePressure` in Pa. This CPU model simulates equal-mass particles in free space without boundary markers or rigid-body coupling.
+Set `kernel` to "cubic" (default), "quadratic", "wendland" or "quintic". The first three have support radius 2h and the last has radius 3h. Set `eos` to "isothermal" (default) or "tait". Only Tait accepts nonzero `basePressure` in Pa. The standalone fluid model uses equal-mass particles in free space.
+
+### Fluid boundaries and rigid bodies
+
+Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.
+
+```js
+import { createCoupledSystem } from "./chrono.mjs";
+const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
+const tank = await createCoupledSystem(source, {
+    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
+    gravity: [0, 0, -9.81],
+});
+const wall = tank.addBody({ fixed: true });
+tank.attachShape(wall, { shape: "container", size: [0.6, 0.6, 0.6], spacing: 0.1, layers: 2 });
+tank.seed({ shape: "box", center: [0, 0, -0.15], size: [0.4, 0.4, 0.1], spacing: 0.1 });
+tank.step(0.0001);
+console.log(tank.fluidLoad(wall));
+```
+
+- Both fluid factories provide `seed(options)`. Use full `size` for a box, `radius` for a sphere, or `radius` and full `height` for a Z-axis cylinder. Choose a `pattern` of "grid", "hcp" or "poisson". Optional fields include velocity, density and a 32-bit seed. Poisson uses a local random sequence that can differ from C++. Wasm limits each sampling grid to 4,194,304 cells. Large particle clouds can exhaust memory earlier.
+- `attachMarker(id, localPosition)` adds one boundary point. `attachShape` accepts a "plate" with XY size, a "box" or "container" with XYZ size, or a "sphere" with radius. All dimensions are full lengths in metres. Layers default to one. Container face codes for X, Y and Z are −1 for negative, 1 for positive, 2 for both, 0 for neither. The default [2, 2, −1] leaves the top open. Generated points retain Chrono's shared-edge repetitions.
+- Moving bodies use the same rigid-body operations as `createSystem`. Marker coordinates follow body motion. `fluidLoad(id)` gives world force and torque about the center. The explicit coupling uses previous accelerations to extrapolate wall pressure and midpoint fluid reactions to advance bodies. Use small steps for light bodies. Boundary markers do not add a rigid collision shape.
+
+### Triangular shells
+
+Call `await createShell(source, gravity)` and use `addNode(position, fixed)`, `setLoad(id, force)`, `step(dt)` and `node(id)` as for an explicit mesh. Add consistently wound triangles with `addTriangle([a,b,c], material)`. The material may be a single ply or an ordered array. Supply density, thickness, Poisson ratio as `poisson`, and either `young` or orthotropic moduli `ex`, `ey`, `gxy`. Optional `angle` is in radians relative to the first edge. `triangle(id)` reports area, normal, strain, curvature, force and moment resultants. The last four vectors use local xx, yy, xy order.
+
+Bending uses adjacent triangles and the current dihedral-angle gradient. Free edges have zero moment. Large-deformation forces can differ from the original BST approximation. The explicit solver requires small steps and does not model plasticity.
 
 ### Vehicle and sensor calculations
 
@@ -120,13 +148,13 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
 | geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sweep-and-prune filters candidates for frictionless sphere contact with a linear penalty law. Dense overlaps may require quadratic storage. |
 | physics | Rigid bodies, forces, torques, spring dampers and center constraints | Diagonal local inertia. Guides leave rotation free. Distance constraints use a linearized velocity solve, so large steps can cause drift. |
-| solver | Projected SOR with sparse scalar rows | Diagonal inverse mass, no friction cones. |
+| solver | Projected SOR and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
-| fea, linear | Bars, linear solids, static beams, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. No shells. |
-| chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU only, laminar flow in free space. |
+| fea, linear | Bars, linear solids, static beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
+| chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and explicit rigid-body coupling. |
 | chrono_vehicle | Simple engine, CVT, torque split, Fiala contact | Individual models. Terrain queries and full vehicle assembly remain external. |
 | chrono_sensor | GPS, IMU, magnetometer | Instantaneous ideal measurements without noise, delay or rendering. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 
-Other core APIs and finite elements, full vehicle and sensor systems, coupled fluid dynamics, visualization, GPU backends and existing language bindings still use C++. Keep using the original build for those features.
+Other core APIs and finite elements, full vehicle and sensor systems, flexible fluid coupling, visualization, GPU backends and existing language bindings still use C++. Keep using the original build for those features.

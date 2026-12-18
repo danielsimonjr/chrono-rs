@@ -1,9 +1,9 @@
-//! Sparse linear solves for symmetric positive definite systems.
+//! Sparse linear solves for symmetric systems.
 //!
 //! Uses the matrix-vector and diagonal preconditioning approach of Chrono's
-//! `ChIterativeSolverLS`. Here the matrix is assembled in compressed sparse
-//! row (CSR) form and the iteration is preconditioned conjugate gradient.
-//! This specialization is unsuitable for indefinite saddle-point systems.
+//! `ChIterativeSolverLS` with compressed sparse row (CSR) storage. Use
+//! [CsrMatrix::solve] for positive definite matrices and
+//! [CsrMatrix::solve_minres] for indefinite systems such as constrained dynamics.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinearError {
@@ -76,15 +76,12 @@ impl CsrMatrix {
         }
     }
 
-    /// Solve Ax = rhs from zero with a Jacobi preconditioner. The stopping
-    /// test is ||rhs - Ax||₂ ≤ tolerance × ||rhs||₂. The caller must ensure
-    /// positive definiteness. Only breakdowns along visited directions are detected.
-    pub fn solve(
+    fn validate(
         &self,
         rhs: &[f64],
         tolerance: f64,
         max_iterations: usize,
-    ) -> Result<Vec<f64>, LinearError> {
+    ) -> Result<(), LinearError> {
         let n = self.offsets.len() - 1;
         if rhs.len() != n
             || rhs.iter().any(|v| !v.is_finite())
@@ -94,13 +91,7 @@ impl CsrMatrix {
         {
             return Err(LinearError::InvalidInput);
         }
-        let mut diagonal = Vec::with_capacity(n);
         for i in 0..n {
-            let d = self.entry(i, i);
-            if d <= 0.0 {
-                return Err(LinearError::NotPositiveDefinite);
-            }
-            diagonal.push(d);
             for k in self.offsets[i]..self.offsets[i + 1] {
                 let a = self.values[k];
                 let b = self.entry(self.columns[k], i);
@@ -108,6 +99,140 @@ impl CsrMatrix {
                     return Err(LinearError::NotSymmetric);
                 }
             }
+        }
+
+        Ok(())
+    }
+
+    /// Minimum residual iteration for symmetric, possibly indefinite systems,
+    /// following ChSolverMINRES in src/chrono/solver/ChIterativeSolverLS.cpp.
+    /// Starts from zero and requires ||rhs - Ax||₂ ≤ tolerance × ||rhs||₂.
+    /// The preconditioner uses absolute diagonal entries to remain positive
+    /// definite even for negative pivots. Near-zero entries use unit scaling.
+    pub fn solve_minres(
+        &self,
+        rhs: &[f64],
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> Result<Vec<f64>, LinearError> {
+        self.validate(rhs, tolerance, max_iterations)?;
+        let n = rhs.len();
+        let mut x = vec![0.0; n];
+        let scale = rhs.iter().map(|v| v.abs()).fold(0.0, f64::max);
+        if scale == 0.0 {
+            return Ok(x);
+        }
+
+        // Lanczos is applied to S A S, preserving symmetry. Store x in
+        // original coordinates (apart from the common load scaling).
+        let s: Vec<_> = (0..n)
+            .map(|i| {
+                let d = self.entry(i, i).abs();
+                if d > 1e-9 {
+                    1.0 / d.sqrt()
+                } else {
+                    1.0
+                }
+            })
+            .collect();
+        let b: Vec<_> = rhs.iter().map(|v| v / scale).collect();
+        let target = tolerance * dot(&b, &b).sqrt();
+        let mut v: Vec<_> = b.iter().zip(&s).map(|(b, s)| b * s).collect();
+        let mut phi = dot(&v, &v).sqrt();
+        for value in &mut v {
+            *value /= phi;
+        }
+
+        let mut prev_v = vec![0.0; n];
+        let mut av = vec![0.0; n];
+        let mut work = vec![0.0; n];
+        let mut w1 = vec![0.0; n];
+        let mut w2 = vec![0.0; n];
+        let mut beta = 0.0;
+        let (mut cosine, mut sine) = (-1.0, 0.0);
+        let (mut d, mut epsilon) = (0.0, 0.0);
+
+        for _ in 0..max_iterations {
+            for i in 0..n {
+                work[i] = s[i] * v[i];
+            }
+            self.multiply(&work, &mut av);
+            for i in 0..n {
+                av[i] = s[i] * av[i] - beta * prev_v[i];
+            }
+            let alpha = dot(&v, &av);
+            for i in 0..n {
+                av[i] -= alpha * v[i];
+            }
+            beta = av.iter().fold(0.0_f64, |norm, &a| norm.hypot(a));
+
+            // Apply the previous Givens rotation to the new tridiagonal
+            // column and eliminate the subdiagonal with a fresh rotation.
+            let delta = cosine * d + sine * alpha;
+            let pivot = sine * d - cosine * alpha;
+            let gamma = pivot.hypot(beta);
+            if gamma == 0.0 || !gamma.is_finite() {
+                return Err(LinearError::NumericalBreakdown);
+            }
+            for i in 0..n {
+                let direction = (v[i] - delta * w1[i] - epsilon * w2[i]) / gamma;
+                w2[i] = w1[i];
+                w1[i] = direction;
+            }
+            epsilon = sine * beta;
+            d = -cosine * beta;
+            cosine = pivot / gamma;
+            sine = beta / gamma;
+            let step = cosine * phi;
+            phi *= sine;
+            for i in 0..n {
+                x[i] += s[i] * step * w1[i];
+            }
+
+            // Check the true residual because the projected residual phi
+            // measures the scaled system, and may drift in finite precision.
+            self.multiply(&x, &mut work);
+            for i in 0..n {
+                work[i] -= b[i];
+            }
+            if dot(&work, &work).sqrt() <= target {
+                for value in &mut x {
+                    *value *= scale;
+                    if !value.is_finite() {
+                        return Err(LinearError::NumericalBreakdown);
+                    }
+                }
+                return Ok(x);
+            }
+            if beta == 0.0 {
+                return Err(LinearError::NoConvergence);
+            }
+            std::mem::swap(&mut prev_v, &mut v);
+            for i in 0..n {
+                v[i] = av[i] / beta;
+            }
+        }
+        Err(LinearError::NoConvergence)
+    }
+
+    /// Solve Ax = rhs from zero with a Jacobi preconditioner. The stopping
+    /// test is ||rhs - Ax||₂ ≤ tolerance × ||rhs||₂. The caller must ensure
+    /// positive definiteness. Only breakdowns along visited directions are detected.
+    pub fn solve(
+        &self,
+        rhs: &[f64],
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> Result<Vec<f64>, LinearError> {
+        self.validate(rhs, tolerance, max_iterations)?;
+        let n = rhs.len();
+        let mut diagonal = Vec::with_capacity(n);
+        for i in 0..n {
+            let d = self.entry(i, i);
+            if d <= 0.0 {
+                return Err(LinearError::NotPositiveDefinite);
+            }
+            diagonal.push(d);
         }
 
         // Scale the load to keep squared residuals representable.
@@ -218,5 +343,59 @@ mod tests {
         assert_eq!(solve(entries.clone()), Err(LinearError::NotSymmetric));
         entries.push((0, 1, 2.0));
         assert_eq!(solve(entries), Err(LinearError::NotPositiveDefinite));
+    }
+
+    #[test]
+    fn minres_solves_mass_constraint_saddle_point() {
+        // Two masses 2 and 3 constrained to equal velocity with an
+        // unknown reaction. Momentum 5 gives a common velocity of 1.
+        let matrix = CsrMatrix::from_triplets(
+            3,
+            [
+                (0, 0, 2.0),
+                (1, 1, 3.0),
+                (0, 2, 1.0),
+                (2, 0, 1.0),
+                (1, 2, -1.0),
+                (2, 1, -1.0),
+            ],
+        )
+        .unwrap();
+        let rhs = [5.0, 0.0, 0.0];
+        assert_eq!(
+            matrix.solve_minres(&rhs, 1e-12, 1),
+            Err(LinearError::NoConvergence)
+        );
+        let x = matrix.solve_minres(&rhs, 1e-12, 3).unwrap();
+        for (actual, expected) in x.iter().zip([1.0, 1.0, 3.0]) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn minres_accepts_zero_pivots_and_negative_diagonals() {
+        let swap = CsrMatrix::from_triplets(2, [(0, 1, 1.0), (1, 0, 1.0)]).unwrap();
+        assert_eq!(
+            swap.solve_minres(&[1.0, 0.0], 1e-12, 2).unwrap(),
+            [0.0, 1.0]
+        );
+        let matrix = CsrMatrix::from_triplets(2, [(0, 0, -4.0), (1, 1, -9.0)]).unwrap();
+        let x = matrix.solve_minres(&[8.0, 9.0], 1e-12, 1).unwrap();
+        assert!((x[0] + 2.0).abs() < 1e-12 && (x[1] + 1.0).abs() < 1e-12);
+        assert_eq!(matrix.solve_minres(&[0.0; 2], 1e-12, 1).unwrap(), [0.0; 2]);
+    }
+
+    #[test]
+    fn minres_rejects_nonsymmetric_and_inconsistent_systems() {
+        let matrix = CsrMatrix::from_triplets(2, [(0, 1, 1.0)]).unwrap();
+        assert_eq!(
+            matrix.solve_minres(&[0.0, 1.0], 1e-9, 5),
+            Err(LinearError::NotSymmetric)
+        );
+        let matrix = CsrMatrix::from_triplets(2, [(0, 0, 1.0)]).unwrap();
+        assert_eq!(
+            matrix.solve_minres(&[0.0, 1.0], 1e-9, 5),
+            Err(LinearError::NumericalBreakdown)
+        );
     }
 }

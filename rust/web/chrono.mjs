@@ -21,7 +21,10 @@ function sample(fn, size, ...args) {
 }
 
 export async function createSystem(source, gravity = [0, 0, 0]) {
-    const wasm = await instantiate(source);
+    return rigidApi(await instantiate(source), gravity);
+}
+
+function rigidApi(wasm, gravity) {
     let count = 0;
     const id = (i) => {
         check(Number.isInteger(i) && i >= 0 && i < count);
@@ -151,11 +154,14 @@ export async function createMesh(source, gravity = [0, 0, 0]) {
     };
 }
 
-export async function createFluid(source, {
+export async function createFluid(source, options) {
+    return fluidApi(await instantiate(source), options);
+}
+
+function fluidApi(wasm, {
     h, mass, restDensity, soundSpeed, viscosity, gravity = [0, 0, 0],
     kernel = "cubic", eos = "isothermal", basePressure = 0,
 }) {
-    const wasm = await instantiate(source);
     check([h, mass, restDensity, soundSpeed, viscosity, basePressure].every(Number.isFinite));
     check(wasm.fluid_init(h, mass, restDensity, soundSpeed, viscosity, ...vector(gravity),
         ["cubic", "quadratic", "quintic", "wendland"].indexOf(kernel),
@@ -167,6 +173,18 @@ export async function createFluid(source, {
             check(Number.isFinite(density));
             check(wasm.fluid_particle(...vector(position), ...vector(velocity), density) === count);
             return count++;
+        },
+        seed({ shape, size, radius, height, spacing, center = [0, 0, 0], pattern = "grid",
+               seed = 0, velocity = [0, 0, 0], density = restDensity }) {
+            const dimensions = shape === "box" ? vector(size) : vector([radius, 0, shape === "sphere" ? 0 : height]);
+            check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+            check(Number.isFinite(spacing) && spacing > 0 && Number.isFinite(density));
+            const added = wasm.seed_fluid(["box", "sphere", "cylinder"].indexOf(shape),
+                ["grid", "hcp", "poisson"].indexOf(pattern), ...vector(center), ...dimensions,
+                spacing, seed, ...vector(velocity), density);
+            check(added >= 0);
+            count += added;
+            return added;
         },
         particle(i) {
             const data = sample(wasm.fluid_read, 8, index(i, count));
@@ -216,4 +234,85 @@ export async function solveFrame(source, nodes, beams) {
         const data = sample(wasm.frame_read, 6, i);
         return { translation: data.slice(0, 3), rotation: data.slice(3) };
     });
+}
+
+// A coupled system exposes just one clock and step operation.
+export async function createCoupledSystem(source, options) {
+    const wasm = await instantiate(source);
+    const rigid = rigidApi(wasm, options.gravity);
+    const fluid = fluidApi(wasm, options);
+    let bodies = 0;
+    const { reset, step, time, ...operations } = rigid;
+    return {
+        ...operations,
+        addBody(options) {
+            const id = rigid.addBody(options);
+            bodies++;
+            return id;
+        },
+        addParticle: fluid.addParticle,
+        particle: fluid.particle,
+        seed: fluid.seed,
+        get time() { return rigid.time; },
+        step(dt) { check(Number.isFinite(dt) && wasm.coupled_step(dt)); },
+        attachMarker(i, point) { check(wasm.attach_marker(index(i, bodies), ...vector(point))); },
+        attachShape(i, { shape, size, radius, spacing, layers = 1, faces = [2, 2, -1],
+                         exterior = false, polar = true }) {
+            check(Number.isInteger(layers) && layers > 0 && layers <= 0xffffffff);
+            check(typeof exterior === "boolean" && typeof polar === "boolean" && Number.isFinite(spacing));
+            const faceCodes = vector(faces);
+            check(faceCodes.every(f => Number.isInteger(f) && f >= -1 && f <= 2));
+            const dimensions = shape === "sphere" ? [radius, 0, 0] :
+                shape === "plate" ? [size?.[0], size?.[1], 0] : size;
+            const added = wasm.attach_shape(index(i, bodies),
+                ["plate", "container", "box", "sphere"].indexOf(shape), ...vector(dimensions),
+                spacing, layers, exterior, polar, ...faceCodes);
+            check(added > 0);
+            return added;
+        },
+        fluidLoad(i) {
+            const data = sample(wasm.fluid_load, 6, index(i, bodies));
+            return { force: data.slice(0, 3), torque: data.slice(3) };
+        },
+    };
+}
+
+export async function createShell(source, gravity = [0, 0, 0]) {
+    const wasm = await instantiate(source);
+    check(wasm.shell_init(...vector(gravity)));
+    let nodes = 0, triangles = 0;
+    return {
+        get time() { return wasm.shell_time(); },
+        addNode(position, fixed = false) {
+            check(typeof fixed === "boolean");
+            check(wasm.shell_node(...vector(position), fixed) === nodes);
+            return nodes++;
+        },
+        addTriangle(ids, material) {
+            check(ids?.length === 3);
+            const vertices = Array.from(ids, i => index(i, nodes));
+            const plies = Array.isArray(material) ? material : [material];
+            check(plies.length > 0);
+            for (const [i, ply] of plies.entries()) {
+                const { density, thickness, angle = 0, young, poisson, ex, ey, gxy } = ply;
+                const ortho = young === undefined;
+                const properties = ortho ? [ex, ey, poisson, gxy] : [young, 0, poisson, 0];
+                check([density, thickness, angle, ...properties].every(Number.isFinite));
+                check(wasm.shell_ply(i === 0, density, thickness, angle, ortho, ...properties));
+            }
+            check(wasm.shell_triangle(...vertices) === triangles);
+            return triangles++;
+        },
+        setLoad(i, load) { check(wasm.shell_load(index(i, nodes), ...vector(load))); },
+        node(i) {
+            const data = sample(wasm.shell_read_node, 7, index(i, nodes));
+            return { position: data.slice(0, 3), velocity: data.slice(3, 6), mass: data[6] };
+        },
+        triangle(i) {
+            const d = sample(wasm.shell_read_triangle, 16, index(i, triangles));
+            return { area: d[0], normal: d.slice(1, 4), strain: d.slice(4, 7), curvature: d.slice(7, 10),
+                     force: d.slice(10, 13), moment: d.slice(13) };
+        },
+        step(dt) { check(Number.isFinite(dt) && wasm.shell_step(dt)); },
+    };
 }
