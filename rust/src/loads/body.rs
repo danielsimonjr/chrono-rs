@@ -1,0 +1,275 @@
+//! ChLoadBodyForce, ChLoadBodyTorque and paired torques, following
+//! `src/chrono/physics/ChLoadsBody.cpp`.
+
+use super::{BodyLoad, Modulation};
+use crate::{functions, physics::Body};
+
+impl Modulation {
+    /// Scalar multiplier at the current simulation time in seconds.
+    /// Sinusoidal frequencies are in Hz and phases in radians.
+    pub fn value(&self, time: f64) -> Option<f64> {
+        if !time.is_finite() {
+            return None;
+        }
+        let sample = match *self {
+            Self::Constant(v) => functions::constant(v),
+            Self::Ramp { intercept, slope } => functions::ramp(time, intercept, slope),
+            Self::Sine {
+                amplitude,
+                frequency_hz,
+                phase,
+                shift,
+            } => functions::sine(time, amplitude, frequency_hz, phase, shift),
+            Self::SineStep {
+                start,
+                end,
+                from,
+                to,
+            } => functions::sine_step(time, start, from, end, to),
+        };
+        sample[0].is_finite().then_some(sample[0])
+    }
+}
+
+impl BodyLoad {
+    fn valid_geometry(&self, bodies: &[Body]) -> bool {
+        let Some(body) = bodies.get(self.body) else {
+            return false;
+        };
+        self.vector.is_finite()
+            && body.position.is_finite()
+            && body.orientation.norm().is_normal()
+            && self.point.is_none_or(|p| p.is_finite())
+            && self
+                .reaction
+                .is_none_or(|id| self.point.is_none() && id != self.body && id < bodies.len())
+    }
+
+    /// Validate the load and its body references. A paired torque can
+    /// reference a fixed support on either side.
+    pub fn valid(&self, bodies: &[Body]) -> bool {
+        self.valid_geometry(bodies) && self.modulation.value(0.0).is_some()
+    }
+
+    /// The direction and application point have independent coordinate
+    /// choices. A local torque is expressed in the primary body's frame.
+    pub(crate) fn apply(&self, bodies: &mut [Body], time: f64) -> Option<()> {
+        if !self.valid_geometry(bodies) {
+            return None;
+        }
+        let body = &mut bodies[self.body];
+        let rotation = body.frame().rotation;
+        let direction = if self.local {
+            rotation.rotate(self.vector)
+        } else {
+            self.vector
+        };
+        let load = direction * self.modulation.value(time)?;
+        if !load.is_finite() {
+            return None;
+        }
+        if let Some(point) = self.point {
+            // Transform a local lever directly to avoid losing a short offset
+            // when the body is far from the world origin.
+            let arm = if self.point_local {
+                rotation.rotate(point)
+            } else {
+                point - body.position
+            };
+            let torque = arm.cross(load);
+            if !torque.is_finite() {
+                return None;
+            }
+            if !body.fixed {
+                body.apply_force(load);
+                body.apply_torque(torque);
+            }
+        } else {
+            if !body.fixed {
+                body.apply_torque(load);
+            }
+            if let Some(id) = self.reaction {
+                if !bodies[id].fixed {
+                    bodies[id].apply_torque(-load);
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        math::{Quat, Vec3},
+        physics::System,
+    };
+    use std::f64::consts::FRAC_PI_2;
+
+    fn load() -> BodyLoad {
+        BodyLoad {
+            body: 0,
+            vector: Vec3::X,
+            local: true,
+            point: None,
+            point_local: false,
+            reaction: None,
+            modulation: Modulation::Constant(1.),
+        }
+    }
+
+    fn bodies() -> [Body; 2] {
+        let mut first = Body::new(2., Vec3::new(1., 2., 3.)).unwrap();
+        first.orientation = Quat::from_axis_angle(Vec3::Z, FRAC_PI_2);
+        [first, Body::new(1., Vec3::ZERO).unwrap()]
+    }
+
+    fn advance(bodies: [Body; 2]) -> Vec<Body> {
+        let mut system = System::new(Vec3::ZERO);
+        for body in bodies {
+            system.add_body(body);
+        }
+        system.step(0.25).unwrap();
+        system.into_bodies()
+    }
+
+    #[test]
+    fn independent_force_and_point_coordinates() {
+        for local in [false, true] {
+            for point_local in [false, true] {
+                let mut b = bodies();
+                // Apply 4 N along world Y at a 1 m lever along world X.
+                let force = BodyLoad {
+                    local,
+                    point_local,
+                    vector: if local { Vec3::X } else { Vec3::Y },
+                    point: Some(if point_local {
+                        -Vec3::Y
+                    } else {
+                        b[0].position + Vec3::X
+                    }),
+                    modulation: Modulation::Ramp {
+                        intercept: 1.,
+                        slope: 2.,
+                    },
+                    ..load()
+                };
+                force.apply(&mut b, 1.5).unwrap();
+                let result = advance(b);
+                assert!((result[0].velocity - Vec3::Y * 0.5).norm() < 1e-12);
+                assert!((result[0].angular_velocity - Vec3::Z).norm() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn paired_torques_use_one_world_direction() {
+        let torque = BodyLoad {
+            reaction: Some(1),
+            ..load()
+        };
+        for fixed in [false, true] {
+            let mut b = bodies();
+            b[0].fixed = fixed;
+            torque.apply(&mut b, 0.).unwrap();
+            let result = advance(b);
+            let expected = if fixed { Vec3::ZERO } else { Vec3::Y * 0.25 };
+            assert!((result[0].angular_velocity - expected).norm() < 1e-12);
+            assert!((result[1].angular_velocity + Vec3::Y * 0.25).norm() < 1e-12);
+            assert_eq!(result[1].velocity, Vec3::ZERO);
+        }
+    }
+
+    #[test]
+    fn registered_force_accumulates_with_pending_load_at_step_start() {
+        let mut system = System::new(Vec3::ZERO);
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        body.apply_force(Vec3::Y);
+        system.add_body(body);
+        let force = BodyLoad {
+            point: Some(Vec3::ZERO),
+            point_local: true,
+            modulation: Modulation::Ramp {
+                intercept: 1.,
+                slope: 2.,
+            },
+            ..load()
+        };
+        system.add_load(force).unwrap();
+        system.step(0.5).unwrap();
+        assert_eq!(system.bodies()[0].velocity, Vec3::new(0.5, 0.5, 0.));
+        system.step(0.5).unwrap();
+        assert_eq!(system.bodies()[0].velocity, Vec3::new(1.5, 0.5, 0.));
+        assert_eq!(system.bodies()[0].angular_velocity, Vec3::ZERO);
+    }
+
+    #[test]
+    fn time_laws() {
+        let sine = Modulation::Sine {
+            amplitude: 2.,
+            frequency_hz: 0.5,
+            phase: FRAC_PI_2,
+            shift: 1.,
+        };
+        assert_eq!(sine.value(0.), Some(3.));
+        assert_eq!(sine.value(1.), Some(-1.));
+        let step = Modulation::SineStep {
+            start: 1.,
+            end: 3.,
+            from: 2.,
+            to: 4.,
+        };
+        assert_eq!(step.value(0.), Some(2.));
+        assert_eq!(step.value(2.), Some(3.));
+        assert_eq!(step.value(4.), Some(4.));
+        assert_eq!(Modulation::Constant(1.).value(f64::NAN), None);
+    }
+
+    #[test]
+    fn invalid_loads_leave_both_bodies_untouched() {
+        let mut b = bodies();
+        for bad in [
+            BodyLoad { body: 2, ..load() },
+            BodyLoad {
+                reaction: Some(0),
+                ..load()
+            },
+            BodyLoad {
+                reaction: Some(2),
+                ..load()
+            },
+            BodyLoad {
+                point: Some(Vec3::ZERO),
+                reaction: Some(1),
+                ..load()
+            },
+            BodyLoad {
+                modulation: Modulation::SineStep {
+                    start: 1.,
+                    end: 1.,
+                    from: 0.,
+                    to: 1.,
+                },
+                ..load()
+            },
+            BodyLoad {
+                vector: Vec3::new(f64::NAN, 0., 0.),
+                ..load()
+            },
+        ] {
+            assert!(!bad.valid(&b));
+            assert!(bad.apply(&mut b, 1.).is_none());
+        }
+        let overflow = BodyLoad {
+            vector: Vec3::X * 2.,
+            modulation: Modulation::Constant(f64::MAX),
+            ..load()
+        };
+        assert!(overflow.apply(&mut b, 1.).is_none());
+        for body in advance(b) {
+            assert_eq!(body.velocity, Vec3::ZERO);
+            assert_eq!(body.angular_velocity, Vec3::ZERO);
+        }
+    }
+}

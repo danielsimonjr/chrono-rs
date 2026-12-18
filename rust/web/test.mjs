@@ -709,4 +709,47 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
         assert.deepEqual(world.state(b), copy.state(b), method);
     }
 }
+{
+    const world = await createSystem(module);
+    const a = world.addBody(), b = world.addBody();
+    const torque = [0, 0, 2];
+    assert.throws(() => world.addLoad(a, { torque, reaction: a }));
+    assert.throws(() => world.addLoad(a, { torque, force: [1, 2, 3] }));
+    assert.throws(() => world.addLoad(a, { torque, modulation: { type: "ramp", slope: NaN } }));
+    assert.throws(() => world.addBushing(a, b, { yieldForce: [1, 1, 1] }));
+    world.addLoad(a, { torque, reaction: b, modulation: {
+        type: "sineStep", start: 0, end: 0.2, from: 0, to: 1,
+    } });
+    world.step(0.1);
+    near(world.state(a).angularVelocity[2], 0);
+    world.step(0.1);
+    near(world.state(a).angularVelocity[2], 0.1);
+    near(world.state(b).angularVelocity[2], -0.1);
+    world.reset();
+    const mass = world.addBody(), base = world.addBody({ fixed: true });
+    const mount = world.addBushing(mass, base, {
+        neutralPosition: [0.2, 0, 0], stiffness: [100, 100, 100, 0, 0, 0],
+        yieldForce: [5, 5, 5],
+    });
+    const start = world.bushingState(mount);
+    near(start.wrench[0], 5);
+    near(world.bushingState(mount).plastic[0], 0);
+    world.addLoad(mass, { force: [1, 0, 0], modulation: { type: "ramp", intercept: 1, slope: 2 } });
+    world.step(0.01);
+    near(world.state(mass).velocity[0], -0.04);
+    near(world.bushingState(mount).plastic[0], 0.15);
+    near(start.plastic[0], 0);
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    for (let i = 0; i < 20; ++i) {
+        world.step(0.01);
+        copy.step(0.01);
+    }
+    assert.deepEqual(copy.bushingState(mount), world.bushingState(mount));
+    assert.deepEqual(copy.state(mass), world.state(mass));
+    const stiffness = new Float64Array(36);
+    stiffness[6] = 4;
+    const coupled = world.addBushing(mass, base, { stiffness, neutralPosition: [0.5, 0, 0] });
+    near(world.bushingState(coupled).wrench[1], 2);
+}
 console.log("WebAssembly simulation checks passed");

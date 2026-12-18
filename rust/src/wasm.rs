@@ -144,6 +144,7 @@ mod controller;
 mod emitter;
 mod fluid;
 mod geometry;
+mod loads;
 mod mesh;
 mod mesh_io;
 mod models;

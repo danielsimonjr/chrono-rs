@@ -1,3 +1,5 @@
+import { loadApi } from "./loads.mjs";
+
 export async function createEmitter(source, config) {
     const emitter = await import("./emitter.mjs");
     return emitter.createEmitter(source, config);
@@ -66,6 +68,7 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
     reset(gravity);
     return {
         reset,
+        ...loadApi(wasm, id),
         ...(standalone ? {
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) { count = loadCheckpoint(wasm, 0, bytes); },

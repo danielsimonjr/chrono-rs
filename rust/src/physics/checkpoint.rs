@@ -6,9 +6,13 @@ use crate::{
     archive::{Reader, Writer},
     joints::{Joint, Solver},
     links::Link,
+    loads::{BodyLoad, Bushing},
 };
 
 const TAG: [u8; 4] = *b"RIGD";
+// Versioned optional trailer. Systems without persistent loads retain the
+// original byte layout, including their checksum.
+const LOAD_TAG: [u8; 4] = *b"LD01";
 
 impl Body {
     fn write(&self, w: &mut Writer) -> Option<()> {
@@ -48,7 +52,8 @@ impl Body {
 
 impl System {
     /// Capture the committed system, including pending loads, winding history
-    /// and the last drive reactions. Returns None for an invalid state.
+    /// and the last drive reactions. Persistent loads and bushing plastic
+    /// offsets are preserved. Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
         w.f64(self.time)?;
@@ -86,6 +91,19 @@ impl System {
         w.usize(self.reactions.len())?;
         for &value in &self.reactions {
             w.f64(value)?;
+        }
+        if !self.loads.is_empty() || !self.bushings.is_empty() {
+            for byte in LOAD_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(self.loads.len())?;
+            for load in &self.loads {
+                load.write(&mut w)?;
+            }
+            w.usize(self.bushings.len())?;
+            for mount in &self.bushings {
+                mount.write(&mut w)?;
+            }
         }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
@@ -151,6 +169,22 @@ impl System {
                 return None;
             }
             system.reactions.push(value);
+        }
+        if !r.done() {
+            for byte in LOAD_TAG {
+                if r.u8()? != byte {
+                    return None;
+                }
+            }
+            for _ in 0..r.count(BodyLoad::MIN_BYTES)? {
+                system.loads.push(BodyLoad::read(&mut r, &system.bodies)?);
+            }
+            for _ in 0..r.count(Bushing::MIN_BYTES)? {
+                system.bushings.push(Bushing::read(&mut r, &system.bodies)?);
+            }
+            if system.loads.is_empty() && system.bushings.is_empty() {
+                return None;
+            }
         }
         r.done().then_some(system)
     }
@@ -262,5 +296,127 @@ mod tests {
         w.u8(0).unwrap();
         w.usize(u32::MAX as usize).unwrap();
         assert!(System::from_checkpoint(&w.finish()).is_none());
+    }
+
+    fn legacy_empty() -> Writer {
+        let mut w = Writer::new(TAG);
+        w.f64(0.0).unwrap();
+        w.vec3(Vec3::ZERO).unwrap();
+        for value in [1e4, 10.0, 0.0, 0.2] {
+            w.f64(value).unwrap();
+        }
+        w.u8(0).unwrap();
+        // Version 1 body, spring, torsion, joint and reaction counts.
+        for _ in 0..5 {
+            w.usize(0).unwrap();
+        }
+        w
+    }
+
+    #[test]
+    fn legacy_layout_and_loader_reject_unknown_or_partial_trailers() {
+        let bytes = legacy_empty().finish();
+        assert_eq!(System::new(Vec3::ZERO).checkpoint().unwrap(), bytes);
+        assert_eq!(
+            System::from_checkpoint(&bytes)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            bytes
+        );
+        for (tag, loads, mounts) in [
+            (*b"LD02", 0, 0),
+            (LOAD_TAG, 0, 0),
+            (LOAD_TAG, 1, 0),
+            (LOAD_TAG, 0, 1),
+        ] {
+            let mut w = legacy_empty();
+            for byte in tag {
+                w.u8(byte).unwrap();
+            }
+            w.usize(loads).unwrap();
+            w.usize(mounts).unwrap();
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    #[test]
+    fn persistent_loads_and_plastic_history_replay_identically() {
+        use crate::{
+            loads::Modulation,
+            math::{Frame, Quat},
+        };
+        let mut system = System::new(Vec3::ZERO);
+        let mut support = Body::new(1.0, Vec3::ZERO).unwrap();
+        support.fixed = true;
+        system.add_body(support);
+        system.add_body(Body::new(2.0, Vec3::X).unwrap());
+        for (i, modulation) in [
+            Modulation::Constant(-0.25),
+            Modulation::Ramp {
+                intercept: 1.0,
+                slope: 2.0,
+            },
+            Modulation::Sine {
+                amplitude: 3.0,
+                frequency_hz: 2.0,
+                phase: 0.2,
+                shift: 0.1,
+            },
+            Modulation::SineStep {
+                start: 0.0,
+                end: 1.0,
+                from: -1.0,
+                to: 1.0,
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            system
+                .add_load(BodyLoad {
+                    body: 1,
+                    vector: Vec3::Y,
+                    local: i % 2 == 0,
+                    point: (i < 2).then_some(Vec3::Z),
+                    point_local: i == 1,
+                    reaction: (i == 2).then_some(0),
+                    modulation,
+                })
+                .unwrap();
+        }
+        let mut stiffness = [[0.; 6]; 6];
+        let mut damping = [[0.; 6]; 6];
+        for i in 0..3 {
+            stiffness[i][i] = 100.0;
+            damping[i][i] = 1.0;
+        }
+        let frame = Frame::new(Vec3::Y, Quat::from_axis_angle(Vec3::Z, 0.3));
+        let mut mount = Bushing::new(0, 1, frame, stiffness, damping, system.bodies()).unwrap();
+        mount.preload[0] = 0.1;
+        mount.yield_force = Some(Vec3::new(1., 2., 3.));
+        system.add_bushing(mount).unwrap();
+        let mut coupled = Bushing::new(0, 1, frame, stiffness, damping, system.bodies()).unwrap();
+        coupled.stiffness[1][5] = 1.5;
+        coupled.damping[5][1] = 0.8;
+        coupled.neutral.position = Vec3::Z * 0.1;
+        coupled.preload[4] = 0.3;
+        system.add_bushing(coupled).unwrap();
+        system.body_mut(1).unwrap().position += Vec3::X * 0.5;
+        system.step(0.001).unwrap();
+        assert!(system.bushings[0].plastic.norm() > 0.0);
+        let bytes = system.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.loads, system.loads);
+        assert_eq!(restored.bushings, system.bushings);
+        for _ in 0..8 {
+            system.step(0.001).unwrap();
+            restored.step(0.001).unwrap();
+            assert_eq!(system.checkpoint().unwrap(), restored.checkpoint().unwrap());
+        }
+        system.bushings[0].yield_force = None;
+        assert!(system.checkpoint().is_none());
+        restored.bushings[1].local_b.rotation = Quat::new(0.0, 0.0, 0.0, 0.0);
+        assert!(restored.checkpoint().is_none());
     }
 }

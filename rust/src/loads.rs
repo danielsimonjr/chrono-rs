@@ -1,0 +1,64 @@
+//! Persistent rigid-body loads and compliant mounts based on ChLoadsBody.
+use crate::math::{Frame, Vec3};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Modulation {
+    Constant(f64),
+    Ramp {
+        intercept: f64,
+        slope: f64,
+    },
+    Sine {
+        amplitude: f64,
+        frequency_hz: f64,
+        phase: f64,
+        shift: f64,
+    },
+    SineStep {
+        start: f64,
+        end: f64,
+        from: f64,
+        to: f64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BodyLoad {
+    pub body: usize,
+    pub vector: Vec3,
+    pub local: bool,
+    /// None for torque. Otherwise a force application point.
+    pub point: Option<Vec3>,
+    pub point_local: bool,
+    /// Optional opposite torque on a second body. Only for torques.
+    pub reaction: Option<usize>,
+    pub modulation: Modulation,
+}
+
+pub type Matrix6 = [[f64; 6]; 6];
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bushing {
+    pub a: usize,
+    pub b: usize,
+    pub local_a: Frame,
+    pub local_b: Frame,
+    pub stiffness: Matrix6,
+    pub damping: Matrix6,
+    pub neutral: Frame,
+    pub preload: [f64; 6],
+    pub yield_force: Option<Vec3>,
+    pub plastic: Vec3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Response {
+    pub displacement: [f64; 6],
+    pub rate: [f64; 6],
+    pub wrench: [f64; 6],
+}
+
+mod body;
+mod bushing;
+mod checkpoint;
+mod relative;
+use relative::relative;

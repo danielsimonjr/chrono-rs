@@ -4,6 +4,7 @@
 
 use crate::broadphase::Sweep;
 use crate::geometry::{sphere_sphere, Contact, Cuboid, Sphere};
+use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,6 +213,10 @@ pub struct System {
     bodies: Vec<Body>,
     springs: Vec<Spring>,
     torsion: Vec<crate::links::Link>,
+    pub(crate) loads: Vec<BodyLoad>,
+    pub(crate) bushings: Vec<Bushing>,
+    // Plastic history is committed only after the constraint solve succeeds.
+    trial_plastic: Vec<Vec3>,
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Vec<Body>,
@@ -238,6 +243,9 @@ impl System {
             bodies: Vec::new(),
             springs: Vec::new(),
             torsion: Vec::new(),
+            loads: Vec::new(),
+            bushings: Vec::new(),
+            trial_plastic: Vec::new(),
             time: 0.0,
             next: Vec::new(),
             sweep: Sweep::default(),
@@ -275,6 +283,29 @@ impl System {
         let id = self.bodies.len();
         self.bodies.push(body);
         id
+    }
+
+    /// Register a persistent force or torque evaluated at the start of each step.
+    pub fn add_load(&mut self, load: BodyLoad) -> Option<usize> {
+        if !load.valid(&self.bodies) {
+            return None;
+        }
+        self.loads.push(load);
+        Some(self.loads.len() - 1)
+    }
+
+    /// Register a mount with its current plastic deformation.
+    pub fn add_bushing(&mut self, mount: Bushing) -> Option<usize> {
+        if !mount.valid(&self.bodies) {
+            return None;
+        }
+        self.bushings.push(mount);
+        Some(self.bushings.len() - 1)
+    }
+
+    /// Look up a mount to inspect its committed state or evaluate its response.
+    pub fn bushing(&self, id: usize) -> Option<&Bushing> {
+        self.bushings.get(id)
     }
 
     /// Consume the system and release its bodies in insertion order.
@@ -446,6 +477,15 @@ impl System {
             }
         }
         apply(&mut self.next);
+        for load in &self.loads {
+            load.apply(&mut self.next, self.time)
+                .ok_or(Error::InvalidBody)?;
+        }
+        self.trial_plastic.clear();
+        for mount in &self.bushings {
+            let plastic = mount.apply(&mut self.next).ok_or(Error::InvalidBody)?;
+            self.trial_plastic.push(plastic);
+        }
         for spring in &self.springs {
             spring.apply(&mut self.next);
         }
@@ -475,6 +515,9 @@ impl System {
             self.reactions = reactions;
         } else {
             self.reactions.clear();
+        }
+        for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
+            mount.plastic = plastic;
         }
         for link in &mut self.torsion {
             link.track(&self.next);

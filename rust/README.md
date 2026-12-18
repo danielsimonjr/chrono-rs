@@ -32,7 +32,7 @@ With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to
 
 ## JavaScript users
 
-Copy `rust/web/chrono.mjs`, `target/wasm32-unknown-unknown/release/chrono_rs.wasm` and the repository license into your static application. Serve the files over HTTP. In an ES module in the same directory, run
+Copy `rust/web/chrono.mjs`, `rust/web/loads.mjs`, `target/wasm32-unknown-unknown/release/chrono_rs.wasm` and the repository license into your static application. Serve the files over HTTP. In an ES module in the same directory, run
 
 ```js
 import { createSystem } from "./chrono.mjs";
@@ -76,6 +76,20 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - `applyForceAt(id, force, point)` accumulates a load for the next step. `applyImpulseAt(id, impulse, point)` immediately changes velocities. Both take world coordinates. Constraints are enforced at the next step.
 - Use `pointToWorld`, `pointToLocal`, `directionToWorld` and `directionToLocal` with a body ID and vector. `velocityAt(id, point)` takes a world point. `linearMomentum(id)`, `angularMomentum(id)` about the body center and `kineticEnergy(id)` use the current velocities.
 - `massProperties()` combines every body including fixed supports. It returns total mass, center, world inertia about that center, ascending principal moments and corresponding axes as matrix columns. Rust's `composite::with_voids` also supports subtracting components.
+
+### Persistent loads and bushings
+
+Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation mount with the analytical displacement and transmitted force over five cycles.
+
+- `system.addLoad(body, { force, local, point, pointLocal, modulation })` registers a force in newtons sampled at the start of every step. The vector uses world axes unless `local: true`. The application point defaults to the body origin and uses body coordinates unless `pointLocal: false`. For a torque, supply `torque` in N·m instead of `force`. An optional `reaction` body receives the opposite torque.
+- `modulation` multiplies the vector. Supply a constant number (default 1), `{ type: "ramp", intercept, slope }`, `{ type: "sine", amplitude, frequencyHz, phase, shift }` or `{ type: "sineStep", start, end, from, to }`. Times are seconds. Sine phase in radians and vertical shift default to zero.
+- `system.addBushing(a, b, { position, rotation, stiffness, damping, neutralPosition, neutralRotation, preload, yieldForce })` captures a common world attachment frame and returns its index. Rotations are quaternions in wxyz order. Each matrix accepts a six-entry diagonal or 36 row-major entries ordered translation XYZ then rotation XYZ. Optional neutral offsets adjust relative displacement. The six-component preload is subtracted from the spring and damping wrench.
+- `yieldForce: [fx, fy, fz]` enables perfectly plastic translations with positive yield limits. Use positive translational stiffness, nonnegative translational damping, and zero rotational terms, coupling terms and preload torques.
+- `system.bushingState(index)` returns copies of `displacement`, `rate`, `wrench` and accumulated translational `plastic` deformation. The wrench contains force and torque on B in B's attachment frame.
+
+The mount measures A relative to B in B’s attachment axes. It adds the neutral translation and postmultiplies the relative rotation by the neutral rotation. The last three displacement components use the shortest rotation vector. The corresponding rates are relative angular velocities. Use small rotations and a time step that resolves the stiffest mode. The explicit solver accepts arbitrary finite linear matrices and leaves stability and passivity checks to the caller.
+
+Native Rust exposes `loads::BodyLoad`, `Modulation` and `Bushing` through `System::add_load`, `add_bushing` and `bushing`. Querying a mount leaves its plastic history unchanged. A successful step commits that history. Rigid checkpoints include these load definitions and history in an optional section. Older readers can still open new files when no persistent loads or bushings are present.
 
 ### Sliding and compound joints
 
@@ -455,7 +469,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
 | geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sphere–sphere, sphere–cuboid and cuboid–cuboid contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres and boxes with a fixed source pose. Up to 2,048 active particles. |
-| physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
+| physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |

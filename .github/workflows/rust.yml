@@ -34,6 +34,7 @@ jobs:
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
           node crank.mjs > ../crank.csv
           node modes.mjs > ../modes.csv

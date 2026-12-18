@@ -29,6 +29,7 @@ pub mod kinematics;
 pub mod lidar;
 pub mod linear;
 pub mod links;
+pub mod loads;
 pub mod math;
 pub mod mesh_io;
 pub mod modal;
