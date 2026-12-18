@@ -560,6 +560,25 @@ const vtk = grid.vtk({ scalar: { name: "load_y_N", values: forces.map(v => v[1])
 - `vtk({ displacement, scalar })` returns an ASCII VTK unstructured grid. Both fields are optional. Provide one displacement vector and one scalar value per point when enabled. Scalar names accept ASCII letters, digits, underscores, periods and hyphens. Node sets are omitted.
 - Rust callers use `mesh_io::MeshData` with `tetgen`, `abaqus`, `medit`, `boundary`, `pressure_load` and `vtk`. The native mesh loader and Wasm wrapper use the same parsers.
 
+### Harmonic analysis of imported solids
+
+Run `node beam-harmonic.mjs > beam-harmonic.vtk` to drive the 208-point TetGen beam at 4 Hz. The example checks uniform compression at zero frequency and compares mean input power with Rayleigh damping losses at 4 Hz. The VTK file contains the in-phase displacement and the norm of each complex displacement vector in metres.
+
+Using the beam grid and pressure forces above, clamp the base and solve for motion under a cosine load.
+
+```js
+const fixed = grid.points.flatMap((p, i) => p[1] === 0 ? [i] : []);
+const { real, imaginary } = grid.solveHarmonic({
+    young: 1e6, poisson: 0, density: 1000, fixed, loads: forces,
+    frequency: 4, alpha: 1.5, beta: 0.001,
+});
+```
+
+- Use either four-node or ten-node tetrahedra with a single isotropic material. The solver assembles reference stiffness and consistent mass from local element matrices. Supply at least one fixed point and leave at least one free. For static equilibrium, constrain all rigid modes on each component.
+- Supply one XYZ force per point in newtons. Optional `imaginaryLoads` follows the same layout. At time t the force is `loads cos(ωt) − imaginaryLoads sin(ωt)` with ω = 2π times frequency in Hz. Both displacement arrays use this convention and include zeros at clamped points. Loads on clamps have no effect.
+- Each JavaScript call factors the system once. Wasm permits 50,000 free coordinates. The `maxEntries` default and maximum of 1,000,000 bounds both the number of distinct assembled matrix positions and the number of real LU entries including fill. The solver orders free points along the axis with the largest span to reduce fill for elongated solids. Large meshes can exhaust this budget before reaching the coordinate limit.
+- In Rust, call `MeshData::factor_harmonic` with a boolean clamp mask and `mesh_io::HarmonicOptions`. Reuse the resulting `HarmonicFactor` for `solve` and `solve_adjoint` with different nodal loads at the same frequency.
+
 ### Ten-node solids
 
 Run `node quadratic.mjs > quadratic.vtk` from the package to compare dense and sparse compression results on six ten-node tetrahedra. The unit cube is clamped at Z = 0 and loaded at Z = 1. A pressure of 1,000 Pa with Young’s modulus 1 MPa and zero Poisson ratio gives 1 mm of shortening. The example checks displacements and stresses and exports VTK quadratic tetrahedra (cell type 24).

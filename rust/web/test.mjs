@@ -873,6 +873,32 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     const grid = await parseMesh(module, "abaqus", input);
     assert.deepEqual(grid.sets.get("BASE"), [0, 1, 2]);
     assert.deepEqual(grid.tetrahedra, [[0, 1, 2, 3]]);
+    // The free apex has axial stiffness E/6 = 10 and consistent mass rho/60 = 2.
+    // At omega = 2, the dynamic stiffness is 2 + 2i.
+    const tip = grid.points.map((_, i) => [0, 0, i === 3 ? 4 : 0]);
+    const harmonic = options => grid.solveHarmonic({
+        young: 60, poisson: 0, density: 120, frequency: 1 / Math.PI, alpha: 0.25, beta: 0.05,
+        fixed: grid.sets.get("BASE"), loads: tip, ...options,
+    });
+    const response = harmonic();
+    for (const part of [response.real, response.imaginary]) {
+        assert.equal(part.length, 4);
+        assert.deepEqual(part.slice(0, 3), Array(3).fill([0, 0, 0]));
+        near(part[3][0], 0);
+        near(part[3][1], 0);
+    }
+    near(response.real[3][2], 1);
+    near(response.imaginary[3][2], -1);
+    const complex = harmonic({ imaginaryLoads: tip });
+    near(complex.real[3][2], 2);
+    near(complex.imaginary[3][2], 0);
+    assert.throws(() => harmonic({ maxEntries: 1 }), /StorageLimit/);
+    for (const bad of [
+        { fixed: [] }, { fixed: [4] }, { loads: tip.slice(1) }, { imaginaryLoads: [] },
+        { imaginaryLoads: [...tip.slice(0, 3), [1, NaN, 2]] }, { density: 0 }, { poisson: 0.5 },
+        { frequency: -1 }, { alpha: -1 }, { beta: Infinity }, { maxEntries: 1000001 },
+    ]) assert.throws(() => harmonic(bad), RangeError);
+    near(harmonic({ frequency: 0 }).real[3][2], 0.4);
     const faces = grid.boundary();
     assert.equal(faces.length, 4);
     const base = faces.filter(face => !face.includes(3));
@@ -932,6 +958,17 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.equal(curved.boundary()[0].length, 6);
     assert.match(curved.vtk(), /CELL_TYPES 1\s+24/);
     const material = { density: 1, young: 1000, poisson: 0 };
+    const fixed = [0, 1, 2, 4, 5, 6];
+    const loads = curved.points.map((_, i) => i === 3 ? [1, -2, 3] : [0, 0, 0]);
+    const steady = curved.solveStatic({ ...material, fixed, loads, tolerance: 1e-12 });
+    const atRest = curved.solveHarmonic({ ...material, fixed, loads, frequency: 0 });
+    assert.equal(atRest.real.length, 10);
+    for (let i = 0; i < 10; i++) {
+        for (let j = 0; j < 3; j++) {
+            near(atRest.real[i][j], steady[i][j]);
+            near(atRest.imaginary[i][j], 0);
+        }
+    }
     const nodes = curved.points.map(position => ({ position }));
     const tetrahedra = [{ ids: curved.tetrahedra[0], ...material }];
     const model = await createDynamics(module, { nodes, tetrahedra });

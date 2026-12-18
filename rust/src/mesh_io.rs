@@ -7,6 +7,8 @@ mod abaqus;
 mod boundary;
 mod medit;
 mod tetgen;
+mod vibration;
+pub use vibration::{HarmonicFactor, HarmonicOptions};
 mod vtk;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

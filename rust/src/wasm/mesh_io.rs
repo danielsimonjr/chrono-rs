@@ -239,3 +239,71 @@ pub extern "C" fn quadratic_static(
         })
     })
 }
+
+/// Read one clamp flag and the real and imaginary XYZ load per node.
+/// Write all real XYZ displacements, then all imaginary XYZ displacements.
+#[no_mangle]
+pub extern "C" fn mesh_harmonic(
+    young: f64,
+    poisson: f64,
+    density: f64,
+    frequency: f64,
+    alpha: f64,
+    beta: f64,
+    max_entries: usize,
+) -> i32 {
+    use crate::mesh_io::HarmonicOptions;
+    if !(1..=1_000_000).contains(&max_entries) {
+        return -text("harmonic storage limit must be in 1..=1000000".into());
+    }
+    let options = HarmonicOptions {
+        young,
+        poisson,
+        density,
+        frequency,
+        alpha,
+        beta,
+        max_entries,
+    };
+    MODEL.with_borrow(|mesh| {
+        DATA.with_borrow_mut(|data| {
+            let n = mesh.points.len();
+            if n == 0 || data.len() != 7 * n {
+                return -text("expected a complex load and clamp flag per point".into());
+            }
+            let mut fixed = Vec::with_capacity(n);
+            let mut real = Vec::with_capacity(n);
+            let mut imaginary = Vec::with_capacity(n);
+            let mut free = 0;
+            for row in data.chunks_exact(7) {
+                match row[0] {
+                    0. => free += 3,
+                    1. => {}
+                    _ => return -text("invalid clamp flag".into()),
+                }
+                if free > 50_000 {
+                    return -text("harmonic solve exceeds 50000 free coordinates".into());
+                }
+                if !row[1..].iter().all(|value| value.is_finite()) {
+                    return -text("nonfinite harmonic load".into());
+                }
+                fixed.push(row[0] == 1.);
+                real.push(Vec3::new(row[1], row[2], row[3]));
+                imaginary.push(Vec3::new(row[4], row[5], row[6]));
+            }
+            let result = mesh
+                .factor_harmonic(&fixed, options)
+                .and_then(|factor| factor.solve(&real, &imaginary));
+            match result {
+                Ok((re, im)) => {
+                    data.clear();
+                    for v in re.into_iter().chain(im) {
+                        data.extend([v.x, v.y, v.z]);
+                    }
+                    data.len() as i32
+                }
+                Err(e) => -text(format!("harmonic solve failed: {e:?}")),
+            }
+        })
+    })
+}

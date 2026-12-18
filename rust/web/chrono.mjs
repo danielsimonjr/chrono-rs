@@ -1359,6 +1359,33 @@ export async function parseMesh(source, format, text, elements) {
             if (size < 0) throw new RangeError(message(-size));
             return message(size);
         },
+        // Complex nodal loads and displacements use the same XYZ order as points.
+        solveHarmonic({ young, poisson, density, frequency, alpha = 0, beta = 0,
+            fixed, loads, imaginaryLoads, maxEntries = 1000000 } = {}) {
+            const params = [young, poisson, density, frequency, alpha, beta];
+            check(nt > 0 && params.every(Number.isFinite));
+            check(young > 0 && density > 0 && poisson > -1 && poisson < 0.5);
+            check(frequency >= 0 && alpha >= 0 && beta >= 0);
+            check(Number.isInteger(maxEntries) && maxEntries > 0 && maxEntries <= 1000000);
+            check(fixed?.length > 0 && loads?.length === n);
+            check(imaginaryLoads === undefined || imaginaryLoads?.length === n);
+            const values = new Float64Array(n * 7);
+            let free = n;
+            for (const id of fixed) {
+                const k = 7 * index(id, n);
+                if (!values[k]) free--;
+                values[k] = 1;
+            }
+            check(free > 0 && 3 * free <= 50000);
+            for (let i = 0; i < n; i++) {
+                values.set(vector(loads[i]), 7 * i + 1);
+                if (imaginaryLoads !== undefined) values.set(vector(imaginaryLoads[i]), 7 * i + 4);
+            }
+            input(values);
+            const solved = result(wasm.mesh_harmonic(...params, maxEntries));
+            check(solved.length === 6 * n);
+            return { real: rows(solved.subarray(0, 3 * n), 3), imaginary: rows(solved.subarray(3 * n), 3) };
+        },
         ...(order === 10 ? {
             solveStatic({ young, poisson, fixed, loads, tolerance = 1e-9, maxIterations = 5000 }) {
                 check([young, poisson, tolerance].every(Number.isFinite) && tolerance > 0 && tolerance < 1);

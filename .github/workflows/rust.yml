@@ -64,6 +64,7 @@ jobs:
           node crank.mjs > ../crank.csv
           node modes.mjs > ../modes.csv
           node components.mjs > ../components.csv
+          node beam-harmonic.mjs > ../beam-harmonic.vtk
           node compression.mjs > ../compression.vtk
           node quadratic.mjs > ../quadratic.vtk
           node tire-static.mjs > ../tire.vtk
