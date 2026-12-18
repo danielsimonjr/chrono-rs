@@ -8,6 +8,7 @@ pub use material::Material;
 
 use crate::broadphase::Sweep;
 use crate::geometry::{Capsule, Cuboid};
+use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 pub use contact::Hit;
@@ -16,6 +17,7 @@ pub use contact::Hit;
 pub enum Error {
     InvalidBody,
     InvalidSpring,
+    InvalidHydraulic,
     InvalidStep,
     InvalidEnvironment,
     ConstraintFailure,
@@ -25,6 +27,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::InvalidBody => "invalid body state or load",
+            Self::InvalidHydraulic => "invalid hydraulic actuator state or mounting geometry",
             Self::InvalidSpring => "invalid spring endpoints or coefficients",
             Self::InvalidStep => "time step must advance time by a finite positive amount",
             Self::InvalidEnvironment => "invalid gravity or contact coefficients",
@@ -283,6 +286,8 @@ pub struct System {
     pub(crate) bushings: Vec<Bushing>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
+    pub(crate) hydraulics: Vec<Mount>,
+    trial_hydraulics: Vec<Mount>,
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Vec<Body>,
@@ -314,6 +319,8 @@ impl System {
             loads: Vec::new(),
             bushings: Vec::new(),
             trial_plastic: Vec::new(),
+            hydraulics: Vec::new(),
+            trial_hydraulics: Vec::new(),
             time: 0.0,
             next: Vec::new(),
             sweep: Sweep::default(),
@@ -376,6 +383,41 @@ impl System {
         }
         self.loads.push(load);
         Some(self.loads.len() - 1)
+    }
+
+    /// Connect two distinct bodies at local anchors (m). Their current distance
+    /// defines zero stroke. The valve command starts at zero.
+    pub fn add_hydraulic(
+        &mut self,
+        a: usize,
+        b: usize,
+        anchor_a: Vec3,
+        anchor_b: Vec3,
+        actuator: Actuator,
+        state: State,
+    ) -> Option<usize> {
+        let mount = Mount::new(a, b, anchor_a, anchor_b, actuator, state, &self.bodies)?;
+        self.hydraulics.push(mount);
+        Some(self.hydraulics.len() - 1)
+    }
+
+    /// Hold a finite valve command until changed. The valve saturates at ±1.
+    pub fn set_hydraulic_command(&mut self, id: usize, command: f64) -> bool {
+        let Some(mount) = self.hydraulics.get_mut(id) else {
+            return false;
+        };
+        if !command.is_finite() {
+            return false;
+        }
+        mount.command = command;
+        true
+    }
+
+    /// Sample the current fluid state, stroke (m), extension speed (m/s) and response.
+    pub fn hydraulic_state(&self, id: usize) -> Option<(State, f64, f64, Response)> {
+        let mount = self.hydraulics.get(id)?;
+        let (stroke, speed, response) = mount.sample(&self.bodies)?;
+        Some((mount.state, stroke, speed, response))
     }
 
     /// Register a mount with its current plastic deformation.
@@ -559,6 +601,12 @@ impl System {
             load.apply(&mut self.next, self.time)
                 .ok_or(Error::InvalidBody)?;
         }
+        self.trial_hydraulics.clone_from(&self.hydraulics);
+        for mount in &mut self.trial_hydraulics {
+            mount.state = mount
+                .apply(&mut self.next, dt)
+                .ok_or(Error::InvalidHydraulic)?;
+        }
         self.trial_plastic.clear();
         for mount in &self.bushings {
             let plastic = mount.apply(&mut self.next).ok_or(Error::InvalidBody)?;
@@ -585,7 +633,7 @@ impl System {
             .nsc
             .filter(|_| !self.hits.is_empty())
             .map(|m| (m, self.hits.as_slice()));
-        if !self.joints.is_empty() || contacts.is_some() {
+        let reactions = if !self.joints.is_empty() || contacts.is_some() {
             let reactions = crate::joints::project(
                 self.joint_solver,
                 &self.joints,
@@ -598,10 +646,17 @@ impl System {
             for body in &self.next {
                 body.validate()?;
             }
-            self.reactions = reactions;
+            reactions
         } else {
-            self.reactions.clear();
+            Vec::new()
+        };
+        // Constraints or a large acceleration can push a cylinder beyond its
+        // valid chamber lengths even if the prescribed-speed RK4 stages passed.
+        for mount in &self.trial_hydraulics {
+            mount.sample(&self.next).ok_or(Error::InvalidHydraulic)?;
         }
+        self.reactions = reactions;
+        std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;
         }

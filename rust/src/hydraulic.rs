@@ -1,6 +1,8 @@
 //! Lumped hydraulic circuits from ChHydraulicCircuit.cpp and ChHydraulicActuator.cpp.
 //! SI units throughout. Positive stroke extends the cylinder.
 mod cylinder;
+mod mount;
+pub use mount::Mount;
 mod step;
 mod valve;
 pub use cylinder::Cylinder;

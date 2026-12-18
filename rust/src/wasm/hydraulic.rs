@@ -1,7 +1,11 @@
 //! The input holds 22 configuration values, eight state and step inputs,
-//! and four external load parameters. Queries are stateless.
-use super::geometry::{DATA, INPUT};
+//! and four external load parameters. Standalone queries do not alter WORLD.
+use super::{
+    geometry::{DATA, INPUT},
+    WORLD,
+};
 use crate::hydraulic::{Actuator, Cylinder, Load, State, Throttle, Valve};
+use crate::math::Vec3;
 use std::cell::RefCell;
 
 thread_local! {
@@ -83,6 +87,13 @@ fn actuator(p: &[f64; 34]) -> Result<Actuator, String> {
     })
 }
 
+fn state(p: &[f64; 34]) -> State {
+    State {
+        spool: p[22],
+        pressure: [p[23], p[24], p[25]],
+    }
+}
+
 fn write(state: State, stroke: f64, speed: f64) -> i32 {
     output([
         state.spool,
@@ -107,10 +118,7 @@ fn query(mode: i32, p: &[f64; 34]) -> Result<i32, String> {
         return Ok(output(defaults()));
     }
     let model = actuator(p)?;
-    let state = State {
-        spool: p[22],
-        pressure: [p[23], p[24], p[25]],
-    };
+    let state = state(p);
     let (stroke, speed, command, dt) = (p[26], p[27], p[28], p[29]);
     match mode {
         0 => {
@@ -156,4 +164,52 @@ pub extern "C" fn hydraulic_query(mode: i32) -> i32 {
             INPUT.with(|slot| slot.replace(message.into_bytes()));
             -length
         })
+}
+
+/// Attach the configured actuator and initial pressure state to two bodies.
+/// Return the actuator index, or -1 for invalid settings or anchors.
+#[no_mangle]
+pub extern "C" fn hydraulic_add(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+) -> i32 {
+    let anchor_a = Vec3::new(x, y, z);
+    let anchor_b = Vec3::new(u, v, w);
+    PARAMS.with_borrow(|p| {
+        let Ok(model) = actuator(p) else {
+            return -1;
+        };
+        WORLD.with_borrow_mut(|world| {
+            world
+                .add_hydraulic(a, b, anchor_a, anchor_b, model, state(p))
+                .map_or(-1, |id| id as i32)
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn hydraulic_command(id: usize, command: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.set_hydraulic_command(id, command))
+}
+
+/// Update slots 22 through 28. Force replaces the standalone command slot.
+#[no_mangle]
+pub extern "C" fn hydraulic_state(id: usize) -> bool {
+    let Some((state, stroke, speed, response)) =
+        WORLD.with_borrow(|world| world.hydraulic_state(id))
+    else {
+        return false;
+    };
+    PARAMS.with_borrow_mut(|p| {
+        p[22] = state.spool;
+        p[23..26].copy_from_slice(&state.pressure);
+        p[26..29].copy_from_slice(&[stroke, speed, response.force]);
+    });
+    true
 }

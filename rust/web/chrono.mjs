@@ -116,6 +116,26 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
             check([length, stiffness, damping].every(Number.isFinite));
             check(wasm.spring(id(a), id(b), length, stiffness, damping));
         },
+        addHydraulic(a, b, { anchorA = [0, 0, 0], anchorB = [0, 0, 0], ...config } = {}) {
+            const params = hydraulicConfig(wasm, config);
+            const anchors = [...vector(anchorA), ...vector(anchorB)];
+            const input = hydraulicInput(wasm);
+            input.set(params);
+            // The rigid system derives stroke and speed from the anchor motion.
+            input.fill(0, 26);
+            const handle = wasm.hydraulic_add(id(a), id(b), ...anchors);
+            check(handle >= 0);
+            return handle;
+        },
+        setHydraulicCommand(handle, command) {
+            check(Number.isFinite(command) && wasm.hydraulic_command(index(handle, 2 ** 31), command));
+        },
+        hydraulicState(handle) {
+            check(wasm.hydraulic_state(index(handle, 2 ** 31)));
+            const data = hydraulicInput(wasm);
+            return { spool: data[22], pressure: Array.from(data.subarray(23, 26)),
+                stroke: data[26], speed: data[27], force: data[28] };
+        },
         setMaterial(body, material = {}) {
             check(material && typeof material === "object" && !Array.isArray(material));
             check(Object.keys(material).every(key => coefficients.includes(key)));
@@ -1384,13 +1404,18 @@ export async function parseUrdf(source, text, assets = new Map()) {
     };
 }
 
-// Prescribed cylinder speed or a translating mass coupled at each RK4 stage.
-export async function createHydraulic(source, config = {}) {
-    const wasm = await instantiate(source);
+function hydraulicInput(wasm) {
+    const ptr = wasm.hydraulic_input() >>> 0;
+    return new Float64Array(wasm.memory.buffer, ptr, 34);
+}
+
+// Shared PARAMS layout: 22 model parameters, initial spool and three pressures.
+function hydraulicConfig(wasm, config) {
     const defaults = geometryResult(wasm, wasm.hydraulic_query(3));
     const { pump = defaults[0], tank = defaults[1], oilBulk = defaults[2],
         hoseBulk = defaults[3], cylinderBulk = defaults[4], hoses = defaults.slice(5, 8),
-        cylinder = {}, valve = {}, throttle = false } = config;
+        cylinder = {}, valve = {}, throttle = false, spool = defaults[22],
+        pressure = defaults.subarray(23, 26) } = config;
     check(typeof throttle === "boolean" || (throttle && typeof throttle === "object"));
     const { pistonDiameter = defaults[8], rodDiameter = defaults[9],
         lengths = defaults.slice(10, 12) } = cylinder;
@@ -1402,8 +1427,16 @@ export async function createHydraulic(source, config = {}) {
     check(lengths?.length === 2);
     const params = [pump, tank, oilBulk, hoseBulk, cylinderBulk, ...vector(hoses),
         pistonDiameter, rodDiameter, lengths[0], lengths[1], limit, deadZone, frequency,
-        nominalFlow, nominalDrop, Number(Boolean(throttle)), diameter, density, throttleLimit, discharge];
+        nominalFlow, nominalDrop, Number(Boolean(throttle)), diameter, density, throttleLimit, discharge,
+        spool, ...vector(pressure)];
     check(params.every(Number.isFinite));
+    return params;
+}
+
+// Prescribed cylinder speed or a translating mass coupled at each RK4 stage.
+export async function createHydraulic(source, config = {}) {
+    const wasm = await instantiate(source);
+    const params = hydraulicConfig(wasm, config);
 
     function query(mode, state, command, dt, load) {
         const { spool, pressure, stroke, speed } = state;
@@ -1413,8 +1446,7 @@ export async function createHydraulic(source, config = {}) {
             args.push(mass, force, stiffness, damping);
         }
         check(args.every(Number.isFinite));
-        const ptr = wasm.hydraulic_input() >>> 0;
-        const input = new Float64Array(wasm.memory.buffer, ptr, 34);
+        const input = hydraulicInput(wasm);
         input.set(params);
         input.set(args, 22);
         const n = wasm.hydraulic_query(mode);
@@ -1426,7 +1458,7 @@ export async function createHydraulic(source, config = {}) {
     }
 
     function initial() {
-        return { spool: defaults[22], pressure: Array.from(defaults.slice(23, 26)), stroke: 0, speed: 0 };
+        return { spool: params[22], pressure: params.slice(23, 26), stroke: 0, speed: 0 };
     }
     query(0, initial(), 0, 0);
     return {

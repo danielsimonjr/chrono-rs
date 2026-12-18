@@ -34,6 +34,7 @@ jobs:
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node crane.mjs > ../crane.csv
           node hydraulic.mjs > ../hydraulic.csv
           node self-contact.mjs > ../self-contact.csv
           node gripper.mjs > ../gripper.csv

@@ -128,6 +128,28 @@ console.log(state.stroke, state.speed, actuator.evaluate(state, 0.6).force);
 
 Native Rust exposes `hydraulic::Actuator`, `State`, `Load`, `Cylinder`, `Valve` and `Throttle`. Pass stroke and speed separately to `evaluate`, `step` and `step_mass`. The prescribed-speed method returns only the hydraulic state. The coupled method returns the updated hydraulic state, stroke and speed. The native integration tests use eight C++ reference cases for each actuator variant.
 
+#### Hydraulic actuation of rigid bodies
+
+Run `node crane.mjs > crane.csv` to lift and lower a 100 kg payload with a hinged 500 kg boom. This adapts the geometry and loading of `demo_MBS_hydraulic_crane.cpp` to a shorter valve cycle. The script checks joint alignment, angular impulse, spool motion and cylinder kinematics.
+
+```js
+const world = await createSystem(source, [0, 0, -9.81]);
+const base = world.addBody({ fixed: true });
+const piston = world.addBody({ mass: 150, position: [0, 0, 1] });
+const lift = world.addHydraulic(base, piston, {
+    anchorA: [0, 0, 0.2], anchorB: [0, 0, 0],
+    pressure: [4.163e6, 3.461e6, 0], spool: 0,
+});
+world.setHydraulicCommand(lift, 0.35);
+world.step(0.0001);
+const { stroke, speed, force, pressure, spool } = world.hydraulicState(lift);
+```
+
+Each anchor is a local offset in metres from its body's center of mass. Defaults are zero. Use distinct bodies and separated anchors. The initial separation defines zero stroke. Positive force pushes the anchors apart. Both hydraulic APIs accept the same circuit options, initial `spool` and three-entry `pressure` array. A mounted actuator holds its command until changed, starting at zero.
+
+Rust provides `System::add_hydraulic`, `set_hydraulic_command` and `hydraulic_state`. Each step applies equal and opposite forces at the anchors using the initial pressure and speed, including the moments about both centers of mass. The circuit advances by RK4 at that speed while the rigid solver handles gravity, contacts and joints. This explicit coupling is first-order overall. Halve the time step to check convergence. A failed step preserves the previous state, including when the resulting pose would empty a chamber. Standalone rigid checkpoints preserve the anchor geometry, reference length, circuit, command and fluid state. Older readers cannot load checkpoints containing hydraulic mounts.
+
+
 ### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.
@@ -706,7 +728,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | geometry, collision | Sphere, cuboid and capsule properties, bounds and queries | Linear penalty or non-smooth impulses with Coulomb friction. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
-| hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion or one translating load. No direct attachment to rigid bodies. |
+| hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
 | solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein and sparse MINRES | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |

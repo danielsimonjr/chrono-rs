@@ -1126,4 +1126,39 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     await assert.rejects(createHydraulic(module, { cylinder: { rodDiameter: 0.09 } }));
     assert.deepEqual(two.evaluate(state, 1), simple);
 }
+{
+    const config = { throttle: true, pressure: [4.163e6, 3.461e6, 5e6], spool: 0.1 };
+    const reference = await createHydraulic(module, config);
+    const mass = 150, command = 0.35;
+    const world = await createSystem(module);
+    const base = world.addBody({ fixed: true });
+    const piston = world.addBody({ mass, position: [1, 0, 0] });
+    assert.throws(() => world.addHydraulic(base, base), RangeError);
+    assert.throws(() => world.addHydraulic(base, piston, { anchorA: [1, 0, 0] }), RangeError);
+    assert.throws(() => world.addHydraulic(base, piston, { pressure: [0, 1] }), RangeError);
+    const mount = world.addHydraulic(base, piston, { ...config, anchorA: [0.2, 0, 0] });
+    assert.equal(mount, 0);
+    const initial = reference.initial();
+    assert.deepEqual(world.hydraulicState(mount), { ...initial, force: reference.evaluate(initial).force });
+    world.setHydraulicCommand(mount, command);
+    assert.throws(() => world.setHydraulicCommand(mount, NaN), RangeError);
+    assert.throws(() => world.hydraulicState(2 ** 32), RangeError);
+    const saved = world.checkpoint();
+    // Compare the partitioned rigid-body step with simultaneous RK4 integration.
+    let exact = initial;
+    for (let i = 0; i < 800; i++) exact = reference.step(exact, command, 0.000025, { mass });
+    function error(n) {
+        world.restore(saved);
+        for (let i = 0; i < n; i++) world.step(0.02 / n);
+        const result = world.hydraulicState(mount);
+        near(result.stroke, world.state(piston).position[0] - 1);
+        near(result.speed, world.state(piston).velocity[0]);
+        near(result.spool, exact.spool);
+        return Math.abs(result.stroke - exact.stroke);
+    }
+    const coarse = error(200), fine = error(400);
+    assert.ok(fine < 0.6 * coarse && fine < 1e-5);
+    world.reset();
+    assert.throws(() => world.hydraulicState(mount), RangeError);
+}
 console.log("WebAssembly simulation checks passed");

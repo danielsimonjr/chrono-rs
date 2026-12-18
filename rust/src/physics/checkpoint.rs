@@ -1,10 +1,13 @@
 //! Portable state of the rigid solver. Scratch arrays, sweep candidates and
 //! trial bodies are rebuilt from the committed state on the next step.
 
+mod hydraulic;
+
 use super::{nonnegative, Body, Cuboid, Material, Nsc, Spring, System};
 use crate::{
     archive::{Reader, Writer},
     geometry::Capsule,
+    hydraulic::Mount,
     joints::{Joint, Solver},
     links::Link,
     loads::{BodyLoad, Bushing},
@@ -16,6 +19,7 @@ const TAG: [u8; 4] = *b"RIGD";
 const LOAD_TAG: [u8; 4] = *b"LD01";
 const NSC_TAG: [u8; 4] = *b"NS01";
 const BODY_TAG: [u8; 4] = *b"BM01";
+const HYDRAULIC_TAG: [u8; 4] = *b"HY01";
 
 impl Body {
     fn has_contact_overrides(&self) -> bool {
@@ -114,7 +118,8 @@ impl Body {
 impl System {
     /// Capture the committed system, including pending loads, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
-    /// offsets, NSC settings, body materials and collision filters are preserved.
+    /// offsets, NSC settings, body materials, collision filters and hydraulic
+    /// mounts (including pressures and valve commands) are preserved.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -193,6 +198,15 @@ impl System {
                 body.write_contact(&mut w)?;
             }
         }
+        if !self.hydraulics.is_empty() {
+            for byte in HYDRAULIC_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(self.hydraulics.len())?;
+            for mount in &self.hydraulics {
+                mount.write(&mut w)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -258,8 +272,13 @@ impl System {
             }
             system.reactions.push(value);
         }
+        let mut body_settings = false;
         while !r.done() {
-            match [r.u8()?, r.u8()?, r.u8()?, r.u8()?] {
+            let tag = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
+            if body_settings && tag != HYDRAULIC_TAG {
+                return None;
+            }
+            match tag {
                 LOAD_TAG
                     if system.nsc.is_none()
                         && system.loads.is_empty()
@@ -304,7 +323,17 @@ impl System {
                         system.bodies.get_mut(id)?.read_contact(&mut r)?;
                         previous = Some(id);
                     }
-                    break; // Body settings must be last.
+                    body_settings = true;
+                }
+                HYDRAULIC_TAG => {
+                    let count = r.count(Mount::MIN_BYTES)?;
+                    if count == 0 {
+                        return None;
+                    }
+                    for _ in 0..count {
+                        system.hydraulics.push(Mount::read(&mut r, &system.bodies)?);
+                    }
+                    break; // Hydraulic mounts must be last.
                 }
                 _ => return None,
             }
@@ -463,6 +492,18 @@ mod tests {
             }
             w.usize(loads).unwrap();
             w.usize(mounts).unwrap();
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    #[test]
+    fn rejects_empty_or_truncated_hydraulic_records() {
+        for count in [0, 1, u32::MAX as usize] {
+            let mut w = legacy_bodies(0);
+            for byte in HYDRAULIC_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(count).unwrap();
             assert!(System::from_checkpoint(&w.finish()).is_none());
         }
     }
