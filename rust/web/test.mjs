@@ -699,6 +699,82 @@ for (const model of ["hmmwv", "mrole"]) {
     }
 }
 
+// Packaged examples keep the vehicle files beside the JS module.
+async function powertrainFile(vehicle, file) {
+    try {
+        return await readFile(new URL(file, import.meta.url), "utf8");
+    } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        return readFile(new URL(`../../data/vehicle/${vehicle}/powertrain/${file}`, import.meta.url), "utf8");
+    }
+}
+
+for (const manual of [false, true]) {
+    const engine = await powertrainFile("hmmwv", "HMMWV_EngineShafts.json");
+    const transmission = manual
+        ? await powertrainFile("sedan", "Sedan_ManualTransmissionShafts.json")
+        : await powertrainFile("hmmwv", "HMMWV_AutomaticTransmissionShafts.json");
+    const sim = await createShaftCoupledSystem(module);
+    const chassis = sim.world.addBody({ fixed: true });
+    const drive = sim.train.addShaft({ inertia: 1 });
+    const before = sim.checkpoint();
+    for (const args of [[chassis, drive, "{}", transmission], [chassis, drive, engine, "{}"],
+                        [chassis, drive, engine, null], [chassis, drive + 1, engine, transmission],
+                        [chassis + 1, drive, engine, transmission]]) {
+        assert.throws(() => sim.addShaftPowertrain(...args), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+    }
+    const power = sim.addShaftPowertrain(chassis, drive, engine, transmission);
+    assert.equal(new Set([drive, power.block, power.motor, power.input]).size, 4);
+    const gear = sim.train.transmissionState(power.transmission);
+    assert.equal(gear.automatic, !manual);
+    const control = (...args) => sim.controlShaftPowertrain(power, ...args);
+    const selected = () => sim.train.transmissionState(power.transmission);
+    control(0.2, 2);
+    assert.equal(selected().gear, 2);
+    assert.equal(selected().automatic, false);
+    const checkpoint = sim.checkpoint();
+    for (const args of [[0.7, 9], [0.5, -2], [0.3, 1.5], [2, 1], [0.7, 1, -1],
+                        manual ? [0.7, "auto"] : [0.7, 1, 0.5]]) {
+        assert.throws(() => control(...args), RangeError);
+        assert.deepEqual(sim.checkpoint(), checkpoint);
+    }
+    if (manual) {
+        assert.equal(power.converter, null);
+        control(0.2, 0);
+        sim.step(0.001);
+        near(sim.train.reaction(power.clutch), 0);
+        near(sim.train.state(power.input).speed, 0);
+        control(0.5, 1);
+    } else {
+        assert.equal(power.clutch, null);
+        assert.equal(sim.train.converterState(power.converter).torques.length, 3);
+        control(0.2, "auto");
+        assert.equal(selected().gear, 2);
+        assert.equal(selected().automatic, true);
+        control(0.2, -1);
+        assert.equal(selected().gear, -1);
+        control(0.5, "auto");
+        assert.equal(selected().gear, 1);
+    }
+    near(selected().ratio, manual ? 0.265 : 0.2);
+    near(sim.train.engineState(power.engine).throttle, 0.5);
+    for (let i = 0; i < 5; i++) sim.step(0.001);
+    near(sim.train.state(power.block).speed, 0);
+    assert.ok(sim.train.state(power.motor).speed > 0);
+    assert.ok(sim.train.state(power.input).speed > 0);
+    assert.ok(sim.train.state(drive).speed > 0);
+    assert.ok(Number.isFinite(sim.reaction(power.coupling)));
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    for (const system of [sim, replay]) {
+        system.controlShaftPowertrain(power, 0.3, manual ? 1 : "auto", manual ? 1 : 0);
+        system.step(0.001);
+        if (manual) near(system.train.reaction(power.clutch), 0);
+    }
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+}
+
 // Powertrain synchronization exchanges the last outputs, including after a shift.
 {
     const engine = JSON.stringify({

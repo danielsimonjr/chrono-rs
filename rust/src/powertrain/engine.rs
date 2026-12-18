@@ -3,7 +3,7 @@ use super::SimpleEngine;
 use crate::{shaft::lookup, vehicle_json::Object};
 use std::f64::consts::TAU;
 
-const RPM_TO_RAD_S: f64 = TAU / 60.;
+pub(super) const RPM_TO_RAD_S: f64 = TAU / 60.;
 
 #[derive(Clone, Debug)]
 pub enum EngineModel {
@@ -19,7 +19,7 @@ pub struct EngineMap {
     full: Vec<[f64; 2]>,
 }
 
-fn curve(pairs: &[[f64; 2]]) -> Option<Vec<[f64; 2]>> {
+pub(super) fn curve(pairs: &[[f64; 2]]) -> Option<Vec<[f64; 2]>> {
     if pairs.is_empty() {
         return None;
     }

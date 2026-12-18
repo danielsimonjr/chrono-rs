@@ -1,12 +1,16 @@
 // Copyright (c) 2014, 2023, 2024 projectchrono.org. BSD license, see LICENSE.
-//! Algebraic models from `src/chrono_vehicle`: ChEngineSimple,
+//! Algebraic and shaft models from `src/chrono_vehicle`: ChEngineSimple,
 //! ChAutomaticTransmissionSimpleCVT, ChPowertrainAssembly and ChSimpleDriveline.
 //! Speeds are in rad/s, torques in N·m and powers in W.
 
 mod configured;
 mod engine;
+mod shafts;
 pub use configured::{ConfiguredPowertrain, TransmissionModel};
 pub use engine::EngineModel;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use shafts::shaft_controls;
+pub use shafts::{ShaftPowertrain, ShaftPowertrainSpec};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SimpleEngine {

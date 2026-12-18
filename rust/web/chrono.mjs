@@ -1753,6 +1753,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(new Set(ids).size === n);
         return ids;
     }
+    function refreshTrain() {
+        counts.shafts = wasm.shaft_count();
+        counts.links = wasm.shaft_link_count();
+    }
     // Wheel shafts are left/right pairs in axle order.
     function addDriveline(model, chassis, axles) {
         const code = ["hmmwv", "mrole"].indexOf(model);
@@ -1780,8 +1784,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             groups: handles(3), differentials: handles(4), locks: handles(5),
             gears: handles(6), hangOn: hangOn < 0 ? undefined : hangOn,
         };
-        counts.shafts = wasm.shaft_count();
-        counts.links = wasm.shaft_link_count();
+        refreshTrain();
         return driveline;
     }
     return {
@@ -1802,6 +1805,31 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         gearboxReactions(id) {
             const [input, output, ...housing] = sample(wasm.gearbox_read, 5, index(id, 2 ** 31));
             return { input, output, housing };
+        },
+        addShaftPowertrain(chassis, drive, engineJSON, transmissionJSON) {
+            index(chassis, counts.bodies);
+            index(drive, counts.shafts);
+            writeText(wasm, engineJSON);
+            check(wasm.shaft_power_engine());
+            writeText(wasm, transmissionJSON);
+            check(wasm.shaft_power_install(chassis, drive));
+            refreshTrain();
+            const [motor, block, input, engine, converter, transmission, clutch, coupling] =
+                sample(wasm.shaft_power_id, 8);
+            return { motor, block, input, engine, converter: converter < 0 ? null : converter,
+                transmission, clutch: clutch < 0 ? null : clutch, coupling };
+        },
+        // A pressed clutch pedal disengages the manual clutch. Neutral always releases it.
+        controlShaftPowertrain(power, throttle, gear, clutchPedal = 0) {
+            const engine = index(power?.engine, 2 ** 31);
+            const transmission = index(power.transmission, 2 ** 31);
+            const converter = power.converter === null ? -1 : index(power.converter, 2 ** 31);
+            const clutch = power.clutch === null ? -1 : index(power.clutch, counts.links);
+            check((converter < 0) !== (clutch < 0));
+            check([throttle, clutchPedal].every(v => Number.isFinite(v) && v >= 0 && v <= 1));
+            check(gear === "auto" || (Number.isInteger(gear) && gear >= -1 && gear < 2 ** 31));
+            check(wasm.shaft_power_control(engine, transmission, converter, clutch,
+                throttle, gear === "auto" ? -2 : gear, clutchPedal));
         },
         addDriveline,
         addDrivelineJSON(chassis, axles, json) {
@@ -1906,8 +1934,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         checkpoint: () => saveCheckpoint(wasm, 4),
         restore(bytes) {
             counts.bodies = loadCheckpoint(wasm, 4, bytes);
-            counts.shafts = wasm.shaft_count();
-            counts.links = wasm.shaft_link_count();
+            refreshTrain();
         },
     };
 }

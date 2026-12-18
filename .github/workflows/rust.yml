@@ -1,9 +1,9 @@
 name: Rust and WebAssembly
 on:
   push:
-    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/**/*EngineSimple*.json', 'data/vehicle/**/*TransmissionSimple*.json', 'data/vehicle/duro/powertrain/*simple_map.json', 'data/vehicle/**/*Driveline*.json', 'data/vehicle/duro/drivelines/*.json', 'data/vehicle/Polaris/Polaris_4WD.json', 'data/vehicle/**/*BrakeShafts.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/**/*EngineShafts.json', 'data/vehicle/**/*TransmissionShafts.json', 'data/vehicle/**/*EngineSimple*.json', 'data/vehicle/**/*TransmissionSimple*.json', 'data/vehicle/duro/powertrain/*simple_map.json', 'data/vehicle/**/*Driveline*.json', 'data/vehicle/duro/drivelines/*.json', 'data/vehicle/Polaris/Polaris_4WD.json', 'data/vehicle/**/*BrakeShafts.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
   pull_request:
-    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/**/*EngineSimple*.json', 'data/vehicle/**/*TransmissionSimple*.json', 'data/vehicle/duro/powertrain/*simple_map.json', 'data/vehicle/**/*Driveline*.json', 'data/vehicle/duro/drivelines/*.json', 'data/vehicle/Polaris/Polaris_4WD.json', 'data/vehicle/**/*BrakeShafts.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/**/*EngineShafts.json', 'data/vehicle/**/*TransmissionShafts.json', 'data/vehicle/**/*EngineSimple*.json', 'data/vehicle/**/*TransmissionSimple*.json', 'data/vehicle/duro/powertrain/*simple_map.json', 'data/vehicle/**/*Driveline*.json', 'data/vehicle/duro/drivelines/*.json', 'data/vehicle/Polaris/Polaris_4WD.json', 'data/vehicle/**/*BrakeShafts.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
 permissions:
   contents: read
 jobs:
@@ -28,8 +28,7 @@ jobs:
           node rust/tests/grains.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm target
       - name: Prepare standalone package
         run: |
-          mkdir dist
-          cp data/vehicle/hmmwv/powertrain/HMMWV_EngineSimpleMap.json data/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleMap.json data/vehicle/hmmwv/powertrain/HMMWV_EngineSimple.json data/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleCVT.json data/vehicle/mtv/driveline/FMTV_Driveline4WD.json data/vehicle/mtv/brake/FMTV_BrakeShafts.json data/vehicle/generic/driveline/DrivelineSimple.json data/vehicle/truck/json/truck_DrivelineSimpleXWD.json data/vehicle/M113/driveline/M113_TrackDrivelineBDS.json data/vehicle/M113/driveline/M113_SimpleTrackDriveline.json data/vehicle/M113/brake/M113_TrackBrakeShafts.json data/vehicle/generic/brake/BrakeShafts.json target/native.bin data/robot/r2d2/r2d2.urdf data/robot/r2d2/meshes/l_finger*.dae data/robot/robosimian/rs.urdf data/robot/robosimian/stl/robosim_sled_coll.stl data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+          sh rust/package.sh
           cd dist
           node test.mjs chrono_rs.wasm
           node depth-camera.mjs chrono_rs.wasm ../labels.ppm ../normals.ppm > ../depth-camera.pgm
@@ -69,6 +68,8 @@ jobs:
           node cardan.mjs > ../cardan.csv
           node powertrain.mjs > ../powertrain.csv
           (cd .. && cargo run --locked --example powertrain -- powertrain.csv)
+          node shaft-powertrain.mjs chrono_rs.wasm ../shaft-powertrain.bin > ../shaft-powertrain.csv
+          (cd .. && cargo run --locked --example shaft_powertrain -- shaft-powertrain.bin shaft-powertrain.csv)
           node configured.mjs chrono_rs.wasm ../configured.bin > ../configured.csv
           (cd .. && cargo run --locked --example configured -- configured.bin configured.csv)
           node track.mjs chrono_rs.wasm ../track.bin > ../track.csv

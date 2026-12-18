@@ -23,7 +23,7 @@ pub struct ConverterState {
     pub wrong_direction: bool,
 }
 
-fn valid_map(map: &[[f64; 2]], positive: bool) -> bool {
+pub(crate) fn valid_map(map: &[[f64; 2]], positive: bool) -> bool {
     !map.is_empty()
         && map.iter().all(|&[x, y]| {
             (0.0..=1.0).contains(&x) && y.is_finite() && if positive { y > 0. } else { y >= 0. }

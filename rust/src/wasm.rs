@@ -205,6 +205,7 @@ mod dem;
 mod driveline;
 mod driving;
 mod sensors;
+mod shaft_powertrain;
 mod shafts;
 mod urdf;
 

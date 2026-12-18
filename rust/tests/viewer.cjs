@@ -42,8 +42,22 @@ const fs = require("node:fs");
         assert.equal(await time.textContent(), "0.001 s");
         // Load the packaged robot through browser fetch and exercise both solvers.
         const error = await page.evaluate(async () => {
-            const { parseUrdf, parseCollada, createHydraulic } = await import("./chrono.mjs");
+            const { parseUrdf, parseCollada, createHydraulic, createShaftCoupledSystem } = await import("./chrono.mjs");
             const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+            // Exercise the packaged JSON descriptions with a four-wheel driveline.
+            const vehicle = await createShaftCoupledSystem(source);
+            const chassis = vehicle.world.addBody({ fixed: true });
+            const wheels = Array.from({ length: 4 }, () => vehicle.train.addShaft({ inertia: 2 }));
+            const line = vehicle.addHmmwv4WD(chassis, wheels);
+            const engine = await (await fetch("./HMMWV_EngineShafts.json")).text();
+            const gearbox = await (await fetch("./HMMWV_AutomaticTransmissionShafts.json")).text();
+            const power = vehicle.addShaftPowertrain(chassis, line.drive, engine, gearbox);
+            vehicle.controlShaftPowertrain(power, 0.7, "auto");
+            for (let i = 0; i < 100; i++) vehicle.step(0.002);
+            const drive = vehicle.train.state(line.drive).speed;
+            if (!(drive > 0 && wheels.every(id => Math.abs(vehicle.train.state(id).speed + 0.2 * drive) < 1e-7))) {
+                throw Error("unexpected wheel speeds");
+            }
             const cylinder = await createHydraulic(source);
             const motion = cylinder.step(cylinder.initial(), 0.6, 0.0001, { mass: 150 });
             if (!(motion.spool > 0 && motion.speed < 0)) throw Error("invalid hydraulic step");

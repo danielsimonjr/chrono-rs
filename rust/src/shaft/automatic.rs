@@ -20,6 +20,25 @@ pub struct Automatic {
     pub output_torque: f64,
 }
 
+pub(crate) fn valid_parameters(
+    forward: &[f64],
+    reverse: f64,
+    downshift: f64,
+    upshift: f64,
+    latency: f64,
+) -> bool {
+    !forward.is_empty()
+        && forward.len() <= i32::MAX as usize
+        && forward.iter().all(|r| r.is_finite() && *r > 0.)
+        && reverse.is_finite()
+        && reverse < 0.
+        && downshift >= 0.
+        && downshift < upshift
+        && upshift.is_finite()
+        && latency.is_finite()
+        && latency >= 0.
+}
+
 impl Automatic {
     pub fn valid(&self, count: usize) -> bool {
         let [a, b, c] = self.shafts;
@@ -29,16 +48,13 @@ impl Automatic {
             && a != b
             && b != c
             && a != c
-            && !self.forward.is_empty()
-            && self.forward.len() <= i32::MAX as usize
-            && self.forward.iter().all(|r| r.is_finite() && *r > 0.)
-            && self.reverse.is_finite()
-            && self.reverse < 0.
-            && self.downshift >= 0.
-            && self.downshift < self.upshift
-            && self.upshift.is_finite()
-            && self.latency.is_finite()
-            && self.latency >= 0.
+            && valid_parameters(
+                &self.forward,
+                self.reverse,
+                self.downshift,
+                self.upshift,
+                self.latency,
+            )
             && self.elapsed.is_finite()
             && self.elapsed >= 0.
             && self.output_torque.is_finite()
