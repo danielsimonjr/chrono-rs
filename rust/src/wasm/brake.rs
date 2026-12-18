@@ -1,6 +1,51 @@
-//! Shaft brake installation in the coupled rigid-body and shaft system.
+//! Simple hub brakes and shaft brakes for the coupled system.
 use super::{coupled::COUPLINGS, geometry::INPUT, shafts::TRAIN, WORLD};
-use crate::brake::{clutch_limit, BrakeSpec};
+use crate::brake::{brake_state, clutch_limit, set_braking, BrakeSpec, SimpleBrakeSpec};
+
+#[no_mangle]
+pub extern "C" fn joint_count() -> usize {
+    WORLD.with_borrow(|world| world.joints.len())
+}
+
+/// Install a simple brake on an existing revolute joint.
+#[no_mangle]
+pub extern "C" fn simple_brake_json(hub: usize, can_lock: u32) -> i32 {
+    let can_lock = match can_lock {
+        0 => false,
+        1 => true,
+        _ => return -1,
+    };
+    let spec =
+        INPUT.with_borrow(|bytes| SimpleBrakeSpec::from_json(std::str::from_utf8(bytes).ok()?));
+    let Some(spec) = spec else {
+        return -1;
+    };
+    WORLD.with_borrow_mut(|world| {
+        spec.install(world, hub, can_lock)
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(-1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn simple_brake_set(id: usize, braking: f64) -> bool {
+    WORLD.with_borrow_mut(|world| set_braking(world, id, braking))
+}
+
+#[no_mangle]
+pub extern "C" fn simple_brake_read(id: usize, field: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        let Some(state) = brake_state(world, id) else {
+            return f64::NAN;
+        };
+        match field {
+            0 => state.modulation,
+            1 => state.capacity,
+            2 => f64::from(state.locked),
+            _ => f64::NAN,
+        }
+    })
+}
 
 fn install(spec: BrakeSpec, body: usize, axle: usize) -> i32 {
     WORLD.with_borrow(|world| {

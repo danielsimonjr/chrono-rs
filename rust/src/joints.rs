@@ -432,6 +432,7 @@ pub(crate) fn project(
     if let Some(extra) = &mut shafts {
         extra.append(previous, &mut inv, &mut free, &mut constraints)?;
     }
+    const TOLERANCE: f64 = 1e-10;
     let solution = if let Some((material, hits)) = contacts {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
@@ -460,7 +461,7 @@ pub(crate) fn project(
     } else {
         match solver {
             Solver::Psor => Psor {
-                tolerance: 1e-10,
+                tolerance: TOLERANCE,
                 // A sticking clutch can couple several gear stages to a light
                 // brake shaft. Allow extra sweeps at the same residual tolerance.
                 max_iterations: if shafts.is_some() { 4096 } else { 768 },
@@ -468,6 +469,7 @@ pub(crate) fn project(
             }
             .solve(&inv, &free, &mut constraints),
             Solver::BarzilaiBorwein => Bb {
+                tolerance: TOLERANCE,
                 max_iterations: 256,
                 ..Bb::default()
             }
@@ -478,20 +480,22 @@ pub(crate) fn project(
     // Near-redundant contact rows on stacked faces can stall at a few
     // nanometres per second. Aim for 1e-9 and reject residuals above
     // 1e-7 after the full sweep budget. Joint-only solves keep their own bound.
-    if !solution.converged && (contacts.is_none() || solution.max_violation > 1e-7) {
+    let velocity = if solution.converged || (contacts.is_some() && solution.max_violation <= 1e-7) {
+        solution.velocity
+    } else if shafts.is_some() && contacts.is_none() {
+        // Locking all wheel hubs through two stages of reduction can slow
+        // projected iteration. Keep the same residual bound on the correction.
+        crate::solver::refine(&inv, &free, &mut constraints, TOLERANCE).ok_or(())?
+    } else {
         return Err(());
-    }
+    };
     if let Some(extra) = shafts {
-        extra.finish(
-            &solution.velocity[6 * bodies.len()..],
-            &constraints[start..],
-            dt,
-        )?;
+        extra.finish(&velocity[6 * bodies.len()..], &constraints[start..], dt)?;
     }
     for ((body, old), v) in bodies
         .iter_mut()
         .zip(previous)
-        .zip(solution.velocity.chunks_exact(6))
+        .zip(velocity.chunks_exact(6))
     {
         if !body.fixed {
             let velocity = Vec3::new(v[0], v[1], v[2]);

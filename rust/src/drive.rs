@@ -1,5 +1,5 @@
 //! Velocity constraints following ChLinkMotorRotationSpeed,
-//! ChLinkMotorLinearSpeed, ChLinkLockGear and ChLinkMateRackPinion.
+//! ChLinkMotorLinearSpeed, ChLinkLockBrake, ChLinkLockGear and ChLinkMateRackPinion.
 //! A drive contributes one scalar equation. Add a revolute or prismatic
 //! joint separately to constrain the remaining degrees of freedom.
 
@@ -12,6 +12,11 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Rotation,
+    Brake {
+        max_torque: f64,
+        modulation: f64,
+        can_lock: bool,
+    },
     Linear {
         local_b: Vec3,
     },
@@ -25,6 +30,16 @@ enum Kind {
         pressure: f64,
         helix: f64,
     },
+}
+
+/// Commanded state of a brake on a revolute joint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrakeState {
+    pub modulation: f64,
+    /// Commanded sliding torque magnitude in N·m.
+    pub capacity: f64,
+    /// A locked brake may exert more than the sliding torque.
+    pub locked: bool,
 }
 
 /// Motor axes follow body A. Gear axes follow their respective bodies.
@@ -135,7 +150,60 @@ impl Drive {
         })
     }
 
-    /// Returns false without changing the drive for gears or nonfinite speeds.
+    /// Apply a ChLinkLockBrake torque to B relative to A. The supplied
+    /// world axis follows A. The brake starts released. With locking enabled
+    /// a command above 0.99 enforces zero relative spin without a torque cap.
+    pub fn brake(
+        a: usize,
+        b: usize,
+        world_axis: Vec3,
+        max_torque: f64,
+        can_lock: bool,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        if !max_torque.is_finite() || max_torque <= 0. {
+            return None;
+        }
+        let mut drive = Self::rotation(a, b, world_axis, 0., None, bodies)?;
+        drive.kind = Kind::Brake {
+            max_torque,
+            modulation: 0.,
+            can_lock,
+        };
+        Some(drive)
+    }
+
+    /// Set the brake command from zero to one. Other drives are unchanged.
+    pub fn set_braking(&mut self, command: f64) -> bool {
+        let Kind::Brake { modulation, .. } = &mut self.kind else {
+            return false;
+        };
+        if !(0.0..=1.).contains(&command) {
+            return false;
+        }
+        *modulation = command;
+        true
+    }
+
+    /// Read the command. The signed effort is available after stepping
+    /// with [crate::physics::System::drive_reaction].
+    pub fn brake_state(&self) -> Option<BrakeState> {
+        let Kind::Brake {
+            max_torque,
+            modulation,
+            can_lock,
+        } = self.kind
+        else {
+            return None;
+        };
+        Some(BrakeState {
+            modulation,
+            capacity: max_torque * modulation,
+            locked: can_lock && modulation > 0.99,
+        })
+    }
+
+    /// Returns false without changing the drive for non-motors or nonfinite speeds.
     pub fn set_speed(&mut self, speed: f64) -> bool {
         if !speed.is_finite() || !matches!(self.kind, Kind::Rotation | Kind::Linear { .. }) {
             return false;
@@ -178,7 +246,9 @@ impl Drive {
                 jac.extend(components(b, direction));
                 (angular_a, angular_b)
             }
-            Kind::Rotation => (-self.axis_a, second.rotation.conjugate().rotate(n)),
+            Kind::Rotation | Kind::Brake { .. } => {
+                (-self.axis_a, second.rotation.conjugate().rotate(n))
+            }
             Kind::Linear { local_b } => {
                 jac.extend(components(a, -n));
                 jac.extend(components(b, n));
@@ -194,7 +264,29 @@ impl Drive {
         };
         jac.extend(components(a + 3, angular_a));
         jac.extend(components(b + 3, angular_b));
-        let row = if let Some(limit) = self.limit {
+        let row = if let Some(BrakeState {
+            capacity: torque,
+            locked: false,
+            ..
+        }) = self.brake_state()
+        {
+            // ChLinkLockBrake samples the speed before the step, with the
+            // positive direction at exactly zero. Equal bounds prescribe that
+            // signed impulse even when it takes the wheel through zero speed.
+            let spin = |i: usize| {
+                if previous[i].fixed {
+                    0.
+                } else {
+                    previous[i].angular_velocity.dot(n)
+                }
+            };
+            let slip = spin(self.b) - spin(self.a);
+            let impulse = if slip > 0. { -torque } else { torque } * dt;
+            if !slip.is_finite() || !impulse.is_finite() {
+                return Err(());
+            }
+            Constraint::bounded(jac, 0., impulse, impulse)
+        } else if let Some(limit) = self.limit {
             let bound = limit * dt;
             if !bound.is_finite() {
                 return Err(());

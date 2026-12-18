@@ -24,6 +24,16 @@ impl Drive {
         }
         match self.kind {
             Kind::Rotation => w.u8(0),
+            Kind::Brake {
+                max_torque,
+                modulation,
+                can_lock,
+            } => {
+                w.u8(5)?;
+                w.f64(max_torque)?;
+                w.f64(modulation)?;
+                w.bool(can_lock)
+            }
             Kind::Linear { local_b } => {
                 w.u8(1)?;
                 w.vec3(local_b)
@@ -101,6 +111,18 @@ impl Drive {
                     radius,
                     pressure,
                     helix,
+                }
+            }
+            5 if speed == 0. && limit.is_none() => {
+                let max_torque = r.f64()?;
+                let modulation = r.f64()?;
+                if max_torque <= 0. || !(0.0..=1.).contains(&modulation) {
+                    return None;
+                }
+                Kind::Brake {
+                    max_torque,
+                    modulation,
+                    can_lock: r.bool()?,
                 }
             }
             _ => return None,
@@ -236,6 +258,44 @@ mod tests {
             let bytes = rack_record(Some(angles));
             let mut r = Reader::new(&bytes, *b"TEST").unwrap();
             assert_eq!(Drive::read(&mut r, &bodies), None);
+        }
+    }
+
+    #[test]
+    fn brake_records_validate_commands_and_motor_fields() {
+        let bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::Y).unwrap(),
+        ];
+        let mut brake = Drive::brake(0, 1, Vec3::X, 500., true, &bodies).unwrap();
+        assert!(brake.set_braking(1.));
+        assert!(!brake.set_speed(0.));
+        assert_eq!(restore(brake, &bodies), Some(brake));
+        let kind = |max_torque, modulation| Kind::Brake {
+            max_torque,
+            modulation,
+            can_lock: true,
+        };
+        for invalid in [
+            Drive { speed: 1., ..brake },
+            Drive {
+                limit: Some(1.),
+                ..brake
+            },
+            Drive {
+                kind: kind(0., 1.),
+                ..brake
+            },
+            Drive {
+                kind: kind(1., -0.1),
+                ..brake
+            },
+            Drive {
+                kind: kind(1., 1.1),
+                ..brake
+            },
+        ] {
+            assert!(restore(invalid, &bodies).is_none());
         }
     }
 

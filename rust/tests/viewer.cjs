@@ -52,11 +52,24 @@ const fs = require("node:fs");
             const engine = await (await fetch("./HMMWV_EngineShafts.json")).text();
             const gearbox = await (await fetch("./HMMWV_AutomaticTransmissionShafts.json")).text();
             const power = vehicle.addShaftPowertrain(chassis, line.drive, engine, gearbox);
+            const pad = await (await fetch("./HMMWV_BrakeSimple_Front.json")).text();
+            const brakes = wheels.map(shaft => {
+                const wheel = vehicle.world.addBody({ mass: 1 });
+                const hub = vehicle.world.addRevolute(chassis, wheel, [0, 0, 0], [0, 1, 0]);
+                vehicle.coupleRotation(shaft, wheel, [0, -1, 0]);
+                return vehicle.world.addSimpleBrake(hub, pad, true);
+            });
             vehicle.controlShaftPowertrain(power, 0.7, "auto");
             for (let i = 0; i < 100; i++) vehicle.step(0.002);
             const drive = vehicle.train.state(line.drive).speed;
             if (!(drive > 0 && wheels.every(id => Math.abs(vehicle.train.state(id).speed + 0.2 * drive) < 1e-7))) {
                 throw Error("unexpected wheel speeds");
+            }
+            for (const brake of brakes) vehicle.world.setBraking(brake, 1);
+            for (let i = 0; i < 5; i++) vehicle.step(0.002);
+            if (!wheels.every(id => Math.abs(vehicle.train.state(id).speed) < 1e-7) ||
+                !brakes.every(id => vehicle.world.driveReaction(id) < 0)) {
+                throw Error("unexpected locked hub response");
             }
             const cylinder = await createHydraulic(source);
             const motion = cylinder.step(cylinder.initial(), 0.6, 0.0001, { mass: 150 });

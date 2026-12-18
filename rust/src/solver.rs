@@ -6,6 +6,8 @@
 //! coulomb module handles grouped contact rows with a friction disk.
 
 mod bb;
+mod refine;
+pub(crate) use refine::refine;
 pub mod coulomb;
 pub use bb::Bb;
 

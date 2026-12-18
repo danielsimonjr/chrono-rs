@@ -700,20 +700,78 @@ for (const model of ["hmmwv", "mrole"]) {
 }
 
 // Packaged examples keep the vehicle files beside the JS module.
-async function powertrainFile(vehicle, file) {
+async function vehiclePartFile(vehicle, folder, file) {
     try {
         return await readFile(new URL(file, import.meta.url), "utf8");
     } catch (error) {
         if (error.code !== "ENOENT") throw error;
-        return readFile(new URL(`../../data/vehicle/${vehicle}/powertrain/${file}`, import.meta.url), "utf8");
+        return readFile(new URL(`../../data/vehicle/${vehicle}/${folder}/${file}`, import.meta.url), "utf8");
+    }
+}
+
+for (const tracked of [false, true]) {
+    const spec = tracked
+        ? await vehiclePartFile("M113", "brake", "M113_TrackBrakeSimple.json")
+        : await vehiclePartFile("hmmwv", "brake", "HMMWV_BrakeSimple_Front.json");
+    const maxTorque = tracked ? 10000 : 4000;
+    const world = await createSystem(module);
+    const a = world.addBody({}), b = world.addBody({});
+    const hub = world.addRevolute(a, b, [0, 0, 0], [0, 0, 1]);
+    assert.equal(hub, 0);
+    assert.throws(() => world.addSimpleBrake(hub, "{}"), RangeError);
+    assert.throws(() => world.addSimpleBrake(hub + 1, spec), RangeError);
+    assert.throws(() => world.addSimpleBrake(hub, spec, 1), RangeError);
+    if (tracked) assert.throws(() => world.addSimpleBrake(hub, spec, true), RangeError);
+    const brake = tracked ? world.addSimpleBrake(hub, spec) : world.addSimpleBrake(hub, spec, true);
+    assert.equal(brake, 1);
+    assert.throws(() => world.addSimpleBrake(brake, spec), RangeError);
+    assert.throws(() => world.brakeState(hub), RangeError);
+    assert.throws(() => world.setBraking(hub, 1), RangeError);
+    for (const value of [-1, 1.1, NaN, Infinity]) {
+        assert.throws(() => world.setBraking(brake, value), RangeError);
+    }
+    assert.deepEqual(world.brakeState(brake), { modulation: 0, capacity: 0, locked: false });
+    world.setBraking(brake, 0.5);
+    // Both bodies spin forward. Torque on B depends on the difference B - A.
+    for (const speed of [30, 10, 20]) {
+        world.setAngularVelocity(a, [0, 0, 20]);
+        world.setAngularVelocity(b, [0, 0, speed]);
+        world.step(0.0001);
+        const torque = speed > 20 ? -maxTorque / 2 : maxTorque / 2;
+        near(world.driveReaction(brake), torque);
+        near(world.state(a).angularVelocity[2], 20 - torque * 0.0001);
+        near(world.state(b).angularVelocity[2], speed + torque * 0.0001);
+    }
+    world.setBraking(brake, 0.99);
+    assert.equal(world.brakeState(brake).locked, false);
+    world.setBraking(brake, 1);
+    const applied = { modulation: 1, capacity: maxTorque, locked: !tracked };
+    assert.deepEqual(world.brakeState(brake), applied);
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    assert.deepEqual(copy.brakeState(brake), applied);
+    for (const scene of [world, copy]) {
+        scene.step(0.0001);
+        if (!tracked) near(scene.state(a).angularVelocity[2], scene.state(b).angularVelocity[2]);
+        scene.setBraking(brake, 0);
+        assert.equal(scene.brakeState(brake).locked, false);
+    }
+    assert.deepEqual(copy.checkpoint(), world.checkpoint());
+    if (!tracked) {
+        const wheel = copy.addBody({});
+        const nextHub = copy.addRevolute(a, wheel, [0, 0, 0], [0, 0, 1]);
+        assert.equal(nextHub, 2);
+        const unlocked = copy.addSimpleBrake(nextHub, spec);
+        copy.setBraking(unlocked, 1);
+        assert.equal(copy.brakeState(unlocked).locked, false);
     }
 }
 
 for (const manual of [false, true]) {
-    const engine = await powertrainFile("hmmwv", "HMMWV_EngineShafts.json");
+    const engine = await vehiclePartFile("hmmwv", "powertrain", "HMMWV_EngineShafts.json");
     const transmission = manual
-        ? await powertrainFile("sedan", "Sedan_ManualTransmissionShafts.json")
-        : await powertrainFile("hmmwv", "HMMWV_AutomaticTransmissionShafts.json");
+        ? await vehiclePartFile("sedan", "powertrain", "Sedan_ManualTransmissionShafts.json")
+        : await vehiclePartFile("hmmwv", "powertrain", "HMMWV_AutomaticTransmissionShafts.json");
     const sim = await createShaftCoupledSystem(module);
     const chassis = sim.world.addBody({ fixed: true });
     const drive = sim.train.addShaft({ inertia: 1 });

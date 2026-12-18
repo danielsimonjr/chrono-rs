@@ -340,6 +340,25 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         addSpherical(a, b, point) { check(wasm.anchored_joint(0, id(a), id(b), ...vector(point), 0, 0, 0)); },
         addRevolute(a, b, point, axis) {
             check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
+            return wasm.joint_count() - 1;
+        },
+        // Attach a BrakeSimple or TrackBrakeSimple to an existing revolute joint.
+        addSimpleBrake(hub, jsonText, canLock = false) {
+            index(hub, wasm.joint_count());
+            check(typeof canLock === "boolean");
+            writeText(wasm, jsonText);
+            const handle = wasm.simple_brake_json(hub, canLock);
+            check(handle >= 0);
+            return handle;
+        },
+        setBraking(handle, braking) {
+            check(Number.isFinite(braking) && braking >= 0 && braking <= 1);
+            check(wasm.simple_brake_set(index(handle, wasm.joint_count()), braking));
+        },
+        brakeState(handle) {
+            const [modulation, capacity, locked] =
+                sample(wasm.simple_brake_read, 3, index(handle, wasm.joint_count()));
+            return { modulation, capacity, locked: Boolean(locked) };
         },
         addPointLine(a, b, point, axis) {
             check(wasm.anchored_joint(4, id(a), id(b), ...vector(point), ...vector(axis)));

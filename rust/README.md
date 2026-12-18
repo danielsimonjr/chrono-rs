@@ -407,6 +407,23 @@ Run `node crank.mjs > crank.csv` in the package for one complete revolution of a
 - Motors and gears return joint handles. Use `setMotorSpeed(handle, speed)` before stepping to change a motor target. After stepping, `driveReaction(handle)` reports the signed effort on B in N or N·m along its positive drive direction. Discard handles on reset.
 - `await createPid(source, kp, ki, kd)` provides `update(error, time)`, `terms()`, `setGains(kp, ki, kd)` and `reset()`. Supply absolute simulation time in seconds. Repeated times reuse the previous output, initially zero. A backward timestamp clears the history. The three weighted terms use trapezoidal integration and a backward difference. Apply actuator limits separately.
 
+### Wheel and track hub brakes
+
+Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use
+
+```js
+const hub = world.addRevolute(mount, wheel, center, [0, 1, 0]);
+const brake = world.addSimpleBrake(hub, brakeJSON, true);
+world.setBraking(brake, 0.25);
+```
+
+- Pass the text of a `BrakeSimple` or `TrackBrakeSimple` definition. Omit the third argument for an unlocked brake. Track brakes always run unlocked. A brake adds no shaft inertia.
+- The command ranges from 0 to 1. Use `world.brakeState(brake)` for the current `modulation`, sliding torque `capacity` in N·m and `locked` flag. After a step, read `world.driveReaction(brake)` for the signed torque on the second body. A wheel with locking enabled enforces zero relative spin when the command exceeds 0.99. The locking impulse can exceed the sliding torque rating.
+- An unlocked brake samples relative spin at the beginning of each step. As in ChLinkLockBrake, positive spin gives negative torque and zero or negative spin gives positive torque. This can reverse the wheel during a step and cause oscillation near rest. Use a shaft brake for friction that can hold at rest up to a specified torque.
+- In Rust, call `brake::SimpleBrakeSpec::from_json`, then `install` with the hub joint index. Use `brake::set_braking` and `brake::brake_state` with the returned brake joint index. Both joint indices survive checkpoint restore.
+
+Run `node simple-brake.mjs chrono_rs.wasm hub.bin > hub.csv` in the package with a fresh checkpoint filename. The HMMWV hub slides, locks under load and then spins in reverse after release. Compare with Rust using `cargo run --locked --example simple_brake -- path/to/hub.bin path/to/hub.csv` from the repository root.
+
 ### Rack tooth forces
 
 The optional angles use radians. Supply a pressure angle from zero up to but excluding π/2 and a signed helix angle strictly between −π/2 and π/2. In Rust, call `with_rack_angles(pressure, helix)` on the drive returned by `Drive::rack_pinion`. The helix parameter follows the sign of Chrono’s `SetPitchAngle`.
@@ -1156,6 +1173,7 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
   - Each component reads the other’s previous output, following ChPowertrainAssembly. The first shaft torque is zero. Automatic shifts use the previous motor speed and move at most one gear per call. Map engines clamp speed to their operating range. Map transmissions use a negative reverse ratio and Chrono’s neutral ratio of 10²⁰. CVT ratios stay positive and the drive mode sets torque direction. `power.reset()` restores first gear and clears both cached outputs.
 - Run `node powertrain.mjs > powertrain.csv` for a prescribed speed sweep through all six HMMWV gears and back down under engine braking. Compare the 641 samples with native Rust using `cargo run --locked --example powertrain -- path/to/powertrain.csv` from the repository root.
 - `await createShaftCoupledSystem(source, gravity = [0, 0, 0])` exposes a rigid `world` and a shaft `train`. Use the parent system for `step(dt)`, `checkpoint()` and `restore(bytes)`. Each step solves the shaft links, body joints, couplings and any NSC contacts together. Native Rust provides `coupled::Couplings` with `add` and `step` taking the two models.
+- If projected iteration stalls on a shaft-coupled system with up to 256 scalar constraints and no non-smooth contacts, the solver tries one correction. It fixes impulses at their current bounds and solves for the others using a scaled Cholesky factorization. If constraints are redundant, as with locked hubs and differentials, it tries MINRES. Individual reactions may be nonunique in that case. A correction must satisfy the original impulse bounds and residual tolerance. Failure leaves both models unchanged.
 - Use `const power = system.addShaftPowertrain(chassis, drive, engineJSON, transmissionJSON)` on a coupled system. Supply an existing shaft such as `line.drive` and the text of an `EngineShafts` file paired with `AutomaticTransmissionShafts` or `ManualTransmissionShafts`. In Rust use `powertrain::ShaftPowertrainSpec::from_json` and `install`.
   - The engine and transmission share a motor shaft and a housing aligned with chassis-local X. The solver adds the two motor inertias, the two housing inertias and the transmission’s driveshaft inertia to their respective shafts. It initializes the motor and input in first gear at the current drive speed, with zero throttle. Any external drive torque persists, so clear a previously prescribed engine torque before stepping.
   - Call `system.controlShaftPowertrain(power, throttle, gear, clutchPedal = 0)` with fractions from zero to one. Use `"auto"` to engage forward automatic shifting or specify a gear number for either transmission. Reverse is −1, neutral is 0 and first is 1. The manual clutch opens in neutral or with the pedal fully depressed. Leave the pedal at zero for an automatic. Rust’s `power.set_controls(&mut train, throttle, gear, clutch_pedal)` takes `None` for automatic shifting or `Some(number)` for a selected gear.

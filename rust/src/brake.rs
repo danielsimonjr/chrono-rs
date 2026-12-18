@@ -1,5 +1,5 @@
-//! Vehicle brakes following ChBrakeShafts and ChTrackBrakeShafts.
-//! A clutch connects the axle to a shaft that rotates with the brake mount.
+//! Vehicle brakes on a rotating shaft or a rigid revolute hub.
+//! For a shaft brake a clutch connects the axle to a shaft that rotates with the brake mount.
 //! Both the clutch and the mount constraint participate in the coupled solve.
 use crate::{
     coupled::{Coupling, Couplings},
@@ -9,6 +9,9 @@ use crate::{
 };
 
 mod json;
+mod simple;
+pub use crate::drive::BrakeState;
+pub use simple::{brake_state, set_braking, SimpleBrakeSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BrakeSpec {
