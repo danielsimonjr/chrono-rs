@@ -324,8 +324,7 @@ export async function createThermalMesh(source) {
     };
 }
 
-export async function solveFrame(source, nodes, beams) {
-    const wasm = await instantiate(source);
+function buildFrame(wasm, nodes, beams) {
     for (const { position, fixed = false, force = [0, 0, 0], torque = [0, 0, 0] } of nodes) {
         check(typeof fixed === "boolean");
         wasm.frame_node(...vector(position), fixed, ...vector(force), ...vector(torque));
@@ -334,11 +333,80 @@ export async function solveFrame(source, nodes, beams) {
         check([ea, gj, eiy, eiz].every(Number.isFinite));
         wasm.frame_beam(index(a, nodes.length), index(b, nodes.length), ...vector(up), ea, gj, eiy, eiz);
     }
+}
+
+export async function solveFrame(source, nodes, beams) {
+    const wasm = await instantiate(source);
+    buildFrame(wasm, nodes, beams);
     check(wasm.frame_solve());
     return nodes.map((_, i) => {
         const data = sample(wasm.frame_read, 6, i);
         return { translation: data.slice(0, 3), rotation: data.slice(3) };
     });
+}
+
+// The input allocation can grow Wasm memory. Take a view only afterwards.
+function motionInput(wasm, ...vectors) {
+    const size = vectors.reduce((n, v) => n + v.length, 0);
+    const offset = wasm.motion_input(size) >>> 0;
+    check(offset !== 0);
+    const view = new Float64Array(wasm.memory.buffer, offset, size);
+    let start = 0;
+    for (const v of vectors) {
+        check(Array.from(v).every(Number.isFinite));
+        view.set(v, start);
+        start += v.length;
+    }
+}
+
+export async function createDynamics(source, { nodes, beams, tetrahedra, modes = 0 }) {
+    check(Array.isArray(nodes) && (Array.isArray(beams) !== Array.isArray(tetrahedra)));
+    const solid = Array.isArray(tetrahedra);
+    const stride = solid ? 3 : 6;
+    const dofs = stride * nodes.filter(node => !node.fixed).length;
+    check(dofs > 0 && dofs <= 256 && Number.isInteger(modes) && modes >= 0 && modes <= dofs);
+    const wasm = await instantiate(source);
+    buildFrame(wasm, nodes, solid ? [] : beams);
+    if (solid) {
+        for (const { ids, young, poisson, density } of tetrahedra) {
+            check([young, poisson, density].every(Number.isFinite));
+            wasm.motion_tetra(...corners(ids, nodes.length), young, poisson, density);
+        }
+    } else {
+        check(beams.length > 0);
+        motionInput(wasm, beams.map(b => b.massPerLength), beams.map(b => b.polarInertiaPerLength));
+    }
+    check(wasm.motion_assemble(solid, modes) === dofs);
+    const values = modes ? geometryResult(wasm, (dofs + 1) * modes) : [];
+    const zero = new Float64Array(dofs);
+    const loads = [];
+    for (const { fixed, force = [0, 0, 0], torque = [0, 0, 0] } of nodes) {
+        if (solid) check(vector(torque).every(x => x === 0));
+        if (!fixed) loads.push(...force, ...(solid ? [] : torque));
+    }
+    return {
+        dofs,
+        modes: Array.from({ length: modes }, (_, i) => {
+            const start = i * (dofs + 1);
+            return { frequency: values[start], shape: values.slice(start + 1, start + 1 + dofs) };
+        }),
+        initialize({ dt, alpha = 0, beta = 0, retain = 0, displacement = zero, velocity = zero, load = loads }) {
+            check([dt, alpha, beta].every(Number.isFinite) && Number.isInteger(retain) && retain >= 0 && retain <= modes);
+            check([displacement, velocity, load].every(v => v?.length === dofs));
+            motionInput(wasm, displacement, velocity, load);
+            check(wasm.motion_start(dt, alpha, beta, retain));
+        },
+        step(load = loads) {
+            check(load?.length === dofs);
+            motionInput(wasm, load);
+            check(wasm.motion_step());
+        },
+        state() {
+            const data = geometryResult(wasm, wasm.motion_state());
+            const part = i => data.subarray(1 + i * dofs, 1 + (i + 1) * dofs);
+            return { time: data[0], displacement: part(0), velocity: part(1), acceleration: part(2) };
+        },
+    };
 }
 
 // A coupled system exposes just one clock and step operation.

@@ -34,6 +34,7 @@ jobs:
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
           node crank.mjs > ../crank.csv
+          node modes.mjs > ../modes.csv
           node resume.mjs ../target/replay.bin > ../replay.csv
           cmp ../target/wasm.bin ../target/replay.bin
       - uses: actions/upload-artifact@v4

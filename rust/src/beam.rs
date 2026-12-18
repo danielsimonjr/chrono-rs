@@ -1,4 +1,4 @@
-//! Static, small-displacement Euler–Bernoulli frames, based on
+//! Small-displacement Euler–Bernoulli frames, based on
 //! `ChElementBeamEuler::ComputeStiffnessMatrix` in src/chrono/fea.
 //! Straight, prismatic beams with centered sections and rigid nodal joints.
 //! Neglects transverse shear, geometric stiffness and section offsets.
@@ -45,12 +45,24 @@ pub struct Displacement {
 pub enum Error {
     InvalidNode(usize),
     InvalidBeam(usize),
+    InvalidMassData,
+    TooManyDofs,
     Unrestrained,
     Solve(LinearError),
 }
 
+type Matrix12 = [[f64; 12]; 12];
+
+#[derive(Clone, Copy)]
+struct Basis {
+    length: f64,
+    x: Vec3,
+    y: Vec3,
+    z: Vec3,
+}
+
 impl Beam {
-    fn stiffness(&self, nodes: &[Node]) -> Option<[[f64; 12]; 12]> {
+    fn basis(&self, nodes: &[Node]) -> Option<Basis> {
         let delta = nodes.get(self.b)?.position - nodes.get(self.a)?.position;
         let length = delta.norm();
         let up_norm = self.up.norm();
@@ -69,6 +81,11 @@ impl Beam {
         }
         let z = normal.normalized();
         let y = z.cross(x);
+        Some(Basis { length, x, y, z })
+    }
+
+    fn stiffness(&self, basis: Basis) -> Matrix12 {
+        let Basis { length, x, y, z } = basis;
         let mut k = [[0.0; 12]; 12];
 
         // Rank-one terms for deformations in world DOFs [u_a, θ_a, u_b, θ_b].
@@ -95,8 +112,119 @@ impl Beam {
             );
             add(ei / length, [zero, -axis, zero, axis]);
         }
-        Some(k)
+        k
     }
+}
+
+impl Basis {
+    fn mass(self, density: f64, polar: f64) -> Matrix12 {
+        let Self { length: l, x, y, z } = self;
+        let mut mass = [[0.; 12]; 12];
+        // Each entry of the 4x4 scalar Gram matrix multiplies the outer
+        // product of two directions in [u_a, theta_a, u_b, theta_b].
+        let mut add = |scale: f64, directions: [Vec3; 4], gram: [[f64; 4]; 4]| {
+            let axes = directions.map(|v| [v.x, v.y, v.z]);
+            let projections = axes.as_flattened();
+            for i in 0..12 {
+                for j in i..12 {
+                    mass[i][j] += scale * gram[i / 3][j / 3] * projections[i] * projections[j];
+                    mass[j][i] = mass[i][j];
+                }
+            }
+        };
+        // Linear interpolation of axial translation and twist. The two
+        // active directions in each field give the usual [2,1;1,2] block.
+        let linear = [
+            [2., 0., 1., 0.],
+            [0., 2., 0., 1.],
+            [1., 0., 2., 0.],
+            [0., 1., 0., 2.],
+        ];
+        let zero = Vec3::ZERO;
+        add(density * l / 6., [x, zero, x, zero], linear);
+        add(polar * l / 6., [zero, x, zero, x], linear);
+
+        // Exact integral of the cubic Hermite displacement shape functions.
+        // The slope is theta_z in the y plane and -theta_y in the z plane.
+        let ll = l * l;
+        let bending = [
+            [156., 22. * l, 54., -13. * l],
+            [22. * l, 4. * ll, 13. * l, -3. * ll],
+            [54., 13. * l, 156., -22. * l],
+            [-13. * l, -3. * ll, -22. * l, 4. * ll],
+        ];
+        add(density * l / 420., [y, z, y, z], bending);
+        add(density * l / 420., [z, -y, z, -y], bending);
+        mass
+    }
+}
+
+/// Assemble dense row-major (stiffness, consistent mass) matrices for up to
+/// 256 free DOFs. Each unclamped node contributes world XYZ translations
+/// followed by world XYZ rotations in input order. Floating components retain
+/// rigid-body modes. Nodal loads do not participate in free vibration.
+///
+/// Supply positive mass per length (kg/m) and polar mass moment per length
+/// (kg m) for each beam. The consistent mass includes axial motion, twist
+/// and transverse bending. Transverse rotary inertia is neglected.
+pub fn assemble(
+    nodes: &[Node],
+    beams: &[Beam],
+    mass_per_length: &[f64],
+    polar_inertia_per_length: &[f64],
+) -> Result<(Vec<f64>, Vec<f64>), Error> {
+    if beams.len() != mass_per_length.len() || beams.len() != polar_inertia_per_length.len() {
+        return Err(Error::InvalidMassData);
+    }
+    let mut offsets = Vec::with_capacity(nodes.len());
+    let mut n = 0;
+    for (i, node) in nodes.iter().enumerate() {
+        if !node.position.is_finite() {
+            return Err(Error::InvalidNode(i));
+        }
+        offsets.push((!node.fixed).then_some(n));
+        if !node.fixed {
+            n += 6;
+            if n > crate::dense::MAX_DOF {
+                return Err(Error::TooManyDofs);
+            }
+        }
+    }
+    let mut stiffness = vec![0.; n * n];
+    let mut mass = vec![0.; n * n];
+    for (index, beam) in beams.iter().enumerate() {
+        let basis = beam.basis(nodes).ok_or(Error::InvalidBeam(index))?;
+        let density = mass_per_length[index];
+        let polar = polar_inertia_per_length[index];
+        if !density.is_finite() || density <= 0. || !polar.is_finite() || polar <= 0. {
+            return Err(Error::InvalidMassData);
+        }
+        let k = beam.stiffness(basis);
+        let m = basis.mass(density, polar);
+        let global =
+            |i: usize| offsets[if i < 6 { beam.a } else { beam.b }].map(|base| base + i % 6);
+        for i in 0..12 {
+            let Some(r) = global(i) else { continue };
+            for j in 0..12 {
+                let Some(c) = global(j) else { continue };
+                let offset = r * n + c;
+                stiffness[offset] += k[i][j];
+                mass[offset] += m[i][j];
+                if !stiffness[offset].is_finite() || !mass[offset].is_finite() {
+                    return Err(Error::InvalidBeam(index));
+                }
+            }
+        }
+    }
+    // Unattached free nodes have no inertia and cannot define a vibration DOF.
+    for (i, offset) in offsets.into_iter().enumerate() {
+        if let Some(base) = offset {
+            if (base..base + 6).any(|j| mass[j * n + j] <= 0.0) {
+                return Err(Error::InvalidNode(i));
+            }
+        }
+    }
+    Ok((stiffness, mass))
 }
 
 /// Assemble and solve K u = f, returning one displacement per input node.
@@ -123,7 +251,7 @@ pub fn solve(nodes: &[Node], beams: &[Beam]) -> Result<Vec<Displacement>, Error>
     let mut entries = Vec::new();
     let mut neighbors = vec![Vec::new(); nodes.len()];
     for (index, beam) in beams.iter().enumerate() {
-        let k = beam.stiffness(nodes).ok_or(Error::InvalidBeam(index))?;
+        let k = beam.stiffness(beam.basis(nodes).ok_or(Error::InvalidBeam(index))?);
         neighbors[beam.a].push(beam.b);
         neighbors[beam.b].push(beam.a);
         let global =
@@ -181,6 +309,124 @@ mod tests {
         eiy: 3e4,
         eiz: 4e4,
     };
+
+    #[test]
+    fn consistent_mass_coefficients_for_both_bending_planes() {
+        let nodes = [
+            Node::default(),
+            Node {
+                position: Vec3::X * 2.,
+                ..Node::default()
+            },
+        ];
+        let (k, m) = assemble(&nodes, &[ELEMENT], &[210.], &[3.]).unwrap();
+        let entry = |i: usize, j: usize| m[12 * i + j];
+        for i in 0..12 {
+            for j in 0..12 {
+                assert_eq!(entry(i, j), entry(j, i));
+                assert_eq!(k[12 * i + j], k[12 * j + i]);
+            }
+        }
+        // Total mass 420 kg and total polar inertia 6 kg m².
+        assert_eq!(entry(0, 0), 140.);
+        assert_eq!(entry(0, 6), 70.);
+        assert_eq!(entry(3, 3), 2.);
+        assert_eq!(entry(3, 9), 1.);
+        assert_eq!(entry(1, 1), 156.);
+        assert_eq!(entry(1, 7), 54.);
+        assert_eq!(entry(1, 5), 44.);
+        assert_eq!(entry(2, 4), -44.);
+        assert_eq!(entry(1, 11), -26.);
+        assert_eq!(entry(2, 10), 26.);
+        assert_eq!(entry(4, 10), -12.);
+        assert_eq!(entry(5, 5), 16.);
+    }
+
+    #[test]
+    fn rotated_free_beam_preserves_rigid_kinetic_energy() {
+        let axis = Vec3::new(1., -2., 3.).normalized();
+        let nodes = [
+            Node::default(),
+            Node {
+                position: axis * 2.,
+                ..Node::default()
+            },
+        ];
+        let (k, m) = assemble(&nodes, &[ELEMENT], &[3.], &[0.5]).unwrap();
+        let zero = Vec3::ZERO;
+        let normal = axis.cross(Vec3::Y).normalized();
+        for (velocity, expected) in [
+            ([Vec3::Z, zero, Vec3::Z, zero], 6.),
+            ([zero, axis, zero, axis], 1.),
+            ([zero, normal, normal.cross(axis * 2.), normal], 8.),
+        ] {
+            let components = velocity.map(|v| [v.x, v.y, v.z]);
+            let v = components.as_flattened();
+            let mv = |row: &[f64]| row.iter().zip(v).map(|(a, b)| a * b).sum::<f64>();
+            assert!(k.chunks_exact(12).all(|row| mv(row).abs() < 1e-9));
+            let twice_energy: f64 = m.chunks_exact(12).map(mv).zip(v).map(|(a, b)| a * b).sum();
+            assert!((twice_energy - expected).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn free_node_assembly_combines_two_elements_and_removes_clamps() {
+        let nodes = [
+            Node {
+                fixed: true,
+                ..Node::default()
+            },
+            Node {
+                position: Vec3::X,
+                ..Node::default()
+            },
+            Node {
+                position: Vec3::X * 2.,
+                fixed: true,
+                ..Node::default()
+            },
+        ];
+        let beams = [
+            ELEMENT,
+            Beam {
+                a: 1,
+                b: 2,
+                ..ELEMENT
+            },
+        ];
+        let (k, m) = assemble(&nodes, &beams, &[3., 6.], &[0.6, 0.9]).unwrap();
+        assert_eq!(m.len(), 36);
+        assert_eq!(k.len(), 36);
+        assert_eq!(k[0], 2. * ELEMENT.ea);
+        assert_eq!(m[0], 3.);
+        assert_eq!(m[21], 0.5);
+        assert!((m[11] - 3. * 22. / 420.).abs() < 1e-14);
+    }
+
+    #[test]
+    fn vibration_rejects_invalid_mass_and_oversized_systems() {
+        let nodes = [
+            Node::default(),
+            Node {
+                position: Vec3::X,
+                ..Node::default()
+            },
+        ];
+        for (density, polar) in [(0., 1.), (f64::NAN, 1.), (1., -1.)] {
+            assert_eq!(
+                assemble(&nodes, &[ELEMENT], &[density], &[polar]),
+                Err(Error::InvalidMassData)
+            );
+        }
+        assert_eq!(
+            assemble(&nodes, &[ELEMENT], &[], &[1.]),
+            Err(Error::InvalidMassData)
+        );
+        assert_eq!(
+            assemble(&[Node::default(); 43], &[], &[], &[]),
+            Err(Error::TooManyDofs)
+        );
+    }
 
     #[test]
     fn chrono_cantilever_load_series() {

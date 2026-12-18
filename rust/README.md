@@ -141,6 +141,31 @@ All factories accept the same Wasm bytes or compiled module as `createSystem`. N
 - `await createThermalMesh(source)` creates an independent heat model. Use `addNode(position, temperature, fixed)`, `addTetra(ids, { conductivity, density, specificHeat })` and `setPower(node, watts)`. Call `step(seconds)` for backward Euler or `solveSteady()` with at least one fixed temperature per connected component. Read `temperature(node)` and `heatFlux(element)` in W/m². Fixed temperatures are prescribed throughout the solve.
 - `await solveFrame(source, nodes, beams)` solves a static 3D Euler–Bernoulli frame. Each node supplies `position` and optional `fixed`, `force`, `torque`. Each beam supplies endpoint IDs `a`, `b`, an `up` vector defining local Y, and axial, torsional and bending rigidities `ea`, `gj`, `eiy`, `eiz`. The result contains translation in metres and small rotation in radians per node. Fully clamp enough nodes to remove rigid modes.
 
+### Natural frequencies and transient motion
+
+Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.
+
+```js
+import { createDynamics } from "./chrono.mjs";
+const frame = await createDynamics(source, {
+    nodes: [{ position: [0, 0, 0], fixed: true }, { position: [1, 0, 0] }],
+    beams: [{ a: 0, b: 1, up: [0, 1, 0], ea: 2000, gj: 10, eiy: 8, eiz: 2,
+              massPerLength: 2, polarInertiaPerLength: 0.02 }],
+    modes: 3,
+});
+console.log(frame.modes.map(mode => mode.frequency));
+frame.initialize({ dt: 0.001, alpha: 0.02 });
+frame.step([0, -1, 0, 0, 0, 0]);
+console.log(frame.state().displacement[1]);
+```
+
+- Supply one element family per model. Beams use the static frame properties plus mass per length in kg/m and polar mass moment per length in kg·m. For solids, replace `beams` with `tetrahedra`, each containing `ids` (four node indices), `young` in Pa, `poisson` and `density` in kg/m³.
+- `dofs` counts free coordinates, up to 256 for these dense solvers. Skip fixed nodes in every vector. Use input node order with XYZ translations and then XYZ rotations per beam node. Solids use XYZ only. Each mode has a frequency in Hz and a mass-normalized shape. Zero-frequency rigid modes count toward the requested total. Omit `modes` to skip the eigensolve.
+- `initialize({ dt, alpha, beta, displacement, velocity, load, retain })` starts at time zero with fixed step size in seconds. Initial displacement and velocity default to zero. Damping is αM + βK with α in 1/s and β in seconds, both zero by default. Set `retain` to a positive number of computed modes for modal superposition. The default uses the full system.
+- `step(load)` takes the force and moment vector at the end of the step. When omitted at initialization or stepping, loads come from the original node forces and torques. `state()` returns time, displacement, velocity and acceleration in full coordinates even when modes are truncated.
+- The model assumes small displacements, linear elasticity and constant matrices. It uses consistent mass matrices where the corresponding C++ elements use lumped mass. The beam model neglects transverse shear and transverse rotary inertia. The Newmark average-acceleration method reuses the factorization for each step.
+- In Rust, use `beam::assemble` or `solid_modes::assemble` to obtain row-major stiffness and mass matrices. Pass them to `modal::modes`, `reduction::Reduction` and `newmark::Newmark` as needed.
+
 ### Granular particles
 
 Use `createDem` from `chrono.mjs` for frictionless spheres in a closed, stationary box. The six walls use the same compliant Hertz law and signed normal damping as the particles. Supply radius in metres, mass per particle in kg, stiffness in N/m and damping in inverse seconds. Choose a step small enough to resolve collisions.
@@ -296,8 +321,9 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sphere–sphere, sphere–cuboid and cuboid–cuboid contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
 | physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliders, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
-| timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
-| fea, linear | Bars, linear solids, static beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
+| timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
+| fea, linear | Bars, linear solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
+| modal | Natural frequencies, mode shapes and modal superposition | Symmetric undamped modes up to 256 free coordinates. Component mode synthesis remains in C++. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |

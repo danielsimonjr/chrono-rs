@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -506,5 +506,35 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.deepEqual(replay.checkpoint(), grains.checkpoint());
     grains.dispose();
     assert.throws(() => grains.checkpoint());
+}
+
+{
+    const nodes = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        .map((position, i) => ({ position, fixed: i !== 3 }));
+    const tetrahedra = [{ ids: [0, 1, 2, 3], young: 1000, poisson: 0.25, density: 10 }];
+    const model = await createDynamics(module, { nodes, tetrahedra, modes: 3 });
+    // One free corner. Consistent diagonal mass is density * volume / 10.
+    // Two transverse modes see shear modulus 400, the axial mode sees 1200.
+    assert.equal(model.dofs, 3);
+    for (const [i, modulus] of [400, 400, 1200].entries()) {
+        near(model.modes[i].frequency, Math.sqrt(modulus) / (2 * Math.PI));
+    }
+    assert.throws(() => model.step());
+    assert.throws(() => model.state());
+    const load = [1, -2, 3];
+    const run = retain => {
+        model.initialize({ dt: 0.001, alpha: 0.2, beta: 0.001, load, retain });
+        near(model.state().acceleration[0], 6);
+        for (let i = 0; i < 80; i++) model.step(load);
+        return model.state();
+    };
+    const full = run(0), projected = run(3);
+    for (const field of ["displacement", "velocity", "acceleration"]) {
+        projected[field].forEach((value, i) => near(value, full[field][i]));
+    }
+    assert.throws(() => model.initialize({ dt: -1 }));
+    assert.throws(() => model.step([1, NaN, 2]));
+    assert.deepEqual(model.state(), projected);
+    await assert.rejects(createDynamics(module, { nodes, tetrahedra, modes: 4 }));
 }
 console.log("WebAssembly simulation checks passed");
