@@ -976,10 +976,12 @@ export async function createDem(source, { radius, mass, stiffness, damping = 0, 
     check(wasm.dem_init(radius, mass, stiffness, damping, ...gravity, ...min, ...max));
     if (friction !== undefined) {
         check(friction !== null && typeof friction === "object");
-        const { coefficient, stiffness, damping } = friction;
+        const { coefficient, stiffness, damping, mode = "single" } = friction;
+        check(mode === "single" || mode === "multi");
         check([coefficient, stiffness, damping].every(Number.isFinite));
-        check(wasm.dem_friction(coefficient, stiffness, damping));
-        friction = { coefficient, stiffness, damping };
+        const configure = mode === "multi" ? wasm.dem_multi_friction : wasm.dem_friction;
+        check(configure(coefficient, stiffness, damping));
+        friction = { coefficient, stiffness, damping, mode };
     }
     const data = new Float64Array(particles.length * 6);
     const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;

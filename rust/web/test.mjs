@@ -342,6 +342,40 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 }
 
 {
+    // Low tangential stiffness keeps this sliding contact below the Coulomb cap.
+    const config = { radius: 1, mass: 2, stiffness: 200, gravity: [0, 0, 0],
+        min: [-5, -5, 0], max: [5, 5, 5],
+        particles: [{ position: [0, 0, 0.75], velocity: [1, 0, 0] }] };
+    const friction = { coefficient: 0.8, stiffness: 40, damping: 0 };
+    const create = options => createDem(module, { ...config, friction: { ...friction, ...options } });
+    for (const invalid of [{ mode: null }, { mode: "other" }, { mode: "multi", stiffness: 0 },
+        { mode: "multi", coefficient: -1 }, { mode: "multi", damping: -1 },
+        { mode: "multi", stiffness: NaN }, { mode: "multi", damping: undefined }]) {
+        await assert.rejects(create(invalid), RangeError);
+    }
+    // Check the dense history limit before requesting a GPU device.
+    await assert.rejects(createDem(module, { ...config, backend: "webgpu",
+        particles: Array(1446).fill(config.particles[0]), friction: { ...friction, mode: "multi" },
+    }), /history exceeds 64 MiB/);
+    const single = await create({ mode: "single" });
+    const legacy = await create({});
+    const multi = await create({ mode: "multi" });
+    await multi.step(0.01);
+    const saved = multi.checkpoint();
+    const replay = await resumeDem(module, saved);
+    await assert.rejects(multi.step(1e100, 2), RangeError);
+    assert.deepEqual(multi.checkpoint(), saved);
+    await Promise.all([single.step(0.01, 2), legacy.step(0.01, 2), multi.step(0.01), replay.step(0.01)]);
+    assert.deepEqual(single.checkpoint(), legacy.checkpoint());
+    // The second impulse also resists the displacement saved by the first step.
+    assert.ok(multi.particle(0).velocity[0] < single.particle(0).velocity[0]);
+    assert.ok(multi.angularVelocity(0)[1] > single.angularVelocity(0)[1]);
+    assert.deepEqual(replay.checkpoint(), multi.checkpoint());
+    assert.deepEqual(replay.snapshot(), multi.snapshot());
+    assert.deepEqual(replay.angularVelocity(0), multi.angularVelocity(0));
+}
+
+{
     const sim = await createDem(module, { radius: 0.125, mass: 1, stiffness: 1000,
         gravity: [0, 0, 0], min: [-1, -1, 0], max: [1, 1, 2],
         particles: [{ position: [0, 0, 0.1] }] });

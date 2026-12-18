@@ -7,6 +7,7 @@
 //! collision, since a large step can tunnel through neighboring particles.
 
 use crate::{math::Vec3, neighbors::NeighborGrid};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Particle {
@@ -20,8 +21,9 @@ pub enum Error {
     NonFinite,
 }
 
-/// Single-step tangential contact law shared by particle pairs and walls.
-/// The elastic displacement is slip velocity times the current step duration.
+/// Tangential contact coefficients shared by particle pairs and walls.
+/// Select single-step or history-dependent friction with [Dem::set_friction]
+/// or [Dem::set_multi_step_friction].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Friction {
     /// Dimensionless Coulomb limit.
@@ -30,6 +32,45 @@ pub struct Friction {
     pub stiffness: f64,
     /// Tangential damping rate (1/s).
     pub damping: f64,
+}
+
+// Each pair is evaluated once with i < j. Its stored displacement is
+// the motion of i relative to j. A wall index follows wall_forces order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Contact {
+    Pair(usize, usize),
+    Wall(usize, usize),
+}
+
+impl Friction {
+    // ChDemHelpers.cuh projects the spring onto the current contact plane.
+    // Sliding resets its extension to match the capped total force.
+    fn multi_step(
+        self,
+        displacement: &mut Vec3,
+        normal: Vec3,
+        slip: Vec3,
+        effective_mass: f64,
+        hertz: f64,
+        load: f64,
+    ) -> Result<Vec3, Error> {
+        *displacement -= normal * displacement.dot(normal);
+        let damper = slip * (self.damping * effective_mass);
+        let mut force = -hertz * (*displacement * self.stiffness + damper);
+        let magnitude = force.norm();
+        let limit = self.coefficient * load.abs();
+        if !magnitude.is_finite() || !limit.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        if magnitude > limit {
+            force *= limit / magnitude;
+            *displacement = -(force / hertz + damper) / self.stiffness;
+        }
+        if !displacement.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        Ok(force)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +84,8 @@ pub struct Dem {
     max: Vec3,
     time: f64,
     friction: Option<Friction>,
+    multi_step: bool,
+    history: BTreeMap<Contact, Vec3>,
     spins: Vec<Vec3>,
     // Accumulate contact moments, then replace them with trial angular velocities.
     trial_spins: Vec<Vec3>,
@@ -92,6 +135,8 @@ impl Dem {
             max,
             time: 0.,
             friction: None,
+            multi_step: false,
+            history: BTreeMap::new(),
             spins: Vec::new(),
             trial_spins: Vec::new(),
             particles: Vec::new(),
@@ -123,7 +168,20 @@ impl Dem {
         {
             return false;
         }
+        self.history.clear();
+        self.multi_step = false;
         self.friction = Some(friction);
+        true
+    }
+
+    /// Accumulate tangential displacement while particles stay in contact.
+    /// Requires positive tangential stiffness. Successfully setting either
+    /// friction law clears previous shear history.
+    pub fn set_multi_step_friction(&mut self, friction: Friction) -> bool {
+        if friction.stiffness <= 0. || !self.set_friction(friction) {
+            return false;
+        }
+        self.multi_step = true;
         true
     }
 
@@ -184,14 +242,16 @@ impl Dem {
         self.trial_spins.clear();
         self.trial_spins.resize(self.particles.len(), Vec3::ZERO);
         let inertia = 0.4 * self.mass * radius * radius;
-        // The signed normal damping term follows ChDemSMC. For tangential
-        // forces use the single-step law in ChDemHelpers::computeFrictionForces.
-        let contact = |normal: Vec3,
-                       overlap: f64,
-                       relative: Vec3,
-                       effective_mass: f64,
-                       arm: Vec3,
-                       spin: Vec3| {
+        // Rebuild from active contacts only. Separation drops an entry and
+        // a rejected step leaves the previous history intact.
+        let mut next_history = BTreeMap::new();
+        let mut contact = |key: Contact,
+                           normal: Vec3,
+                           overlap: f64,
+                           relative: Vec3,
+                           effective_mass: f64,
+                           arm: Vec3,
+                           spin: Vec3| {
             let hertz = (overlap / radius).sqrt();
             let speed = relative.dot(normal);
             let load = hertz * (self.stiffness * overlap - self.damping * effective_mass * speed);
@@ -200,6 +260,14 @@ impl Dem {
                 return Ok((force, Vec3::ZERO));
             };
             let slip = relative - normal * speed + spin.cross(arm);
+            if self.multi_step {
+                let mut displacement =
+                    self.history.get(&key).copied().unwrap_or(Vec3::ZERO) + slip * dt;
+                let tangent =
+                    f.multi_step(&mut displacement, normal, slip, effective_mass, hertz, load)?;
+                next_history.insert(key, displacement);
+                return Ok((force + tangent, arm.cross(tangent)));
+            }
             let magnitude = slip.norm();
             if !magnitude.is_finite() {
                 return Err(Error::NonFinite);
@@ -229,6 +297,7 @@ impl Dem {
             // Opposite arms and opposite forces give the same torque on
             // both spheres. Use their common contact point at the midpoint.
             let (force, torque) = contact(
+                Contact::Pair(i, j),
                 normal,
                 diameter - distance,
                 a.velocity - b.velocity,
@@ -255,10 +324,13 @@ impl Dem {
                 (-Vec3::Z, upper.z),
             ];
             let mut force = pair_force;
-            for (reaction, (normal, distance)) in reactions.iter_mut().zip(planes) {
+            for (side, (reaction, (normal, distance))) in
+                reactions.iter_mut().zip(planes).enumerate()
+            {
                 let overlap = radius - distance;
                 if overlap > 0. {
                     let (wall, torque) = contact(
+                        Contact::Wall(i, side),
                         normal,
                         overlap,
                         p.velocity,
@@ -291,6 +363,7 @@ impl Dem {
             return Err(Error::NonFinite);
         }
         std::mem::swap(&mut self.spins, &mut self.trial_spins);
+        self.history = next_history;
         self.time = time;
         self.wall_forces = reactions;
         std::mem::swap(&mut self.particles, &mut self.next);

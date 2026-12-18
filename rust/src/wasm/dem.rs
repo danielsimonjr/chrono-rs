@@ -47,17 +47,34 @@ pub extern "C" fn dem_add(x: f64, y: f64, z: f64, u: f64, v: f64, w: f64) -> boo
     })
 }
 
+// Keep the original single-step entry point for existing Wasm callers.
 #[no_mangle]
 pub extern "C" fn dem_friction(coefficient: f64, stiffness: f64, damping: f64) -> bool {
-    SYSTEM.with_borrow_mut(|slot| {
-        slot.as_mut().is_some_and(|sim| {
-            sim.set_friction(Friction {
-                coefficient,
-                stiffness,
-                damping,
-            })
-        })
-    })
+    set_friction(coefficient, stiffness, damping, Dem::set_friction)
+}
+
+#[no_mangle]
+pub extern "C" fn dem_multi_friction(coefficient: f64, stiffness: f64, damping: f64) -> bool {
+    set_friction(
+        coefficient,
+        stiffness,
+        damping,
+        Dem::set_multi_step_friction,
+    )
+}
+
+fn set_friction(
+    coefficient: f64,
+    stiffness: f64,
+    damping: f64,
+    apply: fn(&mut Dem, Friction) -> bool,
+) -> bool {
+    let friction = Friction {
+        coefficient,
+        stiffness,
+        damping,
+    };
+    SYSTEM.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sim| apply(sim, friction)))
 }
 
 #[no_mangle]

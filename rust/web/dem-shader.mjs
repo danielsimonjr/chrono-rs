@@ -17,12 +17,19 @@ struct Parameters {
     dt: f32,
     lower: vec4<f32>,
     upper: vec4<f32>,
-    friction: vec4<f32>, // coefficient, tangential stiffness, damping, padding
+    friction: vec4<f32>, // coefficient, tangential stiffness, damping, multi-step flag
 }
 
 @group(0) @binding(0) var<storage, read> particles: array<Particle>;
 @group(0) @binding(1) var<storage, read_write> outputParticles: array<Particle>;
 @group(0) @binding(2) var<uniform> params: Parameters;
+@group(0) @binding(3) var<storage, read_write> displacements: array<vec4<f32>>;
+
+fn clearContact(slot: u32) {
+    if (params.friction.w > 0.0) {
+        displacements[slot] = vec4<f32>(0.0);
+    }
+}
 
 fn finite(v: vec3<f32>) -> bool {
     // An all-ones exponent denotes infinity or NaN.
@@ -41,12 +48,13 @@ struct Contact {
     invalid: bool,
 }
 
-// Hertz normal load plus single-step tangential spring and damper.
+// Hertz normal load plus a tangential spring and damper.
 // The opposite contact arm on the other sphere makes the spins add.
 fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
-           effectiveMass: f32, armLength: f32, spinSum: vec3<f32>) -> Contact {
+           effectiveMass: f32, armLength: f32, spinSum: vec3<f32>, slot: u32) -> Contact {
     var result: Contact;
     if (overlap <= 0.0) {
+        clearContact(slot);
         return result;
     }
     let speed = dot(relativeVelocity, normal);
@@ -65,13 +73,37 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
             result.invalid = true;
             return result;
         }
-        if (slipSpeed > 0.0) {
-            let gain = scale * (params.friction.y * params.dt + params.friction.z * effectiveMass);
-            let limit = params.friction.x * abs(load);
-            let tangent = -slip * min(gain, limit / slipSpeed);
-            result.force += tangent;
-            result.torque = cross(arm, tangent);
+        let limit = params.friction.x * abs(load);
+        let kt = params.friction.y;
+        let damping = params.friction.z * effectiveMass;
+        var tangent = vec3<f32>(0.0);
+        if (params.friction.w > 0.0) {
+            // ChDemHelpers.cuh: transport the spring to the new tangent plane,
+            // retaining static shear even when the current slip is zero.
+            var d = displacements[slot].xyz + slip * params.dt;
+            d -= normal * dot(normal, d);
+            let drag = damping * slip;
+            tangent = -scale * (kt * d + drag);
+            let magnitude = length(tangent);
+            if (!finite(vec3<f32>(magnitude, limit, scale)) || scale <= 0.0) {
+                result.invalid = true;
+                return result;
+            }
+            if (magnitude > limit) {
+                tangent *= limit / magnitude;
+                d = -(tangent / scale + drag) / kt;
+            }
+            if (!finite(d)) {
+                result.invalid = true;
+                return result;
+            }
+            displacements[slot] = vec4<f32>(d, 0.0);
+        } else if (slipSpeed > 0.0) {
+            let gain = scale * (kt * params.dt + damping);
+            tangent = -slip * min(gain, limit / slipSpeed);
         }
+        result.force += tangent;
+        result.torque = cross(arm, tangent);
     }
     return result;
 }
@@ -98,6 +130,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         reject(i);
         return;
     }
+    // Each invocation exclusively owns its ordered contacts in this row.
+    let row = i * (count + 6u);
     var force = vec3<f32>(0.0);
     var torque = vec3<f32>(0.0);
     for (var j = 0u; j < count; j++) {
@@ -107,6 +141,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let separation = x - particles[j].position.xyz;
         let distanceToCenter = length(separation);
         if (distanceToCenter >= diameter) {
+            clearContact(row + j);
             continue;
         }
         // Coincident centers still receive equal and opposite impulses.
@@ -116,7 +151,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let pair = contact(normal, diameter - distanceToCenter,
                            v - particles[j].velocity.xyz, 0.5 * params.mass,
-                           0.5 * distanceToCenter, spin + particles[j].spin.xyz);
+                           0.5 * distanceToCenter, spin + particles[j].spin.xyz, row + j);
         if (pair.invalid) {
             reject(i);
             return;
@@ -131,8 +166,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         inward[axis] = 1.0;
         let lowGap = x[axis] - params.lower[axis];
         let highGap = params.upper[axis] - x[axis];
-        let low = contact(inward, params.radius - lowGap, v, params.mass, lowGap, spin);
-        let high = contact(-inward, params.radius - highGap, v, params.mass, highGap, spin);
+        let wall = row + count + axis * 2u;
+        let low = contact(inward, params.radius - lowGap, v, params.mass, lowGap, spin, wall);
+        let high = contact(-inward, params.radius - highGap, v, params.mass, highGap, spin, wall + 1u);
         if (low.invalid || high.invalid) {
             reject(i);
             return;

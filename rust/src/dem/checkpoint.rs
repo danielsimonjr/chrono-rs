@@ -1,7 +1,7 @@
 //! Restart the DEM solver from the last published state. The spatial grid,
 //! force accumulators and trial particles are rebuilt on the next step.
 
-use super::{Dem, Friction};
+use super::{Contact, Dem, Friction};
 use crate::archive::{Reader, Writer};
 use crate::math::Vec3;
 
@@ -10,10 +10,14 @@ const TAG: [u8; 4] = *b"DEMS";
 const FRICTION_TAG: [u8; 4] = *b"DF01";
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
+const HISTORY: u8 = 4;
+// Contact kind, two u32 indices and the world-space tangential displacement.
+const CONTACT_BYTES: usize = 1 + 2 * 4 + 3 * 8;
 const PARTICLE_BYTES: usize = 6 * size_of::<f64>();
 
 impl Dem {
     /// Save parameters, time, wall reactions and particles in stable ID order.
+    /// Multi-step friction also preserves the previous contact displacements.
     /// Without friction and with zero angular velocities, the original
     /// frictionless format is preserved byte for byte.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
@@ -34,7 +38,10 @@ impl Dem {
             w.vec3(p.position)?;
             w.vec3(p.velocity)?;
         }
-        if self.spins.len() != self.particles.len() {
+        if self.spins.len() != self.particles.len()
+            || (self.multi_step && self.friction.is_none())
+            || (!self.multi_step && !self.history.is_empty())
+        {
             return None;
         }
         let has_spins = self.spins.iter().any(|&spin| spin != Vec3::ZERO);
@@ -42,8 +49,16 @@ impl Dem {
             for byte in FRICTION_TAG {
                 w.u8(byte)?;
             }
-            let flags =
-                (u8::from(self.friction.is_some()) * FRICTION) | (u8::from(has_spins) * SPINS);
+            let mut flags = 0;
+            if self.friction.is_some() {
+                flags |= FRICTION;
+            }
+            if has_spins {
+                flags |= SPINS;
+            }
+            if self.multi_step {
+                flags |= HISTORY;
+            }
             w.u8(flags)?;
             if let Some(friction) = self.friction {
                 w.f64(friction.coefficient)?;
@@ -53,6 +68,19 @@ impl Dem {
             if has_spins {
                 for &spin in &self.spins {
                     w.vec3(spin)?;
+                }
+            }
+            if self.multi_step {
+                w.usize(self.history.len())?;
+                for (contact, &displacement) in &self.history {
+                    let (kind, a, b) = match contact {
+                        Contact::Pair(i, j) => (0, *i, *j),
+                        Contact::Wall(i, wall) => (1, *i, *wall),
+                    };
+                    w.u8(kind)?;
+                    w.usize(a)?;
+                    w.usize(b)?;
+                    w.vec3(displacement)?;
                 }
             }
         }
@@ -93,17 +121,27 @@ impl Dem {
                 return None;
             }
             let flags = r.u8()?;
-            if flags == 0 || flags & !(FRICTION | SPINS) != 0 {
+            let multi_step = flags & HISTORY != 0;
+            if flags == 0
+                || flags & !(FRICTION | SPINS | HISTORY) != 0
+                || (multi_step && flags & FRICTION == 0)
+            {
                 return None;
             }
-            if flags & FRICTION != 0
-                && !dem.set_friction(Friction {
+            if flags & FRICTION != 0 {
+                let friction = Friction {
                     coefficient: r.f64()?,
                     stiffness: r.f64()?,
                     damping: r.f64()?,
-                })
-            {
-                return None;
+                };
+                let valid = if multi_step {
+                    dem.set_multi_step_friction(friction)
+                } else {
+                    dem.set_friction(friction)
+                };
+                if !valid {
+                    return None;
+                }
             }
             if flags & SPINS != 0 {
                 let mut nonzero = false;
@@ -118,6 +156,9 @@ impl Dem {
                     return None;
                 }
             }
+            if multi_step {
+                dem.read_history(&mut r)?;
+            }
         }
         // Reactions are accumulated across contacts with signed normal
         // damping. Opposing normal terms can cancel while shear remains.
@@ -130,6 +171,39 @@ impl Dem {
             }
         }
         r.done().then_some(dem)
+    }
+
+    fn read_history(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let count = r.count(CONTACT_BYTES)?;
+        let n = self.particles.len();
+        // At most n(n-1)/2 particle pairs and six wall contacts per particle.
+        // Archive counts are u32. Widen before multiplying on wasm32.
+        let particles = n as u64;
+        let limit = particles * particles.saturating_sub(1) / 2 + 6 * particles;
+        if count as u64 > limit || (self.time == 0. && count != 0) {
+            return None;
+        }
+        for _ in 0..count {
+            let kind = r.u8()?;
+            let a = r.usize()?;
+            let b = r.usize()?;
+            let contact = match kind {
+                0 if a < b && b < n => Contact::Pair(a, b),
+                1 if a < n && b < self.wall_forces.len() => Contact::Wall(a, b),
+                _ => return None,
+            };
+            // Require the writer's strict BTreeMap order, including across
+            // contact kinds. Geometry may already have separated this step.
+            if self
+                .history
+                .last_key_value()
+                .is_some_and(|(last, _)| last >= &contact)
+            {
+                return None;
+            }
+            self.history.insert(contact, r.vec3()?);
+        }
+        Some(())
     }
 }
 
@@ -150,6 +224,10 @@ mod tests {
     };
 
     fn legacy_particle() -> Writer {
+        legacy(1, 0.)
+    }
+
+    fn legacy(count: usize, time: f64) -> Writer {
         let mut w = Writer::new(TAG);
         for value in [1., 2., 100., 4.] {
             w.f64(value).unwrap();
@@ -157,13 +235,15 @@ mod tests {
         w.vec3(-Vec3::Z).unwrap();
         w.vec3(-CORNER).unwrap();
         w.vec3(CORNER).unwrap();
-        w.f64(0.).unwrap();
+        w.f64(time).unwrap();
         for _ in 0..6 {
             w.vec3(Vec3::ZERO).unwrap();
         }
-        w.usize(1).unwrap();
-        w.vec3(Vec3::X).unwrap();
-        w.vec3(Vec3::Y).unwrap();
+        w.usize(count).unwrap();
+        for i in 0..count {
+            w.vec3(Vec3::X * (1. - 3. * i as f64)).unwrap();
+            w.vec3(Vec3::Y).unwrap();
+        }
         w
     }
 
@@ -213,10 +293,78 @@ mod tests {
     }
 
     #[test]
+    fn multi_step_replays_particle_and_wall_contacts() {
+        let mut dem = setup();
+        assert!(dem.set_multi_step_friction(CONTACT));
+        let initial = dem.checkpoint().unwrap();
+        let mut dem = Dem::from_checkpoint(&initial).unwrap();
+        assert!(dem.multi_step);
+        assert!(dem.history.is_empty());
+        dem.add_particle(Vec3::X * 4.25, Vec3::Y * 0.1).unwrap();
+        dem.add_particle(Vec3::X * 2.5, Vec3::ZERO).unwrap();
+        dem.step(0.001).unwrap();
+        assert_ne!(dem.history[&Contact::Pair(0, 1)], Vec3::ZERO);
+        assert_ne!(dem.history[&Contact::Wall(0, 1)], Vec3::ZERO);
+        let saved = dem.checkpoint().unwrap();
+        let mut restored = Dem::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.history, dem.history);
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        for _ in 0..10 {
+            dem.step(0.001).unwrap();
+            restored.step(0.001).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), dem.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn history_accepts_separated_contacts_and_rejects_invalid_records() {
+        let archive = |stiffness, count, keys: &[(u8, usize, usize)]| {
+            let mut w = legacy(2, 1.);
+            for byte in FRICTION_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.u8(FRICTION | HISTORY).unwrap();
+            for value in [0., stiffness, 1.] {
+                w.f64(value).unwrap();
+            }
+            w.usize(count).unwrap();
+            for &(kind, a, b) in keys {
+                w.u8(kind).unwrap();
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+                w.vec3(Vec3::ZERO).unwrap();
+            }
+            w.finish()
+        };
+        let pair = (0, 0, 1);
+        let wall = (1, 1, 5);
+        let bytes = archive(1., 2, &[pair, wall]);
+        let restored = Dem::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.history.len(), 2);
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        for bytes in [
+            archive(0., 0, &[]),
+            archive(1., u32::MAX as usize, &[]),
+            archive(1., 1, &[]),
+            archive(1., 1, &[(0, 0, 0)]),
+            archive(1., 1, &[(0, 1, 0)]),
+            archive(1., 1, &[(0, 0, 2)]),
+            archive(1., 1, &[(1, 2, 0)]),
+            archive(1., 1, &[(1, 0, 6)]),
+            archive(1., 1, &[(2, 0, 1)]),
+            archive(1., 2, &[pair, pair]),
+            archive(1., 2, &[wall, pair]),
+        ] {
+            assert!(Dem::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
     fn rejects_empty_partial_and_invalid_extensions() {
         for (flags, data) in [
             (0, &[][..]),
-            (4, &[]),
+            (HISTORY, &[]),
+            (8, &[]),
             (FRICTION, &[-1., 1., 1.]),
             (FRICTION, &[1., 1.]),
             (SPINS, &[1., 1.]),

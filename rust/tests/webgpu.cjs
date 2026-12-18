@@ -111,8 +111,67 @@ const assert = require("node:assert/strict");
                 return vx < 1 && vz > 0 && Math.abs(1 - vx - 0.02 * vz) < 1e-6
                     && sim.angularVelocity(0)[1] > 2;
             });
+
+            // Two isolated persistent contacts, both below the Coulomb cap.
+            // The pair slips along Y and the floor contact slips along X.
+            const historyOptions = {
+                ...options, gravity: [0, 0, 0],
+                particles: [
+                    { position: [-0.109375, 0, 1], angularVelocity: [0, 0, 2] },
+                    { position: [0.109375, 0, 1] },
+                    { position: [1, 0, 0.09375], velocity: [0.25, 0, 0] },
+                ],
+                friction: { coefficient: 0.6, stiffness: 1200, damping: 2, mode: "single" },
+            };
+            const multiOptions = {
+                ...historyOptions, friction: {...historyOptions.friction, mode: "multi"},
+            };
+            const single = await createDem(source, historyOptions);
+            const reference = await createDem(source, multiOptions);
+            const multi = await createDem(source, {...multiOptions, backend: "webgpu", device});
+            const state = sim => [
+                ...sim.snapshot(),
+                ...historyOptions.particles.flatMap((_, i) => sim.angularVelocity(i)),
+            ];
+            let historyError = 0;
+            try {
+                for (const n of [1, 3, 4, 2]) {
+                    await Promise.all([single, reference, multi].map(sim => sim.step(0.0005, n)));
+                    const actual = state(multi), expected = state(reference);
+                    if (actual.length !== 27 || expected.length !== 27) throw new Error("Missing DEM state");
+                    expected.forEach((v, i) => {
+                        const delta = Math.abs(v - actual[i]);
+                        if (!(delta < 1e-5)) {
+                            throw new Error(`Multi-step batch ${n}, component ${i}: GPU ${actual[i]} vs Wasm ${v}`);
+                        }
+                        historyError = Math.max(historyError, delta);
+                    });
+                    if (n === 3) {
+                        // Force a later dispatch to overflow after updating the trial history.
+                        // Subsequent good batches must still match the uninterrupted reference.
+                        const before = multi.time;
+                        const rejected = await multi.step(1e12, 2).then(() => false, () => true);
+                        const after = state(multi);
+                        if (!rejected || multi.time !== before || actual.some((v, i) => v !== after[i])) {
+                            throw new Error("Failed multi-step batch changed the committed state");
+                        }
+                    }
+                }
+                for (const sim of [reference, multi]) {
+                    for (const [id, axis] of [[0, 2], [2, 1]]) {
+                        const spinChange = sim.angularVelocity(id)[axis] - single.angularVelocity(id)[axis];
+                        if (!(Math.abs(spinChange) > 1e-3)) {
+                            throw new Error(`${sim.backend}: friction history had no effect on particle ${id}`);
+                        }
+                    }
+                }
+            } finally {
+                single.dispose();
+                reference.dispose();
+                multi.dispose();
+            }
             device.destroy();
-            return { maxError, pairError, wallError, fallback: adapter.info.isFallbackAdapter };
+            return { maxError, pairError, wallError, historyError, fallback: adapter.info.isFallbackAdapter };
         });
         console.log(result);
         assert.ok(result.maxError < 0.0001);
