@@ -67,6 +67,8 @@ jobs:
           node capsule.mjs > ../capsule.csv
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
+          node gearbox.mjs chrono_rs.wasm ../gearbox.bin > ../gearbox.csv
+          (cd .. && cargo run --locked --example gearbox -- gearbox.bin gearbox.csv)
           node flywheel.mjs chrono_rs.wasm ../flywheel.bin > ../flywheel.csv
           (cd .. && cargo run --locked --example flywheel -- flywheel.bin flywheel.csv)
           node shaft-torsion.mjs chrono_rs.wasm ../shaft-torsion.bin > ../shaft-torsion.csv

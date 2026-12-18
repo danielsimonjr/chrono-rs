@@ -26,6 +26,17 @@ pub enum Coupling {
         axis: Vec3,
         point: Vec3,
     },
+    /// Two shafts mounted in a rigid housing. With no output axis this uses
+    /// ChShaftsGearbox. Supplying both local axes selects ChShaftsGearboxAngled.
+    /// The signed ratio is speed B / speed A with the housing fixed.
+    Gearbox {
+        a: usize,
+        b: usize,
+        body: usize,
+        ratio: f64,
+        axis: Vec3,
+        output_axis: Option<Vec3>,
+    },
 }
 
 impl Coupling {
@@ -38,7 +49,8 @@ impl Coupling {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Couplings {
     pub links: Vec<Coupling>,
-    /// Signed torque or force on each shaft at the last successful step.
+    /// Last solved force or torque on each shaft. Gearboxes store the
+    /// constraint multiplier (negative output torque).
     pub reactions: Vec<f64>,
 }
 
@@ -50,6 +62,14 @@ impl Couplings {
         let id = self.links.len();
         self.links.push(link);
         Some(id)
+    }
+
+    /// Torque on shaft A, torque on shaft B, and housing torque in body
+    /// coordinates. Returns None for unsolved links and other coupling types.
+    pub fn gearbox_reactions(&self, id: usize) -> Option<(f64, f64, Vec3)> {
+        self.links
+            .get(id)?
+            .gearbox_torques(*self.reactions.get(id)?)
     }
 
     /// Advance both systems atomically, including any rigid contact constraints.
@@ -100,6 +120,7 @@ impl Driver<'_> {
             links: self.links,
             reactions: self.reactions,
             velocity: Vec::new(),
+            scales: Vec::new(),
         };
         self.world
             .step_inner(dt, |_| {}, Some(&mut extra))
@@ -118,11 +139,12 @@ pub(crate) struct ShaftRows<'a> {
     links: &'a [Coupling],
     reactions: &'a mut Vec<f64>,
     velocity: Vec<f64>,
+    scales: Vec<f64>,
 }
 
 impl ShaftRows<'_> {
     pub(crate) fn append(
-        &self,
+        &mut self,
         bodies: &[Body],
         inv: &mut Vec<f64>,
         free: &mut Vec<f64>,
@@ -133,7 +155,9 @@ impl ShaftRows<'_> {
         free.extend_from_slice(self.free);
         constraints.extend(self.rows.iter().map(|r| r.shifted(offset)));
         for link in self.links {
-            constraints.push(link.row(bodies, self.shafts, offset).ok_or(())?);
+            let (row, scale) = link.row(bodies, self.shafts, offset).ok_or(())?;
+            constraints.push(row);
+            self.scales.push(scale);
         }
         Ok(())
     }
@@ -149,9 +173,13 @@ impl ShaftRows<'_> {
         for (row, solved) in self.rows.iter_mut().zip(rows) {
             row.lambda = solved.lambda;
         }
-        for row in &rest[..self.links.len()] {
-            let reaction = row.lambda / dt;
-            if !reaction.is_finite() {
+        for ((&link, &scale), row) in self.links.iter().zip(&self.scales).zip(rest) {
+            let reaction = (row.lambda / dt) / scale;
+            if !reaction.is_finite()
+                || (row.lambda != 0. && reaction == 0. && scale != 1.)
+                || (matches!(link, Coupling::Gearbox { .. })
+                    && link.gearbox_torques(reaction).is_none())
+            {
                 return Err(());
             }
             self.reactions.push(reaction);

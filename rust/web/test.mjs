@@ -378,6 +378,7 @@ for (const name of palettes) assert.notEqual(lookup(name, 0), lookup(name, 1));
     near(world.state(rotor).angularVelocity[2], 1);
     near(train.state(shaft).speed, 1);
     near(sim.reaction(link), -20);
+    assert.throws(() => sim.gearboxReactions(link), RangeError);
     const replay = await createShaftCoupledSystem(module);
     const saved = sim.checkpoint();
     replay.restore(saved);
@@ -411,6 +412,41 @@ for (const name of palettes) assert.notEqual(lookup(name, 0), lookup(name, 1));
     near(sim.world.state(body).velocity[1], 5);
     near(sim.world.state(body).angularVelocity[2], 2);
     near(sim.reaction(link), 10);
+}
+
+for (const angled of [false, true]) {
+    const sim = await createShaftCoupledSystem(module);
+    const body = sim.world.addBody();
+    sim.world.setOrientation(body, [Math.SQRT1_2, 0, 0, Math.SQRT1_2]);
+    // With unit inertias the squared row norm is 14 straight and 10 angled.
+    // Choose the input torque so the solved multiplier is 1 N m in both cases.
+    const torque = angled ? 5 : 7;
+    const a = sim.train.addShaft({ inertia: 1, torque });
+    const b = sim.train.addShaft({ inertia: 1 });
+    const axis = [2, 0, 0], outputAxis = angled ? [0, 3, 0] : undefined;
+    assert.throws(() => sim.addGearbox(a, a, body, -2, axis), RangeError);
+    assert.throws(() => sim.addGearbox(a, b, body, 0, axis), RangeError);
+    assert.throws(() => sim.addGearbox(a, b, body, -2, [0, 0, 0]), RangeError);
+    assert.throws(() => sim.addGearbox(a, b, body, -2, axis, [0, 0, 0]), RangeError);
+    const link = sim.addGearbox(a, b, body, -2, axis, outputAxis);
+    assert.throws(() => sim.gearboxReactions(link), RangeError);
+    sim.step(0.1);
+    const result = sim.gearboxReactions(link);
+    near(sim.reaction(link), 1);
+    near(result.input, -2);
+    near(result.output, -1);
+    near(sim.train.state(a).speed, (torque - 2) * 0.1);
+    near(sim.train.state(b).speed, -0.1);
+    const local = angled ? [-2, -1, 0] : [3, 0, 0];
+    local.forEach((v, i) => near(result.housing[i], v));
+    const spin = sim.world.state(body).angularVelocity;
+    near(spin[0], -0.1 * local[1]);
+    near(spin[1], 0.1 * local[0]);
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    assert.deepEqual(replay.gearboxReactions(link), result);
+    for (const system of [sim, replay]) system.step(0.1);
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
 }
 
 const train = await createShaftSystem(module);

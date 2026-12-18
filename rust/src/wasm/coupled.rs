@@ -39,6 +39,40 @@ pub extern "C" fn coupling_add(
         },
         _ => return -1,
     };
+    add(link)
+}
+
+/// Gearbox shaft axes are specified in the housing's local frame.
+#[no_mangle]
+pub extern "C" fn gearbox_add(
+    a: usize,
+    b: usize,
+    body: usize,
+    ratio: f64,
+    angled: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+) -> i32 {
+    let output_axis = match angled {
+        0 => None,
+        1 => Some(Vec3::new(u, v, w)),
+        _ => return -1,
+    };
+    add(Coupling::Gearbox {
+        a,
+        b,
+        body,
+        ratio,
+        axis: Vec3::new(x, y, z),
+        output_axis,
+    })
+}
+
+fn add(link: Coupling) -> i32 {
     WORLD.with_borrow(|world| {
         TRAIN.with_borrow(|train| {
             COUPLINGS.with_borrow_mut(|couplings| {
@@ -51,7 +85,21 @@ pub extern "C" fn coupling_add(
     })
 }
 
-/// Last solved reaction on the shaft, or NaN for an unsolved or invalid coupling.
+/// Torques on shafts A and B, then the housing's local XYZ torque.
+#[no_mangle]
+pub extern "C" fn gearbox_read(id: usize, field: usize) -> f64 {
+    COUPLINGS.with_borrow(|couplings| {
+        let Some((a, b, housing)) = couplings.gearbox_reactions(id) else {
+            return f64::NAN;
+        };
+        [a, b, housing.x, housing.y, housing.z]
+            .get(field)
+            .copied()
+            .unwrap_or(f64::NAN)
+    })
+}
+
+/// Last solved multiplier, or NaN for an unsolved or invalid coupling.
 #[no_mangle]
 pub extern "C" fn coupling_read(id: usize) -> f64 {
     COUPLINGS.with_borrow(|couplings| couplings.reactions.get(id).copied().unwrap_or(f64::NAN))

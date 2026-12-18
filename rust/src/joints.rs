@@ -278,7 +278,7 @@ fn angular_rows(
 pub(crate) fn project(
     solver: Solver,
     (joints, previous_reactions): (&[Joint], &[f64]),
-    shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+    mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<(crate::physics::Nsc, &[crate::physics::Hit])>,
     previous: &[Body],
     bodies: &mut [Body],
@@ -429,7 +429,7 @@ pub(crate) fn project(
         }
     }
     let start = constraints.len();
-    if let Some(extra) = &shafts {
+    if let Some(extra) = &mut shafts {
         extra.append(previous, &mut inv, &mut free, &mut constraints)?;
     }
     let solution = if let Some((material, hits)) = contacts {

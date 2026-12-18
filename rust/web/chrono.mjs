@@ -1726,6 +1726,20 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         get time() { return world.time; },
         coupleRotation: (shaft, body, axis) => couple(0, shaft, body, axis, [0, 0, 0]),
         coupleTranslation: (shaft, body, axis, point) => couple(1, shaft, body, axis, point),
+        // Axes and housing reaction torque are expressed in the body's local frame.
+        addGearbox(a, b, body, ratio, axis, outputAxis) {
+            check(a !== b && Number.isFinite(ratio) && ratio !== 0);
+            const angled = outputAxis !== undefined;
+            const id = wasm.gearbox_add(index(a, counts.shafts), index(b, counts.shafts),
+                index(body, counts.bodies), ratio, angled, ...vector(axis),
+                ...(angled ? vector(outputAxis) : [0, 0, 0]));
+            check(id >= 0);
+            return id;
+        },
+        gearboxReactions(id) {
+            const [input, output, ...housing] = sample(wasm.gearbox_read, 5, index(id, 2 ** 31));
+            return { input, output, housing };
+        },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));
             check(Number.isFinite(value));

@@ -9,6 +9,14 @@ use crate::{
 
 const TAG: [u8; 4] = *b"CPLD";
 
+// A finite multiplier may still overflow the shaft or housing torque.
+fn checked_reaction(link: Coupling, multiplier: f64) -> Option<f64> {
+    if matches!(link, Coupling::Gearbox { .. }) {
+        link.gearbox_torques(multiplier)?;
+    }
+    Some(multiplier)
+}
+
 impl Couplings {
     /// Save a coupled scene, including the last reactions. Links appended
     /// since the last successful solve need not have a reaction yet.
@@ -23,26 +31,43 @@ impl Couplings {
         w.bytes(&save_train(train)?)?;
         w.usize(self.links.len())?;
         for &link in &self.links {
-            let (shaft, body, axis, point) = match link {
-                Coupling::Rotation { shaft, body, axis } => (shaft, body, axis, None),
+            let (tag, shaft, body, axis) = match link {
+                Coupling::Rotation { shaft, body, axis } => (0, shaft, body, axis),
                 Coupling::Translation {
-                    shaft,
+                    shaft, body, axis, ..
+                } => (1, shaft, body, axis),
+                Coupling::Gearbox {
+                    a,
                     body,
                     axis,
-                    point,
-                } => (shaft, body, axis, Some(point)),
+                    output_axis,
+                    ..
+                } => (if output_axis.is_some() { 3 } else { 2 }, a, body, axis),
             };
-            w.u8(u8::from(point.is_some()))?;
+            w.u8(tag)?;
             w.usize(shaft)?;
             w.usize(body)?;
             w.vec3(axis)?;
-            if let Some(point) = point {
-                w.vec3(point)?;
+            match link {
+                Coupling::Rotation { .. } => {}
+                Coupling::Translation { point, .. } => w.vec3(point)?,
+                Coupling::Gearbox {
+                    b,
+                    ratio,
+                    output_axis,
+                    ..
+                } => {
+                    w.usize(b)?;
+                    w.f64(ratio)?;
+                    if let Some(output) = output_axis {
+                        w.vec3(output)?;
+                    }
+                }
             }
         }
         w.usize(self.reactions.len())?;
-        for &reaction in &self.reactions {
-            w.f64(reaction)?;
+        for (&link, &reaction) in self.links.iter().zip(&self.reactions) {
+            w.f64(checked_reaction(link, reaction)?)?;
         }
         Some(w.finish())
     }
@@ -68,6 +93,14 @@ impl Couplings {
                     axis,
                     point: r.vec3()?,
                 },
+                2 | 3 => Coupling::Gearbox {
+                    a: shaft,
+                    b: r.usize()?,
+                    body,
+                    ratio: r.f64()?,
+                    axis,
+                    output_axis: if kind == 3 { Some(r.vec3()?) } else { None },
+                },
                 _ => return None,
             };
             if !link.valid(&world, &train) {
@@ -81,8 +114,8 @@ impl Couplings {
         }
         let mut reactions = Vec::new();
         reactions.try_reserve_exact(n).ok()?;
-        for _ in 0..n {
-            reactions.push(r.f64()?);
+        for &link in &links[..n] {
+            reactions.push(checked_reaction(link, r.f64()?)?);
         }
         r.done()
             .then_some((Self { links, reactions }, world, train))
@@ -171,10 +204,15 @@ mod tests {
 
     #[test]
     fn restored_links_replay_the_same_motion_and_reactions() {
-        let (mut links, mut world, mut train) = scene();
+        let (links, world, train) = scene();
+        replay(links, world, train);
+    }
+
+    fn replay(mut links: Couplings, mut world: System, mut train: Train) {
         links.step(&mut world, &mut train, 0.001).unwrap();
         let bytes = links.checkpoint(&world, &train).unwrap();
         let (mut copy, mut bodies, mut shafts) = Couplings::restore(&bytes).unwrap();
+        assert_eq!(copy, links);
         for _ in 0..3 {
             links.step(&mut world, &mut train, 0.001).unwrap();
             copy.step(&mut bodies, &mut shafts, 0.001).unwrap();
@@ -183,6 +221,71 @@ mod tests {
                 copy.checkpoint(&bodies, &shafts).unwrap(),
                 links.checkpoint(&world, &train).unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn straight_and_angled_gearboxes_preserve_reaction_and_replay() {
+        for output_axis in [None, Some(Vec3::X)] {
+            let (_, world, train) = scene();
+            let mut couplings = Couplings::default();
+            let link = Coupling::Gearbox {
+                a: 0,
+                b: 1,
+                body: 0,
+                ratio: -2.,
+                axis: Vec3::Z,
+                output_axis,
+            };
+            couplings.links.push(link);
+            let bytes = couplings.checkpoint(&world, &train).unwrap();
+            assert_eq!(Couplings::restore(&bytes).unwrap().0, couplings);
+            replay(couplings, world, train);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_gearbox_geometry_and_overflowing_torques() {
+        let (_, world, train) = scene();
+        for (b, ratio, output_axis, reaction) in [
+            (0, -2., None, 1.),
+            (3, -2., Some(Vec3::X), 1.),
+            (1, 0., None, 1.),
+            (1, -2., Some(Vec3::ZERO), 1.),
+            (1, -2., None, f64::MAX),
+            (1, -2., Some(Vec3::X), f64::MAX),
+        ] {
+            let link = Coupling::Gearbox {
+                a: 0,
+                b,
+                body: 0,
+                ratio,
+                axis: Vec3::Z,
+                output_axis,
+            };
+            let couplings = Couplings {
+                links: vec![link],
+                reactions: vec![reaction],
+            };
+            assert!(couplings.checkpoint(&world, &train).is_none());
+
+            // Bypass the encoder checks to test a malformed, checksummed link.
+            let mut w = Writer::new(TAG);
+            w.bytes(&world.checkpoint().unwrap()).unwrap();
+            w.bytes(&save_train(&train).unwrap()).unwrap();
+            w.usize(1).unwrap();
+            w.u8(if output_axis.is_some() { 3 } else { 2 }).unwrap();
+            w.usize(0).unwrap();
+            w.usize(0).unwrap();
+            w.vec3(Vec3::Z).unwrap();
+            w.usize(b).unwrap();
+            w.f64(ratio).unwrap();
+            if let Some(output) = output_axis {
+                w.vec3(output).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.f64(reaction).unwrap();
+            assert!(Couplings::restore(&w.finish()).is_none());
         }
     }
 
@@ -225,7 +328,7 @@ mod tests {
         assert!(links.checkpoint(&world, &train).is_none());
 
         for (tag, shaft, body, axis, n) in [
-            (2, 0, 0, Vec3::X, 0),
+            (4, 0, 0, Vec3::X, 0),
             (0, 3, 0, Vec3::X, 0),
             (0, 0, 1, Vec3::X, 0),
             (0, 0, 0, Vec3::ZERO, 0),
