@@ -34,6 +34,7 @@ jobs:
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node landing.mjs > ../landing.csv
           node freefall.mjs > ../freefall.csv
           node servo.mjs > ../servo.csv
           node gravity.mjs > ../gravity.csv

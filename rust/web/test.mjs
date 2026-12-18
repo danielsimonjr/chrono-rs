@@ -976,4 +976,37 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.equal(single.forward().accelerations().size, 0);
     assert.equal(single.forward().jacobian("α").size, 0);
 }
+{
+    const xml = `<robot name="ball"><link name="body">
+        <inertial><mass value="2"/>
+        <inertia ixx="0.2" iyy="0.2" izz="0.2" ixy="0" ixz="0" iyz="0"/></inertial>
+        <collision><geometry><sphere radius="0.5"/></geometry></collision>
+        <collision><origin xyz="0 0 2"/><geometry><box size="1 2 3"/></geometry></collision>
+        <collision><origin xyz="0 0 3"/><geometry><cylinder radius="1" length="2"/></geometry></collision>
+        <collision><geometry><mesh filename="unused.obj"/></geometry></collision>
+    </link></robot>`;
+    const robot = await parseUrdf(module, xml);
+    const shapes = robot.links.get("body").collisions;
+    assert.deepEqual(shapes.map(s => s.kind), ["sphere", "box", "cylinder", "unsupported"]);
+    assert.deepEqual(shapes[1].size, [1, 2, 3]);
+    assert.deepEqual(shapes[2].origin.position, [0, 0, 3]);
+    assert.equal(shapes[2].length, 2);
+    const ground = { stiffness: 1000, damping: 10, friction: 0.5 };
+    const pose = robot.forward(new Map(), { position: [0, 0, 0.49] });
+    const linear = [1, 0, -1];
+    const loads = pose.groundLoads({ ground, linear });
+    assert.equal(loads.contacts, 1);
+    near(loads.maxDepth, 0.01);
+    near(loads.force[2], 20);
+    near(loads.force[0], -10);
+    near(loads.torque[1], 5);
+    const next = pose.stepFloating(0.001, { ground, linear, gravity: [0, 0, 0] });
+    near(next.linear[0], 0.995);
+    near(next.linear[2], -0.99);
+    near(next.angular[1], 0.025);
+    near(pose.stepFloating(0.001, { linear, gravity: [0, 0, 0] }).linear[2], -1);
+    assert.throws(() => pose.groundLoads({ ground: { stiffness: -1 } }));
+    assert.throws(() => pose.stepFloating(0.1, { ground: { ...ground, slipSpeed: 0 } }));
+    await assert.rejects(parseUrdf(module, xml.replace('radius="0.5"', 'radius="0"')));
+}
 console.log("WebAssembly simulation checks passed");

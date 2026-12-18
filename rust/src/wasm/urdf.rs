@@ -4,7 +4,7 @@ mod dynamics;
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::{Frame, Quat, Vec3},
-    urdf::{Kind, Robot},
+    urdf::{Kind, Robot, Shape},
 };
 use std::cell::RefCell;
 
@@ -82,6 +82,19 @@ pub extern "C" fn urdf_parse() -> i32 {
                 j.friction,
             ]);
             pose(out, j.origin);
+        }
+        // Append link-indexed collider records after the joint metadata.
+        for (index, link) in robot.links.iter().enumerate() {
+            for collider in &link.collisions {
+                out.push(index as f64);
+                pose(out, collider.origin);
+                out.extend(match collider.shape {
+                    Shape::Unsupported => [0.; 4],
+                    Shape::Sphere { radius } => [1., radius, 0., 0.],
+                    Shape::Box { size } => [2., size.x, size.y, size.z],
+                    Shape::Cylinder { radius, length } => [3., radius, length, 0.],
+                });
+            }
         }
         out.len() as i32
     });

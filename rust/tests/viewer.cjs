@@ -52,6 +52,13 @@ const fs = require("node:fs");
             const recovered = state.accelerations({ velocity, effort });
             const fall = state.stepFloating(0.01);
             if (!(Math.abs(fall.linear[2] + 0.0981) < 1e-10)) throw Error("invalid free fall");
+            const low = robot.forward(new Map(), { position: [0, 0, 1.21] });
+            const ground = { stiffness: 30000 };
+            const reaction = low.groundLoads({ ground });
+            const lift = low.stepFloating(0.001, { ground, gravity: [0, 0, 0] });
+            if (!(reaction.contacts > 0 && reaction.force[2] > 0 && lift.linear[2] > 0)) {
+                throw Error("invalid ground reaction");
+            }
             const next = state.step(0.001, { velocity, effort });
             const energy = robot.forward(next.position).energy({ velocity: next.velocity });
             if (!(energy.kinetic > 0 && Number.isFinite(energy.potential))) throw Error("invalid robot energy");

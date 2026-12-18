@@ -1164,7 +1164,22 @@ export async function parseUrdf(source, text) {
         position: Array.from(v.subarray(k, k + 3)),
         rotation: Array.from(v.subarray(k + 3, k + 7)),
     });
-    const links = new Map(linkNames.map((name, i) => [name, { mass: data[3 + i] }]));
+    const links = new Map(linkNames.map((name, i) => [name, { mass: data[3 + i], collisions: [] }]));
+    for (let k = 3 + n + 19 * jointNames.length; k < data.length; k += 12) {
+        const kind = ["unsupported", "sphere", "box", "cylinder"][data[k + 8]];
+        const shape = { kind, origin: frame(data, k + 1) };
+        if (kind === "box") shape.size = Array.from(data.subarray(k + 9, k + 12));
+        if (kind === "sphere" || kind === "cylinder") shape.radius = data[k + 9];
+        if (kind === "cylinder") shape.length = data[k + 10];
+        links.get(linkNames[data[k]]).collisions.push(shape);
+    }
+    function plane(ground) {
+        check(ground && typeof ground === "object");
+        const { height = 0, stiffness, damping = 0, friction = 0, slipSpeed = 0.01 } = ground;
+        const parameters = [height, stiffness, damping, friction, slipSpeed];
+        check(parameters.every(Number.isFinite));
+        return parameters;
+    }
     const joints = new Map(jointNames.map((name, i) => {
         const k = 3 + n + 19 * i;
         const kind = ["fixed", "continuous", "revolute", "prismatic"][data[k]];
@@ -1245,10 +1260,24 @@ export async function parseUrdf(source, text) {
                     const next = result(wasm.urdf_step(dt, ...prepare(velocity, effort, gravity)));
                     return { position: jointMap(next), velocity: jointMap(next, jointNames.length) };
                 },
-                stepFloating(dt, { velocity, effort, gravity, linear = [0, 0, 0], angular = [0, 0, 0] } = {}) {
+                groundLoads({ velocity, linear = [0, 0, 0], angular = [0, 0, 0], ground } = {}) {
+                    const v = vector(linear), w = vector(angular), parameters = plane(ground);
+                    const loads = result(wasm.urdf_ground(0, ...prepare(velocity), ...v, ...w, ...parameters));
+                    return {
+                        contacts: loads[0], maxDepth: loads[1],
+                        force: Array.from(loads.subarray(2, 5)),
+                        torque: Array.from(loads.subarray(5, 8)),
+                        effort: jointMap(loads, 8),
+                    };
+                },
+                stepFloating(dt, { velocity, effort, gravity, linear = [0, 0, 0], angular = [0, 0, 0], ground } = {}) {
                     check(Number.isFinite(dt) && dt > 0);
                     const v = vector(linear), w = vector(angular);
-                    const next = result(wasm.urdf_step_floating(dt, ...prepare(velocity, effort, gravity), ...v, ...w));
+                    const parameters = ground === undefined ? null : plane(ground);
+                    const g = prepare(velocity, effort, gravity);
+                    const next = result(parameters
+                        ? wasm.urdf_ground(dt, ...g, ...v, ...w, ...parameters)
+                        : wasm.urdf_step_floating(dt, ...g, ...v, ...w));
                     return {
                         root: frame(next, 0),
                         linear: Array.from(next.subarray(7, 10)),

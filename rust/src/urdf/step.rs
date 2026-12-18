@@ -1,5 +1,5 @@
 //! Semi-implicit time stepping for fixed and floating URDF trees.
-use super::{schur, velocity, FloatingState, JointState, Result, Robot};
+use super::{schur, velocity, FloatingState, Ground, JointState, Result, Robot};
 use crate::math::{Frame, Quat, Vec3};
 
 struct Inputs<'a> {
@@ -49,6 +49,31 @@ impl Robot {
         gravity: Vec3,
         dt: f64,
     ) -> Result<FloatingState> {
+        self.advance_floating(state, effort, gravity, dt, None)
+    }
+
+    /// Step a floating robot against a horizontal compliant plane.
+    /// Loads use the current pose and velocity. Resolve the contact time
+    /// scale with small steps. Mesh colliders and self-contact are omitted.
+    pub fn step_ground(
+        &self,
+        state: &FloatingState,
+        effort: &[f64],
+        gravity: Vec3,
+        dt: f64,
+        ground: Ground,
+    ) -> Result<FloatingState> {
+        self.advance_floating(state, effort, gravity, dt, Some(ground))
+    }
+
+    fn advance_floating(
+        &self,
+        state: &FloatingState,
+        effort: &[f64],
+        gravity: Vec3,
+        dt: f64,
+        ground: Option<Ground>,
+    ) -> Result<FloatingState> {
         self.check_command(effort, dt)?;
         if !state.linear.is_finite() || !state.angular.is_finite() {
             return Err("invalid floating base velocity".into());
@@ -59,7 +84,15 @@ impl Robot {
         if active.len() > crate::dense::MAX_DOF {
             return Err("too many moving joints for floating dynamics".into());
         }
-        let bias = self.floating_bias(state.root, q, qd, state.angular, gravity)?;
+        let mut bias = self.floating_bias(state.root, q, qd, state.angular, gravity)?;
+        if let Some(plane) = ground {
+            // External forces act on both the base and the joints. Keep
+            // them outside the actuator saturation in advance_joints.
+            let loads = self.ground_loads(state, plane)?;
+            for (value, load) in bias.iter_mut().zip(loads.effort) {
+                *value -= load;
+            }
+        }
         let mass = self.floating_mass_matrix(state.root, q)?;
         // Eliminate the free base first. Recover its reaction to the actual
         // constrained joint velocities, including any travel stop impulses.

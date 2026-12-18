@@ -35,6 +35,7 @@ pub struct Inertial {
 pub struct Link {
     pub name: String,
     pub inertial: Option<Inertial>,
+    pub collisions: Vec<Collider>,
 }
 
 #[derive(Clone, Debug)]
@@ -67,8 +68,36 @@ pub struct FloatingState {
     pub joints: JointState,
 }
 
+/// Horizontal compliant plane. Parameters apply to each penetrating sample.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    /// World Z in metres.
+    pub height: f64,
+    /// Normal stiffness in N/m.
+    pub stiffness: f64,
+    /// Normal damping in N·s/m.
+    pub damping: f64,
+    /// Sliding friction coefficient.
+    pub friction: f64,
+    /// Speed in m/s below which friction varies linearly with slip.
+    pub slip_speed: f64,
+}
+
+/// Instantaneous contact diagnostics before integration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroundLoads {
+    /// World force and moment at the root origin, then relative joint efforts.
+    pub effort: Vec<f64>,
+    /// Number of penetrating samples, including separating samples.
+    pub contacts: usize,
+    pub max_depth: f64,
+}
+
+mod collision;
+pub use collision::{Collider, Shape};
 mod dynamics;
 mod energy;
+mod ground;
 mod inertia;
 mod joint;
 mod kinematics;
@@ -77,6 +106,7 @@ mod passive;
 mod rnea;
 mod schur;
 mod step;
+mod support;
 mod velocity;
 mod xml;
 use crate::math::Quat;
@@ -128,7 +158,7 @@ fn origin(node: &Node) -> Result<Frame> {
 impl Robot {
     /// Read a single rooted tree. Link and joint indices follow XML order,
     /// independently of the order in which forward kinematics visits links.
-    /// Visuals, collision geometry and external assets are not loaded.
+    /// Reads primitive colliders. Visuals and external assets are not loaded.
     pub fn parse(text: &str) -> Result<Self> {
         let doc = xml::parse(text)?;
         if doc.name != "robot" {
@@ -143,7 +173,12 @@ impl Robot {
                 return Err(format!("duplicate link {name}"));
             }
             let inertial = inertia::parse(node).map_err(|e| format!("link {name}: {e}"))?;
-            links.push(Link { name, inertial });
+            let collisions = collision::parse(node).map_err(|e| format!("link {name}: {e}"))?;
+            links.push(Link {
+                name,
+                inertial,
+                collisions,
+            });
         }
         let mut joints = Vec::new();
         let mut names = std::collections::BTreeSet::new();

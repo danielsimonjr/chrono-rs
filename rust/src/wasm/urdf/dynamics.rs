@@ -1,7 +1,7 @@
 //! Dynamics queries reuse the current robot and the root pose and joint
 //! coordinates in COORDS. Output replaces DATA only after a successful solve.
 use super::{error, pose, Frame, Quat, RefCell, Vec3, COORDS, DATA, ROBOT};
-use crate::urdf::{FloatingState, JointState};
+use crate::urdf::{FloatingState, Ground, JointState};
 
 thread_local! {
     static RATES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
@@ -25,10 +25,11 @@ pub extern "C" fn urdf_rates() -> *mut f64 {
 enum Query {
     Dynamics(i32),
     Step(f64),
-    StepFloating {
+    Floating {
         dt: f64,
         linear: Vec3,
         angular: Vec3,
+        ground: Option<Ground>,
     },
 }
 
@@ -59,10 +60,46 @@ pub extern "C" fn urdf_step_floating(
     wy: f64,
     wz: f64,
 ) -> i32 {
-    let query = Query::StepFloating {
+    let query = Query::Floating {
         dt,
         linear: Vec3::new(vx, vy, vz),
         angular: Vec3::new(wx, wy, wz),
+        ground: None,
+    };
+    evaluate(query, Vec3::new(gx, gy, gz))
+}
+
+/// At dt = 0, return the contact count, maximum penetration and generalized
+/// ground forces. A positive dt advances the same state as urdf_step_floating.
+#[no_mangle]
+pub extern "C" fn urdf_ground(
+    dt: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    wx: f64,
+    wy: f64,
+    wz: f64,
+    height: f64,
+    stiffness: f64,
+    damping: f64,
+    friction: f64,
+    slip_speed: f64,
+) -> i32 {
+    let query = Query::Floating {
+        dt,
+        linear: Vec3::new(vx, vy, vz),
+        angular: Vec3::new(wx, wy, wz),
+        ground: Some(Ground {
+            height,
+            stiffness,
+            damping,
+            friction,
+            slip_speed,
+        }),
     };
     evaluate(query, Vec3::new(gx, gy, gz))
 }
@@ -110,10 +147,11 @@ fn evaluate(query: Query, gravity: Vec3) -> i32 {
                         state.position.extend(state.velocity);
                         Ok(state.position)
                     }
-                    Query::StepFloating {
+                    Query::Floating {
                         dt,
                         linear,
                         angular,
+                        ground,
                     } => {
                         let state = FloatingState {
                             root,
@@ -124,9 +162,21 @@ fn evaluate(query: Query, gravity: Vec3) -> i32 {
                                 velocity: qd.to_vec(),
                             },
                         };
-                        robot
-                            .step_floating(&state, second, gravity, dt)
-                            .map(flatten)
+                        match ground {
+                            Some(plane) if dt == 0.0 => {
+                                let loads = robot.ground_loads(&state, plane)?;
+                                let mut values = Vec::with_capacity(2 + loads.effort.len());
+                                values.extend([loads.contacts as f64, loads.max_depth]);
+                                values.extend(loads.effort);
+                                Ok(values)
+                            }
+                            Some(plane) => robot
+                                .step_ground(&state, second, gravity, dt, plane)
+                                .map(flatten),
+                            None => robot
+                                .step_floating(&state, second, gravity, dt)
+                                .map(flatten),
+                        }
                     }
                     _ => Err("invalid URDF dynamics mode".into()),
                 }
