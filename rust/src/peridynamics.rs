@@ -6,6 +6,7 @@
 use crate::{math::Vec3, neighbors::NeighborGrid};
 
 mod contact;
+mod energy;
 mod forces;
 mod implicit;
 mod obstacle;
@@ -87,6 +88,32 @@ pub struct Bond {
     pub broken: bool,
 }
 
+/// Neighborhood volumes used to normalize bond stiffness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Normalization {
+    /// Recompute with intact bonds, matching ChMatterPeriBB.
+    #[default]
+    Intact,
+    /// Use the original neighbor volumes even after fracture. An intact
+    /// bond then retains its initial stiffness as adjacent bonds fail.
+    Reference,
+}
+
+/// Mechanical energy in joules. The gravitational datum is the origin.
+/// No accumulated work or heat is included.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Energy {
+    /// Translational kinetic energy of nodes and moving spheres.
+    pub translation: f64,
+    /// Rotational kinetic energy of moving spheres.
+    pub rotation: f64,
+    /// Gravitational energy of nodes and moving spheres.
+    pub potential: f64,
+    /// Recoverable strain energy in the current bond network.
+    pub elastic: f64,
+    pub total: f64,
+}
+
 /// Snapshot before any pending fracture is applied.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Response {
@@ -115,6 +142,7 @@ pub struct System {
     gravity: Vec3,
     time: f64,
     response: Response,
+    reference_family: Option<Vec<f64>>,
     implicit: Option<Implicit>,
     contact: Option<Contact>,
     impacts: Vec<Impact>,
@@ -209,6 +237,7 @@ impl System {
         let mut model = Self {
             implicit,
             response: Response::default(),
+            reference_family: None,
             contact: None,
             impacts: Vec::new(),
             obstacles: Vec::new(),
@@ -220,6 +249,31 @@ impl System {
         };
         model.response = forces::evaluate(&model)?;
         Ok(model)
+    }
+
+    /// Choose a bond stiffness convention before the first step. Both
+    /// conventions agree in the initial undamaged configuration, so the
+    /// initial forces and energy are independent of this choice.
+    pub fn set_normalization(&mut self, mode: Normalization) -> Result<(), Error> {
+        if self.time != 0. {
+            return Err(Error::InvalidInput);
+        }
+        match mode {
+            Normalization::Intact => self.reference_family = None,
+            Normalization::Reference if self.reference_family.is_none() => {
+                self.reference_family = Some(forces::intact_volumes(self)?);
+            }
+            Normalization::Reference => {}
+        }
+        Ok(())
+    }
+
+    pub fn normalization(&self) -> Normalization {
+        if self.reference_family.is_some() {
+            Normalization::Reference
+        } else {
+            Normalization::Intact
+        }
     }
 
     /// Enable contact before the first step. Pass one boundary flag per

@@ -1056,6 +1056,44 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     const incoming = { ...tip, velocity: [-1, 0.125, 0], boundary: true };
     const contact = { radius: 0.5, restitution: 0.5 };
     const sphere = { type: "sphere", position: [0, 0, 0], radius: 0.5, mass: 2 };
+    const falling = await create({ gravity: [0, 0, -10], contact,
+        nodes: [{ position: [0, 0, 2], volume: 1, velocity: [3, 0, 0] }],
+        obstacles: [{ ...sphere, mass: 4, position: [0, 0, 5], velocity: [0, 2, 0], spin: [0, 0, 3] }] });
+    const initialEnergy = falling.energy();
+    near(initialEnergy.translation, 9 + 8);
+    near(initialEnergy.rotation, 0.5 * (0.4 * 4 * 0.5 ** 2) * 3 ** 2);
+    near(initialEnergy.potential, 40 + 200);
+    near(initialEnergy.elastic, 0);
+    near(initialEnergy.total, 258.8);
+    falling.step(0.1);
+    const advancedEnergy = falling.energy();
+    near(advancedEnergy.translation, 20);
+    near(advancedEnergy.potential, 234);
+    near(advancedEnergy.total, 255.8);
+    const overflow = await create({ nodes: [{ ...tip, velocity: [Number.MAX_VALUE, 0, 0] }] });
+    assert.throws(() => overflow.energy(), RangeError);
+    near(overflow.state().time, 0);
+
+    // Breaking one of two bonds to the fixed center changes its intact
+    // family volume from 3 to 2. Reference normalization keeps it at 3.
+    for (const [normalization, stiffness] of [[undefined, 60], ["intact", 60], ["reference", 50]]) {
+        const chain = await create({ normalization, damping: 0, maxStretch: 0.1,
+            nodes: [{ ...tip, position: [-1, 0, 0], velocity: [-2, 0, 0] }, anchor,
+                { ...tip, velocity: [0.25, 0, 0] }] });
+        assert.equal(chain.step(0.1), 0);
+        near(chain.state().nodes[2].force[0], -50 * 0.025);
+        assert.equal(chain.step(0.1), 1);
+        const state = chain.state();
+        const extension = state.nodes[2].position[0] - 1;
+        near(state.nodes[2].force[0], -stiffness * extension);
+        const energy = chain.energy();
+        near(energy.elastic, 0.5 * stiffness * extension ** 2);
+        near(energy.elastic, state.elasticEnergy);
+        near(energy.total, energy.translation + energy.elastic);
+    }
+    for (const normalization of [null, 1, "fixed"]) {
+        await assert.rejects(create({ normalization }), RangeError);
+    }
     // Cyclic rotation maps the box's long Z dimension onto world X.
     const box = { type: "box", position: [0, 4, 0], lengths: [0.25, 0.5, 1], rotation: [0.5, 0.5, 0.5, 0.5] };
     assert.deepEqual(solid.obstacles(), []);

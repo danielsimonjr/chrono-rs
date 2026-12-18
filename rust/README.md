@@ -859,9 +859,9 @@ console.log(nodes[1].position, bonds[0].broken, elasticEnergy);
 ```
 
 - Initial positions define the stress-free reference cloud. Every distinct pair at or within the horizon (m) gets a permanent index. Coincident initial points are invalid. Node mass equals density (kg/m³) times reference volume (m³). Fixed nodes have zero velocity. Wasm supports up to 100,000 nodes and 1,000,000 initial bonds.
-- The modified micro-brittle law follows `ChMatterPeriBB` with Poisson's ratio 1/4. For initial length L, volumes V and intact neighborhood volumes W including each node itself, the stiffness is `6 E Va Vb (1/Wa + 1/Wb) / L²`. Axial damping equals stiffness times `damping` (default 0.001 s). The default relative tensile stretch limit is 1e30.
+- The modified micro-brittle law follows `ChMatterPeriBB` with Poisson's ratio 1/4. For initial length L, volumes V and neighborhood volumes W including each node itself, the stiffness is `6 E Va Vb (1/Wa + 1/Wb) / L²`. Axial damping equals stiffness times `damping` (default 0.001 s). The default relative tensile stretch limit is 1e30.
 - By default, `step(dt, loads)` uses symplectic Euler. Choose a small stable time step in seconds. Optional loads are a flat XYZ force array in newtons per node. Gravity defaults to zero. The return value counts newly broken bonds.
-- `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. In explicit mode, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Enable contact as described below to detect collisions between fragments.
+- `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. In explicit mode, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and by default the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Enable contact as described below to detect collisions between fragments.
 - Rust exposes `peridynamics::System::new(nodes, material, horizon, gravity)`, `step(dt, loads)` with a slice of force vectors, and the cached `response()`. Invalid steps leave the full state unchanged.
 
 #### Implicit bonds and partial fracture
@@ -879,7 +879,7 @@ const damage = {
 
 - Rust uses `System::new_implicit(nodes, material, horizon, gravity, options)` with `peridynamics::Implicit { break_stretch, tolerance, max_iterations }`. In JavaScript, `implicit: {}` defaults to complete breakage at `maxStretch` and the solver settings shown above.
 - This mode follows the compliant constraints in `ChMatterPeriBBimplicit`. It fixes the bond direction for one step of length h. A bond of stiffness K and damping coefficient d uses compliance `1 / (K h (h + d))` and velocity bias `extension / (h + d)`. Projected successive over-relaxation solves for impulses. The tolerance is an absolute velocity residual in m/s. Failure to converge leaves motion, damage and time unchanged.
-- At the start of a step, stretching beyond `maxStretch` permanently removes tensile strength. The bond can still resist compression. Stretching beyond `breakStretch` removes its constraint altogether. Both transitions can happen together. Fractured neighbors drop out of the next neighborhood volume calculation. Only complete breaks mark boundary nodes and count toward the return value of `step`.
+- At the start of a step, stretching beyond `maxStretch` permanently removes tensile strength. The bond can still resist compression. Stretching beyond `breakStretch` removes its constraint altogether. Both transitions can happen together. With the default normalization, fractured neighbors drop out of the next neighborhood volume calculation. Only complete breaks mark boundary nodes and count toward the return value of `step`.
 - `state()` adds `pendingBreaks` and a `fractured` flag per bond. A fully broken bond has both flags set. Forces are instantaneous estimates from current extension and axial velocity. They can differ from the average force exerted by the implicit impulse over a step.
 
 #### Fragment contact
@@ -920,6 +920,19 @@ const obstacles = [
 - Boundary nodes interact with both shapes. Spheres also collide with each other and boxes. All pairs use the same contact material. `obstacles()` returns current states in insertion order. In `impacts()`, obstacle indices start at the node count. A reported impulse acts on endpoint b.
 - In Rust, call `set_obstacles` with up to 256 `Obstacle::Sphere` or `Obstacle::Box` entries after configuring contact and before stepping. Wasm limits obstacle contacts to 250,000 per step.
 - This scaled example uses its own material and loading parameters. Recomputing neighborhood volumes after fracture can increase the stiffness of surviving bonds and their stored energy. Check the energy balance for your parameters, especially with light damping.
+
+#### Bond stiffness and mechanical energy
+
+Run `node striker.mjs --compare > bond-energy.csv` to repeat the same lightly damped impact with two stiffness conventions. Both runs use 10 µs of stiffness-proportional damping, 20 µs time steps and 20% contact overlap recovery. The script independently reconstructs the energy from the bond geometry, motion and masses.
+
+| `createPeridynamics` option | Neighborhood volume used for stiffness | Peak energy | Final energy |
+| --- | --- | ---: | ---: |
+| `normalization: "intact"` (default) | Current intact neighbors, following Chrono | 13.94 J | 12.94 J |
+| `normalization: "reference"` | Original neighbors, fixed before stepping | 7.49 J | 5.44 J |
+
+Both start at 7.49 J. The default law can raise a surviving bond's stored energy even at unchanged extension when neighboring bonds break. Reference normalization removes that source of energy gain. It changes the constitutive response and can change which bonds fail. Neither option guarantees monotonic energy under time integration or contact correction.
+
+In Rust, call `system.set_normalization(Normalization::Reference)` before stepping. This setting applies to explicit forces and implicit constraints. Both Rust and JavaScript expose `energy()` with `translation`, `rotation`, `potential`, `elastic` and `total` in joules. Gravitational potential is zero at the world origin and includes fixed nodes. The total includes moving spheres and excludes accumulated external work and dissipated energy.
 
 ### Granular particles
 

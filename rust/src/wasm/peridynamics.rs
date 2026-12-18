@@ -3,7 +3,7 @@
 use super::geometry::DATA;
 use crate::{
     math::{Quat, Vec3},
-    peridynamics::{Contact, Error, Implicit, Material, Node, Obstacle, System},
+    peridynamics::{Contact, Error, Implicit, Material, Node, Normalization, Obstacle, System},
     physics::Nsc,
 };
 use std::cell::RefCell;
@@ -103,6 +103,46 @@ fn create(material: Material, horizon: f64, gravity: Vec3, implicit: Option<Impl
     let count = model.bonds().len() as i32;
     MODEL.with(|slot| slot.replace(Some(model)));
     count
+}
+
+/// Select normalization by intact bonds (0) or the reference network (1).
+#[no_mangle]
+pub extern "C" fn peri_normalization(mode: u32) -> i32 {
+    let normalization = match mode {
+        0 => Normalization::Intact,
+        1 => Normalization::Reference,
+        _ => return -1,
+    };
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        model.set_normalization(normalization).map_or(-1, |()| 0)
+    })
+}
+
+/// Return translational, rotational, potential, elastic and total energy.
+#[no_mangle]
+pub extern "C" fn peri_energy() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        let Ok(energy) = model.energy() else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                energy.translation,
+                energy.rotation,
+                energy.potential,
+                energy.elastic,
+                energy.total,
+            ]);
+            out.len() as i32
+        })
+    })
 }
 
 /// Supply one boundary flag per node and a common sphere contact material.

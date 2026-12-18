@@ -657,8 +657,10 @@ function packObstacles(obstacles) {
 // Bond-based peridynamics. External loads are packed XYZ forces in node
 // order. The reported forces are internal and exclude both loads and gravity.
 export async function createPeridynamics(source, { nodes, young, density, horizon,
-    damping = 0.001, maxStretch = 1e30, gravity = [0, 0, 0], implicit, contact, obstacles } = {}) {
+    damping = 0.001, maxStretch = 1e30, gravity = [0, 0, 0], normalization = "intact",
+    implicit, contact, obstacles } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
+    check(normalization === "intact" || normalization === "reference");
     const properties = [young, density, horizon, damping, maxStretch, ...vector(gravity)];
     check(properties.every(Number.isFinite) && young > 0 && density > 0 && horizon > 0);
     check(damping >= 0 && maxStretch >= 0);
@@ -694,6 +696,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     const read = useImplicit ? wasm.peri_state_implicit : wasm.peri_state;
     const bonds = build(...properties);
     check(bonds >= 0);
+    if (normalization === "reference") check(wasm.peri_normalization(1) === 0);
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
         check(wasm.peri_contact(radius, ...material) === 0);
@@ -713,6 +716,12 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             if (broken === -2) throw new RangeError("Peridynamics solver did not converge");
             check(broken >= 0);
             return broken;
+        },
+        energy() {
+            const size = wasm.peri_energy();
+            check(size === 5);
+            const [translation, rotation, potential, elastic, total] = geometryResult(wasm, size);
+            return { translation, rotation, potential, elastic, total };
         },
         obstacles() {
             if (!obstacleCount) return [];

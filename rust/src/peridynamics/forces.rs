@@ -1,7 +1,16 @@
 //! Bond forces following ChMatterPeriBB and ChMatterPeriBBimplicit.
 use super::*;
+use std::borrow::Cow;
 
-pub(super) fn family(model: &System) -> Result<Vec<f64>, Error> {
+// Explicit forces and implicit compliance share the same normalization.
+pub(super) fn family(model: &System) -> Result<Cow<'_, [f64]>, Error> {
+    match &model.reference_family {
+        Some(volumes) => Ok(Cow::Borrowed(volumes)),
+        None => intact_volumes(model).map(Cow::Owned),
+    }
+}
+
+pub(super) fn intact_volumes(model: &System) -> Result<Vec<f64>, Error> {
     // A node's family includes itself. Every bond in this evaluation sees
     // the same intact neighborhood, including bonds about to break.
     let mut family: Vec<_> = model.nodes.iter().map(|node| node.volume).collect();
@@ -142,6 +151,28 @@ mod tests {
         assert!((next.elastic_energy - 1.125).abs() < 1e-12);
     }
 
+    #[test]
+    fn reference_volumes_keep_neighbor_energy_at_fixed_extension() {
+        let mut model = chain();
+        assert_eq!(model.normalization(), Normalization::Intact);
+        let initial = model.clone();
+        model.set_normalization(Normalization::Reference).unwrap();
+        assert_eq!(model.normalization(), Normalization::Reference);
+        model.set_normalization(Normalization::Intact).unwrap();
+        assert_eq!(initial, model);
+        model.set_normalization(Normalization::Reference).unwrap();
+        model.nodes[2].position.x = 2.125;
+        let before = evaluate(&model).unwrap();
+        // Removing the unstretched bond 0–1 leaves the energy of 1–2
+        // unchanged. Both normalization rules agree before the deletion.
+        model.bonds[0].broken = true;
+        model.bonds[0].fractured = true;
+        let after = evaluate(&model).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(after.elastic_energy, 0.5 * 132. * 0.125 * 0.125);
+        assert!(matches!(family(&model), Ok(Cow::Borrowed(_))));
+    }
+
     fn damaged_pair() -> System {
         let mut model = chain();
         model.implicit = Some(Implicit {
@@ -162,10 +193,10 @@ mod tests {
         assert!(pending.breaks.is_empty());
         assert_eq!(pending.forces, [Vec3::ZERO; 3]);
         assert_eq!(pending.elastic_energy, 0.);
-        assert_eq!(family(&model).unwrap(), [3., 3., 3.]);
+        assert_eq!(family(&model).unwrap().as_ref(), &[3., 3., 3.]);
 
         model.bonds[0].fractured = true;
-        assert_eq!(family(&model).unwrap(), [1., 2., 3.]);
+        assert_eq!(family(&model).unwrap().as_ref(), &[1., 2., 3.]);
         model.nodes[1].position.x = 0.75;
         // The damaged pair uses its new family volumes, giving k=180.
         let closing = evaluate(&model).unwrap();
