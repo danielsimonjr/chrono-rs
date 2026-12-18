@@ -1,11 +1,11 @@
 use super::{geometry::DATA, WORLD};
 use crate::{
     camera::{DepthCamera, Label, Lens},
-    lidar::Lidar,
+    lidar::{Lidar, MAX_RAYS},
     math::{Frame, Quat, Vec3},
     noise::{Noise, Sampler},
     physics::System,
-    radar::Radar,
+    radar::{Radar, Return},
     sensor,
 };
 use std::cell::RefCell;
@@ -303,6 +303,67 @@ pub extern "C" fn radar(
             })
         })
         .unwrap_or(0)
+}
+
+/// Process a snapshot from radar(), independent of the current scene.
+#[no_mangle]
+pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
+    let Some(result) = DATA.with_borrow(|data| {
+        if data.len() > 9 * MAX_RAYS || !data.len().is_multiple_of(9) {
+            return None;
+        }
+        let mut returns = Vec::new();
+        returns.try_reserve_exact(data.len() / 9).ok()?;
+        for row in data.chunks_exact(9) {
+            returns.push(radar_return(row)?);
+        }
+        crate::radar::process(&returns, epsilon, min_neighbors)
+    }) else {
+        return 0;
+    };
+    let points = result.points.len();
+    let clusters = result.clusters.len();
+    write_image(3 + 5 * points + 8 * clusters, |data| {
+        data.extend([points as f64, clusters as f64, result.noise as f64]);
+        for point in result.points {
+            let p = point.position;
+            data.extend([point.ray as f64, p.x, p.y, p.z, point.cluster as f64]);
+        }
+        for cluster in result.clusters {
+            let p = cluster.centroid;
+            let v = cluster.velocity;
+            data.extend([
+                cluster.count as f64,
+                p.x,
+                p.y,
+                p.z,
+                v.x,
+                v.y,
+                v.z,
+                cluster.amplitude,
+            ]);
+        }
+        Some(())
+    })
+    .unwrap_or(0)
+}
+
+fn radar_return(row: &[f64]) -> Option<Return> {
+    // Only the body ID needs conversion before native snapshot validation.
+    let body = match row[7] {
+        -1. => None,
+        id if (0.0..=f64::from(u32::MAX)).contains(&id) && id.fract() == 0. => Some(id as usize),
+        _ => return None,
+    };
+    Some(Return {
+        range: row[0],
+        azimuth: row[1],
+        elevation: row[2],
+        velocity: Vec3::new(row[3], row[4], row[5]),
+        rcs: row[6],
+        body,
+        radial_speed: row[8],
+    })
 }
 
 thread_local! {

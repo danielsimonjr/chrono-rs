@@ -34,6 +34,7 @@ jobs:
           node test.mjs chrono_rs.wasm
           node depth-camera.mjs chrono_rs.wasm ../labels.ppm ../normals.ppm > ../depth-camera.pgm
           node radar.mjs > ../radar.csv
+          node radar-clusters.mjs > ../radar-clusters.csv
           node emission.mjs > ../emission.csv
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv

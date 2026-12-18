@@ -6,7 +6,16 @@ use crate::{
     math::{Frame, Vec3},
     physics::System,
 };
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+mod cluster;
+mod stats;
+
+fn direction(azimuth: f64, elevation: f64) -> Vec3 {
+    let (y, x) = azimuth.sin_cos();
+    let (z, xy) = elevation.sin_cos();
+    Vec3::new(xy * x, xy * y, z)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Return {
@@ -21,6 +30,115 @@ pub struct Return {
     pub body: Option<usize>,
     /// Projection of relative velocity along the beam, positive when receding.
     pub radial_speed: f64,
+}
+
+impl Return {
+    fn valid(&self) -> bool {
+        (-PI..=PI).contains(&self.azimuth)
+            && (-FRAC_PI_2..=FRAC_PI_2).contains(&self.elevation)
+            && self.velocity.is_finite()
+            && self.radial_speed.is_finite()
+            && match self.body {
+                Some(_) => {
+                    self.range.is_finite()
+                        && self.range > 0.
+                        && self.rcs.is_finite()
+                        && self.rcs >= 0.
+                }
+                None => {
+                    self.range == 0.
+                        && self.rcs == 0.
+                        && self.velocity == Vec3::ZERO
+                        && self.radial_speed == 0.
+                }
+            }
+    }
+
+    /// Cartesian hit in the sensor frame, including hits with zero backscatter.
+    pub fn position(&self) -> Option<Vec3> {
+        self.body?;
+        self.valid()
+            .then(|| direction(self.azimuth, self.elevation) * self.range)
+    }
+}
+
+/// A positive-amplitude return with an index into the source scan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub ray: usize,
+    pub position: Vec3,
+    /// One-based index into the cluster list, or zero for noise.
+    pub cluster: usize,
+}
+
+/// Statistics of the visible returns, expressed in sensor coordinates.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cluster {
+    pub count: usize,
+    /// Unweighted mean hit position in metres.
+    pub centroid: Vec3,
+    /// Unweighted mean relative surface velocity in m/s.
+    pub velocity: Vec3,
+    /// Sum of the member backscatter amplitudes.
+    pub amplitude: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Processed {
+    /// Positive-amplitude hits in scan order, including unassigned points.
+    pub points: Vec<Point>,
+    /// Components in order of their first member in the scan.
+    pub clusters: Vec<Cluster>,
+    /// Number of unassigned points.
+    pub noise: usize,
+}
+
+/// Convert a snapshot to Cartesian points and group them by distance,
+/// following Chrono's ChFilterRadarProcess and Dbscan.cpp. A core point
+/// needs at least `min_neighbors` other positive returns within `epsilon`
+/// metres. Only core points connect and contribute to cluster statistics.
+/// Chrono uses 1 metre and one neighbor. All positive returns are retained,
+/// even for dense scans, and the original body IDs remain in the input.
+///
+/// Returns None for invalid measurements, settings or unrepresentable sums.
+pub fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option<Processed> {
+    if returns.len() > MAX_RAYS
+        || !(1..=MAX_RAYS).contains(&min_neighbors)
+        || !epsilon.is_finite()
+        || epsilon <= 0.
+    {
+        return None;
+    }
+    let mut positions = Vec::new();
+    for hit in returns {
+        if hit.rcs > 0. {
+            positions.try_reserve(1).ok()?;
+            positions.push(hit.position()?);
+        } else if !hit.valid() {
+            return None;
+        }
+    }
+    let labels = cluster::labels(&positions, epsilon, min_neighbors)?;
+    let mut points = Vec::new();
+    points.try_reserve_exact(positions.len()).ok()?;
+    let rays = returns
+        .iter()
+        .enumerate()
+        .filter_map(|(ray, h)| (h.rcs > 0.).then_some(ray));
+    for ((position, cluster), ray) in positions.into_iter().zip(labels).zip(rays) {
+        points.push(Point {
+            ray,
+            position,
+            cluster,
+        });
+    }
+    let noise = points.iter().filter(|p| p.cluster == 0).count();
+    let clusters = stats::summarize(returns, &points)?;
+    Some(Processed {
+        points,
+        clusters,
+        noise,
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -65,9 +183,7 @@ impl Radar {
     fn ray(&self, column: usize, row: usize) -> (f64, f64, Vec3) {
         let azimuth = ((column as f64 + 0.5) / self.width as f64 - 0.5) * self.fov;
         let elevation = ((row as f64 + 0.5) / self.height as f64 - 0.5) * self.vertical_fov;
-        let (y, x) = azimuth.sin_cos();
-        let (z, xy) = elevation.sin_cos();
-        (azimuth, elevation, Vec3::new(xy * x, xy * y, z))
+        (azimuth, elevation, direction(azimuth, elevation))
     }
 
     /// Unit direction through a pixel center, before sensor rotation.

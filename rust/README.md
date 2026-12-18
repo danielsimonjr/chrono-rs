@@ -1191,6 +1191,26 @@ console.log(echo.range, echo.radialSpeed, echo.rcs); // 9, -3, 0.8
 - `rcs` uses Chrono's incidence model. The absolute incidence cosine multiplies a nonnegative backscatter coefficient per body, defaulting to one. This instantaneous approximation omits multipath, signal processing and scan motion. Three choices differ from the OptiX radar shader. Reported angles match the traced pixel centres, clipping stops at `far`, and stationary targets include motion of the sensor.
 - In Rust construct `radar::Radar::new(width, height, fov, vertical_fov, near, far)` and call `scan(&system, pose, velocity, ignore, backscatter)` with a world pose, world velocity, optional body to skip, and a slice of coefficients. An empty slice selects unit backscatter.
 
+#### Radar point clouds and clustering
+
+Run `node radar-clusters.mjs > radar-clusters.csv` to track two groups of moving reflectors over 21 scans. The example checks cluster membership, centroid, mean relative velocity and summed amplitude against the known reflector trajectories.
+
+```js
+const scan = scene.radar({ width: 181, height: 9, fov: Math.PI / 2, verticalFov: 0.1 });
+const { points, clusters, noise } = scan.process({ epsilon: 1, minNeighbors: 1 });
+for (const point of points) {
+    const echo = scan.hit(point.ray % scan.width, Math.floor(point.ray / scan.width));
+    const group = point.cluster ? clusters[point.cluster - 1] : null;
+    console.log(echo.body, point.position, group?.velocity);
+}
+```
+
+- Processing reads the saved scan, so the scene may advance between capture and analysis. Each positive-amplitude hit contributes a Cartesian point in sensor coordinates. The original ray index identifies its source. Zero backscatter and misses are omitted.
+- The defaults follow `ChFilterRadarProcess`. A point needs at least `minNeighbors` **other** returns within `epsilon` metres, including the exact boundary. Only qualifying points join clusters and connect neighboring groups. This follows Chrono's core-point rule in `Dbscan.cpp`. Unassigned points stay in the output with cluster ID zero and contribute to the `noise` count.
+- The Rust implementation keeps every positive return, including when a body contributes more than 10,000 hits. Chrono randomly subsamples these large groups. Rust numbers clusters from one in scan order. These numbers can change between scans and do not encode body identity. Multiple bodies may form a single cluster.
+- Each cluster contains `count`, `centroid` (mean hit position in metres), `velocity` (mean relative surface velocity in m/s) and `amplitude` (sum of member RCS values). Neither mean is amplitude weighted.
+- Native callers can convert a single hit with `radar::Return::position()` or call `radar::process(&returns, epsilon, min_neighbors)`. A balanced spatial tree counts neighbors and connects qualifying points without storing the full pair list.
+
 #### Depth, normal and segmentation cameras
 
 Run `node depth-camera.mjs chrono_rs.wasm labels.ppm normals.ppm > depth.pgm` to capture a sphere, rotated box and capsule above a floor. The example checks distances, visibility and normal directions. It writes all three images with the top row first. The normal image maps world X, Y and Z from −1 through +1 to red, green and blue from 0 through 255. Misses are black.
@@ -1261,7 +1281,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
-| chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, radar, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering, multi-return rays or scan motion distortion. |
+| chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 

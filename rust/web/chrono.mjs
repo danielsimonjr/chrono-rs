@@ -55,6 +55,28 @@ function nscParameters(material) {
     return args;
 }
 
+// Process the captured rays, even if the scene has since advanced. Only core
+// points receive a one-based cluster ID. Other positive returns keep ID zero.
+function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
+    check(Number.isFinite(epsilon) && epsilon > 0);
+    check(Number.isInteger(minNeighbors) && minNeighbors > 0 && minNeighbors <= 2 ** 21);
+    writeVectors(wasm, wasm.mesh_values, rays);
+    const data = geometryResult(wasm, wasm.radar_process(epsilon, minNeighbors));
+    const [pointCount, clusterCount, noise] = data;
+    const start = 3 + 5 * pointCount;
+    check(data.length === start + 8 * clusterCount);
+    const xyz = k => [data[k], data[k + 1], data[k + 2]];
+    const points = Array.from({ length: pointCount }, (_, i) => {
+        const k = 3 + 5 * i;
+        return { ray: data[k], position: xyz(k + 1), cluster: data[k + 4] };
+    });
+    const clusters = Array.from({ length: clusterCount }, (_, i) => {
+        const k = start + 8 * i;
+        return { count: data[k], centroid: xyz(k + 1), velocity: xyz(k + 4), amplitude: data[k + 7] };
+    });
+    return { noise, points, clusters };
+}
+
 function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
     let count = 0;
     const id = (i) => {
@@ -351,6 +373,7 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
             const data = geometryResult(wasm, size);
             return {
                 width, height, data,
+                process: options => processRadar(wasm, data, options),
                 hit(column, row = 0) {
                     const k = 9 * (index(row, height) * width + index(column, width));
                     return data[k + 7] < 0 ? null : {
