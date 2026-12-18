@@ -362,7 +362,16 @@ function motionInput(wasm, ...vectors) {
 export async function createDynamics(source, { modes = 0, ...definition }) {
     const wasm = await instantiate(source);
     const { dofs, loads } = buildDynamics(wasm, definition, modes);
-    return dynamicsApi(wasm, dofs, modes, loads);
+    const api = dynamicsApi(wasm, dofs, modes, loads);
+    if (definition.tetrahedra) {
+        const count = definition.tetrahedra.length;
+        api.stress = (element, displacement, bary = [0.25, 0.25, 0.25, 0.25]) => {
+            check(displacement?.length === dofs && bary?.length === 4 && Array.from(bary).every(Number.isFinite));
+            motionInput(wasm, displacement);
+            return geometryResult(wasm, wasm.motion_stress(index(element, count), ...bary));
+        };
+    }
+    return api;
 }
 
 function buildDynamics(wasm, { nodes, beams, tetrahedra }, modes) {
@@ -373,9 +382,17 @@ function buildDynamics(wasm, { nodes, beams, tetrahedra }, modes) {
     check(dofs > 0 && dofs <= 256 && Number.isInteger(modes) && modes >= 0 && modes <= dofs);
     buildFrame(wasm, nodes, solid ? [] : beams);
     if (solid) {
+        const width = tetrahedra[0]?.ids?.length;
+        check(width === 4 || width === 10);
         for (const { ids, young, poisson, density } of tetrahedra) {
             check([young, poisson, density].every(Number.isFinite));
-            wasm.motion_tetra(...corners(ids, nodes.length), young, poisson, density);
+            check(ids?.length === width);
+            if (width === 10) {
+                motionInput(wasm, Array.from(ids, i => index(i, nodes.length)));
+                check(wasm.motion_tetra10(young, poisson, density));
+            } else {
+                wasm.motion_tetra(...corners(ids, nodes.length), young, poisson, density);
+            }
         }
     } else {
         check(beams.length > 0);
@@ -908,7 +925,7 @@ export async function createSeatLogger(source, dt = 0.001) {
 // Keep topology in its own instance so the solver can advance independently.
 // Returned arrays are copies of the reference mesh.
 export async function parseMesh(source, format, text, elements) {
-    const kind = ["tetgen", "abaqus", "medit"].indexOf(format);
+    const kind = ["tetgen", "abaqus", "medit", "abaqus10", "abaqus10-straight"].indexOf(format);
     check(kind >= 0 && typeof text === "string" && !text.includes("\0"));
     if (kind === 0) {
         check(typeof elements === "string" && !elements.includes("\0"));
@@ -938,7 +955,9 @@ export async function parseMesh(source, format, text, elements) {
     const rows = (values, width) => Array.from({ length: values.length / width },
         (_, i) => Array.from(values.subarray(i * width, (i + 1) * width)));
     const points = rows(take(n * 3), 3);
-    const tetrahedra = rows(take(nt * 4), 4);
+    const order = kind >= 3 ? 10 : 4;
+    const faceSize = kind >= 3 ? 6 : 3;
+    const tetrahedra = rows(take(nt * order), order);
     const triangles = rows(take(nf * 3), 3);
     const sets = new Map();
     for (let i = 0; i < ns; i++) {
@@ -947,17 +966,29 @@ export async function parseMesh(source, format, text, elements) {
     }
     return {
         points, tetrahedra, triangles, sets,
-        boundary() { return rows(result(wasm.mesh_boundary()), 3); },
+        boundary() { return rows(result(wasm.mesh_boundary()), faceSize); },
         pressureLoad(faces, pressure) {
             check(Array.isArray(faces) && Number.isFinite(pressure));
             const values = [];
             for (const face of faces) {
-                check(face?.length === 3);
+                check(face?.length === faceSize);
                 for (const id of face) values.push(index(id, n));
             }
             input(values);
             return rows(result(wasm.mesh_pressure(pressure)), 3);
         },
+        ...(order === 10 ? {
+            solveStatic({ young, poisson, fixed, loads, tolerance = 1e-9, maxIterations = 5000 }) {
+                check([young, poisson, tolerance].every(Number.isFinite) && tolerance > 0 && tolerance < 1);
+                check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 0xffffffff);
+                check(fixed?.length > 0 && loads?.length === n);
+                const values = new Float64Array(n * 4);
+                for (const id of fixed) values[4 * index(id, n)] = 1;
+                for (let i = 0; i < n; i++) values.set(vector(loads[i]), 4 * i + 1);
+                input(values);
+                return rows(result(wasm.quadratic_static(young, poisson, tolerance, maxIterations)), 3);
+            },
+        } : {}),
         vtk({ displacement, scalar } = {}) {
             const values = [];
             if (displacement !== undefined) {

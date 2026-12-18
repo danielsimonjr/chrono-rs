@@ -16,6 +16,7 @@ struct Frame {
     beams: Vec<Beam>,
     solution: Vec<Displacement>,
     elements: Vec<Element>,
+    quadratic: Vec<crate::tetra10::Element>,
     stiffness: Vec<f64>,
     mass: Vec<f64>,
     modes: Vec<Mode>,
@@ -148,7 +149,13 @@ pub extern "C" fn motion_assemble(solid: bool, count: usize) -> usize {
         let matrices = if solid {
             let positions: Vec<_> = f.nodes.iter().map(|node| node.position).collect();
             let fixed: Vec<_> = f.nodes.iter().map(|node| node.fixed).collect();
-            solid_modes::assemble(&positions, &fixed, &f.elements).ok()
+            if f.quadratic.is_empty() {
+                solid_modes::assemble(&positions, &fixed, &f.elements).ok()
+            } else if f.elements.is_empty() {
+                crate::tetra10::assemble(&positions, &fixed, &f.quadratic).ok()
+            } else {
+                None
+            }
         } else {
             DATA.with_borrow(|data| {
                 if data.len() != 2 * f.beams.len() {
@@ -283,6 +290,81 @@ pub extern "C" fn motion_state() -> usize {
                 }
             }
             out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn motion_tetra10(young: f64, poisson: f64, density: f64) -> bool {
+    FRAME.with_borrow_mut(|f| {
+        DATA.with_borrow(|data| {
+            if data.len() != 10
+                || data
+                    .iter()
+                    .any(|&v| v as usize as f64 != v || v as usize >= f.nodes.len())
+            {
+                return false;
+            }
+            f.quadratic.push(crate::tetra10::Element {
+                nodes: std::array::from_fn(|i| data[i] as usize),
+                young,
+                poisson,
+                density,
+            });
+            true
+        })
+    })
+}
+
+fn point_stress(frame: &Frame, id: usize, bary: [f64; 4], dofs: &[f64]) -> Option<[f64; 6]> {
+    if dofs.len() != frame.mass.len().isqrt()
+        || !dofs.iter().all(|v| v.is_finite())
+        || bary.iter().any(|v| !v.is_finite() || *v < 0. || *v > 1.)
+        || (bary.iter().sum::<f64>() - 1.).abs() > 1e-12
+    {
+        return None;
+    }
+    let mut values = dofs.chunks_exact(3);
+    let mut u = Vec::with_capacity(frame.nodes.len());
+    for node in &frame.nodes {
+        if node.fixed {
+            u.push(Vec3::ZERO)
+        } else {
+            let v = values.next()?;
+            u.push(Vec3::new(v[0], v[1], v[2]));
+        }
+    }
+    let position = |i: usize| frame.nodes[i].position;
+    if let Some(e) = frame.quadratic.get(id) {
+        crate::tetra10::stress(
+            &e.nodes.map(position),
+            &e.nodes.map(|i| u[i]),
+            e.young,
+            e.poisson,
+            bary,
+        )
+        .ok()
+    } else {
+        let e = frame.elements.get(id)?;
+        let tetra =
+            crate::tetra::Tetra::new(e.nodes.map(position), e.density, e.young, e.poisson).ok()?;
+        Some(tetra.stress(e.nodes.map(|i| u[i])))
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn motion_stress(id: usize, a: f64, b: f64, c: f64, d: f64) -> usize {
+    FRAME.with_borrow(|frame| {
+        DATA.with_borrow_mut(|values| {
+            let Some(stress) = point_stress(frame, id, [a, b, c, d], values) else {
+                return 0;
+            };
+            if !stress.iter().all(|s| s.is_finite()) {
+                return 0;
+            }
+            values.clear();
+            values.extend(stress);
+            values.len()
         })
     })
 }

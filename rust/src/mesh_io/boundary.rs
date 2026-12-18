@@ -75,16 +75,131 @@ fn check_boundary(faces: &[[usize; 3]]) -> Result<(), Error> {
     Ok(())
 }
 
+// Check shared edges independent of orientation. A midside node belongs to
+// exactly one topological edge and cannot also serve as a corner.
+#[derive(Default)]
+struct Midpoints {
+    edges: BTreeMap<[usize; 2], usize>,
+    owners: BTreeMap<usize, [usize; 2]>,
+    corners: BTreeSet<usize>,
+}
+
+impl Midpoints {
+    fn insert(&mut self, a: usize, b: usize, mid: usize) -> Result<(), Error> {
+        let edge = sorted([a, b]);
+        self.corners.extend(edge);
+        if a == b
+            || self.corners.contains(&mid)
+            || self.owners.contains_key(&a)
+            || self.owners.contains_key(&b)
+            || self.edges.insert(edge, mid).is_some_and(|old| old != mid)
+            || self.owners.insert(mid, edge).is_some_and(|old| old != edge)
+        {
+            return Err(Error::new(0, "inconsistent quadratic midside node"));
+        }
+        Ok(())
+    }
+}
+
+// The six Lagrange shapes use corner order (a,b,c) and edge order (ab,bc,ca).
+// Differentiation is with respect to b and c, with a = 1 - b - c.
+fn quadratic_sample(p: &[Vec3; 6], [a, b, c]: [f64; 3]) -> ([f64; 6], Vec3) {
+    let shape = [
+        a * (2. * a - 1.),
+        b * (2. * b - 1.),
+        c * (2. * c - 1.),
+        4. * a * b,
+        4. * b * c,
+        4. * c * a,
+    ];
+    // Subtract p[0] before differentiating for translation invariance.
+    let db =
+        (p[1] - p[0]) * (4. * b - 1.) + (p[3] - p[0]) * (4. * (a - b)) + (p[4] - p[5]) * (4. * c);
+    let dc =
+        (p[2] - p[0]) * (4. * c - 1.) + (p[5] - p[0]) * (4. * (a - c)) + (p[4] - p[3]) * (4. * b);
+    (shape, db.cross(dc))
+}
+
 impl MeshData {
+    fn quadratic_edges(&self) -> Result<Midpoints, Error> {
+        let mut mids = Midpoints::default();
+        for &ids in &self.quadratic {
+            coordinates(self, ids)?;
+            let [a, b, c, d, ab, bc, ca, ad, bd, cd] = ids;
+            for (i, j, mid) in [
+                (a, b, ab),
+                (b, c, bc),
+                (c, a, ca),
+                (a, d, ad),
+                (b, d, bd),
+                (c, d, cd),
+            ] {
+                mids.insert(i, j, mid)?;
+            }
+        }
+        Ok(mids)
+    }
+
+    /// Place each midside node at the midpoint of its corner edge. This
+    /// changes geometry but retains the ten-node displacement interpolation.
+    pub fn straighten_edges(&mut self) -> Result<(), Error> {
+        if self.quadratic.is_empty() || !self.tetrahedra.is_empty() || !self.triangles.is_empty() {
+            return Err(Error::new(0, "expected a quadratic tetrahedral mesh"));
+        }
+        for ([i, j], mid) in self.quadratic_edges()?.edges {
+            self.points[mid] = self.points[i] * 0.5 + self.points[j] * 0.5;
+        }
+        Ok(())
+    }
+
     /// Return all exterior tetrahedral faces, wound outward and sorted by
     /// their unordered node triples. Standalone triangles are ignored.
     /// Reject degenerate cells, inconsistent or duplicate face incidences,
     /// disconnected edge fans and pinched boundary vertices. This does not
     /// test for intersections between cells with unrelated point IDs.
     pub fn boundary(&self) -> Result<Vec<[usize; 3]>, Error> {
+        if !self.quadratic.is_empty() {
+            return Err(Error::new(
+                0,
+                "quadratic tetrahedra require quadratic_boundary",
+            ));
+        }
+        self.boundary_corners(self.tetrahedra.iter().copied())
+    }
+
+    /// Extract the exterior of a quadratic tetrahedral mesh. Return outward
+    /// corners (a,b,c), followed by the midside nodes on ab, bc and ca.
+    /// Mixing linear and quadratic volume elements is unsupported.
+    pub fn quadratic_boundary(&self) -> Result<Vec<[usize; 6]>, Error> {
+        if !self.tetrahedra.is_empty() {
+            return Err(Error::new(0, "linear tetrahedra require boundary"));
+        }
+        let mids = self.quadratic_edges()?;
+        let cells = self.quadratic.iter().map(|t| [t[0], t[1], t[2], t[3]]);
+        let exterior = self.boundary_corners(cells)?;
+        let edges = mids.edges;
+        Ok(exterior
+            .into_iter()
+            .map(|[a, b, c]| {
+                [
+                    a,
+                    b,
+                    c,
+                    edges[&sorted([a, b])],
+                    edges[&sorted([b, c])],
+                    edges[&sorted([c, a])],
+                ]
+            })
+            .collect())
+    }
+
+    fn boundary_corners(
+        &self,
+        cells: impl Iterator<Item = [usize; 4]>,
+    ) -> Result<Vec<[usize; 3]>, Error> {
         let mut faces = BTreeMap::new();
         let mut links: BTreeMap<[usize; 2], Vec<[usize; 2]>> = BTreeMap::new();
-        for &tet in &self.tetrahedra {
+        for tet in cells {
             let [a, b, c, d] = sorted(tet);
             let p = coordinates(self, [a, b, c, d])?;
             let (x, y, z) = (p[1] - p[0], p[2] - p[0], p[3] - p[0]);
@@ -130,6 +245,63 @@ impl MeshData {
         }
         check_boundary(&exterior)?;
         Ok(exterior)
+    }
+
+    /// Consistent pressure forces on oriented, six-node triangular faces.
+    /// Positive pressure acts inward. Supply corners then midsides as returned
+    /// by [Self::quadratic_boundary]. Curved faces use the local area vector
+    /// at each quadrature point. The shape times the area vector has degree
+    /// four, so the six-point Dunavant rule integrates it exactly.
+    pub fn quadratic_pressure_load(
+        &self,
+        faces: &[[usize; 6]],
+        pressure: f64,
+    ) -> Result<Vec<Vec3>, Error> {
+        if !pressure.is_finite() {
+            return Err(Error::new(0, "non-finite pressure"));
+        }
+        let mut forces = vec![Vec3::ZERO; self.points.len()];
+        let mut seen = BTreeSet::new();
+        let mut mids = Midpoints::default();
+        for &face in faces {
+            let p = coordinates(self, face)?;
+            let [a, b, c, ab, bc, ca] = face;
+            if !seen.insert(sorted([a, b, c])) {
+                return Err(Error::new(0, "duplicate pressure face"));
+            }
+            mids.insert(a, b, ab)?;
+            mids.insert(b, c, bc)?;
+            mids.insert(c, a, ca)?;
+            let normal = (p[1] - p[0]).cross(p[2] - p[0]);
+            let size = normal.norm();
+            if !size.is_finite()
+                || size <= 16. * f64::EPSILON * (p[1] - p[0]).norm() * (p[2] - p[0]).norm()
+            {
+                return Err(Error::new(0, "degenerate pressure face"));
+            }
+            let normal = normal / size;
+            // Repeated barycentric coordinate and weight on a triangle
+            // of area 1/2, three permutations per row.
+            for (u, w) in [
+                (0.445948490915965, 0.11169079483900573),
+                (0.091576213509771, 0.054975871827660935),
+            ] {
+                let v = 1. - 2. * u;
+                for bary in [[v, u, u], [u, v, u], [u, u, v]] {
+                    let (shape, area) = quadratic_sample(&p, bary);
+                    if !area.is_finite() || area.dot(normal) <= 16. * f64::EPSILON * size {
+                        return Err(Error::new(0, "folded or degenerate pressure face"));
+                    }
+                    for (id, value) in face.into_iter().zip(shape) {
+                        forces[id] += area * (-pressure * w * value);
+                        if !forces[id].is_finite() {
+                            return Err(Error::new(0, "pressure force overflow"));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(forces)
     }
 
     /// Assemble consistent nodal forces for uniform pressure on oriented
@@ -241,5 +413,104 @@ mod tests {
         assert!(mesh.boundary().is_err());
         mesh.tetrahedra[1] = [0, 5, 6, 4];
         assert!(mesh.boundary().is_err());
+    }
+
+    fn quadratic_pair() -> MeshData {
+        let mut mesh = pair();
+        mesh.tetrahedra.clear();
+        for (i, j) in [
+            (0, 1),
+            (1, 2),
+            (2, 0),
+            (0, 3),
+            (1, 3),
+            (2, 3),
+            (0, 4),
+            (1, 4),
+            (2, 4),
+        ] {
+            mesh.points.push((mesh.points[i] + mesh.points[j]) * 0.5);
+        }
+        mesh.quadratic = vec![
+            [0, 1, 2, 3, 5, 6, 7, 8, 9, 10],
+            [0, 1, 2, 4, 5, 6, 7, 11, 12, 13],
+        ];
+        mesh
+    }
+
+    #[test]
+    fn quadratic_exterior_preserves_edge_order_and_cancels_shared_faces() {
+        let mesh = quadratic_pair();
+        assert!(mesh.boundary().is_err());
+        let faces = mesh.quadratic_boundary().unwrap();
+        assert_eq!(faces.len(), 6);
+        for face in &faces {
+            let [a, b, c, ab, bc, ca] = face.map(|i| mesh.points[i]);
+            assert_eq!(ab, (a + b) * 0.5);
+            assert_eq!(bc, (b + c) * 0.5);
+            assert_eq!(ca, (c + a) * 0.5);
+            assert!((b - a).cross(c - a).dot(Vec3::new(0.2, 0.2, 0.) - a) < 0.);
+        }
+        let load = mesh
+            .quadratic_pressure_load(&[[0, 1, 2, 5, 6, 7]], 12.)
+            .unwrap();
+        for &f in &load[..3] {
+            assert!(f.norm() < 1e-12);
+        }
+        for &f in &load[5..8] {
+            assert!((f + 2. * Vec3::Z).norm() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn curved_pressure_integrates_varying_normal_and_balances_closed_surface() {
+        let mut mesh = quadratic_pair();
+        mesh.quadratic.truncate(1);
+        let h = 0.1;
+        mesh.points[5].z = h;
+        // z(x,y) = 4 h x (1-x-y). Integrate p (dz/dx,dz/dy,-1).
+        let face = [0, 1, 2, 5, 6, 7];
+        let load = mesh.quadratic_pressure_load(&[face], 12.).unwrap();
+        let sum = load.iter().fold(Vec3::ZERO, |acc, &f| acc + f);
+        assert!((sum - Vec3::new(0., -8. * h, -6.)).norm() < 1e-12);
+        let reverse = mesh
+            .quadratic_pressure_load(&[[0, 2, 1, 7, 6, 5]], -12.)
+            .unwrap();
+        for (a, b) in load.into_iter().zip(reverse) {
+            assert!((a - b).norm() < 1e-12);
+        }
+        let faces = mesh.quadratic_boundary().unwrap();
+        let forces = mesh.quadratic_pressure_load(&faces, 12.).unwrap();
+        let mut total = Vec3::ZERO;
+        let mut moment = Vec3::ZERO;
+        for (&p, f) in mesh.points.iter().zip(forces) {
+            total += f;
+            moment += p.cross(f);
+        }
+        assert!(total.norm() < 1e-12 && moment.norm() < 1e-12);
+    }
+
+    #[test]
+    fn rejects_inconsistent_midsides_and_mixed_volume_elements() {
+        let mut mesh = quadratic_pair();
+        mesh.points.push(mesh.points[5]);
+        mesh.quadratic[1][4] = 14;
+        assert!(mesh.quadratic_boundary().is_err());
+        mesh.quadratic[1][4] = 5;
+        mesh.tetrahedra.push([0, 1, 2, 3]);
+        assert!(mesh.quadratic_boundary().is_err());
+        assert!(mesh.boundary().is_err());
+        let face = [0, 1, 2, 5, 6, 7];
+        assert!(mesh.quadratic_pressure_load(&[face, face], 1.).is_err());
+        assert!(mesh
+            .quadratic_pressure_load(&[face, [1, 0, 3, 14, 8, 9]], 1.)
+            .is_err());
+        assert!(mesh
+            .quadratic_pressure_load(&[[0, 1, 2, 0, 6, 7]], 1.)
+            .is_err());
+        assert!(mesh
+            .quadratic_pressure_load(&[[0, 1, 2, 5, 6, 99]], 1.)
+            .is_err());
+        assert!(mesh.quadratic_pressure_load(&[face], f64::NAN).is_err());
     }
 }

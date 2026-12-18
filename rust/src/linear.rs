@@ -27,6 +27,34 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 }
 
 impl CsrMatrix {
+    /// Consume preassembled, sorted rows without a second global triplet array.
+    pub(crate) fn from_sorted_rows(
+        rows: Vec<std::collections::BTreeMap<usize, f64>>,
+    ) -> Result<Self, LinearError> {
+        let size = rows.len();
+        let mut offsets = Vec::with_capacity(size + 1);
+        let mut columns = Vec::new();
+        let mut values = Vec::new();
+        offsets.push(0);
+        for row in rows {
+            for (column, value) in row {
+                if column >= size || !value.is_finite() {
+                    return Err(LinearError::InvalidEntry);
+                }
+                if value != 0. {
+                    columns.push(column);
+                    values.push(value);
+                }
+            }
+            offsets.push(values.len());
+        }
+        Ok(Self {
+            offsets,
+            columns,
+            values,
+        })
+    }
+
     /// Assemble a square matrix from zero-based (row, column, value) entries.
     /// Repeated entries are added, as in element-wise stiffness assembly.
     /// Supply both triangles of a symmetric matrix.

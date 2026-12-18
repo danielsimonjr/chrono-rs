@@ -1,6 +1,6 @@
 //! Single-part Abaqus mesh import, following ChMeshFileLoader::FromAbaqusFile
 //! in src/chrono/fea/ChMeshFileLoader.cpp. Node labels precede references.
-//! Ten-node tetrahedra use only the four corner positions for linear elements.
+//! Linear import retains the four corners. Quadratic import preserves all ten nodes.
 
 use super::{Error, MeshData};
 use crate::math::Vec3;
@@ -40,7 +40,7 @@ fn coordinate(field: Option<&str>, line: usize) -> Result<f64, Error> {
     value.ok().filter(|x| x.is_finite()).ok_or_else(error)
 }
 
-pub(super) fn parse(text: &str) -> Result<MeshData, Error> {
+pub(super) fn parse(text: &str, quadratic: bool) -> Result<MeshData, Error> {
     let mut mesh = MeshData::default();
     // External labels can be sparse. Memory is driven by actual records.
     let mut nodes = HashMap::new();
@@ -90,6 +90,12 @@ pub(super) fn parse(text: &str) -> Result<MeshData, Error> {
                     Section::Nodes(name.map(str::to_owned))
                 }
                 "*ELEMENT" => Section::Elements(match parameter(&header, "TYPE") {
+                    Some("C3D4" | "DC3D4") if quadratic => {
+                        return Err(Error::new(
+                            line,
+                            "quadratic import requires C3D10 or DC3D10 elements",
+                        ));
+                    }
                     Some("C3D4" | "DC3D4") => 4,
                     Some("C3D10" | "DC3D10") => 10,
                     _ => {
@@ -178,8 +184,15 @@ pub(super) fn parse(text: &str) -> Result<MeshData, Error> {
                     pending.push(index);
                 }
                 if pending.len() == *count {
-                    mesh.tetrahedra
-                        .push([pending[0], pending[1], pending[2], pending[3]]);
+                    if quadratic {
+                        let cell = pending.as_slice().try_into().map_err(|_| {
+                            Error::new(element_line, "expected ten tetrahedron nodes")
+                        })?;
+                        mesh.quadratic.push(cell);
+                    } else {
+                        mesh.tetrahedra
+                            .push([pending[0], pending[1], pending[2], pending[3]]);
+                    }
                     pending.clear();
                 } else if pending.is_empty() || !row.ends_with(',') {
                     return Err(Error::new(line, "too few tetrahedron nodes"));
@@ -245,20 +258,47 @@ mod tests {
         assert_eq!(mesh.points.len(), 4);
         assert_eq!(mesh.tetrahedra, [[1, 2, 0, 3]]);
         assert_eq!(mesh.sets["EDGE"], [1, 2]);
-        assert!(parse(&text.replace("90,100", "90,101")).is_err());
+        assert!(mesh.quadratic.is_empty());
+
+        // An orphan inserted before the midsides must be removed and all
+        // later references must be remapped, including those in node sets.
+        let extra = text.replace("50,0.5", "45,9,9,9\n50,0.5");
+        let full = MeshData::abaqus_quadratic(&extra).unwrap();
+        assert_eq!(full.points.len(), 10);
+        assert!(full.tetrahedra.is_empty());
+        assert_eq!(full.quadratic, [[1, 2, 0, 3, 4, 5, 6, 7, 8, 9]]);
+        assert_eq!(full.sets["EDGE"], [1, 2, 4]);
+        assert_eq!(full.sets["ALL"], (0..10).collect::<Vec<_>>());
+
+        let mixed = format!("{text}*Element,Type=C3D4\n2,10,20,30,40\n");
+        assert!(MeshData::abaqus_quadratic(&mixed).is_err());
+        assert!(MeshData::abaqus_quadratic(&text.replace("90,100", "90,90")).is_err());
+        assert!(MeshData::abaqus_quadratic(&text.replace("90,100", "90,101")).is_err());
+        assert!(MeshData::abaqus_quadratic(&text.replace("40,0,0,1", "40,1,1,0")).is_err());
+        assert!(parse(&text.replace("90,100", "90,101"), false).is_err());
     }
 
     #[test]
     fn hmmwv_lugged_tire() {
-        let mesh = MeshData::abaqus(include_str!(
-            "../../../data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp"
-        ))
-        .unwrap();
+        let input = include_str!("../../../data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp");
+        let mesh = MeshData::abaqus(input).unwrap();
         assert_eq!(mesh.points.len(), 3548);
         assert_eq!(mesh.tetrahedra.len(), 11171);
         assert_eq!(mesh.sets["NSET1"].len(), 3548);
         assert_eq!(mesh.sets["BC_INT"].len(), 291);
         assert_eq!(mesh.sets["BC_CONN"].len(), 39);
+
+        let full = MeshData::abaqus_quadratic(input).unwrap();
+        assert_eq!(full.points.len(), 21359);
+        assert_eq!(full.quadratic.len(), 11171);
+        assert!(full.tetrahedra.is_empty());
+        assert_eq!(
+            full.quadratic[0],
+            [3092, 3093, 267, 1515, 12824, 12825, 12826, 12827, 12828, 9748]
+        );
+        assert_eq!(full.sets["NSET1"].len(), 21359);
+        assert_eq!(full.sets["BC_INT"].len(), 1130);
+        assert_eq!(full.sets["BC_CONN"].len(), 151);
     }
 
     #[test]
@@ -280,7 +320,7 @@ mod tests {
             "*NSET,NSET=x,generate\n10,20,3",
             "*NSET,NSET=x\n20,500",
         ] {
-            let error = parse(&format!("{NODES}{tail}")).unwrap_err();
+            let error = parse(&format!("{NODES}{tail}"), false).unwrap_err();
             assert!(error.line >= 7, "{tail}");
         }
     }

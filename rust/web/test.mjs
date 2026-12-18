@@ -592,4 +592,42 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(force.reduce((sum, f) => sum + f[2], 0), -12);
     await assert.rejects(parseMesh(module, "tetgen", "4 3 0 0\n1 0 0 0\n1 0 0 0", "0 4 0"), /line 3/);
 }
+
+{
+    const input = `*NODE
+1,0,0,0
+2,1,0,0
+3,0,1,0
+4,0,0,1
+5,0.5,0,-0.02
+6,0.5,0.5,0
+7,0,0.5,0
+8,0,0,0.5
+9,0.5,0,0.5
+10,0,0.5,0.5
+*ELEMENT,TYPE=C3D10
+1,1,2,3,4,5,6,7,8,9,10`;
+    const curved = await parseMesh(module, "abaqus10", input);
+    const straight = await parseMesh(module, "abaqus10-straight", input);
+    near(curved.points[4][2], -0.02);
+    near(straight.points[4][2], 0);
+    assert.deepEqual(curved.tetrahedra, straight.tetrahedra);
+    assert.equal(curved.boundary().length, 4);
+    assert.equal(curved.boundary()[0].length, 6);
+    assert.match(curved.vtk(), /CELL_TYPES 1\s+24/);
+    const material = { density: 1, young: 1000, poisson: 0 };
+    const nodes = curved.points.map(position => ({ position }));
+    const tetrahedra = [{ ids: curved.tetrahedra[0], ...material }];
+    const model = await createDynamics(module, { nodes, tetrahedra });
+    const u = curved.points.flatMap(([x]) => [x * 0.01, 0, 0]);
+    for (const bary of [[0.25, 0.25, 0.25, 0.25], [0, 0, 1, 0]]) {
+        const stress = model.stress(0, u, bary);
+        near(stress[0], 10);
+        for (const v of stress.slice(1)) near(v, 0);
+    }
+    assert.throws(() => model.stress(0, u, [1, 1, 1, 1]));
+    await assert.rejects(createDynamics(module, { nodes, tetrahedra: [...tetrahedra, { ids: [0, 1, 2, 3], ...material }] }));
+    const folded = await parseMesh(module, "abaqus10", input.replace("0.5,0,-0.02", "0.5,0,1"));
+    await assert.rejects(createDynamics(module, { nodes: folded.points.map(position => ({ position })), tetrahedra }));
+}
 console.log("WebAssembly simulation checks passed");

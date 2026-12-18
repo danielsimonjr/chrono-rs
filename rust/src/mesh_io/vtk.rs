@@ -16,8 +16,9 @@ impl MeshData {
     /// reference configuration. Use the optional displacement point field
     /// to warp the mesh in a viewer. Named node sets are omitted.
     ///
-    /// Tetrahedra precede triangles. A negative tetrahedron is reoriented
-    /// in the output only. Triangle winding is preserved.
+    /// Linear tetrahedra precede quadratic tetrahedra and triangles. A
+    /// negative corner orientation is reversed in the output only, keeping
+    /// midside nodes on their original edges. Triangle winding is preserved.
     pub fn vtk(
         &self,
         displacement: Option<&[Vec3]>,
@@ -49,9 +50,10 @@ impl MeshData {
         // Legacy connectivity uses 32-bit signed integers, including the
         // node count that precedes the indices of each cell.
         let nt = self.tetrahedra.len() as u64;
+        let nq = self.quadratic.len() as u64;
         let nf = self.triangles.len() as u64;
-        let cells = nt + nf;
-        let entries = 5 * nt + 4 * nf;
+        let cells = nt + nq + nf;
+        let entries = 5 * nt + 11 * nq + 4 * nf;
         if n > i32::MAX as usize || entries > i32::MAX as u64 {
             return Err(Error::new(0, "mesh exceeds legacy VTK index limits"));
         }
@@ -67,7 +69,7 @@ impl MeshData {
                 .copied()
                 .ok_or(Error::new(0, "cell point index out of range"))
         };
-        for &[a, b, c, d] in &self.tetrahedra {
+        let reversed = |[a, b, c, d]: [usize; 4]| -> Result<bool, Error> {
             let origin = point(a)?;
             let (x, y, z) = (point(b)? - origin, point(c)? - origin, point(d)? - origin);
             // Scale first so volume tests also work at very small mesh scales.
@@ -76,8 +78,30 @@ impl MeshData {
             if !det.is_finite() || det.abs() <= 16.0 * f64::EPSILON {
                 return Err(Error::new(0, "degenerate tetrahedron"));
             }
-            let (b, c) = if det < 0.0 { (c, b) } else { (b, c) };
+            Ok(det < 0.0)
+        };
+        for &ids in &self.tetrahedra {
+            let [a, b, c, d] = ids;
+            let (b, c) = if reversed(ids)? { (c, b) } else { (b, c) };
             writeln!(out, "4 {a} {b} {c} {d}").unwrap();
+        }
+        for mut ids in self.quadratic.iter().copied() {
+            for (i, &id) in ids.iter().enumerate().skip(4) {
+                if id >= n || ids[..i].contains(&id) {
+                    return Err(Error::new(0, "invalid quadratic tetrahedron midside node"));
+                }
+            }
+            if reversed([ids[0], ids[1], ids[2], ids[3]])? {
+                // Both Abaqus and VTK order edges as 01, 12, 20, 03, 13, 23.
+                ids.swap(1, 2);
+                ids.swap(4, 6);
+                ids.swap(8, 9);
+            }
+            out.push_str("10");
+            for id in ids {
+                write!(out, " {id}").unwrap();
+            }
+            out.push('\n');
         }
         for &[a, b, c] in &self.triangles {
             let origin = point(a)?;
@@ -92,6 +116,9 @@ impl MeshData {
         writeln!(out, "CELL_TYPES {cells}").unwrap();
         for _ in &self.tetrahedra {
             out.push_str("10\n");
+        }
+        for _ in &self.quadratic {
+            out.push_str("24\n");
         }
         for _ in &self.triangles {
             out.push_str("5\n");
@@ -147,6 +174,39 @@ mod tests {
             "SCALARS temperature double 1\nLOOKUP_TABLE default\n20\n21\n22\n23\n"
         )));
         assert_eq!(mesh.tetrahedra, [[0, 2, 1, 3]]);
+    }
+
+    fn quadratic_mesh() -> MeshData {
+        let mut mesh = mesh();
+        for (a, b) in [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)] {
+            mesh.points.push((mesh.points[a] + mesh.points[b]) * 0.5);
+        }
+        mesh.quadratic.push([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        mesh
+    }
+
+    #[test]
+    fn quadratic_tet_reversal_preserves_edge_nodes_and_mixed_cell_counts() {
+        let mut mesh = quadratic_mesh();
+        let original = mesh.vtk(None, None).unwrap();
+        assert!(original.ends_with(concat!(
+            "CELLS 3 20\n4 0 1 2 3\n",
+            "10 0 1 2 3 4 5 6 7 8 9\n",
+            "3 2 1 0\nCELL_TYPES 3\n10\n24\n5\n"
+        )));
+        let reversed = [0, 2, 1, 3, 6, 5, 4, 7, 9, 8];
+        mesh.quadratic[0] = reversed;
+        assert_eq!(mesh.vtk(None, None).unwrap(), original);
+        assert_eq!(mesh.quadratic[0], reversed);
+    }
+
+    #[test]
+    fn invalid_quadratic_nodes_are_rejected() {
+        for id in [0, 4, 10] {
+            let mut mesh = quadratic_mesh();
+            mesh.quadratic[0][9] = id;
+            assert!(mesh.vtk(None, None).is_err());
+        }
     }
 
     #[test]

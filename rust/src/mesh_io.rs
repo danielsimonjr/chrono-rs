@@ -37,6 +37,9 @@ impl std::error::Error for Error {}
 pub struct MeshData {
     pub points: Vec<Vec3>,
     pub tetrahedra: Vec<[usize; 4]>,
+    /// Four corners followed by midside nodes on edges 12, 23, 31, 14, 24, 34.
+    /// Quadratic cells are stored here exclusively.
+    pub quadratic: Vec<[usize; 10]>,
     pub triangles: Vec<[usize; 3]>,
     pub sets: BTreeMap<String, Vec<usize>>,
 }
@@ -49,7 +52,14 @@ impl MeshData {
 
     /// Read one Abaqus part. Quadratic tetrahedra use their four corner nodes.
     pub fn abaqus(text: &str) -> Result<Self, Error> {
-        abaqus::parse(text)?.compact()
+        abaqus::parse(text, false)?.compact()
+    }
+
+    /// Preserve all ten nodes of C3D10 and DC3D10 tetrahedra in Abaqus order.
+    /// Reject four-node elements, including mixed-order input. Validation covers
+    /// connectivity and corner geometry only.
+    pub fn abaqus_quadratic(text: &str) -> Result<Self, Error> {
+        abaqus::parse(text, true)?.compact()
     }
 
     /// Read a Medit ASCII mesh, splitting quadrilateral faces into triangles.
@@ -58,7 +68,7 @@ impl MeshData {
     }
 
     fn compact(mut self) -> Result<Self, Error> {
-        if self.tetrahedra.is_empty() && self.triangles.is_empty() {
+        if self.tetrahedra.is_empty() && self.quadratic.is_empty() && self.triangles.is_empty() {
             return Err(Error::new(0, "no supported elements"));
         }
         if self.points.iter().any(|p| !p.is_finite()) {
@@ -69,14 +79,23 @@ impl MeshData {
             .tetrahedra
             .iter()
             .flatten()
+            .chain(self.quadratic.iter().flatten())
             .chain(self.triangles.iter().flatten())
         {
             *used
                 .get_mut(i)
                 .ok_or(Error::new(0, "unknown element node"))? = true;
         }
-        for ids in &self.tetrahedra {
-            crate::tetra::shape_gradients(ids.map(|i| self.points[i]))
+        for ids in self
+            .tetrahedra
+            .iter()
+            .map(|ids| ids.as_slice())
+            .chain(self.quadratic.iter().map(|ids| ids.as_slice()))
+        {
+            if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
+                return Err(Error::new(0, "repeated tetrahedron node"));
+            }
+            crate::tetra::shape_gradients(std::array::from_fn(|i| self.points[ids[i]]))
                 .ok_or(Error::new(0, "degenerate tetrahedron"))?;
         }
         for ids in &self.triangles {
@@ -102,6 +121,7 @@ impl MeshData {
             .tetrahedra
             .iter_mut()
             .flatten()
+            .chain(self.quadratic.iter_mut().flatten())
             .chain(self.triangles.iter_mut().flatten())
         {
             *i = map[*i];

@@ -25,7 +25,7 @@ To build the viewer directory from the repository root after compiling Wasm, run
 ```sh
 mkdir -p dist
 cargo run --locked --example checkpoint -- save target/native.bin
-cp target/native.bin data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+cp target/native.bin rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
 ```
 
 With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
@@ -135,7 +135,7 @@ Use SI units. Optional bar `damping` is the stiffness-proportional coefficient i
 
 ### Solids, heat transfer and beams
 
-All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. Use four distinct, noncoplanar nodes per tetrahedron.
+All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.
 
 - A structural mesh can mix bars and tetrahedra. Call `mesh.addTetra([a,b,c,d], { density, young, poisson })` and read `mesh.stress(id)` in xx, yy, zz, xy, yz, xz order in Pa. Solid IDs are independent of bar IDs. The assembled model assumes small displacements. Rust also provides `Tetra::corotated` for evaluating a single element under large rotations.
 - `await createThermalMesh(source)` creates an independent heat model. Use `addNode(position, temperature, fixed)`, `addTetra(ids, { conductivity, density, specificHeat })` and `setPower(node, watts)`. Call `step(seconds)` for backward Euler or `solveSteady()` with at least one fixed temperature per connected component. Read `temperature(node)` and `heatFlux(element)` in W/m². Fixed temperatures are prescribed throughout the solve.
@@ -161,6 +161,26 @@ const vtk = grid.vtk({ scalar: { name: "load_y_N", values: forces.map(v => v[1])
 - `vtk({ displacement, scalar })` returns an ASCII VTK unstructured grid. Both fields are optional. Provide one displacement vector and one scalar value per point when enabled. Scalar names accept ASCII letters, digits, underscores, periods and hyphens. Node sets are omitted.
 - Rust callers use `mesh_io::MeshData` with `tetgen`, `abaqus`, `medit`, `boundary`, `pressure_load` and `vtk`. The native mesh loader and Wasm wrapper use the same parsers.
 
+### Ten-node solids
+
+Run `node quadratic.mjs > quadratic.vtk` from the package to compare dense and sparse compression results on six ten-node tetrahedra. The unit cube is clamped at Z = 0 and loaded at Z = 1. A pressure of 1,000 Pa with Young’s modulus 1 MPa and zero Poisson ratio gives 1 mm of shortening. The example checks displacements and stresses and exports VTK quadratic tetrahedra (cell type 24).
+
+```js
+const grid = await parseMesh(source, "abaqus10", input);
+const top = new Set(grid.sets.get("TOP"));
+const faces = grid.boundary().filter(face => face.every(i => top.has(i)));
+const loads = grid.pressureLoad(faces, 1000);
+const displacement = grid.solveStatic({
+    young: 1e6, poisson: 0, fixed: grid.sets.get("BASE"), loads,
+});
+const output = grid.vtk({ displacement });
+```
+
+- `"abaqus10"` preserves C3D10 or DC3D10 connectivity. Each cell lists four corners followed by nodes on edges 01, 12, 20, 03, 13, 23. Each outward face has three corners and three edge nodes. Pressure integration uses the local normal and the quadratic basis. The importer checks corner geometry. Assembly checks for folded mappings at nodes, centroid and integration points. These samples can miss folds elsewhere.
+- `grid.solveStatic` uses sparse conjugate gradients for homogeneous small-strain elasticity. Provide fixed node IDs that eliminate rigid motion on every component and a three-component load for every point. The defaults are a relative residual tolerance of 1e-9 and 5,000 iterations. The returned vectors include zero displacement at fixed points. Memory and convergence limit model size.
+- `node tire-static.mjs > tire.vtk` runs a larger example with the bundled HMMWV geometry. Some cells in the original file reverse orientation near corners. This example explicitly selects `"abaqus10-straight"` to move each edge node to the midpoint on an in-memory copy, preserving quadratic displacement interpolation. It clamps BC_CONN nodes and applies 1,000 Pa on BC_INT faces. The assumed homogeneous material has Young’s modulus 100 MPa and Poisson ratio 0.3. This simplified example demonstrates the numerical solver and does not predict actual tire performance.
+- Rust provides `MeshData::abaqus_quadratic`, `straighten_edges`, `quadratic_boundary` and `quadratic_pressure_load`. The `tetra10` module implements static, stiffness, mass and stress calculations. The formulations use reference geometry and small strains, without corotational updates. DC3D10 import reads geometry only. The heat solver still requires four-node cells.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.
@@ -179,7 +199,8 @@ frame.step([0, -1, 0, 0, 0, 0]);
 console.log(frame.state().displacement[1]);
 ```
 
-- Supply one element family per model. Beams use the static frame properties plus mass per length in kg/m and polar mass moment per length in kg·m. For solids, replace `beams` with `tetrahedra`, each containing `ids` (four node indices), `young` in Pa, `poisson` and `density` in kg/m³.
+- Supply one element family per model. Beams use the static frame properties plus mass per length in kg/m and polar mass moment per length in kg·m. For solids, replace `beams` with `tetrahedra`, each containing `ids` (four or ten node indices, same order throughout the model), `young` in Pa, `poisson` and `density` in kg/m³.
+- For a solid, `stress(elementId, displacement, barycentric)` returns xx, yy, zz, xy, yz, xz in Pa. Use a free-coordinate vector from `state().displacement` or `harmonic(0).real`. The four barycentric coordinates default to the centroid.
 - `dofs` counts free coordinates, up to 256 for these dense solvers. Skip fixed nodes in every vector. Use input node order with XYZ translations and then XYZ rotations per beam node. Solids use XYZ only. Each mode has a frequency in Hz and a mass-normalized shape. Zero-frequency rigid modes count toward the requested total. Omit `modes` to skip the eigensolve.
 - `initialize({ dt, alpha, beta, displacement, velocity, load, retain })` starts at time zero with fixed step size in seconds. Initial displacement and velocity default to zero. Damping is αM + βK with α in 1/s and β in seconds, both zero by default. Set `retain` to a positive number of computed modes for modal superposition. The default uses the full system.
 - `step(load)` takes the force and moment vector at the end of the step. When omitted at initialization or stepping, loads come from the original node forces and torques. `state()` returns time, displacement, velocity and acceleration in full coordinates even when modes are truncated.
@@ -367,7 +388,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliders, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
-| fea, linear | Bars, linear solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
+| fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Linear systems up to 256 coordinates per component and assembled model. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |

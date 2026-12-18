@@ -35,6 +35,13 @@ pub extern "C" fn mesh_parse(kind: u32) -> i32 {
             }
             1 => MeshData::abaqus(input),
             2 => MeshData::medit(input),
+            3 | 4 => {
+                let mut mesh = MeshData::abaqus_quadratic(input)?;
+                if kind == 4 {
+                    mesh.straighten_edges()?;
+                }
+                Ok(mesh)
+            }
             _ => Err(Error::new(0, "unknown mesh format")),
         }
     });
@@ -47,7 +54,7 @@ pub extern "C" fn mesh_parse(kind: u32) -> i32 {
         out.extend(
             [
                 mesh.points.len(),
-                mesh.tetrahedra.len(),
+                mesh.tetrahedra.len() + mesh.quadratic.len(),
                 mesh.triangles.len(),
                 mesh.sets.len(),
             ]
@@ -60,6 +67,7 @@ pub extern "C" fn mesh_parse(kind: u32) -> i32 {
             mesh.tetrahedra
                 .iter()
                 .flatten()
+                .chain(mesh.quadratic.iter().flatten())
                 .chain(mesh.triangles.iter().flatten())
                 .map(|&i| i as f64),
         );
@@ -76,14 +84,34 @@ pub extern "C" fn mesh_parse(kind: u32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn mesh_boundary() -> i32 {
-    MODEL.with_borrow(|mesh| match mesh.boundary() {
-        Err(e) => -text(e.to_string()),
-        Ok(faces) => DATA.with_borrow_mut(|out| {
-            out.clear();
-            out.extend(faces.into_iter().flatten().map(|i| i as f64));
-            out.len() as i32
-        }),
+    fn output<const N: usize>(result: Result<Vec<[usize; N]>, Error>) -> i32 {
+        match result {
+            Err(e) => -text(e.to_string()),
+            Ok(faces) => DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.extend(faces.into_iter().flatten().map(|i| i as f64));
+                out.len() as i32
+            }),
+        }
+    }
+    MODEL.with_borrow(|mesh| {
+        if mesh.quadratic.is_empty() {
+            output(mesh.boundary())
+        } else {
+            output(mesh.quadratic_boundary())
+        }
     })
+}
+
+fn read_faces<const N: usize>(data: &[f64]) -> Result<Vec<[usize; N]>, Error> {
+    data.chunks(N)
+        .map(|face| {
+            if face.len() != N || face.iter().any(|&x| x as usize as f64 != x) {
+                return Err(Error::new(0, "invalid face"));
+            }
+            Ok(std::array::from_fn(|i| face[i] as usize))
+        })
+        .collect()
 }
 
 #[no_mangle]
@@ -102,14 +130,12 @@ pub extern "C" fn mesh_values(len: usize) -> *mut f64 {
 pub extern "C" fn mesh_pressure(pressure: f64) -> i32 {
     MODEL.with_borrow(|mesh| {
         DATA.with_borrow_mut(|data| {
-            let mut faces = Vec::new();
-            for face in data.chunks(3) {
-                if face.len() != 3 || face.iter().any(|&x| x as usize as f64 != x) {
-                    return -text("invalid triangle".into());
-                }
-                faces.push([face[0] as usize, face[1] as usize, face[2] as usize]);
-            }
-            match mesh.pressure_load(&faces, pressure) {
+            let result = if mesh.quadratic.is_empty() {
+                read_faces(data).and_then(|faces| mesh.pressure_load(&faces, pressure))
+            } else {
+                read_faces(data).and_then(|faces| mesh.quadratic_pressure_load(&faces, pressure))
+            };
+            match result {
                 Err(e) => -text(e.to_string()),
                 Ok(forces) => {
                     data.clear();
@@ -153,4 +179,61 @@ pub extern "C" fn mesh_vtk(displaced: bool, scalar: bool) -> i32 {
         Ok(vtk) => text(vtk),
         Err(e) => -text(e.to_string()),
     }
+}
+
+// Homogeneous static elasticity on the imported ten-node volume. The first
+// value per node is a clamp flag, followed by three world load components.
+#[no_mangle]
+pub extern "C" fn quadratic_static(
+    young: f64,
+    poisson: f64,
+    tolerance: f64,
+    iterations: usize,
+) -> i32 {
+    use crate::tetra10::{self, Element};
+    MODEL.with_borrow(|mesh| {
+        DATA.with_borrow_mut(|data| {
+            let n = mesh.points.len();
+            if mesh.quadratic.is_empty() || data.len() != 4 * n {
+                return -text("expected a quadratic volume and a load per point".into());
+            }
+            let mut fixed = Vec::with_capacity(n);
+            let mut loads = Vec::with_capacity(n);
+            for row in data.chunks_exact(4) {
+                if row[0] != 0. && row[0] != 1. {
+                    return -text("invalid clamp flag".into());
+                }
+                fixed.push(row[0] == 1.);
+                loads.push(Vec3::new(row[1], row[2], row[3]));
+            }
+            // Density does not enter the static stiffness or applied nodal forces.
+            let elements: Vec<_> = mesh
+                .quadratic
+                .iter()
+                .map(|&nodes| Element {
+                    nodes,
+                    young,
+                    poisson,
+                    density: 1.,
+                })
+                .collect();
+            match tetra10::solve_static(
+                &mesh.points,
+                &fixed,
+                &elements,
+                &loads,
+                tolerance,
+                iterations,
+            ) {
+                Ok(displacement) => {
+                    data.clear();
+                    for v in displacement {
+                        data.extend([v.x, v.y, v.z]);
+                    }
+                    data.len() as i32
+                }
+                Err(e) => -text(format!("quadratic static solve failed: {e:?}")),
+            }
+        })
+    })
 }
