@@ -1,5 +1,5 @@
 //! Semi-implicit time stepping for fixed and floating URDF trees.
-use super::{schur, velocity, FloatingState, Ground, JointState, Result, Robot};
+use super::{schur, velocity, FloatingState, Ground, JointState, Result, Robot, SelfContact};
 use crate::math::{Frame, Quat, Vec3};
 
 struct Inputs<'a> {
@@ -25,9 +25,44 @@ impl Robot {
         gravity: Vec3,
         dt: f64,
     ) -> Result<JointState> {
+        self.advance_fixed(root, Inputs { q, qd, effort, dt }, gravity, None)
+    }
+
+    /// Step a stationary-base robot with internal compliant contact.
+    pub fn step_self(
+        &self,
+        root: Frame,
+        state: &JointState,
+        effort: &[f64],
+        gravity: Vec3,
+        dt: f64,
+        config: &SelfContact,
+    ) -> Result<JointState> {
+        self.advance_fixed(
+            root,
+            Inputs {
+                q: &state.position,
+                qd: &state.velocity,
+                effort,
+                dt,
+            },
+            gravity,
+            Some(config),
+        )
+    }
+
+    fn advance_fixed(
+        &self,
+        root: Frame,
+        input: Inputs<'_>,
+        gravity: Vec3,
+        config: Option<&SelfContact>,
+    ) -> Result<JointState> {
+        let Inputs { q, qd, effort, dt } = input;
         self.check_command(effort, dt)?;
         let active = self.active_joints();
-        let bias = self.inverse_dynamics(root, q, qd, &vec![0.; self.joints.len()], gravity)?;
+        let mut bias = self.inverse_dynamics(root, q, qd, &vec![0.; self.joints.len()], gravity)?;
+        self.apply_internal(root, q, qd, config, &mut bias)?;
         let mut matrix = if active.is_empty() {
             if let Some(part) = self.links[self.root].inertial {
                 part.validate()?;
@@ -36,7 +71,7 @@ impl Robot {
         } else {
             self.reduced_mass(root, q, &active)?
         };
-        self.advance_joints(Inputs { q, qd, effort, dt }, &active, &mut matrix, &bias)
+        self.advance_joints(input, &active, &mut matrix, &bias)
     }
 
     /// Advance a freely moving tree under uniform gravity and internal actuators.
@@ -49,7 +84,7 @@ impl Robot {
         gravity: Vec3,
         dt: f64,
     ) -> Result<FloatingState> {
-        self.advance_floating(state, effort, gravity, dt, None)
+        self.advance_floating(state, effort, gravity, dt, None, None)
     }
 
     /// Step a floating robot against a horizontal compliant plane.
@@ -63,7 +98,39 @@ impl Robot {
         dt: f64,
         ground: Ground,
     ) -> Result<FloatingState> {
-        self.advance_floating(state, effort, gravity, dt, Some(ground))
+        self.advance_floating(state, effort, gravity, dt, Some(ground), None)
+    }
+
+    /// Step a floating robot with internal contacts and an optional ground plane.
+    pub fn step_contacts(
+        &self,
+        state: &FloatingState,
+        effort: &[f64],
+        gravity: Vec3,
+        dt: f64,
+        ground: Option<Ground>,
+        config: &SelfContact,
+    ) -> Result<FloatingState> {
+        self.advance_floating(state, effort, gravity, dt, ground, Some(config))
+    }
+
+    // Contact loads are independent of actuator limits. Equal and opposite
+    // forces at one point contribute no force or moment to the whole tree.
+    fn apply_internal(
+        &self,
+        root: Frame,
+        q: &[f64],
+        qd: &[f64],
+        config: Option<&SelfContact>,
+        bias: &mut [f64],
+    ) -> Result<()> {
+        if let Some(config) = config {
+            let loads = self.self_loads(root, q, qd, config)?;
+            for (value, load) in bias.iter_mut().zip(loads.effort) {
+                *value -= load;
+            }
+        }
+        Ok(())
     }
 
     fn advance_floating(
@@ -73,6 +140,7 @@ impl Robot {
         gravity: Vec3,
         dt: f64,
         ground: Option<Ground>,
+        config: Option<&SelfContact>,
     ) -> Result<FloatingState> {
         self.check_command(effort, dt)?;
         if !state.linear.is_finite() || !state.angular.is_finite() {
@@ -85,6 +153,7 @@ impl Robot {
             return Err("too many moving joints for floating dynamics".into());
         }
         let mut bias = self.floating_bias(state.root, q, qd, state.angular, gravity)?;
+        self.apply_internal(state.root, q, qd, config, &mut bias[6..])?;
         if let Some(plane) = ground {
             // External forces act on both the base and the joints. Keep
             // them outside the actuator saturation in advance_joints.

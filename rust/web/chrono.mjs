@@ -1252,6 +1252,11 @@ export async function parseUrdf(source, text, assets = new Map()) {
     }
     return {
         name: names[0], root: linkNames[rootIndex], links, joints,
+        selfPairs() {
+            const ids = result(wasm.urdf_self_pairs());
+            return Array.from({ length: ids.length / 2 }, (_, i) =>
+                [linkNames[ids[2 * i]], linkNames[ids[2 * i + 1]]]);
+        },
         forward(q = new Map(), { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
             check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
             const coords = new Float64Array(7 + jointNames.length);
@@ -1273,6 +1278,25 @@ export async function parseUrdf(source, text, assets = new Map()) {
                 rates.set(speed);
                 rates.set(load, jointNames.length);
                 return g;
+            }
+            function internal(mode, dt, config, g, v = [0, 0, 0], w = [0, 0, 0], ground = null) {
+                check(config && typeof config === "object");
+                const { pairs, stiffness, damping = 0, friction = 0, slipSpeed = 0.01 } = config;
+                check(Array.isArray(pairs) && pairs.length <= 250000);
+                check([stiffness, damping, friction, slipSpeed].every(Number.isFinite));
+                const ptr = wasm.urdf_pairs(pairs.length) >>> 0;
+                check(ptr);
+                const ids = new Uint32Array(wasm.memory.buffer, ptr, pairs.length * 2);
+                for (let i = 0; i < pairs.length; i++) {
+                    const pair = pairs[i];
+                    check(Array.isArray(pair) && pair.length === 2);
+                    for (let j = 0; j < 2; j++) {
+                        if (!linkIndex.has(pair[j])) throw new RangeError("Unknown link " + pair[j]);
+                        ids[2 * i + j] = linkIndex.get(pair[j]);
+                    }
+                }
+                return result(wasm.urdf_self(mode, dt, ...g, ...v, ...w, stiffness, damping,
+                    friction, slipSpeed, ...(ground ?? [0, 0, 0, 0, 0])));
             }
             function jointMap(values, offset = 0) {
                 return new Map(jointNames.map((name, i) => [name, values[offset + i]]));
@@ -1303,9 +1327,15 @@ export async function parseUrdf(source, text, assets = new Map()) {
                 passiveEffort(velocity) {
                     return dynamics(3, velocity);
                 },
-                step(dt, { velocity, effort, gravity } = {}) {
+                selfLoads({ velocity, selfContact } = {}) {
+                    const loads = internal(0, 0, selfContact, prepare(velocity));
+                    return { contacts: loads[0], maxDepth: loads[1], effort: jointMap(loads, 2) };
+                },
+                step(dt, { velocity, effort, gravity, selfContact } = {}) {
                     check(Number.isFinite(dt) && dt > 0);
-                    const next = result(wasm.urdf_step(dt, ...prepare(velocity, effort, gravity)));
+                    const g = prepare(velocity, effort, gravity);
+                    const next = selfContact === undefined ? result(wasm.urdf_step(dt, ...g))
+                        : internal(1, dt, selfContact, g);
                     return { position: jointMap(next), velocity: jointMap(next, jointNames.length) };
                 },
                 groundLoads({ velocity, linear = [0, 0, 0], angular = [0, 0, 0], ground } = {}) {
@@ -1318,14 +1348,19 @@ export async function parseUrdf(source, text, assets = new Map()) {
                         effort: jointMap(loads, 8),
                     };
                 },
-                stepFloating(dt, { velocity, effort, gravity, linear = [0, 0, 0], angular = [0, 0, 0], ground } = {}) {
+                stepFloating(dt, { velocity, effort, gravity, linear = [0, 0, 0], angular = [0, 0, 0], ground, selfContact } = {}) {
                     check(Number.isFinite(dt) && dt > 0);
                     const v = vector(linear), w = vector(angular);
                     const parameters = ground === undefined ? null : plane(ground);
                     const g = prepare(velocity, effort, gravity);
-                    const next = result(parameters
-                        ? wasm.urdf_ground(dt, ...g, ...v, ...w, ...parameters)
-                        : wasm.urdf_step_floating(dt, ...g, ...v, ...w));
+                    let next;
+                    if (selfContact !== undefined) {
+                        next = internal(parameters ? 3 : 2, dt, selfContact, g, v, w, parameters);
+                    } else {
+                        next = result(parameters
+                            ? wasm.urdf_ground(dt, ...g, ...v, ...w, ...parameters)
+                            : wasm.urdf_step_floating(dt, ...g, ...v, ...w));
+                    }
                     return {
                         root: frame(next, 0),
                         linear: Array.from(next.subarray(7, 10)),

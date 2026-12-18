@@ -1060,4 +1060,36 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     await assert.rejects(parseUrdf(module, xml.replaceAll(key, "pad.stl"),
         new Map([["pad.stl", new Uint8Array(90)]])), /STL/);
 }
+{
+    const inertial = `<inertial><mass value="1"/>
+        <inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial>`;
+    const slider = (name, x) => `<link name="${name}">${inertial}
+        <collision><geometry><sphere radius="0.5"/></geometry></collision></link>
+        <joint name="${name}" type="prismatic"><parent link="rail"/><child link="${name}"/>
+        <origin xyz="${x} 0 0"/><limit lower="-1" upper="1" effort="0"/></joint>`;
+    const robot = await parseUrdf(module, `<robot name="pair"><link name="rail">${inertial}</link>
+        ${slider("left", -0.45)}${slider("right", 0.45)}</robot>`);
+    const pose = robot.forward(new Map(), { position: [0, 0, 0.49] });
+    const pairs = robot.selfPairs();
+    assert.deepEqual(pairs, [["left", "right"]]);
+    const selfContact = { pairs, stiffness: 500 };
+    const loads = pose.selfLoads({ selfContact });
+    assert.equal(loads.contacts, 1);
+    near(loads.maxDepth, 0.1);
+    near(loads.effort.get("left"), -50);
+    near(loads.effort.get("right"), 50);
+    const gravity = [0, 0, 0];
+    const fixed = pose.step(0.001, { selfContact, gravity });
+    const free = pose.stepFloating(0.001, { selfContact, gravity });
+    const both = pose.stepFloating(0.001, { selfContact, gravity, ground: { stiffness: 3000 } });
+    for (const motion of [fixed, free, both]) near(motion.velocity.get("right"), 0.05);
+    near(free.linear[0], 0);
+    near(both.linear[2], 0.02);
+    near(pose.step(0.001).velocity.get("right"), 0);
+    assert.equal(pose.selfLoads({ selfContact: { ...selfContact, pairs: [] } }).contacts, 0);
+    for (const invalid of [[["left", "missing"]], [["left", "left"]], [...pairs, ["right", "left"]]]) {
+        assert.throws(() => pose.selfLoads({ selfContact: { ...selfContact, pairs: invalid } }));
+    }
+    assert.throws(() => pose.step(0.001, { selfContact: { ...selfContact, stiffness: -1 } }));
+}
 console.log("WebAssembly simulation checks passed");

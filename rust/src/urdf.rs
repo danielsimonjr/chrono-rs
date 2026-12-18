@@ -93,8 +93,34 @@ pub struct GroundLoads {
     pub max_depth: f64,
 }
 
+/// Compliant contact between explicitly selected link pairs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelfContact {
+    /// Link indices. Each unordered pair may occur at most once.
+    pub pairs: Vec<(usize, usize)>,
+    /// Normal stiffness per contact, N/m.
+    pub stiffness: f64,
+    /// Normal damping per contact, N·s/m.
+    pub damping: f64,
+    pub friction: f64,
+    /// Positive speed in m/s for sliding friction regularization.
+    pub slip_speed: f64,
+}
+
+/// Joint loads from equal and opposite internal forces at common points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelfLoads {
+    pub contacts: usize,
+    pub max_depth: f64,
+    /// In declaration order. The net base wrench is zero.
+    pub effort: Vec<f64>,
+}
+
 mod assets;
 mod collision;
+mod pair;
+mod pairs;
+mod self_contact;
 pub use collision::{Collider, Shape};
 mod dynamics;
 mod energy;

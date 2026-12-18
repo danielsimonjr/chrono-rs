@@ -158,3 +158,19 @@ pub extern "C" fn urdf_evaluate(link: i32, x: f64, y: f64, z: f64) -> i32 {
         })
         .unwrap_or_else(error)
 }
+
+/// Candidate link pairs in declaration order, flat pairs of link indices.
+#[no_mangle]
+pub extern "C" fn urdf_self_pairs() -> i32 {
+    let pairs = ROBOT.with_borrow(|slot| slot.as_ref().ok_or("missing robot")?.self_pairs());
+    match pairs {
+        Ok(pairs) => DATA.with_borrow_mut(|out| {
+            out.clear();
+            for (a, b) in pairs {
+                out.extend([a as f64, b as f64]);
+            }
+            out.len() as i32
+        }),
+        Err(msg) => error(msg),
+    }
+}

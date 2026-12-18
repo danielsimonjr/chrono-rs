@@ -191,7 +191,7 @@ console.log(flight.root, flight.position.get("limb1_joint2"));
 
 - `stepFloating` takes the same commands, joint velocities and gravity as `step`. Supply world linear velocity at the root link origin in m/s and world angular velocity in rad/s. Both default to zero. The result includes the updated root pose, both base velocities and both joint maps. Pass all five fields into the next evaluation as shown above.
 - `floatingMassMatrix()` is row-major. Its first six rows and columns correspond to world linear XYZ and angular XYZ at the root origin. All joints follow in declaration order. The first six entries of the matrix times the velocity vector give linear momentum and angular momentum about the root origin. The fixed-base `energy` calculation omits base motion.
-- The solver eliminates the six base velocities, solves the constrained joint problem and recovers base motion from the joint impulses. It requires nonsingular base and reduced joint inertia. A massless base with a single movable child may be singular. Gravity is uniform. Ground contact is optional. Self-collision and arbitrary external wrenches are unsupported.
+- The solver eliminates the six base velocities, solves the constrained joint problem and recovers base motion from the joint impulses. It requires nonsingular base and reduced joint inertia. A massless base with a single movable child may be singular. Gravity is uniform. Ground contact and self-collision are optional. Arbitrary external wrenches are unsupported.
 - Native Rust exposes `urdf::FloatingState` with `root`, `linear`, `angular` and `joints: JointState`. Use `Robot::step_floating(&state, effort, gravity, dt)`, `floating_mass_matrix(root, q)` and `floating_bias(root, q, qd, angular, gravity)`. The bias contains the base force and moment followed by joint efforts at zero generalized acceleration.
 
 #### Landing on a compliant plane
@@ -212,6 +212,25 @@ const lifted = low.stepFloating(0.001, { ground });
 - Contact samples are the sphere bottom, all eight box vertices and eight points per cylinder rim including the lowest point. Each penetrating sample contributes an upward force of `max(0, stiffness * depth - damping * verticalSpeed)`. Sliding friction opposes horizontal motion, increasing linearly up to the Coulomb limit at `slipSpeed`. Penetrating samples count even when separating with zero force.
 - These explicit forces depend on sample count and allow some penetration. Reduce the time step for stiff contact, high damping or light links. Check step convergence before interpreting peak forces. The query limits the number of penetrating samples times the link count to four million.
 - Rust provides `Robot::ground_loads(&state, ground)` and `Robot::step_ground(&state, effort, gravity, dt, ground)`. Supply a `urdf::Ground` with all five parameters, using `slip_speed` for slip speed. The first six entries of `GroundLoads::effort` give the root force and moment, followed by joint efforts.
+
+#### Contact between robot links
+
+Run `node self-contact.mjs > self-contact.csv` to collide two unequal sliders on a rail. The example checks momentum conservation and rebound speed against the analytical spring and damper response, including the point where the force falls to zero during separation.
+
+```js
+const selfContact = { pairs: robot.selfPairs(), stiffness: 100, damping: 2, friction: 0.1 };
+const folded = robot.forward(new Map([["limb1_joint2", -1]]));
+const internal = folded.selfLoads({ selfContact });
+console.log(internal.contacts, internal.maxDepth, internal.effort.get("limb1_joint2"));
+const moved = folded.stepFloating(0.001, { selfContact });
+```
+
+- `robot.selfPairs()` returns candidate link-name pairs in declaration order. It skips links without geometry, links with any mesh or unsupported collider, rigidly connected links and clusters joined by just one moving joint. It includes siblings. Inspect the candidates for intended overlaps before enabling contact. A custom array of pairs can include neighbors. Repeated pairs in either order and pairs with identical names are rejected.
+- `selfLoads({ selfContact, velocity })` returns the number of penetrating contact points, maximum depth in metres and a map of joint efforts. Each point contributes equal and opposite forces at the midpoint of the two surface points. Common rigid motion cancels. The penalty stiffness, damping, friction and slip speed use the same units and defaults as the ground model.
+- Pass `selfContact` to `step` or `stepFloating` to apply those loads separately from actuator effort. Floating steps can also include `ground`. Omitting `selfContact` disables internal contact. Resolve impacts with small time steps. There is no continuous collision detection.
+- Spheres and oriented boxes use the rigid-body contact routines. A cylinder uses an inscribed capsule with radius limited to half its length. This can miss contacts near the rims, particularly for short cylinders. Coincident centers may lack a contact normal. Mesh pairs are unsupported.
+- Candidate generation accepts up to 707 eligible links. A load query allows 250,000 link pairs and 250,000 collider combinations, with a four-million-link budget for contact Jacobians.
+- In Rust, `Robot::self_pairs()` returns link indices. Supply a `urdf::SelfContact` to `self_loads(root, q, qd, &config)`, `step_self(root, &joints, effort, gravity, dt, &config)` or `step_contacts(&state, effort, gravity, dt, ground, &config)`. The last method takes an optional ground plane.
 
 #### Supplying collision meshes
 
@@ -669,7 +688,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
-| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. No self-collision. |
+| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.

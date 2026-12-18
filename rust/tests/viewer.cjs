@@ -57,6 +57,13 @@ const fs = require("node:fs");
             const acceleration = new Map([["limb1_joint1", 1.2]]);
             const effort = state.inverseDynamics({ velocity, acceleration });
             const recovered = state.accelerations({ velocity, effort });
+            const selfContact = { pairs: robot.selfPairs(), stiffness: 100 };
+            const folded = robot.forward(new Map([["limb1_joint2", -1]]));
+            const collision = folded.selfLoads({ selfContact });
+            if (collision.contacts !== 1 || !(collision.maxDepth > 0 && collision.maxDepth < 0.02)) {
+                throw Error("unexpected folded limb contact");
+            }
+            if (robot.forward().selfLoads({ selfContact }).contacts) throw Error("unexpected rest contact");
             const fall = state.stepFloating(0.01);
             if (!(Math.abs(fall.linear[2] + 0.0981) < 1e-10)) throw Error("invalid free fall");
             const low = robot.forward(new Map(), { position: [0, 0, 1.21] });

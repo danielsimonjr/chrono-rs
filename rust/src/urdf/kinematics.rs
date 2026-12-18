@@ -10,7 +10,7 @@ fn valid_pose(frame: Frame) -> bool {
 impl Robot {
     // Links and joints are publicly editable. Recheck topology before using
     // the cached traversal order, and build the reverse path for Jacobians.
-    fn incoming_joints(&self) -> Result<Vec<Option<usize>>> {
+    pub(super) fn incoming_joints(&self) -> Result<Vec<Option<usize>>> {
         if self.root >= self.links.len()
             || self.links.len() != self.joints.len() + 1
             || self.order.len() != self.joints.len()
