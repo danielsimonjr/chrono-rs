@@ -1,5 +1,8 @@
 use super::geometry::DATA;
-use crate::{dem::Dem, math::Vec3};
+use crate::{
+    dem::{Dem, Friction},
+    math::Vec3,
+};
 use std::cell::RefCell;
 thread_local! {
     pub(super) static SYSTEM:RefCell<Option<Dem>>=const{RefCell::new(None)};
@@ -41,6 +44,40 @@ pub extern "C" fn dem_add(x: f64, y: f64, z: f64, u: f64, v: f64, w: f64) -> boo
         s.as_mut()
             .and_then(|sim| sim.add_particle(Vec3::new(x, y, z), Vec3::new(u, v, w)))
             .is_some()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_friction(coefficient: f64, stiffness: f64, damping: f64) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut().is_some_and(|sim| {
+            sim.set_friction(Friction {
+                coefficient,
+                stiffness,
+                damping,
+            })
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_spin(id: usize, x: f64, y: f64, z: f64) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sim| sim.set_angular_velocity(id, Vec3::new(x, y, z)))
+    })
+}
+
+// Keep each particle's six-value snapshot layout stable for existing callers.
+#[no_mangle]
+pub extern "C" fn dem_spin(id: usize) -> usize {
+    let Some(spin) = SYSTEM.with_borrow(|slot| slot.as_ref()?.angular_velocity(id)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([spin.x, spin.y, spin.z]);
+        out.len()
     })
 }
 

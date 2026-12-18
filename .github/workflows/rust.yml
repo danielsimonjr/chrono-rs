@@ -24,6 +24,8 @@ jobs:
           cargo run --locked --example checkpoint -- save target/native.bin
           node rust/tests/checkpoint.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm target/native.bin target/wasm.bin
           cargo run --locked --example checkpoint -- verify target/wasm.bin
+          cargo run --locked --example grains -- target
+          node rust/tests/grains.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm target
       - name: Prepare standalone package
         run: |
           mkdir dist
@@ -34,6 +36,7 @@ jobs:
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node rolling.mjs > ../rolling.csv
           node crane.mjs > ../crane.csv
           node hydraulic.mjs > ../hydraulic.csv
           node self-contact.mjs > ../self-contact.csv

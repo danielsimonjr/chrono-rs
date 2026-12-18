@@ -320,6 +320,28 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 }
 
 {
+    const config = { radius: 1, mass: 2, stiffness: 200, gravity: [0, 0, 0],
+        min: [-5, -5, 0], max: [5, 5, 5],
+        particles: [{ position: [0, 0, 0.75], velocity: [3, 4, 0], angularVelocity: [0, 0, 2] }],
+        friction: { coefficient: 0.4, stiffness: 200, damping: 4 } };
+    const sim = await createDem(module, config);
+    await sim.step(0.01);
+    assert.equal(sim.snapshot().length, 6);
+    const spin = sim.angularVelocity(0);
+    near(spin[0], -0.075);
+    near(spin[1], 0.05625);
+    near(spin[2], 2);
+    const saved = sim.checkpoint();
+    await assert.rejects(sim.step(1e155, 2));
+    assert.deepEqual(sim.checkpoint(), saved);
+    const replay = await resumeDem(module, saved);
+    assert.deepEqual(replay.angularVelocity(0), spin);
+    assert.throws(() => sim.angularVelocity(1), RangeError);
+    await assert.rejects(createDem(module, { ...config, friction: { ...config.friction, damping: -1 } }));
+    await assert.rejects(createDem(module, { ...config, particles: [{ position: [0, 0, 1], angularVelocity: [NaN, 0, 0] }] }));
+}
+
+{
     const sim = await createDem(module, { radius: 0.125, mass: 1, stiffness: 1000,
         gravity: [0, 0, 0], min: [-1, -1, 0], max: [1, 1, 2],
         particles: [{ position: [0, 0, 0.1] }] });

@@ -47,8 +47,72 @@ const assert = require("node:assert/strict");
             if (!failed || time !== gpu.time) throw new Error("Failed batch advanced time");
             cpu.dispose();
             gpu.dispose();
+
+            async function frictionStep(name, particles, coefficient, verify) {
+                const settings = {
+                    ...options, particles, gravity: [0, 0, 0],
+                    friction: { coefficient, stiffness: 1200, damping: 16 },
+                };
+                const wasm = await createDem(source, settings);
+                const webgpu = await createDem(source, {...settings, backend: "webgpu", device});
+                try {
+                    for (const sim of [wasm, webgpu]) {
+                        particles.forEach((p, i) => {
+                            const spin = sim.angularVelocity(i);
+                            const initial = p.angularVelocity ?? [0, 0, 0];
+                            if (spin.length !== 3 || initial.some((v, j) => spin[j] !== v)) {
+                                throw new Error(`${name}: incorrect initial spin on ${sim.backend}`);
+                            }
+                        });
+                    }
+                    await Promise.all([wasm.step(0.001), webgpu.step(0.001)]);
+                    let error = 0;
+                    function compare(field, actual, expected, length) {
+                        if (actual.length !== length || expected.length !== length) {
+                            throw new Error(`${name}: incorrect ${field} length`);
+                        }
+                        for (let i = 0; i < length; i++) {
+                            const delta = Math.abs(actual[i] - expected[i]);
+                            if (!(delta < 1e-5)) {
+                                throw new Error(`${name}: ${field}[${i}] GPU ${actual[i]} vs Wasm ${expected[i]}`);
+                            }
+                            error = Math.max(error, delta);
+                        }
+                    }
+                    compare("snapshot", webgpu.snapshot(), wasm.snapshot(), 6 * particles.length);
+                    particles.forEach((_, i) => {
+                        compare(`spin ${i}`, webgpu.angularVelocity(i), wasm.angularVelocity(i), 3);
+                    });
+                    // A missing friction implementation on both backends must also fail.
+                    for (const sim of [wasm, webgpu]) {
+                        if (!verify(sim)) throw new Error(`${name}: incorrect impulse on ${sim.backend}`);
+                    }
+                    return error;
+                } finally {
+                    wasm.dispose();
+                    webgpu.dispose();
+                }
+            }
+
+            // Spin alone drives the tangential impulse between the two spheres.
+            const pairError = await frictionStep("pair", [
+                { position: [-0.109375, 0, 1], angularVelocity: [0, 0, 2] },
+                { position: [0.109375, 0, 1] },
+            ], 0.5, sim => {
+                const a = sim.particle(0).velocity, b = sim.particle(1).velocity;
+                return a[1] < 0 && b[1] > 0 && Math.abs(a[1] + b[1]) < 1e-6
+                    && sim.angularVelocity(0)[2] < 2 && sim.angularVelocity(1)[2] < 0;
+            });
+            // Sliding at the lower Z wall reaches the Coulomb cap and spins up the sphere.
+            const wallError = await frictionStep("wall", [
+                { position: [0, 0, 0.09375], velocity: [1, 0, 0], angularVelocity: [0, 2, 0] },
+            ], 0.02, sim => {
+                const [vx, , vz] = sim.particle(0).velocity;
+                return vx < 1 && vz > 0 && Math.abs(1 - vx - 0.02 * vz) < 1e-6
+                    && sim.angularVelocity(0)[1] > 2;
+            });
             device.destroy();
-            return { maxError, fallback: adapter.info.isFallbackAdapter };
+            return { maxError, pairError, wallError, fallback: adapter.info.isFallbackAdapter };
         });
         console.log(result);
         assert.ok(result.maxError < 0.0001);

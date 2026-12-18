@@ -1,4 +1,4 @@
-//! Frictionless discrete element method for equal spheres in a stationary box.
+//! Discrete element method for equal spheres in a stationary box.
 //!
 //! The Hertz spring and normal damping terms follow the coefficient-based
 //! contacts in `src/chrono_dem/gpu/ChDemSMC.cuh` and the plane boundaries in
@@ -20,6 +20,18 @@ pub enum Error {
     NonFinite,
 }
 
+/// Single-step tangential contact law shared by particle pairs and walls.
+/// The elastic displacement is slip velocity times the current step duration.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Friction {
+    /// Dimensionless Coulomb limit.
+    pub coefficient: f64,
+    /// Tangential spring stiffness (N/m).
+    pub stiffness: f64,
+    /// Tangential damping rate (1/s).
+    pub damping: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Dem {
     radius: f64,
@@ -30,6 +42,10 @@ pub struct Dem {
     min: Vec3,
     max: Vec3,
     time: f64,
+    friction: Option<Friction>,
+    spins: Vec<Vec3>,
+    // Accumulate contact moments, then replace them with trial angular velocities.
+    trial_spins: Vec<Vec3>,
     particles: Vec<Particle>,
     wall_forces: [Vec3; 6],
     grid: NeighborGrid,
@@ -75,6 +91,9 @@ impl Dem {
             min,
             max,
             time: 0.,
+            friction: None,
+            spins: Vec::new(),
+            trial_spins: Vec::new(),
             particles: Vec::new(),
             wall_forces: [Vec3::ZERO; 6],
             grid: NeighborGrid::default(),
@@ -92,7 +111,37 @@ impl Dem {
         }
         let id = self.particles.len();
         self.particles.push(Particle { position, velocity });
+        self.spins.push(Vec3::ZERO);
         Some(id)
+    }
+
+    /// Enable single-step friction. A zero coefficient restores free sliding.
+    pub fn set_friction(&mut self, friction: Friction) -> bool {
+        if [friction.coefficient, friction.stiffness, friction.damping]
+            .iter()
+            .any(|&x| x < 0. || !x.is_finite())
+        {
+            return false;
+        }
+        self.friction = Some(friction);
+        true
+    }
+
+    /// Set a particle's world-space angular velocity (rad/s).
+    pub fn set_angular_velocity(&mut self, id: usize, spin: Vec3) -> bool {
+        let Some(value) = self.spins.get_mut(id) else {
+            return false;
+        };
+        if !spin.is_finite() {
+            return false;
+        }
+        *value = spin;
+        true
+    }
+
+    /// World-space angular velocity (rad/s), initially zero.
+    pub fn angular_velocity(&self, id: usize) -> Option<Vec3> {
+        self.spins.get(id).copied()
     }
 
     pub fn particle(&self, id: usize) -> Option<&Particle> {
@@ -132,12 +181,35 @@ impl Dem {
         self.forces.clear();
         self.forces.resize(self.particles.len(), Vec3::ZERO);
 
-        // Like the original non-material contact law, retain the signed
-        // damping term even if it exceeds the restoring force on separation.
-        let contact = |normal: Vec3, overlap: f64, speed: f64, effective_mass: f64| {
-            normal
-                * ((overlap / radius).sqrt()
-                    * (self.stiffness * overlap - self.damping * effective_mass * speed))
+        self.trial_spins.clear();
+        self.trial_spins.resize(self.particles.len(), Vec3::ZERO);
+        let inertia = 0.4 * self.mass * radius * radius;
+        // The signed normal damping term follows ChDemSMC. For tangential
+        // forces use the single-step law in ChDemHelpers::computeFrictionForces.
+        let contact = |normal: Vec3,
+                       overlap: f64,
+                       relative: Vec3,
+                       effective_mass: f64,
+                       arm: Vec3,
+                       spin: Vec3| {
+            let hertz = (overlap / radius).sqrt();
+            let speed = relative.dot(normal);
+            let load = hertz * (self.stiffness * overlap - self.damping * effective_mass * speed);
+            let force = normal * load;
+            let Some(f) = self.friction.filter(|f| f.coefficient > 0.) else {
+                return Ok((force, Vec3::ZERO));
+            };
+            let slip = relative - normal * speed + spin.cross(arm);
+            let magnitude = slip.norm();
+            if !magnitude.is_finite() {
+                return Err(Error::NonFinite);
+            }
+            if magnitude == 0. {
+                return Ok((force, Vec3::ZERO));
+            }
+            let resistance = hertz * (f.stiffness * dt + f.damping * effective_mass);
+            let tangent = -slip * resistance.min(f.coefficient * load.abs() / magnitude);
+            Ok((force + tangent, arm.cross(tangent)))
         };
         for &(i, j) in pairs {
             let a = self.particles[i];
@@ -154,18 +226,24 @@ impl Dem {
             } else {
                 delta / distance
             };
-            let force = contact(
+            // Opposite arms and opposite forces give the same torque on
+            // both spheres. Use their common contact point at the midpoint.
+            let (force, torque) = contact(
                 normal,
                 diameter - distance,
-                (a.velocity - b.velocity).dot(normal),
+                a.velocity - b.velocity,
                 self.mass / 2.,
-            );
+                -normal * (0.5 * distance),
+                self.spins[i] + self.spins[j],
+            )?;
+            self.trial_spins[i] += torque;
+            self.trial_spins[j] += torque;
             self.forces[i] += force;
             self.forces[j] -= force;
         }
         self.next.clear();
         let mut reactions = [Vec3::ZERO; 6];
-        for (p, &pair_force) in self.particles.iter().zip(&self.forces) {
+        for (i, (p, &pair_force)) in self.particles.iter().zip(&self.forces).enumerate() {
             let lower = p.position - self.min;
             let upper = self.max - p.position;
             let planes = [
@@ -180,14 +258,31 @@ impl Dem {
             for (reaction, (normal, distance)) in reactions.iter_mut().zip(planes) {
                 let overlap = radius - distance;
                 if overlap > 0. {
-                    let wall = contact(normal, overlap, p.velocity.dot(normal), self.mass);
+                    let (wall, torque) = contact(
+                        normal,
+                        overlap,
+                        p.velocity,
+                        self.mass,
+                        -normal * distance,
+                        self.spins[i],
+                    )?;
+                    self.trial_spins[i] += torque;
                     force += wall;
                     *reaction -= wall;
                 }
             }
             let velocity = p.velocity + dt * (self.gravity + force / self.mass);
             let position = p.position + dt * velocity;
-            if !position.is_finite() || !velocity.is_finite() {
+            let torque = self.trial_spins[i];
+            let mut spin = self.spins[i];
+            if torque != Vec3::ZERO {
+                if !inertia.is_finite() || inertia <= 0. {
+                    return Err(Error::NonFinite);
+                }
+                spin += dt * (torque / inertia);
+            }
+            self.trial_spins[i] = spin;
+            if !position.is_finite() || !velocity.is_finite() || !spin.is_finite() {
                 return Err(Error::NonFinite);
             }
             self.next.push(Particle { position, velocity });
@@ -195,6 +290,7 @@ impl Dem {
         if reactions.iter().any(|r| !r.is_finite()) {
             return Err(Error::NonFinite);
         }
+        std::mem::swap(&mut self.spins, &mut self.trial_spins);
         self.time = time;
         self.wall_forces = reactions;
         std::mem::swap(&mut self.particles, &mut self.next);

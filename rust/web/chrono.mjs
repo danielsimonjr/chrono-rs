@@ -966,7 +966,7 @@ export async function createSoilNode(source, { kPhi = 2e6, kC = 0, n = 1.1, cohe
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
 export async function createDem(source, { radius, mass, stiffness, damping = 0, gravity = [0, 0, -9.81],
-    min, max, particles, backend = "wasm", device }) {
+    min, max, particles, friction, backend = "wasm", device }) {
     const wasm = await instantiate(source);
     check(["wasm", "webgpu"].includes(backend) && particles.length > 0);
     check([radius, mass, stiffness, damping].every(Number.isFinite));
@@ -974,15 +974,28 @@ export async function createDem(source, { radius, mass, stiffness, damping = 0, 
     min = vector(min);
     max = vector(max);
     check(wasm.dem_init(radius, mass, stiffness, damping, ...gravity, ...min, ...max));
-    let data = new Float64Array(particles.length * 6);
+    if (friction !== undefined) {
+        check(friction !== null && typeof friction === "object");
+        const { coefficient, stiffness, damping } = friction;
+        check([coefficient, stiffness, damping].every(Number.isFinite));
+        check(wasm.dem_friction(coefficient, stiffness, damping));
+        friction = { coefficient, stiffness, damping };
+    }
+    const data = new Float64Array(particles.length * 6);
+    const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;
     for (const [i, particle] of particles.entries()) {
         const p = vector(particle.position);
         const v = vector(particle.velocity ?? [0, 0, 0]);
         check(wasm.dem_add(...p, ...v));
+        if (particle.angularVelocity !== undefined) {
+            const spin = vector(particle.angularVelocity);
+            check(wasm.dem_set_spin(i, ...spin));
+            spins?.set(spin, i * 3);
+        }
         data.set([...p, ...v], i * 6);
     }
     const gpu = backend === "webgpu" ? await (await import("./dem-gpu.mjs")).gpuSolver(
-        { radius, mass, stiffness, damping, gravity, min, max }, data, device) : null;
+        { radius, mass, stiffness, damping, gravity, min, max, friction, spins }, data, device) : null;
     return demApi(wasm, gpu, data);
 }
 
@@ -1001,6 +1014,10 @@ function demApi(wasm, gpu, data) {
         particle(id) {
             const start = 6 * index(id, data.length / 6);
             return { position: Array.from(data.slice(start, start + 3)), velocity: Array.from(data.slice(start + 3, start + 6)) };
+        },
+        angularVelocity(id) {
+            index(id, data.length / 6);
+            return gpu ? gpu.angularVelocity(id) : Array.from(geometryResult(wasm, wasm.dem_spin(id)));
         },
         snapshot() { return data.slice(); },
         checkpoint() {
