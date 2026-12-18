@@ -1783,6 +1783,28 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return { input, output, housing };
         },
         addDriveline,
+        addDrivelineJSON(chassis, axles, json) {
+            const n = axles?.length;
+            check(n === 2 || n === 4);
+            const ids = axleIds(axles, n);
+            if (n === 2) ids.push(0, 0);
+            writeText(wasm, json);
+            check(wasm.driveline_json(index(chassis, counts.bodies), n, ...ids));
+            return readDriveline();
+        },
+        // Read-only torque split. A null result for torques leaves existing loads unchanged.
+        simpleDriveline(axles, torque, json) {
+            const n = axles?.length;
+            check(Number.isInteger(n) && n > 0 && n <= counts.shafts && n % 2 === 0);
+            check(Number.isFinite(torque));
+            const speeds = axleIds(axles, n).map(id => wasm.shaft_read(id, 1));
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, speeds);
+            const size = wasm.simple_driveline(n, torque);
+            check(size === 1 || size === n + 1);
+            const data = geometryResult(wasm, size);
+            return { speed: data[0], torques: size === 1 ? null : Array.from(data.subarray(1)) };
+        },
         addTrackDriveline(chassis, axles, json) {
             index(chassis, counts.bodies);
             const [left, right] = axleIds(axles, 2);

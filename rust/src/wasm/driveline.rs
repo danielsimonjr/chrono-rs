@@ -1,6 +1,11 @@
 //! Shaft driveline assembly for the coupled world and shaft train.
-use super::{coupled::COUPLINGS, geometry::INPUT, shafts::TRAIN, WORLD};
-use crate::driveline::{self, track, ShaftDriveline};
+use super::{
+    coupled::COUPLINGS,
+    geometry::{DATA, INPUT},
+    shafts::TRAIN,
+    WORLD,
+};
+use crate::driveline::{self, track, ShaftDriveline, ShaftSpec, SimpleDriveline};
 use std::cell::RefCell;
 
 thread_local! {
@@ -59,15 +64,64 @@ fn save_ids(drive: Option<ShaftDriveline>) -> bool {
     success
 }
 
+fn read_json<T>(parse: fn(&str) -> Option<T>) -> Option<T> {
+    INPUT.with_borrow(|bytes| parse(std::str::from_utf8(bytes).ok()?))
+}
+
+/// Install a two- or four-wheel shaft driveline from the JSON input buffer.
+#[no_mangle]
+pub extern "C" fn driveline_json(
+    chassis: usize,
+    count: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+) -> bool {
+    let wheels = [a, b, c, d];
+    save_ids(read_json(ShaftSpec::from_json).and_then(|spec| {
+        let axles = wheels.get(..count)?;
+        WORLD.with_borrow(|world| {
+            TRAIN.with_borrow_mut(|train| {
+                COUPLINGS.with_borrow_mut(|couplings| {
+                    spec.install(world, train, couplings, chassis, axles)
+                })
+            })
+        })
+    }))
+}
+
+/// Replace the shaft speeds in DATA with the drive speed followed by
+/// wheel torques when available. Return zero on invalid input.
+#[no_mangle]
+pub extern "C" fn simple_driveline(count: usize, torque: f64) -> i32 {
+    let Some(spec) = read_json(SimpleDriveline::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        if data.len() != count {
+            return None;
+        }
+        let (speed, torques) = spec.evaluate(data, torque)?;
+        let torques = torques.unwrap_or_default();
+        let size = torques.len().checked_add(1)?;
+        let result = i32::try_from(size).ok()?;
+        data.try_reserve_exact(size.saturating_sub(count)).ok()?;
+        data.clear();
+        data.push(speed);
+        data.extend(torques);
+        Some(result)
+    })
+    .unwrap_or(0)
+}
+
 /// Attach a tracked driveline using defaults (0) or a UTF-8 JSON
 /// specification from the input buffer (1).
 #[no_mangle]
 pub extern "C" fn track_add(chassis: usize, left: usize, right: usize, json: u32) -> bool {
     let spec = match json {
         0 => Some(track::TrackSpec::default()),
-        1 => {
-            INPUT.with_borrow(|bytes| track::TrackSpec::from_json(std::str::from_utf8(bytes).ok()?))
-        }
+        1 => read_json(track::TrackSpec::from_json),
         _ => None,
     };
     save_ids(spec.and_then(|spec| {

@@ -598,6 +598,70 @@ for (const ratio of [0.5, 0.25]) {
     assert.deepEqual(replay.sprocketTorques(line), sprockets);
 }
 
+// JSON shaft drivelines apply Chrono's axle sign to custom conical gear ratios.
+for (const n of [2, 4]) {
+    const sim = await createShaftCoupledSystem(module);
+    const chassis = sim.world.addBody({ fixed: true });
+    const wheels = Array.from({ length: 4 }, () => sim.train.addShaft({ inertia: 1 }));
+    const json = JSON.stringify({
+        Name: "Custom", Type: "Driveline", Template: `ShaftsDriveline${n}WD`,
+        "Shaft Direction": { "Motor Block": [1, 0, 0], Axle: [0, 1, 0] },
+        "Shaft Inertia": n === 2 ? { Driveshaft: 0.5, "Differential Box": 0.6 } : {
+            Driveshaft: 0.5, "Front Driveshaft": 0.5, "Rear Driveshaft": 0.5,
+            "Central Differential Box": 0.6, "Front Differential Box": 0.6, "Rear Differential Box": 0.6,
+        },
+        "Gear Ratio": n === 2 ? { "Conical Gear": 0.25 } : {
+            "Front Conical Gear": 0.25, "Rear Conical Gear": 0.5,
+        },
+    });
+    const ids = wheels.slice(0, n);
+    assert.throws(() => sim.addDrivelineJSON(chassis, ids, "{}"), RangeError);
+    assert.throws(() => sim.addDrivelineJSON(chassis, wheels.slice(0, 6 - n), json), RangeError);
+    assert.throws(() => sim.addDrivelineJSON(chassis, ids.map(() => 0), json), RangeError);
+    const line = sim.addDrivelineJSON(chassis, ids, json);
+    assert.equal(line.drive, 4);
+    assert.equal(line.carriers.length, n / 2);
+    sim.train.setTorque(line.drive, 10);
+    sim.step(0.01);
+    assert.equal(sim.spindleTorques(line).length, n);
+    line.carriers.forEach((id, i) => {
+        const input = sim.train.state(line.branches[i]).speed;
+        assert.ok(input > 0);
+        assert.ok(Math.abs(sim.train.state(id).speed + input * [0.25, 0.5][i]) < 1e-8);
+    });
+}
+
+{
+    const sim = await createShaftCoupledSystem(module);
+    const ids = [-2, -4, -6, -6, -1, -1].map(speed => sim.train.addShaft({ inertia: 1, speed }));
+    const four = ids.slice(0, 4);
+    const simple = JSON.stringify({
+        Name: "Split", Type: "Driveline", Template: "SimpleDriveline",
+        "Front Torque Fraction": 0.5, "Front Differential Max Bias": 2, "Rear Differential Max Bias": 2,
+        "Front Conical Gear Ratio": 0.25, "Rear Conical Gear Ratio": 0.25,
+    });
+    const xwd = JSON.stringify({
+        Name: "Truck", Type: "Driveline", Template: "SimpleDrivelineXWD", "Differential Max Bias": 2,
+    });
+    const before = sim.checkpoint();
+    assert.deepEqual(sim.simpleDriveline(four, -19, simple), { speed: -1.125, torques: null });
+    assert.equal(sim.simpleDriveline(four, -20, simple).torques.length, 4);
+    const split = sim.simpleDriveline(four, 60, simple);
+    near(split.speed, -1.125);
+    [80, 40, 60, 60].forEach((value, i) => near(split.torques[i], value));
+    const truck = sim.simpleDriveline(ids, 90, xwd);
+    near(truck.speed, -20 / 6);
+    [20, 10, 15, 15, 15, 15].forEach((value, i) => near(truck.torques[i], value));
+    near(sim.simpleDriveline(ids.slice(-2), 2, xwd).torques[0], 1);
+    for (const invalid of [[], [0], [0, 0], [0, 6]]) {
+        assert.throws(() => sim.simpleDriveline(invalid, 60, xwd), RangeError);
+    }
+    assert.throws(() => sim.simpleDriveline(ids, 60, simple), RangeError);
+    assert.throws(() => sim.simpleDriveline(ids, NaN, xwd), RangeError);
+    assert.throws(() => sim.simpleDriveline(ids, 60, "{}"), RangeError);
+    assert.deepEqual(sim.checkpoint(), before);
+}
+
 for (const model of ["hmmwv", "mrole"]) {
     for (const n of model === "hmmwv" ? [2, 4] : [2, 4, 6, 8]) {
         const sim = await createShaftCoupledSystem(module);

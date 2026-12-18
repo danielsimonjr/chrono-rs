@@ -1,6 +1,6 @@
 //! BrakeShafts.cpp and TrackBrakeShafts.cpp vehicle descriptions.
 use super::BrakeSpec;
-use crate::flat_json::Object;
+use crate::vehicle_json::Object;
 
 impl BrakeSpec {
     /// Parse a Chrono shaft-brake definition. Extra scalar strings and numbers

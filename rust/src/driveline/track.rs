@@ -14,7 +14,7 @@ pub use simple::{brake_inputs, simple_split};
 /// Read the differential torque bias for [simple_split] from a Chrono
 /// SimpleTrackDriveline description.
 pub fn simple_bias(text: &str) -> Option<f64> {
-    let fields = crate::flat_json::Object::parse(text)?;
+    let fields = crate::vehicle_json::Object::parse(text)?;
     if fields.part()? != ("TrackDriveline", "SimpleTrackDriveline") {
         return None;
     }
@@ -77,10 +77,11 @@ impl TrackSpec {
             &axles,
             Parameters {
                 shaft_inertia: self.drive_inertia,
-                box_inertia: self.box_inertia,
-                ratio: -self.ratio,
+                box_inertias: [self.box_inertia; 4],
+                ratios: [-self.ratio; 4],
                 axle_limit: self.lock_limit,
                 center_limit: 0.,
+                ..super::WHEELED
             },
         )
     }

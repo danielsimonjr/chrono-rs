@@ -21,7 +21,6 @@ pub mod driver;
 pub mod driving;
 pub mod fea;
 pub mod field;
-mod flat_json;
 pub mod flex;
 pub mod fluid;
 pub mod fsi;
@@ -71,6 +70,7 @@ pub mod tire;
 pub mod truss;
 pub mod urdf;
 pub mod vehicle;
+mod vehicle_json;
 pub mod vibration;
 mod xml;
 

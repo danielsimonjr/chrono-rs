@@ -1,13 +1,21 @@
 //! Constraint-consistent initialization for Chrono's shaft drivelines.
+
 use crate::math::Vec3;
 
 /// Input axle speeds are left/right pairs in axle order. Output starts
 /// with the drive, then branches (except 2WD), carriers and 8WD groups.
-pub(super) fn initial(axle_speeds: &[f64], local_omega: Vec3, ratio: f64) -> Option<Vec<f64>> {
-    if !matches!(axle_speeds.len(), 2 | 4 | 6 | 8)
-        || !ratio.is_finite()
-        || ratio == 0.
-        || !local_omega.is_finite()
+pub(super) fn initial(
+    axle_speeds: &[f64],
+    omega: Vec3,
+    [motor, axle]: [Vec3; 2],
+    ratios: [f64; 4],
+) -> Option<Vec<f64>> {
+    let motor_spin = omega.dot(motor);
+    let axle_spin = omega.dot(axle);
+    if !omega.is_finite()
+        || !matches!(axle_speeds.len(), 2 | 4 | 6 | 8)
+        || !motor_spin.is_finite()
+        || !axle_spin.is_finite()
         || !axle_speeds.iter().all(|v| v.is_finite())
     {
         return None;
@@ -16,18 +24,22 @@ pub(super) fn initial(axle_speeds: &[f64], local_omega: Vec3, ratio: f64) -> Opt
     let mut carriers = [0.; 4];
     let mut branches = [0.; 4];
     for (i, pair) in axle_speeds.chunks_exact(2).enumerate() {
+        let ratio = ratios[i];
+        if !ratio.is_finite() || ratio == 0. {
+            return None;
+        }
         // Each symmetric planetary imposes 2 * carrier = left + right.
         let carrier = pair[0].midpoint(pair[1]);
         carriers[i] = carrier;
         // The signed angled gearbox row includes the housing motion:
-        // ratio * (branch + omega_x) = carrier + omega_y.
-        let sum = carrier + local_omega.y;
+        // ratio * (branch + motor_spin) = carrier + axle_spin.
+        let sum = carrier + axle_spin;
         let speed = if sum.is_finite() {
             sum / ratio
         } else {
-            (carrier.midpoint(local_omega.y) / ratio) * 2.
+            (carrier.midpoint(axle_spin) / ratio) * 2.
         };
-        branches[i] = speed - local_omega.x;
+        branches[i] = speed - motor_spin;
         if !branches[i].is_finite() {
             return None;
         }
@@ -62,7 +74,10 @@ pub(super) fn initial(axle_speeds: &[f64], local_omega: Vec3, ratio: f64) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::math::Vec3;
+    fn initial(speeds: &[f64], omega: Vec3, ratio: f64) -> Option<Vec<f64>> {
+        super::initial(speeds, omega, [Vec3::X, Vec3::Y], [ratio; 4])
+    }
 
     #[test]
     fn signed_conical_ratio_reverses_the_carriers() {

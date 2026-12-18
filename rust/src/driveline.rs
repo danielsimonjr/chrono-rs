@@ -10,6 +10,10 @@ use crate::{
     shaft::{checkpoint::Train, Link, Shaft},
 };
 
+mod json;
+mod simple;
+pub use json::ShaftSpec;
+pub use simple::SimpleDriveline;
 mod speeds;
 mod torque;
 pub mod track;
@@ -83,18 +87,25 @@ pub struct ShaftDriveline {
     pub hang_on: Option<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Parameters {
     shaft_inertia: f64,
-    box_inertia: f64,
-    ratio: f64,
+    branch_inertias: [f64; 4],
+    box_inertias: [f64; 4],
+    ratios: [f64; 4],
+    motor_axis: Vec3,
+    axle_axis: Vec3,
     axle_limit: f64,
     center_limit: f64,
 }
 
 const WHEELED: Parameters = Parameters {
     shaft_inertia: 0.5,
-    box_inertia: 0.6,
-    ratio: -0.2,
+    branch_inertias: [0.5; 4],
+    box_inertias: [0.6; 4],
+    ratios: [-0.2; 4],
+    motor_axis: Vec3::X,
+    axle_axis: Vec3::Y,
     axle_limit: 100.,
     center_limit: 100.,
 };
@@ -131,7 +142,7 @@ impl ShaftDriveline {
             },
             4 | 6 => WHEELED,
             8 => Parameters {
-                ratio: -0.1,
+                ratios: [-0.1; 4],
                 axle_limit: 3000.,
                 center_limit: 5000.,
                 ..WHEELED
@@ -167,7 +178,7 @@ impl ShaftDriveline {
             }
             inputs.push(if shaft.fixed { 0. } else { shaft.speed });
         }
-        let speeds = speeds::initial(&inputs, omega, p.ratio)?;
+        let speeds = speeds::initial(&inputs, omega, [p.motor_axis, p.axle_axis], p.ratios)?;
         let n = axles.len() / 2;
         let drive = train.shafts.len();
         let start = drive + usize::from(n > 1);
@@ -180,12 +191,12 @@ impl ShaftDriveline {
         };
 
         // Only the axle bevel gears have separate differential boxes.
-        for speed in speeds {
-            let inertia = if carriers.contains(&train.shafts.len()) {
-                p.box_inertia
-            } else {
-                p.shaft_inertia
-            };
+        let branch_count = if n == 1 { 0 } else { n };
+        let inertias = std::iter::once(p.shaft_inertia)
+            .chain(p.branch_inertias[..branch_count].iter().copied())
+            .chain(p.box_inertias[..n].iter().copied())
+            .chain(groups.iter().map(|_| p.shaft_inertia));
+        for (speed, inertia) in speeds.into_iter().zip(inertias) {
             train.shafts.push(Shaft {
                 inertia,
                 speed,
@@ -225,16 +236,21 @@ impl ShaftDriveline {
             _ => {}
         }
         let mut gears = Vec::with_capacity(n);
-        for ((&a, &b), pair) in branches.iter().zip(&carriers).zip(axles.chunks_exact(2)) {
+        for (i, ((&a, &b), pair)) in branches
+            .iter()
+            .zip(&carriers)
+            .zip(axles.chunks_exact(2))
+            .enumerate()
+        {
             differential(b, pair[0], pair[1], p.axle_limit);
             gears.push(couplings.links.len());
             couplings.links.push(Coupling::Gearbox {
                 a,
                 b,
                 body: chassis,
-                ratio: p.ratio,
-                axis: Vec3::X,
-                output_axis: Some(Vec3::Y),
+                ratio: p.ratios[i],
+                axis: p.motor_axis,
+                output_axis: Some(p.axle_axis),
             });
         }
         let hang_on = (n == 3).then(|| {

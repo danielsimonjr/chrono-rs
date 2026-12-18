@@ -1,6 +1,6 @@
 //! Flat tracked driveline descriptions following TrackDrivelineBDS::Create.
 use super::TrackSpec;
-use crate::flat_json::Object;
+use crate::vehicle_json::Object;
 
 impl TrackSpec {
     /// Parse a Chrono BDS driveline. The default differential locking limit
