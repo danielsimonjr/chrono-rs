@@ -1,7 +1,7 @@
 //! Portable snapshots of a shaft train including gear phases and freewheel history.
 use super::{
     automatic::Automatic, converter::Converter, engine::Engine, valid_gear, valid_planetary, Link,
-    Shaft,
+    MotorMode, Shaft,
 };
 use crate::archive::{Reader, Writer};
 
@@ -24,6 +24,13 @@ pub struct Train {
 fn valid(link: Link, count: usize) -> bool {
     let (a, b, ok) = match link {
         Link::Planetary { a, b, c, ratios } => return valid_planetary(a, b, c, ratios, count),
+        Link::Motor {
+            a,
+            b,
+            target,
+            limit,
+            ..
+        } => (a, b, super::motor::valid(target, limit)),
         Link::Freewheel {
             a,
             b,
@@ -220,6 +227,27 @@ fn write_train(
                     w.f64(angle)?;
                 }
             }
+            Link::Motor {
+                a,
+                b,
+                mode,
+                target,
+                limit,
+            } => {
+                w.u8(5)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.u8(match mode {
+                    MotorMode::Speed => 0,
+                    MotorMode::Position => 1,
+                    MotorMode::Torque => 2,
+                })?;
+                w.f64(target)?;
+                w.bool(limit.is_some())?;
+                if let Some(value) = limit {
+                    w.f64(value)?;
+                }
+            }
         }
     }
     w.usize(reactions.len())?;
@@ -297,6 +325,18 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 pitch: r.f64()?,
                 phase: r.f64()?,
                 record: if r.bool()? { Some(r.f64()?) } else { None },
+            },
+            5 => Link::Motor {
+                a,
+                b,
+                mode: match r.u8()? {
+                    0 => MotorMode::Speed,
+                    1 => MotorMode::Position,
+                    2 => MotorMode::Torque,
+                    _ => return None,
+                },
+                target: r.f64()?,
+                limit: if r.bool()? { Some(r.f64()?) } else { None },
             },
             _ => return None,
         };
@@ -699,6 +739,88 @@ mod tests {
         }
     }
 
+    // Hand-write a link record to exercise decoder validation independently.
+    fn single_link_header(shaft_count: usize) -> Writer {
+        let mut w = Writer::new(TAG);
+        w.usize(shaft_count).unwrap();
+        for _ in 0..shaft_count {
+            for v in [1., 0., 0., 0.] {
+                w.f64(v).unwrap();
+            }
+            w.bool(false).unwrap();
+        }
+        w.usize(1).unwrap();
+        w
+    }
+
+    #[test]
+    fn motor_modes_and_limits_replay_after_restore() {
+        for mode in [MotorMode::Speed, MotorMode::Position, MotorMode::Torque] {
+            for limit in [None, Some(0.5)] {
+                let mut train = Train {
+                    shafts: vec![
+                        SHAFT,
+                        Shaft {
+                            fixed: true,
+                            ..SHAFT
+                        },
+                    ],
+                    links: vec![Link::Motor {
+                        a: 0,
+                        b: 1,
+                        mode,
+                        target: -2.,
+                        limit,
+                    }],
+                    ..Train::default()
+                };
+                train.step(0.01).unwrap();
+                assert_ne!(train.shafts[0].angle, 0.);
+                let bytes = save_train(&train).unwrap();
+                let mut restored = load(&bytes).unwrap();
+                assert_eq!(save_train(&restored).unwrap(), bytes);
+                for _ in 0..3 {
+                    train.step(0.01).unwrap();
+                    restored.step(0.01).unwrap();
+                    assert_eq!(restored.shafts, train.shafts);
+                    assert_eq!(restored.reactions, train.reactions);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_motor_records() {
+        for (b, target, limit) in [
+            (0, 1., None),
+            (2, 1., None),
+            (1, f64::NAN, None),
+            (1, 1., Some(-1.)),
+            (1, 1., Some(f64::INFINITY)),
+        ] {
+            let motor = Link::Motor {
+                a: 0,
+                b,
+                mode: MotorMode::Speed,
+                target,
+                limit,
+            };
+            assert!(save(&[SHAFT; 2], &[motor], &[]).is_none());
+        }
+        for (mode, present, limit) in [(3, 1, 2.), (1, 2, 2.), (0, 1, -1.)] {
+            let mut w = single_link_header(2);
+            w.u8(5).unwrap();
+            w.usize(0).unwrap();
+            w.usize(1).unwrap();
+            w.u8(mode).unwrap();
+            w.f64(-2.).unwrap();
+            w.u8(present).unwrap();
+            w.f64(limit).unwrap();
+            w.usize(0).unwrap();
+            assert!(load(&w.finish()).is_none());
+        }
+    }
+
     #[test]
     fn freewheel_history_survives_checkpoint_and_reversal() {
         for forward in [true, false] {
@@ -825,15 +947,7 @@ mod tests {
             if !ratios[2].is_finite() {
                 continue;
             }
-            let mut w = Writer::new(TAG);
-            w.usize(3).unwrap();
-            for _ in 0..3 {
-                for v in [1., 0., 0., 0.] {
-                    w.f64(v).unwrap();
-                }
-                w.bool(false).unwrap();
-            }
-            w.usize(1).unwrap();
+            let mut w = single_link_header(3);
             w.u8(3).unwrap();
             for id in [0, 1, c] {
                 w.usize(id).unwrap();
@@ -872,15 +986,7 @@ mod tests {
             assert!(load(&bytes[..end]).is_none());
         }
         for (kind, b, ratio) in [(99, 1, 1.), (0, 0, 1.), (0, 2, 1.), (0, 1, 0.)] {
-            let mut w = Writer::new(TAG);
-            w.usize(2).unwrap();
-            for _ in 0..2 {
-                for v in [1., 0., 0., 0.] {
-                    w.f64(v).unwrap();
-                }
-                w.bool(false).unwrap();
-            }
-            w.usize(1).unwrap();
+            let mut w = single_link_header(2);
             w.u8(kind).unwrap();
             w.usize(0).unwrap();
             w.usize(b).unwrap();

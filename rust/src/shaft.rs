@@ -1,6 +1,6 @@
-//! One-dimensional rotational dynamics from ChShaft, ChShaftsGear, ChShaftsPlanetary and
-//! ChShaftsClutch and ChShaftsFreewheel in src/chrono/physics. Uses the velocity-level constraint
-//! formulation with a projected impulse solve and semi-implicit Euler.
+//! One-dimensional rotational dynamics following ChShaft and its couplings
+//! in src/chrono/physics. Uses velocity constraints, projected impulses
+//! and semi-implicit Euler integration.
 
 use crate::solver::{Constraint, Psor, SolveError};
 
@@ -20,6 +20,16 @@ pub struct Shaft {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Link {
+    /// Prescribed relative motion or equal and opposite applied torques.
+    /// Positive commands drive A relative to B. The optional torque limit
+    /// is in N·m and applies to all three modes.
+    Motor {
+        a: usize,
+        b: usize,
+        mode: MotorMode,
+        target: f64,
+        limit: Option<f64>,
+    },
     /// Ideal gear. The signed ratio is speed_b / speed_a.
     Gear { a: usize, b: usize, ratio: f64 },
     /// Three-shaft velocity constraint r₁ ωA + r₂ ωB + r₃ ωC = 0.
@@ -284,7 +294,7 @@ fn advance_train(
 /// Use [advance] for trains containing ratchets. Returns the reaction multiplier
 /// per link in N·m. For two-shaft links, the torque on B is minus the
 /// multiplier and the torque on A is the multiplier times the gear ratio
-/// (one for clutches and freewheels). Use [Link::planetary_torques] for three-shaft links.
+/// (one for motors, clutches and freewheels). Use [Link::planetary_torques] for three-shaft links.
 /// Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
     solve(shafts, links, &[], &[], dt, &mut Vec::new())
@@ -345,10 +355,49 @@ fn solve(
             apply(id, torque)?;
         }
     }
+    let mut reactions = vec![0.0; links.len()];
     let mut rows = Vec::new();
     let mut active = Vec::new();
     for (i, &link) in links.iter().enumerate() {
         let (a, b, row) = match link {
+            Link::Motor {
+                a,
+                b,
+                mode,
+                target,
+                limit,
+            } => {
+                if a >= shafts.len() || b >= shafts.len() || a == b || !motor::valid(target, limit)
+                {
+                    return Err(Error::InvalidLink(i));
+                }
+                if shafts[a].fixed && shafts[b].fixed {
+                    continue;
+                }
+                let speed = match mode {
+                    MotorMode::Torque => {
+                        // ChShaftsMotorLoad contributes to free velocities,
+                        // so the other constraints can react to the load.
+                        let torque = limit.map_or(target, |cap| target.clamp(-cap, cap));
+                        apply(a, torque)?;
+                        apply(b, -torque)?;
+                        reactions[i] = torque;
+                        continue;
+                    }
+                    MotorMode::Speed => target,
+                    MotorMode::Position => {
+                        // The command is sampled at t + dt. Inverting the
+                        // position update keeps the angle unwrapped.
+                        let relative = shafts[a].angle - shafts[b].angle;
+                        (target - relative) / dt
+                    }
+                };
+                (
+                    a,
+                    b,
+                    motor::row(a, b, speed, limit, dt).ok_or(Error::Overflow)?,
+                )
+            }
             Link::Freewheel { a, b, forward, .. } => {
                 let (record, gap) = link.freewheel_state(shafts).ok_or(Error::InvalidLink(i))?;
                 updates.push((i, record));
@@ -468,7 +517,6 @@ fn solve(
     if !result.converged {
         return Err(Error::NoConvergence);
     }
-    let mut reactions = vec![0.0; links.len()];
     for ((i, scale), row) in active.into_iter().zip(rows) {
         reactions[i] = (row.lambda / dt) / scale;
         if !reactions[i].is_finite()
@@ -516,6 +564,8 @@ pub mod checkpoint;
 pub mod converter;
 pub mod engine;
 mod freewheel;
+mod motor;
+pub use motor::MotorMode;
 mod planetary;
 
 #[cfg(test)]

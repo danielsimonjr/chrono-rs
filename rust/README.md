@@ -1158,6 +1158,22 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 - On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
 - Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
 
+### Shaft motors
+
+On a shaft system, `addMotor(a, b, mode, target, maxTorque = Infinity)` returns a link ID. Use two distinct shafts. Positive commands act on A relative to B. Ground B for a motor with a fixed housing.
+
+| Mode | Target | Behavior |
+| --- | --- | --- |
+| `"speed"` | rad/s | Set the angular velocity difference A − B for the step. |
+| `"position"` | rad | Set the unwrapped angle difference A − B at the end of the step. |
+| `"torque"` | N·m | Apply the requested torque to A and its opposite to B. |
+
+Call `setMotorTarget(id, value)` before a step to change the command. For time-dependent motion, sample a position law at the next step boundary. The solver uses the angle increment divided by the step duration. A discontinuity can require a large impulse. Speed commands control velocity only. The optional nonnegative torque limit clamps the applied effort in every mode, so position or speed can fall short.
+
+Use `motorState(id)` to read the mode, target and limit. After stepping, `reaction(id)` reports the signed torque delivered to A. Checkpoints retain commands, limits and previous reactions. In native Rust use `shaft::Link::motor`, `shaft::MotorMode` and `set_motor_target`.
+
+Run `node shaft-motor.mjs chrono_rs.wasm shaft-motor.bin > shaft-motor.csv` in the package for three turns in two seconds through a reversing gear under a 20 N·m load. Omit the checkpoint filename or supply a new one. From the repository root, run `cargo run --locked --example shaft_motor -- path/to/shaft-motor.bin path/to/shaft-motor.csv` to replay the initial checkpoint with Rust’s `poly345` motion law.
+
 ### Automatic transmissions
 
 Use `addAutomatic(input, output, block, { forward, reverse, downshift, upshift, latency })` on a shaft system. Connect the converter turbine to the input. The third shaft represents the gearbox housing and can be fixed or free to rotate. Each gear constrains output speed relative to the housing to equal the ratio times input speed relative to the housing.

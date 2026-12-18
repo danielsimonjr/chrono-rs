@@ -371,6 +371,42 @@ near(Math.abs(train.reaction(clutch)), 0.2);
 assert.throws(() => train.setModulation(gear, 0), RangeError);
 assert.throws(() => train.planetaryTorques(gear), RangeError);
 assert.throws(() => train.freewheelState(clutch), RangeError);
+assert.throws(() => train.motorState(gear), RangeError);
+assert.throws(() => train.setMotorTarget(clutch, 1), RangeError);
+
+for (const [mode, target, limit, effort] of [
+    ["speed", 3, undefined, 8],
+    ["position", 9, undefined, 96],
+    ["speed", 3, 2, 2],
+    ["position", -9, 2, -2],
+    ["torque", 7, 2, 2],
+    ["torque", -3, undefined, -3],
+    ["speed", 1, 0, 0],
+]) {
+    const shafts = await createShaftSystem(module);
+    const a = shafts.addShaft({ inertia: 1 });
+    const b = shafts.addShaft({ inertia: 2 });
+    assert.throws(() => shafts.addMotor(a, a, mode, target), RangeError);
+    assert.throws(() => shafts.addMotor(a, b, "invalid", target), RangeError);
+    assert.throws(() => shafts.addMotor(a, b, mode, NaN), RangeError);
+    assert.throws(() => shafts.addMotor(a, b, mode, target, -1), RangeError);
+    const id = shafts.addMotor(a, b, mode, target, limit);
+    assert.deepEqual(shafts.motorState(id), { mode, target, maxTorque: limit ?? Infinity });
+    assert.throws(() => shafts.setMotorTarget(id, Infinity), RangeError);
+    shafts.step(0.25);
+    near(shafts.reaction(id), effort);
+    near(shafts.state(a).speed, effort / 4);
+    near(shafts.state(b).speed, -effort / 8);
+    if (mode === "position" && limit === undefined) near(shafts.state(a).angle - shafts.state(b).angle, 9);
+    shafts.setMotorTarget(id, -target);
+    const copy = await createShaftSystem(module);
+    copy.restore(shafts.checkpoint());
+    assert.deepEqual(copy.motorState(id), { mode, target: -target, maxTorque: limit ?? Infinity });
+    for (const system of [shafts, copy]) system.step(0.25);
+    assert.deepEqual(copy.checkpoint(), shafts.checkpoint());
+    if (mode === "position" && limit === undefined) near(copy.state(a).angle - copy.state(b).angle, -9);
+    if (mode === "speed" && limit === undefined) near(copy.state(a).speed - copy.state(b).speed, -3);
+}
 
 {
     const gearbox = await createShaftSystem(module);

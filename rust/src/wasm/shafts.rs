@@ -1,4 +1,6 @@
-use crate::shaft::{self, automatic::Automatic, converter::Converter, engine::Engine, Link, Shaft};
+use crate::shaft::{
+    self, automatic::Automatic, converter::Converter, engine::Engine, Link, MotorMode, Shaft,
+};
 use std::cell::RefCell;
 
 use crate::shaft::checkpoint::Train;
@@ -44,6 +46,60 @@ fn append_id<T>(items: &mut Vec<T>, item: T) -> i32 {
     }
     items.push(item);
     id
+}
+
+/// Modes 0, 1 and 2 command speed, position and torque respectively.
+/// Positive infinity denotes a motor with no torque limit.
+#[no_mangle]
+pub extern "C" fn shaft_motor_add(a: usize, b: usize, mode: u32, target: f64, limit: f64) -> i32 {
+    let mode = match mode {
+        0 => MotorMode::Speed,
+        1 => MotorMode::Position,
+        2 => MotorMode::Torque,
+        _ => return -1,
+    };
+    let limit = (limit != f64::INFINITY).then_some(limit);
+    TRAIN.with_borrow_mut(|train| {
+        let Some(link) = Link::motor(a, b, mode, target, limit, &train.shafts) else {
+            return -1;
+        };
+        append_id(&mut train.links, link)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_motor_target(id: usize, value: f64) -> bool {
+    TRAIN.with_borrow_mut(|train| {
+        train
+            .links
+            .get_mut(id)
+            .is_some_and(|link| link.set_motor_target(value))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_motor_read(id: usize, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some(Link::Motor {
+            mode,
+            target,
+            limit,
+            ..
+        }) = train.links.get(id)
+        else {
+            return f64::NAN;
+        };
+        match field {
+            0 => match mode {
+                MotorMode::Speed => 0.,
+                MotorMode::Position => 1.,
+                MotorMode::Torque => 2.,
+            },
+            1 => *target,
+            2 => limit.unwrap_or(f64::INFINITY),
+            _ => f64::NAN,
+        }
+    })
 }
 
 #[no_mangle]

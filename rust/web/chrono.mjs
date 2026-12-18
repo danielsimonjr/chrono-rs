@@ -1522,6 +1522,7 @@ export async function createShaftSystem(source) {
         }
     }
     const validThrottle = value => Number.isFinite(value) && value >= 0 && value <= 1;
+    const motorModes = ["speed", "position", "torque"];
     return {
         checkpoint: () => saveCheckpoint(wasm, 3),
         restore(bytes) {
@@ -1532,6 +1533,26 @@ export async function createShaftSystem(source) {
             check([inertia, angle, speed, torque].every(Number.isFinite) && inertia > 0 && typeof fixed === "boolean");
             wasm.shaft_add(inertia, angle, speed, torque, fixed);
             return shafts++;
+        },
+        // Targets are A minus B in rad/s or unwrapped radians at step end,
+        // or signed torque in N·m on A with the opposite torque on B.
+        addMotor(a, b, mode, target, maxTorque = Infinity) {
+            endpoints(a, b);
+            const code = motorModes.indexOf(mode);
+            check(code >= 0 && Number.isFinite(target));
+            check(maxTorque === Infinity || (Number.isFinite(maxTorque) && maxTorque >= 0));
+            check(wasm.shaft_motor_add(a, b, code, target, maxTorque) === links);
+            return links++;
+        },
+        setMotorTarget(id, value) {
+            check(Number.isFinite(value) && wasm.shaft_motor_target(index(id, links), value));
+        },
+        motorState(id) {
+            const [code, target] = sample(wasm.shaft_motor_read, 2, index(id, links));
+            // An unlimited motor returns +Infinity for its third field.
+            const maxTorque = wasm.shaft_motor_read(id, 2);
+            check(maxTorque >= 0);
+            return { mode: motorModes[index(code, motorModes.length)], target, maxTorque };
         },
         addGear(a, b, ratio) {
             endpoints(a, b);
