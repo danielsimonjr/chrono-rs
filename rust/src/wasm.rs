@@ -170,6 +170,34 @@ pub extern "C" fn add_box(
     b.fixed = fixed;
     WORLD.with_borrow_mut(|w| w.add_body(b) as i32)
 }
+mod dem;
 mod driving;
 mod sensors;
 mod shafts;
+
+#[no_mangle]
+pub extern "C" fn set_solver(bb: bool) {
+    use crate::joints::Solver;
+    WORLD.with_borrow_mut(|s| {
+        s.joint_solver = if bb {
+            Solver::BarzilaiBorwein
+        } else {
+            Solver::Psor
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn orientation(id: usize, w: f64, x: f64, y: f64, z: f64) -> bool {
+    let q = crate::math::Quat::new(w, x, y, z);
+    if !q.norm().is_finite() || q.norm() < f64::MIN_POSITIVE {
+        return false;
+    }
+    WORLD.with_borrow_mut(|s| {
+        let Some(b) = s.body_mut(id) else {
+            return false;
+        };
+        b.orientation = q.normalized();
+        true
+    })
+}

@@ -1,0 +1,297 @@
+//! Frictionless discrete element method for equal spheres in a stationary box.
+//!
+//! The Hertz spring and normal damping terms follow the coefficient-based
+//! contacts in `src/chrono_dem/gpu/ChDemSMC.cuh` and the plane boundaries in
+//! `ChDemBoundaryConditions.cuh`. This CPU path uses SI units and doubles.
+//! Wall contacts are compliant. Choose a step small enough to resolve each
+//! collision, since a large step can tunnel through neighboring particles.
+
+use crate::{math::Vec3, neighbors::NeighborGrid};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Particle {
+    pub position: Vec3,
+    pub velocity: Vec3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidStep,
+    NonFinite,
+}
+
+#[derive(Clone, Debug)]
+pub struct Dem {
+    radius: f64,
+    mass: f64,
+    stiffness: f64,
+    damping: f64,
+    gravity: Vec3,
+    min: Vec3,
+    max: Vec3,
+    time: f64,
+    particles: Vec<Particle>,
+    wall_forces: [Vec3; 6],
+    grid: NeighborGrid,
+    positions: Vec<Vec3>,
+    forces: Vec<Vec3>,
+    next: Vec<Particle>,
+}
+
+impl Dem {
+    /// Radius (m) and mass (kg) are per particle. Both particle and wall
+    /// contacts use the supplied stiffness (N/m) and damping rate (1/s).
+    /// Box corners are in metres and each side must span at least one diameter.
+    pub fn new(
+        radius: f64,
+        mass: f64,
+        stiffness: f64,
+        damping: f64,
+        gravity: Vec3,
+        min: Vec3,
+        max: Vec3,
+    ) -> Option<Self> {
+        let span = max - min;
+        let diameter = 2. * radius;
+        if ![diameter, mass, stiffness]
+            .into_iter()
+            .all(|v| v.is_finite() && v > 0.)
+            || !damping.is_finite()
+            || damping < 0.
+            || !gravity.is_finite()
+            || !span.is_finite()
+            || span.x < diameter
+            || span.y < diameter
+            || span.z < diameter
+        {
+            return None;
+        }
+        Some(Self {
+            radius,
+            mass,
+            stiffness,
+            damping,
+            gravity,
+            min,
+            max,
+            time: 0.,
+            particles: Vec::new(),
+            wall_forces: [Vec3::ZERO; 6],
+            grid: NeighborGrid::default(),
+            positions: Vec::new(),
+            forces: Vec::new(),
+            next: Vec::new(),
+        })
+    }
+
+    /// Returns the stable particle index. Initial overlap with a wall or
+    /// another particle generates a contact response on the first step.
+    pub fn add_particle(&mut self, position: Vec3, velocity: Vec3) -> Option<usize> {
+        if !position.is_finite() || !velocity.is_finite() {
+            return None;
+        }
+        let id = self.particles.len();
+        self.particles.push(Particle { position, velocity });
+        Some(id)
+    }
+
+    pub fn particle(&self, id: usize) -> Option<&Particle> {
+        self.particles.get(id)
+    }
+
+    pub fn particles(&self) -> &[Particle] {
+        &self.particles
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    /// Forces on the lower and upper X, Y and Z walls, in that order, from
+    /// the last successful step. World-space vectors in newtons.
+    pub fn wall_forces(&self) -> &[Vec3; 6] {
+        &self.wall_forces
+    }
+
+    /// Semi-implicit Euler, with all contact forces evaluated at the initial
+    /// state. Failed steps preserve particle states, time and wall reactions.
+    pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        let radius = self.radius;
+        let diameter = 2. * radius;
+        self.positions.clear();
+        self.positions
+            .extend(self.particles.iter().map(|p| p.position));
+        let pairs = self
+            .grid
+            .pairs(&self.positions, diameter)
+            .ok_or(Error::NonFinite)?;
+        self.forces.clear();
+        self.forces.resize(self.particles.len(), Vec3::ZERO);
+
+        // Like the original non-material contact law, retain the signed
+        // damping term even if it exceeds the restoring force on separation.
+        let contact = |normal: Vec3, overlap: f64, speed: f64, effective_mass: f64| {
+            normal
+                * ((overlap / radius).sqrt()
+                    * (self.stiffness * overlap - self.damping * effective_mass * speed))
+        };
+        for &(i, j) in pairs {
+            let a = self.particles[i];
+            let b = self.particles[j];
+            let delta = a.position - b.position;
+            let distance = delta.norm();
+            if distance >= diameter {
+                continue;
+            }
+            // The grid always returns i < j. Break exact coincidence
+            // deterministically with equal and opposite forces along X.
+            let normal = if distance == 0. {
+                -Vec3::X
+            } else {
+                delta / distance
+            };
+            let force = contact(
+                normal,
+                diameter - distance,
+                (a.velocity - b.velocity).dot(normal),
+                self.mass / 2.,
+            );
+            self.forces[i] += force;
+            self.forces[j] -= force;
+        }
+        self.next.clear();
+        let mut reactions = [Vec3::ZERO; 6];
+        for (p, &pair_force) in self.particles.iter().zip(&self.forces) {
+            let lower = p.position - self.min;
+            let upper = self.max - p.position;
+            let planes = [
+                (Vec3::X, lower.x),
+                (-Vec3::X, upper.x),
+                (Vec3::Y, lower.y),
+                (-Vec3::Y, upper.y),
+                (Vec3::Z, lower.z),
+                (-Vec3::Z, upper.z),
+            ];
+            let mut force = pair_force;
+            for (reaction, (normal, distance)) in reactions.iter_mut().zip(planes) {
+                let overlap = radius - distance;
+                if overlap > 0. {
+                    let wall = contact(normal, overlap, p.velocity.dot(normal), self.mass);
+                    force += wall;
+                    *reaction -= wall;
+                }
+            }
+            let velocity = p.velocity + dt * (self.gravity + force / self.mass);
+            let position = p.position + dt * velocity;
+            if !position.is_finite() || !velocity.is_finite() {
+                return Err(Error::NonFinite);
+            }
+            self.next.push(Particle { position, velocity });
+        }
+        if reactions.iter().any(|r| !r.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        self.time = time;
+        self.wall_forces = reactions;
+        std::mem::swap(&mut self.particles, &mut self.next);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CORNER: Vec3 = Vec3::new(5., 5., 5.);
+
+    fn setup(gravity: Vec3) -> Dem {
+        Dem::new(1., 2., 100., 4., gravity, -CORNER, CORNER).unwrap()
+    }
+
+    #[test]
+    fn gravity_uses_updated_velocity() {
+        let mut d = setup(-10. * Vec3::Z);
+        d.add_particle(Vec3::ZERO, Vec3::X).unwrap();
+        d.step(0.1).unwrap();
+        let p = d.particle(0).unwrap();
+        assert_eq!(p.velocity, Vec3::X - Vec3::Z);
+        assert_eq!(p.position, Vec3::new(0.1, 0., -0.1));
+        assert_eq!(d.time(), 0.1);
+    }
+
+    #[test]
+    fn hertz_pair_uses_reduced_mass_and_preserves_momentum() {
+        let mut d = setup(Vec3::ZERO);
+        d.add_particle(Vec3::ZERO, Vec3::X + Vec3::Y).unwrap();
+        d.add_particle(1.75 * Vec3::X, -Vec3::X).unwrap();
+        d.step(0.01).unwrap();
+        // delta=1/4, effective mass=1, approach speed=2: |F|=(25+8)/2.
+        let a = d.particle(0).unwrap();
+        assert!((a.velocity.x - (1. - 0.01 * 16.5 / 2.)).abs() < 1e-12);
+        assert_eq!(a.velocity.y, 1.);
+        for _ in 0..10 {
+            d.step(0.01).unwrap();
+            assert!(
+                (d.particles()[0].velocity + d.particles()[1].velocity - Vec3::Y).norm() < 1e-12
+            );
+        }
+    }
+
+    #[test]
+    fn opposing_walls_use_full_particle_mass_and_record_reactions() {
+        let mut d = setup(Vec3::ZERO);
+        let p = Vec3::new(-4.25, 4.25, -4.25);
+        let v = Vec3::new(-1., 1., -1.);
+        d.add_particle(p, v).unwrap();
+        d.add_particle(-p, -v).unwrap();
+        d.step(0.01).unwrap();
+        for (i, n) in [-Vec3::X, Vec3::X, -Vec3::Y, Vec3::Y, -Vec3::Z, Vec3::Z]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(d.wall_forces()[i], 16.5 * n);
+        }
+        assert!((d.particles()[0].velocity - v * (1. - 0.01 * 16.5 / 2.)).norm() < 1e-12);
+    }
+
+    #[test]
+    fn separating_contact_retains_signed_damping() {
+        let mut d = setup(Vec3::ZERO);
+        d.add_particle(Vec3::X * 4.25, -4. * Vec3::X).unwrap();
+        d.step(0.001).unwrap();
+        // The coefficient law gives (25 - 4 * 2 * 4)/2 = -3.5 N.
+        assert_eq!(d.wall_forces()[1], -3.5 * Vec3::X);
+        assert!(d.particles()[0].velocity.x > -4.);
+    }
+
+    #[test]
+    fn coincident_particles_separate_without_nan() {
+        let mut d = setup(Vec3::ZERO);
+        for _ in 0..2 {
+            d.add_particle(Vec3::ZERO, Vec3::ZERO).unwrap();
+        }
+        d.step(0.001).unwrap();
+        assert!(d.particles()[0].position.x < 0.);
+        assert_eq!(d.particles()[0].position, -d.particles()[1].position);
+    }
+
+    #[test]
+    fn invalid_setup_and_overflow_preserve_published_state() {
+        assert!(Dem::new(1., 1., 1., 0., Vec3::ZERO, Vec3::ZERO, Vec3::X).is_none());
+        let mut d = setup(Vec3::ZERO);
+        assert!(d.add_particle(Vec3::X, Vec3::X * f64::NAN).is_none());
+        d.add_particle(Vec3::X * 4.25, Vec3::X * 10.).unwrap();
+        d.step(0.001).unwrap();
+        let initial = d.particles().to_vec();
+        let reactions = *d.wall_forces();
+        assert_eq!(d.step(0.), Err(Error::InvalidStep));
+        assert_eq!(d.step(f64::MAX), Err(Error::NonFinite));
+        assert_eq!(d.particles(), initial);
+        assert_eq!(*d.wall_forces(), reactions);
+        assert_eq!(d.time(), 0.001);
+    }
+}

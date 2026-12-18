@@ -1,0 +1,93 @@
+use super::geometry::DATA;
+use crate::{dem::Dem, math::Vec3};
+use std::cell::RefCell;
+thread_local! {
+    static SYSTEM:RefCell<Option<Dem>>=const{RefCell::new(None)};
+}
+
+#[no_mangle]
+pub extern "C" fn dem_init(
+    r: f64,
+    m: f64,
+    k: f64,
+    c: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+    x0: f64,
+    y0: f64,
+    z0: f64,
+    x1: f64,
+    y1: f64,
+    z1: f64,
+) -> bool {
+    let Some(sim) = Dem::new(
+        r,
+        m,
+        k,
+        c,
+        Vec3::new(gx, gy, gz),
+        Vec3::new(x0, y0, z0),
+        Vec3::new(x1, y1, z1),
+    ) else {
+        return false;
+    };
+    SYSTEM.with(|s| s.replace(Some(sim)));
+    true
+}
+#[no_mangle]
+pub extern "C" fn dem_add(x: f64, y: f64, z: f64, u: f64, v: f64, w: f64) -> bool {
+    SYSTEM.with_borrow_mut(|s| {
+        s.as_mut()
+            .and_then(|sim| sim.add_particle(Vec3::new(x, y, z), Vec3::new(u, v, w)))
+            .is_some()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_run(dt: f64, count: usize) -> usize {
+    SYSTEM.with_borrow_mut(|s| {
+        let Some(sim) = s else { return 0 };
+        match count {
+            1 => {
+                if sim.step(dt).is_err() {
+                    return 0;
+                }
+            }
+            2..=4096 => {
+                // Commit only if the complete batch succeeds.
+                let mut next = sim.clone();
+                for _ in 0..count {
+                    if next.step(dt).is_err() {
+                        return 0;
+                    }
+                }
+                *sim = next;
+            }
+            _ => return 0,
+        }
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for particle in sim.particles() {
+                let p = particle.position;
+                let v = particle.velocity;
+                out.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
+            }
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_reactions() -> usize {
+    SYSTEM.with_borrow(|s| {
+        let Some(sim) = s else { return 0 };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for f in sim.wall_forces() {
+                out.extend([f.x, f.y, f.z]);
+            }
+            out.len()
+        })
+    })
+}

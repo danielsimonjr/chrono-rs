@@ -2,7 +2,7 @@
 use crate::{
     math::Vec3,
     physics::Body,
-    solver::{Constraint, Psor},
+    solver::{Bb, Constraint, Psor},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,12 +28,21 @@ pub enum Joint {
     },
 }
 
+/// Algorithm for projecting the trial rigid-body velocities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Solver {
+    #[default]
+    Psor,
+    BarzilaiBorwein,
+}
+
 fn row(id: usize, n: Vec3) -> Vec<(usize, f64)> {
     vec![(3 * id, n.x), (3 * id + 1, n.y), (3 * id + 2, n.z)]
 }
 
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
 pub(crate) fn project(
+    solver: Solver,
     joints: &[Joint],
     previous: &[Body],
     bodies: &mut [Body],
@@ -103,11 +112,14 @@ pub(crate) fn project(
     if constraints.is_empty() {
         return Ok(());
     }
-    let solution = Psor {
-        tolerance: 1e-10,
-        ..Psor::default()
+    let solution = match solver {
+        Solver::Psor => Psor {
+            tolerance: 1e-10,
+            ..Psor::default()
+        }
+        .solve(&inv, &free, &mut constraints),
+        Solver::BarzilaiBorwein => Bb::default().solve(&inv, &free, &mut constraints),
     }
-    .solve(&inv, &free, &mut constraints)
     .map_err(|_| ())?;
     if !solution.converged {
         return Err(());

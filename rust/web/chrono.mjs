@@ -53,6 +53,14 @@ function rigidApi(wasm, gravity, vehicleMounted = false) {
             const read = (start, n = 3) => Array.from({ length: n }, (_, j) => wasm.state(i, start + j));
             return { position: read(0), velocity: read(3), orientation: read(6, 4), angularVelocity: read(10) };
         },
+        setJointSolver(name) {
+            check(["psor", "bb"].includes(name));
+            wasm.set_solver(name === "bb");
+        },
+        setOrientation(i, q) {
+            check(q?.length === 4 && Array.from(q).every(Number.isFinite));
+            check(wasm.orientation(id(i), ...q));
+        },
         setVelocity: (i, v) => set(i, 0, v),
         setAngularVelocity: (i, v) => set(i, 1, v),
         applyForce: (i, v) => set(i, 2, v),
@@ -479,6 +487,16 @@ export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, spe
     check([yaw, speed].every(Number.isFinite) && validFriction(friction));
     check(wasm.car_init(...vector(position), yaw, speed, friction));
     return {
+        enableSuspension(enabled = true) {
+            check(typeof enabled === "boolean" && wasm.suspension_enable(enabled));
+        },
+        suspension() {
+            const count = wasm.suspension_read();
+            if (!count) return null;
+            const d = Array.from(geometryResult(wasm, count));
+            return { heave: d[0], pitch: d[1], roll: d[2], heaveRate: d[3], pitchRate: d[4], rollRate: d[5],
+                wheelHeights: d.slice(6, 10), wheelRates: d.slice(10, 14), normalLoads: d.slice(14, 18) };
+        },
         addObstacle(options) { return scene.addBody({ ...options, fixed: true }); },
         scan(options = {}) {
             check(options.mount === undefined);
@@ -563,6 +581,76 @@ export async function createSoilNode(source, { kPhi = 2e6, kC = 0, n = 1.1, cohe
             const [pressure, shear, elasticSinkage, plasticFlow, plasticSinkage, yieldPressure, shearDisplacement] =
                 geometryResult(wasm, wasm.soil_step(...properties, ...inputs));
             return { pressure, shear, elasticSinkage, plasticFlow, plasticSinkage, yieldPressure, shearDisplacement };
+        },
+    };
+}
+
+// The WebAssembly reference backend and the optional WebGPU backend share
+// validation, particle order and a transactional asynchronous batch API.
+export async function createDem(source, { radius, mass, stiffness, damping = 0, gravity = [0, 0, -9.81],
+    min, max, particles, backend = "wasm", device }) {
+    const wasm = await instantiate(source);
+    check(["wasm", "webgpu"].includes(backend) && particles.length > 0);
+    check([radius, mass, stiffness, damping].every(Number.isFinite));
+    gravity = vector(gravity);
+    min = vector(min);
+    max = vector(max);
+    check(wasm.dem_init(radius, mass, stiffness, damping, ...gravity, ...min, ...max));
+    let data = new Float64Array(particles.length * 6);
+    for (const [i, particle] of particles.entries()) {
+        const p = vector(particle.position);
+        const v = vector(particle.velocity ?? [0, 0, 0]);
+        check(wasm.dem_add(...p, ...v));
+        data.set([...p, ...v], i * 6);
+    }
+    const gpu = backend === "webgpu" ? await (await import("./dem-gpu.mjs")).gpuSolver(
+        { radius, mass, stiffness, damping, gravity, min, max }, data, device) : null;
+    let time = 0, busy = false, disposed = false;
+    return {
+        backend,
+        get time() { return time; },
+        particle(id) {
+            const start = 6 * index(id, data.length / 6);
+            return { position: Array.from(data.slice(start, start + 3)), velocity: Array.from(data.slice(start + 3, start + 6)) };
+        },
+        snapshot() { return data.slice(); },
+        wallForces() {
+            if (gpu) throw new Error("Wall reactions require the wasm backend");
+            return geometryResult(wasm, wasm.dem_reactions());
+        },
+        async step(dt, steps = 1) {
+            check(!busy && !disposed && Number.isInteger(steps) && steps >= 1 && steps <= 4096);
+            check(Number.isFinite(dt) && dt > 0 && time + dt > time && Number.isFinite(time + dt * steps));
+            busy = true;
+            try {
+                data = gpu ? await gpu.run(dt, steps) : geometryResult(wasm, wasm.dem_run(dt, steps));
+                time += dt * steps;
+            } finally {
+                busy = false;
+            }
+        },
+        dispose() {
+            check(!busy);
+            if (!disposed) gpu?.dispose();
+            disposed = true;
+        },
+    };
+}
+
+export async function createSeatLogger(source, dt = 0.001) {
+    const wasm = await instantiate(source);
+    const reset = () => check(Number.isFinite(dt) && wasm.ride_init(dt));
+    reset();
+    return {
+        reset,
+        add(speed, acceleration) {
+            check(Number.isFinite(speed));
+            return Array.from(geometryResult(wasm, wasm.ride_sample(speed, ...vector(acceleration))));
+        },
+        metrics() {
+            const d = Array.from(geometryResult(wasm, wasm.ride_metrics()));
+            return { duration: d[0], meanSpeed: d[1], inputRms: d.slice(2, 5), weightedRms: d.slice(5, 8),
+                combinedRms: d[8], crestFactor: d[9], vdv: d[10], severity: d[11], absorbedPower: d[12] };
         },
     };
 }

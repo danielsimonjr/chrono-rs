@@ -1,5 +1,5 @@
-//! Closed-loop simulation of a planar vehicle on spatially varying road friction.
-//! Controller and friction samples are held over each caller-supplied step.
+//! Closed-loop simulation of a vehicle over a sampled road profile.
+//! Controller, height and friction samples are held over each caller-supplied step.
 use crate::{
     driver::{DataDriver, DriverInputs, PathFollower},
     terrain::Terrain,
@@ -30,22 +30,33 @@ impl Simulation {
         self.last
     }
 
-    pub fn wheel_friction(&self) -> Result<[f64; 4], Error> {
+    fn contacts(&self) -> Result<([f64; 4], [f64; 4]), Error> {
         let mut friction = [0.; 4];
-        for (out, p) in friction.iter_mut().zip(self.vehicle.wheel_positions()) {
-            *out = self
-                .terrain
-                .sample(p.x, p.y)
-                .ok_or(Error::Terrain)?
-                .friction;
+        let mut heights = [0.; 4];
+        for (i, p) in self.vehicle.wheel_positions().into_iter().enumerate() {
+            let sample = self.terrain.sample(p.x, p.y).ok_or(Error::Terrain)?;
+            friction[i] = sample.friction;
+            heights[i] = sample.height;
         }
-        Ok(friction)
+        Ok((friction, heights))
+    }
+
+    pub fn wheel_friction(&self) -> Result<[f64; 4], Error> {
+        Ok(self.contacts()?.0)
+    }
+
+    /// Start vertical dynamics in equilibrium at the current road heights.
+    pub fn enable_suspension(&mut self) -> Result<(), Error> {
+        let (_, heights) = self.contacts()?;
+        self.vehicle
+            .enable_suspension(heights)
+            .map_err(Error::Vehicle)
     }
 
     /// Supply manual controls or advance the configured driver. A manual
     /// override leaves the path controller's internal state unchanged.
     pub fn step(&mut self, dt: f64, manual: Option<DriverInputs>) -> Result<(), Error> {
-        let friction = self.wheel_friction()?;
+        let (friction, heights) = self.contacts()?;
         let mut next = None;
         let car = &mut self.vehicle;
         let input = if let Some(input) = manual {
@@ -63,8 +74,13 @@ impl Simulation {
                 }
             }
         };
-        car.step(dt, [input.steering, input.throttle, input.brake], friction)
-            .map_err(Error::Vehicle)?;
+        car.step_on_terrain(
+            dt,
+            [input.steering, input.throttle, input.brake],
+            friction,
+            heights,
+        )
+        .map_err(Error::Vehicle)?;
         if next.is_some() {
             self.driver = next
         }

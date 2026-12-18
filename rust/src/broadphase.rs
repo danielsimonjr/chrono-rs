@@ -72,7 +72,7 @@ impl Sweep {
                     break;
                 }
                 let b = &bodies[second.id];
-                if (a.fixed && b.fixed) || (a.cuboid.is_some() && b.cuboid.is_some()) {
+                if a.fixed && b.fixed {
                     continue;
                 }
                 if first.bounds.overlaps(second.bounds) {
@@ -160,19 +160,20 @@ mod tests {
     }
 
     #[test]
-    fn rebuilds_bounds_after_box_rotation_and_excludes_box_pairs() {
+    fn rebuilds_bounds_after_box_rotation_and_includes_box_pairs() {
         let mut box_body = Body::cuboid(1., Vec3::ZERO, Vec3::new(8., 0.2, 0.2)).unwrap();
         let mut ball = Body::new(1., Vec3::Y * 3.).unwrap();
         ball.radius = 0.5;
         let mut sweep = Sweep::default();
-        assert!(sweep
-            .candidates(&[box_body.clone(), box_body.clone(), ball.clone()])
-            .is_empty());
+        assert_eq!(
+            sweep.candidates(&[box_body.clone(), box_body.clone(), ball.clone()]),
+            &[(1, 0)]
+        );
         box_body.orientation =
             crate::math::Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
         assert_eq!(
             sweep.candidates(&[box_body.clone(), box_body, ball]),
-            &[(2, 0), (2, 1)]
+            &[(1, 0), (2, 0), (2, 1)]
         );
     }
 }

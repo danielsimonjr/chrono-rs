@@ -1,8 +1,8 @@
 //! Rigid bodies with principal-axis inertia, linear spring dampers and
-//! frictionless sphere–sphere and sphere–cuboid contacts. Quantities are in world coordinates unless noted.
+//! frictionless sphere and cuboid contacts. Quantities are in world coordinates unless noted.
 
 use crate::broadphase::Sweep;
-use crate::geometry::{sphere_sphere, Cuboid, Sphere};
+use crate::geometry::{sphere_sphere, Contact, Cuboid, Sphere};
 use crate::math::{Frame, Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +72,8 @@ impl Body {
         })
     }
 
-    /// Homogeneous solid with full local side lengths. Cuboids only collide
-    /// with spheres, and only while the sphere center remains outside the solid.
+    /// Homogeneous solid with full local side lengths. Sphere–box contacts
+    /// require the sphere center to be outside the solid.
     pub fn cuboid(mass: f64, position: Vec3, lengths: Vec3) -> Result<Self, Error> {
         let shape = Cuboid::new(lengths).ok_or(Error::InvalidBody)?;
         let mut body = Self::new(mass, position)?;
@@ -200,6 +200,7 @@ impl Spring {
 #[derive(Clone, Debug)]
 pub struct System {
     pub gravity: Vec3,
+    pub joint_solver: crate::joints::Solver,
     pub joints: Vec<crate::joints::Joint>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
     pub contact_stiffness: f64,
@@ -222,6 +223,7 @@ impl System {
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
+            joint_solver: Default::default(),
             joints: Vec::new(),
             contact_stiffness: 1e4,
             contact_damping: 10.0,
@@ -299,29 +301,49 @@ impl System {
             let b = &mut before[j];
             // Put the cuboid first to match the normal convention of contact_sphere.
             let (a, b) = if b.cuboid.is_some() { (b, a) } else { (a, b) };
-            let contact = match a.cuboid {
-                Some(shape) => Sphere::new(b.radius)
-                    .and_then(|sphere| shape.contact_sphere(a.frame(), b.position, sphere, 0.0)),
-                None => sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0),
-            };
-            if let Some(c) = contact {
-                // Sphere surface rotation has zero normal velocity. A cuboid's
-                // contact point can have a significant normal velocity from spin.
-                let arm = if a.cuboid.is_some() {
+            let apply = |a: &mut Body, b: &mut Body, c: Contact| {
+                // Sphere rotation makes no contribution to normal speed.
+                let ra = if a.cuboid.is_some() {
                     c.point_a - a.position
                 } else {
                     Vec3::ZERO
                 };
-                let speed = c
-                    .normal
-                    .dot(b.velocity - a.velocity - a.angular_velocity.cross(arm));
-                // ChContactSMC normal Hooke model, clamped to exclude adhesion.
+                let rb = if b.cuboid.is_some() {
+                    c.point_b - b.position
+                } else {
+                    Vec3::ZERO
+                };
+                let va = a.velocity + a.angular_velocity.cross(ra);
+                let vb = b.velocity + b.angular_velocity.cross(rb);
+                let speed = c.normal.dot(vb - va);
+                // Apply the non-adhesive ChContactSMC Hooke law per witness.
                 let magnitude = -self.contact_stiffness * c.depth - self.contact_damping * speed;
                 if magnitude > 0.0 {
                     let force = c.normal * magnitude;
                     a.force -= force;
-                    a.torque -= arm.cross(force);
+                    a.torque -= ra.cross(force);
                     b.force += force;
+                    b.torque += rb.cross(force);
+                }
+            };
+            match (a.cuboid, b.cuboid) {
+                (Some(first), Some(second)) => {
+                    for c in first.contact_cuboid(a.frame(), second, b.frame()) {
+                        apply(a, b, c);
+                    }
+                }
+                (Some(shape), None) => {
+                    if let Some(c) = Sphere::new(b.radius)
+                        .and_then(|s| shape.contact_sphere(a.frame(), b.position, s, 0.0))
+                    {
+                        apply(a, b, c);
+                    }
+                }
+                _ => {
+                    if let Some(c) = sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0)
+                    {
+                        apply(a, b, c);
+                    }
                 }
             }
         }
@@ -367,8 +389,14 @@ impl System {
             body.advance(self.gravity, dt)?;
         }
         if !self.joints.is_empty() {
-            crate::joints::project(&self.joints, &self.bodies, &mut self.next, dt)
-                .map_err(|_| Error::ConstraintFailure)?;
+            crate::joints::project(
+                self.joint_solver,
+                &self.joints,
+                &self.bodies,
+                &mut self.next,
+                dt,
+            )
+            .map_err(|_| Error::ConstraintFailure)?;
             for body in &self.next {
                 body.validate()?;
             }
@@ -554,5 +582,44 @@ mod tests {
         system.add_body(block);
         assert_eq!(system.step(0.01), Err(Error::InvalidBody));
         assert_eq!(system.time(), 0.);
+    }
+
+    #[test]
+    fn box_face_manifold_conserves_momentum_and_spins_both_bodies() {
+        let mut system = System {
+            contact_stiffness: 100.0,
+            contact_damping: 0.0,
+            ..System::default()
+        };
+        let lengths = Vec3::new(2.0, 2.0, 2.0);
+        let i = system.add_body(Body::cuboid(1.0, Vec3::ZERO, lengths).unwrap());
+        let j = system.add_body(Body::cuboid(1.0, Vec3::new(1.9, 1.0, 0.0), lengths).unwrap());
+        system.step(0.01).unwrap();
+        let a = system.body(i).unwrap();
+        let b = system.body(j).unwrap();
+        // Four 10-N witnesses at mean lever arm 0.5 m.
+        close(a.velocity, -X * 0.4);
+        close(b.velocity, X * 0.4);
+        close(a.angular_velocity, Z * 0.3);
+        close(b.angular_velocity, Z * 0.3);
+    }
+
+    #[test]
+    fn box_contact_damping_resists_spin_on_fixed_floor() {
+        let mut system = System {
+            contact_stiffness: 0.0,
+            contact_damping: 2.0,
+            ..System::default()
+        };
+        let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(6., 6., 2.)).unwrap();
+        floor.fixed = true;
+        let mut moving = Body::cuboid(1.0, Z * 1.9, Vec3::new(2., 2., 2.)).unwrap();
+        moving.angular_velocity = X;
+        let id = system.add_body(moving);
+        system.add_body(floor);
+        system.step(0.01).unwrap();
+        let body = system.body(id).unwrap();
+        close(body.velocity, Z * 0.04);
+        close(body.angular_velocity, X * 0.94);
     }
 }

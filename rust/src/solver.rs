@@ -1,9 +1,12 @@
-//! Projected successive over-relaxation for scalar constraints.
+//! Projected successive over-relaxation and Barzilai-Borwein for scalar constraints.
 //!
 //! Based on the bilateral and unilateral updates in `src/chrono/solver/ChSolverPSOR.cpp`
 //! (Alessandro Tasora and Radu Serban, Project Chrono, BSD-3-Clause).
 //! Inputs are free velocities and a diagonal inverse mass matrix. Friction
 //! cones, stiffness blocks and non-diagonal inertia are outside this solver.
+
+mod bb;
+pub use bb::Bb;
 
 /// A sparse row with residual `J * velocity + bias + compliance * lambda`.
 #[derive(Clone, Debug)]
@@ -50,6 +53,15 @@ impl Constraint {
 
     fn project(&self, lambda: f64) -> f64 {
         lambda.clamp(self.lower, self.upper)
+    }
+
+    fn violation(&self, residual: f64, diagonal: f64, lambda: f64) -> f64 {
+        residual
+            .clamp(
+                diagonal * (lambda - self.upper),
+                diagonal * (lambda - self.lower),
+            )
+            .abs()
     }
 
     fn residual(&self, velocity: &[f64], lambda: f64) -> Result<f64, SolveError> {
@@ -119,6 +131,59 @@ fn finite(value: f64) -> Result<f64, SolveError> {
     }
 }
 
+struct InitialState {
+    velocity: Vec<f64>,
+    // Schur diagonal and initial projected impulse for each row.
+    rows: Vec<(f64, f64)>,
+}
+
+fn initialize(
+    inverse_mass: &[f64],
+    free_velocity: &[f64],
+    constraints: &[Constraint],
+    warm_start: bool,
+) -> Result<InitialState, SolveError> {
+    if inverse_mass.len() != free_velocity.len()
+        || inverse_mass.iter().any(|&m| !m.is_finite() || m < 0.0)
+        || free_velocity.iter().any(|v| !v.is_finite())
+    {
+        return Err(SolveError::InvalidState);
+    }
+
+    let mut velocity = free_velocity.to_vec();
+    let mut rows = Vec::with_capacity(constraints.len());
+    let mut seen = vec![usize::MAX; inverse_mass.len()];
+    for (k, c) in constraints.iter().enumerate() {
+        let valid_bounds =
+            c.lower <= c.upper && c.lower < f64::INFINITY && c.upper > f64::NEG_INFINITY;
+        if !valid_bounds
+            || !c.bias.is_finite()
+            || !c.compliance.is_finite()
+            || c.compliance < 0.0
+            || (warm_start && !c.lambda.is_finite())
+        {
+            return Err(SolveError::InvalidConstraint(k));
+        }
+        // Schur diagonal J M^-1 J^T + compliance.
+        let mut diagonal = c.compliance;
+        for &(i, j) in &c.jacobian {
+            if i >= inverse_mass.len() || seen[i] == k || !j.is_finite() {
+                return Err(SolveError::InvalidConstraint(k));
+            }
+            seen[i] = k;
+            diagonal = finite(diagonal + j * inverse_mass[i] * j)?;
+        }
+        if diagonal == 0.0 {
+            return Err(SolveError::SingularConstraint(k));
+        }
+        let lambda = c.project(if warm_start { c.lambda } else { 0.0 });
+        c.increment(&mut velocity, inverse_mass, lambda)?;
+        rows.push((diagonal, lambda));
+    }
+
+    Ok(InitialState { velocity, rows })
+}
+
 impl Psor {
     /// Solve without changing the input velocities. Zero inverse mass fixes a
     /// degree of freedom. On error all input multipliers are preserved.
@@ -136,44 +201,10 @@ impl Psor {
         {
             return Err(SolveError::InvalidSettings);
         }
-        if inverse_mass.len() != free_velocity.len()
-            || inverse_mass.iter().any(|&m| !m.is_finite() || m < 0.0)
-            || free_velocity.iter().any(|v| !v.is_finite())
-        {
-            return Err(SolveError::InvalidState);
-        }
-
-        let mut velocity = free_velocity.to_vec();
-        let mut rows = Vec::with_capacity(constraints.len());
-        let mut seen = vec![usize::MAX; inverse_mass.len()];
-        for (k, c) in constraints.iter().enumerate() {
-            let valid_bounds =
-                c.lower <= c.upper && c.lower < f64::INFINITY && c.upper > f64::NEG_INFINITY;
-            if !valid_bounds
-                || !c.bias.is_finite()
-                || !c.compliance.is_finite()
-                || c.compliance < 0.0
-                || (self.warm_start && !c.lambda.is_finite())
-            {
-                return Err(SolveError::InvalidConstraint(k));
-            }
-            // Schur diagonal J M^-1 J^T + compliance.
-            let mut diagonal = c.compliance;
-            for &(i, j) in &c.jacobian {
-                if i >= inverse_mass.len() || seen[i] == k || !j.is_finite() {
-                    return Err(SolveError::InvalidConstraint(k));
-                }
-                seen[i] = k;
-                diagonal = finite(diagonal + j * inverse_mass[i] * j)?;
-            }
-            if diagonal == 0.0 {
-                return Err(SolveError::SingularConstraint(k));
-            }
-            let lambda = c.project(if self.warm_start { c.lambda } else { 0.0 });
-            c.increment(&mut velocity, inverse_mass, lambda)?;
-            rows.push((diagonal, lambda));
-        }
-
+        let InitialState {
+            mut velocity,
+            mut rows,
+        } = initialize(inverse_mass, free_velocity, constraints, self.warm_start)?;
         let mut iterations = 0;
         let mut max_violation = 0.0_f64;
         while !rows.is_empty() && iterations < self.max_iterations {
@@ -191,9 +222,7 @@ impl Psor {
             max_violation = 0.0;
             for (c, &(diagonal, lambda)) in constraints.iter().zip(&rows) {
                 let residual = c.residual(&velocity, lambda)?;
-                let violation =
-                    residual.clamp(diagonal * (lambda - c.upper), diagonal * (lambda - c.lower));
-                max_violation = max_violation.max(violation.abs());
+                max_violation = max_violation.max(c.violation(residual, diagonal, lambda));
             }
             if max_violation < self.tolerance {
                 break;

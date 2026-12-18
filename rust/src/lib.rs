@@ -4,6 +4,7 @@ pub mod beam;
 mod broadphase;
 pub mod color;
 pub mod curve;
+pub mod dem;
 pub mod driver;
 pub mod driving;
 pub mod fea;
@@ -29,6 +30,7 @@ pub mod soil;
 pub mod solver;
 pub mod sph;
 pub mod surface;
+pub mod suspension;
 pub mod terrain;
 pub mod tetra;
 pub mod thermal;
@@ -36,6 +38,7 @@ pub mod timestepper;
 pub mod tire;
 pub mod truss;
 pub mod vehicle;
+pub mod vibration;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;

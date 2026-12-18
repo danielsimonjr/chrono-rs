@@ -47,7 +47,8 @@ console.log(system.time, system.state(bob).position);
 
 Each call to `createSystem` instantiates an independent world. A compiled `WebAssembly.Module` can be shared. Node.js can pass the result of `readFile` directly. Body indices start at zero and are reused after `reset(gravity)`. Discard old indices on reset.
 
-- `addBody({ mass, position, fixed, radius })` defaults to a unit mass at the origin with collision disabled. A positive radius enables sphere contacts. Use `box: [lengthX, lengthY, lengthZ]` instead for a centered cuboid with solid inertia. Box contact supports external spheres, excluding spheres whose centers are embedded in the box. Sphere inertia defaults to unit principal moments independently of radius.
+- `addBody({ mass, position, fixed, radius })` defaults to a unit mass at the origin with collision disabled. A positive radius enables sphere contacts. Use `box: [lengthX, lengthY, lengthZ]` instead for a centered cuboid with solid inertia. Box contact supports oriented boxes and external spheres, excluding spheres whose centers are embedded in the box. Sphere inertia defaults to unit principal moments independently of radius.
+- `setOrientation(id, [w, x, y, z])` normalizes the quaternion. Select projected Barzilai–Borwein with `setJointSolver("bb")` or use the default `"psor"`.
 - `state(id)` returns position, velocity, orientation in scalar-first quaternion order and angularVelocity. Use `setVelocity`, `setAngularVelocity` and `setInertia` with three-component arrays.
 - `applyForce(id, vector)` and `applyTorque(id, vector)` accumulate world-space loads until the next successful step or `clearLoads(id)`.
 - `addSpring(a, b, restLength, stiffness, damping)` connects centers. `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addGuide(id, axis)` constrains translation along a line through the current center.
@@ -82,6 +83,27 @@ All factories accept the same Wasm bytes or compiled module as `createSystem`. N
 - A structural mesh can mix bars and tetrahedra. Call `mesh.addTetra([a,b,c,d], { density, young, poisson })` and read `mesh.stress(id)` in xx, yy, zz, xy, yz, xz order in Pa. Solid IDs are independent of bar IDs. The assembled model assumes small displacements. Rust also provides `Tetra::corotated` for evaluating a single element under large rotations.
 - `await createThermalMesh(source)` creates an independent heat model. Use `addNode(position, temperature, fixed)`, `addTetra(ids, { conductivity, density, specificHeat })` and `setPower(node, watts)`. Call `step(seconds)` for backward Euler or `solveSteady()` with at least one fixed temperature per connected component. Read `temperature(node)` and `heatFlux(element)` in W/m². Fixed temperatures are prescribed throughout the solve.
 - `await solveFrame(source, nodes, beams)` solves a static 3D Euler–Bernoulli frame. Each node supplies `position` and optional `fixed`, `force`, `torque`. Each beam supplies endpoint IDs `a`, `b`, an `up` vector defining local Y, and axial, torsional and bending rigidities `ea`, `gj`, `eiy`, `eiz`. The result contains translation in metres and small rotation in radians per node. Fully clamp enough nodes to remove rigid modes.
+
+### Granular particles
+
+Use `createDem` from `chrono.mjs` for frictionless spheres in a closed, stationary box. The six walls use the same compliant Hertz law and signed normal damping as the particles. Supply radius in metres, mass per particle in kg, stiffness in N/m and damping in inverse seconds. Choose a step small enough to resolve collisions.
+
+```js
+import { createDem } from "./chrono.mjs";
+const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+const grains = await createDem(source, {
+    radius: 0.05, mass: 0.1, stiffness: 10000, damping: 20,
+    min: [-1, -1, 0], max: [1, 1, 2],
+    particles: [{ position: [0, 0, 0.05] }, { position: [0, 0, 0.148] }],
+});
+await grains.step(0.0001, 100);
+console.log(grains.time, grains.particle(1));
+grains.dispose();
+```
+
+- Await each batch of 1–4096 steps before starting the next. `snapshot()` copies XYZ positions followed by XYZ velocities per particle. The default Wasm solver uses double precision and a neighbor grid. `wallForces()` returns XYZ reactions in newtons for the lower and upper X, Y and Z walls in sequence.
+- For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work and no wall reaction readback. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
+- Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a small particle bed. The test enables software rendering.
 
 ### Fluid particles
 
@@ -158,8 +180,15 @@ console.log(car.state());
 - World axes are Z up. Yaw is counterclockwise from +X in radians. Velocity and acceleration use vehicle axes X forward, Y left. Wheel speeds in rad/s and friction samples follow front left, front right, rear left, rear right order.
 - Supply `step(dt, { steering, throttle, brake })` for manual driving. Steering ranges from −1 to 1, positive left. Throttle and brake range from 0 to 1. Passing an empty object coasts. Omitting the object uses the active driver. A manual override pauses the path controller while recorded playback uses simulation time.
 - `follow` accepts optional `steeringGains` and `speedGains` triples in proportional, integral, derivative order. For open paths the Rust controller continues the endpoint tangent to avoid spurious steering as the lookahead point passes the end. Use `setTargetSpeed(metresPerSecond)` to change the goal. `playback(text)` accepts whitespace-separated rows of time, steering, throttle, brake and optional clutch. The CVT ignores clutch input.
-- `addPatch(center, length, width, friction, heading)` places a horizontal rectangle. `addHeightfield(center, length, width, friction, columns, heights)` adds vertex offsets in bottom-up rows with X varying fastest. `road(x,y)` samples the highest patch or the fallback road. Only friction affects driving. Height and normal are available for queries.
-- The model holds controls and friction over each requested step. Use small steps around turns and patch boundaries. The solver substeps wheel dynamics at up to 0.25 ms. It assumes static axle loads and omits suspension motion, grade, load transfer and drag. Low-speed tire slip is regularized. The shaft speed uses wheel speed divided by the final ratio to match the torque reduction convention.
+- `addPatch(center, length, width, friction, heading)` places a horizontal rectangle. `addHeightfield(center, length, width, friction, columns, heights)` adds vertex offsets in bottom-up rows with X varying fastest. `road(x,y)` samples the highest patch or the fallback road. By default only friction affects driving.
+- The model holds controls and friction over each requested step. Use small steps around turns and patch boundaries. The solver substeps wheel dynamics at up to 0.25 ms. The default model assumes static axle loads. Both modes omit grade forces and drag. Low-speed tire slip is regularized. The shaft speed uses wheel speed divided by the final ratio to match the torque reduction convention.
+- Call `car.enableSuspension()` to sample road heights under four wheels and use dynamic normal loads. The seven extra degrees of freedom cover heave, pitch, roll and wheel heights with linearized suspension rates. `car.suspension()` returns these coordinates, their rates and normal loads in newtons. Mounted scans follow chassis motion. Call `car.enableSuspension(false)` to restore planar operation.
+
+### Ride measurements
+
+Run `node ride.mjs > ride.csv` from the package for a three-second traversal of a 30 mm bump under the left wheels. The example logs suspension motion and weighted acceleration at 1 kHz and prints summary metrics to stderr.
+
+Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(speed, acceleration)` at the chosen fixed interval with speed in m/s and XYZ seat acceleration in m/s². This returns the frequency-weighted sample. The example uses vehicle center acceleration as a seat approximation. The filter suppresses startup through 0.2 s and ramps to full input by 0.5 s. `logger.metrics()` includes per-axis RMS, combined weighted RMS, crest factor and Chrono’s time-normalized VDV. `logger.reset()` starts a fresh measurement.
 
 ### Range and motion sensors
 
@@ -204,15 +233,16 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Frictionless sphere–sphere and sphere–cuboid contact with a linear penalty law. No box–box contact. Dense overlaps may require quadratic storage. |
+| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Frictionless sphere–sphere, sphere–cuboid and cuboid–cuboid contact with a linear penalty law. Dense overlaps may require quadratic storage. |
 | physics | Rigid bodies, forces, torques, spring dampers and center constraints | Diagonal local inertia. Guides leave rotation free. Distance constraints use a linearized velocity solve, so large steps can cause drift. |
-| solver | Projected SOR and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
+| solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, linear solids, static beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
-| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and fixed axle loads. Full suspension and deformable terrain interaction remain external. |
+| chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |
+| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 
-Other core APIs and finite elements, full vehicle and sensor systems, the original visualization backends, GPU simulation and existing language bindings still use C++. Keep using the original build for those features.
+Other core APIs and finite elements, full vehicle and sensor systems, the original visualization backends, CUDA backends and existing language bindings still use C++. Keep using the original build for those features.

@@ -222,10 +222,12 @@ pub extern "C" fn soil_step(
 
 pub(super) fn vehicle_pose() -> Frame {
     SIM.with_borrow(|s| {
-        Frame::new(
-            s.vehicle.position,
-            Quat::from_axis_angle(Vec3::Z, s.vehicle.yaw),
-        )
+        let yaw = Quat::from_axis_angle(Vec3::Z, s.vehicle.yaw);
+        let rotation = s.vehicle.suspension.as_ref().map_or(yaw, |state| {
+            yaw * Quat::from_axis_angle(Vec3::Y, -state.pitch)
+                * Quat::from_axis_angle(Vec3::X, state.roll)
+        });
+        Frame::new(s.vehicle.position, rotation)
     })
 }
 
@@ -251,6 +253,99 @@ pub extern "C" fn road_grid(
             s.terrain
                 .add_heightfield(Vec3::new(x, y, z), length, width, cols, heights, mu)
                 .is_some()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn suspension_enable(on: bool) -> bool {
+    SIM.with_borrow_mut(|s| {
+        if on {
+            s.enable_suspension().is_ok()
+        } else {
+            s.vehicle.disable_suspension();
+            true
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn suspension_read() -> usize {
+    SIM.with_borrow(|sim| {
+        let Some(s) = &sim.vehicle.suspension else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                s.heave,
+                s.pitch,
+                s.roll,
+                s.heave_rate,
+                s.pitch_rate,
+                s.roll_rate,
+            ]);
+            out.extend(s.wheel_heights);
+            out.extend(s.wheel_rates);
+            out.extend(s.normal_loads);
+            out.len()
+        })
+    })
+}
+
+use crate::vibration::SeatLogger;
+thread_local! {
+    static LOG:RefCell<Option<SeatLogger>>=const{RefCell::new(None)};
+}
+
+#[no_mangle]
+pub extern "C" fn ride_init(dt: f64) -> bool {
+    let Some(log) = SeatLogger::new(dt) else {
+        return false;
+    };
+    LOG.with(|s| s.replace(Some(log)));
+    true
+}
+#[no_mangle]
+pub extern "C" fn ride_sample(speed: f64, x: f64, y: f64, z: f64) -> usize {
+    LOG.with_borrow_mut(|s| {
+        let Some(a) = s
+            .as_mut()
+            .and_then(|log| log.add(speed, Vec3::new(x, y, z)))
+        else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([a.x, a.y, a.z]);
+            out.len()
+        })
+    })
+}
+#[no_mangle]
+pub extern "C" fn ride_metrics() -> usize {
+    LOG.with_borrow(|s| {
+        let Some(log) = s else { return 0 };
+        let m = log.metrics();
+        let (a, w) = (m.input_rms, m.weighted_rms);
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                m.duration,
+                m.mean_speed,
+                a.x,
+                a.y,
+                a.z,
+                w.x,
+                w.y,
+                w.z,
+                m.combined_rms,
+                m.crest_factor,
+                m.vdv,
+                m.severity,
+                m.absorbed_power,
+            ]);
+            out.len()
         })
     })
 }

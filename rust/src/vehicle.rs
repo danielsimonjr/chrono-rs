@@ -2,21 +2,22 @@
 //! reduced suspension, wheels, Fiala tires, simple brakes, simple engine,
 //! CVT and simple driveline in src/chrono_models/vehicle/hmmwv.
 //!
-//! This reduction uses static axle loads, Ackermann steering and a flat road.
-//! It omits suspension travel, load transfer, aerodynamic forces and gear
-//! changes outside forward drive. Each contact samples its own road friction.
+//! Ackermann steering and static axle loads are the default. Enabling the
+//! optional suspension adds heave, pitch, roll and four vertical wheel DOFs.
+//! Aerodynamics and reverse gears are omitted. Each contact samples its own road friction.
 //! All wheel arrays use front left, front right, rear left, rear right order.
 
 use crate::functions::sine_step;
 use crate::math::Vec3;
 use crate::powertrain::{Cvt, DriveMode, Driveline, SimpleEngine};
+use crate::suspension::Suspension;
 use crate::tire::Fiala;
 
 const WHEELBASE: f64 = 3.378;
 const HALF_TRACK: f64 = 35.815 * 0.0254;
-const CORNER_MASS: f64 = 18.8 + 37.6 + (60.0 + 35.0) * 0.45359237;
+pub(crate) const CORNER_MASS: f64 = 18.8 + 37.6 + (60.0 + 35.0) * 0.45359237;
 const MASS: f64 = 2086.52 + 4.0 * CORNER_MASS;
-const CG: f64 = 0.056 * 2086.52 / MASS;
+pub(crate) const CG: f64 = 0.056 * 2086.52 / MASS;
 const FRONT: f64 = WHEELBASE * 0.5 - CG;
 const REAR: f64 = WHEELBASE * 0.5 + CG;
 const YAW_INERTIA: f64 = 3570.20
@@ -25,19 +26,19 @@ const YAW_INERTIA: f64 = 3570.20
     + 4.0 * (0.4634 + 3.84 + 1.0 + 5.0);
 const SPIN_INERTIA: f64 = 0.6243 + 6.69 + 1.0 + 0.4;
 const FINAL_RATIO: f64 = 0.25;
-const OFFSETS: [Vec3; 4] = [
+pub(crate) const OFFSETS: [Vec3; 4] = [
     Vec3::new(FRONT, HALF_TRACK, 0.0),
     Vec3::new(FRONT, -HALF_TRACK, 0.0),
     Vec3::new(-REAR, HALF_TRACK, 0.0),
     Vec3::new(-REAR, -HALF_TRACK, 0.0),
 ];
 
-fn load(i: usize) -> f64 {
+pub(crate) fn load(i: usize) -> f64 {
     let arm = if i < 2 { REAR } else { FRONT };
     MASS * 9.81 * arm / (2.0 * WHEELBASE)
 }
 
-fn radius(i: usize) -> f64 {
+pub(crate) fn radius(i: usize) -> f64 {
     0.47 - load(i) / 580000.0
 }
 
@@ -66,7 +67,7 @@ impl std::error::Error for Error {}
 
 #[derive(Clone, Debug)]
 pub struct Vehicle {
-    /// World coordinates of the center of mass in meters. Height stays constant.
+    /// World coordinates in meters. Vertical motion follows the sprung body.
     pub position: Vec3,
     /// Center-of-mass velocity expressed in body axes (x forward, y left).
     pub velocity: Vec3,
@@ -78,6 +79,7 @@ pub struct Vehicle {
     /// Positive spin corresponds to rolling forward, in rad/s.
     pub wheel_speeds: [f64; 4],
     pub time: f64,
+    pub suspension: Option<Suspension>,
     engine: SimpleEngine,
     cvt: Cvt,
     driveline: Driveline,
@@ -101,6 +103,7 @@ impl Vehicle {
             yaw_rate: 0.0,
             wheel_speeds: std::array::from_fn(|i| speed / radius(i)),
             time: 0.0,
+            suspension: None,
             engine: SimpleEngine::new(330.0, 110000.0, 10000.0).unwrap(),
             cvt: Cvt::new(start, 0.1708, 10.0 * start, 1.5361, 0.8).unwrap(),
             driveline: Driveline::new(0.5, [FINAL_RATIO; 2], [2.0; 2]).unwrap(),
@@ -112,7 +115,7 @@ impl Vehicle {
     fn validate(&self) -> Result<(), Error> {
         if !self.position.is_finite()
             || !self.velocity.is_finite()
-            || self.velocity.z != 0.0
+            || (self.suspension.is_none() && self.velocity.z != 0.0)
             || !self.acceleration.is_finite()
             || !self.yaw.is_finite()
             || !self.yaw_rate.is_finite()
@@ -125,12 +128,34 @@ impl Vehicle {
     }
 
     pub fn speed(&self) -> f64 {
-        self.velocity.norm()
+        self.velocity.x.hypot(self.velocity.y)
     }
 
-    /// Wheel centers projected into the horizontal plane at the vehicle height.
+    /// Activate vertical dynamics at static equilibrium relative to the supplied
+    /// four road heights. Re-enabling resets suspension travel and vertical rates.
+    pub fn enable_suspension(&mut self, heights: [f64; 4]) -> Result<(), Error> {
+        self.suspension = Some(Suspension::new(heights)?);
+        self.velocity.z = 0.0;
+        self.acceleration.z = 0.0;
+        Ok(())
+    }
+
+    /// Return to the static axle model at the current vehicle elevation.
+    pub fn disable_suspension(&mut self) {
+        self.suspension = None;
+        self.velocity.z = 0.0;
+        self.acceleration.z = 0.0;
+    }
+
+    /// Wheel centers in world coordinates. Static mode uses vehicle elevation.
     pub fn wheel_positions(&self) -> [Vec3; 4] {
-        OFFSETS.map(|r| self.position + rotate(r, self.yaw))
+        std::array::from_fn(|i| {
+            let mut p = self.position + rotate(OFFSETS[i], self.yaw);
+            if let Some(s) = &self.suspension {
+                p.z = s.wheel_heights[i];
+            }
+            p
+        })
     }
 
     /// Advance up to one second with constant driver inputs and road friction.
@@ -138,6 +163,19 @@ impl Vehicle {
     /// `[0,1]`. Road friction must be finite and nonnegative and is capped at 1
     /// for the Fiala tire. Errors leave the state unchanged.
     pub fn step(&mut self, dt: f64, inputs: [f64; 3], friction: [f64; 4]) -> Result<(), Error> {
+        let heights = self.suspension.as_ref().map_or([0.0; 4], |s| s.road);
+        self.step_on_terrain(dt, inputs, friction, heights)
+    }
+
+    /// Hold the road height at each contact over the step. Elevations are
+    /// ignored until vertical dynamics are enabled with `enable_suspension`.
+    pub fn step_on_terrain(
+        &mut self,
+        dt: f64,
+        inputs: [f64; 3],
+        friction: [f64; 4],
+        heights: [f64; 4],
+    ) -> Result<(), Error> {
         let end = self.time + dt;
         if !end.is_finite() || end <= self.time || dt > 1.0 {
             return Err(Error::InvalidStep);
@@ -154,6 +192,12 @@ impl Vehicle {
         let steps = (dt / 0.00025).ceil() as usize;
         let h = dt / steps as f64;
         let mut next = self.clone();
+        if let Some(s) = &mut next.suspension {
+            if !heights.iter().all(|h| h.is_finite()) {
+                return Err(Error::InvalidInput);
+            }
+            s.update_loads(heights)?;
+        }
         let tangent = (inputs[0] * 30.23_f64.to_radians()).tan();
         let steering = OFFSETS.map(|r| {
             if r.x > 0.0 {
@@ -194,20 +238,30 @@ impl Vehicle {
             let velocity = self.velocity + Vec3::Z.cross(r) * self.yaw_rate;
             let local = rotate(velocity, -steering[i]);
             let omega = self.wheel_speeds[i];
-            let [fx, fy, mz] = patch(local, omega * radius(i), load(i), friction[i]);
+            let (normal, rolling_radius) = match &self.suspension {
+                Some(s) => (s.normal_loads[i], s.rolling_radius(i)),
+                None => (load(i), radius(i)),
+            };
+            let [fx, fy, mz] = patch(local, omega * rolling_radius, normal, friction[i]);
             let force = rotate(Vec3::new(fx, fy, 0.0), steering[i]);
             total += force;
             moment += r.cross(force).z + mz;
-            let rolling = sine_step(local.x.abs(), 0.125, 0.0, 0.5, 1.0)[0] * 0.015 * load(i);
-            let free = omega + dt * (torques[i] - fx * radius(i)) / SPIN_INERTIA;
+            let rolling = sine_step(local.x.abs(), 0.125, 0.0, 0.5, 1.0)[0] * 0.015 * normal;
+            let free = omega + dt * (torques[i] - fx * rolling_radius) / SPIN_INERTIA;
             // Resist impending spin without allowing the brake to reverse it.
             let reduction = dt * (4000.0 * braking + rolling) / SPIN_INERTIA;
             self.wheel_speeds[i] = free.signum() * (free.abs() - reduction).max(0.0);
         }
         self.acceleration = total / MASS;
+        if let Some(s) = &mut self.suspension {
+            self.acceleration.z = s.advance(dt, total)?;
+        }
         self.yaw_rate += dt * moment / YAW_INERTIA;
         let delta = dt * self.yaw_rate;
-        let advanced = self.velocity + self.acceleration * dt;
+        let mut advanced = self.velocity + self.acceleration * dt;
+        if let Some(s) = &self.suspension {
+            advanced.z = s.heave_rate;
+        }
         self.position += rotate(advanced, self.yaw) * dt;
         self.velocity = rotate(advanced, -delta);
         self.yaw += delta;

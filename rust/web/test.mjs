@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -278,4 +278,60 @@ const travel = instrumented.state().position[1];
 assert.ok(travel > 0.3);
 near(instrumented.scan().hit(0).range, 9 - travel);
 assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
+
+{
+    const scene = await createSystem(module, [0, 0, 0]);
+    scene.setJointSolver("bb");
+    const id = scene.addBody({ box: [1, 1, 1], position: [0, 0, 0.99] });
+    scene.addBody({ box: [3, 3, 1], fixed: true });
+    scene.setOrientation(id, [2, 0, 0, 1]);
+    near(scene.state(id).orientation[3], 1 / Math.sqrt(5));
+    scene.addGuide(id, [0, 0, 1]);
+    scene.setVelocity(id, [1, 0, 0]);
+    scene.step(0.001);
+    near(scene.state(id).velocity[0], 0);
+    assert.ok(scene.state(id).velocity[2] > 0);
+    assert.throws(() => scene.setOrientation(id, [0, 0, 0, 0]));
+    scene.setJointSolver("psor");
+}
+
+{
+    const sim = await createDem(module, { radius: 0.125, mass: 1, stiffness: 1000,
+        gravity: [0, 0, 0], min: [-1, -1, 0], max: [1, 1, 2],
+        particles: [{ position: [0, 0, 0.1] }] });
+    await sim.step(0.001);
+    assert.ok(sim.particle(0).velocity[2] > 0);
+    near(sim.wallForces()[14], -sim.particle(0).velocity[2] / 0.001);
+    const before = sim.snapshot();
+    await assert.rejects(sim.step(1e155, 2));
+    assert.deepEqual(sim.snapshot(), before);
+    near(sim.time, 0.001);
+    await sim.step(0.001, 2);
+    near(sim.time, 0.003);
+    sim.dispose();
+    await assert.rejects(sim.step(0.001));
+}
+
+{
+    const car = await createVehicle(module, { speed: 8 });
+    const logger = await createSeatLogger(module);
+    assert.equal(car.suspension(), null);
+    car.addHeightfield([8, 1, 0], 2, 1, 0.8, 5, [0, 0.015, 0.03, 0.015, 0, 0, 0.015, 0.03, 0.015, 0]);
+    car.enableSuspension();
+    let maxRoll = 0;
+    for (let i = 0; i < 1500; i++) {
+        car.step(0.001, {});
+        const { speed, acceleration } = car.state();
+        logger.add(speed, acceleration);
+        maxRoll = Math.max(maxRoll, Math.abs(car.suspension().roll));
+    }
+    assert.ok(maxRoll > 0.001);
+    near(logger.metrics().duration, 1.5);
+    assert.ok(logger.metrics().weightedRms[2] > 0.1);
+    car.enableSuspension(false);
+    assert.equal(car.suspension(), null);
+    logger.reset();
+    logger.add(0, [0, 0, 0]);
+    near(logger.metrics().duration, 0.001);
+}
 console.log("WebAssembly simulation checks passed");
