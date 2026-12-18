@@ -1,13 +1,18 @@
-//! Nonlinear HHT dynamics for scalar masses joined by cubic springs and dashpots.
+//! Nonlinear HHT dynamics for scalar spring networks and spatial pin-jointed trusses.
 //!
 //! Each free coordinate has a constant positive mass. Forces are evaluated at
 //! both endpoints of each step. The nonlinear solve uses the exact tangent at
 //! each Newton iterate, following the acceleration formulation of Chrono's
 //! `ChTimestepperHHT` with eliminated ground coordinates.
-use crate::{dense::MAX_DOF, linear::LinearError};
+use crate::{
+    dense::MAX_DOF,
+    fea::{BarState, Mesh},
+    linear::LinearError,
+};
 
 mod newton;
 mod spring;
+mod truss;
 pub use spring::Spring;
 
 /// Integration and nonlinear convergence settings.
@@ -48,13 +53,19 @@ pub struct State {
     load: Vec<f64>,
 }
 
-/// A one-dimensional network of at most 256 masses.
+/// A lumped-mass system with at most 256 free coordinates.
 #[derive(Clone, Debug)]
 pub struct Network {
     masses: Vec<f64>,
-    springs: Vec<Spring>,
+    elements: Elements,
     options: Options,
     state: State,
+}
+
+#[derive(Clone, Debug)]
+enum Elements {
+    Springs(Vec<Spring>),
+    Truss(truss::Truss),
 }
 
 impl Network {
@@ -65,6 +76,13 @@ impl Network {
         springs: Vec<Spring>,
         options: Options,
     ) -> Result<Self, LinearError> {
+        for spring in &springs {
+            spring.validate(masses.len())?;
+        }
+        Self::build(masses, Elements::Springs(springs), options)
+    }
+
+    fn build(masses: Vec<f64>, elements: Elements, options: Options) -> Result<Self, LinearError> {
         let n = masses.len();
         if !(1..=MAX_DOF).contains(&n)
             || masses.iter().any(|m| !m.is_finite() || *m <= 0.)
@@ -74,9 +92,6 @@ impl Network {
             || options.max_iterations == 0
         {
             return Err(LinearError::InvalidInput);
-        }
-        for spring in &springs {
-            spring.validate(n)?;
         }
         let state = State {
             time: 0.,
@@ -90,10 +105,60 @@ impl Network {
         };
         Ok(Self {
             masses,
-            springs,
+            elements,
             options,
             state,
         })
+    }
+
+    /// Take an independent snapshot of a bar-only mesh. The clock starts at
+    /// zero with the current displacement, velocity, gravity and nodal forces.
+    /// Each free node contributes three consecutive XYZ coordinates in mesh
+    /// order. The loads passed to initialize and step are additional forces.
+    /// Fixed nodes remain at their reference positions.
+    pub fn from_truss(mesh: &Mesh, options: Options) -> Result<Self, LinearError> {
+        if !mesh.solids.is_empty() || mesh.bars.is_empty() || !mesh.gravity.is_finite() {
+            return Err(LinearError::InvalidInput);
+        }
+        let mut masses = Vec::new();
+        let mut displacement = Vec::new();
+        let mut velocity = Vec::new();
+        for node in mesh.nodes.iter().filter(|node| !node.fixed) {
+            if masses.len() + 3 > MAX_DOF {
+                return Err(LinearError::InvalidInput);
+            }
+            let x = node.position - node.reference;
+            let v = node.velocity;
+            masses.extend([node.mass; 3]);
+            displacement.extend([x.x, x.y, x.z]);
+            velocity.extend([v.x, v.y, v.z]);
+        }
+        let mut model = Self::build(masses, Elements::Truss(truss::Truss::new(mesh)?), options)?;
+        model.initialize(&displacement, &velocity, &vec![0.; model.masses.len()])?;
+        Ok(model)
+    }
+
+    /// Current length, strain, elastic stress and damped axial force.
+    /// The bar index follows the original mesh insertion order.
+    pub fn truss_bar(&self, index: usize) -> Result<BarState, LinearError> {
+        let Elements::Truss(truss) = &self.elements else {
+            return Err(LinearError::InvalidInput);
+        };
+        truss.bar(index, &self.state.displacement, &self.state.velocity)
+    }
+
+    fn evaluate(
+        &self,
+        x: &[f64],
+        v: &[f64],
+        load: &[f64],
+        kx: f64,
+        cv: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
+        match &self.elements {
+            Elements::Truss(truss) => truss.evaluate(x, v, load, kx, cv),
+            Elements::Springs(springs) => self.evaluate_springs(springs, x, v, load, kx, cv),
+        }
     }
 
     /// Read the last successfully initialized or advanced state.

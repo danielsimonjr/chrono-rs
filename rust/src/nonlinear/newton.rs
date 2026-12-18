@@ -1,7 +1,29 @@
 //! Acceleration-based HHT step for a nonlinear network. The trial state
 //! stays local until the endpoint equilibrium satisfies the force tolerance.
 use super::{Network, State};
-use crate::{dense::Cholesky, linear::LinearError};
+use crate::{
+    dense::Cholesky,
+    linear::{CsrMatrix, LinearError},
+};
+
+fn solve_correction(tangent: &[f64], rhs: &[f64], is_truss: bool) -> Result<Vec<f64>, LinearError> {
+    if !is_truss {
+        return Cholesky::new(tangent)?.solve(rhs);
+    }
+    // Geometric stiffness under compression can be indefinite. Axial
+    // damping along a changing direction can also break symmetry.
+    let n = rhs.len();
+    if n == 0 || n.checked_mul(n) != Some(tangent.len()) {
+        return Err(LinearError::InvalidInput);
+    }
+    let entries = tangent
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &value)| (value != 0.).then_some((i / n, i % n, value)));
+    CsrMatrix::from_triplets(n, entries)?
+        .factor_lu()?
+        .solve(rhs)
+}
 
 pub(super) fn advance(
     model: &Network,
@@ -82,7 +104,11 @@ pub(super) fn advance(
         if iterations == model.options.max_iterations {
             break;
         }
-        let correction = Cholesky::new(&tangent)?.solve(&rhs)?;
+        let correction = solve_correction(
+            &tangent,
+            &rhs,
+            matches!(model.elements, super::Elements::Truss(_)),
+        )?;
         for (a, delta) in acceleration.iter_mut().zip(correction) {
             *a += delta;
             if !a.is_finite() {
@@ -97,6 +123,21 @@ pub(super) fn advance(
 mod tests {
     use super::*;
     use crate::nonlinear::Options;
+
+    #[test]
+    fn truss_correction_pivots_on_a_nonsymmetric_tangent() {
+        let tangent = [0., 2., 3., -1.];
+        let rhs = [-4., 5.];
+        assert_eq!(solve_correction(&tangent, &rhs, true).unwrap(), [1., -2.]);
+        assert_eq!(
+            solve_correction(&tangent, &rhs, false),
+            Err(LinearError::NotSymmetric)
+        );
+        assert_eq!(
+            solve_correction(&[0., 0., 1., 0.], &rhs, true),
+            Err(LinearError::NumericalBreakdown)
+        );
+    }
 
     #[test]
     fn count_corrections_and_check_the_final_allowed_iterate() {

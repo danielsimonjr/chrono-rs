@@ -1,6 +1,9 @@
-//! One nonlinear spring network per Wasm instance. DATA is a temporary
+//! One nonlinear spring or truss network per Wasm instance. DATA is a temporary
 //! buffer for construction, initial conditions, applied loads and state reads.
-use super::geometry::DATA;
+use super::{
+    geometry::DATA,
+    mesh::{bar_values, MESH},
+};
 use crate::{
     linear::LinearError,
     nonlinear::{Network, Options, Spring},
@@ -66,6 +69,10 @@ pub extern "C" fn network_new(
         }
         Network::new(masses.to_vec(), springs, options)
     });
+    install(result)
+}
+
+fn install(result: Result<Network, LinearError>) -> i32 {
     match result {
         Ok(model) => {
             NETWORK.with(|slot| slot.replace(Some(model)));
@@ -73,6 +80,49 @@ pub extern "C" fn network_new(
         }
         Err(error) => error_code(error),
     }
+}
+
+/// Use the current mesh as the truss definition. Network vectors contain
+/// XYZ components for free nodes in insertion order.
+#[no_mangle]
+pub extern "C" fn network_truss(hht_alpha: f64, tolerance: f64, max_iterations: usize) -> i32 {
+    if !(1..=100).contains(&max_iterations) {
+        return -1;
+    }
+    let options = Options {
+        hht_alpha,
+        tolerance,
+        max_iterations,
+    };
+    let result = MESH.with_borrow(|mesh| {
+        if mesh.nodes.len() > 4096
+            || mesh.bars.len() > 4096
+            || !mesh.solids.is_empty()
+            || !(1..=85).contains(&mesh.nodes.iter().filter(|node| !node.fixed).count())
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        Network::from_truss(mesh, options)
+    });
+    install(result)
+}
+
+/// Write the same six bar quantities as mesh_read_bar at the accepted state.
+#[no_mangle]
+pub extern "C" fn network_bar(i: usize) -> i32 {
+    NETWORK.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        match model.truss_bar(i) {
+            Ok(bar) => DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.extend(bar_values(bar));
+                out.len() as i32
+            }),
+            Err(error) => error_code(error),
+        }
+    })
 }
 
 fn update(

@@ -315,7 +315,16 @@ function corners(ids, count) {
 }
 
 export async function createMesh(source, gravity = [0, 0, 0]) {
-    const wasm = await instantiate(source);
+    return meshApi(await instantiate(source), gravity);
+}
+
+function barState(data) {
+    check(data.every(Number.isFinite));
+    const [length, restLength, force, strain, stress, mass] = data;
+    return { length, restLength, force, strain, stress, mass };
+}
+
+function meshApi(wasm, gravity) {
     let nodes, bars, solids;
     const reset = (g = [0, 0, 0]) => {
         check(wasm.mesh_reset(...vector(g)));
@@ -350,10 +359,7 @@ export async function createMesh(source, gravity = [0, 0, 0]) {
         },
         bar(i) {
             index(i, bars);
-            const data = Array.from({length: 6}, (_, j) => wasm.mesh_read_bar(i, j));
-            check(data.every(Number.isFinite));
-            const [length, restLength, force, strain, stress, mass] = data;
-            return { length, restLength, force, strain, stress, mass };
+            return barState(Array.from({ length: 6 }, (_, j) => wasm.mesh_read_bar(i, j)));
         },
         solveStatic() { check(wasm.mesh_static()); },
         step(dt, method = "explicit") {
@@ -620,15 +626,25 @@ function motionInput(wasm, ...vectors) {
     writeVectors(wasm, wasm.motion_input, ...vectors);
 }
 
-// One translational coordinate per mass. A null second endpoint grounds a spring.
-export async function createSpringNetwork(source, { masses, springs, hhtAlpha = 0,
-    tolerance = 1e-10, maxIterations = 20 } = {}) {
-    const n = masses?.length;
-    check(Number.isInteger(n) && n > 0 && n <= 256);
-    check(Array.isArray(springs) && springs.length <= 4096);
+function networkSettings({ hhtAlpha = 0, tolerance = 1e-10, maxIterations = 20 }) {
     check(Number.isFinite(hhtAlpha) && hhtAlpha >= -1 / 3 && hhtAlpha <= 0);
     check(Number.isFinite(tolerance) && tolerance > 0);
     check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100);
+    return [hhtAlpha, tolerance, maxIterations];
+}
+
+function networkStatus(code, expected = 1) {
+    if (code === -2) throw new RangeError("Network did not converge");
+    if (code === -3) throw new RangeError("Network numerical failure");
+    if (code !== expected) throw new RangeError("Invalid network input");
+}
+
+// One translational coordinate per mass. A null second endpoint grounds a spring.
+export async function createSpringNetwork(source, { masses, springs, ...options } = {}) {
+    const settings = networkSettings(options);
+    const n = masses?.length;
+    check(Number.isInteger(n) && n > 0 && n <= 256);
+    check(Array.isArray(springs) && springs.length <= 4096);
     const ns = springs.length;
     const data = new Float64Array(n + 5 * ns);
     for (let i = 0; i < n; i++) {
@@ -642,36 +658,68 @@ export async function createSpringNetwork(source, { masses, springs, hhtAlpha = 
         data.set([index(a, n), b === null ? -1 : index(b, n), stiffness, cubic, damping], n + 5 * i);
     }
     const wasm = await instantiate(source);
-    const zero = new Float64Array(n);
-    function status(code, expected = 1) {
-        if (code === -2) throw new RangeError("Spring network did not converge");
-        if (code === -3) throw new RangeError("Spring network numerical failure");
-        if (code !== expected) throw new RangeError("Invalid spring network input");
-    }
     writeVectors(wasm, wasm.mesh_values, data);
-    status(wasm.network_new(n, ns, hhtAlpha, tolerance, maxIterations));
+    networkStatus(wasm.network_new(n, ns, ...settings));
+    return networkApi(wasm, n);
+}
+
+// Vectors contain XYZ triples for free nodes in input order. Step loads
+// supplement the persistent nodal loads and gravity supplied at construction.
+export async function createTrussNetwork(source, { nodes, bars, gravity = [0, 0, 0], ...options } = {}) {
+    const settings = networkSettings(options);
+    const wasm = await instantiate(source);
+    check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 4096);
+    check(Array.isArray(bars) && bars.length > 0 && bars.length <= 4096);
+    const mesh = meshApi(wasm, gravity);
+    let free = 0;
+    for (const node of nodes) {
+        check(node && typeof node === "object");
+        const { position, fixed = false, load = [0, 0, 0] } = node;
+        const id = mesh.addNode(position, fixed);
+        mesh.setLoad(id, load);
+        if (!fixed) free++;
+    }
+    check(free > 0 && free <= 85);
+    for (const bar of bars) {
+        check(bar && typeof bar === "object");
+        mesh.addBar(bar.a, bar.b, bar);
+    }
+    const count = bars.length;
+    networkStatus(wasm.network_truss(...settings));
+    return {
+        ...networkApi(wasm, 3 * free),
+        bar(i) {
+            const size = wasm.network_bar(index(i, count));
+            networkStatus(size, 6);
+            return barState(geometryResult(wasm, size));
+        },
+    };
+}
+
+function networkApi(wasm, n) {
+    const zero = new Float64Array(n);
     return {
         initialize({ displacement = zero, velocity = zero, load = zero } = {}) {
             check([displacement, velocity, load].every(v => v?.length === n));
             writeVectors(wasm, wasm.mesh_values, displacement, velocity, load);
-            status(wasm.network_initialize());
+            networkStatus(wasm.network_initialize());
         },
         step(dt, load = zero) {
             check(Number.isFinite(dt) && dt > 0 && load?.length === n);
             writeVectors(wasm, wasm.mesh_values, load);
-            status(wasm.network_step(dt));
+            networkStatus(wasm.network_step(dt));
         },
         stepRamp(dt, load, maxHalvings = 6) {
             check(Number.isFinite(dt) && dt > 0 && load?.length === n);
             check(Number.isInteger(maxHalvings) && maxHalvings >= 0 && maxHalvings <= 8);
             writeVectors(wasm, wasm.mesh_values, load);
             const count = wasm.network_ramp(dt, maxHalvings);
-            if (count <= 0) status(count);
+            if (count <= 0) networkStatus(count);
             return count;
         },
         state() {
             const count = wasm.network_state();
-            status(count, 3 + 3 * n);
+            networkStatus(count, 3 + 3 * n);
             const values = geometryResult(wasm, count);
             const part = i => values.subarray(3 + i * n, 3 + (i + 1) * n);
             return { time: values[0], iterations: values[1], residual: values[2],

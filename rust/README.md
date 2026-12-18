@@ -687,6 +687,26 @@ console.log(substeps, chain.state());
 - `stepRamp(dt, load, maxHalvings = 6)` tries the whole interval first. If Newton fails to converge, it bisects the interval and linearly interpolates the applied force from the previous load. It returns the accepted substep count. The halving limit is 0 through 8 per branch. Any failure preserves the full prior state. Choose dt for accuracy independently of convergence.
 - `state()` includes time, displacement, velocity, algorithmic acceleration, Newton correction count and maximum absolute force residual for the last accepted substep. The default tolerance is 1e-10 N and the default iteration limit is 20. Rust exposes `nonlinear::Network`, `Spring`, `Options` and `Network::step_ramp`.
 
+### Large rotations in 3D trusses
+
+Run `node truss-orbit.mjs > truss-orbit.csv` to rotate a stretched bar through a full circle. The example checks tension, energy, angular momentum and the predicted integration error at 80, 160 and 320 steps per turn.
+
+```js
+import { createTrussNetwork } from "./chrono.mjs";
+const truss = await createTrussNetwork(source, {
+    nodes: [{ position: [0, 0, 0], fixed: true }, { position: [1, 0, 0] }],
+    bars: [{ a: 0, b: 1, area: 0.002, density: 1000, young: 55000 }],
+});
+truss.initialize({ displacement: [0.1, 0, 0], velocity: [0, 1.1 * Math.sqrt(10), 0] });
+truss.step(0.001);
+console.log(truss.bar(0).force, truss.state().displacement);
+```
+
+- Use the same integration settings, state and stepping methods as the scalar spring network. Pack displacement, velocity and additional load as flat XYZ triples for free nodes in input order. Displacement is relative to the original node position. Optional `gravity` and each node’s `load` persist across steps and resets.
+- Each bar distributes half its mass to each end. Axial force uses the current direction and engineering strain. Optional `damping` in seconds multiplies the axial stiffness to give a viscous coefficient. `bar(i)` returns length, restLength, force (positive in tension), strain, elastic stress and mass.
+- The solver recomputes the force derivative during each Newton iteration and uses pivoted LU for the resulting system. The derivative includes changes in the direction of the damping force. The model permits large rotations with linear axial elasticity. It omits bending, plasticity and contact. Coincident endpoints are invalid.
+- Wasm accepts up to 4,096 nodes and 4,096 bars, with 1 to 85 free nodes. Each free node needs positive mass. In Rust, `nonlinear::Network::from_truss(&mesh, options)` snapshots a bar-only `fea::Mesh` including its current motion, starts a new clock at zero and leaves the original mesh independent. Use `truss_bar(i)` for the updated element state.
+
 ### Connected components and frequency response
 
 Run `node components.mjs > components.csv` to split the cantilever into two three-element sections and connect them at the midpoint. Six shared coordinates and six internal modes per section replace the original 36 free coordinates. The example compares the amplitude and phase at the tip under a 1 mN cosine force from 0 to 1 Hz.
@@ -908,7 +928,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
 | solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
-| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures and cubic spring networks | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
+| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks and 3D trusses | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |

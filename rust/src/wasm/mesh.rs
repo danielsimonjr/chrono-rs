@@ -3,7 +3,7 @@ use crate::{fea::Mesh, math::Vec3};
 use std::cell::RefCell;
 
 thread_local! {
-    static MESH: RefCell<Mesh> = RefCell::new(Mesh::new(Vec3::ZERO));
+    pub(super) static MESH: RefCell<Mesh> = RefCell::new(Mesh::new(Vec3::ZERO));
 }
 
 #[no_mangle]
@@ -77,16 +77,17 @@ pub extern "C" fn mesh_read_node(i: usize, j: usize) -> f64 {
     })
 }
 
+pub(super) fn bar_values(b: crate::fea::BarState) -> [f64; 6] {
+    [b.length, b.rest_length, b.force, b.strain, b.stress, b.mass]
+}
+
 #[no_mangle]
 pub extern "C" fn mesh_read_bar(i: usize, j: usize) -> f64 {
     MESH.with_borrow(|m| {
         let Ok(b) = m.bar_state(i) else {
             return f64::NAN;
         };
-        [b.length, b.rest_length, b.force, b.strain, b.stress, b.mass]
-            .get(j)
-            .copied()
-            .unwrap_or(f64::NAN)
+        bar_values(b).get(j).copied().unwrap_or(f64::NAN)
     })
 }
 

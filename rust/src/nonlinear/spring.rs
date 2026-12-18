@@ -34,8 +34,9 @@ impl Spring {
 
 impl Network {
     /// Return net force and the row-major tangent M + kx K(x) + cv C.
-    pub(super) fn evaluate(
+    pub(super) fn evaluate_springs(
         &self,
+        springs: &[Spring],
         x: &[f64],
         v: &[f64],
         load: &[f64],
@@ -48,7 +49,7 @@ impl Network {
         for (i, &mass) in self.masses.iter().enumerate() {
             tangent[i * n + i] = mass;
         }
-        for spring in &self.springs {
+        for spring in springs {
             let a = spring.a;
             let d = x[a] - spring.b.map_or(0., |b| x[b]);
             let speed = v[a] - spring.b.map_or(0., |b| v[b]);

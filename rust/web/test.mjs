@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -804,6 +804,56 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.deepEqual(replay.checkpoint(), grains.checkpoint());
     grains.dispose();
     assert.throws(() => grains.checkpoint());
+}
+
+{
+    const anchor = { position: [0, 0, 0], fixed: true };
+    const tip = { position: [1, 0, 0], load: [1, 0, 0] };
+    const bar = { a: 0, b: 1, area: 2, density: 1, young: 50, damping: 0.1 };
+    const create = options => createTrussNetwork(module, {
+        nodes: [anchor, tip], bars: [bar], gravity: [1, 0, 0], ...options,
+    });
+    const truss = await create({ hhtAlpha: -0.2 });
+    // Each node carries half the bar's 2 kg. Gravity and the persistent tip
+    // force supply 2 N. A 3 N additional load balances the 5 N axial force.
+    truss.initialize();
+    assert.deepEqual(truss.state().acceleration, new Float64Array([2, 0, 0]));
+    const load = [3, 0, 0];
+    truss.initialize({ displacement: [0.05, 0, 0], load });
+    truss.step(0.01, load);
+    assert.equal(truss.stepRamp(0.02, load), 1);
+    near(truss.state().time, 0.03);
+    near(truss.state().displacement[0], 0.05);
+    const accepted = truss.bar(0);
+    near(accepted.length, 1.05);
+    near(accepted.restLength, 1);
+    near(accepted.mass, 2);
+    near(accepted.strain, 0.05);
+    near(accepted.stress, 2.5);
+    near(accepted.force, 5);
+    assert.throws(() => truss.bar(1), RangeError);
+    assert.throws(() => truss.step(0.01, [1]), RangeError);
+    assert.throws(() => truss.initialize({ displacement: [-1, 0, 0] }), RangeError);
+    assert.deepEqual(truss.bar(0), accepted);
+    truss.step(0.01);
+    assert.ok(truss.state().displacement[0] < 0.05);
+
+    // Rotate the bar to +Y. At its rest length only axial damping contributes.
+    truss.initialize({ displacement: [-1, 1, 0], velocity: [0, 0.25, 0] });
+    near(truss.bar(0).force, 2.5);
+    near(truss.bar(0).stress, 0);
+    assert.deepEqual(truss.state().acceleration, new Float64Array([2, -2.5, 0]));
+
+    // Free coordinates skip the middle support and follow node order.
+    const two = await create({ nodes: [tip, anchor, { position: [0, 1, 0] }],
+        bars: [bar, { ...bar, a: 1, b: 2 }], gravity: [0, 0, 0] });
+    two.initialize({ load: [1, 2, 3, 4, 5, 6] });
+    assert.deepEqual(two.state().acceleration, new Float64Array([2, 2, 3, 4, 5, 6]));
+    for (const invalid of [
+        { nodes: [anchor, anchor] }, { nodes: Array(86).fill(tip) }, { nodes: Array(4097).fill(anchor) },
+        { bars: Array(4097).fill(bar) }, { bars: [{ ...bar, b: 2 }] }, { bars: [{ ...bar, area: 0 }] },
+        { gravity: [0, NaN, 0] }, { hhtAlpha: 0.1 }, { maxIterations: 101 },
+    ]) await assert.rejects(create(invalid), RangeError);
 }
 
 {
