@@ -9,6 +9,7 @@ use crate::{
     fea::{BarState, Mesh},
     linear::LinearError,
     math::Vec3,
+    plasticity::VonMises,
     tetra::Rayleigh,
 };
 
@@ -38,6 +39,10 @@ impl Default for Options {
     }
 }
 
+// An empty vector keeps the elastic path allocation free for history.
+// On mixed meshes only plastic elements allocate a material point.
+type History = Vec<Option<Box<VonMises>>>;
+
 /// Latest accepted endpoint. All vectors are in mass order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -53,6 +58,7 @@ pub struct State {
     // Unweighted endpoint force, including the applied load.
     force: Vec<f64>,
     load: Vec<f64>,
+    history: History,
 }
 
 /// A lumped-mass system with at most 256 free coordinates.
@@ -102,6 +108,7 @@ impl Network {
             acceleration: vec![0.; n],
             force: vec![0.; n],
             load: vec![0.; n],
+            history: Vec::new(),
             iterations: 0,
             residual: 0.,
         };
@@ -142,6 +149,22 @@ impl Network {
         options: Options,
         damping: &[Rayleigh],
     ) -> Result<Self, LinearError> {
+        Self::from_plastic_mesh(mesh, options, damping, &[])
+    }
+
+    /// Start with virgin material points and apply the mesh's current
+    /// displacements once. Provide one optional equivalent strain limit per
+    /// tetrahedron, in insertion order. None keeps a solid elastic. Empty
+    /// limits disable plasticity. Damping follows [Self::from_damped_mesh].
+    pub fn from_plastic_mesh(
+        mesh: &Mesh,
+        options: Options,
+        damping: &[Rayleigh],
+        limits: &[Option<f64>],
+    ) -> Result<Self, LinearError> {
+        if !limits.is_empty() && limits.len() != mesh.solids.len() {
+            return Err(LinearError::InvalidInput);
+        }
         if (mesh.solids.is_empty() && mesh.bars.is_empty()) || !mesh.gravity.is_finite() {
             return Err(LinearError::InvalidInput);
         }
@@ -163,6 +186,15 @@ impl Network {
             Elements::Spatial(spatial::SpatialMesh::with_damping(mesh, damping)?),
             options,
         )?;
+        if limits.iter().any(Option::is_some) {
+            for (solid, limit) in mesh.solids.iter().zip(limits) {
+                let point = limit
+                    .map(|value| solid.element.material_point(value).map(Box::new))
+                    .transpose()
+                    .map_err(|_| LinearError::InvalidInput)?;
+                model.state.history.push(point);
+            }
+        }
         model.initialize(&displacement, &velocity, &vec![0.; model.masses.len()])?;
         Ok(model)
     }
@@ -176,13 +208,35 @@ impl Network {
         mesh.bar(index, &self.state.displacement, &self.state.velocity)
     }
 
-    /// Return element-frame engineering strain and stress, plus world-frame
+    /// Committed material response for a plastic solid. Returns an error
+    /// for an elastic solid or invalid index. Includes total and plastic strains.
+    pub fn solid_plastic_state(
+        &self,
+        index: usize,
+    ) -> Result<&crate::plasticity::State, LinearError> {
+        self.state
+            .history
+            .get(index)
+            .and_then(Option::as_deref)
+            .map(VonMises::state)
+            .ok_or(LinearError::InvalidInput)
+    }
+
+    /// Return element-frame elastic engineering strain and stress, plus world-frame
     /// elastic restoring forces in the tetrahedron's local node order. The index is
     /// the tetrahedron ID returned by [Mesh::add_tetra].
     pub fn solid_state(&self, index: usize) -> Result<crate::tetra::Corotated, LinearError> {
         let Elements::Spatial(mesh) = &self.elements else {
             return Err(LinearError::InvalidInput);
         };
+        if let Some(Some(material)) = self.state.history.get(index) {
+            return mesh.solid_material(
+                index,
+                &self.state.displacement,
+                &self.state.velocity,
+                material,
+            );
+        }
         mesh.solid(index, &self.state.displacement, &self.state.velocity)
     }
 
@@ -196,6 +250,7 @@ impl Network {
         mesh.damping_forces(index, &self.state.displacement, &self.state.velocity)
     }
 
+    #[cfg(test)]
     fn evaluate(
         &self,
         x: &[f64],
@@ -204,8 +259,34 @@ impl Network {
         kx: f64,
         cv: f64,
     ) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
+        self.evaluate_material(x, v, load, kx, cv, &self.state.history)
+    }
+
+    fn commit_material(
+        &self,
+        x: &[f64],
+        v: &[f64],
+        history: &mut History,
+    ) -> Result<(), LinearError> {
+        if !history.is_empty() {
+            if let Elements::Spatial(mesh) = &self.elements {
+                mesh.commit_material(x, v, history)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn evaluate_material(
+        &self,
+        x: &[f64],
+        v: &[f64],
+        load: &[f64],
+        kx: f64,
+        cv: f64,
+        history: &[Option<Box<VonMises>>],
+    ) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
         match &self.elements {
-            Elements::Spatial(mesh) => mesh.evaluate(x, v, load, kx, cv),
+            Elements::Spatial(mesh) => mesh.evaluate_material(x, v, load, kx, cv, history),
             Elements::Springs(springs) => self.evaluate_springs(springs, x, v, load, kx, cv),
         }
     }
@@ -223,6 +304,7 @@ impl Network {
     }
 
     /// Reset time and compute initial acceleration from the instantaneous net force.
+    /// Plasticity starts from virgin material at the supplied deformation.
     /// Failed initialization preserves the prior state and force history.
     pub fn initialize(
         &mut self,
@@ -233,7 +315,12 @@ impl Network {
         self.check(displacement)?;
         self.check(velocity)?;
         self.check(load)?;
-        let (force, _) = self.evaluate(displacement, velocity, load, 0., 0.)?;
+        let mut history = self.state.history.clone();
+        for material in history.iter_mut().flatten() {
+            material.reset();
+        }
+        let (force, _) = self.evaluate_material(displacement, velocity, load, 0., 0., &history)?;
+        self.commit_material(displacement, velocity, &mut history)?;
         let acceleration: Vec<_> = force.iter().zip(&self.masses).map(|(f, m)| f / m).collect();
         if !acceleration.iter().all(|a| a.is_finite()) {
             return Err(LinearError::NumericalBreakdown);
@@ -245,6 +332,7 @@ impl Network {
             acceleration,
             force,
             load: load.to_vec(),
+            history,
             iterations: 0,
             residual: 0.,
         };

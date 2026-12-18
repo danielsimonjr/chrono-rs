@@ -18,7 +18,7 @@ pub extern "C" fn plastic_new(young: f64, poisson: f64, elastic_yield: f64) -> i
     1
 }
 
-fn output(state: &State) -> i32 {
+pub(super) fn output(state: &State) -> i32 {
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend_from_slice(&state.strain);

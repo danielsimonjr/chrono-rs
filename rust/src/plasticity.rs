@@ -37,7 +37,7 @@ pub struct State {
 }
 
 /// A single material point. Clone to branch from the same loading history.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VonMises {
     lambda: f64,
     mu: f64,
@@ -59,6 +59,10 @@ impl VonMises {
         }
         let mu = young / (2. * (1. + poisson));
         let lambda = 2. * mu * poisson / (1. - 2. * poisson);
+        Self::from_lame(lambda, mu, elastic_yield)
+    }
+
+    pub(crate) fn from_lame(lambda: f64, mu: f64, elastic_yield: f64) -> Result<Self, Error> {
         let yield_stress = 2. * mu * elastic_yield;
         if mu <= 0.
             || !yield_stress.is_finite()

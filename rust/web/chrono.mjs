@@ -673,17 +673,24 @@ export async function createTrussNetwork(source, options = {}) {
 export async function createSpatialNetwork(source, { tetrahedra = [], ...options } = {}) {
     const wasm = await instantiate(source);
     let damped = false;
+    const plastic = new Set();
     const api = spatialApi(wasm, options, tetrahedra, (...settings) => {
-        const coefficients = new Float64Array(2 * tetrahedra.length);
-        for (const [i, { alpha = 0, beta = 0 }] of tetrahedra.entries()) {
+        const width = tetrahedra.some(t => t.elasticYield !== undefined) ? 3 : 2;
+        const coefficients = new Float64Array(width * tetrahedra.length);
+        for (const [i, { alpha = 0, beta = 0, elasticYield }] of tetrahedra.entries()) {
             check(Number.isFinite(alpha) && alpha >= 0 && Number.isFinite(beta) && beta >= 0);
-            coefficients[2 * i] = alpha;
-            coefficients[2 * i + 1] = beta;
+            coefficients[width * i] = alpha;
+            coefficients[width * i + 1] = beta;
             if (alpha || beta) damped = true;
+            if (elasticYield !== undefined) {
+                check(Number.isFinite(elasticYield) && elasticYield > 0);
+                plastic.add(i);
+                coefficients[width * i + 2] = elasticYield;
+            }
         }
-        if (!damped) return wasm.network_spatial(...settings);
+        if (!damped && !plastic.size) return wasm.network_spatial(...settings);
         writeVectors(wasm, wasm.mesh_values, coefficients);
-        return wasm.network_spatial_damped(...settings);
+        return plastic.size ? wasm.network_spatial_plastic(...settings) : wasm.network_spatial_damped(...settings);
     });
     const count = tetrahedra.length;
     const forceRows = values => Array.from({ length: 4 }, (_, j) =>
@@ -697,17 +704,21 @@ export async function createSpatialNetwork(source, { tetrahedra = [], ...options
             networkStatus(size, 24);
             const data = geometryResult(wasm, size);
             check(data.every(Number.isFinite));
-            const strain = Array.from(data.subarray(0, 6));
+            // network_solid supplies elastic strain. Report total strain and
+            // recoverable energy from the accepted history for plastic solids.
+            const material = plastic.has(i) ? plasticResponse(wasm, wasm.network_plastic_state(i)) : undefined;
+            const strain = Array.from(material?.strain ?? data.subarray(0, 6));
             const stress = Array.from(data.subarray(6, 12));
-            // Engineering shear strains already account for both tensor entries.
-            const strainEnergyDensity = 0.5 * strain.reduce((sum, e, j) => sum + e * stress[j], 0);
+            const strainEnergyDensity = material?.elasticEnergy ??
+                0.5 * strain.reduce((sum, e, j) => sum + e * stress[j], 0);
             check(Number.isFinite(strainEnergyDensity));
             const forces = forceRows(data.subarray(12));
             if (damped) networkStatus(wasm.network_damping(i), 12);
             const dampingForces = forceRows(damped ? geometryResult(wasm, 12) : new Float64Array(12));
             const totalForces = forces.map((row, j) => row.map((value, k) => value + dampingForces[j][k]));
             check(totalForces.every(row => row.every(Number.isFinite)));
-            return { strain, stress, strainEnergyDensity, forces, dampingForces, totalForces };
+            return { strain, stress, strainEnergyDensity, forces, dampingForces, totalForces,
+                ...(material ? { material } : {}) };
         },
     };
 }
@@ -1267,6 +1278,17 @@ export async function createSampler(source, { rate, lag = 0, seed = 0, model = "
     };
 }
 
+function plasticResponse(wasm, count) {
+    check(count === 64);
+    const data = geometryResult(wasm, count);
+    return {
+        strain: data.subarray(0, 6), elastic: data.subarray(6, 12),
+        plastic: data.subarray(12, 18), stress: data.subarray(18, 24),
+        equivalentStress: data[24], yieldStress: data[25], elasticEnergy: data[26],
+        dissipated: data[27], tangent: data.subarray(28),
+    };
+}
+
 // One elastic-perfectly plastic material point. Supply total engineering
 // strain in xx, yy, zz, xy, yz, xz order. The tangent is a row-major 6x6.
 export async function createVonMises(source, { young, poisson, elasticYield } = {}) {
@@ -1276,26 +1298,16 @@ export async function createVonMises(source, { young, poisson, elasticYield } = 
     function reset() {
         check(wasm.plastic_new(young, poisson, elasticYield) === 1);
     }
-    function response(count) {
-        check(count === 64);
-        const data = geometryResult(wasm, count);
-        return {
-            strain: data.subarray(0, 6), elastic: data.subarray(6, 12),
-            plastic: data.subarray(12, 18), stress: data.subarray(18, 24),
-            equivalentStress: data[24], yieldStress: data[25], elasticEnergy: data[26],
-            dissipated: data[27], tangent: data.subarray(28),
-        };
-    }
     function evaluate(strain, commit) {
         check(strain?.length === 6);
         writeVectors(wasm, wasm.mesh_values, strain);
-        return response(wasm.plastic_update(commit));
+        return plasticResponse(wasm, wasm.plastic_update(commit));
     }
     reset();
     return {
         trial: strain => evaluate(strain, false),
         update: strain => evaluate(strain, true),
-        state: () => response(wasm.plastic_state()),
+        state: () => plasticResponse(wasm, wasm.plastic_state()),
         reset,
     };
 }

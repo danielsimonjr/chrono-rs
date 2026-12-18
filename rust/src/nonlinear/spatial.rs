@@ -3,6 +3,7 @@ use crate::{
     fea::{Bar, BarState, Mesh, Node, Solid},
     linear::LinearError,
     math::Vec3,
+    plasticity::VonMises,
     tetra::{Corotated, Rayleigh},
 };
 use LinearError::{InvalidInput, NumericalBreakdown};
@@ -101,6 +102,54 @@ impl SpatialMesh {
             .map_err(|_| NumericalBreakdown)
     }
 
+    pub(super) fn solid_material(
+        &self,
+        index: usize,
+        x: &[f64],
+        v: &[f64],
+        material: &VonMises,
+    ) -> Result<Corotated, LinearError> {
+        let (solid, _) = self.solids.get(index).ok_or(InvalidInput)?;
+        let nodes = self.configuration(x, v)?;
+        let positions = solid.ids.map(|id| nodes[id].position);
+        solid
+            .element
+            .plastic_response(positions, material)
+            .map(|(state, _)| state)
+            .map_err(|_| NumericalBreakdown)
+    }
+
+    /// Insert the accepted endpoint strain into the caller's staged history.
+    /// All Newton evaluations preceding this update read the same old state.
+    pub(super) fn commit_material(
+        &self,
+        x: &[f64],
+        v: &[f64],
+        history: &mut [Option<Box<VonMises>>],
+    ) -> Result<(), LinearError> {
+        if history.is_empty() {
+            return Ok(());
+        }
+        if history.len() != self.solids.len() {
+            return Err(InvalidInput);
+        }
+        let nodes = self.configuration(x, v)?;
+        for ((solid, _), entry) in self.solids.iter().zip(history) {
+            let Some(material) = entry else {
+                continue;
+            };
+            let positions = solid.ids.map(|id| nodes[id].position);
+            let state = solid
+                .element
+                .corotated(positions)
+                .map_err(|_| NumericalBreakdown)?;
+            material
+                .update(state.strain)
+                .map_err(|_| NumericalBreakdown)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn damping_forces(
         &self,
         index: usize,
@@ -121,6 +170,7 @@ impl SpatialMesh {
         Ok(force)
     }
 
+    #[cfg(test)]
     pub(super) fn evaluate(
         &self,
         x: &[f64],
@@ -129,8 +179,20 @@ impl SpatialMesh {
         kx: f64,
         cv: f64,
     ) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
+        self.evaluate_material(x, v, load, kx, cv, &[])
+    }
+
+    pub(super) fn evaluate_material(
+        &self,
+        x: &[f64],
+        v: &[f64],
+        load: &[f64],
+        kx: f64,
+        cv: f64,
+        history: &[Option<Box<VonMises>>],
+    ) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
         let n = self.dofs;
-        if load.len() != n {
+        if load.len() != n || (!history.is_empty() && history.len() != self.solids.len()) {
             return Err(InvalidInput);
         }
         let nodes = self.configuration(x, v)?;
@@ -174,7 +236,7 @@ impl SpatialMesh {
                 }
             }
         }
-        for (solid, law) in &self.solids {
+        for (index, (solid, law)) in self.solids.iter().enumerate() {
             let positions = solid.ids.map(|id| nodes[id].position);
             let offsets = solid.ids.map(|id| self.offsets[id]);
             let mut scatter = |block: &[[f64; 12]; 12], scale: f64| {
@@ -195,17 +257,25 @@ impl SpatialMesh {
                     }
                 }
             };
+            let material = history.get(index).and_then(Option::as_deref);
+            let element = &solid.element;
             let mut forces = if kx == 0. {
-                solid
-                    .element
-                    .corotated(positions)
-                    .map_err(|_| NumericalBreakdown)?
-                    .forces
+                let state = match material {
+                    Some(m) => element
+                        .plastic_response(positions, m)
+                        .map(|(state, _)| state),
+                    None => element.corotated(positions),
+                }
+                .map_err(|_| NumericalBreakdown)?;
+                state.forces
             } else {
-                let (state, block) = solid
-                    .element
-                    .corotated_tangent(positions)
-                    .map_err(|_| NumericalBreakdown)?;
+                let (state, block) = match material {
+                    Some(m) => element
+                        .plastic_tangent(positions, m)
+                        .map(|(state, _, block)| (state, block)),
+                    None => element.corotated_tangent(positions),
+                }
+                .map_err(|_| NumericalBreakdown)?;
                 scatter(&block, kx);
                 state.forces
             };
@@ -349,20 +419,67 @@ mod tests {
 
     #[test]
     fn deformed_damped_truss_tangent_matches_all_residual_columns() {
-        check_tangent(None);
+        check_tangent(None, false);
     }
 
     #[test]
     fn mixed_bar_and_solid_tangent_matches_all_residual_columns() {
-        check_tangent(Some(Rayleigh::default()));
+        check_tangent(Some(Rayleigh::default()), false);
     }
 
     #[test]
     fn damped_mixed_tangent_matches_all_residual_columns() {
-        check_tangent(Some(Rayleigh {
+        let law = Rayleigh {
             alpha: 0.6,
             beta: 0.12,
-        }));
+        };
+        check_tangent(Some(law), false);
+        check_tangent(Some(law), true);
+    }
+
+    #[test]
+    fn trial_loading_is_reversible_until_material_commit() {
+        let mut mesh = Mesh::default();
+        for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
+            mesh.add_node(p, p != Vec3::X).unwrap();
+        }
+        mesh.add_tetra([0, 1, 2, 3], 24., 100., 0.25).unwrap();
+        let model = SpatialMesh::new(&mesh).unwrap();
+        let initial = VonMises::new(100., 0.25, 0.01).unwrap();
+        let mut history = [Some(Box::new(initial.clone()))];
+        let x = [0.03, 0., 0.];
+        let zero = [0.; 3];
+        let (trial, _) = model
+            .evaluate_material(&x, &zero, &zero, 1., 0., &history)
+            .unwrap();
+        // Elastic stress 3.6 Pa drops to 38/15 Pa after radial return.
+        // The free node's shape gradient is along X, volume is 1/6.
+        assert!((trial[0] + 38. / 90.).abs() < 1e-12);
+        let (elastic, _) = model
+            .evaluate_material(&x, &zero, &zero, 1., 0., &[None])
+            .unwrap();
+        assert!((elastic[0] + 0.6).abs() < 1e-12);
+        let query = model
+            .solid_material(0, &x, &zero, history[0].as_ref().unwrap())
+            .unwrap();
+        assert!((query.stress[0] - 38. / 15.).abs() < 1e-12);
+        assert_eq!(history[0].as_ref().unwrap().state(), initial.state());
+        model.commit_material(&x, &zero, &mut history).unwrap();
+        let material = history[0].as_ref().unwrap();
+        assert!(material.state().dissipated > 0.);
+        // Unload by 0.005 along the elastic slope, preserving the plastic set.
+        let unloaded = model
+            .solid_material(0, &[0.025, 0., 0.], &zero, material)
+            .unwrap();
+        assert!((unloaded.stress[0] - (38. / 15. - 0.6)).abs() < 1e-12);
+        assert!(matches!(
+            model.commit_material(&x, &zero, &mut [None, None]),
+            Err(InvalidInput)
+        ));
+        assert!(matches!(
+            model.evaluate_material(&x, &zero, &zero, 0., 0., &[None, None]),
+            Err(InvalidInput)
+        ));
     }
 
     #[test]
@@ -403,7 +520,7 @@ mod tests {
         }
     }
 
-    fn check_tangent(damping: Option<Rayleigh>) {
+    fn check_tangent(damping: Option<Rayleigh>, plastic: bool) {
         let mut mesh = Mesh::default();
         mesh.add_node(Vec3::X, false).unwrap();
         mesh.add_node(Vec3::ZERO, true).unwrap();
@@ -418,7 +535,19 @@ mod tests {
         let x = [0.12, -0.21, 0.13, 0.15, -0.07, 0.22];
         let v = [0.4, 1.5, -0.3, 0.17, 0.19, -1.2];
         let (kx, cv) = (0.37, 0.81);
-        let (_, jac) = truss.evaluate(&x, &v, &[0.; 6], kx, cv).unwrap();
+        let history = if plastic {
+            // Yield in uniaxial extension before changing the loading axes.
+            let mut history = vec![Some(Box::new(VonMises::new(90., 0.3, 0.01).unwrap()))];
+            truss
+                .commit_material(&[0.04, 0., 0., 0., 0., 0.], &[0.; 6], &mut history)
+                .unwrap();
+            history
+        } else {
+            Vec::new()
+        };
+        let (_, jac) = truss
+            .evaluate_material(&x, &v, &[0.; 6], kx, cv, &history)
+            .unwrap();
         assert!((jac[1] - jac[6]).abs() > 1e-3);
         for j in 0..6 {
             let residual = |h: f64| {
@@ -426,7 +555,9 @@ mod tests {
                 let mut w = v;
                 u[j] += kx * h;
                 w[j] += cv * h;
-                let (force, _) = truss.evaluate(&u, &w, &[0.; 6], 0., 0.).unwrap();
+                let (force, _) = truss
+                    .evaluate_material(&u, &w, &[0.; 6], 0., 0., &history)
+                    .unwrap();
                 let mut r: Vec<_> = force.iter().map(|f| -f).collect();
                 r[j] += h * mesh.node(if j < 3 { 0 } else { 2 }).unwrap().mass;
                 r

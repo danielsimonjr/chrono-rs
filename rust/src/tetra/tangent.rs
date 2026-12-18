@@ -1,4 +1,5 @@
 //! Consistent derivative of the polar-corotated restoring force.
+mod plastic;
 mod rayleigh;
 
 use super::{polar_rotation, to_local, to_world, Corotated, Error, Tetra, Vec3};

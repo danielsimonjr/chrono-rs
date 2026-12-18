@@ -981,6 +981,50 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(current.acceleration[5], -100 * current.displacement[5] - 5 * current.velocity[5]);
     near(damped.solid(1).totalForces[3][2], current.acceleration[5]);
     assert.ok(current.velocity[5] < current.velocity[2]);
+
+    // A bar and a damped plastic solid share the apex. At dt=0.2, a
+    // Newmark step from rest to z=0.02 gives v=0.2 and a=2. The applied
+    // force balances inertia (4), bar (2), solid (8/6) and damping (1).
+    const yielding = { ...solid, elasticYield: 0.01, alpha: 2, beta: 0.03 };
+    const mixed = await create({
+        nodes: [...nodes, ...nodes.map(({ position: [x, y, z], fixed }) => ({ position: [x + 2, y, z], fixed }))],
+        tetrahedra: [{ ...solid, ids: [4, 5, 6, 7] }, yielding], bars: [bar],
+    });
+    mixed.step(0.2, [0, 0, 25 / 3, 0, 0, 4]);
+    const yielded = mixed.solid(1);
+    assert.equal(mixed.solid(0).material, undefined);
+    near(mixed.solid(0).stress[2], 12);
+    near(mixed.bar(0).force, 2);
+    near(yielded.strain[2], 0.02);
+    near(yielded.stress[2], 8);
+    near(yielded.forces[3][2], -8 / 6);
+    near(yielded.dampingForces[3][2], -1);
+    near(yielded.material.plastic[2], 0.02 / 3);
+    near(yielded.material.equivalentStress, 6);
+    near(yielded.strainEnergyDensity, yielded.material.elasticEnergy);
+    const reference = await createVonMises(module, yielding);
+    const expected = reference.update(yielded.strain);
+    near(yielded.material.dissipated, expected.dissipated);
+    near(yielded.strainEnergyDensity, expected.elasticEnergy);
+    assert.equal(yielded.material.tangent.length, 36);
+
+    // Unload to z=0.01 without further flow. The permanent strain persists
+    // across accepted steps but reinitialization starts a fresh history.
+    mixed.step(0.2, [0, 0, -85 / 6, 0, 0, 0]);
+    const unloaded = mixed.solid(1);
+    near(unloaded.strain[2], 0.01);
+    near(unloaded.material.plastic[2], yielded.material.plastic[2]);
+    near(unloaded.material.dissipated, yielded.material.dissipated);
+    near(unloaded.material.equivalentStress, 0);
+    mixed.initialize();
+    const reset = mixed.solid(1).material;
+    near(reset.dissipated, 0);
+    near(reset.plastic[2], 0);
+    near(reset.equivalentStress, 0);
+    near(yielded.material.dissipated, 0.04);
+    for (const elasticYield of [0, -1, NaN, Infinity, null]) {
+        await assert.rejects(create({ tetrahedra: [{ ...solid, elasticYield }] }), RangeError);
+    }
     for (const bad of [
         { tetrahedra: [] }, { tetrahedra: [null] }, { tetrahedra: [{ ...solid, ids: [0, 1, 2, 4] }] },
         { tetrahedra: [{ ...solid, alpha: -1 }] }, { tetrahedra: [{ ...solid, beta: -0.1 }] },

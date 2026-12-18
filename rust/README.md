@@ -730,7 +730,7 @@ const { strain, stress, forces, dampingForces, totalForces, strainEnergyDensity 
 
 - Use the truss network conventions for supports, loads, time stepping and state. Each tetrahedron contributes one quarter of its mass to each vertex. Optional `bars` add their own mass and forces. Wasm accepts up to 4,096 elements in total, 4,096 nodes and 85 free nodes.
 - `solid(i)` uses the index within `tetrahedra`. Strain and stress are in the rotating element frame in xx, yy, zz, xy, yz, xz order, with engineering shear strains and stress in Pa. The arrays `forces`, `dampingForces` and `totalForces` contain the elastic forces, damping forces and their sum. Each holds four world XYZ vectors in connectivity order. Multiply `strainEnergyDensity` in J/m³ by the undeformed volume for elastic energy.
-- The solids are isotropic and linearly elastic in the rotating frame. Plastic flow is unsupported. Degenerate or inverted configurations cause an error and preserve the previous state. Reduce the time step if an intermediate iterate reverses orientation.
+- Solids use small strains in the rotating frame. They are isotropic and elastic by default. Set an equivalent strain limit to enable perfect plasticity. Degenerate or inverted configurations cause an error and preserve the previous state. Reduce the time step if an intermediate iterate reverses orientation.
 - Native Rust exposes `nonlinear::Network::from_mesh`, `Network::solid_state`, `tetra::Corotated::strain_energy_density` and `Tetra::corotated_tangent`. The latter returns the response and the negative derivative of the restoring forces with respect to the twelve position coordinates.
 
 Run `node solid-motion.mjs > solid-motion.csv` to simulate a regular tetrahedron rotated by 60 degrees and translating at constant speed. It expands and contracts uniformly. The example checks its stress, vertex forces, energy and motion at three time resolutions.
@@ -758,11 +758,38 @@ const unloaded = point.update(loaded.plastic); // unload to zero stress
 console.log(unloaded.plastic, unloaded.dissipated);
 ```
 
-- This standalone small-strain model follows the strain-based return mapping in `ChContinuumPlasticVonMises`. It represents perfect plasticity without hardening, rate dependence or fracture. The spatial mesh solver still uses elastic tetrahedra.
+- This standalone small-strain model follows the strain-based return mapping in `ChContinuumPlasticVonMises`. It represents perfect plasticity without hardening, rate dependence or fracture. The spatial mesh solver can use the same model for each four-node tetrahedron.
 - Supply Young’s modulus in Pa, Poisson’s ratio and a positive equivalent strain limit. With shear modulus G, the corresponding yield stress is 2 G times `elasticYield`. The example gives 240 MPa. To start from a yield stress in Pa, divide it by 2 G.
 - Supply **total** engineering strain in xx, yy, zz, xy, yz, xz order. Shear strains are twice their tensor components. `trial` leaves history unchanged, `update` commits a successful response, `state()` reads the last accepted state and `reset()` clears history.
 - The response includes `strain`, `elastic`, `plastic`, `stress`, `equivalentStress`, `yieldStress`, `elasticEnergy` and cumulative plastic work `dissipated`. Energy densities use J/m³. The flat row-major 6 × 6 `tangent` gives stress derivatives with respect to total strain at fixed prior history. At the yield boundary the implementation uses the elastic branch.
 - Rust provides `plasticity::VonMises` with the same operations and a `plasticity::State` with a two-dimensional tangent.
+
+### Plastic deformation in tetrahedral meshes
+
+Run `node plastic-impact.mjs > plastic-impact.csv` for a unit tetrahedron with a clamped base. The initial downward tip velocity drives the element beyond yield. The analytical loading and unloading curves predict 5 mm of peak compression, 1.33 mm of residual compression at zero axial force and 0.64 J of plastic work.
+
+```js
+import { createSpatialNetwork } from "./chrono.mjs";
+const impact = await createSpatialNetwork(source, {
+    nodes: [
+        { position: [0, 0, 0], fixed: true },
+        { position: [1, 0, 0], fixed: true },
+        { position: [0, 1, 0], fixed: true },
+        { position: [0, 0, 1] },
+    ],
+    tetrahedra: [{ ids: [0, 1, 2, 3], density: 1200, young: 1.2e6,
+        poisson: 0.25, elasticYield: 0.002 }],
+});
+impact.initialize({ velocity: [0, 0, -0.3] });
+for (let i = 0; i < 100; ++i) impact.step(0.0001);
+const { material } = impact.solid(0);
+console.log(material.plastic, material.dissipated);
+```
+
+- Assign `elasticYield` to individual tetrahedra using the strain convention above. Omit it for elastic elements. Bars and Rayleigh damping remain available. The stiffness-proportional damping term uses the original elastic stiffness.
+- Each tetrahedron has one constant strain field. `solid(i).strain` reports total engineering strain. A yielding material also exposes `solid(i).material` with the same history and tangent as the standalone point. Multiply `dissipated` by the reference volume to obtain plastic work in joules.
+- Newton iterations use trial responses. A converged substep passes its plastic strain to the next substep. Failure anywhere in `stepRamp` restores the entire starting state. Calling `initialize` clears all previous history and applies the supplied initial deformation once.
+- In Rust, call `Network::from_plastic_mesh(&mesh, options, &damping, &limits)` with one `Option<f64>` per solid. Use `None` for elastic elements. Pass empty slices to disable the corresponding feature across the mesh. `solid_state(i)` reports elastic strain for energy calculations. `solid_plastic_state(i)` provides the complete material response for elements with plasticity enabled.
 
 ### Connected components and frequency response
 

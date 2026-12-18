@@ -75,12 +75,13 @@ pub(super) fn advance(
 
         // Multiply Chrono's force equation by (1 + alpha), so the mass
         // coefficient is one and the residual is measured in force units.
-        let (force, tangent) = model.evaluate(
+        let (force, tangent) = model.evaluate_material(
             &displacement,
             &velocity,
             load,
             weight * correct_x,
             weight * correct_v,
+            &state.history,
         )?;
         let mut residual = 0_f64;
         for i in 0..n {
@@ -93,7 +94,12 @@ pub(super) fn advance(
         if residual <= model.options.tolerance {
             // Store the actual endpoint force. The weighted force was used
             // only for this step's acceleration balance.
+            // This history belongs to the candidate endpoint, so a failed
+            // subsequent subdivision cannot alter the original interval.
+            let mut history = state.history.clone();
+            model.commit_material(&displacement, &velocity, &mut history)?;
             return Ok(State {
+                history,
                 time,
                 displacement,
                 velocity,

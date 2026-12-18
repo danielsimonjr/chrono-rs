@@ -88,6 +88,7 @@ enum MeshKind {
     Truss,
     Spatial,
     Damped,
+    Plastic,
 }
 
 /// Use the current mesh as the truss definition. Network vectors contain
@@ -113,6 +114,17 @@ pub extern "C" fn network_spatial_damped(
     start_mesh(hht_alpha, tolerance, max_iterations, MeshKind::Damped)
 }
 
+/// Read [alpha, beta, elastic_yield] for each solid. A zero yield limit
+/// selects a purely elastic solid alongside any plastic solids in the mesh.
+#[no_mangle]
+pub extern "C" fn network_spatial_plastic(
+    hht_alpha: f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> i32 {
+    start_mesh(hht_alpha, tolerance, max_iterations, MeshKind::Plastic)
+}
+
 fn start_mesh(hht_alpha: f64, tolerance: f64, max_iterations: usize, kind: MeshKind) -> i32 {
     if !(1..=100).contains(&max_iterations) {
         return -1;
@@ -133,18 +145,31 @@ fn start_mesh(hht_alpha: f64, tolerance: f64, max_iterations: usize, kind: MeshK
         match kind {
             MeshKind::Truss => Network::from_truss(mesh, options),
             MeshKind::Spatial => Network::from_mesh(mesh, options),
-            MeshKind::Damped => DATA.with_borrow(|data| {
-                if data.len() != 2 * mesh.solids.len() {
+            MeshKind::Damped | MeshKind::Plastic => DATA.with_borrow(|data| {
+                let plastic = matches!(kind, MeshKind::Plastic);
+                let width = if plastic { 3 } else { 2 };
+                if data.len() != width * mesh.solids.len() {
                     return Err(LinearError::InvalidInput);
                 }
                 let damping: Vec<_> = data
-                    .chunks_exact(2)
+                    .chunks_exact(width)
                     .map(|row| Rayleigh {
                         alpha: row[0],
                         beta: row[1],
                     })
                     .collect();
-                Network::from_damped_mesh(mesh, options, &damping)
+                if !plastic {
+                    return Network::from_damped_mesh(mesh, options, &damping);
+                }
+                let mut limits = Vec::with_capacity(mesh.solids.len());
+                for row in data.chunks_exact(width) {
+                    let limit = row[2];
+                    if !limit.is_finite() || limit < 0. {
+                        return Err(LinearError::InvalidInput);
+                    }
+                    limits.push((limit > 0.).then_some(limit));
+                }
+                Network::from_plastic_mesh(mesh, options, &damping, &limits)
             }),
         }
     });
@@ -187,6 +212,19 @@ pub extern "C" fn network_solid(i: usize) -> i32 {
             }),
             Err(error) => error_code(error),
         }
+    })
+}
+
+/// Read a solid's committed history in the standalone plastic_state layout.
+#[no_mangle]
+pub extern "C" fn network_plastic_state(i: usize) -> i32 {
+    NETWORK.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        model
+            .solid_plastic_state(i)
+            .map_or_else(error_code, super::plasticity::output)
     })
 }
 
