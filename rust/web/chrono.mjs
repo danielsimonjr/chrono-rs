@@ -126,6 +126,24 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         addRevolute(a, b, point, axis) {
             check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
         },
+        addPointLine(a, b, point, axis) {
+            check(wasm.anchored_joint(4, id(a), id(b), ...vector(point), ...vector(axis)));
+        },
+        addPointPlane(a, b, point, axis) {
+            check(wasm.anchored_joint(5, id(a), id(b), ...vector(point), ...vector(axis)));
+        },
+        addCylindrical(a, b, point, axis) {
+            check(wasm.anchored_joint(6, id(a), id(b), ...vector(point), ...vector(axis)));
+        },
+        addPlanar(a, b, point, axis) {
+            check(wasm.anchored_joint(7, id(a), id(b), ...vector(point), ...vector(axis)));
+        },
+        addUniversal(a, b, point, axisA, axisB) {
+            check(wasm.compound_joint(0, id(a), id(b), ...vector(point), ...vector(axisA), ...vector(axisB)));
+        },
+        addRevoluteSpherical(a, b, pivot, axis, ball) {
+            check(wasm.compound_joint(1, id(a), id(b), ...vector(pivot), ...vector(axis), ...vector(ball)));
+        },
         addPrismatic(a, b, point, axis) {
             check(wasm.anchored_joint(3, id(a), id(b), ...vector(point), ...vector(axis)));
         },

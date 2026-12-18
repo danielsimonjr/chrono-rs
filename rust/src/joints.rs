@@ -40,6 +40,26 @@ pub enum Joint {
         axis_a: Vec3,
         relative: Quat,
     },
+    /// The anchor on B follows a line or plane on A. An optional axis
+    /// on B stays parallel to A's axis for cylindrical and planar pairs.
+    Slide {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        axis_b: Option<Vec3>,
+        plane: bool,
+    },
+    /// Rigid massless arm between a revolute pivot on A and a ball on B.
+    RevoluteSpherical {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        length: f64,
+    },
     Drive(crate::drive::Drive),
     /// Constrain the center to a fixed line, leaving rotation free.
     Guide {
@@ -54,6 +74,11 @@ pub enum Rotation {
     Free,
     /// Unit hinge axes in the respective body frames.
     Hinge {
+        axis_a: Vec3,
+        axis_b: Vec3,
+    },
+    /// Perpendicular bearing axes in the respective body frames.
+    Universal {
         axis_a: Vec3,
         axis_b: Vec3,
     },
@@ -191,6 +216,9 @@ fn angular_rows(
     };
     match rotation {
         Rotation::Free => (),
+        Rotation::Universal { axis_a, axis_b } => {
+            universal::append([axis_a, axis_b], indices, orientations, dt, constraints)?;
+        }
         Rotation::Hinge { axis_a, axis_b } => {
             if !axis_a.is_finite()
                 || !axis_b.is_finite()
@@ -323,6 +351,10 @@ pub(crate) fn project(
                 }
                 angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)?;
             }
+            Joint::Slide { .. } => slide::append(joint, previous, dt, &mut constraints)?,
+            Joint::RevoluteSpherical { .. } => {
+                rev_sph::append(joint, previous, dt, &mut constraints)?
+            }
             Joint::Drive(drive) => {
                 let start = constraints.len();
                 drive.append(previous, dt, &mut constraints)?;
@@ -434,6 +466,9 @@ pub(crate) fn project(
 }
 
 mod checkpoint;
+mod rev_sph;
+mod slide;
+mod universal;
 
 #[cfg(test)]
 mod tests {

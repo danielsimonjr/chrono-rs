@@ -77,6 +77,23 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - Use `pointToWorld`, `pointToLocal`, `directionToWorld` and `directionToLocal` with a body ID and vector. `velocityAt(id, point)` takes a world point. `linearMomentum(id)`, `angularMomentum(id)` about the body center and `kineticEnergy(id)` use the current velocities.
 - `massProperties()` combines every body including fixed supports. It returns total mass, center, world inertia about that center, ascending principal moments and corresponding axes as matrix columns. Rust's `composite::with_voids` also supports subtracting components.
 
+### Sliding and compound joints
+
+Run `node cardan.mjs > cardan.csv` from the package to drive two shafts through a universal joint at a 30° bend. The input turns at 1 rad/s. For input angle θ and bend β, the expected ratio of output to input speed is cos(β) / (1 − sin²(β) sin²(θ)). The example checks the ratio, the separation of the shaft ends and the perpendicularity of their pins at every step over one revolution.
+
+Joint geometry uses world coordinates at assembly. Each point or direction then follows its own body. The native constructors take the same arguments as their JavaScript counterparts plus a final slice of bodies, available through `system.bodies()`.
+
+| JavaScript method | Rust constructor | Relative motion of B with respect to A |
+| --- | --- | --- |
+| `addPointLine(a, b, point, axis)` | `Joint::point_line` | A point on B moves along a line on A. Rotation is free. |
+| `addPointPlane(a, b, point, normal)` | `Joint::point_plane` | A point on B stays in a plane on A. Rotation is free. |
+| `addCylindrical(a, b, point, axis)` | `Joint::cylindrical` | Translation along the axis and rotation about it. |
+| `addPlanar(a, b, point, normal)` | `Joint::planar` | Translation in the plane and rotation about its normal. |
+| `addUniversal(a, b, point, axisA, axisB)` | `Joint::universal` | Rotation around two perpendicular axes at a shared point. |
+| `addRevoluteSpherical(a, b, pivot, axis, ball)` | `Joint::revolute_spherical` | A massless link holds a ball on B at a fixed radius from a pivot on A. The ball travels in a circle and B can spin freely. |
+
+Use distinct bodies and nonzero directions. Universal joint axes must start perpendicular. For a revolute-spherical joint, the initial pivot-to-ball vector must be nonzero and perpendicular to the pivot axis. When A rotates, the Rust implementation differentiates the moving axis in the plane constraint. Its angular Jacobian differs from the expression in `ChLinkRevoluteSpherical.cpp`, so moving-base results can differ. All six joints support rigid checkpoints. Older readers cannot load the new joint tags.
+
 ### Particle emission
 
 Copy `emitter.mjs` alongside `chrono.mjs` when using `createEmitter` outside the package. Run `node emission.mjs > emission.csv` from the package to drop a seeded mixture of spheres and boxes through a rectangular counter. The demo checks particle counts, masses and orientations.
@@ -438,7 +455,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
 | geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sphere–sphere, sphere–cuboid and cuboid–cuboid contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres and boxes with a fixed source pose. Up to 2,048 active particles. |
-| physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliders, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
+| physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |

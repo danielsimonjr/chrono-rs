@@ -22,10 +22,46 @@ pub extern "C" fn anchored_joint(
             1 => Joint::revolute(a, b, point, Vec3::new(u, v, w), bodies),
             2 => Joint::weld(a, b, bodies),
             3 => Joint::prismatic(a, b, point, Vec3::new(u, v, w), bodies),
+            4 => Joint::point_line(a, b, point, Vec3::new(u, v, w), bodies),
+            5 => Joint::point_plane(a, b, point, Vec3::new(u, v, w), bodies),
+            6 => Joint::cylindrical(a, b, point, Vec3::new(u, v, w), bodies),
+            7 => Joint::planar(a, b, point, Vec3::new(u, v, w), bodies),
             _ => None,
         };
         let Some(j) = joint else { return false };
         world.joints.push(j);
+        true
+    })
+}
+
+/// Both joint types take three world-space vectors. The final vector
+/// is B's bearing axis or the initial center of the ball joint.
+#[no_mangle]
+pub extern "C" fn compound_joint(
+    kind: u32,
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    i: f64,
+    j: f64,
+    k: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let point = Vec3::new(x, y, z);
+        let axis = Vec3::new(u, v, w);
+        let other = Vec3::new(i, j, k);
+        let joint = match kind {
+            0 => Joint::universal(a, b, point, axis, other, world.bodies()),
+            1 => Joint::revolute_spherical(a, b, point, axis, other, world.bodies()),
+            _ => None,
+        };
+        let Some(joint) = joint else { return false };
+        world.joints.push(joint);
         true
     })
 }

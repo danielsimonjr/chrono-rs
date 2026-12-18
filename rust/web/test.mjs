@@ -678,4 +678,35 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.equal(last.particles.length, 0);
     near(first.particles[0].position[0], 0.25);
 }
+{
+    const origin = [0, 0, 0], x = [1, 0, 0], y = [0, 1, 0], z = [0, 0, 1];
+    const initial = [1, 2, 3];
+    for (const [method, args, position, linear, spin] of [
+        ["addPointLine", [origin, z], origin, [0, 0, 3], initial],
+        ["addPointPlane", [origin, z], origin, [1, 2, 0], initial],
+        ["addCylindrical", [origin, z], origin, [0, 0, 3], [0, 0, 3]],
+        ["addPlanar", [origin, z], origin, [1, 2, 0], [0, 0, 3]],
+        ["addUniversal", [origin, x, y], origin, origin, [1, 2, 0]],
+        ["addRevoluteSpherical", [origin, z, x], x, [0, 2, 0], initial],
+    ]) {
+        const world = await createSystem(module);
+        const a = world.addBody({ fixed: true });
+        const b = world.addBody({ position });
+        assert.throws(() => world[method](a, b, origin, origin, x));
+        assert.throws(() => world[method](a, a, ...args));
+        world[method](a, b, ...args);
+        world.setVelocity(b, initial);
+        world.setAngularVelocity(b, initial);
+        world.step(0.001);
+        world.state(b).velocity.forEach((v, j) => near(v, linear[j]));
+        world.state(b).angularVelocity.forEach((v, j) => near(v, spin[j]));
+        const copy = await createSystem(module);
+        copy.restore(world.checkpoint());
+        for (let j = 0; j < 20; ++j) {
+            world.step(0.001);
+            copy.step(0.001);
+        }
+        assert.deepEqual(world.state(b), copy.state(b), method);
+    }
+}
 console.log("WebAssembly simulation checks passed");

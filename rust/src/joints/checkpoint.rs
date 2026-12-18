@@ -61,6 +61,11 @@ impl Joint {
                         w.u8(2)?;
                         w.quat(q)
                     }
+                    Rotation::Universal { axis_a, axis_b } => {
+                        w.u8(3)?;
+                        w.vec3(axis_a)?;
+                        w.vec3(axis_b)
+                    }
                 }
             }
             Self::Prismatic {
@@ -88,6 +93,43 @@ impl Joint {
             Self::Drive(drive) => {
                 w.u8(4)?;
                 drive.write(w)
+            }
+            Self::Slide {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                axis_b,
+                plane,
+            } => {
+                w.u8(5)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(axis_a)?;
+                w.bool(axis_b.is_some())?;
+                if let Some(axis) = axis_b {
+                    w.vec3(axis)?;
+                }
+                w.bool(plane)
+            }
+            Self::RevoluteSpherical {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                length,
+            } => {
+                w.u8(6)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(axis_a)?;
+                w.f64(length)
             }
         }
     }
@@ -119,6 +161,12 @@ impl Joint {
                         axis_b: axis(r)?,
                     },
                     2 => Rotation::Locked(relative_rotation(r)?),
+                    // Axes are local to different bodies. Orthogonality is a
+                    // world-space constraint enforced by the solver.
+                    3 => Rotation::Universal {
+                        axis_a: axis(r)?,
+                        axis_b: axis(r)?,
+                    },
                     _ => return None,
                 };
                 Self::Anchored {
@@ -151,6 +199,36 @@ impl Joint {
                 Self::Guide { body, origin, axis }
             }
             4 => Self::Drive(Drive::read(r, bodies)?),
+            5 => {
+                let (a, b) = read_pair(r, bodies)?;
+                Self::Slide {
+                    a,
+                    b,
+                    local_a: r.vec3()?,
+                    local_b: r.vec3()?,
+                    axis_a: axis(r)?,
+                    axis_b: if r.bool()? { Some(axis(r)?) } else { None },
+                    plane: r.bool()?,
+                }
+            }
+            6 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let axis_a = axis(r)?;
+                let length = r.f64()?;
+                if length < f64::MIN_POSITIVE {
+                    return None;
+                }
+                Self::RevoluteSpherical {
+                    a,
+                    b,
+                    local_a,
+                    local_b,
+                    axis_a,
+                    length,
+                }
+            }
             _ => return None,
         })
     }
@@ -206,6 +284,65 @@ mod tests {
     }
 
     #[test]
+    fn preserves_slide_options_universal_and_revolute_spherical() {
+        let b = bodies();
+        let point = Vec3::Y * 0.25;
+        // The second body is rotated around Y, so these two perpendicular
+        // world axes have a nonzero dot product in their respective local frames.
+        for joint in [
+            Joint::universal(0, 1, point, Vec3::X, Vec3::Z, &b).unwrap(),
+            Joint::point_line(0, 1, point, Vec3::X, &b).unwrap(),
+            Joint::point_plane(0, 1, point, Vec3::X, &b).unwrap(),
+            Joint::cylindrical(0, 1, point, Vec3::X, &b).unwrap(),
+            Joint::planar(0, 1, point, Vec3::X, &b).unwrap(),
+            Joint::revolute_spherical(0, 1, point, Vec3::X, Vec3::ZERO, &b).unwrap(),
+        ] {
+            assert_eq!(restore(joint, &b), Some(joint));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_new_axes_and_link_lengths() {
+        let bodies = bodies();
+        for (axis_a, axis_b) in [(Vec3::ZERO, Vec3::Y), (Vec3::X, Vec3::Y * 2.)] {
+            let universal = Joint::Anchored {
+                a: 0,
+                b: 1,
+                local_a: Vec3::ZERO,
+                local_b: Vec3::X,
+                rotation: Rotation::Universal { axis_a, axis_b },
+            };
+            let slide = Joint::Slide {
+                a: 0,
+                b: 1,
+                local_a: Vec3::ZERO,
+                local_b: Vec3::X,
+                axis_a,
+                axis_b: Some(axis_b),
+                plane: true,
+            };
+            assert!(restore(universal, &bodies).is_none());
+            assert!(restore(slide, &bodies).is_none());
+        }
+        for (axis_a, length) in [
+            (Vec3::ZERO, 1.),
+            (Vec3::X, 0.),
+            (Vec3::X, -1.),
+            (Vec3::X, f64::from_bits(1)),
+        ] {
+            let joint = Joint::RevoluteSpherical {
+                a: 0,
+                b: 1,
+                local_a: Vec3::ZERO,
+                local_b: Vec3::X,
+                axis_a,
+                length,
+            };
+            assert!(restore(joint, &bodies).is_none());
+        }
+    }
+
+    #[test]
     fn rejects_invalid_joint_parameters() {
         let b = bodies();
         for invalid in [
@@ -255,7 +392,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_joint_tags_and_incomplete_rows() {
-        for tag in [0, 1, 2, 3, 4, 255] {
+        for tag in [0, 1, 2, 3, 4, 5, 6, 255] {
             let mut writer = Writer::new(*b"TEST");
             writer.u8(tag).unwrap();
             let bytes = writer.finish();
