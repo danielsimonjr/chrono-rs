@@ -21,6 +21,7 @@ pub extern "C" fn anchored_joint(
             0 => Joint::spherical(a, b, point, bodies),
             1 => Joint::revolute(a, b, point, Vec3::new(u, v, w), bodies),
             2 => Joint::weld(a, b, bodies),
+            3 => Joint::prismatic(a, b, point, Vec3::new(u, v, w), bodies),
             _ => None,
         };
         let Some(j) = joint else { return false };
@@ -164,4 +165,52 @@ pub extern "C" fn mass_properties() -> usize {
             out.len()
         })
     })
+}
+
+#[no_mangle]
+pub extern "C" fn drive_add(
+    kind: u32,
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    target: f64,
+    limit: f64,
+) -> i32 {
+    use crate::drive::Drive;
+    WORLD.with_borrow_mut(|world| {
+        let first = Vec3::new(x, y, z);
+        let second = Vec3::new(u, v, w);
+        let bodies = world.bodies();
+        let cap = (limit != f64::INFINITY).then_some(limit);
+        let drive = match kind {
+            0 => Drive::rotation(a, b, first, target, cap, bodies),
+            1 => Drive::linear(a, b, first, second, target, cap, bodies),
+            2 => Drive::gear(a, b, first, second, target, bodies),
+            _ => None,
+        };
+        let Some(drive) = drive else { return -1 };
+        let id = world.joints.len();
+        world.joints.push(Joint::Drive(drive));
+        id as i32
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn motor_speed(id: usize, speed: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+            return false;
+        };
+        drive.set_speed(speed)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn drive_reaction(id: usize) -> f64 {
+    WORLD.with_borrow(|world| world.drive_reaction(id).unwrap_or(f64::NAN))
 }

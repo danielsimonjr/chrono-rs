@@ -76,6 +76,16 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - Use `pointToWorld`, `pointToLocal`, `directionToWorld` and `directionToLocal` with a body ID and vector. `velocityAt(id, point)` takes a world point. `linearMomentum(id)`, `angularMomentum(id)` about the body center and `kineticEnergy(id)` use the current velocities.
 - `massProperties()` combines every body including fixed supports. It returns total mass, center, world inertia about that center, ascending principal moments and corresponding axes as matrix columns. Rust's `composite::with_voids` also supports subtracting components.
 
+### Motors and sliders
+
+Run `node crank.mjs > crank.csv` in the package for one complete revolution of a slider crank. The crank starts from rest and an ideal motor immediately imposes π rad/s. The first torque sample therefore includes the startup impulse divided by the 1 ms step. The script compares the piston position and speed to an analytical solution throughout the cycle.
+
+- `addPrismatic(a, b, point, axis)` fixes relative orientation and allows sliding along an axis attached to A. Enter the point and axis in world coordinates at assembly.
+- `addRotationMotor(a, b, axis, speed, maxTorque)` controls B relative to A in rad/s. Pair it with a revolute joint for a supported shaft. `addLinearMotor(a, b, point, axis, speed, maxForce)` sets the rate of separation along A’s axis in m/s. Pair it with a prismatic joint for a guided slide. Each motor enforces only one velocity component. Omit the final argument for unlimited effort. With a limit, the motor can fall short of its target.
+- `addGear(a, b, axisA, axisB, ratio)` on a rigid system constrains projected angular velocities to ωB = ratio × ωA. Use world axes at assembly. The signed ratio represents an ideal transmission with no tooth geometry or phase correction.
+- Motors and gears return joint handles. Use `setMotorSpeed(handle, speed)` before stepping to change a motor target. After stepping, `driveReaction(handle)` reports the signed effort on B in N or N·m along its positive drive direction. Discard handles on reset.
+- `await createPid(source, kp, ki, kd)` provides `update(error, time)`, `terms()`, `setGains(kp, ki, kd)` and `reset()`. Supply absolute simulation time in seconds. Repeated times reuse the previous output, initially zero. A backward timestamp clears the history. The three weighted terms use trapezoidal integration and a backward difference. Apply actuator limits separately.
+
 ### Truss analysis
 
 Use an independent mesh for pin-jointed bars. This example loads a node restrained in all three directions.
@@ -184,6 +194,9 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 - `await createColormap(source)` returns a function taking a name from `palettes` and a fraction in [0, 1]. It returns packed RGB. All twelve Chrono tables are embedded at compile time, including first samples in headerless CSVs.
 - `await createShaftSystem(source)` creates a one-dimensional rotational system. Use `addShaft({ inertia, angle, speed, torque, fixed })`, `addGear(a, b, ratio)` and `addClutch(a, b, capacity, modulation)`. The signed ratio is speed B divided by speed A. Applied torque persists until changed with `setTorque`. Set engagement from zero to one with `setModulation`. After `step(dt)`, read `state(shaftId)` and `reaction(linkId)` in radians, rad/s and N·m. The reaction on shaft B is the negative multiplier.
 
+- On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
+- Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
+
 ### Driving a vehicle
 
 The planar HMMWV model combines four independently spinning wheels, a simple engine and CVT, torque distribution, Ackermann steering, Fiala tires and brakes. Use `node lane-change.mjs > trajectory.csv` in the standalone package for a complete 18-second example with Chrono’s ISO double-lane-change path. This exercises the controller and is not a certification test.
@@ -255,7 +268,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
 | geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sphere–sphere, sphere–cuboid and cuboid–cuboid contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
-| physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges and welds | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
+| physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliders, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, linear solids, static beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |

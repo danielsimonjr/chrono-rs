@@ -28,6 +28,7 @@ jobs:
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
+          node crank.mjs > ../crank.csv
       - uses: actions/upload-artifact@v4
         with:
           name: chrono-wasm

@@ -1,0 +1,275 @@
+//! Velocity constraints following ChLinkMotorRotationSpeed,
+//! ChLinkMotorLinearSpeed and the ideal ratio of ChLinkLockGear.
+//! A drive contributes one scalar equation. Add a revolute or prismatic
+//! joint separately to constrain the remaining degrees of freedom.
+
+use crate::{
+    math::{Frame, Vec3},
+    physics::Body,
+    solver::Constraint,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Rotation,
+    Linear { local_b: Vec3 },
+    Gear { axis_b: Vec3, ratio: f64 },
+}
+
+/// Motor axes follow body A. Gear axes follow their respective bodies.
+/// Speeds and impulse bounds are enforced at the velocity level only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drive {
+    a: usize,
+    b: usize,
+    axis_a: Vec3,
+    speed: f64,
+    limit: Option<f64>,
+    kind: Kind,
+}
+
+fn frames(a: usize, b: usize, bodies: &[Body]) -> Option<(Frame, Frame)> {
+    let (first, second) = (bodies.get(a)?, bodies.get(b)?);
+    if a == b
+        || (first.fixed && second.fixed)
+        || [first, second].iter().any(|body| {
+            !body.position.is_finite()
+                || !body.orientation.is_finite()
+                || body.orientation.norm() < f64::MIN_POSITIVE
+        })
+    {
+        return None;
+    }
+    Some((first.frame(), second.frame()))
+}
+
+fn local_axis(frame: Frame, axis: Vec3) -> Option<Vec3> {
+    (axis.is_finite() && axis.norm() >= f64::MIN_POSITIVE)
+        .then(|| frame.rotation.conjugate().rotate(axis.normalized()))
+}
+
+fn components(base: usize, v: Vec3) -> [(usize, f64); 3] {
+    [(base, v.x), (base + 1, v.y), (base + 2, v.z)]
+}
+
+impl Drive {
+    /// Drive B relative to A in rad/s. The optional torque limit is in N·m.
+    pub fn rotation(
+        a: usize,
+        b: usize,
+        world_axis: Vec3,
+        speed: f64,
+        limit: Option<f64>,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let (first, _) = frames(a, b, bodies)?;
+        if !speed.is_finite() || limit.is_some_and(|v| !v.is_finite() || v < 0.0) {
+            return None;
+        }
+        Some(Self {
+            a,
+            b,
+            axis_a: local_axis(first, world_axis)?,
+            speed,
+            limit,
+            kind: Kind::Rotation,
+        })
+    }
+
+    /// Drive the separation of two initially coincident anchors along the
+    /// axis on A, in m/s. The optional force limit is in N.
+    pub fn linear(
+        a: usize,
+        b: usize,
+        world_point: Vec3,
+        world_axis: Vec3,
+        speed: f64,
+        limit: Option<f64>,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let mut drive = Self::rotation(a, b, world_axis, speed, limit, bodies)?;
+        let local_a = bodies[a].frame().inverse_transform_point(world_point);
+        let local_b = bodies[b].frame().inverse_transform_point(world_point);
+        if !local_a.is_finite() || !local_b.is_finite() {
+            return None;
+        }
+        drive.kind = Kind::Linear { local_b };
+        Some(drive)
+    }
+
+    /// Signed speed relation ω_B = ratio × ω_A along the supplied axes.
+    /// This couples two angular velocities without modeling tooth contact.
+    pub fn gear(
+        a: usize,
+        b: usize,
+        world_axis_a: Vec3,
+        world_axis_b: Vec3,
+        ratio: f64,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let (first, second) = frames(a, b, bodies)?;
+        if !ratio.is_finite() || ratio == 0.0 {
+            return None;
+        }
+        Some(Self {
+            a,
+            b,
+            axis_a: local_axis(first, world_axis_a)?,
+            speed: 0.0,
+            limit: None,
+            kind: Kind::Gear {
+                axis_b: local_axis(second, world_axis_b)?,
+                ratio,
+            },
+        })
+    }
+
+    /// Returns false without changing the drive for gears or nonfinite speeds.
+    pub fn set_speed(&mut self, speed: f64) -> bool {
+        if !speed.is_finite() || matches!(self.kind, Kind::Gear { .. }) {
+            return false;
+        }
+        self.speed = speed;
+        true
+    }
+
+    pub(crate) fn append(
+        &self,
+        previous: &[Body],
+        dt: f64,
+        constraints: &mut Vec<Constraint>,
+    ) -> Result<(), ()> {
+        let (first, second) = frames(self.a, self.b, previous).ok_or(())?;
+        let (a, b) = (6 * self.a, 6 * self.b);
+        let n = first.rotation.rotate(self.axis_a);
+        let mut jac = Vec::with_capacity(12);
+        // The joint solver stores angular velocity in principal coordinates.
+        let (angular_a, angular_b) = match self.kind {
+            Kind::Gear { axis_b, ratio } => (-self.axis_a * ratio, axis_b),
+            Kind::Rotation => (-self.axis_a, second.rotation.conjugate().rotate(n)),
+            Kind::Linear { local_b } => {
+                jac.extend(components(a, -n));
+                jac.extend(components(b, n));
+                // Differentiate n_A · (p_B - p_A), including n_A's rotation.
+                // The resulting reaction lever arm on A reaches anchor B.
+                let arm_a = (second.position - first.position) + second.rotation.rotate(local_b);
+                let axis_b = second.rotation.conjugate().rotate(n);
+                (
+                    first.rotation.conjugate().rotate(n.cross(arm_a)),
+                    local_b.cross(axis_b),
+                )
+            }
+        };
+        jac.extend(components(a + 3, angular_a));
+        jac.extend(components(b + 3, angular_b));
+        let row = if let Some(limit) = self.limit {
+            let bound = limit * dt;
+            if !bound.is_finite() {
+                return Err(());
+            }
+            Constraint::bounded(jac, -self.speed, -bound, bound)
+        } else {
+            Constraint::bilateral(jac, -self.speed)
+        };
+        constraints.push(row);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{joints::Joint, math::Quat, physics::System};
+
+    fn setup() -> System {
+        let mut system = System::new(Vec3::ZERO);
+        let mut ground = Body::new(1.0, Vec3::ZERO).unwrap();
+        ground.fixed = true;
+        system.add_body(ground);
+        system.add_body(Body::new(2.0, Vec3::ZERO).unwrap());
+        system
+    }
+
+    #[test]
+    fn hinge_motor_obeys_torque_limit_and_reverses() {
+        let mut system = setup();
+        let body = system.body_mut(1).unwrap();
+        body.orientation = Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2);
+        body.inertia = Vec3::new(2.0, 3.0, 4.0);
+        let hinge = Joint::revolute(0, 1, Vec3::ZERO, Vec3::Z, system.bodies()).unwrap();
+        let drive = Drive::rotation(0, 1, Vec3::Z, 2.0, Some(4.0), system.bodies()).unwrap();
+        system.joints.extend([hinge, Joint::Drive(drive)]);
+        system.step(0.25).unwrap();
+        // The world Z axis aligns with local -X, whose inertia is 2.
+        assert!((system.bodies()[1].angular_velocity.z - 0.5).abs() < 1e-9);
+        let Joint::Drive(motor) = &mut system.joints[1] else {
+            unreachable!()
+        };
+        assert!(motor.set_speed(-0.25));
+        assert!(!motor.set_speed(f64::NAN));
+        system.step(0.5).unwrap();
+        assert!((system.bodies()[1].angular_velocity.z + 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn prismatic_motor_accelerates_then_regulates_speed() {
+        let mut system = setup();
+        let axis = Vec3::new(1.0, 2.0, 3.0).normalized();
+        let guide = Joint::prismatic(0, 1, Vec3::ZERO, axis, system.bodies()).unwrap();
+        let drive = Drive::linear(0, 1, Vec3::ZERO, axis, 1.0, Some(6.0), system.bodies()).unwrap();
+        system.joints.extend([guide, Joint::Drive(drive)]);
+        system.step(0.25).unwrap();
+        assert!((system.bodies()[1].velocity - axis * 0.75).norm() < 1e-9);
+        system.step(0.25).unwrap();
+        let body = &system.bodies()[1];
+        assert!((body.velocity - axis).norm() < 1e-9);
+        assert!((body.position - axis * 0.4375).norm() < 1e-9);
+    }
+
+    #[test]
+    fn eccentric_linear_motor_moves_and_rotates_the_body() {
+        let mut system = setup();
+        let drive = Drive::linear(0, 1, Vec3::Y, Vec3::X, 3.0, None, system.bodies()).unwrap();
+        system.joints.push(Joint::Drive(drive));
+        system.step(0.01).unwrap();
+        let body = &system.bodies()[1];
+        assert!((body.velocity.x - 1.0).abs() < 1e-9);
+        assert!((body.angular_velocity.z + 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn crossed_gear_axes_reflect_inertia_and_reverse_rotation() {
+        let mut system = setup();
+        system.add_body(Body::new(1.0, Vec3::Y).unwrap());
+        system.body_mut(1).unwrap().apply_torque(Vec3::X * 10.0);
+        let mut gear = Drive::gear(1, 2, Vec3::X, Vec3::Z, -2.0, system.bodies()).unwrap();
+        assert!(!gear.set_speed(1.0));
+        system.joints.push(Joint::Drive(gear));
+        system.step(0.5).unwrap();
+        assert!((system.bodies()[1].angular_velocity - Vec3::X).norm() < 1e-9);
+        assert!((system.bodies()[2].angular_velocity + Vec3::Z * 2.0).norm() < 1e-9);
+    }
+
+    #[test]
+    fn linear_axis_follows_rotated_base_and_preserves_momentum() {
+        let mut system = setup();
+        let drive = Drive::linear(0, 1, Vec3::ZERO, Vec3::X, 3.0, None, system.bodies()).unwrap();
+        system.joints.push(Joint::Drive(drive));
+        let first = system.body_mut(0).unwrap();
+        first.fixed = false;
+        first.orientation = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
+        system.step(0.1).unwrap();
+        assert!((system.bodies()[0].velocity + Vec3::Y * 2.0).norm() < 1e-9);
+        assert!((system.bodies()[1].velocity - Vec3::Y).norm() < 1e-9);
+    }
+
+    #[test]
+    fn rejects_invalid_motors() {
+        let system = setup();
+        let bodies = system.bodies();
+        assert!(Drive::rotation(0, 1, Vec3::ZERO, 1.0, None, bodies).is_none());
+        assert!(Drive::rotation(0, 1, Vec3::X, 1.0, Some(-1.0), bodies).is_none());
+        assert!(Drive::gear(0, 1, Vec3::X, Vec3::X, 0.0, bodies).is_none());
+        assert!(Drive::linear(1, 1, Vec3::ZERO, Vec3::X, 1.0, None, bodies).is_none());
+    }
+}

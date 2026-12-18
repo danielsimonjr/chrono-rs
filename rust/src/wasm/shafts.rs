@@ -80,3 +80,50 @@ pub extern "C" fn shaft_read(id: usize, i: usize) -> f64 {
         .unwrap_or(f64::NAN)
     })
 }
+
+#[no_mangle]
+pub extern "C" fn shaft_compliant(
+    a: usize,
+    b: usize,
+    ratio: f64,
+    stiffness: f64,
+    damping: f64,
+) -> bool {
+    TRAIN.with_borrow_mut(|train| {
+        let Some(link) = Link::compliant_gear(a, b, ratio, stiffness, damping, &train.shafts)
+        else {
+            return false;
+        };
+        train.links.push(link);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn gear_load(
+    a: f64,
+    b: f64,
+    torque: f64,
+    pressure: f64,
+    helix: f64,
+    k: f64,
+) -> usize {
+    let Some(g) = crate::gear::analyze(a, b, torque, pressure, helix, k) else {
+        return 0;
+    };
+    super::geometry::DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            g.ratio,
+            g.tangential,
+            g.radial,
+            g.axial,
+            g.normal,
+            g.tangential_stiffness,
+            g.torsional_stiffness,
+            g.deformation,
+            g.slip,
+        ]);
+        data.len()
+    })
+}

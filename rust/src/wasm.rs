@@ -139,6 +139,7 @@ pub extern "C" fn sine(
 
 mod assembly;
 mod beam;
+mod controller;
 mod fluid;
 mod geometry;
 mod mesh;

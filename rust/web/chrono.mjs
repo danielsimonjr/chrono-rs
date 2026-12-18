@@ -30,6 +30,12 @@ function rigidApi(wasm, gravity, vehicleMounted = false) {
         check(Number.isInteger(i) && i >= 0 && i < count);
         return i;
     };
+    const drive = (kind, a, b, first, second, target, limit = Infinity) => {
+        check(Number.isFinite(target) && (limit === Infinity || Number.isFinite(limit)));
+        const handle = wasm.drive_add(kind, id(a), id(b), ...vector(first), ...vector(second), target, limit);
+        check(handle >= 0);
+        return handle;
+    };
     const query = (i, kind, v = [0, 0, 0]) =>
         Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
@@ -95,6 +101,22 @@ function rigidApi(wasm, gravity, vehicleMounted = false) {
         addSpherical(a, b, point) { check(wasm.anchored_joint(0, id(a), id(b), ...vector(point), 0, 0, 0)); },
         addRevolute(a, b, point, axis) {
             check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
+        },
+        addPrismatic(a, b, point, axis) {
+            check(wasm.anchored_joint(3, id(a), id(b), ...vector(point), ...vector(axis)));
+        },
+        addRotationMotor: (a, b, axis, speed, maxTorque) =>
+            drive(0, a, b, axis, [0, 0, 0], speed, maxTorque),
+        addLinearMotor: (a, b, point, axis, speed, maxForce) =>
+            drive(1, a, b, point, axis, speed, maxForce),
+        addGear: (a, b, axisA, axisB, ratio) => drive(2, a, b, axisA, axisB, ratio),
+        setMotorSpeed(handle, speed) {
+            check(Number.isFinite(speed) && wasm.motor_speed(index(handle, 2 ** 31), speed));
+        },
+        driveReaction(handle) {
+            const effort = wasm.drive_reaction(index(handle, 2 ** 31));
+            check(Number.isFinite(effort));
+            return effort;
         },
         addWeld(a, b) { check(wasm.anchored_joint(2, id(a), id(b), 0, 0, 0, 0, 0, 0)); },
         addSpringAt(a, b, localA, localB, length, stiffness, damping) {
@@ -416,6 +438,23 @@ export async function createColormap(source) {
     };
 }
 
+export async function createPid(source, kp = 1, ki = 0, kd = 0) {
+    const wasm = await instantiate(source);
+    const setGains = (p, i, d) => check([p, i, d].every(Number.isFinite) && wasm.pid_gains(p, i, d));
+    setGains(kp, ki, kd);
+    return {
+        setGains,
+        reset: () => wasm.pid_reset(),
+        update(error, time) {
+            check([error, time].every(Number.isFinite));
+            const value = wasm.pid_update(error, time);
+            check(Number.isFinite(value));
+            return value;
+        },
+        terms: () => sample(wasm.pid_term, 3),
+    };
+}
+
 export async function createShaftSystem(source) {
     const wasm = await instantiate(source);
     let shafts = 0, links = 0;
@@ -435,6 +474,20 @@ export async function createShaftSystem(source) {
             check(Number.isFinite(ratio) && ratio !== 0);
             wasm.shaft_link(a, b, false, ratio, 0);
             return links++;
+        },
+        addCompliantGear(a, b, ratio, stiffness, damping = 0) {
+            endpoints(a, b);
+            check([ratio, stiffness, damping].every(Number.isFinite));
+            check(wasm.shaft_compliant(a, b, ratio, stiffness, damping));
+            return links++;
+        },
+        gearLoad(radiusA, radiusB, torqueB, pressure = 0, helix = 0, stiffness = 0) {
+            const params = [radiusA, radiusB, torqueB, pressure, helix, stiffness];
+            check(params.every(Number.isFinite));
+            const [ratio, tangential, radial, axial, normal, tangentialStiffness, torsionalStiffness,
+                deformation, slip] = geometryResult(wasm, wasm.gear_load(...params));
+            return { ratio, tangential, radial, axial, normal, tangentialStiffness, torsionalStiffness,
+                deformation, slip };
         },
         addClutch(a, b, capacity, modulation = 1) {
             endpoints(a, b);

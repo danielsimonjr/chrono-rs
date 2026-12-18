@@ -203,6 +203,7 @@ pub struct System {
     pub gravity: Vec3,
     pub joint_solver: crate::joints::Solver,
     pub joints: Vec<crate::joints::Joint>,
+    reactions: Vec<f64>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
     pub contact_stiffness: f64,
     pub contact_damping: f64,
@@ -229,6 +230,7 @@ impl System {
             gravity,
             joint_solver: Default::default(),
             joints: Vec::new(),
+            reactions: Vec::new(),
             contact_stiffness: 1e4,
             contact_damping: 10.0,
             friction: 0.0,
@@ -254,6 +256,15 @@ impl System {
         self.friction = coefficient;
         self.slip_speed = slip_speed;
         true
+    }
+
+    /// Motor effort or gear torque on the output body at the last successful
+    /// step, indexed by joint. Joint indices assume insertion order.
+    pub fn drive_reaction(&self, id: usize) -> Option<f64> {
+        let crate::joints::Joint::Drive(_) = self.joints.get(id)? else {
+            return None;
+        };
+        self.reactions.get(id).copied()
     }
 
     pub fn time(&self) -> f64 {
@@ -445,7 +456,7 @@ impl System {
             body.advance(self.gravity, dt)?;
         }
         if !self.joints.is_empty() {
-            crate::joints::project(
+            let reactions = crate::joints::project(
                 self.joint_solver,
                 &self.joints,
                 &self.bodies,
@@ -456,6 +467,9 @@ impl System {
             for body in &self.next {
                 body.validate()?;
             }
+            self.reactions = reactions;
+        } else {
+            self.reactions.clear();
         }
         for link in &mut self.torsion {
             link.track(&self.next);

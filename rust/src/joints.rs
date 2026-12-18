@@ -30,6 +30,17 @@ pub enum Joint {
         local_b: Vec3,
         rotation: Rotation,
     },
+    /// ChLinkLockPrismatic. The guide is fixed to A, and B retains its
+    /// initial orientation relative to A.
+    Prismatic {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        relative: Quat,
+    },
+    Drive(crate::drive::Drive),
     /// Constrain the center to a fixed line, leaving rotation free.
     Guide {
         body: usize,
@@ -102,6 +113,26 @@ impl Joint {
             axis_b: second.frame().rotation.conjugate().rotate(axis),
         };
         Self::anchored(a, b, point, bodies, rotation)
+    }
+
+    /// Permit sliding along an axis through a world-space point. The axis
+    /// follows A and the initial relative orientation remains locked.
+    pub fn prismatic(a: usize, b: usize, point: Vec3, axis: Vec3, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if !axis.is_finite() || axis.norm() < f64::MIN_POSITIVE {
+            return None;
+        }
+        let (fa, fb) = (first.frame(), second.frame());
+        let local_a = fa.inverse_transform_point(point);
+        let local_b = fb.inverse_transform_point(point);
+        (local_a.is_finite() && local_b.is_finite()).then_some(Self::Prismatic {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a: fa.rotation.conjugate().rotate(axis.normalized()),
+            relative: fa.rotation.conjugate() * fb.rotation,
+        })
     }
 
     /// Preserve the initial relative pose, constraining all six relative DOFs.
@@ -211,9 +242,10 @@ pub(crate) fn project(
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
-) -> Result<(), ()> {
+) -> Result<Vec<f64>, ()> {
+    let mut reactions = vec![0.; joints.len()];
     if joints.is_empty() {
-        return Ok(());
+        return Ok(reactions);
     }
     let mut inv = Vec::with_capacity(6 * bodies.len());
     let mut free = Vec::with_capacity(6 * bodies.len());
@@ -236,7 +268,8 @@ pub(crate) fn project(
         }
     }
     let mut constraints = Vec::new();
-    for &joint in joints {
+    let mut drives = Vec::new();
+    for (index, &joint) in joints.iter().enumerate() {
         match joint {
             Joint::Distance { a, b, length, mode } => {
                 let delta = initial(a)? - initial(b)?;
@@ -290,6 +323,50 @@ pub(crate) fn project(
                 }
                 angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)?;
             }
+            Joint::Drive(drive) => {
+                let start = constraints.len();
+                drive.append(previous, dt, &mut constraints)?;
+                if constraints.len() != start + 1 {
+                    return Err(());
+                }
+                drives.push((index, start));
+            }
+            Joint::Prismatic {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                relative,
+            } => {
+                let (first, second) = pair(a, b, previous).ok_or(())?;
+                if !axis_a.is_finite() || axis_a.norm() < f64::MIN_POSITIVE {
+                    return Err(());
+                }
+                let qa = first.frame().rotation;
+                let qb = second.frame().rotation;
+                let axis = qa.rotate(axis_a.normalized());
+                let arm = second.position - first.position;
+                // Express the slider center in A's frame. Locked relative
+                // rotation lets us eliminate B's anchor lever from these rows.
+                let reference = local_a - relative.rotate(local_b);
+                let displacement = arm - qa.rotate(reference);
+                for n in perpendiculars(axis) {
+                    // Differentiating the rotating transverse directions gives
+                    // n · (vB - vA - omegaA x (pB - pA)), including slider travel.
+                    let mut jac = row(a, -n);
+                    jac.extend(components(6 * a + 3, qa.conjugate().rotate(n.cross(arm))));
+                    jac.extend(row(b, n));
+                    constraints.push(Constraint::bilateral(jac, displacement.dot(n) / dt));
+                }
+                angular_rows(
+                    Rotation::Locked(relative),
+                    [a, b],
+                    [qa, qb],
+                    dt,
+                    &mut constraints,
+                )?;
+            }
             Joint::Guide { body, origin, axis } => {
                 let offset = initial(body)? - origin;
                 if !origin.is_finite() || !axis.norm().is_finite() || axis.norm() == 0.0 {
@@ -303,12 +380,12 @@ pub(crate) fn project(
         }
     }
     if constraints.is_empty() {
-        return Ok(());
+        return Ok(reactions);
     }
     let solution = match solver {
         Solver::Psor => Psor {
             tolerance: 1e-10,
-            max_iterations: 256,
+            max_iterations: 768,
             ..Psor::default()
         }
         .solve(&inv, &free, &mut constraints),
@@ -344,7 +421,16 @@ pub(crate) fn project(
             }
         }
     }
-    Ok(())
+    // The solver returns impulses. Divide by dt to expose the motor force
+    // (linear) or torque (angular) in the positive driving direction.
+    for (index, row) in drives {
+        let effort = constraints[row].lambda / dt;
+        if !effort.is_finite() {
+            return Err(());
+        }
+        reactions[index] = effort;
+    }
+    Ok(reactions)
 }
 
 #[cfg(test)]
@@ -423,9 +509,72 @@ mod tests {
     }
 
     #[test]
+    fn prismatic_locks_orientation_and_rejects_transverse_motion() {
+        let mut s = fixture(Vec3::Y);
+        s.body_mut(0).unwrap().orientation = Quat::from_axis_angle(Vec3::Z, 0.4);
+        let initial = Quat::from_axis_angle(Vec3::X, 0.3);
+        let slider = s.body_mut(1).unwrap();
+        slider.orientation = initial;
+        slider.velocity = Vec3::new(2., 3., 4.);
+        slider.apply_torque(Vec3::Y * 10.);
+        let guide = Joint::prismatic(0, 1, Vec3::Z, Vec3::X * 3., s.bodies()).unwrap();
+        s.joints.push(guide);
+        s.step(0.1).unwrap();
+        let body = s.body(1).unwrap();
+        assert!((body.position - Vec3::new(0.2, 1., 0.)).norm() < 1e-10);
+        assert!(body.angular_velocity.norm() < 1e-10);
+        assert!((body.orientation.rotate(Vec3::Y) - initial.rotate(Vec3::Y)).norm() < 1e-10);
+    }
+
+    #[test]
+    fn prismatic_axis_follows_a_rotating_base_after_travel() {
+        let mut s = fixture(Vec3::ZERO);
+        s.body_mut(0).unwrap().fixed = false;
+        let guide = Joint::prismatic(0, 1, Vec3::Y, Vec3::X, s.bodies()).unwrap();
+        s.joints.push(guide);
+        // Place B a meter down the rail, with the entire assembly rotating.
+        s.body_mut(1).unwrap().position = Vec3::X;
+        s.body_mut(0).unwrap().angular_velocity = Vec3::Z;
+        let slider = s.body_mut(1).unwrap();
+        slider.angular_velocity = Vec3::Z;
+        slider.velocity = Vec3::Y;
+        s.step(0.001).unwrap();
+        assert!((s.body(1).unwrap().velocity - Vec3::Y).norm() < 1e-10);
+        for _ in 0..250 {
+            s.step(0.001).unwrap();
+        }
+        let (a, b) = (s.body(0).unwrap(), s.body(1).unwrap());
+        let local = a.frame().inverse_transform_point(b.position);
+        assert!(local.y.abs() < 1e-6 && local.z.abs() < 1e-6);
+        assert!((a.angular_velocity - b.angular_velocity).norm() < 1e-9);
+        assert!(a.orientation.rotate(Vec3::X).y > 0.1);
+    }
+
+    #[test]
+    fn drive_reaction_matches_output_force_after_five_slider_rows() {
+        for solver in [Solver::Psor, Solver::BarzilaiBorwein] {
+            let mut s = fixture(Vec3::ZERO);
+            s.joint_solver = solver;
+            let bodies = s.bodies();
+            let slider = Joint::prismatic(0, 1, Vec3::ZERO, Vec3::X, bodies).unwrap();
+            let drive =
+                crate::drive::Drive::linear(0, 1, Vec3::ZERO, Vec3::X, 1., None, bodies).unwrap();
+            s.joints = vec![slider, Joint::Drive(drive)];
+            s.step(0.1).unwrap();
+            // A 2 kg mass reaches 1 m/s from rest in 0.1 s.
+            assert_eq!(s.drive_reaction(0), None);
+            assert!((s.drive_reaction(1).unwrap() - 20.).abs() < 1e-8);
+            s.step(0.1).unwrap();
+            assert!(s.drive_reaction(1).unwrap().abs() < 1e-8);
+        }
+    }
+
+    #[test]
     fn rejects_invalid_joint_definitions() {
         let s = fixture(Vec3::ZERO);
         assert!(Joint::weld(0, 0, s.bodies()).is_none());
+        assert!(Joint::prismatic(0, 1, Vec3::ZERO, Vec3::ZERO, s.bodies()).is_none());
+        assert!(Joint::prismatic(0, 1, Vec3::X * f64::NAN, Vec3::Y, s.bodies()).is_none());
         assert!(Joint::spherical(0, 2, Vec3::ZERO, s.bodies()).is_none());
         assert!(Joint::revolute(0, 1, Vec3::ZERO, Vec3::ZERO, s.bodies()).is_none());
     }

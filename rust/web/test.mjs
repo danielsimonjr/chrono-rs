@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -388,5 +388,59 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     world.step(0.001);
     assert.ok(world.state(ball).velocity[0] < 1);
     assert.ok(world.state(ball).angularVelocity[1] > 0);
+}
+
+{
+    const pid = await createPid(module, 2, 1, 0.5);
+    near(pid.update(2, 1), 6);
+    assert.deepEqual(pid.terms(), [4, 1, 1]);
+    near(pid.update(20, 1), 6);
+    pid.setGains(1, 0, 0);
+    pid.reset();
+    near(pid.update(-2, 1), -2);
+}
+
+{
+    const train = await createShaftSystem(module);
+    const load = train.gearLoad(4, 2, 1000, Math.PI / 9, Math.PI / 18, 1e6);
+    near(load.tangential, 500);
+    near(load.ratio, -2);
+    const a = train.addShaft({ inertia: 100, fixed: true });
+    const b = train.addShaft({ inertia: 314, torque: 1000, angle: 1 });
+    const gear = train.addCompliantGear(a, b, load.ratio, load.torsionalStiffness, 0.01 * load.torsionalStiffness);
+    for (let i = 0; i < 80; i++) train.step(0.05);
+    near(train.state(b).angle, 1 + load.slip);
+    assert.ok(Math.abs(train.reaction(gear) - 1000) < 1e-8);
+}
+
+{
+    const world = await createSystem(module);
+    const base = world.addBody({fixed: true}), slide = world.addBody({mass: 2});
+    const x = [1, 0, 0], origin = [0, 0, 0];
+    world.addPrismatic(base, slide, origin, x);
+    const motor = world.addLinearMotor(base, slide, origin, x, 1, 4);
+    assert.throws(() => world.driveReaction(motor));
+    world.step(0.1);
+    near(world.state(slide).velocity[0], 0.2);
+    near(world.driveReaction(motor), 4);
+    world.setMotorSpeed(motor, -1);
+    world.step(0.1);
+    near(world.state(slide).velocity[0], 0);
+    near(world.driveReaction(motor), -4);
+    world.reset();
+    assert.throws(() => world.setMotorSpeed(motor, 1));
+}
+
+{
+    const world = await createSystem(module);
+    const base = world.addBody({fixed: true}), a = world.addBody({}), b = world.addBody({});
+    const z = [0, 0, 1];
+    const motor = world.addRotationMotor(base, a, z, 2);
+    const gear = world.addGear(a, b, z, z, -0.5);
+    assert.throws(() => world.setMotorSpeed(gear, 1));
+    world.step(0.1);
+    near(world.state(b).angularVelocity[2], -1);
+    assert.ok(Math.abs(world.driveReaction(gear) + 10) < 1e-7);
+    assert.ok(Math.abs(world.driveReaction(motor) - 25) < 1e-7);
 }
 console.log("WebAssembly simulation checks passed");

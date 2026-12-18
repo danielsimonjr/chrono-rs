@@ -22,6 +22,17 @@ pub struct Shaft {
 pub enum Link {
     /// Ideal gear. The signed ratio is speed_b / speed_a.
     Gear { a: usize, b: usize, ratio: f64 },
+    /// Elastic gear teeth with output-side torsional stiffness and damping.
+    /// Use [Link::compliant_gear] to initialize the unloaded shaft angles.
+    CompliantGear {
+        a: usize,
+        b: usize,
+        ratio: f64,
+        stiffness: f64,
+        damping: f64,
+        phase_a: f64,
+        phase_b: f64,
+    },
     /// Symmetric friction torque limit in N·m, multiplied by modulation between zero and one.
     Clutch {
         a: usize,
@@ -29,6 +40,49 @@ pub enum Link {
         capacity: f64,
         modulation: f64,
     },
+}
+
+fn valid_gear(ratio: f64, stiffness: f64, damping: f64) -> bool {
+    ratio.is_finite()
+        && ratio != 0.
+        && stiffness.is_finite()
+        && stiffness > 0.
+        && damping.is_finite()
+        && damping >= 0.
+}
+
+impl Link {
+    /// Capture the current angles as the unloaded configuration. The signed
+    /// ratio is speed_b / speed_a at zero slip. Supply stiffness in N·m/rad
+    /// and damping in N·m·s/rad. For tangential tooth stiffness K in N/m,
+    /// use K times the squared pitch radius of gear B.
+    pub fn compliant_gear(
+        a: usize,
+        b: usize,
+        ratio: f64,
+        stiffness: f64,
+        damping: f64,
+        shafts: &[Shaft],
+    ) -> Option<Self> {
+        let phase_a = shafts.get(a)?.angle;
+        let phase_b = shafts.get(b)?.angle;
+        if a == b
+            || !valid_gear(ratio, stiffness, damping)
+            || !phase_a.is_finite()
+            || !phase_b.is_finite()
+        {
+            return None;
+        }
+        Some(Self::CompliantGear {
+            a,
+            b,
+            ratio,
+            stiffness,
+            damping,
+            phase_a,
+            phase_b,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +135,38 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
                     b,
                     Constraint::bilateral(vec![(a, ratio), (b, -1.0)], 0.0),
                 )
+            }
+            Link::CompliantGear {
+                a,
+                b,
+                ratio,
+                stiffness,
+                damping,
+                phase_a,
+                phase_b,
+            } => {
+                if a >= shafts.len()
+                    || b >= shafts.len()
+                    || !valid_gear(ratio, stiffness, damping)
+                    || !phase_a.is_finite()
+                    || !phase_b.is_finite()
+                {
+                    return Err(Error::InvalidLink(i));
+                }
+                // ChShaftsGear::LoadKRMMatrices with backward Euler:
+                // lambda/dt = -k (slip + dt J v_new) - c J v_new.
+                // Putting this into the velocity residual lets the gear
+                // share the impulse solve with ideal gears and clutches.
+                let slip = ratio * (shafts[a].angle - phase_a) - (shafts[b].angle - phase_b);
+                let effective = dt * stiffness + damping;
+                let bias = slip * (stiffness / effective);
+                let compliance = 1. / (dt * effective);
+                if !bias.is_finite() || !compliance.is_finite() || compliance <= 0. {
+                    return Err(Error::Overflow);
+                }
+                let mut row = Constraint::bilateral(vec![(a, ratio), (b, -1.)], bias);
+                row.compliance = compliance;
+                (a, b, row)
             }
             Link::Clutch {
                 a,
@@ -241,5 +327,87 @@ mod tests {
         assert_eq!(step(&mut shafts, &[bad], 1.0), Err(Error::InvalidLink(0)));
         assert_eq!(step(&mut shafts, &[], 2.0), Err(Error::Overflow));
         assert_eq!(shafts, initial);
+    }
+
+    #[test]
+    fn compliant_gear_matches_chrono_static_deflection_and_reaction() {
+        // utest_CH_gears.cpp, test 4. Use the same tooth geometry and both
+        // undamped and stiffness-proportional damping configurations.
+        let radius_a = 4.;
+        let radius_b = 2.;
+        let tangent = 1e6 * 20_f64.to_radians().cos().powi(2) * 10_f64.to_radians().cos().powi(2);
+        let stiffness = tangent * radius_b * radius_b;
+        for damping in [0., 0.01 * stiffness] {
+            let mut shafts = [
+                Shaft {
+                    fixed: true,
+                    inertia: 100.,
+                    ..SHAFT
+                },
+                Shaft {
+                    torque: 1000.,
+                    inertia: 314.,
+                    ..SHAFT
+                },
+            ];
+            let link =
+                Link::compliant_gear(0, 1, -radius_a / radius_b, stiffness, damping, &shafts)
+                    .unwrap();
+            let mut reaction = 0.;
+            for _ in 0..80 {
+                reaction = step(&mut shafts, &[link], 0.05).unwrap()[0];
+            }
+            assert!((reaction - 1000.).abs() < 1e-8);
+            assert!((reaction / radius_b - 500.).abs() < 1e-8);
+            assert!((shafts[1].angle - 1000. / stiffness).abs() < 1e-12);
+            assert_eq!(shafts[0].angle, 0.);
+        }
+    }
+
+    #[test]
+    fn compliant_gear_uses_initial_phase_and_implicit_damping() {
+        let mut shafts = [
+            Shaft {
+                angle: 1.,
+                speed: 2.,
+                ..SHAFT
+            },
+            Shaft {
+                angle: 0.25,
+                speed: 1.,
+                ..SHAFT
+            },
+        ];
+        let link = Link::compliant_gear(0, 1, -2., 50., 5., &shafts).unwrap();
+        let reaction = step(&mut shafts, &[link], 0.1).unwrap()[0];
+        // J v_free = -5, J M^-1 J^T = 5 and dt (k dt + c) = 1.
+        assert!((reaction - 5. / 0.6).abs() < 1e-12);
+        let slip = -2. * (shafts[0].angle - 1.) - (shafts[1].angle - 0.25);
+        let rate = -2. * shafts[0].speed - shafts[1].speed;
+        assert!((reaction + 50. * slip + 5. * rate).abs() < 1e-12);
+        assert!((shafts[0].speed - (2. - 0.2 * reaction)).abs() < 1e-12);
+        assert!((shafts[1].speed - (1. - 0.1 * reaction)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn invalid_compliance_is_rejected_before_stepping() {
+        let mut shafts = [SHAFT; 2];
+        assert!(Link::compliant_gear(0, 1, 1., 0., 1., &shafts).is_none());
+        assert!(Link::compliant_gear(0, 1, 1., 1., -1., &shafts).is_none());
+        assert!(Link::compliant_gear(0, 2, 1., 1., 0., &shafts).is_none());
+        let invalid = Link::CompliantGear {
+            a: 0,
+            b: 1,
+            ratio: 1.,
+            stiffness: 1.,
+            damping: 1.,
+            phase_a: f64::NAN,
+            phase_b: 0.,
+        };
+        assert_eq!(
+            step(&mut shafts, &[invalid], 0.1),
+            Err(Error::InvalidLink(0))
+        );
+        assert_eq!(shafts, [SHAFT; 2]);
     }
 }
