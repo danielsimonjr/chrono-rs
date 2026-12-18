@@ -212,7 +212,14 @@ pub extern "C" fn motion_harmonic(frequency: f64, alpha: f64, beta: f64) -> usiz
     })
 }
 
-fn start(f: &Frame, dt: f64, alpha: f64, beta: f64, count: usize) -> Option<Motion> {
+fn start(
+    f: &Frame,
+    dt: f64,
+    alpha: f64,
+    beta: f64,
+    count: usize,
+    hht_alpha: f64,
+) -> Option<Motion> {
     let n = f.mass.len().isqrt();
     if n == 0 {
         return None;
@@ -226,7 +233,7 @@ fn start(f: &Frame, dt: f64, alpha: f64, beta: f64, count: usize) -> Option<Moti
         None => (f.stiffness.clone(), f.mass.clone()),
         Some(b) => b.matrices(),
     };
-    let mut integrator = Newmark::new(k, m, alpha, beta, dt).ok()?;
+    let mut integrator = Newmark::with_hht(k, m, alpha, beta, dt, hht_alpha).ok()?;
     DATA.with_borrow(|data| {
         if data.len() != 3 * n {
             return None;
@@ -249,8 +256,20 @@ fn start(f: &Frame, dt: f64, alpha: f64, beta: f64, count: usize) -> Option<Moti
 
 #[no_mangle]
 pub extern "C" fn motion_start(dt: f64, alpha: f64, beta: f64, count: usize) -> bool {
+    motion_start_hht(dt, alpha, beta, count, 0.)
+}
+
+/// HHT numerical damping is independent of the Rayleigh damping coefficients.
+#[no_mangle]
+pub extern "C" fn motion_start_hht(
+    dt: f64,
+    alpha: f64,
+    beta: f64,
+    count: usize,
+    hht_alpha: f64,
+) -> bool {
     FRAME.with_borrow_mut(|f| {
-        let Some(motion) = start(f, dt, alpha, beta, count) else {
+        let Some(motion) = start(f, dt, alpha, beta, count, hht_alpha) else {
             return false;
         };
         f.motion = Some(motion);

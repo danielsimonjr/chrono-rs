@@ -62,6 +62,8 @@ jobs:
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
           node crank.mjs > ../crank.csv
+          node hht.mjs > ../hht.csv
+          (cd .. && cargo run --locked --example hht -- hht.csv)
           node modes.mjs > ../modes.csv
           node components.mjs > ../components.csv
           node beam-harmonic.mjs > ../beam-harmonic.vtk

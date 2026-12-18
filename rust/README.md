@@ -643,10 +643,25 @@ console.log(frame.state().displacement[1]);
 - Supply one element family per model. Beams use the static frame properties plus mass per length in kg/m and polar mass moment per length in kg·m. For solids, replace `beams` with `tetrahedra`, each containing `ids` (four or ten node indices, same order throughout the model), `young` in Pa, `poisson` and `density` in kg/m³.
 - For a solid, `stress(elementId, displacement, barycentric)` returns xx, yy, zz, xy, yz, xz in Pa. Use a free-coordinate vector from `state().displacement` or `harmonic(0).real`. The four barycentric coordinates default to the centroid.
 - `dofs` counts free coordinates, up to 256 for these dense solvers. Skip fixed nodes in every vector. Use input node order with XYZ translations and then XYZ rotations per beam node. Solids use XYZ only. Each mode has a frequency in Hz and a mass-normalized shape. Zero-frequency rigid modes count toward the requested total. Omit `modes` to skip the eigensolve.
-- `initialize({ dt, alpha, beta, displacement, velocity, load, retain })` starts at time zero with fixed step size in seconds. Initial displacement and velocity default to zero. Damping is αM + βK with α in 1/s and β in seconds, both zero by default. Set `retain` to a positive number of computed modes for modal superposition. The default uses the full system.
+- `initialize({ dt, alpha, beta, hhtAlpha, displacement, velocity, load, retain })` starts at time zero with fixed step size in seconds. Initial displacement and velocity default to zero. Damping is αM + βK with α in 1/s and β in seconds, both zero by default. Set `retain` to a positive number of computed modes for modal superposition. The default uses the full system.
 - `step(load)` takes the force and moment vector at the end of the step. When omitted at initialization or stepping, loads come from the original node forces and torques. `state()` returns time, displacement, velocity and acceleration in full coordinates even when modes are truncated.
-- The model assumes small displacements, linear elasticity and constant matrices. It uses consistent mass matrices where the corresponding C++ elements use lumped mass. The beam model neglects transverse shear and transverse rotary inertia. The Newmark average-acceleration method reuses the factorization for each step.
+- The model assumes small displacements, linear elasticity and constant matrices. It uses consistent mass matrices where the corresponding C++ elements use lumped mass. The beam model neglects transverse shear and transverse rotary inertia. Both time integrators reuse the factorization for each step.
 - In Rust, use `beam::assemble` or `solid_modes::assemble` to obtain row-major stiffness and mass matrices. Pass them to `modal::modes`, `reduction::Reduction` and `newmark::Newmark` as needed.
+
+### High-frequency damping in transient analysis
+
+The Hilber–Hughes–Taylor (HHT) method attenuates high-frequency numerical oscillations. Use `hhtAlpha` between −1/3 and 0 on a full model, a set of retained modes or a connected assembly. The default of zero gives Newmark average acceleration. More negative values introduce more numerical damping. Keep the time step small enough to resolve physical modes of interest.
+
+```js
+// Use the frame defined above. Apply a step load after starting at rest.
+frame.initialize({ dt: 0.001, hhtAlpha: -0.25 });
+for (let i = 0; i < 100; ++i) frame.step([0, -1, 0, 0, 0, 0]);
+console.log(frame.state().velocity[1]);
+```
+
+- The separate `alpha` and `beta` options control physical Rayleigh damping. HHT weights the current and preceding endpoint forces, including elastic and damping forces. Supply the initial load at initialization and the new load at every step for a varying drive. The returned acceleration is the algorithmic acceleration used by the update.
+- Rust callers use `newmark::Newmark::with_hht(stiffness, mass, alpha, beta, dt, hht_alpha)`. This implements fixed-step linear dynamics with constraints eliminated before integration. The Rust API rejects out-of-range HHT values. Chrono’s C++ timestepper clamps them and also supports nonlinear iterations and step control.
+- Run `node hht.mjs > hht.csv` from the package to compare the energy of two cantilever modes under HHT and Newmark. From the source root, run `cargo run --locked --example hht -- path/to/hht.csv` to check the WebAssembly output against independent scalar mode equations.
 
 ### Connected components and frequency response
 
@@ -671,7 +686,7 @@ const [leftReal, rightReal] = model.expand(response.real);
 - Each part is a beam frame or tetrahedral mesh. List its local free coordinate indices in `boundary`. Match each to a global index in `connect`. Indices start at zero with no gaps globally. A global index may appear once per part. Shared indices enforce equality, so match the physical point, axis and units across parts.
 - Craig–Bampton reduction retains the boundary coordinates and `retain` fixed-interface vibration modes. Zero modes gives static Guyan condensation. Fixing the boundary must restrain every interior mechanism. Truncation can change the response to interior loads. Increase the retained count to check accuracy.
 - Each part before reduction and the final assembly support up to 256 coordinates apiece. Global vectors contain boundary coordinates by global index, then private modes in part order. `projectLoad([leftForce, rightForce])` converts full local load vectors to a global load, summing shared contributions. Apply a shared load once. `expand(globalVector)` returns one full free-coordinate vector per part.
-- The top-level `modes` count requests frequencies and mode shapes of the assembled system. The same Newmark and modal superposition API applies to these global coordinates. Rust callers can use `cms::Component`, `assembly::Assembly` and `harmonic::solve`.
+- The top-level `modes` count requests frequencies and mode shapes of the assembled system. The same Newmark, HHT and modal superposition API applies to these global coordinates. Rust callers can use `cms::Component`, `assembly::Assembly` and `harmonic::solve`.
 
 ### Granular particles
 
@@ -869,7 +884,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
 | solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
-| timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
+| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |

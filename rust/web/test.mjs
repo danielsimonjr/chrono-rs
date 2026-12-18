@@ -833,6 +833,40 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.throws(() => model.initialize({ dt: -1 }));
     assert.throws(() => model.step([1, NaN, 2]));
     assert.deepEqual(model.state(), projected);
+
+    // The two retained transverse modes span the XY plane. Test HHT with a
+    // load pulse so both the current and previous forces enter equilibrium.
+    for (const retain of [0, 2]) {
+        const dt = 0.05, rest = [0, 0, 0], pulse = [1, 0, 0];
+        const start = { dt, retain, load: rest };
+        model.initialize(start);
+        model.step(pulse);
+        const newmark = model.state();
+        near(newmark.acceleration[0], 6 / (1 + 400 * dt * dt / 4));
+        model.initialize({ ...start, hhtAlpha: 0 });
+        model.step(pulse);
+        assert.deepEqual(model.state(), newmark);
+
+        model.initialize({ ...start, hhtAlpha: -1 / 3 });
+        model.step(pulse);
+        const peak = model.state();
+        // At alpha = -1/3, beta = 4/9 and gamma = 5/6.
+        const a = (2 / 3) * 6 / (1 + (2 / 3) * 400 * dt * dt * (4 / 9));
+        near(peak.time, dt);
+        near(peak.acceleration[0], a);
+        near(peak.velocity[0], (5 / 6) * dt * a);
+        near(peak.displacement[0], (4 / 9) * dt * dt * a);
+        for (const hhtAlpha of [-1 / 3 - 1e-12, 1e-12, NaN, Infinity, "-0.2", null]) {
+            assert.throws(() => model.initialize({ ...start, hhtAlpha }), RangeError);
+        }
+        assert.throws(() => model.initialize({ ...start, hhtAlpha: -0.2, dt: 0 }), RangeError);
+        assert.throws(() => model.step([Number.MAX_VALUE, 0, 0]), RangeError);
+        assert.deepEqual(model.state(), peak);
+        model.step(rest);
+        const next = model.state();
+        near(next.time, 2 * dt);
+        near(next.acceleration[0] + 400 * (2 * next.displacement[0] + peak.displacement[0]) / 3, 6 / 3);
+    }
     await assert.rejects(createDynamics(module, { nodes, tetrahedra, modes: 4 }));
 }
 
@@ -863,6 +897,24 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.deepEqual(first, second);
     assert.throws(() => model.expand(force.slice(1)));
     assert.throws(() => model.projectLoad([force]));
+    // Free axial vibration at 10 rad/s. Newmark conserves mechanical energy
+    // and HHT dissipates it for this coarse step without Rayleigh damping.
+    const axialEnergy = hhtAlpha => {
+        const rest = new Float64Array(6);
+        model.initialize({ dt: 0.2, displacement: equilibrium.real, load: rest, hhtAlpha });
+        for (let i = 0; i < 20; i++) model.step(rest);
+        const { time, displacement, velocity } = model.state();
+        near(time, 4);
+        const [left, right] = model.expand(displacement);
+        assert.deepEqual(left, right);
+        return velocity[0] ** 2 + 100 * displacement[0] ** 2;
+    };
+    near(axialEnergy(0), 0.01);
+    const damped = axialEnergy(-0.2);
+    assert.ok(damped > 0 && damped < 0.005);
+    const last = model.state();
+    assert.throws(() => model.initialize({ dt: 0.2, hhtAlpha: -0.4 }), RangeError);
+    assert.deepEqual(model.state(), last);
     await assert.rejects(createAssembly(module, { parts: [{...part(1), connect: [0, 1, 2, 3, 4, 4]}] }));
     await assert.rejects(createAssembly(module, { parts: [{...part(1), boundary: [0, 1, 2, 3, 4, 6]}] }));
 }

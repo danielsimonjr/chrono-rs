@@ -717,11 +717,14 @@ function dynamicsApi(wasm, dofs, modes, loads, values = modes ? geometryResult(w
             const data = geometryResult(wasm, wasm.motion_harmonic(frequency, alpha, beta));
             return { real: data.subarray(0, dofs), imaginary: data.subarray(dofs) };
         },
-        initialize({ dt, alpha = 0, beta = 0, retain = 0, displacement = zero, velocity = zero, load = loads }) {
+        initialize({ dt, alpha = 0, beta = 0, hhtAlpha = 0, retain = 0,
+            displacement = zero, velocity = zero, load = loads }) {
             check([dt, alpha, beta].every(Number.isFinite) && Number.isInteger(retain) && retain >= 0 && retain <= modes);
+            check(Number.isFinite(hhtAlpha) && hhtAlpha >= -1 / 3 && hhtAlpha <= 0);
             check([displacement, velocity, load].every(v => v?.length === dofs));
             motionInput(wasm, displacement, velocity, load);
-            check(wasm.motion_start(dt, alpha, beta, retain));
+            check(hhtAlpha === 0 ? wasm.motion_start(dt, alpha, beta, retain)
+                : wasm.motion_start_hht(dt, alpha, beta, retain, hhtAlpha));
         },
         step(load = loads) {
             check(load?.length === dofs);
