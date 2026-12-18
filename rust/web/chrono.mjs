@@ -1721,6 +1721,35 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(id >= 0);
         return id;
     }
+    // Wheel shafts are left/right pairs in axle order. Copy each returned ID
+    // before another installation replaces the Wasm handle table.
+    function addDriveline(model, chassis, axles) {
+        const code = ["hmmwv", "mrole"].indexOf(model);
+        const n = axles?.length;
+        check(code >= 0 && [2, 4, 6, 8].includes(n) && (code === 1 || n <= 4));
+        const ids = Array.from({ length: n }, (_, i) => index(axles[i], counts.shafts));
+        check(new Set(ids).size === n);
+        while (ids.length < 8) ids.push(0);
+        check(wasm.driveline_add(code, index(chassis, counts.bodies), n, ...ids));
+        const handles = field => {
+            const result = [];
+            for (let i = 0; i < 7; i++) {
+                const id = wasm.driveline_id(field, i);
+                if (id < 0) break;
+                result.push(id);
+            }
+            return result;
+        };
+        const hangOn = wasm.driveline_id(7, 0);
+        const driveline = {
+            drive: wasm.driveline_id(0, 0), branches: handles(1), carriers: handles(2),
+            groups: handles(3), differentials: handles(4), locks: handles(5),
+            gears: handles(6), hangOn: hangOn < 0 ? undefined : hangOn,
+        };
+        counts.shafts = wasm.shaft_count();
+        counts.links = wasm.shaft_link_count();
+        return driveline;
+    }
     return {
         world, train,
         get time() { return world.time; },
@@ -1740,27 +1769,24 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [input, output, ...housing] = sample(wasm.gearbox_read, 5, index(id, 2 ** 31));
             return { input, output, housing };
         },
-        // Axle shafts and spindle torques use FL, FR, RL, RR order.
-        // Differential and lock IDs use centre, front, rear order.
+        addDriveline,
         addHmmwv4WD(chassis, axles) {
             check(axles?.length === 4);
-            const ids = Array.from(axles, shaft => index(shaft, counts.shafts));
-            check(new Set(ids).size === 4);
-            const gear = wasm.hmmwv_4wd(index(chassis, counts.bodies), ...ids);
-            check(gear >= 0);
-            const drive = counts.shafts, center = counts.links;
-            counts.shafts += 5;
-            counts.links += 6;
-            return {
-                drive, branches: [drive + 1, drive + 2], carriers: [drive + 3, drive + 4],
-                differentials: [center, center + 2, center + 4],
-                locks: [center + 1, center + 3, center + 5], gears: [gear, gear + 1],
-            };
+            const { drive, branches, carriers, differentials, locks, gears } = addDriveline("hmmwv", chassis, axles);
+            return { drive, branches, carriers, differentials, locks, gears };
         },
         spindleTorques(driveline) {
-            check(driveline?.differentials?.length === 3 && driveline.locks?.length === 3);
-            return [1, 2].flatMap(i => sample(wasm.spindle_torque, 2,
-                index(driveline.differentials[i], counts.links), index(driveline.locks[i], counts.links)));
+            const n = driveline?.gears?.length;
+            check([1, 2, 3, 4].includes(n));
+            // Center and group links precede the axle differentials and clutches.
+            const start = n === 1 ? 0 : n === 4 ? 3 : 1;
+            check(driveline.differentials?.length === start + n && driveline.locks?.length === start + n);
+            const torques = [];
+            for (let i = start; i < start + n; i++) {
+                torques.push(...sample(wasm.spindle_torque, 2,
+                    index(driveline.differentials[i], counts.links), index(driveline.locks[i], counts.links)));
+            }
+            return torques;
         },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));

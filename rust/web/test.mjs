@@ -498,6 +498,43 @@ for (const angled of [false, true]) {
     assert.deepEqual(replay.checkpoint(), sim.checkpoint());
 }
 
+for (const model of ["hmmwv", "mrole"]) {
+    for (const n of model === "hmmwv" ? [2, 4] : [2, 4, 6, 8]) {
+        const sim = await createShaftCoupledSystem(module);
+        const chassis = sim.world.addBody({ fixed: true });
+        const wheels = Array.from({ length: n }, (_, i) => sim.train.addShaft({ inertia: 1 + i }));
+        assert.throws(() => sim.addDriveline("unknown", chassis, wheels), RangeError);
+        assert.throws(() => sim.addDriveline(model, chassis, wheels.slice(1)), RangeError);
+        if (n > 4) assert.throws(() => sim.addDriveline("hmmwv", chassis, wheels), RangeError);
+        const drive = sim.addDriveline(model, chassis, wheels);
+        const axles = n / 2;
+        assert.equal(drive.branches.length, axles);
+        assert.equal(drive.carriers.length, axles);
+        assert.equal(drive.gears.length, axles);
+        assert.equal(drive.groups.length, n === 8 ? 2 : 0);
+        assert.equal(drive.differentials.length, axles + Number(n > 2) + drive.groups.length);
+        assert.equal(drive.locks.length, drive.differentials.length);
+        assert.equal(drive.hangOn !== undefined, n === 6);
+        if (n === 2) assert.equal(drive.branches[0], drive.drive);
+        if (n === 6) sim.train.setModulation(drive.hangOn, 1);
+        sim.train.setTorque(drive.drive, 10);
+        sim.step(0.01);
+        const torques = sim.spindleTorques(drive);
+        assert.equal(torques.length, n);
+        assert.ok(torques.some(t => Math.abs(t) > 0.01));
+        // Spindle torque opposes the axle shaft's change in angular momentum.
+        wheels.forEach((id, i) => near(torques[i] * 0.01, -(1 + i) * sim.train.state(id).speed));
+        const replay = await createShaftCoupledSystem(module);
+        replay.restore(sim.checkpoint());
+        assert.deepEqual(replay.spindleTorques(drive), torques);
+        for (const system of [sim, replay]) {
+            for (const lock of drive.locks) system.train.setModulation(lock, 1);
+            system.step(0.01);
+        }
+        assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+    }
+}
+
 const train = await createShaftSystem(module);
 train.addShaft({ inertia: 1, torque: 5 });
 train.addShaft({ inertia: 1 });

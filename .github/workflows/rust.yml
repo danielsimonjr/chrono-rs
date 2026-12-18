@@ -67,6 +67,8 @@ jobs:
           node capsule.mjs > ../capsule.csv
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
+          node mrole.mjs chrono_rs.wasm ../mrole.bin > ../mrole.csv
+          (cd .. && cargo run --locked --example mrole -- mrole.bin mrole.csv)
           node driveline.mjs chrono_rs.wasm ../driveline.bin > ../driveline.csv
           (cd .. && cargo run --locked --example driveline -- driveline.bin driveline.csv)
           node gearbox.mjs chrono_rs.wasm ../gearbox.bin > ../gearbox.csv

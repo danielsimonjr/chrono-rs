@@ -1,5 +1,5 @@
 //! Reaction signs follow ChShaftsDriveline4WD::GetSpindleTorque.
-use super::Driveline4WD;
+use super::{Driveline4WD, ShaftDriveline};
 use crate::shaft::{checkpoint::Train, Link};
 
 /// Signed torque at one spindle (N·m) after a successful solve. The axle
@@ -42,44 +42,74 @@ pub fn spindle_torque(
     torque.is_finite().then_some(torque)
 }
 
+fn axle_torques(train: &Train, differential: usize, clutch: usize) -> Option<[f64; 2]> {
+    Some([
+        spindle_torque(train, differential, clutch, false)?,
+        spindle_torque(train, differential, clutch, true)?,
+    ])
+}
+
+impl ShaftDriveline {
+    /// Left then right spindle torques (N·m) for each driven axle in assembly order.
+    pub fn spindle_torques(&self, train: &Train) -> Option<Vec<f64>> {
+        let axles = self.gears.len();
+        // Only wheel differentials contribute. The center and any group
+        // differentials precede them. The 6WD hang-on clutch is separate.
+        let first = match axles {
+            1 => 0,
+            2 | 3 => 1,
+            4 => 3,
+            _ => return None,
+        };
+        if self.differentials.len() != first + axles || self.locks.len() != first + axles {
+            return None;
+        }
+        let mut torques = Vec::with_capacity(2 * axles);
+        for i in first..first + axles {
+            torques.extend(axle_torques(train, self.differentials[i], self.locks[i])?);
+        }
+        Some(torques)
+    }
+}
+
 impl Driveline4WD {
     /// Front-left, front-right, rear-left and rear-right spindle torques (N·m).
     pub fn spindle_torques(&self, train: &Train) -> Option<[f64; 4]> {
-        let axle = |index, right| {
-            spindle_torque(train, self.differentials[index], self.locks[index], right)
-        };
-        Some([
-            axle(1, false)?,
-            axle(1, true)?,
-            axle(2, false)?,
-            axle(2, true)?,
-        ])
+        let [fl, fr] = axle_torques(train, self.differentials[1], self.locks[1])?;
+        let [rl, rr] = axle_torques(train, self.differentials[2], self.locks[2])?;
+        Some([fl, fr, rl, rr])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaft::Shaft;
+    use crate::{
+        coupled::Couplings,
+        math::Vec3,
+        physics::{Body, System},
+        shaft::Shaft,
+    };
+
+    const SHAFT: Shaft = Shaft {
+        inertia: 1.,
+        angle: 0.,
+        speed: 0.,
+        torque: 0.,
+        fixed: false,
+    };
 
     fn axle(modulation: f64) -> Train {
-        let shaft = Shaft {
-            inertia: 1.,
-            angle: 0.,
-            speed: 0.,
-            torque: 0.,
-            fixed: false,
-        };
         Train {
             shafts: vec![
                 Shaft {
                     torque: 6.,
-                    ..shaft
+                    ..SHAFT
                 },
-                Shaft { speed: 1., ..shaft },
+                Shaft { speed: 1., ..SHAFT },
                 Shaft {
                     speed: -1.,
-                    ..shaft
+                    ..SHAFT
                 },
             ],
             links: vec![
@@ -113,12 +143,44 @@ mod tests {
     }
 
     #[test]
+    fn mrole_layouts_report_only_wheel_links_in_axle_order() {
+        let mut world = System::new(Vec3::ZERO);
+        let chassis = world.add_body(Body::new(10., Vec3::ZERO).unwrap());
+        for wheels in [2, 4, 6, 8] {
+            let mut train = Train {
+                shafts: vec![SHAFT; wheels],
+                ..Train::default()
+            };
+            let wheel_ids: Vec<_> = (0..wheels).collect();
+            let mut drive = ShaftDriveline::mrole(
+                &world,
+                &mut train,
+                &mut Couplings::default(),
+                chassis,
+                &wheel_ids,
+            )
+            .unwrap();
+            assert_eq!(drive.spindle_torques(&train), None);
+            // Mark reactions by the wheel shaft that receives them, independent
+            // of the center, group or hang-on link indices.
+            train.reactions = train
+                .links
+                .iter()
+                .map(|link| match *link {
+                    Link::Planetary { b, .. } if b < wheels => -(b as f64 + 0.5),
+                    Link::Clutch { a, .. } if a < wheels => 0.5,
+                    _ => 123.,
+                })
+                .collect();
+            let expected: Vec<_> = wheel_ids.iter().map(|&id| id as f64).collect();
+            assert_eq!(drive.spindle_torques(&train), Some(expected));
+            drive.locks.pop();
+            assert_eq!(drive.spindle_torques(&train), None);
+        }
+    }
+
+    #[test]
     fn four_wheel_order_excludes_center_reactions() {
-        use crate::{
-            coupled::Couplings,
-            math::Vec3,
-            physics::{Body, System},
-        };
         let mut train = axle(1.);
         train.shafts.push(train.shafts[1]);
         let mut world = System::new(Vec3::ZERO);
