@@ -1,0 +1,160 @@
+//! Static and linearized implicit analysis of axial-bar meshes.
+use crate::{
+    fea::{Error, Mesh},
+    linear::{CsrMatrix, LinearError},
+    math::Vec3,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnalysisError {
+    Mesh(Error),
+    Solve(LinearError),
+}
+impl From<Error> for AnalysisError {
+    fn from(e: Error) -> Self {
+        Self::Mesh(e)
+    }
+}
+impl From<LinearError> for AnalysisError {
+    fn from(e: LinearError) -> Self {
+        Self::Solve(e)
+    }
+}
+
+impl Mesh {
+    /// Linear small-displacement solve from the reference geometry. The supports
+    /// must remove all rigid and mechanism modes. Clears velocities, preserving time.
+    pub fn solve_static(&mut self) -> Result<(), AnalysisError> {
+        let mut reference = self.clone();
+        for n in &mut reference.nodes {
+            n.position = n.reference;
+            n.velocity = Vec3::ZERO;
+        }
+        reference.analyze(None)?;
+        self.nodes = reference.nodes;
+        Ok(())
+    }
+
+    /// One linearized implicit Euler step with lumped mass, following
+    /// ChTimestepperEulerImplicitLinearized. Requires a positive definite tangent.
+    pub fn step_implicit(&mut self, dt: f64) -> Result<(), AnalysisError> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep.into());
+        }
+        self.analyze(Some(dt))?;
+        self.time = time;
+        Ok(())
+    }
+
+    fn analyze(&mut self, step: Option<f64>) -> Result<(), AnalysisError> {
+        if !self.gravity.is_finite() {
+            return Err(Error::NonFinite.into());
+        }
+        let mut rhs = Vec::new();
+        let mut bases = Vec::new();
+        for n in &self.nodes {
+            if n.fixed {
+                bases.push(None);
+                continue;
+            }
+            if n.mass <= 0.0 {
+                return Err(Error::MasslessNode.into());
+            }
+            bases.push(Some(rhs.len()));
+            let f = n.load + self.gravity * n.mass;
+            let r = step.map_or(f, |dt| n.velocity * n.mass + f * dt);
+            rhs.extend([r.x, r.y, r.z]);
+        }
+        let mut entries = Vec::new();
+        for (id, bar) in self.bars.iter().enumerate() {
+            let h = if let Some(dt) = step {
+                // Damping is on the left hand side, evaluated at the new velocity.
+                let (axis, state) = bar.evaluate(&self.nodes)?;
+                let impulse = axis * (dt * bar.stiffness * (state.length - bar.rest));
+                for (node, sign) in [(bar.a, 1.), (bar.b, -1.)] {
+                    if let Some(base) = bases[node] {
+                        for (j, value) in [impulse.x, impulse.y, impulse.z].into_iter().enumerate()
+                        {
+                            rhs[base + j] += sign * value;
+                        }
+                    }
+                }
+                self.krm(id, dt * dt, dt, 1.)?
+            } else {
+                self.krm(id, 1., 0., 0.)?
+            };
+            let global =
+                |i: usize| bases[if i < 3 { bar.a } else { bar.b }].map(|base| base + i % 3);
+            for (i, row) in h.iter().enumerate() {
+                let Some(r) = global(i) else { continue };
+                for (j, &value) in row.iter().enumerate() {
+                    if let Some(c) = global(j) {
+                        if value != 0. {
+                            entries.push((r, c, value));
+                        }
+                    }
+                }
+            }
+        }
+        let matrix = CsrMatrix::from_triplets(rhs.len(), entries)?;
+        let x = matrix.solve(&rhs, 1e-11, 2 * rhs.len() + 10)?;
+        let mut next = self.nodes.clone();
+        for (n, base) in next.iter_mut().zip(bases) {
+            let Some(i) = base else { continue };
+            let value = Vec3::new(x[i], x[i + 1], x[i + 2]);
+            if let Some(dt) = step {
+                n.velocity = value;
+                n.position += value * dt;
+            } else {
+                n.position += value;
+            }
+            if !n.position.is_finite() || !n.velocity.is_finite() {
+                return Err(Error::NonFinite.into());
+            }
+        }
+        for bar in &self.bars {
+            bar.evaluate(&next)?;
+        }
+        self.nodes = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn static_tripod_and_restart() {
+        let mut m = Mesh::default();
+        let i = m.add_node(Vec3::ZERO, false).unwrap();
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let a = m.add_node(-axis, true).unwrap();
+            m.add_bar(i, a, 0.01, 1000., 1e6, 0.).unwrap();
+        }
+        let load = Vec3::new(1., 2., 3.);
+        m.set_load(i, load).unwrap();
+        for _ in 0..2 {
+            m.solve_static().unwrap();
+            assert!((m.node(i).unwrap().position - load / 10000.).norm() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn implicit_mass_damping_and_stiffness() {
+        let mut m = Mesh::default();
+        m.add_node(Vec3::ZERO, true).unwrap();
+        m.add_node(Vec3::X, false).unwrap();
+        m.add_bar(0, 1, 1., 2., 100., 0.1).unwrap();
+        m.set_load(1, Vec3::X * 3.).unwrap();
+        m.step_implicit(0.1).unwrap();
+        // M + hC + h²K = 1 + 1 + 1
+        assert!((m.node(1).unwrap().velocity.x - 0.1).abs() < 1e-14);
+        m.step_implicit(0.1).unwrap();
+        assert!((m.node(1).unwrap().position.x - 1.02).abs() < 1e-14);
+        // The transverse directions have no static restraint.
+        assert!(m.solve_static().is_err());
+        assert_eq!(m.time(), 0.2);
+        assert_eq!(m.node(1).unwrap().position.x, 1.02);
+    }
+}

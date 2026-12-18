@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem } from "./chrono.mjs";
+import { createSystem, createMesh } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -45,4 +45,47 @@ sys.addBody({fixed: true, radius: 1});
 sys.addBody({position: [1.99, 0, 0], radius: 1});
 sys.step(0.001);
 near(sys.state(1).velocity[0], 0.1);
+
+const mesh = await createMesh(module);
+const mat = { area: 0.01, density: 1000, young: 1e6 };
+const p = mesh.addNode([0, 0, 0]);
+for (const anchor of [[-1, 0, 0], [0, -1, 0], [0, 0, -1]]) {
+    mesh.addBar(p, mesh.addNode(anchor, true), mat);
+}
+mesh.setLoad(p, [1, 2, 3]);
+mesh.solveStatic();
+near(mesh.node(p).position[2], 0.0003);
+near(mesh.bar(2).mass, 10);
+assert.throws(() => mesh.node(2 ** 32), RangeError);
+mesh.reset();
+mesh.addNode([0, 0, 0], true);
+mesh.addNode([1, 0, 0]);
+mesh.addBar(0, 1, { area: 1, density: 2, young: 100, damping: 0.1 });
+mesh.setLoad(1, [3, 0, 0]);
+mesh.step(0.1, "implicit");
+near(mesh.node(1).velocity[0], 0.1);
+near(mesh.bar(0).force, 2);
+assert.throws(() => mesh.solveStatic(), RangeError);
+near(mesh.time, 0.1);
+mesh.step(0.01);
+near(mesh.node(1).velocity[0], 0.11);
+
+sys.reset([0, 0, -9.81]);
+const sensor = sys.addBody();
+sys.setAngularVelocity(sensor, [0, 0, 2]);
+const imu = sys.imu(sensor, [0, 0, 0], [0, 0, 0], [1, 0, 0]);
+near(imu.accelerometer[0], -4);
+near(imu.accelerometer[2], 9.81);
+near(imu.gyroscope[2], 2);
+const ref = [-89, 43, 260];
+const gps = sys.toGps([123, 456, 7], ref);
+near(gps[2], 267);
+assert.ok(Math.abs(sys.fromGps(gps, ref)[0] - 123) < 1e-8);
+const engine = { maxTorque: 400, maxPower: 100000, maxSpeed: 500 };
+const cvt = { speedStart: 10, ratioStart: 0.25, speedEnd: 100, ratioEnd: 1, efficiency: 0.9 };
+near(sys.drive(engine, cvt, 10, 0.5, "reverse").shaftTorque, -720);
+assert.throws(() => sys.drive(engine, cvt, 10, 0.5, "invalid"), RangeError);
+const tire = sys.tireContact(0.05, [4.2, 0, 0], 10, 0.8);
+near(tire.force[2], 29000);
+near(tire.moment[1], -435);
 console.log("WebAssembly simulation checks passed");

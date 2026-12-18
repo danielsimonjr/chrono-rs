@@ -1,0 +1,203 @@
+//! Ideal, instantaneous readings following ChGPSSensor and ChIMUSensor.
+//! GPS triples contain longitude (degrees), latitude (degrees), altitude (m).
+//! Local Cartesian coordinates are in metres. Like ChGPSUtils, this spherical
+//! approximation is for local motion away from the poles.
+
+use crate::math::{Frame, Vec3};
+use crate::physics::Body;
+
+pub const EARTH_RADIUS: f64 = 6_371_000.0;
+
+fn wrap_longitude(degrees: f64) -> f64 {
+    let degrees = degrees % 360.0;
+    if degrees > 180.0 {
+        degrees - 360.0
+    } else if degrees < -180.0 {
+        degrees + 360.0
+    } else {
+        degrees
+    }
+}
+
+pub fn cartesian_to_gps(coords: Vec3, reference: Vec3) -> Vec3 {
+    let lat = reference.y + (coords.y / EARTH_RADIUS).to_degrees();
+    let lon = reference.x + (coords.x / (EARTH_RADIUS * lat.to_radians().cos())).to_degrees();
+    Vec3::new(wrap_longitude(lon), lat, reference.z + coords.z)
+}
+
+/// Use the shortest longitude difference, including across the antimeridian.
+pub fn gps_to_cartesian(coords: Vec3, reference: Vec3) -> Vec3 {
+    let longitude_delta = wrap_longitude(coords.x - reference.x);
+    Vec3::new(
+        longitude_delta.to_radians() * (EARTH_RADIUS * coords.y.to_radians().cos()),
+        (coords.y - reference.y).to_radians() * EARTH_RADIUS,
+        coords.z - reference.z,
+    )
+}
+
+// ChGPSUtils uses the reference triple as both the numeric origin and the
+// longitude/latitude defining the local east, north and up axes.
+fn enu_axes(reference: Vec3) -> (Vec3, Vec3, Vec3) {
+    let (slon, clon) = reference.x.to_radians().sin_cos();
+    let (slat, clat) = reference.y.to_radians().sin_cos();
+    (
+        Vec3::new(-slon, clon, 0.),
+        Vec3::new(-slat * clon, -slat * slon, clat),
+        Vec3::new(clat * clon, clat * slon, slat),
+    )
+}
+
+/// Chrono's Cartesian2ENU transform using the reference triple as the origin.
+pub fn cartesian_to_enu(coords: Vec3, reference: Vec3) -> Vec3 {
+    let (east, north, up) = enu_axes(reference);
+    let d = coords - reference;
+    Vec3::new(east.dot(d), north.dot(d), up.dot(d))
+}
+
+pub fn enu_to_cartesian(coords: Vec3, reference: Vec3) -> Vec3 {
+    let (east, north, up) = enu_axes(reference);
+    reference + coords.x * east + coords.y * north + coords.z * up
+}
+
+pub fn gps_to_enu(coords: Vec3, reference: Vec3) -> Vec3 {
+    cartesian_to_enu(gps_to_cartesian(coords, reference), reference)
+}
+
+pub fn enu_to_gps(coords: Vec3, reference: Vec3) -> Vec3 {
+    cartesian_to_gps(enu_to_cartesian(coords, reference), reference)
+}
+
+/// GPS position at a body-local antenna offset.
+pub fn gps(body: &Body, offset: Vec3, reference: Vec3) -> Vec3 {
+    cartesian_to_gps(body.position + body.orientation.rotate(offset), reference)
+}
+
+/// Angular velocity in the body's local axes in rad/s.
+pub fn gyroscope(body: &Body) -> Vec3 {
+    body.orientation.conjugate().rotate(body.angular_velocity)
+}
+
+/// Single keyframe following ChAccelerometerSensor::PushKeyFrame (m/s²).
+/// Offset is body-local. Supply center acceleration, angular acceleration
+/// and gravity in world axes. Chrono subtracts body-rotated gravity from
+/// the world acceleration of the point.
+pub fn accelerometer(
+    body: &Body,
+    offset: Vec3,
+    acceleration: Vec3,
+    angular_acceleration: Vec3,
+    gravity: Vec3,
+) -> Vec3 {
+    let r = body.orientation.rotate(offset);
+    let w = body.angular_velocity;
+    acceleration + angular_acceleration.cross(r) + w.cross(w.cross(r))
+        - body.orientation.rotate(gravity)
+}
+
+/// ChFilterMagnetometerUpdate dipole model in gauss, at a world-space sensor pose.
+pub fn magnetometer(pose: Frame, reference: Vec3) -> Vec3 {
+    let position = cartesian_to_gps(pose.position, reference);
+    let (sin_lat, cos_lat) = position.y.to_radians().sin_cos();
+    let (sin_pole, cos_pole) = 80.65_f64.to_radians().sin_cos();
+    let (sin_lon, cos_lon) = (position.x + 72.68).to_radians().sin_cos();
+    let cos_theta = (cos_lat * cos_pole + sin_lat * sin_pole * cos_lon).clamp(-1., 1.);
+    let sin_theta = (1. - cos_theta * cos_theta).sqrt();
+    let q = EARTH_RADIUS / (EARTH_RADIUS + position.z);
+    let field = 0.305 * q.powi(3).abs();
+    // Resolve the dipole components directly. At the pole the horizontal
+    // component vanishes, so the azimuth can be chosen arbitrarily.
+    let horizontal = field * sin_theta;
+    let sin_beta = if sin_theta == 0. {
+        0.
+    } else {
+        let bearing = if cos_theta > sin_pole {
+            sin_lon
+        } else {
+            cos_lon
+        };
+        (bearing * cos_pole / sin_theta).clamp(-1., 1.)
+    };
+    pose.rotation.rotate(Vec3::new(
+        horizontal * (1. - sin_beta * sin_beta).sqrt(),
+        horizontal * sin_beta,
+        2. * field * cos_theta,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+    use core::f64::consts::FRAC_PI_2;
+
+    fn near(actual: Vec3, expected: Vec3) {
+        let d = actual - expected;
+        assert!(
+            d.x.abs() < 1e-9 && d.y.abs() < 1e-9 && d.z.abs() < 1e-9,
+            "{actual:?} != {expected:?}"
+        );
+    }
+
+    #[test]
+    fn gps_conversion() {
+        // Original cases and per-component tolerance from utest_SEN_gps.cpp.
+        for v in [0., -100., 100.] {
+            let original = Vec3::new(v, v, v);
+            let mut point = original;
+            for reference in [
+                Vec3::ZERO,
+                Vec3::new(-75., 70., 500.),
+                Vec3::new(20., -60., -200.),
+            ] {
+                point = gps_to_cartesian(cartesian_to_gps(point, reference), reference);
+                near(point, original);
+                near(
+                    enu_to_cartesian(cartesian_to_enu(original, reference), reference),
+                    original,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn antenna_crosses_antimeridian() {
+        let mut body = Body::new(1., Vec3::Z).unwrap();
+        body.orientation = Quat::from_axis_angle(Vec3::Z, -FRAC_PI_2);
+        let reference = Vec3::new(179., 0., 42.);
+        let offset = Vec3::Y * (2_f64.to_radians() * EARTH_RADIUS);
+        let reading = gps(&body, offset, reference);
+        near(reading, Vec3::new(-179., 0., 43.));
+        near(
+            gps_to_cartesian(reading, reference),
+            Vec3::X * offset.y + Vec3::Z,
+        );
+    }
+
+    #[test]
+    fn rotating_body_readings() {
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        let gravity = -9.81 * Vec3::Z;
+        near(
+            accelerometer(&body, Vec3::ZERO, gravity, Vec3::ZERO, gravity),
+            Vec3::ZERO,
+        );
+        body.orientation = Quat::from_axis_angle(Vec3::X, FRAC_PI_2);
+        body.angular_velocity = 2. * Vec3::Z;
+        near(gyroscope(&body), 2. * Vec3::Y);
+        near(
+            accelerometer(&body, Vec3::X, Vec3::ZERO, Vec3::Z, gravity),
+            Vec3::new(-4., -8.81, 0.),
+        );
+    }
+
+    #[test]
+    fn magnetic_field_scales_with_inverse_cube_of_radius() {
+        let reference = Vec3::new(17.32, 90., 0.);
+        near(magnetometer(Frame::IDENTITY, reference), 0.305 * Vec3::X);
+        let elevated = Frame::new(
+            EARTH_RADIUS * Vec3::Z,
+            Quat::from_axis_angle(Vec3::Z, FRAC_PI_2),
+        );
+        near(magnetometer(elevated, reference), (0.305 / 8.) * Vec3::Y);
+    }
+}

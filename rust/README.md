@@ -39,6 +39,38 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
 
+### Truss analysis
+
+Use an independent mesh for pin-jointed bars. This example loads a node restrained in all three directions.
+
+```js
+import { createMesh } from "./chrono.mjs";
+const mesh = await createMesh(await (await fetch("./chrono_rs.wasm")).arrayBuffer());
+const joint = mesh.addNode([0, 0, 0]);
+for (const point of [[-1, 0, 0], [0, -1, 0], [0, 0, -1]]) {
+    const support = mesh.addNode(point, true);
+    mesh.addBar(joint, support, { area: 0.01, density: 1000, young: 1e6 });
+}
+mesh.setLoad(joint, [1, 2, 3]);
+mesh.solveStatic();
+console.log(mesh.node(joint).position); // [0.0001, 0.0002, 0.0003] m
+```
+
+Use SI units. Optional bar `damping` is the stiffness-proportional coefficient in seconds. Loads persist until replaced. `bar(i)` reports length, restLength, force, strain, stress and mass. Force includes damping and is positive in tension. Stress is elastic.
+
+`solveStatic()` computes linear displacements from the reference shape and zeros velocities. Restrain all mechanisms before solving. For dynamics, use `step(dt)` for explicit internal forces or `step(dt, "implicit")` for a single linearized implicit Euler step. The sparse solver requires a symmetric positive definite matrix. Buckling or insufficient supports can cause failure. Failed solves preserve the mesh state. Each mesh has its own clock and gravity, with no automatic rigid-body coupling.
+
+### Vehicle and sensor calculations
+
+The following methods on a system return measurements or force estimates. They do not automatically apply loads.
+
+- `toGps(position, reference)` and `fromGps(gps, reference)` convert between local metres and longitude, latitude in degrees and altitude in metres. Use a nearby reference away from the poles.
+- `imu(id, acceleration, angularAcceleration, offset)` takes world accelerations and an optional body-local offset. The gyroscope reads local rad/s. The accelerometer follows Chrono's convention of subtracting body-rotated gravity from world point acceleration.
+- `tireContact(depth, velocity, omega, mu)` returns HMMWV Fiala tire force and moment in contact coordinates. Supply penetration in metres, contact-frame velocity in m/s, angular speed in rad/s and road friction.
+- `drive(engine, cvt, shaftSpeed, throttle, mode)` computes instantaneous motor speed, motor torque, shaft torque and ratio. Supply engine limits `maxTorque`, `maxPower`, `maxSpeed` in N·m, W and rad/s. Supply CVT fields `speedStart`, `ratioStart`, `speedEnd`, `ratioEnd` and `efficiency`. Speeds are in rad/s. Modes are "forward", "neutral" and "reverse".
+
+Run `node test.mjs chrono_rs.wasm` from the unpacked binary distribution to verify the module.
+
 ## Rust users
 
 Add a path dependency on the repository's `rust` directory, then use the native API directly.
@@ -59,11 +91,14 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Dynamics uses pairwise frictionless sphere contact with a linear penalty law. |
+| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sweep-and-prune filters candidates for frictionless sphere contact with a linear penalty law. Dense overlaps may require quadratic storage. |
 | physics | Rigid bodies, forces, torques, spring dampers and center constraints | Diagonal local inertia. Guides leave rotation free. Distance constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR with sparse scalar rows | Diagonal inverse mass, no friction cones. |
 | timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
+| fea, linear | Axial bars, lumped mass, static and dynamic analysis, sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. No beams or shells. |
+| chrono_vehicle | Simple engine, CVT, torque split, Fiala contact | Individual models. Terrain queries and full vehicle assembly remain external. |
+| chrono_sensor | GPS, IMU, magnetometer | Instantaneous ideal measurements without noise, delay or rendering. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 
-The remaining core APIs, finite elements, optional modules such as vehicles, fluids, sensors, visualization and GPU backends, and existing language bindings still use C++. Keep using the original build for those features.
+Other core APIs and finite elements, full vehicle and sensor systems, fluids, visualization, GPU backends and existing language bindings still use C++. Keep using the original build for those features.

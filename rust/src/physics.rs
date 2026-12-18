@@ -1,6 +1,7 @@
 //! Rigid bodies with principal-axis inertia, linear spring dampers and
 //! frictionless sphere contacts. Quantities are in world coordinates unless noted.
 
+use crate::broadphase::Sweep;
 use crate::geometry::sphere_sphere;
 use crate::math::{Quat, Vec3};
 
@@ -189,6 +190,7 @@ pub struct System {
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Vec<Body>,
+    sweep: Sweep,
 }
 
 impl Default for System {
@@ -208,6 +210,7 @@ impl System {
             springs: Vec::new(),
             time: 0.0,
             next: Vec::new(),
+            sweep: Sweep::default(),
         }
     }
 
@@ -266,26 +269,18 @@ impl System {
     }
 
     fn apply_contacts(&mut self) {
-        for i in 0..self.next.len() {
+        for &(i, j) in self.sweep.candidates(&self.next) {
             let (before, after) = self.next.split_at_mut(i);
             let a = &mut after[0];
-            if a.radius == 0.0 {
-                continue;
-            }
-            for b in before {
-                if b.radius == 0.0 || (a.fixed && b.fixed) {
-                    continue;
-                }
-                if let Some(c) = sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0) {
-                    // ChContactSMC normal Hooke model, clamped to exclude adhesion.
-                    let speed = c.normal.dot(b.velocity - a.velocity);
-                    let magnitude =
-                        -self.contact_stiffness * c.depth - self.contact_damping * speed;
-                    if magnitude > 0.0 {
-                        let force = c.normal * magnitude;
-                        a.force -= force;
-                        b.force += force;
-                    }
+            let b = &mut before[j];
+            if let Some(c) = sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0) {
+                // ChContactSMC normal Hooke model, clamped to exclude adhesion.
+                let speed = c.normal.dot(b.velocity - a.velocity);
+                let magnitude = -self.contact_stiffness * c.depth - self.contact_damping * speed;
+                if magnitude > 0.0 {
+                    let force = c.normal * magnitude;
+                    a.force -= force;
+                    b.force += force;
                 }
             }
         }
