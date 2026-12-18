@@ -550,6 +550,54 @@ for (const tracked of [false, true]) {
     near(sim.train.state(axle).speed, 0);
 }
 
+{
+    const sim = await createShaftCoupledSystem(module);
+    const axles = [-2, -4].map(speed => sim.train.addShaft({ inertia: 1, speed }));
+    const before = sim.checkpoint();
+    assert.deepEqual(sim.trackBraking(0.75, 0.5), [1, 0.5]);
+    assert.deepEqual(sim.trackBraking(-0.25, 0.5), [0.5, 0.75]);
+    const simple = { Type: "TrackDriveline", Template: "SimpleTrackDriveline", "Differential Max Bias": 3 };
+    assert.equal(sim.simpleTrackBias(JSON.stringify(simple)), 3);
+    assert.throws(() => sim.simpleTrackBias("{}"), RangeError);
+    assert.deepEqual(sim.simpleTrack(axles, 80, 0.5, 3), { speed: -3, left: 30, right: 20 });
+    assert.deepEqual(sim.simpleTrack(axles, 80, -1, 3, true), { speed: -3, left: 60, right: -20 });
+    assert.throws(() => sim.simpleTrack(axles, 80, 0, 0), RangeError);
+    assert.throws(() => sim.simpleTrack(axles, 80, 0, 1, 1), RangeError);
+    assert.throws(() => sim.trackBraking(NaN, 0), RangeError);
+    assert.deepEqual(sim.checkpoint(), before);
+}
+
+for (const ratio of [0.5, 0.25]) {
+    const sim = await createShaftCoupledSystem(module);
+    const chassis = sim.world.addBody({ fixed: true });
+    const axles = [1, 1].map(inertia => sim.train.addShaft({ inertia }));
+    const json = ratio === 0.5 ? undefined : JSON.stringify({
+        Name: "Test track", Type: "TrackDriveline", Template: "TrackDrivelineBDS",
+        "Driveshaft Inertia": 0.5, "Differential Box Inertia": 0.6, "Conical Gear Ratio": ratio,
+    });
+    assert.throws(() => sim.addTrackDriveline(chassis, [0, 0]), RangeError);
+    assert.throws(() => sim.addTrackDriveline(chassis, [0, 2]), RangeError);
+    assert.throws(() => sim.addTrackDriveline(chassis, axles, "{}"), RangeError);
+    const line = sim.addTrackDriveline(chassis, axles, json);
+    assert.equal(line.drive, 2);
+    assert.equal(line.gears.length, 1);
+    assert.throws(() => sim.sprocketTorques(line), RangeError);
+    sim.train.setModulation(line.locks[0], 1);
+    sim.train.setTorque(line.drive, 10);
+    sim.train.setTorque(axles[0], 2);
+    sim.step(0.01);
+    near(sim.train.state(line.carriers[0]).speed, -ratio * sim.train.state(line.drive).speed);
+    const lock = sim.train.reaction(line.locks[0]);
+    assert.ok(Math.abs(lock) > 0.1);
+    const [, left, right] = sim.train.planetaryTorques(line.differentials[0]);
+    const sprockets = sim.sprocketTorques(line);
+    near(sprockets[0], -left);
+    near(sprockets[1], -right);
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    assert.deepEqual(replay.sprocketTorques(line), sprockets);
+}
+
 for (const model of ["hmmwv", "mrole"]) {
     for (const n of model === "hmmwv" ? [2, 4] : [2, 4, 6, 8]) {
         const sim = await createShaftCoupledSystem(module);

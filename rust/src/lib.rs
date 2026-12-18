@@ -21,6 +21,7 @@ pub mod driver;
 pub mod driving;
 pub mod fea;
 pub mod field;
+mod flat_json;
 pub mod flex;
 pub mod fluid;
 pub mod fsi;

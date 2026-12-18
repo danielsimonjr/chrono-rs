@@ -12,6 +12,7 @@ use crate::{
 
 mod speeds;
 mod torque;
+pub mod track;
 pub use torque::spindle_torque;
 
 /// Shaft, link and coupling IDs for one four-wheel driveline.
@@ -83,10 +84,20 @@ pub struct ShaftDriveline {
 }
 
 struct Parameters {
+    shaft_inertia: f64,
+    box_inertia: f64,
     ratio: f64,
     axle_limit: f64,
     center_limit: f64,
 }
+
+const WHEELED: Parameters = Parameters {
+    shaft_inertia: 0.5,
+    box_inertia: 0.6,
+    ratio: -0.2,
+    axle_limit: 100.,
+    center_limit: 100.,
+};
 
 impl ShaftDriveline {
     /// Attach the HMMWV 2WD or 4WD driveline to two or four axle shafts.
@@ -100,18 +111,7 @@ impl ShaftDriveline {
         if !matches!(axles.len(), 2 | 4) {
             return None;
         }
-        Self::assemble(
-            world,
-            train,
-            couplings,
-            chassis,
-            axles,
-            Parameters {
-                ratio: -0.2,
-                axle_limit: 100.,
-                center_limit: 100.,
-            },
-        )
+        Self::assemble(world, train, couplings, chassis, axles, WHEELED)
     }
 
     /// Attach an mrole driveline. Supply two, four, six or eight distinct
@@ -126,19 +126,15 @@ impl ShaftDriveline {
         // src/chrono_models/vehicle/mrole/driveline/mrole_Driveline*WD.cpp
         let parameters = match axles.len() {
             2 => Parameters {
-                ratio: -0.2,
                 axle_limit: 1000.,
-                center_limit: 0.,
+                ..WHEELED
             },
-            4 | 6 => Parameters {
-                ratio: -0.2,
-                axle_limit: 100.,
-                center_limit: 100.,
-            },
+            4 | 6 => WHEELED,
             8 => Parameters {
                 ratio: -0.1,
                 axle_limit: 3000.,
                 center_limit: 5000.,
+                ..WHEELED
             },
             _ => return None,
         };
@@ -183,13 +179,12 @@ impl ShaftDriveline {
             vec![]
         };
 
-        // All these models use 0.6 kg m² differential boxes and 0.5 kg m²
-        // longitudinal shafts. Only the axle bevel gears have separate boxes.
+        // Only the axle bevel gears have separate differential boxes.
         for speed in speeds {
             let inertia = if carriers.contains(&train.shafts.len()) {
-                0.6
+                p.box_inertia
             } else {
-                0.5
+                p.shaft_inertia
             };
             train.shafts.push(Shaft {
                 inertia,

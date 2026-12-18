@@ -1,6 +1,6 @@
 //! Shaft driveline assembly for the coupled world and shaft train.
-use super::{coupled::COUPLINGS, shafts::TRAIN, WORLD};
-use crate::driveline::{self, ShaftDriveline};
+use super::{coupled::COUPLINGS, geometry::INPUT, shafts::TRAIN, WORLD};
+use crate::driveline::{self, track, ShaftDriveline};
 use std::cell::RefCell;
 
 thread_local! {
@@ -50,9 +50,72 @@ pub extern "C" fn driveline_add(
     let drive = wheels
         .get(..count)
         .and_then(|axles| install(model, chassis, axles));
+    save_ids(drive)
+}
+
+fn save_ids(drive: Option<ShaftDriveline>) -> bool {
     let success = drive.is_some();
     LAST.set(drive);
     success
+}
+
+/// Attach a tracked driveline using defaults (0) or a UTF-8 JSON
+/// specification from the input buffer (1).
+#[no_mangle]
+pub extern "C" fn track_add(chassis: usize, left: usize, right: usize, json: u32) -> bool {
+    let spec = match json {
+        0 => Some(track::TrackSpec::default()),
+        1 => {
+            INPUT.with_borrow(|bytes| track::TrackSpec::from_json(std::str::from_utf8(bytes).ok()?))
+        }
+        _ => None,
+    };
+    save_ids(spec.and_then(|spec| {
+        WORLD.with_borrow(|world| {
+            TRAIN.with_borrow_mut(|train| {
+                COUPLINGS.with_borrow_mut(|couplings| {
+                    spec.install(world, train, couplings, chassis, [left, right])
+                })
+            })
+        })
+    }))
+}
+
+fn field_at<const N: usize>(values: Option<[f64; N]>, field: usize) -> f64 {
+    values
+        .and_then(|v| v.get(field).copied())
+        .unwrap_or(f64::NAN)
+}
+
+#[no_mangle]
+pub extern "C" fn track_torque(differential: usize, side: usize) -> f64 {
+    TRAIN.with_borrow(|train| field_at(track::sprocket_torques(train, differential), side))
+}
+
+#[no_mangle]
+pub extern "C" fn track_braking(steering: f64, braking: f64, side: usize) -> f64 {
+    field_at(track::brake_inputs(steering, braking), side)
+}
+
+#[no_mangle]
+pub extern "C" fn track_simple(
+    left_speed: f64,
+    right_speed: f64,
+    torque: f64,
+    steering: f64,
+    bias: f64,
+    gyration: u32,
+    field: usize,
+) -> f64 {
+    let gyration = match gyration {
+        0 => false,
+        1 => true,
+        _ => return f64::NAN,
+    };
+    field_at(
+        track::simple_split([left_speed, right_speed], torque, steering, bias, gyration),
+        field,
+    )
 }
 
 /// Copy one ID from the latest assembly. Missing fields and indices return -1.
@@ -87,4 +150,11 @@ pub extern "C" fn spindle_torque(differential: usize, clutch: usize, right: u32)
     TRAIN.with_borrow(|train| {
         driveline::spindle_torque(train, differential, clutch, right).unwrap_or(f64::NAN)
     })
+}
+
+#[no_mangle]
+pub extern "C" fn track_bias() -> f64 {
+    INPUT
+        .with_borrow(|bytes| track::simple_bias(std::str::from_utf8(bytes).ok()?))
+        .unwrap_or(f64::NAN)
 }

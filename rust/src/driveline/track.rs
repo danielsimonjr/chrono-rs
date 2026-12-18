@@ -1,0 +1,120 @@
+//! Tracked vehicle steering following ChTrackDrivelineBDS and ChSimpleTrackDriveline.
+//! Axle shafts use negative speed for forward sprocket rotation.
+use super::{Parameters, ShaftDriveline};
+use crate::{
+    coupled::Couplings,
+    physics::System,
+    shaft::{checkpoint::Train, Link},
+};
+
+mod json;
+mod simple;
+pub use simple::{brake_inputs, simple_split};
+
+/// Read the differential torque bias for [simple_split] from a Chrono
+/// SimpleTrackDriveline description.
+pub fn simple_bias(text: &str) -> Option<f64> {
+    let fields = crate::flat_json::Object::parse(text)?;
+    if fields.part()? != ("TrackDriveline", "SimpleTrackDriveline") {
+        return None;
+    }
+    let bias = fields.number("Differential Max Bias")?;
+    (bias >= 1.).then_some(bias)
+}
+
+/// Brake differential steering parameters. The default is the M113.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackSpec {
+    /// Longitudinal driveshaft inertia in kg·m².
+    pub drive_inertia: f64,
+    /// Differential box inertia in kg·m².
+    pub box_inertia: f64,
+    /// Positive conical gear ratio. Installation supplies the axle sign.
+    pub ratio: f64,
+    /// Maximum torque transferred by the locking clutch, in N·m.
+    pub lock_limit: f64,
+}
+
+impl Default for TrackSpec {
+    fn default() -> Self {
+        Self {
+            drive_inertia: 0.5,
+            box_inertia: 0.6,
+            ratio: 0.5,
+            lock_limit: 100.,
+        }
+    }
+}
+
+impl TrackSpec {
+    pub fn valid(self) -> bool {
+        [self.drive_inertia, self.box_inertia, self.ratio]
+            .iter()
+            .all(|&v| v.is_finite() && v > 0.)
+            && self.lock_limit.is_finite()
+            && self.lock_limit >= 0.
+    }
+
+    /// Connect the chassis and two sprocket shafts (left, right). The
+    /// differential starts unlocked. Install the track brakes separately
+    /// with [crate::brake::BrakeSpec::install] and apply [brake_inputs].
+    pub fn install(
+        self,
+        world: &System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: usize,
+        axles: [usize; 2],
+    ) -> Option<ShaftDriveline> {
+        if !self.valid() {
+            return None;
+        }
+        ShaftDriveline::assemble(
+            world,
+            train,
+            couplings,
+            chassis,
+            &axles,
+            Parameters {
+                shaft_inertia: self.drive_inertia,
+                box_inertia: self.box_inertia,
+                ratio: -self.ratio,
+                axle_limit: self.lock_limit,
+                center_limit: 0.,
+            },
+        )
+    }
+}
+
+/// Left and right differential contributions in N·m. Chrono's
+/// GetSprocketTorque excludes the locking clutch and both service brakes.
+/// Use [ShaftDriveline::spindle_torques] to include the locking clutch.
+pub fn sprocket_torques(train: &Train, differential: usize) -> Option<[f64; 2]> {
+    let link = *train.links.get(differential)?;
+    let Link::Planetary { a, b, c, ratios } = link else {
+        return None;
+    };
+    if ratios != [-2., 1., 1.] || [a, b, c].iter().any(|&id| id >= train.shafts.len()) {
+        return None;
+    }
+    let [_, left, right] = link.planetary_torques(*train.reactions.get(differential)?)?;
+    Some([-left, -right])
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn m113_simple_driveline_bias() {
+        for json in [
+            include_str!("../../../data/vehicle/M113/driveline/M113_SimpleTrackDriveline.json"),
+            include_str!("../../../data/vehicle/M113_RS/driveline/M113_SimpleTrackDriveline.json"),
+        ] {
+            assert_eq!(super::simple_bias(json), Some(1.));
+            assert_eq!(super::simple_bias(&json.replace("1.0", "0.9")), None);
+            assert_eq!(
+                super::simple_bias(&json.replace("SimpleTrackDriveline", "TrackDrivelineBDS")),
+                None
+            );
+        }
+    }
+}

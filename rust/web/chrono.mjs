@@ -1726,16 +1726,24 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(Number.isFinite(limit));
         return limit;
     }
-    // Wheel shafts are left/right pairs in axle order. Copy each returned ID
-    // before another installation replaces the Wasm handle table.
+    function axleIds(axles, n) {
+        check(axles?.length === n);
+        const ids = Array.from({ length: n }, (_, i) => index(axles[i], counts.shafts));
+        check(new Set(ids).size === n);
+        return ids;
+    }
+    // Wheel shafts are left/right pairs in axle order.
     function addDriveline(model, chassis, axles) {
         const code = ["hmmwv", "mrole"].indexOf(model);
         const n = axles?.length;
         check(code >= 0 && [2, 4, 6, 8].includes(n) && (code === 1 || n <= 4));
-        const ids = Array.from({ length: n }, (_, i) => index(axles[i], counts.shafts));
-        check(new Set(ids).size === n);
+        const ids = axleIds(axles, n);
         while (ids.length < 8) ids.push(0);
         check(wasm.driveline_add(code, index(chassis, counts.bodies), n, ...ids));
+        return readDriveline();
+    }
+    // Copy the IDs before another installation replaces the Wasm handle table.
+    function readDriveline() {
         const handles = field => {
             const result = [];
             for (let i = 0; i < 7; i++) {
@@ -1775,6 +1783,35 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return { input, output, housing };
         },
         addDriveline,
+        addTrackDriveline(chassis, axles, json) {
+            index(chassis, counts.bodies);
+            const [left, right] = axleIds(axles, 2);
+            if (json !== undefined) writeText(wasm, json);
+            check(wasm.track_add(chassis, left, right, json !== undefined));
+            return readDriveline();
+        },
+        // ChTrackDrivelineBDS reports differential torque without the locking clutch.
+        sprocketTorques(line) {
+            check(line?.differentials?.length === 1);
+            return sample(wasm.track_torque, 2, index(line.differentials[0], counts.links));
+        },
+        trackBraking(steering, braking) {
+            return sample(wasm.track_braking, 2, steering, braking);
+        },
+        simpleTrackBias(json) {
+            writeText(wasm, json);
+            const bias = wasm.track_bias();
+            check(Number.isFinite(bias));
+            return bias;
+        },
+        // Query only. Apply the negative sprocket torques to the axle shafts if desired.
+        simpleTrack(axles, torque, steering, bias, gyration = false) {
+            check(typeof gyration === "boolean");
+            const [a, b] = axleIds(axles, 2);
+            const [speed, left, right] = sample(wasm.track_simple, 3, train.state(a).speed,
+                train.state(b).speed, torque, steering, bias, Number(gyration));
+            return { speed, left, right };
+        },
         // The brake shaft follows the body's local -Y axis for wheels and +Y
         // for tracks. Apply braking with train.setModulation(brake.clutch, value).
         addBrake(body, axle, spec) {
