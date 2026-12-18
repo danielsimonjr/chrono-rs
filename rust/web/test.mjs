@@ -370,6 +370,58 @@ train.step(0.1);
 near(Math.abs(train.reaction(clutch)), 0.2);
 assert.throws(() => train.setModulation(gear, 0), RangeError);
 assert.throws(() => train.planetaryTorques(gear), RangeError);
+assert.throws(() => train.freewheelState(clutch), RangeError);
+
+{
+    const wheel = await createShaftSystem(module);
+    const a = wheel.addShaft({ inertia: 1, torque: -4 });
+    const b = wheel.addShaft({ inertia: 1, fixed: true });
+    for (const bad of [null, [], { forward: 1 }, { pitch: -0.1 }, { pitch: Infinity }, { phase: NaN },
+        { teeth: 0 }, { teeth: 1.5 }, { teeth: 2 ** 53 }, { teeth: 4, pitch: 0 }]) {
+        assert.throws(() => wheel.addFreewheel(a, b, bad), RangeError);
+    }
+    assert.throws(() => wheel.addFreewheel(a, a), RangeError);
+    const jam = wheel.addFreewheel(a, b);
+    wheel.step(0.1);
+    near(wheel.state(a).speed, 0);
+    near(wheel.reaction(jam), 4);
+    wheel.setTorque(a, 4);
+    wheel.step(0.1);
+    near(wheel.state(a).speed, 0.4);
+    near(wheel.reaction(jam), 0);
+    near(wheel.freewheelState(jam).gap, 0);
+}
+
+for (const sign of [1, -1]) {
+    const wheel = await createShaftSystem(module);
+    const a = wheel.addShaft({ inertia: 1, speed: 6 * sign });
+    const b = wheel.addShaft({ inertia: 1, fixed: true });
+    const pitch = Math.PI / 8, phase = 0.05 * sign;
+    const spacing = sign > 0 ? { teeth: 16 } : { pitch };
+    const link = wheel.addFreewheel(a, b, { forward: sign > 0, ...spacing, phase });
+    wheel.step(0.1);
+    wheel.setTorque(a, -70 * sign);
+    wheel.step(0.1);
+    // The shaft has reversed from 0.6 to 0.5 rad in the free direction.
+    // Save while there is still backlash to the last tooth.
+    const tooth = phase + sign * pitch;
+    const state = wheel.freewheelState(link);
+    near(state.record, sign * 0.6);
+    near(state.gap, sign * 0.5 - tooth);
+    const copy = await createShaftSystem(module);
+    copy.restore(wheel.checkpoint());
+    assert.deepEqual(copy.freewheelState(link), state);
+    for (const system of [wheel, copy]) {
+        system.step(0.1);
+        near(system.state(a).angle, tooth);
+        near(system.freewheelState(link).gap, 0);
+        assert.ok(system.reaction(link) * sign > 0);
+        system.step(0.1);
+        near(system.state(a).speed, 0);
+        near(system.freewheelState(link).record, sign * 0.6);
+    }
+    assert.deepEqual(copy.checkpoint(), wheel.checkpoint());
+}
 
 for (const ratios of [-2, new Float64Array([3, -2, -1])]) {
     const gearbox = await createShaftSystem(module);

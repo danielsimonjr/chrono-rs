@@ -1550,6 +1550,25 @@ export async function createShaftSystem(source) {
             wasm.shaft_link(a, b, true, capacity, modulation);
             return links++;
         },
+        // Zero pitch jams immediately on reversal. A toothed ratchet allows
+        // backlash up to the last tooth, with pitch and phase in radians.
+        addFreewheel(a, b, options = {}) {
+            endpoints(a, b);
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { forward = true, pitch = 0, teeth, phase = 0 } = options;
+            check(typeof forward === "boolean" && Number.isFinite(phase));
+            check(Number.isFinite(pitch) && pitch >= 0);
+            if (teeth !== undefined) {
+                check(options.pitch === undefined && Number.isSafeInteger(teeth) && teeth > 0);
+            }
+            const spacing = teeth === undefined ? pitch : 2 * Math.PI / teeth;
+            check(wasm.shaft_freewheel(a, b, forward, spacing, phase) === links);
+            return links++;
+        },
+        freewheelState(id) {
+            const [record, gap] = sample(wasm.shaft_freewheel_read, 2, index(id, links));
+            return { record, gap };
+        },
         setTorque(id, torque) {
             check(Number.isFinite(torque) && wasm.shaft_torque(index(id, shafts), torque));
         },

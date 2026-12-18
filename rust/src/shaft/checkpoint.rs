@@ -1,4 +1,4 @@
-//! Portable snapshots of a shaft train including unloaded gear phases.
+//! Portable snapshots of a shaft train including gear phases and freewheel history.
 use super::{valid_gear, valid_planetary, Link, Shaft};
 use crate::archive::{Reader, Writer};
 
@@ -15,6 +15,14 @@ pub struct Train {
 fn valid(link: Link, count: usize) -> bool {
     let (a, b, ok) = match link {
         Link::Planetary { a, b, c, ratios } => return valid_planetary(a, b, c, ratios, count),
+        Link::Freewheel {
+            a,
+            b,
+            pitch,
+            phase,
+            record,
+            ..
+        } => (a, b, super::freewheel::valid(pitch, phase, record)),
         Link::Gear { a, b, ratio } => (a, b, ratio.is_finite() && ratio != 0.),
         Link::CompliantGear {
             a,
@@ -102,6 +110,25 @@ pub fn save(shafts: &[Shaft], links: &[Link], reactions: &[f64]) -> Option<Vec<u
                     w.f64(ratio)?;
                 }
             }
+            Link::Freewheel {
+                a,
+                b,
+                forward,
+                pitch,
+                phase,
+                record,
+            } => {
+                w.u8(4)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.bool(forward)?;
+                w.f64(pitch)?;
+                w.f64(phase)?;
+                w.bool(record.is_some())?;
+                if let Some(angle) = record {
+                    w.f64(angle)?;
+                }
+            }
         }
     }
     w.usize(reactions.len())?;
@@ -160,6 +187,14 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 c: r.usize()?,
                 ratios: [r.f64()?, r.f64()?, r.f64()?],
             },
+            4 => Link::Freewheel {
+                a,
+                b,
+                forward: r.bool()?,
+                pitch: r.f64()?,
+                phase: r.f64()?,
+                record: if r.bool()? { Some(r.f64()?) } else { None },
+            },
             _ => return None,
         };
         if !valid(link, train.shafts.len()) {
@@ -180,7 +215,7 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shaft::step;
+    use crate::shaft::{advance, step};
 
     const SHAFT: Shaft = Shaft {
         inertia: 1.,
@@ -239,6 +274,79 @@ mod tests {
                 expected
             );
             assert_eq!(train.shafts, shafts);
+        }
+    }
+
+    #[test]
+    fn freewheel_history_survives_checkpoint_and_reversal() {
+        for forward in [true, false] {
+            let speed = if forward { 3. } else { -3. };
+            let mut shafts = [
+                Shaft { speed, ..SHAFT },
+                Shaft {
+                    fixed: true,
+                    ..SHAFT
+                },
+            ];
+            let mut links = [Link::Freewheel {
+                a: 0,
+                b: 1,
+                forward,
+                pitch: 0.1,
+                phase: 0.025,
+                record: None,
+            }];
+            let fresh = load(&save(&shafts, &links, &[]).unwrap()).unwrap();
+            assert!(matches!(
+                fresh.links[0],
+                Link::Freewheel { record: None, .. }
+            ));
+            advance(&mut shafts, &mut links, 0.05).unwrap();
+            // Back up within the tooth clearance before saving. The recorded
+            // extreme now differs from the current relative angle.
+            shafts[0].speed = -speed;
+            let reactions = advance(&mut shafts, &mut links, 0.005).unwrap();
+            let bytes = save(&shafts, &links, &reactions).unwrap();
+            let mut train = load(&bytes).unwrap();
+            assert!(
+                matches!(train.links[0], Link::Freewheel { record: Some(angle), .. } if angle * speed > 0. && angle != shafts[0].angle)
+            );
+            assert_eq!(
+                save(&train.shafts, &train.links, &train.reactions).unwrap(),
+                bytes
+            );
+            for _ in 0..5 {
+                let expected = advance(&mut shafts, &mut links, 0.01).unwrap();
+                let actual = advance(&mut train.shafts, &mut train.links, 0.01).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(train.shafts, shafts);
+                assert_eq!(
+                    save(&train.shafts, &train.links, &actual),
+                    save(&shafts, &links, &expected)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_freewheel_snapshots_are_rejected() {
+        for (b, pitch, phase, record) in [
+            (0, 0.1, 0., None),
+            (2, 0.1, 0., None),
+            (1, -0.1, 0., None),
+            (1, f64::from_bits(1), 0., None),
+            (1, 0.1, f64::NAN, None),
+            (1, 0.1, 0., Some(f64::INFINITY)),
+        ] {
+            let link = Link::Freewheel {
+                a: 0,
+                b,
+                forward: true,
+                pitch,
+                phase,
+                record,
+            };
+            assert!(save(&[SHAFT; 2], &[link], &[]).is_none());
         }
     }
 

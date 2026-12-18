@@ -1,5 +1,5 @@
 //! One-dimensional rotational dynamics from ChShaft, ChShaftsGear, ChShaftsPlanetary and
-//! ChShaftsClutch in src/chrono/physics. Uses the velocity-level constraint
+//! ChShaftsClutch and ChShaftsFreewheel in src/chrono/physics. Uses the velocity-level constraint
 //! formulation with a projected impulse solve and semi-implicit Euler.
 
 use crate::solver::{Constraint, Psor, SolveError};
@@ -41,6 +41,18 @@ pub enum Link {
         phase_a: f64,
         phase_b: f64,
     },
+    /// A one-way coupling. Forward allows positive rotation of A relative
+    /// to B. A zero pitch jams immediately, otherwise the phase sets the
+    /// angular origin of equally spaced ratchet teeth.
+    Freewheel {
+        a: usize,
+        b: usize,
+        forward: bool,
+        pitch: f64,
+        phase: f64,
+        /// Highest (lowest when backward) relative angle reached, in radians.
+        record: Option<f64>,
+    },
     /// Symmetric friction torque limit in N·m, multiplied by modulation between zero and one.
     Clutch {
         a: usize,
@@ -77,6 +89,40 @@ fn valid_gear(ratio: f64, stiffness: f64, damping: f64) -> bool {
 }
 
 impl Link {
+    /// Initialize the freewheel at the current shaft angles. Pitch and
+    /// phase are in radians. Use [advance] to preserve ratchet history.
+    pub fn freewheel(
+        a: usize,
+        b: usize,
+        forward: bool,
+        pitch: f64,
+        phase: f64,
+        shafts: &[Shaft],
+    ) -> Option<Self> {
+        let link = Self::Freewheel {
+            a,
+            b,
+            forward,
+            pitch,
+            phase,
+            record: Some(shafts.get(a)?.angle - shafts.get(b)?.angle),
+        };
+        link.freewheel_state(shafts)?;
+        Some(link)
+    }
+
+    /// Extreme relative angle and signed gap to the last tooth, both in
+    /// radians. An immediate-lock clutch always has zero gap.
+    pub fn freewheel_state(self, shafts: &[Shaft]) -> Option<(f64, f64)> {
+        let Self::Freewheel { a, b, .. } = self else {
+            return None;
+        };
+        if a == b {
+            return None;
+        }
+        freewheel::evaluate(self, shafts.get(a)?.angle - shafts.get(b)?.angle)
+    }
+
     /// Capture the current angles as the unloaded configuration. The signed
     /// ratio is speed_b / speed_a at zero slip. Supply stiffness in N·m/rad
     /// and damping in N·m·s/rad. For tangential tooth stiffness K in N/m,
@@ -120,12 +166,35 @@ pub enum Error {
     Overflow,
 }
 
-/// Advance coupled shafts by dt seconds. Returns the reaction multiplier
+/// Step shafts and commit freewheel records only on success. Returns the
+/// same per-link reaction multipliers as [step].
+pub fn advance(shafts: &mut [Shaft], links: &mut [Link], dt: f64) -> Result<Vec<f64>, Error> {
+    let mut updates = Vec::new();
+    let reactions = solve(shafts, links, dt, &mut updates)?;
+    for (i, angle) in updates {
+        if let Link::Freewheel { record, .. } = &mut links[i] {
+            *record = Some(angle);
+        }
+    }
+    Ok(reactions)
+}
+
+/// Advance coupled shafts by dt seconds without changing link history.
+/// Use [advance] for trains containing ratchets. Returns the reaction multiplier
 /// per link in N·m. For two-shaft links, the torque on B is minus the
 /// multiplier and the torque on A is the multiplier times the gear ratio
-/// (one for clutches). Use [Link::planetary_torques] for three-shaft links.
+/// (one for clutches and freewheels). Use [Link::planetary_torques] for three-shaft links.
 /// Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
+    solve(shafts, links, dt, &mut Vec::new())
+}
+
+fn solve(
+    shafts: &mut [Shaft],
+    links: &[Link],
+    dt: f64,
+    updates: &mut Vec<(usize, f64)>,
+) -> Result<Vec<f64>, Error> {
     if !dt.is_finite() || dt <= 0.0 {
         return Err(Error::InvalidStep);
     }
@@ -152,6 +221,24 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
     let mut active = Vec::new();
     for (i, &link) in links.iter().enumerate() {
         let (a, b, row) = match link {
+            Link::Freewheel { a, b, forward, .. } => {
+                let (record, gap) = link.freewheel_state(shafts).ok_or(Error::InvalidLink(i))?;
+                updates.push((i, record));
+                // Require the predicted angle to stay on the allowed side
+                // of the tooth. Keep the row oriented A-B in both cases so
+                // its signed reaction is always the torque exerted on A.
+                let bias = gap / dt;
+                if !bias.is_finite() {
+                    return Err(Error::Overflow);
+                }
+                let jacobian = vec![(a, 1.), (b, -1.)];
+                let row = if forward {
+                    Constraint::unilateral(jacobian, bias)
+                } else {
+                    Constraint::bounded(jacobian, bias, f64::NEG_INFINITY, 0.)
+                };
+                (a, b, row)
+            }
             Link::Planetary { a, b, c, ratios } => {
                 if !valid_planetary(a, b, c, ratios, shafts.len()) {
                     return Err(Error::InvalidLink(i));
@@ -271,6 +358,24 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
     {
         return Err(Error::Overflow);
     }
+    // Include both endpoints even when a single step crosses many teeth.
+    // Check the trial state before committing any shaft or link changes.
+    for (index, extreme) in updates {
+        let mut trial = links[*index];
+        if let Link::Freewheel {
+            a,
+            b,
+            ref mut record,
+            ..
+        } = trial
+        {
+            *record = Some(*extreme);
+            let angle = |id: usize| shafts[id].angle + dt * result.velocity[id];
+            *extreme = freewheel::evaluate(trial, angle(a) - angle(b))
+                .ok_or(Error::Overflow)?
+                .0;
+        }
+    }
     for (shaft, speed) in shafts.iter_mut().zip(result.velocity) {
         shaft.speed = speed;
         shaft.angle += dt * speed;
@@ -279,6 +384,7 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
 }
 
 pub mod checkpoint;
+mod freewheel;
 mod planetary;
 
 #[cfg(test)]

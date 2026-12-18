@@ -1158,6 +1158,18 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 - On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
 - Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
 
+### One-way clutches and ratchets
+
+On a shaft system, `addFreewheel(a, b)` allows positive rotation of A relative to B and locks immediately against reverse motion. Use `{ forward: false }` as the third argument to reverse the allowed direction. A fixed B turns the coupling into a backstop.
+
+For a toothed ratchet, pass `{ teeth: 24 }` or supply an angular `pitch` in radians. Zero pitch selects immediate locking. An optional `phase` in radians places a tooth at that relative angle. The ratchet permits reverse travel up to the last tooth passed. The solver applies an ideal one-sided torque with no compliance, friction or bounce.
+
+- `freewheelState(link)` returns the furthest relative angle reached in the free direction (`record`) and the current angle A − B minus the last tooth angle (`gap`). Both values use radians. An immediate lock has zero gap.
+- `reaction(link)` gives the signed torque on A after a step. Shaft B receives the opposite torque. Checkpoints preserve the record through reversal.
+- Native Rust callers use `Link::freewheel`, `Link::freewheel_state` and `shaft::advance(&mut shafts, &mut links, dt)`. The original `shaft::step` accepts immutable links and cannot retain a new record. The WebAssembly wrapper updates the record automatically on each successful step.
+
+Run `node freewheel.mjs > freewheel.csv` to compare two rotors under the same reversing torque. The immediate lock stops at 0.695 rad. The 24-tooth ratchet returns to the second tooth at π/6 rad.
+
 ### Planetary gears and differentials
 
 On a shaft system, `addPlanetary(a, b, c, [r1, r2, r3])` enforces r₁ ωA + r₂ ωB + r₃ ωC = 0. Choose three distinct shafts and finite coefficients with at least two nonzero values. Initial angles are preserved without phase correction. Pass a single number t in place of the array to specify the speed ratio of C to B with carrier A held fixed. Chrono’s ordinary ratio convention gives coefficients [1 − t, t, −1].

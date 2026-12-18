@@ -35,20 +35,60 @@ pub extern "C" fn shaft_link(a: usize, b: usize, clutch: bool, value: f64, modul
     });
 }
 /// Return the new link index, or -1 without changing the train.
+fn add_link(train: &mut Train, link: Link) -> i32 {
+    let Ok(id) = i32::try_from(train.links.len()) else {
+        return -1;
+    };
+    if train.links.try_reserve(1).is_err() {
+        return -1;
+    }
+    train.links.push(link);
+    id
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_freewheel(
+    a: usize,
+    b: usize,
+    forward: bool,
+    pitch: f64,
+    phase: f64,
+) -> i32 {
+    TRAIN.with_borrow_mut(|train| {
+        let Some(link) = Link::freewheel(a, b, forward, pitch, phase, &train.shafts) else {
+            return -1;
+        };
+        add_link(train, link)
+    })
+}
+
+/// Field 0 is the extreme relative angle, field 1 the signed gap in radians.
+#[no_mangle]
+pub extern "C" fn shaft_freewheel_read(id: usize, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some((record, gap)) = train
+            .links
+            .get(id)
+            .and_then(|link| link.freewheel_state(&train.shafts))
+        else {
+            return f64::NAN;
+        };
+        match field {
+            0 => record,
+            1 => gap,
+            _ => f64::NAN,
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn shaft_planetary(a: usize, b: usize, c: usize, r1: f64, r2: f64, r3: f64) -> i32 {
     TRAIN.with_borrow_mut(|train| {
         let ratios = [r1, r2, r3];
-        let Ok(id) = i32::try_from(train.links.len()) else {
-            return -1;
-        };
-        if !shaft::valid_planetary(a, b, c, ratios, train.shafts.len())
-            || train.links.try_reserve(1).is_err()
-        {
+        if !shaft::valid_planetary(a, b, c, ratios, train.shafts.len()) {
             return -1;
         }
-        train.links.push(Link::Planetary { a, b, c, ratios });
-        id
+        add_link(train, Link::Planetary { a, b, c, ratios })
     })
 }
 
@@ -88,7 +128,7 @@ pub extern "C" fn shaft_modulation(id: usize, value: f64) -> bool {
 #[no_mangle]
 pub extern "C" fn shaft_step(dt: f64) -> bool {
     TRAIN.with_borrow_mut(|t| {
-        let Ok(r) = shaft::step(&mut t.shafts, &t.links, dt) else {
+        let Ok(r) = shaft::advance(&mut t.shafts, &mut t.links, dt) else {
             return false;
         };
         t.reactions = r;
