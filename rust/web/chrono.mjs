@@ -1494,6 +1494,27 @@ export async function createPid(source, kp = 1, ki = 0, kd = 0) {
     };
 }
 
+// ChPowertrainAssembly exchanges the previous motor speed and torque on each update.
+export async function createPowertrain(source, engineJSON, transmissionJSON) {
+    const wasm = await geometryInput(source, engineJSON);
+    check(wasm.power_engine());
+    writeText(wasm, transmissionJSON);
+    check(wasm.power_transmission());
+    return {
+        reset() {
+            check(wasm.power_reset());
+        },
+        synchronize(shaftSpeed, throttle, mode = "forward") {
+            const code = ["reverse", "neutral", "forward"].indexOf(mode) - 1;
+            check(code >= -1 && Number.isFinite(shaftSpeed) && Number.isFinite(throttle));
+            check(throttle >= 0 && throttle <= 1);
+            check(wasm.power_sync(shaftSpeed, throttle, code));
+            const [gear, ratio, motorSpeed, motorTorque, shaftTorque] = sample(wasm.power_read, 5);
+            return { gear, ratio, motorSpeed, motorTorque, shaftTorque };
+        },
+    };
+}
+
 export async function createShaftSystem(source) {
     return shaftApi(await instantiate(source));
 }

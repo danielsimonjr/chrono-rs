@@ -109,7 +109,7 @@ pub(crate) fn valid_planetary(
 }
 
 // Linear interpolation on a validated nonempty map, with constant tails.
-fn lookup(map: &[[f64; 2]], x: f64) -> f64 {
+pub(crate) fn lookup(map: &[[f64; 2]], x: f64) -> f64 {
     let i = map.partition_point(|p| p[0] <= x);
     if i == 0 {
         return map[0][1];

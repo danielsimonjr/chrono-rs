@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createShaftCoupledSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { fillPeridynamics, createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createShaftCoupledSystem, createPowertrain, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -697,6 +697,77 @@ for (const model of ["hmmwv", "mrole"]) {
         }
         assert.deepEqual(replay.checkpoint(), sim.checkpoint());
     }
+}
+
+// Powertrain synchronization exchanges the last outputs, including after a shift.
+{
+    const engine = JSON.stringify({
+        Name: "Map", Type: "Engine", Template: "EngineSimpleMap",
+        "Maximal Engine Speed RPM": 3000, "Map Full Throttle": [[0, 120], [3000, 60]],
+        "Map Zero Throttle": [[0, -20], [3000, -20]],
+    });
+    const transmission = JSON.stringify({
+        Name: "Two gears", Type: "Transmission", Template: "AutomaticTransmissionSimpleMap",
+        "Gear Box": {
+            "Reverse Gear Ratio": -0.25, "Forward Gear Ratios": [0.5, 1],
+            "Shift Points Map RPM": [[0, 1500], [500, 2500]],
+        },
+    });
+    const power = await createPowertrain(module, engine, transmission);
+    const speed = 1000 * Math.PI / 30;
+    const first = power.synchronize(speed, 1);
+    assert.equal(first.gear, 1);
+    near(first.ratio, 0.5);
+    near(first.motorSpeed, 2 * speed);
+    near(first.motorTorque, 120);
+    near(first.shaftTorque, 0);
+    for (const args of [[NaN, 0], [0, Infinity], [0, -0.1], [0, 1.1], [0, 1, "drive"],
+                        [Number.MAX_VALUE, 0, "reverse"]]) {
+        assert.throws(() => power.synchronize(...args), RangeError);
+    }
+    const shifted = power.synchronize(speed, 0.5);
+    assert.equal(shifted.gear, 2);
+    near(shifted.ratio, 1);
+    near(shifted.motorSpeed, speed);
+    near(shifted.motorTorque, 30);
+    near(shifted.shaftTorque, 120);
+    const reverse = power.synchronize(-10, 0, "reverse");
+    near(reverse.ratio, -0.25);
+    near(reverse.motorSpeed, -40);
+    near(reverse.shaftTorque, -120);
+    const neutral = power.synchronize(10, 1, "neutral");
+    near(neutral.ratio, 1e20);
+    near(neutral.shaftTorque, 0);
+    power.reset();
+    assert.deepEqual(power.synchronize(speed, 1), first);
+
+    const simple = JSON.stringify({
+        Name: "Simple", Type: "Engine", Template: "EngineSimple",
+        "Maximum Engine Torque": 100, "Maximum Engine Power": 1000, "Maximum Engine Speed": 300,
+    });
+    const cvt = JSON.stringify({
+        Name: "CVT", Type: "Transmission", Template: "AutomaticTransmissionSimpleCVT",
+        "Gear Box": {
+            Efficiency: 0.9, "Minimum Gear Ratio": 0.25, "Maximum Gear Ratio": 0.75,
+            "Driveshaft Speed Begin": 10, "Driveshaft Speed End": 100,
+        },
+    });
+    const variable = await createPowertrain(module, simple, cvt);
+    const start = variable.synchronize(5, 0.5);
+    near(start.motorSpeed, 20);
+    near(start.motorTorque, 50);
+    near(start.shaftTorque, 0);
+    const middle = variable.synchronize(-55, 1, "reverse");
+    near(middle.ratio, 0.5);
+    near(middle.motorSpeed, 110);
+    near(middle.motorTorque, 50);
+    near(middle.shaftTorque, -90);
+    near(variable.synchronize(100, 0, "neutral").shaftTorque, 0);
+    variable.reset();
+    assert.deepEqual(variable.synchronize(5, 0.5), start);
+    await assert.rejects(createPowertrain(module, "{}", transmission), RangeError);
+    await assert.rejects(createPowertrain(module, engine, engine), RangeError);
+    await assert.rejects(createPowertrain(module, simple, null), RangeError);
 }
 
 const train = await createShaftSystem(module);

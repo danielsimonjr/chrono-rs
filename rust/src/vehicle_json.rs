@@ -1,15 +1,24 @@
-//! Strict JSON subset for Chrono vehicle descriptions. Both modes reject
+//! JSON subsets for Chrono vehicle descriptions. All modes reject
 //! repeated decoded keys and nonfinite numbers.
 use crate::math::Vec3;
 use std::collections::BTreeMap;
 
 const MAX_OBJECT_DEPTH: usize = 16;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Flat,
+    Nested,
+    Powertrain,
+}
+
 enum Value {
     Text(String),
     Number(f64),
     Object(Object),
     Vector(Vec3),
+    Numbers(Vec<f64>),
+    Pairs(Vec<[f64; 2]>),
 }
 
 pub(crate) struct Object(BTreeMap<String, Value>);
@@ -17,20 +26,40 @@ pub(crate) struct Object(BTreeMap<String, Value>);
 impl Object {
     /// Only string and number fields are accepted in flat descriptions.
     pub(crate) fn parse(text: &str) -> Option<Self> {
-        Self::document(text, false)
+        Self::document(text, Mode::Flat)
     }
 
     /// Also accept nested objects and arrays of exactly three numbers.
     pub(crate) fn parse_nested(text: &str) -> Option<Self> {
-        Self::document(text, true)
+        Self::document(text, Mode::Nested)
     }
 
-    fn document(text: &str, nested: bool) -> Option<Self> {
-        let mut input = Input(text);
+    /// Powertrain maps also accept line comments, numeric lists and
+    /// two-column tables. The two strict document modes do not allow comments.
+    pub(crate) fn parse_powertrain(text: &str) -> Option<Self> {
+        Self::document(text, Mode::Powertrain)
+    }
+
+    fn document(text: &str, mode: Mode) -> Option<Self> {
+        let mut input = Input { rest: text, mode };
         input.space();
-        let object = input.object(nested, 1)?;
+        let object = input.object(1)?;
         input.space();
-        input.0.is_empty().then_some(object)
+        input.rest.is_empty().then_some(object)
+    }
+
+    pub(crate) fn numbers(&self, key: &str) -> Option<&[f64]> {
+        match self.0.get(key)? {
+            Value::Numbers(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pairs(&self, key: &str) -> Option<&[[f64; 2]]> {
+        match self.0.get(key)? {
+            Value::Pairs(v) => Some(v),
+            _ => None,
+        }
     }
 
     pub(crate) fn object(&self, key: &str) -> Option<&Object> {
@@ -79,10 +108,13 @@ impl Object {
     }
 }
 
-struct Input<'a>(&'a str);
+struct Input<'a> {
+    rest: &'a str,
+    mode: Mode,
+}
 
 impl Input<'_> {
-    fn object(&mut self, nested: bool, depth: usize) -> Option<Object> {
+    fn object(&mut self, depth: usize) -> Option<Object> {
         if depth > MAX_OBJECT_DEPTH {
             return None;
         }
@@ -97,10 +129,14 @@ impl Input<'_> {
             self.space();
             self.take(':')?;
             self.space();
-            let value = match self.0.as_bytes().first()? {
+            let value = match self.rest.as_bytes().first()? {
                 b'"' => Value::Text(self.string()?),
-                b'{' if nested => Value::Object(self.object(nested, depth + 1)?),
-                b'[' if nested => Value::Vector(self.vector()?),
+                b'{' if self.mode != Mode::Flat => Value::Object(self.object(depth + 1)?),
+                b'[' if self.mode == Mode::Nested => {
+                    let [x, y, z] = self.fixed_array()?;
+                    Value::Vector(Vec3::new(x, y, z))
+                }
+                b'[' if self.mode == Mode::Powertrain => self.array()?,
                 _ => Value::Number(self.number()?),
             };
             if fields.insert(key, value).is_some() {
@@ -115,9 +151,9 @@ impl Input<'_> {
         }
     }
 
-    fn vector(&mut self) -> Option<Vec3> {
+    fn fixed_array<const N: usize>(&mut self) -> Option<[f64; N]> {
         self.take('[')?;
-        let mut values = [0.; 3];
+        let mut values = [0.; N];
         for (i, component) in values.iter_mut().enumerate() {
             if i > 0 {
                 self.take(',')?;
@@ -127,23 +163,56 @@ impl Input<'_> {
             self.space();
         }
         self.take(']')?;
-        let [x, y, z] = values;
-        Some(Vec3::new(x, y, z))
+        Some(values)
+    }
+
+    // Choose the row type once. A table cannot mix scalars, pairs or
+    // longer rows and its entries never recurse through the object reader.
+    fn array(&mut self) -> Option<Value> {
+        self.take('[')?;
+        self.space();
+        if self.rest.starts_with('[') {
+            Some(Value::Pairs(self.items(Self::fixed_array)?))
+        } else {
+            Some(Value::Numbers(self.items(Self::number)?))
+        }
+    }
+
+    fn items<T>(&mut self, read: impl Fn(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        let mut values = Vec::new();
+        loop {
+            let item = read(self)?;
+            values.try_reserve(1).ok()?;
+            values.push(item);
+            self.space();
+            if self.take(']').is_some() {
+                return Some(values);
+            }
+            self.take(',')?;
+            self.space();
+        }
     }
 
     fn space(&mut self) {
-        self.0 = self.0.trim_start_matches([' ', '\t', '\n', '\r']);
+        loop {
+            self.rest = self.rest.trim_start_matches([' ', '\t', '\n', '\r']);
+            if self.mode != Mode::Powertrain || !self.rest.starts_with("//") {
+                break;
+            }
+            let end = self.rest.find(['\r', '\n']).unwrap_or(self.rest.len());
+            self.rest = &self.rest[end..];
+        }
     }
 
     fn take(&mut self, ch: char) -> Option<()> {
-        self.0 = self.0.strip_prefix(ch)?;
+        self.rest = self.rest.strip_prefix(ch)?;
         Some(())
     }
 
     fn next(&mut self) -> Option<char> {
-        let mut chars = self.0.chars();
+        let mut chars = self.rest.chars();
         let ch = chars.next()?;
-        self.0 = chars.as_str();
+        self.rest = chars.as_str();
         Some(ch)
     }
 
@@ -192,14 +261,14 @@ impl Input<'_> {
     }
 
     fn digits(&mut self) -> Option<()> {
-        let before = self.0.len();
-        self.0 = self.0.trim_start_matches(|ch: char| ch.is_ascii_digit());
-        (self.0.len() < before).then_some(())
+        let before = self.rest.len();
+        self.rest = self.rest.trim_start_matches(|ch: char| ch.is_ascii_digit());
+        (self.rest.len() < before).then_some(())
     }
 
     fn number(&mut self) -> Option<f64> {
         // Validate JSON grammar first, since f64 also accepts e.g. +1 or 1.
-        let start = self.0;
+        let start = self.rest;
         self.take('-');
         if self.take('0').is_none() {
             self.digits()?;
@@ -213,7 +282,7 @@ impl Input<'_> {
             }
             self.digits()?;
         }
-        let value = start[..start.len() - self.0.len()].parse::<f64>().ok()?;
+        let value = start[..start.len() - self.rest.len()].parse::<f64>().ok()?;
         value.is_finite().then_some(value)
     }
 }
@@ -221,6 +290,71 @@ impl Input<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powertrain_maps_and_commented_gears() {
+        let engine = Object::parse_powertrain(include_str!(
+            "../../data/vehicle/hmmwv/powertrain/HMMWV_EngineSimpleMap.json"
+        ))
+        .unwrap();
+        assert_eq!(engine.pairs("Map Full Throttle").unwrap()[0], [-100., 300.]);
+        assert_eq!(engine.pairs("Map Zero Throttle").unwrap().len(), 6);
+        assert_eq!(engine.numbers("Map Full Throttle"), None);
+        let text =
+            include_str!("../../data/vehicle/audi/json/audi_AutomaticTransmissionSimpleMap.json");
+        let transmission = Object::parse_powertrain(text).unwrap();
+        let gears = transmission.object("Gear Box").unwrap();
+        assert_eq!(
+            gears.numbers("Forward Gear Ratios").unwrap(),
+            &[0.294, 0.364, 0.565, 1.075, 1.429, 1.516]
+        );
+        assert_eq!(
+            gears.pairs("Shift Points Map RPM").unwrap()[5],
+            [2000., 6500.]
+        );
+        assert_eq!(gears.pairs("Forward Gear Ratios"), None);
+    }
+
+    #[test]
+    fn powertrain_comments_apply_between_tokens_only() {
+        let text = "// header\r\n{\"Name\":\"a//b\", // info\r \"map\": [[1, // y\n -3e2]]} // end";
+        let root = Object::parse_powertrain(text).unwrap();
+        assert_eq!(root.string("Name"), Some("a//b"));
+        assert_eq!(root.pairs("map").unwrap(), &[[1., -300.]]);
+        for strict in [Object::parse, Object::parse_nested] {
+            assert!(strict("{} // comment").is_none());
+            assert!(strict(r#"{"x":[[1,2]]}"#).is_none());
+            assert!(strict(r#"{"x":[1,2]}"#).is_none());
+        }
+        assert!(Object::parse_powertrain("{\"n\":1e// comment\n2}").is_none());
+        assert!(Object::parse_powertrain(r#"{"a":1,"\u0061":[2]}"#).is_none());
+    }
+
+    #[test]
+    fn powertrain_arrays_are_homogeneous_and_nonrecursive() {
+        for invalid in [
+            "[]",
+            "[1,]",
+            "[1,1e400]",
+            "[1,[2,3]]",
+            "[[1,2],3]",
+            "[[1,2,3]]",
+            "[[1]]",
+            "[[1,2],]",
+            "[[[1,2]]]",
+            "[{}]",
+            r#"["1","2"]"#,
+        ] {
+            let text = format!(r#"{{"v":{invalid}}}"#);
+            assert!(Object::parse_powertrain(&text).is_none(), "{text}");
+        }
+        let deep = format!(
+            "{}[1]{}",
+            r#"{"x":"#.repeat(MAX_OBJECT_DEPTH + 1),
+            "}".repeat(MAX_OBJECT_DEPTH + 1)
+        );
+        assert!(Object::parse_powertrain(&deep).is_none());
+    }
 
     #[test]
     fn wheeled_driveline_fields_require_nested_mode() {

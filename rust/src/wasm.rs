@@ -156,6 +156,7 @@ mod nonlinear;
 mod peridynamics;
 mod plasticity;
 mod points;
+mod powertrain;
 mod shell;
 mod thermal;
 

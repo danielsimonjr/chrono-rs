@@ -3,6 +3,11 @@
 //! ChAutomaticTransmissionSimpleCVT, ChPowertrainAssembly and ChSimpleDriveline.
 //! Speeds are in rad/s, torques in N·m and powers in W.
 
+mod configured;
+mod engine;
+pub use configured::{ConfiguredPowertrain, TransmissionModel};
+pub use engine::EngineModel;
+
 #[derive(Debug, Clone, Copy)]
 pub struct SimpleEngine {
     max_torque: f64,
