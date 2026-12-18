@@ -1,4 +1,4 @@
-//! Instantaneous CPU depth and segmentation images following Chrono's OptiX depth_cam_raygen.cu.
+//! CPU depth, segmentation and normal images following Chrono's OptiX camera shaders.
 //! Each pixel samples the closest surface of a rigid collision shape.
 
 use crate::{
@@ -16,6 +16,17 @@ use lens::Projection;
 pub struct Label {
     pub class_id: u16,
     pub instance_id: u16,
+}
+
+/// Aligned measurements of the closest visible surface on one ray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfacePixel {
+    /// Distance along the ray in metres, saturated at the far limit.
+    pub depth: f64,
+    /// World-space outward unit vector, or zero for the background.
+    pub normal: Vec3,
+    /// Semantic and instance IDs, both zero for the background.
+    pub label: Label,
 }
 
 /// A camera looking along local +X with +Y left and +Z up.
@@ -73,13 +84,17 @@ impl DepthCamera {
     /// max_depth. Pose is in world coordinates. Pass the mounting body's ID
     /// to exclude it. Invalid scene geometry or lens samples fail the frame.
     pub fn capture(&self, system: &System, pose: Frame, ignore: Option<usize>) -> Option<Vec<f64>> {
-        self.render(system, pose, ignore, |hit| {
-            if hit.body.is_some() {
-                hit.range
-            } else {
-                self.max_depth
-            }
+        self.render(system, pose, ignore, |scene, ray| {
+            self.depth(scene.trace(ray, self.near, self.max_depth))
         })
+    }
+
+    fn depth(&self, hit: Return) -> f64 {
+        if hit.body.is_some() {
+            hit.range
+        } else {
+            self.max_depth
+        }
     }
 
     /// Capture semantic and instance labels with the same pixel centres,
@@ -94,8 +109,61 @@ impl DepthCamera {
         if labels.len() != system.bodies().len() {
             return None;
         }
-        self.render(system, pose, ignore, |hit| {
+        self.render(system, pose, ignore, |scene, ray| {
+            let hit = scene.trace(ray, self.near, self.max_depth);
             hit.body.map_or_else(Label::default, |id| labels[id])
+        })
+    }
+
+    /// Capture outward surface normals in world coordinates. Misses return
+    /// zero. The camera pose changes which surface is visible, while the
+    /// normals remain in the same frame as the simulated bodies.
+    pub fn normals(
+        &self,
+        system: &System,
+        pose: Frame,
+        ignore: Option<usize>,
+    ) -> Option<Vec<Vec3>> {
+        self.render(system, pose, ignore, |scene, ray| {
+            scene.trace_surface(ray, self.near, self.max_depth).1
+        })
+    }
+
+    /// Collect depth, normal and semantic labels with a single ray per pixel.
+    pub fn surfaces(
+        &self,
+        system: &System,
+        pose: Frame,
+        ignore: Option<usize>,
+        labels: &[Label],
+    ) -> Option<Vec<SurfacePixel>> {
+        let mut image = Vec::new();
+        image.try_reserve_exact(self.width * self.height).ok()?;
+        self.for_each_surface(system, pose, ignore, labels, |pixel| image.push(pixel))?;
+        Some(image)
+    }
+
+    /// Stream a combined capture in row-major order without allocating a
+    /// full image. Supply one label per body. If a lens sample fails, this
+    /// returns None and any previously emitted pixels should be discarded.
+    pub fn for_each_surface(
+        &self,
+        system: &System,
+        pose: Frame,
+        ignore: Option<usize>,
+        labels: &[Label],
+        mut emit: impl FnMut(SurfacePixel),
+    ) -> Option<()> {
+        if labels.len() != system.bodies().len() {
+            return None;
+        }
+        self.visit(system, pose, ignore, |scene, ray| {
+            let (hit, normal) = scene.trace_surface(ray, self.near, self.max_depth);
+            emit(SurfacePixel {
+                depth: self.depth(hit),
+                normal,
+                label: hit.body.map_or_else(Label::default, |id| labels[id]),
+            });
         })
     }
 
@@ -104,18 +172,29 @@ impl DepthCamera {
         system: &System,
         pose: Frame,
         ignore: Option<usize>,
-        sample: impl Fn(Return) -> T,
+        sample: impl Fn(&Scene, Vec3) -> T,
     ) -> Option<Vec<T>> {
-        let scene = Scene::new(system, pose, ignore)?;
         let mut image = Vec::new();
         image.try_reserve_exact(self.width * self.height).ok()?;
+        self.visit(system, pose, ignore, |scene, ray| {
+            image.push(sample(scene, ray))
+        })?;
+        Some(image)
+    }
+
+    fn visit(
+        &self,
+        system: &System,
+        pose: Frame,
+        ignore: Option<usize>,
+        mut sample: impl FnMut(&Scene, Vec3),
+    ) -> Option<()> {
+        let scene = Scene::new(system, pose, ignore)?;
         for row in 0..self.height {
             for column in 0..self.width {
-                let ray = self.direction(column, row)?;
-                let hit = scene.trace(ray, self.near, self.max_depth);
-                image.push(sample(hit));
+                sample(&scene, self.direction(column, row)?);
             }
         }
-        Some(image)
+        Some(())
     }
 }

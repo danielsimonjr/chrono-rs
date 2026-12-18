@@ -220,14 +220,24 @@ pub extern "C" fn soil_step(
     })
 }
 
-pub(super) fn vehicle_pose() -> Frame {
+pub(super) fn vehicle_sensor(offset: Frame) -> (Frame, Vec3) {
     SIM.with_borrow(|s| {
         let yaw = Quat::from_axis_angle(Vec3::Z, s.vehicle.yaw);
         let rotation = s.vehicle.suspension.as_ref().map_or(yaw, |state| {
             yaw * Quat::from_axis_angle(Vec3::Y, -state.pitch)
                 * Quat::from_axis_angle(Vec3::X, state.roll)
         });
-        Frame::new(s.vehicle.position, rotation)
+        // Vehicle velocities are expressed in the yaw frame. The suspension
+        // adds pitch about the yawed -Y axis and roll about the tilted X axis.
+        let mut omega = Vec3::Z * s.vehicle.yaw_rate;
+        if let Some(state) = &s.vehicle.suspension {
+            omega -= yaw.rotate(Vec3::Y) * state.pitch_rate;
+            omega += rotation.rotate(Vec3::X) * state.roll_rate;
+        }
+        let pose = Frame::new(s.vehicle.position, rotation);
+        let velocity =
+            yaw.rotate(s.vehicle.velocity) + omega.cross(pose.rotation.rotate(offset.position));
+        (pose * offset, velocity)
     })
 }
 

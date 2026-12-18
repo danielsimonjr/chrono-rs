@@ -462,6 +462,22 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     assert.deepEqual(mask.label(1, 1), labels[target]);
     assert.throws(() => mask.label(-1), RangeError);
     assert.throws(() => mask.label(0, 3), RangeError);
+    const normals = scene.normalCamera(optics);
+    const surfaces = scene.surfaceCamera({ ...optics, labels });
+    assert.equal(normals.data.length, 27);
+    assert.equal(surfaces.data.length, 54);
+    near(normals.normal(0)[0], -1);
+    assert.deepEqual(normals.normal(0, 2), [0, 0, 0]);
+    for (let row = 0; row < frame.height; row++) {
+        for (let col = 0; col < frame.width; col++) {
+            near(surfaces.depth(col, row), frame.depth(col, row));
+            assert.deepEqual(surfaces.normal(col, row), normals.normal(col, row));
+            assert.deepEqual(surfaces.label(col, row), mask.label(col, row));
+        }
+    }
+    assert.throws(() => scene.surfaceCamera(optics), RangeError);
+    assert.throws(() => surfaces.normal(1, 3), RangeError);
+    assert.throws(() => normals.normal(-1), RangeError);
     for (const invalid of [undefined, [], labels.slice(1)]) {
         assert.throws(() => scene.segmentationCamera({ labels: invalid }), RangeError);
     }
@@ -472,11 +488,47 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     labels.push([3, 5]);
     assert.deepEqual(scene.segmentationCamera({ labels, mount }).label(0), [3, 5]);
     near(scene.depthCamera({ mount }).depth(0), 1.75);
+    const sphere = scene.surfaceCamera({ mount, labels, position: [0, 0.15, 0] });
+    [1.8, -0.8, 0.6, 0, 3, 5].forEach((value, i) => near(sphere.data[i], value));
     assert.deepEqual(mask.label(1, 1), [3, 4]);
     for (const invalid of [{ width: 2 ** 32 }, { height: 1.5 }, { fov: NaN }, { near: -1 },
         { maxDepth: 0 }, { lens: "unknown" }, { radial: [0, 0] }, { position: [Infinity, 0, 0] },
         { rotation: [0, 0, 0, 0] }, { mount: -1 }]) {
         assert.throws(() => scene.depthCamera(invalid), RangeError);
+    }
+}
+{
+    const world = await createSystem(module);
+    const support = world.addBody({ radius: 0.5 });
+    const wall = world.addBody({ position: [5, 0, 0], box: [2, 16, 16], fixed: true });
+    world.setVelocity(support, [1, 0, 0]);
+    world.setAngularVelocity(support, [0, 0, 2]);
+    const offset = { mount: support, position: [1, 0, 0] };
+    const radar = world.radar({ ...offset, width: 3, height: 3, fov: Math.PI / 2,
+        verticalFov: Math.PI / 2, backscatter: new Float64Array([0, 2]) });
+    assert.deepEqual([radar.width, radar.height, radar.data.length], [3, 3, 81]);
+    const center = radar.hit(1, 1);
+    assert.equal(center.body, wall);
+    near(center.range, 3);
+    near(center.rcs, 2);
+    near(center.radialSpeed, -1);
+    [-1, -2, 0].forEach((v, i) => near(center.velocity[i], v));
+    const corner = radar.hit(2);
+    near(corner.azimuth, Math.PI / 6);
+    near(corner.elevation, -Math.PI / 6);
+    near(corner.range, 4);
+    near(corner.rcs, 1.5);
+    near(corner.radialSpeed, -0.75 - Math.sqrt(3) / 2);
+    assert.equal(world.radar({ ...offset, far: 3 }).hit(0), null);
+    near(world.radar({ mount: support }).hit(0).range, 4);
+    const receding = world.radar({ position: [1, 0, 0], velocity: [-2, 0, 0] }).hit(0);
+    near(receding.radialSpeed, 2);
+    near(receding.rcs, 1);
+    assert.throws(() => radar.hit(3), RangeError);
+    for (const invalid of [{ ...offset, velocity: [0, 0, 0] }, { velocity: [1, NaN, 0] },
+        { backscatter: [1] }, { backscatter: [0, -1] }, { backscatter: [0, Infinity] },
+        { height: 0 }, { verticalFov: 4 }, { near: 5, far: 5 }]) {
+        assert.throws(() => world.radar(invalid), RangeError);
     }
 }
 const stream = await createSampler(module, { rate: 10, lag: 0.05 });
@@ -604,6 +656,13 @@ near(instrumented.road(20, 20).height, 1);
 near(instrumented.road(20, 20).normal[0], -Math.SQRT1_2);
 instrumented.addObstacle({ radius: 1, position: [0, 10, 0] });
 near(instrumented.scan().hit(0).range, 9);
+const echo = instrumented.radar({ backscatter: [0.25] }).hit(0);
+near(echo.range, 9);
+near(echo.rcs, 0.25);
+near(echo.velocity[0], -4);
+near(echo.radialSpeed, -4);
+assert.throws(() => instrumented.radar({ velocity: [0, 0, 0] }), RangeError);
+assert.throws(() => instrumented.radar({ mount: 0 }), RangeError);
 near(instrumented.depthCamera().depth(0), 9);
 assert.throws(() => instrumented.depthCamera({ mount: 0 }), RangeError);
 instrumented.step(0.1, {});
@@ -613,6 +672,13 @@ near(instrumented.scan().hit(0).range, 9 - travel);
 near(instrumented.depthCamera({ position: [1, 0, 0] }).depth(0), 8 - travel);
 assert.deepEqual(instrumented.segmentationCamera({ labels: [[42, 50]] }).label(0), [42, 50]);
 assert.throws(() => instrumented.segmentationCamera({ labels: [[42, 50]], mount: 0 }), RangeError);
+const front = instrumented.surfaceCamera({ labels: [[42, 50]] });
+near(front.depth(0), 9 - travel);
+near(front.normal(0)[1], -1);
+assert.deepEqual(front.normal(0), instrumented.normalCamera().normal(0));
+assert.deepEqual(front.label(0), [42, 50]);
+assert.throws(() => instrumented.normalCamera({ mount: 0 }), RangeError);
+assert.throws(() => instrumented.surfaceCamera({ labels: [[42, 50]], mount: 0 }), RangeError);
 assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {
@@ -779,13 +845,27 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.equal(car.suspension(), null);
     car.addHeightfield([8, 1, 0], 2, 1, 0.8, 5, [0, 0.015, 0.03, 0.015, 0, 0, 0.015, 0.03, 0.015, 0]);
     car.enableSuspension();
-    let maxRoll = 0;
+    car.addObstacle({ position: [30, 0, 0], box: [1, 10, 10] });
+    let maxRoll = 0, maxOffsetSpeed = 0;
     for (let i = 0; i < 1500; i++) {
         car.step(0.001, {});
         const { speed, acceleration } = car.state();
         logger.add(speed, acceleration);
-        maxRoll = Math.max(maxRoll, Math.abs(car.suspension().roll));
+        const { pitch, roll, pitchRate, rollRate } = car.suspension();
+        maxRoll = Math.max(maxRoll, Math.abs(roll));
+        if (i % 10 === 0) {
+            // One metre of vertical separation gives a relative velocity
+            // difference of (-omega_y, omega_x, 0) in chassis axes.
+            const base = car.radar().hit(0).velocity;
+            const roof = car.radar({ position: [0, 0, 1] }).hit(0).velocity;
+            const { yawRate } = car.state();
+            near(roof[0] - base[0], pitchRate * Math.cos(roll) - yawRate * Math.cos(pitch) * Math.sin(roll));
+            near(roof[1] - base[1], rollRate + yawRate * Math.sin(pitch));
+            near(roof[2], base[2]);
+            maxOffsetSpeed = Math.max(maxOffsetSpeed, Math.hypot(roof[0] - base[0], roof[1] - base[1]));
+        }
     }
+    assert.ok(maxOffsetSpeed > 0.01);
     assert.ok(maxRoll > 0.001);
     near(logger.metrics().duration, 1.5);
     assert.ok(logger.metrics().weightedRms[2] > 0.1);

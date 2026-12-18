@@ -45,6 +45,7 @@ pub mod physics;
 pub mod plasticity;
 pub mod powertrain;
 pub mod quadratic;
+pub mod radar;
 pub mod reduction;
 pub mod sampling;
 pub mod sensor;

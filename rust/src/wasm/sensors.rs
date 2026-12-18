@@ -5,6 +5,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
     noise::{Noise, Sampler},
     physics::System,
+    radar::Radar,
     sensor,
 };
 use std::cell::RefCell;
@@ -22,95 +23,83 @@ pub extern "C" fn rpm(id: usize, axis: usize) -> f64 {
 }
 
 /// Resolve a world (-1), vehicle (-2), or body-relative sensor frame.
-/// Exclude the mounting body from ray intersections.
+/// Return pose, body to exclude from ray intersections, and world velocity
+/// at the sensor origin due to the motion of its mount.
 fn sensor_pose(
     system: &System,
     mount: i32,
     position: Vec3,
     rotation: Quat,
-) -> Option<(Frame, Option<usize>)> {
+) -> Option<(Frame, Option<usize>, Vec3)> {
     let norm = rotation.norm();
     if !position.is_finite() || !norm.is_finite() || norm < f64::MIN_POSITIVE {
         return None;
     }
     let offset = Frame::new(position, rotation);
     match mount {
-        -1 => Some((offset, None)),
-        -2 => Some((super::driving::vehicle_pose() * offset, None)),
+        -1 => Some((offset, None, Vec3::ZERO)),
+        -2 => {
+            let (pose, velocity) = super::driving::vehicle_sensor(offset);
+            Some((pose, None, velocity))
+        }
         _ => {
             let id = usize::try_from(mount).ok()?;
             let body = system.body(id)?;
-            Some((
-                Frame::new(body.position, body.orientation) * offset,
-                Some(id),
-            ))
+            let pose = Frame::new(body.position, body.orientation);
+            let velocity =
+                body.velocity + body.angular_velocity.cross(pose.rotation.rotate(position));
+            Some((pose * offset, Some(id), velocity))
         }
     }
 }
 
-/// Write one depth value per pixel in row-major order.
-#[no_mangle]
-pub extern "C" fn depth_camera(
-    width: usize,
-    height: usize,
-    fov: f64,
-    near: f64,
-    max_depth: f64,
-    lens: i32,
-    k1: f64,
-    k2: f64,
-    k3: f64,
-    x: f64,
-    y: f64,
-    z: f64,
-    w: f64,
-    qx: f64,
-    qy: f64,
-    qz: f64,
-    mount: i32,
-) -> usize {
-    capture(
-        [width, height],
-        [fov, near, max_depth],
-        (lens, [k1, k2, k3]),
-        Vec3::new(x, y, z),
-        Quat::new(w, qx, qy, qz),
-        mount,
-        false,
-    )
+enum Image {
+    Depth,
+    Segmentation,
+    Normal,
+    Surface,
 }
 
-/// Read one class and instance ID pair per body. Write one pair per pixel.
-#[no_mangle]
-pub extern "C" fn segmentation_camera(
-    width: usize,
-    height: usize,
-    fov: f64,
-    near: f64,
-    max_depth: f64,
-    lens: i32,
-    k1: f64,
-    k2: f64,
-    k3: f64,
-    x: f64,
-    y: f64,
-    z: f64,
-    w: f64,
-    qx: f64,
-    qy: f64,
-    qz: f64,
-    mount: i32,
-) -> usize {
-    capture(
-        [width, height],
-        [fov, near, max_depth],
-        (lens, [k1, k2, k3]),
-        Vec3::new(x, y, z),
-        Quat::new(w, qx, qy, qz),
-        mount,
-        true,
-    )
+// All camera outputs take the same projection and mount parameters.
+macro_rules! camera_export {
+    ($name:ident, $image:ident) => {
+        #[no_mangle]
+        pub extern "C" fn $name(
+            width: usize,
+            height: usize,
+            fov: f64,
+            near: f64,
+            max_depth: f64,
+            lens: i32,
+            k1: f64,
+            k2: f64,
+            k3: f64,
+            x: f64,
+            y: f64,
+            z: f64,
+            w: f64,
+            qx: f64,
+            qy: f64,
+            qz: f64,
+            mount: i32,
+        ) -> usize {
+            capture(
+                [width, height],
+                [fov, near, max_depth],
+                (lens, [k1, k2, k3]),
+                Vec3::new(x, y, z),
+                Quat::new(w, qx, qy, qz),
+                mount,
+                Image::$image,
+            )
+        }
+    };
 }
+
+camera_export!(depth_camera, Depth);
+camera_export!(segmentation_camera, Segmentation);
+camera_export!(normal_camera, Normal);
+camera_export!(surface_camera, Surface);
 
 fn capture(
     [width, height]: [usize; 2],
@@ -119,7 +108,7 @@ fn capture(
     position: Vec3,
     rotation: Quat,
     mount: i32,
-    segment: bool,
+    image: Image,
 ) -> usize {
     let lens = match lens {
         0 => Lens::Pinhole,
@@ -130,34 +119,69 @@ fn capture(
     let Some(camera) = DepthCamera::new(width, height, fov, near, max_depth, lens) else {
         return 0;
     };
-    WORLD.with_borrow(|s| {
-        let Some((pose, id)) = sensor_pose(s, mount, position, rotation) else {
-            return 0;
-        };
-        if segment {
-            let Some(labels) = body_labels(s.bodies().len()) else {
-                return 0;
-            };
-            let Some(pixels) = camera.segment(s, pose, id, &labels) else {
-                return 0;
-            };
-            return DATA.with_borrow_mut(|data| {
-                data.clear();
-                if data.try_reserve_exact(pixels.len() * 2).is_err() {
-                    return 0;
+    WORLD
+        .with_borrow(|s| {
+            let (pose, id, _) = sensor_pose(s, mount, position, rotation)?;
+            let labels = || body_labels(s.bodies().len());
+            match image {
+                Image::Depth => {
+                    let depths = camera.capture(s, pose, id)?;
+                    let count = depths.len();
+                    DATA.with(|data| data.replace(depths));
+                    Some(count)
                 }
-                for label in pixels {
-                    data.extend([f64::from(label.class_id), f64::from(label.instance_id)]);
+                Image::Segmentation => {
+                    let pixels = camera.segment(s, pose, id, &labels()?)?;
+                    write_rows(pixels, |label| {
+                        [label.class_id.into(), label.instance_id.into()]
+                    })
                 }
-                data.len()
-            });
+                Image::Normal => {
+                    let normals = camera.normals(s, pose, id)?;
+                    write_rows(normals, |n| [n.x, n.y, n.z])
+                }
+                Image::Surface => {
+                    let labels = labels()?;
+                    // Emit directly to the ABI buffer instead of allocating a second image.
+                    write_image(width.checked_mul(height)?.checked_mul(6)?, |data| {
+                        camera.for_each_surface(s, pose, id, &labels, |pixel| {
+                            let n = pixel.normal;
+                            data.extend([
+                                pixel.depth,
+                                n.x,
+                                n.y,
+                                n.z,
+                                f64::from(pixel.label.class_id),
+                                f64::from(pixel.label.instance_id),
+                            ]);
+                        })
+                    })
+                }
+            }
+        })
+        .unwrap_or(0)
+}
+
+// Reuse the shared buffer and pack each pixel or lidar hit directly into it.
+fn write_rows<T, const N: usize>(rows: Vec<T>, pack: impl Fn(T) -> [f64; N]) -> Option<usize> {
+    write_image(rows.len().checked_mul(N)?, |data| {
+        for row in rows {
+            data.extend(pack(row));
         }
-        let Some(depths) = camera.capture(s, pose, id) else {
-            return 0;
-        };
-        let count = depths.len();
-        DATA.with(|data| data.replace(depths));
-        count
+        Some(())
+    })
+}
+
+fn write_image(size: usize, emit: impl FnOnce(&mut Vec<f64>) -> Option<()>) -> Option<usize> {
+    DATA.with_borrow_mut(|data| {
+        data.try_reserve_exact(size.saturating_sub(data.len()))
+            .ok()?;
+        data.clear();
+        if emit(data).is_none() || data.len() != size {
+            data.clear();
+            return None;
+        }
+        Some(size)
     })
 }
 
@@ -202,31 +226,83 @@ pub extern "C" fn scan(
         return 0;
     };
     WORLD.with_borrow(|s| {
-        let Some((pose, id)) = sensor_pose(s, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))
+        let Some((pose, id, _)) =
+            sensor_pose(s, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))
         else {
             return 0;
         };
         let Some(hits) = lidar.scan(s, pose, id) else {
             return 0;
         };
-        DATA.with_borrow_mut(|data| {
-            data.clear();
-            if data.try_reserve_exact(hits.len() * 6).is_err() {
-                return 0;
-            }
-            for h in hits {
-                data.extend([
-                    h.range,
-                    h.intensity,
-                    h.body.map_or(-1., |i| i as f64),
-                    h.point.x,
-                    h.point.y,
-                    h.point.z,
-                ]);
-            }
-            data.len()
+        write_rows(hits, |h| {
+            [
+                h.range,
+                h.intensity,
+                h.body.map_or(-1., |i| i as f64),
+                h.point.x,
+                h.point.y,
+                h.point.z,
+            ]
         })
+        .unwrap_or(0)
     })
+}
+
+/// Supply world velocity for an unmounted radar. Mounted radars inherit
+/// the velocity at their attachment point and require zero velocity inputs.
+/// DATA contains zero or one backscatter value per body on input.
+#[no_mangle]
+pub extern "C" fn radar(
+    width: usize,
+    height: usize,
+    fov: f64,
+    vertical_fov: f64,
+    near: f64,
+    far: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    mount: i32,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+) -> usize {
+    let Some(radar) = Radar::new(width, height, fov, vertical_fov, near, far) else {
+        return 0;
+    };
+    let input = Vec3::new(vx, vy, vz);
+    if !input.is_finite() || (mount != -1 && input != Vec3::ZERO) {
+        return 0;
+    }
+    WORLD
+        .with_borrow(|system| {
+            let (pose, id, inherited) =
+                sensor_pose(system, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))?;
+            let hits = DATA.with_borrow(|scatter| {
+                if !scatter.is_empty() && scatter.len() != system.bodies().len() {
+                    return None;
+                }
+                radar.scan(system, pose, inherited + input, id, scatter)
+            })?;
+            write_rows(hits, |h| {
+                [
+                    h.range,
+                    h.azimuth,
+                    h.elevation,
+                    h.velocity.x,
+                    h.velocity.y,
+                    h.velocity.z,
+                    h.rcs,
+                    h.body.map_or(-1., |i| i as f64),
+                    h.radial_speed,
+                ]
+            })
+        })
+        .unwrap_or(0)
 }
 
 thread_local! {

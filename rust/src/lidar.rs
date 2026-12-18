@@ -168,21 +168,36 @@ impl Scene {
     }
 
     /// Trace a sensor-local unit direction between exclusive clipping planes.
-    pub(crate) fn trace(&self, local: Vec3, near: f64, mut far: f64) -> Return {
+    pub(crate) fn trace(&self, local: Vec3, near: f64, far: f64) -> Return {
+        self.nearest(local, near, far).0
+    }
+
+    /// Pair the closest hit with its outward world-space unit normal.
+    /// A miss has no surface and returns the zero vector.
+    pub(crate) fn trace_surface(&self, local: Vec3, near: f64, far: f64) -> (Return, Vec3) {
+        let (hit, shape, direction) = self.nearest(local, near, far);
+        let normal = shape.map_or(Vec3::ZERO, |s| s.normal(direction, near));
+        (hit, normal)
+    }
+
+    #[inline]
+    fn nearest(&self, local: Vec3, near: f64, mut far: f64) -> (Return, Option<&Shape>, Vec3) {
         let direction = self.rotation.rotate(local).normalized();
         let mut hit = Return::default();
-        for &(id, shape) in &self.shapes {
+        let mut closest = None;
+        for (id, shape) in &self.shapes {
             if let Some((range, intensity)) = shape.trace(direction, near, far) {
                 far = range;
+                closest = Some(shape);
                 hit = Return {
                     range,
                     intensity: intensity.min(1.),
-                    body: Some(id),
+                    body: Some(*id),
                     point: local * range,
                 };
             }
         }
-        hit
+        (hit, closest, direction)
     }
 }
 
@@ -212,7 +227,138 @@ fn chord(center: Vec3, radius: f64, direction: Vec3) -> Option<(f64, f64)> {
     (half_squared > 0.).then(|| (direction.dot(center), half_squared.sqrt()))
 }
 
+// Recover the outward radial direction from its signed chord offset and
+// perpendicular displacement. Subtracting the center from the hit point
+// can lose the entire radius for a small target at long range.
+fn radial_normal(axis: Vec3, center: Vec3, offset: f64) -> Vec3 {
+    (axis * offset - axis.cross(center.cross(axis))).normalized()
+}
+
+fn capsule_hit<const SURFACE: bool>(
+    origin: Vec3,
+    d: Vec3,
+    half_height: f64,
+    radius: f64,
+    near: f64,
+    far: f64,
+) -> Option<(f64, f64, Vec3)> {
+    let mut nearest = far;
+    let mut hit = None;
+    let mut record = |range: f64, intensity: f64, axis: Vec3, center: Vec3, offset: f64| {
+        if range > near && range < nearest {
+            nearest = range;
+            let normal = if SURFACE {
+                radial_normal(axis, center, offset)
+            } else {
+                Vec3::ZERO
+            };
+            hit = Some((range, intensity, normal));
+        }
+    };
+    // Project onto the local XY plane for the cylindrical wall.
+    // Convert projected chord distances back to full ray distances.
+    let radial = Vec3::new(d.x, d.y, 0.);
+    let speed = radial.norm();
+    if speed > 0. {
+        let center = Vec3::new(-origin.x, -origin.y, 0.);
+        let axis = radial / speed;
+        if let Some((along, half)) = chord(center, radius, axis) {
+            for offset in [-half, half] {
+                let range = (along + offset) / speed;
+                if (origin.z + d.z * range).abs() <= half_height {
+                    record(range, speed * half / radius, axis, center, offset);
+                }
+            }
+        }
+    }
+    // Test both roots of each sphere. Only its outer hemisphere
+    // belongs to the capsule, including for a ray starting inside.
+    for sign in [-1., 1.] {
+        let center = sign * half_height * Vec3::Z - origin;
+        if let Some((along, half)) = chord(center, radius, d) {
+            for offset in [-half, half] {
+                let range = along + offset;
+                if sign * (origin.z + d.z * range) >= half_height {
+                    record(range, half / radius, d, center, offset);
+                }
+            }
+        }
+    }
+    hit
+}
+
+// Return the limiting slab axis and the signed ray component. Its sign
+// identifies the outward face even when the clipped ray exits the box.
+#[inline]
+fn box_hit(origin: Vec3, d: Vec3, half: Vec3, near: f64) -> Option<(f64, f64, usize)> {
+    let mut entry = (f64::NEG_INFINITY, 0., 0);
+    let mut exit = (f64::INFINITY, 0., 0);
+    // Track which slab limits each endpoint. Its unit normal
+    // selects one component of the ray for the intensity.
+    for (axis, (o, v, h)) in [
+        (origin.x, d.x, half.x),
+        (origin.y, d.y, half.y),
+        (origin.z, d.z, half.z),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if v == 0. {
+            if o.abs() > h {
+                return None;
+            }
+            continue;
+        }
+        let a = (-h - o) / v;
+        let b = (h - o) / v;
+        if a.min(b) > entry.0 {
+            entry = (a.min(b), -v, axis);
+        }
+        if a.max(b) < exit.0 {
+            exit = (a.max(b), v, axis);
+        }
+        if entry.0 > exit.0 {
+            return None;
+        }
+    }
+    let hit = if entry.0 > near { entry } else { exit };
+    Some(hit)
+}
+
 impl Shape {
+    // Compute normals only on demand and only for the winning shape.
+    fn normal(&self, direction: Vec3, near: f64) -> Vec3 {
+        match *self {
+            Self::Sphere { center, radius } => {
+                let (along, half) = chord(center, radius, direction).unwrap();
+                let offset = if along - half > near { -half } else { half };
+                radial_normal(direction, center, offset)
+            }
+            Self::Capsule {
+                origin,
+                inverse,
+                half_height,
+                radius,
+            } => {
+                let d = inverse.rotate(direction).normalized();
+                let (_, _, normal) =
+                    capsule_hit::<true>(origin, d, half_height, radius, near, f64::INFINITY)
+                        .unwrap();
+                inverse.conjugate().rotate(normal).normalized()
+            }
+            Self::Box {
+                origin,
+                inverse,
+                half,
+            } => {
+                let (_, component, axis) =
+                    box_hit(origin, inverse.rotate(direction), half, near).unwrap();
+                let face = [Vec3::X, Vec3::Y, Vec3::Z][axis] * component.signum();
+                inverse.conjugate().rotate(face).normalized()
+            }
+        }
+    }
+
     fn trace(self, direction: Vec3, near: f64, far: f64) -> Option<(f64, f64)> {
         match self {
             Self::Sphere { center, radius } => {
@@ -232,41 +378,8 @@ impl Shape {
                 radius,
             } => {
                 let d = inverse.rotate(direction).normalized();
-                let mut nearest = far;
-                let mut hit = None;
-                let mut record = |range: f64, intensity: f64| {
-                    if range > near && range < nearest {
-                        nearest = range;
-                        hit = Some((range, intensity));
-                    }
-                };
-                // Project onto the local XY plane for the cylindrical wall.
-                // Convert projected chord distances back to full ray distances.
-                let radial = Vec3::new(d.x, d.y, 0.);
-                let speed = radial.norm();
-                if speed > 0. {
-                    let center = Vec3::new(-origin.x, -origin.y, 0.);
-                    if let Some((along, half)) = chord(center, radius, radial / speed) {
-                        for range in [(along - half) / speed, (along + half) / speed] {
-                            if (origin.z + d.z * range).abs() <= half_height {
-                                record(range, speed * half / radius);
-                            }
-                        }
-                    }
-                }
-                // Test both roots of each sphere. Only its outer hemisphere
-                // belongs to the capsule, including for a ray starting inside.
-                for sign in [-1., 1.] {
-                    let center = sign * half_height * Vec3::Z - origin;
-                    if let Some((along, half)) = chord(center, radius, d) {
-                        for range in [along - half, along + half] {
-                            if sign * (origin.z + d.z * range) >= half_height {
-                                record(range, half / radius);
-                            }
-                        }
-                    }
-                }
-                hit
+                capsule_hit::<false>(origin, d, half_height, radius, near, far)
+                    .map(|(r, i, _)| (r, i))
             }
             Self::Box {
                 origin,
@@ -274,35 +387,8 @@ impl Shape {
                 half,
             } => {
                 let d = inverse.rotate(direction);
-                let mut entry = (f64::NEG_INFINITY, 0.);
-                let mut exit = (f64::INFINITY, 0.);
-                // Track which slab limits each endpoint. Its unit normal
-                // selects one component of the ray for the intensity.
-                for (o, v, h) in [
-                    (origin.x, d.x, half.x),
-                    (origin.y, d.y, half.y),
-                    (origin.z, d.z, half.z),
-                ] {
-                    if v == 0. {
-                        if o.abs() > h {
-                            return None;
-                        }
-                        continue;
-                    }
-                    let a = (-h - o) / v;
-                    let b = (h - o) / v;
-                    if a.min(b) > entry.0 {
-                        entry = (a.min(b), v.abs());
-                    }
-                    if a.max(b) < exit.0 {
-                        exit = (a.max(b), v.abs());
-                    }
-                    if entry.0 > exit.0 {
-                        return None;
-                    }
-                }
-                let hit = if entry.0 > near { entry } else { exit };
-                (hit.0 > near && hit.0 < far).then_some(hit)
+                let (range, component, _) = box_hit(origin, d, half, near)?;
+                (range > near && range < far).then_some((range, component.abs()))
             }
         }
     }
@@ -443,6 +529,69 @@ mod tests {
         assert_eq!(cap.intensity, ball.intensity);
         system.body_mut(id).unwrap().radius = 1.;
         assert!(lidar.scan(&system, Frame::IDENTITY, None).is_none());
+    }
+
+    fn check_surface(scene: &Scene, local: Vec3, near: f64, expected: Vec3) {
+        let (hit, normal) = scene.trace_surface(local, near, 1e18);
+        assert_eq!(hit, scene.trace(local, near, 1e18));
+        assert!((normal - expected).norm() < 1e-12, "{normal:?}");
+        let direction = scene.rotation.rotate(local);
+        assert!((normal.dot(direction).abs() - hit.intensity).abs() < 1e-12);
+    }
+
+    #[test]
+    fn sphere_normals_preserve_distant_chords_and_nearest_body() {
+        let mut system = System::default();
+        system.add_body(sphere(Vec3::new(1e17, 0.6, 0.), 1.));
+        let scene = Scene::new(&system, Frame::IDENTITY, None).unwrap();
+        check_surface(&scene, Vec3::X, 0., Vec3::new(-0.8, -0.6, 0.));
+        system.add_body(sphere(4. * Vec3::X, 1.));
+        let scene = Scene::new(&system, Frame::IDENTITY, None).unwrap();
+        check_surface(&scene, Vec3::X, 0., -Vec3::X);
+        check_surface(&scene, Vec3::X, 3., Vec3::X);
+        assert_eq!(
+            scene.trace_surface(Vec3::Y, 0., 10.),
+            (Return::default(), Vec3::ZERO)
+        );
+    }
+
+    #[test]
+    fn box_normals_use_world_frame_for_both_faces() {
+        let mut system = System::default();
+        let mut body = Body::cuboid(1., 5. * Vec3::Y, Vec3::new(2., 4., 2.)).unwrap();
+        body.orientation = Quat::from_axis_angle(Vec3::Z, FRAC_PI_4);
+        let axis = body.orientation.rotate(Vec3::X);
+        system.add_body(body);
+        let pose = Frame::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::Z, FRAC_PI_2));
+        let scene = Scene::new(&system, pose, None).unwrap();
+        check_surface(&scene, Vec3::X, 0., -axis);
+        check_surface(&scene, Vec3::X, 5., axis);
+    }
+
+    #[test]
+    fn capsule_normals_cover_wall_caps_and_inside_exits() {
+        let mut system = System::default();
+        let mut body = Body::capsule(1., Vec3::ZERO, 1., 2.).unwrap();
+        body.orientation = Quat::from_axis_angle(Vec3::Y, FRAC_PI_2);
+        system.add_body(body);
+        let inside = Scene::new(&system, Frame::IDENTITY, None).unwrap();
+        check_surface(&inside, Vec3::Y, 0., Vec3::Y);
+        check_surface(&inside, -Vec3::X, 0., -Vec3::X);
+        let pose = Frame::new(Vec3::new(1.6, -5., 0.), Quat::IDENTITY);
+        let scene = Scene::new(&system, pose, None).unwrap();
+        check_surface(&scene, Vec3::Y, 0., Vec3::new(0.6, -0.8, 0.));
+        check_surface(&scene, Vec3::Y, 5., Vec3::new(0.6, 0.8, 0.));
+    }
+
+    #[test]
+    fn distant_capsule_wall_and_cap_preserve_radial_normals() {
+        let mut system = System::default();
+        system.add_body(Body::capsule(1., 1e17 * Vec3::X, 1., 2.).unwrap());
+        let wall = Scene::new(&system, Frame::IDENTITY, None).unwrap();
+        check_surface(&wall, Vec3::X, 0., -Vec3::X);
+        let pose = Frame::new(1.6 * Vec3::Z, Quat::IDENTITY);
+        let cap = Scene::new(&system, pose, None).unwrap();
+        check_surface(&cap, Vec3::X, 0., Vec3::new(-0.8, 0., 0.6));
     }
 
     #[test]

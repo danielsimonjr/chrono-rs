@@ -199,3 +199,121 @@ fn segmentation_uses_the_same_visibility_clipping_and_pixel_order_as_depth() {
     }
     assert!(camera.segment(&world, pose, None, &labels[..4]).is_none());
 }
+
+#[test]
+fn surface_images_agree_across_lenses_and_reveal_the_occluded_world_normal() {
+    let origin = Vec3::new(-2., 1., 3.);
+    let pose = Frame::new(origin, Quat::from_axis_angle(Vec3::Z, FRAC_PI_2));
+    let labels = [1, 2, 3].map(|instance_id| Label {
+        class_id: 17,
+        instance_id,
+    });
+    for lens in [
+        Lens::Pinhole,
+        Lens::Fov,
+        Lens::Radial([0.05, -0.005, 0.001]),
+    ] {
+        let camera = DepthCamera::new(3, 3, 1.1, 0.01, 10., lens).unwrap();
+        let mut world = System::new(Vec3::ZERO);
+        let mut wall = Body::cuboid(1., origin + 6. * Vec3::Y, Vec3::new(1., 2., 2.)).unwrap();
+        wall.orientation = Quat::from_axis_angle(Vec3::Z, 0.8_f64.atan2(-0.6));
+        world.add_body(wall);
+        let front = world.add_body(sphere(origin + 3. * Vec3::Y + 0.15 * Vec3::X, 0.25));
+        let corner = pose.rotation.rotate(camera.direction(0, 0).unwrap());
+        world.add_body(sphere(origin + 4. * corner, 0.2));
+        assert!(camera.surfaces(&world, pose, None, &labels[..2]).is_none());
+        for ignore in [None, Some(front)] {
+            let pixels = camera.surfaces(&world, pose, ignore, &labels).unwrap();
+            let normals = camera.normals(&world, pose, ignore).unwrap();
+            let depth = camera.capture(&world, pose, ignore).unwrap();
+            let segments = camera.segment(&world, pose, ignore, &labels).unwrap();
+            assert_eq!(pixels.len(), 9);
+            for (i, p) in pixels.iter().enumerate() {
+                near(p.normal, normals[i]);
+                close(p.depth, depth[i]);
+                assert_eq!(p.label, segments[i]);
+                match i {
+                    0 => {
+                        near(p.normal, -corner);
+                        close(p.depth, 3.8);
+                        assert_eq!(p.label, labels[2]);
+                    }
+                    4 => {
+                        // Front sphere is 0.15 m off-axis. Its near
+                        // intersection lies 0.2 m before the center.
+                        // Back plane has normal (+0.6, -0.8, 0).
+                        let x = if ignore.is_none() { -0.6 } else { 0.6 };
+                        near(p.normal, Vec3::new(x, -0.8, 0.));
+                        close(
+                            p.depth,
+                            if ignore.is_none() {
+                                2.8
+                            } else {
+                                6. - 0.5 / 0.8
+                            },
+                        );
+                        assert_eq!(p.label, labels[usize::from(ignore.is_none())]);
+                    }
+                    _ => {
+                        assert_eq!(p.normal, Vec3::ZERO);
+                        assert_eq!(p.depth, 10.);
+                        assert_eq!(p.label, Label::default());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn outward_normals_are_not_flipped_when_the_camera_starts_inside() {
+    let camera = pinhole(1, 1);
+    let pose = Frame::new(0.3 * Vec3::Y, Quat::IDENTITY);
+    let mut cap = Body::capsule(1., Vec3::ZERO, 0.5, 2.).unwrap();
+    cap.orientation = Quat::from_axis_angle(Vec3::Y, FRAC_PI_2);
+    let side = Body::capsule(1., Vec3::ZERO, 0.5, 2.).unwrap();
+    let wall = Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 2., 3.)).unwrap();
+    let curved = Vec3::new(0.8, 0.6, 0.);
+    for (body, range, normal) in [
+        (cap, 1.4, curved),
+        (side, 0.4, curved),
+        (sphere(Vec3::ZERO, 0.5), 0.4, curved),
+        (wall, 0.5, Vec3::X),
+    ] {
+        let mut world = System::new(Vec3::ZERO);
+        world.add_body(body);
+        close(camera.capture(&world, pose, None).unwrap()[0], range);
+        near(camera.normals(&world, pose, None).unwrap()[0], normal);
+    }
+}
+
+#[test]
+fn surface_stream_rejects_incomplete_labels_before_emitting_pixels() {
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(sphere(4. * Vec3::X, 1.));
+    let camera = pinhole(3, 1);
+    let mut count = 0;
+    let mut sample = |pixel: chrono_rs::camera::SurfacePixel| {
+        if count == 1 {
+            close(pixel.depth, 3.);
+            near(pixel.normal, -Vec3::X);
+            assert_eq!(pixel.label.instance_id, 42);
+        } else {
+            close(pixel.depth, 20.);
+            assert_eq!(pixel.normal, Vec3::ZERO);
+            assert_eq!(pixel.label, Label::default());
+        }
+        count += 1;
+    };
+    assert!(camera
+        .for_each_surface(&world, Frame::IDENTITY, None, &[], &mut sample)
+        .is_none());
+    let label = Label {
+        class_id: 7,
+        instance_id: 42,
+    };
+    camera
+        .for_each_surface(&world, Frame::IDENTITY, None, &[label], sample)
+        .unwrap();
+    assert_eq!(count, 3);
+}
