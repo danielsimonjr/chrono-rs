@@ -42,7 +42,7 @@ const fs = require("node:fs");
         assert.equal(await time.textContent(), "0.001 s");
         // Load the packaged robot through browser fetch and exercise both solvers.
         const error = await page.evaluate(async () => {
-            const { parseUrdf, parseCollada, createHydraulic, createShaftCoupledSystem } = await import("./chrono.mjs");
+            const { parseUrdf, parseCollada, createHydraulic, createShaftCoupledSystem, createSystem } = await import("./chrono.mjs");
             const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
             // Exercise the packaged JSON descriptions with a four-wheel driveline.
             const vehicle = await createShaftCoupledSystem(source);
@@ -70,6 +70,18 @@ const fs = require("node:fs");
             if (!wheels.every(id => Math.abs(vehicle.train.state(id).speed) < 1e-7) ||
                 !brakes.every(id => vehicle.world.driveReaction(id) < 0)) {
                 throw Error("unexpected locked hub response");
+            }
+            // Raising the road compresses the 470 mm tire by 20 mm.
+            const bench = await createSystem(source);
+            const spindle = bench.addBody({ mass: 4, position: [0, 0, 0.5] });
+            const rim = await (await fetch("./HMMWV_Wheel.json")).text();
+            const tire = await (await fetch("./HMMWV_FialaTire.json")).text();
+            const wheel = bench.addWheel(spindle, rim, tire);
+            if (bench.wheelState(wheel).force[2] !== 0) throw Error("unexpected airborne tire load");
+            bench.setWheelRoad(wheel, [0, 0, 0.05]);
+            const loaded = bench.wheelState(wheel);
+            if (!(Math.abs(loaded.depth - 0.02) < 1e-10 && Math.abs(loaded.force[2] - 3477) < 1e-6)) {
+                throw Error("unexpected HMMWV tire compression or vertical force");
             }
             const cylinder = await createHydraulic(source);
             const motion = cylinder.step(cylinder.initial(), 0.6, 0.0001, { mass: 150 });

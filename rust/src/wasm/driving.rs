@@ -44,15 +44,17 @@ pub extern "C" fn road_patch(
 
 #[no_mangle]
 pub extern "C" fn road_sample(x: f64, y: f64) -> usize {
-    SIM.with_borrow(|s| {
-        let Some(p) = s.terrain.sample(x, y) else {
-            return 0;
-        };
-        DATA.with_borrow_mut(|v| {
-            v.clear();
-            v.extend([p.height, p.friction, p.normal.x, p.normal.y, p.normal.z]);
-            v.len()
-        })
+    SIM.with_borrow(|s| sample_terrain(&s.terrain, x, y))
+}
+
+pub(super) fn sample_terrain(terrain: &Terrain, x: f64, y: f64) -> usize {
+    let Some(p) = terrain.sample(x, y) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|v| {
+        v.clear();
+        v.extend([p.height, p.friction, p.normal.x, p.normal.y, p.normal.z]);
+        v.len()
     })
 }
 
@@ -251,19 +253,38 @@ pub extern "C" fn road_grid(
     cols: usize,
     mu: f64,
 ) -> bool {
+    SIM.with_borrow_mut(|s| add_grid(&mut s.terrain, Vec3::new(x, y, z), length, width, cols, mu))
+}
+
+/// Read row-major, little-endian vertex elevations from the shared input.
+pub(super) fn add_grid(
+    terrain: &mut Terrain,
+    center: Vec3,
+    length: f64,
+    width: f64,
+    cols: usize,
+    mu: f64,
+) -> bool {
     INPUT.with_borrow(|data| {
-        if data.len() % 8 != 0 {
+        let count = data.len() / 8;
+        if !data.len().is_multiple_of(8)
+            || cols < 2
+            || count / cols < 2
+            || !count.is_multiple_of(cols)
+        {
             return false;
         }
-        let heights = data
-            .chunks_exact(8)
-            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
-            .collect();
-        SIM.with_borrow_mut(|s| {
-            s.terrain
-                .add_heightfield(Vec3::new(x, y, z), length, width, cols, heights, mu)
-                .is_some()
-        })
+        let mut heights = Vec::new();
+        if heights.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        heights.extend(
+            data.chunks_exact(8)
+                .map(|b| f64::from_le_bytes(b.try_into().unwrap())),
+        );
+        terrain
+            .add_heightfield(center, length, width, cols, heights, mu)
+            .is_some()
     })
 }
 

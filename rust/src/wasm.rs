@@ -208,6 +208,7 @@ mod sensors;
 mod shaft_powertrain;
 mod shafts;
 mod urdf;
+mod wheel;
 
 #[no_mangle]
 pub extern "C" fn set_solver(bb: bool) {

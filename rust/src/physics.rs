@@ -124,6 +124,25 @@ impl Body {
         self.mass
     }
 
+    /// Add inertia in this body's principal axes, leaving its frame unchanged.
+    pub(crate) fn add_mass_properties(&mut self, mass: f64, inertia: Vec3) -> Option<()> {
+        self.validate().ok()?;
+        let total = self.mass + mass;
+        let moments = self.inertia + inertia;
+        if !total.is_finite()
+            || mass <= 0.
+            || !moments.is_finite()
+            || inertia.x <= 0.
+            || inertia.y <= 0.
+            || inertia.z <= 0.
+        {
+            return None;
+        }
+        self.mass = total;
+        self.inertia = moments;
+        Some(())
+    }
+
     /// Accumulate a force through the center of mass for the next successful step.
     pub fn apply_force(&mut self, force: Vec3) {
         self.force += force;
@@ -303,6 +322,8 @@ pub struct System {
     pub(crate) bushings: Vec<Bushing>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
+    pub(crate) wheels: Vec<crate::wheel::Wheel>,
+    pub(crate) wheel_terrain: crate::terrain::Terrain,
     pub(crate) hydraulics: Vec<Mount>,
     trial_hydraulics: Vec<Mount>,
     time: f64,
@@ -336,6 +357,8 @@ impl System {
             loads: Vec::new(),
             bushings: Vec::new(),
             trial_plastic: Vec::new(),
+            wheels: Vec::new(),
+            wheel_terrain: crate::terrain::Terrain::default(),
             hydraulics: Vec::new(),
             trial_hydraulics: Vec::new(),
             time: 0.0,
@@ -624,6 +647,11 @@ impl System {
         apply(&mut self.next);
         for load in &self.loads {
             load.apply(&mut self.next, self.time)
+                .ok_or(Error::InvalidBody)?;
+        }
+        for wheel in &self.wheels {
+            wheel
+                .apply(&mut self.next, &self.wheel_terrain)
                 .ok_or(Error::InvalidBody)?;
         }
         self.trial_hydraulics.clone_from(&self.hydraulics);

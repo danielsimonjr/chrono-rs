@@ -9,7 +9,7 @@ const MAX_OBJECT_DEPTH: usize = 16;
 enum Mode {
     Flat,
     Nested,
-    Powertrain,
+    Tabulated,
 }
 
 enum Value {
@@ -34,10 +34,10 @@ impl Object {
         Self::document(text, Mode::Nested)
     }
 
-    /// Powertrain maps also accept line comments, numeric lists and
+    /// Engine, transmission and tire maps also accept line comments, numeric lists and
     /// two-column tables. The two strict document modes do not allow comments.
-    pub(crate) fn parse_powertrain(text: &str) -> Option<Self> {
-        Self::document(text, Mode::Powertrain)
+    pub(crate) fn parse_tabulated(text: &str) -> Option<Self> {
+        Self::document(text, Mode::Tabulated)
     }
 
     fn document(text: &str, mode: Mode) -> Option<Self> {
@@ -46,6 +46,10 @@ impl Object {
         let object = input.object(1)?;
         input.space();
         input.rest.is_empty().then_some(object)
+    }
+
+    pub(crate) fn contains(&self, key: &str) -> bool {
+        self.0.contains_key(key)
     }
 
     pub(crate) fn numbers(&self, key: &str) -> Option<&[f64]> {
@@ -78,7 +82,7 @@ impl Object {
 
     /// Read common ChPart fields. A name, when present, must be a string.
     pub(crate) fn part(&self) -> Option<(&str, &str)> {
-        if self.0.contains_key("Name") {
+        if self.contains("Name") {
             self.string("Name")?;
         }
         Some((self.string("Type")?, self.string("Template")?))
@@ -100,7 +104,7 @@ impl Object {
 
     /// Use the default only when the key is absent.
     pub(crate) fn number_or(&self, key: &str, default: f64) -> Option<f64> {
-        if self.0.contains_key(key) {
+        if self.contains(key) {
             self.number(key)
         } else {
             Some(default)
@@ -136,7 +140,7 @@ impl Input<'_> {
                     let [x, y, z] = self.fixed_array()?;
                     Value::Vector(Vec3::new(x, y, z))
                 }
-                b'[' if self.mode == Mode::Powertrain => self.array()?,
+                b'[' if self.mode == Mode::Tabulated => self.array()?,
                 _ => Value::Number(self.number()?),
             };
             if fields.insert(key, value).is_some() {
@@ -196,7 +200,7 @@ impl Input<'_> {
     fn space(&mut self) {
         loop {
             self.rest = self.rest.trim_start_matches([' ', '\t', '\n', '\r']);
-            if self.mode != Mode::Powertrain || !self.rest.starts_with("//") {
+            if self.mode != Mode::Tabulated || !self.rest.starts_with("//") {
                 break;
             }
             let end = self.rest.find(['\r', '\n']).unwrap_or(self.rest.len());
@@ -293,7 +297,7 @@ mod tests {
 
     #[test]
     fn powertrain_maps_and_commented_gears() {
-        let engine = Object::parse_powertrain(include_str!(
+        let engine = Object::parse_tabulated(include_str!(
             "../../data/vehicle/hmmwv/powertrain/HMMWV_EngineSimpleMap.json"
         ))
         .unwrap();
@@ -302,7 +306,7 @@ mod tests {
         assert_eq!(engine.numbers("Map Full Throttle"), None);
         let text =
             include_str!("../../data/vehicle/audi/json/audi_AutomaticTransmissionSimpleMap.json");
-        let transmission = Object::parse_powertrain(text).unwrap();
+        let transmission = Object::parse_tabulated(text).unwrap();
         let gears = transmission.object("Gear Box").unwrap();
         assert_eq!(
             gears.numbers("Forward Gear Ratios").unwrap(),
@@ -318,7 +322,7 @@ mod tests {
     #[test]
     fn powertrain_comments_apply_between_tokens_only() {
         let text = "// header\r\n{\"Name\":\"a//b\", // info\r \"map\": [[1, // y\n -3e2]]} // end";
-        let root = Object::parse_powertrain(text).unwrap();
+        let root = Object::parse_tabulated(text).unwrap();
         assert_eq!(root.string("Name"), Some("a//b"));
         assert_eq!(root.pairs("map").unwrap(), &[[1., -300.]]);
         for strict in [Object::parse, Object::parse_nested] {
@@ -326,8 +330,8 @@ mod tests {
             assert!(strict(r#"{"x":[[1,2]]}"#).is_none());
             assert!(strict(r#"{"x":[1,2]}"#).is_none());
         }
-        assert!(Object::parse_powertrain("{\"n\":1e// comment\n2}").is_none());
-        assert!(Object::parse_powertrain(r#"{"a":1,"\u0061":[2]}"#).is_none());
+        assert!(Object::parse_tabulated("{\"n\":1e// comment\n2}").is_none());
+        assert!(Object::parse_tabulated(r#"{"a":1,"\u0061":[2]}"#).is_none());
     }
 
     #[test]
@@ -346,14 +350,14 @@ mod tests {
             r#"["1","2"]"#,
         ] {
             let text = format!(r#"{{"v":{invalid}}}"#);
-            assert!(Object::parse_powertrain(&text).is_none(), "{text}");
+            assert!(Object::parse_tabulated(&text).is_none(), "{text}");
         }
         let deep = format!(
             "{}[1]{}",
             r#"{"x":"#.repeat(MAX_OBJECT_DEPTH + 1),
             "}".repeat(MAX_OBJECT_DEPTH + 1)
         );
-        assert!(Object::parse_powertrain(&deep).is_none());
+        assert!(Object::parse_tabulated(&deep).is_none());
     }
 
     #[test]

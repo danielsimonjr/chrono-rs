@@ -709,6 +709,118 @@ async function vehiclePartFile(vehicle, folder, file) {
     }
 }
 
+{
+    const wheel = await vehiclePartFile("hmmwv", "wheel", "HMMWV_Wheel.json");
+    const tire = await vehiclePartFile("hmmwv", "tire", "HMMWV_FialaTire.json");
+    const world = await createSystem(module);
+    const spindle = world.addBody({ mass: 4, position: [0, 0, 0.45] });
+    world.setInertia(spindle, [1, 2, 1]);
+    const before = world.checkpoint();
+    for (const args of [[spindle, tire], [spindle, wheel, wheel], [spindle, wheel, null],
+                        [spindle, wheel, tire, Infinity], [spindle + 1, wheel]]) {
+        assert.throws(() => world.addWheel(...args), RangeError);
+        assert.deepEqual(world.checkpoint(), before);
+    }
+    const id = world.addWheel(spindle, wheel, tire);
+    assert.equal(id, 0);
+    near(world.massProperties().mass, 4 + 18.8 + 37.6);
+    near(world.massProperties().inertia[1][1], 2 + 0.6243 + 6.69);
+    assert.throws(() => world.wheelState(id + 1), RangeError);
+    assert.throws(() => world.setWheelRoad(id + 1), RangeError);
+    assert.throws(() => world.setWheelRoad(id, [0, 0, 0], [0, 0, 0]), RangeError);
+    assert.throws(() => world.setWheelRoad(id, [0, 0, NaN]), RangeError);
+    assert.throws(() => world.setWheelRoad(id, undefined, undefined, -0.1), RangeError);
+    const loaded = world.wheelState(id);
+    near(loaded.depth, 0.02);
+    near(loaded.force[2], 3477); // HMMWV vertical curve at 20 mm compression.
+    world.setWheelRoad(id, [0, 0, -0.1]);
+    assert.equal(world.wheelState(id).depth, 0);
+    assert.deepEqual(world.wheelState(id).force, [0, 0, 0]);
+    // The inclined road's normal (3, 0, 4) is normalized for contact.
+    world.setWheelRoad(id, [-0.27, 0, 0.09], [3, 0, 4]);
+    const incline = world.wheelState(id);
+    near(incline.force[0], 0.6 * 3477);
+    near(incline.force[2], 0.8 * 3477);
+    world.setWheelRoad(id);
+    world.step(0.001);
+    near(world.linearMomentum(spindle)[2], 0.001 * loaded.force[2]);
+
+    world.setVelocity(spindle, [5, 0, 0]);
+    world.setWheelRoad(id, [0, 0, 0.005], [0, 0, 1], 0.6);
+    const sliding = world.wheelState(id);
+    assert.ok(sliding.force[0] < 0 && sliding.force[2] > 0);
+    assert.ok(sliding.moment[1] > 0);
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    assert.deepEqual(copy.wheelState(id), sliding);
+    for (const scene of [world, copy]) scene.step(0.001);
+    assert.deepEqual(copy.checkpoint(), world.checkpoint());
+    assert.ok(world.state(spindle).velocity[0] < 5);
+
+    // A negative offset along local Y becomes positive world X after the yaw.
+    const bare = await createSystem(module);
+    const hub = bare.addBody({ position: [1, 2, 3] });
+    bare.setOrientation(hub, [Math.SQRT1_2, 0, 0, Math.SQRT1_2]);
+    const rim = bare.addWheel(hub, wheel, undefined, -0.25);
+    assert.throws(() => bare.setWheelRoad(rim), RangeError);
+    near(bare.massProperties().mass, 1 + 18.8);
+    bare.setVelocity(hub, [1, 2, 3]);
+    bare.setAngularVelocity(hub, [-4, 0, 2]);
+    const state = bare.wheelState(rim);
+    [1.25, 2, 3].forEach((x, i) => near(state.position[i], x));
+    [1, 2.5, 3].forEach((v, i) => near(state.velocity[i], v));
+    assert.deepEqual(state.orientation, bare.state(hub).orientation);
+    assert.deepEqual(state.angularVelocity, [-4, 0, 2]);
+    near(state.omega, 4);
+    near(state.depth, 0);
+    assert.deepEqual(state.force, [0, 0, 0]);
+    assert.deepEqual(state.moment, [0, 0, 0]);
+
+    // A yawed patch covers both spindles. Only one wheel overrides its road.
+    const terrain = await createSystem(module);
+    const [left, right] = [1, -1].map(y =>
+        terrain.addWheel(terrain.addBody({ position: [0, y, 0.45] }), wheel, tire));
+    terrain.resetWheelTerrain(-0.2, 0.3);
+    assert.deepEqual(terrain.wheelTerrain(0, 0), { height: -0.2, friction: 0.3, normal: [0, 0, 1] });
+    near(terrain.wheelState(left).depth, 0);
+    terrain.addWheelPlane([0, 0, -0.1], [0, 0, 1]);
+    terrain.addWheelPatch([0, 0, 0.005], 4, 1, 0.7, [Math.SQRT1_2, 0, 0, Math.SQRT1_2]);
+    near(terrain.wheelTerrain(0, -1).friction, 0.7);
+    near(terrain.wheelTerrain(1, 0).height, -0.1);
+    near(terrain.wheelState(left).force[2], 4798);
+    terrain.setWheelRoad(left, [0, 0, -1]);
+    near(terrain.wheelState(left).depth, 0);
+    near(terrain.wheelState(right).depth, 0.025);
+    terrain.addWheelHeightfield([8, 1, 1], 2, 2, 0.55, 2, new Float64Array([0, 2, 0, 2]));
+    const uphill = terrain.wheelTerrain(8, 1);
+    near(uphill.height, 2);
+    near(uphill.normal[0], -Math.SQRT1_2);
+    near(uphill.friction, 0.55);
+    const saved = terrain.checkpoint();
+    assert.throws(() => terrain.useWheelTerrain(right + 1), RangeError);
+    assert.throws(() => terrain.wheelTerrain(NaN, 0), RangeError);
+    assert.throws(() => terrain.resetWheelTerrain(1, -1), RangeError);
+    assert.throws(() => terrain.addWheelPlane([0, 0, 0], [0, 0, -1]), RangeError);
+    assert.throws(() => terrain.addWheelPatch([0, 0, 0], 1, 1, 0.8, [0, 0, 0, 0]), RangeError);
+    for (const heights of [null, [0, 1], [0, 1, 2, 3, 4], [0, 1, NaN, 2]]) {
+        assert.throws(() => terrain.addWheelHeightfield([0, 0, 0], 1, 1, 0.5, 2, heights), RangeError);
+    }
+    assert.deepEqual(terrain.checkpoint(), saved);
+    const replay = await createSystem(module);
+    replay.restore(saved);
+    assert.deepEqual(replay.wheelTerrain(8, 1), uphill);
+    for (const scene of [terrain, replay]) {
+        near(scene.wheelState(left).depth, 0);
+        scene.useWheelTerrain(left);
+        near(scene.wheelState(left).depth, 0.025);
+        scene.step(0.001);
+        scene.resetWheelTerrain();
+        near(scene.wheelTerrain(8, 1).height, 0);
+        near(scene.wheelTerrain(0, 1).friction, 0.8);
+    }
+    assert.deepEqual(replay.checkpoint(), terrain.checkpoint());
+}
+
 for (const tracked of [false, true]) {
     const spec = tracked
         ? await vehiclePartFile("M113", "brake", "M113_TrackBrakeSimple.json")

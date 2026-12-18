@@ -3,7 +3,7 @@
 //! `src/chrono_models/vehicle/hmmwv/tire/HMMWV_FialaTire.cpp`.
 //! Terrain intersection and transformation into the world frame are external.
 
-use crate::functions::sine_step;
+use crate::{functions::sine_step, math::Vec3};
 
 /// Tire parameters used by Chrono's Fiala contact patch calculation.
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +32,20 @@ impl Fiala {
         mu_0: 0.8,
     };
 
+    pub(crate) fn valid(self) -> bool {
+        [
+            self.width,
+            self.c_slip,
+            self.c_alpha,
+            self.u_min,
+            self.u_max,
+            self.mu_0,
+        ]
+        .into_iter()
+        .all(|x| x.is_finite() && x > 0.)
+            && self.u_min <= self.u_max
+    }
+
     /// Return longitudinal force, lateral force (N) and aligning moment (N m).
     /// Inputs are slip ratio, slip angle (radians), normal load (N) and road
     /// friction (clamped to 0.1–1). Invalid inputs or parameters yield NaNs.
@@ -39,17 +53,7 @@ impl Fiala {
         if ![kappa, alpha, fz, mu].into_iter().all(f64::is_finite)
             || fz < 0.0
             || alpha.abs() > std::f64::consts::FRAC_PI_2
-            || ![
-                self.width,
-                self.c_slip,
-                self.c_alpha,
-                self.u_min,
-                self.u_max,
-                self.mu_0,
-            ]
-            .into_iter()
-            .all(|x| x.is_finite() && x > 0.0)
-            || self.u_min > self.u_max
+            || !self.valid()
         {
             return [f64::NAN; 3];
         }
@@ -85,6 +89,31 @@ impl Fiala {
             signed_limit * self.width * (1.0 - h) * h3,
         ]
     }
+
+    /// Evaluate slip and rolling resistance after the vertical force law.
+    pub(crate) fn loaded_contact(
+        self,
+        velocity: Vec3,
+        omega: f64,
+        friction: f64,
+        fz: f64,
+        loaded_radius: f64,
+        rolling_resistance: f64,
+    ) -> [f64; 5] {
+        let speed = velocity.x.abs();
+        if speed == 0. || fz == 0. {
+            return [0., 0., fz, 0., 0.];
+        }
+        let slip = (omega * loaded_radius - velocity.x) / speed;
+        let angle = velocity.y.atan2(speed);
+        let [fx, fy, mz] = self.patch_forces(slip, angle, fz, friction);
+        let my = if omega == 0. {
+            0.
+        } else {
+            -sine_step(speed, 0.125, 0., 0.5, 1.)[0] * rolling_resistance * fz * omega.signum()
+        };
+        [fx, fy, fz, my, mz]
+    }
 }
 
 /// HMMWV forces and moments `[Fx, Fy, Fz, My, Mz]` in N and N m.
@@ -110,18 +139,7 @@ pub fn hmmwv_contact(depth: f64, vx: f64, vy: f64, vz: f64, omega: f64, mu: f64)
         145000.0 + 1160000.0 * (depth - 0.25)
     };
     let fz = (spring - 75.0 * vz).max(0.0);
-    if vx == 0.0 || fz == 0.0 {
-        return [0.0, 0.0, fz, 0.0, 0.0];
-    }
-    let kappa = (omega * (RADIUS - depth) - vx) / vx.abs();
-    let alpha = vy.atan2(vx.abs());
-    let [fx, fy, mz] = Fiala::HMMWV.patch_forces(kappa, alpha, fz, mu);
-    let my = if omega == 0.0 {
-        0.0
-    } else {
-        -sine_step(vx.abs(), 0.125, 0.0, 0.5, 1.0)[0] * 0.015 * fz * omega.signum()
-    };
-    [fx, fy, fz, my, mz]
+    Fiala::HMMWV.loaded_contact(Vec3::new(vx, vy, vz), omega, mu, fz, RADIUS - depth, 0.015)
 }
 
 #[cfg(test)]

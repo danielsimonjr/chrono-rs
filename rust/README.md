@@ -407,6 +407,47 @@ Run `node crank.mjs > crank.csv` in the package for one complete revolution of a
 - Motors and gears return joint handles. Use `setMotorSpeed(handle, speed)` before stepping to change a motor target. After stepping, `driveReaction(handle)` reports the signed effort on B in N or N·m along its positive drive direction. Discard handles on reset.
 - `await createPid(source, kp, ki, kd)` provides `update(error, time)`, `terms()`, `setGains(kp, ki, kd)` and `reset()`. Supply absolute simulation time in seconds. Repeated times reuse the previous output, initially zero. A backward timestamp clears the history. The three weighted terms use trapezoidal integration and a backward difference. Apply actuator limits separately.
 
+### Wheels, Fiala tires and rigid terrain
+
+Use a rigid system or the `world` of a shaft-coupled system. The wheel and tire arguments are the text of Chrono `Wheel` and `FialaTire` files. The package includes both HMMWV definitions.
+
+```js
+const world = await createSystem(source, [0, 0, -9.81]);
+const rim = await (await fetch("./HMMWV_Wheel.json")).text();
+const tire = await (await fetch("./HMMWV_FialaTire.json")).text();
+const spindle = world.addBody({ mass: 343.6, position: [0, 0, 0.45] });
+world.setVelocity(spindle, [4.5, 0, 0]);
+world.setAngularVelocity(spindle, [0, 10, 0]);
+const wheel = world.addWheel(spindle, rim, tire);
+world.addWheelPatch([2, 0, 0], 1, 3, 0.25);
+console.log(world.wheelState(wheel).force[2]); // 3477 N at 20 mm compression
+world.step(0.00025);
+```
+
+- `addWheel(spindle, rim, tire, offset = 0)` adds mass and principal inertias to the spindle once, leaving its center of mass fixed. Multiple wheels may share a spindle. The signed offset in metres follows its local Y axis, positive to the left. Omit the tire or pass `undefined` for a bare wheel. Mounting a wheel creates no rigid collision shape.
+- `wheelState(wheel)` returns the wheel center's position, orientation, velocity, angular velocity (`angularVelocity`), local Y spin (`omega`, rad/s), penetration (`depth`, m), force (N) and moment about the wheel center (N·m). Vectors use world coordinates. Queries have no side effects. Each step samples the loads once and transfers them to the spindle.
+- The tire uses Chrono’s one-point disc projection, sampling terrain below the lowest point and again at the projection for friction, normal and contact location. The contact axes are normalized for camber. Horizontal discs and centers at or below the first terrain sample have no contact. The vertical force table takes precedence over linear stiffness and continues with the last segment's slope. The patch clamps friction to 0.1–1.
+- The model uses instantaneous slip. At exactly zero longitudinal velocity, slip is zero even for a spinning wheel. Start a driven test with some forward speed and use small time steps, particularly near rest. The HMMWV JSON specifies a different vertical force curve and damping from the built-in `tireContact` calibration.
+
+All fitted tires initially sample the same terrain. These surfaces apply only to the wheel model. Rigid and shaft-coupled checkpoints preserve the surfaces, overrides and tire definitions.
+
+| Method on `world` | Effect |
+| --- | --- |
+| `resetWheelTerrain(height = 0, friction = 0.8)` | Clear shared patches and set the horizontal fallback surface. |
+| `addWheelPlane(point, normal, friction = 0.8)` | Add an infinite plane with an upward normal. |
+| `addWheelPatch(center, length, width, friction, rotation)` | Add a rectangle. The optional quaternion uses wxyz order. |
+| `addWheelHeightfield(center, length, width, friction, columns, heights)` | Add a triangulated grid with at least two rows and columns. Enter heights relative to center Z, starting at the −X, −Y corner with X varying fastest. |
+| `wheelTerrain(x, y)` | Return height, friction and normal of the highest matching patch. The first wins ties. The fallback applies only outside all patches. |
+| `setWheelRoad(wheel, point, normal, friction)` | Override one tire with a stationary plane. Defaults are the origin, +Z and 0.8. |
+| `useWheelTerrain(wheel)` | Remove that tire’s override. |
+
+Native Rust provides `wheel::WheelSpec::from_json`, `wheel::FialaTire::from_json` and `System::add_wheel(spindle, spec, offset, Some(tire))`. Use `wheel_terrain_mut()` to edit shared terrain, `set_wheel_road` and `use_wheel_terrain` for overrides, and `wheel_state` for the current response.
+
+Run these examples from the extracted package.
+
+- `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
+- `node rolling-road.mjs > rolling-road.csv` drives four wheels through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use
@@ -1472,7 +1513,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Detailed linkages and deformable terrain interaction remain external. |
+| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

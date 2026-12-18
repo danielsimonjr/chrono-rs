@@ -9,17 +9,20 @@ const wasm = await WebAssembly.compile(await readFile(
 assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 
 const root = "data/vehicle";
-const engines = [], transmissions = [], brakes = [];
+const engines = [], transmissions = [], brakes = [], wheels = [], tires = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (!file.endsWith(".json")) continue;
     const text = await readFile(join(root, file), "utf8");
     // Use just the template for discovery. Some files contain line comments.
     const template = text.match(/"Template"\s*:\s*"([^"]+)"/)?.[1];
     const part = { file, text, template };
+    if (template === "Wheel") wheels.push(part);
+    if (template === "FialaTire") tires.push(part);
     if (template === "EngineShafts") engines.push(part);
     if (["AutomaticTransmissionShafts", "ManualTransmissionShafts"].includes(template)) transmissions.push(part);
     if (/^(Track)?Brake(Simple|Shafts)$/.test(template)) brakes.push(part);
 }
+assert.ok(wheels.length >= 19 && tires.length >= 3);
 assert.ok(engines.length >= 9 && transmissions.length >= 10 && brakes.length >= 45);
 
 // These combinations test assembly and deterministic restore, independent of
@@ -61,4 +64,18 @@ for (const { file, text, template } of brakes) {
         assert.ok(system.train.state(axle).speed < 40, file);
     }
 }
-console.log("Checked", engines.length * transmissions.length, "shaft powertrain combinations and", brakes.length, "brakes");
+
+for (const tire of tires) {
+    const radius = Number(tire.text.match(/"Unloaded Radius"\s*:\s*([.\d]+)/)?.[1]);
+    for (const rim of wheels) {
+        const world = await createSystem(wasm);
+        const spindle = world.addBody({ mass: 10, position: [0, 0, radius - 0.01] });
+        const id = world.addWheel(spindle, rim.text, tire.text);
+        const { depth, force } = world.wheelState(id);
+        assert.ok(Math.abs(depth - 0.01) < 1e-12 && force[2] > 0, rim.file + " with " + tire.file);
+        world.step(0.0001);
+        assert.ok(world.state(spindle).velocity[2] > 0);
+    }
+}
+console.log("Checked", engines.length * transmissions.length, "shaft powertrain combinations,",
+    brakes.length, "brakes and", wheels.length * tires.length, "wheel and tire combinations");

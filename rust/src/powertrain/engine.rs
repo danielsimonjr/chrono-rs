@@ -41,7 +41,7 @@ impl EngineModel {
     /// Parse an EngineSimple description (rad/s) or EngineSimpleMap
     /// description (RPM). Map knots must have strictly increasing speeds.
     pub fn from_json(text: &str) -> Option<Self> {
-        let fields = Object::parse_powertrain(text)?;
+        let fields = Object::parse_tabulated(text)?;
         match fields.part()? {
             ("Engine", "EngineSimple") => Some(Self::Simple(SimpleEngine::new(
                 fields.number("Maximum Engine Torque")?,

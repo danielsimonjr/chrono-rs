@@ -11,6 +11,8 @@ use crate::{
     joints::{Joint, Solver},
     links::Link,
     loads::{BodyLoad, Bushing},
+    terrain::Terrain,
+    wheel::Wheel,
 };
 
 const TAG: [u8; 4] = *b"RIGD";
@@ -20,6 +22,8 @@ const LOAD_TAG: [u8; 4] = *b"LD01";
 const NSC_TAG: [u8; 4] = *b"NS01";
 const BODY_TAG: [u8; 4] = *b"BM01";
 const HYDRAULIC_TAG: [u8; 4] = *b"HY01";
+const WHEEL_TAG: [u8; 4] = *b"WH01";
+const TERRAIN_TAG: [u8; 4] = *b"TR01";
 
 impl Body {
     fn has_contact_overrides(&self) -> bool {
@@ -119,7 +123,7 @@ impl System {
     /// Capture the committed system, including pending loads, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC settings, body materials, collision filters and hydraulic
-    /// mounts (including pressures and valve commands) are preserved.
+    /// mounts, wheel mounts, tire curves and rigid terrain are preserved.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -207,6 +211,21 @@ impl System {
                 mount.write(&mut w)?;
             }
         }
+        if !self.wheels.is_empty() {
+            for byte in WHEEL_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(self.wheels.len())?;
+            for wheel in &self.wheels {
+                wheel.write(&mut w)?;
+            }
+        }
+        if !self.wheel_terrain.is_default() {
+            for byte in TERRAIN_TAG {
+                w.u8(byte)?;
+            }
+            self.wheel_terrain.write(&mut w)?;
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -272,18 +291,22 @@ impl System {
             }
             system.reactions.push(value);
         }
-        let mut body_settings = false;
+        let mut sections = [
+            LOAD_TAG,
+            NSC_TAG,
+            BODY_TAG,
+            HYDRAULIC_TAG,
+            WHEEL_TAG,
+            TERRAIN_TAG,
+        ]
+        .into_iter();
         while !r.done() {
             let tag = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
-            if body_settings && tag != HYDRAULIC_TAG {
-                return None;
-            }
+            // Consume through the matching tag. Sections are optional, but
+            // duplicates and out-of-order records are never canonical.
+            sections.find(|candidate| *candidate == tag)?;
             match tag {
-                LOAD_TAG
-                    if system.nsc.is_none()
-                        && system.loads.is_empty()
-                        && system.bushings.is_empty() =>
-                {
+                LOAD_TAG => {
                     for _ in 0..r.count(BodyLoad::MIN_BYTES)? {
                         system.loads.push(BodyLoad::read(&mut r, &system.bodies)?);
                     }
@@ -294,7 +317,7 @@ impl System {
                         return None;
                     }
                 }
-                NSC_TAG if system.nsc.is_none() => {
+                NSC_TAG => {
                     let material = Nsc {
                         friction: r.f64()?,
                         restitution: r.f64()?,
@@ -323,7 +346,6 @@ impl System {
                         system.bodies.get_mut(id)?.read_contact(&mut r)?;
                         previous = Some(id);
                     }
-                    body_settings = true;
                 }
                 HYDRAULIC_TAG => {
                     let count = r.count(Mount::MIN_BYTES)?;
@@ -333,7 +355,21 @@ impl System {
                     for _ in 0..count {
                         system.hydraulics.push(Mount::read(&mut r, &system.bodies)?);
                     }
-                    break; // Hydraulic mounts must be last.
+                }
+                TERRAIN_TAG => {
+                    system.wheel_terrain = Terrain::read(&mut r)?;
+                    if system.wheel_terrain.is_default() {
+                        return None;
+                    }
+                }
+                WHEEL_TAG => {
+                    let count = r.count(Wheel::MIN_BYTES)?;
+                    if count == 0 {
+                        return None;
+                    }
+                    for _ in 0..count {
+                        system.wheels.push(Wheel::read(&mut r, &system.bodies)?);
+                    }
                 }
                 _ => return None,
             }

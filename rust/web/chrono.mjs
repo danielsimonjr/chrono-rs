@@ -236,6 +236,54 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const read = (start, n = 3) => Array.from({ length: n }, (_, j) => wasm.state(i, start + j));
             return { position: read(0), velocity: read(3), orientation: read(6, 4), angularVelocity: read(10) };
         },
+        // The wheel center is offset along the spindle's local Y axis in metres.
+        addWheel(spindle, wheelJSON, tireJSON = undefined, offset = 0) {
+            id(spindle);
+            check(Number.isFinite(offset));
+            const hasTire = tireJSON !== undefined;
+            writeText(wasm, wheelJSON);
+            check(wasm.wheel_stage());
+            if (hasTire) writeText(wasm, tireJSON);
+            const handle = wasm.wheel_add(spindle, offset, hasTire);
+            check(handle >= 0);
+            return handle;
+        },
+        setWheelRoad(handle, point = [0, 0, 0], normal = [0, 0, 1], friction = 0.8) {
+            check(Number.isFinite(friction) && friction >= 0);
+            check(wasm.wheel_road(index(handle, 2 ** 31), ...vector(point), ...vector(normal), friction));
+        },
+        // Resume sampling the shared terrain after a per-wheel road override.
+        useWheelTerrain(handle) {
+            check(wasm.wheel_use_terrain(index(handle, 2 ** 31)));
+        },
+        resetWheelTerrain(height = 0, friction = 0.8) {
+            check([height, friction].every(Number.isFinite) && wasm.wheel_terrain_flat(height, friction));
+        },
+        addWheelPlane(point, normal, friction = 0.8) {
+            check(Number.isFinite(friction) && wasm.wheel_terrain_plane(...vector(point), ...vector(normal), friction));
+        },
+        addWheelPatch(center, length, width, friction = 0.8, rotation = [1, 0, 0, 0]) {
+            check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+            check([length, width, friction].every(Number.isFinite));
+            check(wasm.wheel_terrain_patch(...vector(center), ...rotation, length, width, friction));
+        },
+        addWheelHeightfield(center, length, width, friction, columns, heights) {
+            addTerrainGrid(wasm, wasm.wheel_terrain_grid, center, length, width, friction, columns, heights);
+        },
+        wheelTerrain(x, y) {
+            return sampleTerrain(wasm, wasm.wheel_terrain_sample, x, y);
+        },
+        // Instantaneous world-frame tire loads at the wheel center.
+        wheelState(handle) {
+            const size = wasm.wheel_state(index(handle, 2 ** 31));
+            check(size === 21);
+            const data = Array.from(geometryResult(wasm, size));
+            return {
+                position: data.slice(0, 3), orientation: data.slice(3, 7),
+                velocity: data.slice(7, 10), angularVelocity: data.slice(10, 13),
+                omega: data[13], depth: data[14], force: data.slice(15, 18), moment: data.slice(18, 21),
+            };
+        },
         setJointSolver(name) {
             check(["psor", "bb"].includes(name));
             wasm.set_solver(name === "bb");
@@ -2033,6 +2081,24 @@ export async function parsePath(source, text, closed = false) {
     };
 }
 
+// Vertex heights are relative to center.z, with X varying fastest from (-X, -Y).
+function addTerrainGrid(wasm, install, center, length, width, friction, columns, heights) {
+    const point = vector(center);
+    check(Number.isInteger(columns) && columns >= 2 && columns <= 0xffffffff);
+    check([length, width, friction].every(Number.isFinite) && length > 0 && width > 0 && friction >= 0);
+    const count = heights?.length;
+    check(Number.isSafeInteger(count) && count >= 2 * columns && count % columns === 0);
+    const put = doubleWriter(wasm, count);
+    for (let i = 0; i < count; i++) put(heights[i]);
+    check(install(...point, length, width, columns, friction));
+}
+
+function sampleTerrain(wasm, query, x, y) {
+    check(Number.isFinite(x) && Number.isFinite(y));
+    const [height, friction, ...normal] = geometryResult(wasm, query(x, y));
+    return { height, friction, normal };
+}
+
 export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, speed = 0, friction = 0.8 } = {}) {
     const wasm = await instantiate(source);
     const scene = rigidApi(wasm, [0, 0, 0], { vehicleMounted: true });
@@ -2059,25 +2125,15 @@ export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, spe
         surfaceCamera: scene.surfaceCamera,
         gps(reference) { return scene.toGps(geometryResult(wasm, wasm.car_state()).subarray(1, 4), reference); },
         addHeightfield(center, length, width, mu, columns, heights) {
-            check(Number.isInteger(columns) && columns >= 2 && columns <= 0xffffffff);
-            check([length, width].every(Number.isFinite) && validFriction(mu));
-            check(heights.length >= 2 * columns && heights.length % columns === 0);
-            const buffer = new DataView(new ArrayBuffer(heights.length * 8));
-            for (let i = 0; i < heights.length; i++) {
-                check(Number.isFinite(heights[i]));
-                buffer.setFloat64(i * 8, heights[i], true);
-            }
-            writeBytes(wasm, new Uint8Array(buffer.buffer));
-            check(wasm.road_grid(...vector(center), length, width, columns, mu));
+            check(validFriction(mu));
+            addTerrainGrid(wasm, wasm.road_grid, center, length, width, mu, columns, heights);
         },
         addPatch(center, length, width, mu, heading = 0) {
             check([heading, length, width].every(Number.isFinite) && validFriction(mu));
             check(wasm.road_patch(...vector(center), heading, length, width, mu));
         },
         road(x, y) {
-            check(Number.isFinite(x) && Number.isFinite(y));
-            const [height, friction, ...normal] = geometryResult(wasm, wasm.road_sample(x, y));
-            return { height, friction, normal };
+            return sampleTerrain(wasm, wasm.road_sample, x, y);
         },
         follow(text, { targetSpeed, lookahead = 5, steeringGains = [0.5, 0, 0],
                        speedGains = [0.4, 0, 0], closed = false, hold = 0, ramp = 0 }) {

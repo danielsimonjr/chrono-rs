@@ -4,6 +4,8 @@
 
 use crate::math::{Frame, Vec3};
 
+mod checkpoint;
+
 /// Vertical intersection and material at one horizontal location.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -154,7 +156,7 @@ impl Terrain {
         if !frame.position.is_finite()
             || !frame.rotation.is_finite()
             || frame.rotation.norm() < f64::MIN_POSITIVE
-            || !valid_size(length, width)
+            || !valid_size(length * 0.5, width * 0.5)
             || !valid_friction(friction)
         {
             return None;

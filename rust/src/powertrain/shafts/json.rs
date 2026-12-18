@@ -14,11 +14,11 @@ impl ShaftPowertrainSpec {
     /// and block. Convert engine speeds and shift thresholds from RPM to rad/s.
     /// The torque converter maps use speed ratios and require no rescaling.
     pub fn from_json(engine: &str, transmission: &str) -> Option<Self> {
-        let engine = Object::parse_powertrain(engine)?;
+        let engine = Object::parse_tabulated(engine)?;
         if engine.part()? != ("Engine", "EngineShafts") {
             return None;
         }
-        let transmission = Object::parse_powertrain(transmission)?;
+        let transmission = Object::parse_tabulated(transmission)?;
         let gearbox = transmission.object("Gear Box")?;
         let connection = match transmission.part()? {
             ("Transmission", "AutomaticTransmissionShafts") => {

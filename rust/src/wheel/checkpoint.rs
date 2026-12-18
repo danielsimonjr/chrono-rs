@@ -1,0 +1,121 @@
+//! Wheel mass properties are already part of the serialized spindle.
+//! Recreate only the mounts and tire parameters on restore.
+use super::{FialaTire, Terrain, Wheel};
+use crate::{
+    archive::{Reader, Writer},
+    physics::Body,
+    tire::Fiala,
+};
+
+impl Wheel {
+    pub(crate) const MIN_BYTES: usize = 4 + 8 + 1;
+
+    pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
+        w.usize(self.spindle)?;
+        w.f64(self.offset)?;
+        w.bool(self.tire.is_some())?;
+        if let Some(t) = &self.tire {
+            w.bool(self.road.is_some())?;
+            if let Some(road) = &self.road {
+                road.write(w)?;
+            }
+            w.f64(t.mass)?;
+            w.vec3(t.inertia)?;
+            for value in [
+                t.radius,
+                t.stiffness,
+                t.damping,
+                t.rolling_resistance,
+                t.patch.width,
+                t.patch.c_slip,
+                t.patch.c_alpha,
+                t.patch.u_min,
+                t.patch.u_max,
+                t.patch.mu_0,
+            ] {
+                w.f64(value)?;
+            }
+            w.usize(t.curve.len())?;
+            for &[depth, force] in &t.curve {
+                w.f64(depth)?;
+                w.f64(force)?;
+            }
+        }
+        Some(())
+    }
+
+    pub(crate) fn read(r: &mut Reader<'_>, bodies: &[Body]) -> Option<Self> {
+        let spindle = r.usize()?;
+        bodies.get(spindle)?;
+        let offset = r.f64()?;
+        let mut wheel = Self {
+            spindle,
+            offset,
+            road: None,
+            tire: None,
+        };
+        if r.bool()? {
+            if r.bool()? {
+                wheel.road = Some(Terrain::read(r)?);
+            }
+            let mut tire = FialaTire {
+                mass: r.f64()?,
+                inertia: r.vec3()?,
+                radius: r.f64()?,
+                stiffness: r.f64()?,
+                damping: r.f64()?,
+                rolling_resistance: r.f64()?,
+                patch: Fiala {
+                    width: r.f64()?,
+                    c_slip: r.f64()?,
+                    c_alpha: r.f64()?,
+                    u_min: r.f64()?,
+                    u_max: r.f64()?,
+                    mu_0: r.f64()?,
+                },
+                curve: Vec::new(),
+            };
+            let count = r.count(16)?;
+            tire.curve.try_reserve_exact(count).ok()?;
+            for _ in 0..count {
+                tire.curve.push([r.f64()?, r.f64()?]);
+            }
+            if !tire.valid() {
+                return None;
+            }
+            wheel.tire = Some(tire);
+        }
+        Some(wheel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{math::Vec3, physics::System, wheel::WheelSpec};
+
+    #[test]
+    fn restored_mounts_must_refer_to_spindles_and_valid_tire_parameters() {
+        let mut world = System::new(Vec3::ZERO);
+        let id = world.add_body(Body::new(1., Vec3::Z).unwrap());
+        let before = world.checkpoint().unwrap();
+        let tire = FialaTire::from_json(include_str!(
+            "../../../data/vehicle/hmmwv/tire/HMMWV_FialaTire.json"
+        ))
+        .unwrap();
+        let spec = WheelSpec::from_json(include_str!(
+            "../../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json"
+        ))
+        .unwrap();
+        world.add_wheel(id, spec, -0.2, Some(tire)).unwrap();
+        let saved = world.checkpoint().unwrap();
+        let mut copy = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(saved, copy.checkpoint().unwrap());
+        assert!(System::from_checkpoint(&before).unwrap().wheels.is_empty());
+        copy.wheels[0].spindle = id + 1;
+        assert!(copy.checkpoint().is_none());
+        copy.wheels[0].spindle = id;
+        copy.wheels[0].tire.as_mut().unwrap().curve[1][0] = 0.;
+        assert!(copy.checkpoint().is_none());
+    }
+}

@@ -25,7 +25,7 @@ impl TransmissionModel {
     /// Import shift thresholds in RPM and convert to rad/s. CVT speed
     /// endpoints are already in rad/s.
     pub fn from_json(text: &str) -> Option<Self> {
-        let root = Object::parse_powertrain(text)?;
+        let root = Object::parse_tabulated(text)?;
         let g = root.object("Gear Box")?;
         let model = match root.part()? {
             ("Transmission", "AutomaticTransmissionSimpleCVT") => Transmission::Cvt(Cvt::new(
