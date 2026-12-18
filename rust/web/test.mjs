@@ -369,6 +369,40 @@ train.setTorque(0, 0);
 train.step(0.1);
 near(Math.abs(train.reaction(clutch)), 0.2);
 assert.throws(() => train.setModulation(gear, 0), RangeError);
+assert.throws(() => train.planetaryTorques(gear), RangeError);
+
+for (const ratios of [-2, new Float64Array([3, -2, -1])]) {
+    const gearbox = await createShaftSystem(module);
+    const a = gearbox.addShaft({ inertia: 1, torque: 14 });
+    const b = gearbox.addShaft({ inertia: 1 });
+    const c = gearbox.addShaft({ inertia: 1 });
+    for (const ids of [[a, a, c], [a, b, a], [a, b, b], [a, b, 3], [a, b, -1], [a, b, 2.5]]) {
+        assert.throws(() => gearbox.addPlanetary(...ids, ratios), RangeError);
+    }
+    for (const invalid of [NaN, Infinity, [1, 2], [1, NaN, 3], [0, 0, 0], [0, 1, 0]]) {
+        assert.throws(() => gearbox.addPlanetary(a, b, c, invalid), RangeError);
+    }
+    const link = gearbox.addPlanetary(a, b, c, ratios);
+    assert.equal(link, 0);
+    assert.throws(() => gearbox.planetaryTorques(link), RangeError);
+    assert.throws(() => gearbox.planetaryTorques(link + 1), RangeError);
+    gearbox.step(0.1);
+    // Project the 14 N m input onto the plane 3a - 2b - c = 0 with unit inertias.
+    const torques = gearbox.planetaryTorques(link);
+    [-9, 6, 3].forEach((t, i) => near(torques[i], t));
+    [0.5, 0.6, 0.3].forEach((speed, i) => near(gearbox.state(i).speed, speed));
+    const replay = await createShaftSystem(module);
+    replay.restore(gearbox.checkpoint());
+    assert.deepEqual(replay.planetaryTorques(link), torques);
+    for (const system of [gearbox, replay]) {
+        system.setTorque(a, 0);
+        system.setTorque(c, -7);
+        system.step(0.05);
+    }
+    assert.deepEqual(replay.checkpoint(), gearbox.checkpoint());
+    // A zero ordinary ratio still couples A and C. B's weight is zero.
+    assert.equal(replay.addPlanetary(a, b, c, 0), 1);
+}
 
 const dae = `<COLLADA><asset><unit meter="0.1"/></asset><library_geometries>
 <geometry id="tri"><mesh>

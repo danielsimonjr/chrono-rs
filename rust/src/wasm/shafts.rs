@@ -34,6 +34,37 @@ pub extern "C" fn shaft_link(a: usize, b: usize, clutch: bool, value: f64, modul
         });
     });
 }
+/// Return the new link index, or -1 without changing the train.
+#[no_mangle]
+pub extern "C" fn shaft_planetary(a: usize, b: usize, c: usize, r1: f64, r2: f64, r3: f64) -> i32 {
+    TRAIN.with_borrow_mut(|train| {
+        let ratios = [r1, r2, r3];
+        let Ok(id) = i32::try_from(train.links.len()) else {
+            return -1;
+        };
+        if !shaft::valid_planetary(a, b, c, ratios, train.shafts.len())
+            || train.links.try_reserve(1).is_err()
+        {
+            return -1;
+        }
+        train.links.push(Link::Planetary { a, b, c, ratios });
+        id
+    })
+}
+
+/// Signed reaction on the selected shaft, in N·m, at the last solve.
+#[no_mangle]
+pub extern "C" fn shaft_planetary_torque(id: usize, port: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let (Some(link), Some(&reaction)) = (train.links.get(id), train.reactions.get(id)) else {
+            return f64::NAN;
+        };
+        link.planetary_torques(reaction)
+            .and_then(|torques| torques.get(port).copied())
+            .unwrap_or(f64::NAN)
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn shaft_torque(id: usize, torque: f64) -> bool {
     TRAIN.with_borrow_mut(|t| {

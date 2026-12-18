@@ -1516,6 +1516,20 @@ export async function createShaftSystem(source) {
             wasm.shaft_link(a, b, false, ratio, 0);
             return links++;
         },
+        // Constrain the weighted sum of the three shaft speeds to zero.
+        // An ordinary ratio t gives speedC - speedA = t * (speedB - speedA).
+        addPlanetary(a, b, c, ratios) {
+            endpoints(a, b);
+            index(c, shafts);
+            check(c !== a && c !== b);
+            const weights = Number.isFinite(ratios) ? [1 - ratios, ratios, -1] : vector(ratios);
+            check(weights.filter(x => x !== 0).length >= 2);
+            check(wasm.shaft_planetary(a, b, c, ...weights) === links);
+            return links++;
+        },
+        planetaryTorques(link) {
+            return sample(wasm.shaft_planetary_torque, 3, index(link, links));
+        },
         addCompliantGear(a, b, ratio, stiffness, damping = 0) {
             endpoints(a, b);
             check([ratio, stiffness, damping].every(Number.isFinite));

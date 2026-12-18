@@ -1,4 +1,4 @@
-//! One-dimensional rotational dynamics from ChShaft, ChShaftsGear and
+//! One-dimensional rotational dynamics from ChShaft, ChShaftsGear, ChShaftsPlanetary and
 //! ChShaftsClutch in src/chrono/physics. Uses the velocity-level constraint
 //! formulation with a projected impulse solve and semi-implicit Euler.
 
@@ -22,6 +22,14 @@ pub struct Shaft {
 pub enum Link {
     /// Ideal gear. The signed ratio is speed_b / speed_a.
     Gear { a: usize, b: usize, ratio: f64 },
+    /// Three-shaft velocity constraint r₁ ωA + r₂ ωB + r₃ ωC = 0.
+    /// Use [-2, 1, 1] for a symmetric differential with carrier A.
+    Planetary {
+        a: usize,
+        b: usize,
+        c: usize,
+        ratios: [f64; 3],
+    },
     /// Elastic gear teeth with output-side torsional stiffness and damping.
     /// Use [Link::compliant_gear] to initialize the unloaded shaft angles.
     CompliantGear {
@@ -40,6 +48,23 @@ pub enum Link {
         capacity: f64,
         modulation: f64,
     },
+}
+
+pub(crate) fn valid_planetary(
+    a: usize,
+    b: usize,
+    c: usize,
+    ratios: [f64; 3],
+    count: usize,
+) -> bool {
+    a < count
+        && b < count
+        && c < count
+        && a != b
+        && b != c
+        && a != c
+        && ratios.iter().all(|x| x.is_finite())
+        && ratios.iter().filter(|&&x| x != 0.).count() >= 2
 }
 
 fn valid_gear(ratio: f64, stiffness: f64, damping: f64) -> bool {
@@ -96,9 +121,10 @@ pub enum Error {
 }
 
 /// Advance coupled shafts by dt seconds. Returns the reaction multiplier
-/// per link in N·m. The reaction on b is minus this value, and on a it is
-/// this value times the gear ratio (one for clutches). Two grounded shafts
-/// have zero link reaction by convention. Errors leave all shafts unchanged.
+/// per link in N·m. For two-shaft links, the torque on B is minus the
+/// multiplier and the torque on A is the multiplier times the gear ratio
+/// (one for clutches). Use [Link::planetary_torques] for three-shaft links.
+/// Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
     if !dt.is_finite() || dt <= 0.0 {
         return Err(Error::InvalidStep);
@@ -126,6 +152,28 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
     let mut active = Vec::new();
     for (i, &link) in links.iter().enumerate() {
         let (a, b, row) = match link {
+            Link::Planetary { a, b, c, ratios } => {
+                if !valid_planetary(a, b, c, ratios, shafts.len()) {
+                    return Err(Error::InvalidLink(i));
+                }
+                // Fixed shafts have zero velocity. Normalize the remaining
+                // row so changing the common ratio scale does not affect
+                // the solver tolerance or square extreme coefficients.
+                let mut terms: Vec<_> = [a, b, c]
+                    .into_iter()
+                    .zip(ratios)
+                    .filter(|&(id, r)| !shafts[id].fixed && r != 0.)
+                    .collect();
+                if !terms.is_empty() {
+                    let scale = terms.iter().map(|(_, r)| r.abs()).fold(0., f64::max);
+                    for (_, r) in &mut terms {
+                        *r /= scale;
+                    }
+                    rows.push(Constraint::bilateral(terms, 0.));
+                    active.push((i, scale));
+                }
+                continue;
+            }
             Link::Gear { a, b, ratio } => {
                 if !ratio.is_finite() || ratio == 0.0 {
                     return Err(Error::InvalidLink(i));
@@ -189,7 +237,7 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
             return Err(Error::InvalidLink(i));
         }
         if !shafts[a].fixed || !shafts[b].fixed {
-            active.push(i);
+            active.push((i, 1.));
             rows.push(row);
         }
     }
@@ -206,9 +254,13 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
         return Err(Error::NoConvergence);
     }
     let mut reactions = vec![0.0; links.len()];
-    for (i, row) in active.into_iter().zip(rows) {
-        reactions[i] = row.lambda / dt;
-        if !reactions[i].is_finite() {
+    for ((i, scale), row) in active.into_iter().zip(rows) {
+        reactions[i] = (row.lambda / dt) / scale;
+        if !reactions[i].is_finite()
+            || (row.lambda != 0. && reactions[i] == 0. && scale != 1.)
+            || (matches!(links[i], Link::Planetary { .. })
+                && links[i].planetary_torques(reactions[i]).is_none())
+        {
             return Err(Error::Overflow);
         }
     }
@@ -227,6 +279,7 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
 }
 
 pub mod checkpoint;
+mod planetary;
 
 #[cfg(test)]
 mod tests {

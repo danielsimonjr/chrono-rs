@@ -1,5 +1,5 @@
 //! Portable snapshots of a shaft train including unloaded gear phases.
-use super::{valid_gear, Link, Shaft};
+use super::{valid_gear, valid_planetary, Link, Shaft};
 use crate::archive::{Reader, Writer};
 
 const TAG: [u8; 4] = *b"SHFT";
@@ -14,6 +14,7 @@ pub struct Train {
 
 fn valid(link: Link, count: usize) -> bool {
     let (a, b, ok) = match link {
+        Link::Planetary { a, b, c, ratios } => return valid_planetary(a, b, c, ratios, count),
         Link::Gear { a, b, ratio } => (a, b, ratio.is_finite() && ratio != 0.),
         Link::CompliantGear {
             a,
@@ -92,6 +93,15 @@ pub fn save(shafts: &[Shaft], links: &[Link], reactions: &[f64]) -> Option<Vec<u
                 w.f64(capacity)?;
                 w.f64(modulation)?;
             }
+            Link::Planetary { a, b, c, ratios } => {
+                w.u8(3)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.usize(c)?;
+                for ratio in ratios {
+                    w.f64(ratio)?;
+                }
+            }
         }
     }
     w.usize(reactions.len())?;
@@ -143,6 +153,12 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 b,
                 capacity: r.f64()?,
                 modulation: r.f64()?,
+            },
+            3 => Link::Planetary {
+                a,
+                b,
+                c: r.usize()?,
+                ratios: [r.f64()?, r.f64()?, r.f64()?],
             },
             _ => return None,
         };
@@ -223,6 +239,80 @@ mod tests {
                 expected
             );
             assert_eq!(train.shafts, shafts);
+        }
+    }
+
+    #[test]
+    fn planetary_preserves_shaft_order_ratios_and_reactions() {
+        for ratios in [[1., 2., -3.], [0., -1., 2.]] {
+            let mut shafts = [Shaft { speed: 4., ..SHAFT }, SHAFT, SHAFT];
+            let links = [Link::Planetary {
+                a: 2,
+                b: 0,
+                c: 1,
+                ratios,
+            }];
+            let reactions = step(&mut shafts, &links, 0.01).unwrap();
+            let bytes = save(&shafts, &links, &reactions).unwrap();
+            let mut train = load(&bytes).unwrap();
+            let [Link::Planetary {
+                a,
+                b,
+                c,
+                ratios: restored,
+            }] = train.links.as_slice()
+            else {
+                panic!("expected a single planetary link");
+            };
+            assert_eq!((*a, *b, *c), (2, 0, 1));
+            assert_eq!(*restored, ratios);
+            assert_eq!(train.reactions, reactions);
+            assert_eq!(
+                step(&mut train.shafts, &train.links, 0.01).unwrap(),
+                step(&mut shafts, &links, 0.01).unwrap()
+            );
+            assert_eq!(train.shafts, shafts);
+        }
+    }
+
+    #[test]
+    fn invalid_planetary_links_fail_on_save_and_load() {
+        for (c, ratios) in [
+            (0, [1., 2., -3.]),
+            (1, [1., 2., -3.]),
+            (3, [1., 2., -3.]),
+            (2, [0., 0., 1.]),
+            (2, [0.; 3]),
+            (2, [1., 2., f64::NAN]),
+        ] {
+            let link = Link::Planetary {
+                a: 0,
+                b: 1,
+                c,
+                ratios,
+            };
+            assert!(save(&[SHAFT; 3], &[link], &[]).is_none());
+            if !ratios[2].is_finite() {
+                continue;
+            }
+            let mut w = Writer::new(TAG);
+            w.usize(3).unwrap();
+            for _ in 0..3 {
+                for v in [1., 0., 0., 0.] {
+                    w.f64(v).unwrap();
+                }
+                w.bool(false).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.u8(3).unwrap();
+            for id in [0, 1, c] {
+                w.usize(id).unwrap();
+            }
+            for ratio in ratios {
+                w.f64(ratio).unwrap();
+            }
+            w.usize(0).unwrap();
+            assert!(load(&w.finish()).is_none());
         }
     }
 
