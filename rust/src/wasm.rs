@@ -197,6 +197,7 @@ mod dem;
 mod driving;
 mod sensors;
 mod shafts;
+mod urdf;
 
 #[no_mangle]
 pub extern "C" fn set_solver(bb: bool) {

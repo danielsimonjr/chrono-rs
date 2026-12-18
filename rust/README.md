@@ -25,7 +25,7 @@ To build the viewer directory from the repository root after compiling Wasm, run
 ```sh
 mkdir -p dist
 cargo run --locked --example checkpoint -- save target/native.bin
-cp target/native.bin data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+cp target/native.bin data/robot/robosimian/rs.urdf data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
 ```
 
 With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
@@ -102,6 +102,29 @@ Use `world.addBody({ mass: 0.5, capsule: [0.1, 0.4] })` to create a solid with a
 Capsules interact with spheres, oriented boxes and other capsules. Parallel contact can produce two contact points, each receiving a separate force or impulse. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
 
 Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
+
+### URDF robot kinematics
+
+Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.
+
+```js
+import { parseUrdf } from "./chrono.mjs";
+const xml = await (await fetch("./rs.urdf")).text();
+const robot = await parseUrdf(source, xml);
+const q = new Map([["limb1_joint1", 0.2]]);
+const state = robot.forward(q, { position: [0, 0, 1], rotation: [1, 0, 0, 0] });
+console.log(state.poses.get("limb1_link8"), state.mass, state.com);
+const columns = state.jacobian("limb1_link8", [0, 0, 0.1]);
+console.log(columns.get("limb1_joint1"));
+```
+
+- `source` is the Wasm module or its bytes. The result includes the robot name, root link name, and maps of links and joints in declaration order. A joint reports its parent, child, kind, origin, local axis, positional limits, effort and speed limits, damping and friction. The reader accepts fixed, continuous, revolute and prismatic joints. Revolute and prismatic joints require explicit lower and upper limits.
+- `forward` takes a map of joint names to radians or metres, with missing coordinates set to zero. Fixed joints require zero. Values outside positional limits fail. The optional root pose defaults to identity. Rotations use unit quaternions in wxyz order. Joint speeds, effort limits, friction and damping are metadata. The calculation prescribes poses and does not integrate dynamics.
+- Poses use link frames. The combined center of mass and row-major 3×3 inertia about it use world axes, including each inertial frame’s offset, rotation and products of inertia. Massless links contribute zero. If the whole tree is massless, JavaScript returns null for the center and inertia.
+- `jacobian(linkName, localPoint)` returns one column per joint. Multiply each column by its joint speed and sum to get world linear XYZ and angular XYZ velocity. The point defaults to the link origin. A saved evaluation remains usable after later calls to `forward`.
+- The reader supports element-only UTF-8 XML with ASCII element and attribute names. Limits are 8 MiB, 100,000 elements and 64 nested levels. DTDs, external entities, mimic joints and disconnected trees are rejected. Visuals, collision geometry, transmissions and external resources are ignored. No mesh files are needed.
+
+Native Rust provides `urdf::Robot::parse`, `forward`, `jacobian` and `mass_properties`. Pass a coordinate for every joint in declaration order, including fixed joints. Use the returned poses in link order for mass properties and Jacobians. Native mass aggregation returns an error for a massless robot.
 
 ### Rigid assemblies
 
@@ -524,6 +547,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_dem | Equal spheres with Wasm and WebGPU backends | Fixed box, no tangential friction or spin. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
+| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians and composite inertia | Single rooted tree, fixed and single-axis joints. No mesh loading or dynamic assembly. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.

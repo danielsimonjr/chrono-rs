@@ -1,0 +1,183 @@
+//! URDF link trees, forward kinematics and mass properties.
+use crate::math::{Frame, Vec3};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Fixed,
+    Continuous,
+    Revolute,
+    Prismatic,
+}
+
+#[derive(Clone, Debug)]
+pub struct Joint {
+    pub name: String,
+    pub kind: Kind,
+    pub parent: usize,
+    pub child: usize,
+    pub origin: Frame,
+    pub axis: Vec3,
+    pub limits: Option<(f64, f64)>,
+    pub effort: Option<f64>,
+    pub velocity: Option<f64>,
+    pub damping: f64,
+    pub friction: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Inertial {
+    pub mass: f64,
+    pub origin: Frame,
+    pub inertia: crate::composite::Tensor,
+}
+
+#[derive(Clone, Debug)]
+pub struct Link {
+    pub name: String,
+    pub inertial: Option<Inertial>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Robot {
+    pub name: String,
+    pub links: Vec<Link>,
+    pub joints: Vec<Joint>,
+    pub root: usize,
+    // Joint indices in parent-first traversal order.
+    order: Vec<usize>,
+}
+
+type Result<T> = std::result::Result<T, String>;
+
+mod inertia;
+mod joint;
+mod kinematics;
+mod xml;
+use crate::math::Quat;
+use std::collections::BTreeMap;
+use xml::Node;
+
+fn child<'a>(node: &'a Node, key: &str) -> Result<Option<&'a Node>> {
+    let mut matches = node.children.iter().filter(|c| c.name == key);
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(format!("duplicate {key} in {}", node.name));
+    }
+    Ok(first)
+}
+fn required<'a>(node: &'a Node, key: &str) -> Result<&'a str> {
+    node.attr(key)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| format!("missing {key} on {}", node.name))
+}
+fn number(text: &str) -> Result<f64> {
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("invalid number {text:?}"))
+}
+fn vector(text: &str) -> Result<Vec3> {
+    let mut values = text.split_whitespace();
+    let mut next = || number(values.next().ok_or("expected three coordinates")?);
+    let v = Vec3::new(next()?, next()?, next()?);
+    if values.next().is_some() {
+        return Err("expected three coordinates".into());
+    }
+    Ok(v)
+}
+fn origin(node: &Node) -> Result<Frame> {
+    let Some(frame) = child(node, "origin")? else {
+        return Ok(Frame::IDENTITY);
+    };
+    let read = |name| frame.attr(name).map_or(Ok(Vec3::ZERO), vector);
+    let rpy = read("rpy")?;
+    // URDF fixed-axis roll, pitch and yaw, applied in that order.
+    let q = Quat::from_axis_angle(Vec3::Z, rpy.z)
+        * Quat::from_axis_angle(Vec3::Y, rpy.y)
+        * Quat::from_axis_angle(Vec3::X, rpy.x);
+    Ok(Frame::new(read("xyz")?, q))
+}
+
+impl Robot {
+    /// Read a single rooted tree. Link and joint indices follow XML order,
+    /// independently of the order in which forward kinematics visits links.
+    /// Visuals, collision geometry and external assets are not loaded.
+    pub fn parse(text: &str) -> Result<Self> {
+        let doc = xml::parse(text)?;
+        if doc.name != "robot" {
+            return Err("expected a robot root element".into());
+        }
+        let name = required(&doc, "name")?.to_owned();
+        let mut ids = BTreeMap::new();
+        let mut links = Vec::new();
+        for node in doc.children.iter().filter(|n| n.name == "link") {
+            let name = required(node, "name")?.to_owned();
+            if ids.insert(name.clone(), links.len()).is_some() {
+                return Err(format!("duplicate link {name}"));
+            }
+            let inertial = inertia::parse(node).map_err(|e| format!("link {name}: {e}"))?;
+            links.push(Link { name, inertial });
+        }
+        let mut joints = Vec::new();
+        let mut names = std::collections::BTreeSet::new();
+        let mut outgoing = vec![Vec::new(); links.len()];
+        let mut parent = vec![false; links.len()];
+        for node in doc.children.iter().filter(|n| n.name == "joint") {
+            let key = required(node, "name")?;
+            if !names.insert(key) {
+                return Err(format!("duplicate joint {key}"));
+            }
+            let j = joint::parse(node, &ids).map_err(|e| format!("joint {key}: {e}"))?;
+            if parent[j.child] {
+                return Err(format!("multiple parents for {}", links[j.child].name));
+            }
+            parent[j.child] = true;
+            outgoing[j.parent].push(joints.len());
+            joints.push(j);
+        }
+        let mut roots = (0..links.len()).filter(|&i| !parent[i]);
+        let root = roots.next().ok_or("no root link")?;
+        if roots.next().is_some() {
+            return Err("multiple root links".into());
+        }
+        // Each child has one incoming joint. A cycle cannot be reachable
+        // from the root, so a length check also catches disconnected cycles.
+        let mut order = Vec::with_capacity(joints.len());
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            for &index in &outgoing[id] {
+                order.push(index);
+                stack.push(joints[index].child);
+            }
+        }
+        if order.len() != joints.len() {
+            return Err("disconnected joint cycle".into());
+        }
+        Ok(Self {
+            name,
+            links,
+            joints,
+            root,
+            order,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_non_trees_and_duplicate_names() {
+        for body in [
+            "",
+            "<link name='a'/><link name='a'/>",
+            "<link name='a'/><link name='b'/>",
+            "<link name='a'/><joint name='j' type='fixed'><parent link='a'/><child link='b'/></joint>",
+            "<link name='a'/><link name='b'/><link name='c'/><joint name='j' type='fixed'><parent link='b'/><child link='c'/></joint><joint name='k' type='fixed'><parent link='c'/><child link='b'/></joint>",
+            "<link name='a'/><link name='b'/><link name='c'/><joint name='j' type='fixed'><parent link='a'/><child link='b'/></joint><joint name='j' type='fixed'><parent link='a'/><child link='c'/></joint>",
+        ] {
+            assert!(Robot::parse(&format!("<robot name='tree'>{body}</robot>")).is_err());
+        }
+    }
+}

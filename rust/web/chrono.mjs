@@ -1142,3 +1142,70 @@ export async function parseMesh(source, format, text, elements) {
         },
     };
 }
+
+// The model is immutable in Rust. Each JS evaluation retains its own
+// coordinates so a later forward() cannot change an earlier Jacobian.
+export async function parseUrdf(source, text) {
+    const wasm = await geometryInput(source, text);
+    const decode = length => new TextDecoder().decode(
+        new Uint8Array(wasm.memory.buffer, wasm.urdf_text() >>> 0, length));
+    const result = size => {
+        if (size < 0) throw new RangeError(decode(-size));
+        return size ? geometryResult(wasm, size) : new Float64Array();
+    };
+    const data = result(wasm.urdf_parse());
+    const [nameBytes, n, rootIndex] = data;
+    const names = decode(nameBytes).split("\0");
+    const linkNames = names.slice(1, 1 + n);
+    const jointNames = names.slice(1 + n);
+    const indices = names => new Map(names.map((name, i) => [name, i]));
+    const linkIndex = indices(linkNames), jointIndex = indices(jointNames);
+    const frame = (v, k) => ({
+        position: Array.from(v.subarray(k, k + 3)),
+        rotation: Array.from(v.subarray(k + 3, k + 7)),
+    });
+    const links = new Map(linkNames.map((name, i) => [name, { mass: data[3 + i] }]));
+    const joints = new Map(jointNames.map((name, i) => {
+        const k = 3 + n + 19 * i;
+        const kind = ["fixed", "continuous", "revolute", "prismatic"][data[k]];
+        return [name, {
+            kind, parent: linkNames[data[k + 1]], child: linkNames[data[k + 2]],
+            axis: Array.from(data.subarray(k + 3, k + 6)),
+            limits: data[k] >= 2 ? [data[k + 6], data[k + 7]] : null,
+            effort: data[k + 8] < 0 ? null : data[k + 8],
+            velocity: data[k + 9] < 0 ? null : data[k + 9],
+            damping: data[k + 10], friction: data[k + 11], origin: frame(data, k + 12),
+        }];
+    }));
+    return {
+        name: names[0], root: linkNames[rootIndex], links, joints,
+        forward(q = new Map(), { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
+            check(q instanceof Map && rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+            const coords = new Float64Array(7 + jointNames.length);
+            coords.set(vector(position));
+            coords.set(rotation, 3);
+            for (const [name, value] of q) {
+                if (!jointIndex.has(name)) throw new RangeError("Unknown joint " + name);
+                check(Number.isFinite(value));
+                coords[7 + jointIndex.get(name)] = value;
+            }
+            function evaluate(link, point) {
+                new Float64Array(wasm.memory.buffer, wasm.urdf_coords() >>> 0, coords.length).set(coords);
+                return result(wasm.urdf_evaluate(link, ...point));
+            }
+            const values = evaluate(-1, [0, 0, 0]);
+            return {
+                poses: new Map(linkNames.map((name, i) => [name, frame(values, 13 + i * 7)])),
+                mass: values[0],
+                com: values[0] ? Array.from(values.subarray(1, 4)) : null,
+                inertia: values[0] ? Array.from(values.subarray(4, 13)) : null,
+                jacobian(name, point = [0, 0, 0]) {
+                    if (!linkIndex.has(name)) throw new RangeError("Unknown link " + name);
+                    const columns = evaluate(linkIndex.get(name), vector(point));
+                    return new Map(jointNames.map((joint, i) =>
+                        [joint, Array.from(columns.subarray(6 * i, 6 * i + 6))]));
+                },
+            };
+        },
+    };
+}

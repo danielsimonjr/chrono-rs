@@ -59,6 +59,7 @@ pub mod thermal;
 pub mod timestepper;
 pub mod tire;
 pub mod truss;
+pub mod urdf;
 pub mod vehicle;
 pub mod vibration;
 

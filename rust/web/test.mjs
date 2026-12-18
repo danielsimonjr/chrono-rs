@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -883,5 +883,40 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     world.setMaterial(ball);
     world.setCollisionFilter(ball);
     assert.deepEqual(world.surfaceSettings(ball), { family: 0, mask: 65535, material: {} });
+}
+{
+    const text = `<robot name="arm &amp; tool">
+        <link name="tip"><inertial><mass value="2"/><origin xyz="1 0 0"/>
+            <inertia ixx="1" ixy="0" ixz="0" iyy="2" iyz="0" izz="3"/>
+        </inertial></link>
+        <joint name="arm" type="revolute">
+            <parent link="base"/><child link="tip"/><axis xyz="0 0 2"/>
+            <limit lower="-2" upper="2" effort="10" velocity="3"/>
+        </joint>
+        <link name="base"/>
+    </robot>`;
+    const model = await parseUrdf(module, text);
+    assert.equal(model.name, "arm & tool");
+    assert.equal(model.root, "base");
+    assert.equal(model.links.get("tip").mass, 2);
+    assert.deepEqual(model.joints.get("arm").limits, [-2, 2]);
+    assert.deepEqual(model.joints.get("arm").axis, [0, 0, 1]);
+    const first = model.forward();
+    const q = new Map([["arm", Math.PI / 2]]);
+    const second = model.forward(q, { position: [2, 3, 4] });
+    near(second.com[0], 2);
+    near(second.com[1], 4);
+    near(second.inertia[0], 2);
+    q.clear();
+    near(first.jacobian("tip", [1, 0, 0]).get("arm")[1], 1);
+    near(second.jacobian("tip", [1, 0, 0]).get("arm")[0], -1);
+    assert.throws(() => model.forward(new Map([["arm", 3]])));
+    assert.throws(() => model.forward(new Map([["unknown", 0]])));
+    assert.throws(() => first.jacobian("unknown"));
+    await assert.rejects(parseUrdf(module, text.replace("revolute", "floating")), /unsupported/);
+    await assert.rejects(parseUrdf(module, "<!DOCTYPE robot>" + text));
+    const single = await parseUrdf(module, '<robot name="demo"><link name="α"/></robot>');
+    assert.equal(single.forward().com, null);
+    assert.equal(single.forward().jacobian("α").size, 0);
 }
 console.log("WebAssembly simulation checks passed");
