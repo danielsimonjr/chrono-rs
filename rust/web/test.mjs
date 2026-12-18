@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { createPeridynamics, createDruckerPrager, createVonMises, createSpatialNetwork, createTrussNetwork, createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -915,6 +915,82 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.deepEqual(replay.checkpoint(), grains.checkpoint());
     grains.dispose();
     assert.throws(() => grains.checkpoint());
+}
+
+{
+    // Pull a 12 x 6 x 6 lattice apart along the central plane. The horizon
+    // includes face and body diagonals. Only bonds across the cut may fail.
+    const nodes = [];
+    for (let x = 0; x < 12; ++x) {
+        for (let y = 0; y < 6; ++y) for (let z = 0; z < 6; ++z) {
+            nodes.push({ position: [x * 0.01, y * 0.01, z * 0.01],
+                velocity: [x < 6 ? -2 : 2, 0, 0], volume: 1e-6 });
+        }
+    }
+    const block = await createPeridynamics(module, {
+        nodes, young: 1e6, density: 1000, horizon: 0.018, damping: 0, maxStretch: 0.015,
+    });
+    let broken = 0;
+    for (let step = 0; step < 100; ++step) broken += block.step(0.00002);
+    const state = block.state();
+    assert.equal(state.bonds.length, 4136);
+    assert.equal(broken, 36 + 120 + 100);
+    assert.ok(state.bonds.every(b => b.broken === (b.a < 216 && b.b >= 216)));
+    for (const axis of [0, 1, 2]) {
+        near(state.nodes.reduce((sum, n) => sum + 0.001 * n.velocity[axis], 0), 0);
+    }
+}
+
+{
+    const anchor = { position: [0, 0, 0], volume: 1, fixed: true };
+    const tip = { position: [1, 0, 0], volume: 1, velocity: [1, 0, 0] };
+    const create = options => createPeridynamics(module, {
+        nodes: [anchor, tip], young: 10, density: 2, horizon: 1.5, ...options,
+    });
+    const solid = await create({ damping: 0, maxStretch: 0.05 });
+    const initial = solid.state();
+    assert.deepEqual(initial.bonds, [{ a: 0, b: 1, rest: 1, broken: false }]);
+    assert.equal(solid.step(0.1), 0);
+    // At 10% stretch the intact bond carries 6 N and stores 0.3 J.
+    const stretched = solid.state();
+    near(stretched.nodes[0].force[0], 6);
+    near(stretched.nodes[1].force[0], -6);
+    near(stretched.elasticEnergy, 0.3);
+    assert.equal(stretched.pendingFractures, 1);
+    assert.ok(stretched.nodes.every(node => !node.boundary));
+    assert.throws(() => solid.step(0.1, [0, 0, 0]), RangeError);
+    assert.throws(() => solid.step(0.1, [0, 0, 0, 0, NaN, 0]), RangeError);
+    assert.throws(() => solid.step(1e200), RangeError);
+    assert.deepEqual(solid.state(), stretched);
+    // The bond applies its final impulse at the start of the breaking step.
+    assert.equal(solid.step(0.1), 1);
+    const broken = solid.state();
+    near(broken.time, 0.2);
+    near(broken.nodes[1].velocity[0], 0.7);
+    near(broken.nodes[1].position[0], 1.17);
+    assert.deepEqual(broken.nodes[0].position, [0, 0, 0]);
+    assert.ok(broken.bonds[0].broken && !stretched.bonds[0].broken);
+    assert.ok(broken.nodes.every(node => node.boundary && node.force.every(f => f === 0)));
+    assert.equal(broken.pendingFractures, 0);
+    near(broken.elasticEnergy, 0);
+    assert.equal(solid.step(0.1), 0);
+    near(solid.state().nodes[1].velocity[0], 0.7);
+
+    // Outside the horizon, only external force and gravity accelerate the tip.
+    const free = await create({ horizon: 0.5, gravity: [0, 0, -2] });
+    assert.equal(free.state().bonds.length, 0);
+    free.step(0.5, new Float64Array([1, 2, 3, 0, 4, 0]));
+    assert.deepEqual(free.state().nodes[1].position, [1.5, 0.5, -0.5]);
+    free.step(0.5);
+    assert.deepEqual(free.state().nodes[1].velocity, [1, 1, -2]);
+    const damped = await create();
+    near(damped.state().nodes[0].force[0], 0.06);
+    for (const bad of [
+        { nodes: [] }, { nodes: new Array(100001) }, { nodes: [anchor, anchor] },
+        { nodes: [anchor, { ...tip, volume: 0 }] },
+        { nodes: [anchor, { ...tip, fixed: 1 }] }, { gravity: [0, 0, Infinity] },
+        { young: 0 }, { density: -1 }, { horizon: 0 }, { damping: -1 }, { maxStretch: -1 },
+    ]) await assert.rejects(create(bad), RangeError);
 }
 
 {

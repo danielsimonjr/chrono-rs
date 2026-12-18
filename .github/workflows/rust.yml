@@ -63,6 +63,7 @@ jobs:
           node cardan.mjs > ../cardan.csv
           node crank.mjs > ../crank.csv
           node plastic-impact.mjs > ../plastic-impact.csv
+          node fracture.mjs > ../fracture.csv
           node pressure-mesh.mjs > ../pressure-mesh.csv
           node confinement.mjs > ../confinement.csv
           node plastic-cycle.mjs > ../plastic-cycle.csv

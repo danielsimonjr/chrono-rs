@@ -626,6 +626,55 @@ function motionInput(wasm, ...vectors) {
     writeVectors(wasm, wasm.motion_input, ...vectors);
 }
 
+// Bond-based peridynamics. External loads are packed XYZ forces in node
+// order. The reported forces are internal and exclude both loads and gravity.
+export async function createPeridynamics(source, { nodes, young, density, horizon,
+    damping = 0.001, maxStretch = 1e30, gravity = [0, 0, 0] } = {}) {
+    check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
+    const properties = [young, density, horizon, damping, maxStretch];
+    check(properties.every(Number.isFinite) && young > 0 && density > 0 && horizon > 0);
+    check(damping >= 0 && maxStretch >= 0);
+    const g = vector(gravity);
+    const n = nodes.length;
+    const input = new Float64Array(8 * n);
+    for (const [i, node] of nodes.entries()) {
+        check(node && typeof node === "object");
+        const { position, velocity = [0, 0, 0], volume, fixed = false } = node;
+        check(Number.isFinite(volume) && volume > 0 && typeof fixed === "boolean");
+        input.set([...vector(position), ...vector(velocity), volume, Number(fixed)], 8 * i);
+    }
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, input);
+    const bonds = wasm.peri_new(...properties, ...g);
+    check(bonds >= 0);
+    return {
+        step(dt, loads = []) {
+            check(Number.isFinite(dt) && dt > 0 && (loads?.length === 0 || loads?.length === 3 * n));
+            writeVectors(wasm, wasm.mesh_values, loads);
+            const broken = wasm.peri_step(dt);
+            check(broken >= 0);
+            return broken;
+        },
+        state() {
+            const size = wasm.peri_state();
+            check(size === 3 + 10 * n + 4 * bonds);
+            const data = geometryResult(wasm, size);
+            const xyz = start => Array.from(data.subarray(start, start + 3));
+            return {
+                time: data[0], elasticEnergy: data[1], pendingFractures: data[2],
+                nodes: Array.from({ length: n }, (_, i) => {
+                    const k = 3 + 10 * i;
+                    return { position: xyz(k), velocity: xyz(k + 3), force: xyz(k + 6), boundary: data[k + 9] !== 0 };
+                }),
+                bonds: Array.from({ length: bonds }, (_, i) => {
+                    const k = 3 + 10 * n + 4 * i;
+                    return { a: data[k], b: data[k + 1], rest: data[k + 2], broken: data[k + 3] !== 0 };
+                }),
+            };
+        },
+    };
+}
+
 function networkSettings({ hhtAlpha = 0, tolerance = 1e-10, maxIterations = 20 }) {
     check(Number.isFinite(hhtAlpha) && hhtAlpha >= -1 / 3 && hhtAlpha <= 0);
     check(Number.isFinite(tolerance) && tolerance > 0);

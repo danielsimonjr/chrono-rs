@@ -23,6 +23,18 @@ impl NeighborGrid {
     ///
     /// Returns `None` for nonfinite positions or a nonpositive or nonfinite radius.
     pub fn pairs(&mut self, positions: &[Vec3], support_radius: f64) -> Option<&[(usize, usize)]> {
+        self.search(positions, support_radius, false, usize::MAX)
+    }
+
+    /// Peridynamic horizons include their boundary. Stop dense clouds
+    /// before allocating a pair list larger than the caller can process.
+    pub(crate) fn search(
+        &mut self,
+        positions: &[Vec3],
+        support_radius: f64,
+        inclusive: bool,
+        limit: usize,
+    ) -> Option<&[(usize, usize)]> {
         if !support_radius.is_finite() || support_radius <= 0.0 {
             return None;
         }
@@ -50,12 +62,17 @@ impl NeighborGrid {
                         let mut current = self.heads.get(&[x, y, z]).copied();
                         while let Some(i) = current {
                             let delta = p - positions[i];
-                            let in_range = if radius_sq.is_normal() {
+                            let in_range = if inclusive {
+                                delta.norm() <= support_radius
+                            } else if radius_sq.is_normal() {
                                 delta.norm_squared() < radius_sq
                             } else {
                                 delta.norm() < support_radius
                             };
                             if in_range {
+                                if self.pairs.len() == limit {
+                                    return None;
+                                }
                                 self.pairs.push((i, j));
                             }
                             current = self.next[i];

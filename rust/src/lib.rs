@@ -39,6 +39,7 @@ pub mod newmark;
 pub mod noise;
 pub mod nonlinear;
 pub mod particle;
+pub mod peridynamics;
 pub mod physics;
 pub mod plasticity;
 pub mod powertrain;
