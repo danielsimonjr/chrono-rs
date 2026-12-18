@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
+import { createSpringNetwork, createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr, factorComplex, factorHarmonic } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -804,6 +804,71 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.deepEqual(replay.checkpoint(), grains.checkpoint());
     grains.dispose();
     assert.throws(() => grains.checkpoint());
+}
+
+{
+    const grounded = [{ a: 0, stiffness: 4, cubic: 8, damping: 1 }];
+    const create = options => createSpringNetwork(module, { masses: [1], springs: grounded, ...options });
+    const sim = await create();
+    const rest = sim.state();
+    // From rest, a unit Newmark step gives x=a/4, v=a/2. The exact
+    // endpoint (x,v,a)=(0.5,1,2) satisfies a + v + 4x + 8x³ = 6.
+    sim.step(1, [6]);
+    const end = sim.state();
+    assert.equal(end.time, 1);
+    assert.ok(end.iterations > 1 && end.iterations <= 20 && end.residual <= 1e-10);
+    near(end.displacement[0], 0.5);
+    near(end.velocity[0], 1);
+    near(end.acceleration[0], 2);
+    assert.throws(() => sim.initialize({ displacement: [1e200] }), /numerical failure/);
+    assert.throws(() => sim.initialize({ velocity: [NaN] }), RangeError);
+    assert.throws(() => sim.step(1, new Array(1)), RangeError);
+    assert.throws(() => sim.step(0), RangeError);
+    assert.throws(() => sim.step(1, []), RangeError);
+    assert.deepEqual(sim.state(), end);
+    sim.initialize();
+    assert.deepEqual(sim.state(), rest);
+
+    const pair = await create({ masses: new Float64Array([2, 1]),
+        springs: [{ a: 0, b: 1, stiffness: 8, cubic: 4, damping: 2 }] });
+    pair.initialize({ displacement: [1, 0], velocity: [1, -1], load: [2, -2] });
+    assert.deepEqual(pair.state().acceleration, new Float64Array([-7, 14]));
+    pair.step(0.01);
+    const { velocity } = pair.state();
+    near(2 * velocity[0] + velocity[1], 1);
+
+    const hht = await create({ springs: [{ a: 0, b: null, stiffness: 4 }], hhtAlpha: -1 / 3 });
+    hht.step(0.5, [1]);
+    near(hht.state().acceleration[0], 18 / 35);
+    const limited = await create({ maxIterations: 1 });
+    limited.step(0.1);
+    const before = limited.state();
+    assert.throws(() => limited.step(1, [6]), /did not converge/);
+    assert.deepEqual(limited.state(), before);
+    limited.step(0.001, [6]);
+    near(limited.state().time, 0.101);
+    assert.equal(limited.state().iterations, 1);
+    assert.deepEqual(sim.state(), rest);
+    for (const bad of [
+        { masses: [] }, { masses: [0] }, { masses: [NaN] }, { masses: Array(257).fill(1) },
+        { springs: [{ a: 1 }] }, { springs: [{ a: 0, b: 0 }] }, { springs: [{ a: 0, b: -1 }] },
+        { springs: [{ a: 0, cubic: -1 }] }, { springs: [{ a: 0, damping: Infinity }] },
+        { springs: Array(4097).fill(grounded[0]) }, { tolerance: 0 }, { maxIterations: 101 },
+        { maxIterations: 1.5 }, { hhtAlpha: 0.1 }, { hhtAlpha: -0.34 },
+    ]) await assert.rejects(create(bad), RangeError);
+}
+
+{
+    const spring = await createSpringNetwork(module, {
+        masses: [1], springs: [{ a: 0, cubic: 1 }], maxIterations: 1, tolerance: 1e-4,
+    });
+    const before = spring.state();
+    assert.throws(() => spring.stepRamp(1, [1], 9), RangeError);
+    assert.throws(() => spring.stepRamp(1, [1], 1), /did not converge/);
+    assert.deepEqual(spring.state(), before);
+    assert.ok(spring.stepRamp(1, [1]) > 2);
+    assert.equal(spring.state().time, 1);
+    assert.ok(spring.state().residual <= 1e-4);
 }
 
 {

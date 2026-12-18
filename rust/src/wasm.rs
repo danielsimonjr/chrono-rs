@@ -150,6 +150,7 @@ mod loads;
 mod mesh;
 mod mesh_io;
 mod models;
+mod nonlinear;
 mod points;
 mod shell;
 mod thermal;

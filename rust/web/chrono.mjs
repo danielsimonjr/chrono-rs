@@ -602,17 +602,82 @@ export async function factorHarmonic(source, { size, stiffness, mass, frequency,
 }
 
 // The input allocation can grow Wasm memory. Take a view only afterwards.
-function motionInput(wasm, ...vectors) {
+function writeVectors(wasm, allocate, ...vectors) {
     const size = vectors.reduce((n, v) => n + v.length, 0);
-    const offset = wasm.motion_input(size) >>> 0;
+    check(Number.isInteger(size) && size >= 0 && size <= 0x7fffffff);
+    const offset = allocate(size) >>> 0;
     check(offset !== 0);
     const view = new Float64Array(wasm.memory.buffer, offset, size);
     let start = 0;
     for (const v of vectors) {
-        check(Array.from(v).every(Number.isFinite));
+        for (let i = 0; i < v.length; i++) check(Number.isFinite(v[i]));
         view.set(v, start);
         start += v.length;
     }
+}
+
+function motionInput(wasm, ...vectors) {
+    writeVectors(wasm, wasm.motion_input, ...vectors);
+}
+
+// One translational coordinate per mass. A null second endpoint grounds a spring.
+export async function createSpringNetwork(source, { masses, springs, hhtAlpha = 0,
+    tolerance = 1e-10, maxIterations = 20 } = {}) {
+    const n = masses?.length;
+    check(Number.isInteger(n) && n > 0 && n <= 256);
+    check(Array.isArray(springs) && springs.length <= 4096);
+    check(Number.isFinite(hhtAlpha) && hhtAlpha >= -1 / 3 && hhtAlpha <= 0);
+    check(Number.isFinite(tolerance) && tolerance > 0);
+    check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100);
+    const ns = springs.length;
+    const data = new Float64Array(n + 5 * ns);
+    for (let i = 0; i < n; i++) {
+        check(Number.isFinite(masses[i]) && masses[i] > 0);
+        data[i] = masses[i];
+    }
+    for (const [i, spring] of springs.entries()) {
+        check(spring && typeof spring === "object");
+        const { a, b = null, stiffness = 0, cubic = 0, damping = 0 } = spring;
+        check(a !== b && [stiffness, cubic, damping].every(x => Number.isFinite(x) && x >= 0));
+        data.set([index(a, n), b === null ? -1 : index(b, n), stiffness, cubic, damping], n + 5 * i);
+    }
+    const wasm = await instantiate(source);
+    const zero = new Float64Array(n);
+    function status(code, expected = 1) {
+        if (code === -2) throw new RangeError("Spring network did not converge");
+        if (code === -3) throw new RangeError("Spring network numerical failure");
+        if (code !== expected) throw new RangeError("Invalid spring network input");
+    }
+    writeVectors(wasm, wasm.mesh_values, data);
+    status(wasm.network_new(n, ns, hhtAlpha, tolerance, maxIterations));
+    return {
+        initialize({ displacement = zero, velocity = zero, load = zero } = {}) {
+            check([displacement, velocity, load].every(v => v?.length === n));
+            writeVectors(wasm, wasm.mesh_values, displacement, velocity, load);
+            status(wasm.network_initialize());
+        },
+        step(dt, load = zero) {
+            check(Number.isFinite(dt) && dt > 0 && load?.length === n);
+            writeVectors(wasm, wasm.mesh_values, load);
+            status(wasm.network_step(dt));
+        },
+        stepRamp(dt, load, maxHalvings = 6) {
+            check(Number.isFinite(dt) && dt > 0 && load?.length === n);
+            check(Number.isInteger(maxHalvings) && maxHalvings >= 0 && maxHalvings <= 8);
+            writeVectors(wasm, wasm.mesh_values, load);
+            const count = wasm.network_ramp(dt, maxHalvings);
+            if (count <= 0) status(count);
+            return count;
+        },
+        state() {
+            const count = wasm.network_state();
+            status(count, 3 + 3 * n);
+            const values = geometryResult(wasm, count);
+            const part = i => values.subarray(3 + i * n, 3 + (i + 1) * n);
+            return { time: values[0], iterations: values[1], residual: values[2],
+                displacement: part(0), velocity: part(1), acceleration: part(2) };
+        },
+    };
 }
 
 export async function createDynamics(source, { modes = 0, ...definition }) {
@@ -1272,12 +1337,7 @@ export async function parseMesh(source, format, text, elements) {
         if (count < 0) throw new RangeError(message(-count));
         return count ? geometryResult(wasm, count) : new Float64Array();
     }
-    function input(values) {
-        check(values.length <= 0x7fffffff && values.every(Number.isFinite));
-        const offset = wasm.mesh_values(values.length) >>> 0;
-        check(offset);
-        new Float64Array(wasm.memory.buffer, offset, values.length).set(values);
-    }
+    const input = values => writeVectors(wasm, wasm.mesh_values, values);
     const data = result(wasm.mesh_parse(kind));
     const [n, nt, nf, ns] = data;
     let offset = 4;

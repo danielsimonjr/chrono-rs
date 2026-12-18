@@ -663,6 +663,30 @@ console.log(frame.state().velocity[1]);
 - Rust callers use `newmark::Newmark::with_hht(stiffness, mass, alpha, beta, dt, hht_alpha)`. This implements fixed-step linear dynamics with constraints eliminated before integration. The Rust API rejects out-of-range HHT values. Chrono’s C++ timestepper clamps them and also supports nonlinear iterations and step control.
 - Run `node hht.mjs > hht.csv` from the package to compare the energy of two cantilever modes under HHT and Newmark. From the source root, run `cargo run --locked --example hht -- path/to/hht.csv` to check the WebAssembly output against independent scalar mode equations.
 
+### Nonlinear spring networks
+
+Run `node duffing.mjs > duffing.csv` for a damped Duffing oscillator with a known sinusoidal trajectory. The example computes the external drive from the prescribed motion, then checks Newton convergence and second-order accuracy as the time step decreases.
+
+```js
+import { createSpringNetwork } from "./chrono.mjs";
+const chain = await createSpringNetwork(source, {
+    masses: [1.5, 1],
+    springs: [
+        { a: 0, stiffness: 80, cubic: 12000, damping: 1.6 },
+        { a: 0, b: 1, stiffness: 100, damping: 0.2 },
+    ],
+    hhtAlpha: -0.2, tolerance: 1e-10, maxIterations: 20,
+});
+chain.initialize({ displacement: [0.02, 0] });
+const substeps = chain.stepRamp(0.01, [0, 2]);
+console.log(substeps, chain.state());
+```
+
+- Each mass moves along one axis. For extension d = xₐ − xᵦ the resisting force is k d + k₃ d³ + c (vₐ − vᵦ). Omit `b` or set it to null to connect to ground. Coefficients are nonnegative and default to zero. Use kg, m, s and N. Wasm allows up to 256 positive masses, 4,096 springs and 100 Newton corrections per step.
+- The network starts at rest. `initialize({ displacement, velocity, load })` resets the clock and computes acceleration. Each omitted vector defaults to zero. `step(dt, load)` attempts a single step with the specified endpoint load, which defaults to zero. HHT numerical damping defaults to zero.
+- `stepRamp(dt, load, maxHalvings = 6)` tries the whole interval first. If Newton fails to converge, it bisects the interval and linearly interpolates the applied force from the previous load. It returns the accepted substep count. The halving limit is 0 through 8 per branch. Any failure preserves the full prior state. Choose dt for accuracy independently of convergence.
+- `state()` includes time, displacement, velocity, algorithmic acceleration, Newton correction count and maximum absolute force residual for the last accepted substep. The default tolerance is 1e-10 N and the default iteration limit is 20. Rust exposes `nonlinear::Network`, `Spring`, `Options` and `Network::step_ramp`.
+
 ### Connected components and frequency response
 
 Run `node components.mjs > components.csv` to split the cantilever into two three-element sections and connect them at the midpoint. Six shared coordinates and six internal modes per section replace the original 36 free coordinates. The example compares the amplitude and phase at the tip under a 1 mN cosine force from 0 to 1 Hz.
@@ -884,7 +908,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
 | solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
-| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
+| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures and cubic spring networks | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
