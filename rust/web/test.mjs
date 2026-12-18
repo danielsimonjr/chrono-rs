@@ -1051,6 +1051,73 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     const before = limited.state();
     assert.throws(() => limited.step(0.1), /did not converge/);
     assert.deepEqual(limited.state(), before);
+    assert.deepEqual(solid.impacts(), []);
+    const support = { ...anchor, boundary: true };
+    const incoming = { ...tip, velocity: [-1, 0.125, 0], boundary: true };
+    const contact = { radius: 0.5, restitution: 0.5 };
+    for (const mode of [undefined, {}]) {
+        const collide = options => create({ nodes: [support, incoming], horizon: 0.5,
+            contact, implicit: mode, ...options });
+        const impact = await collide();
+        assert.ok(impact.state().nodes.every(node => node.boundary));
+        assert.deepEqual(impact.impacts(), []);
+        impact.step(0.1);
+        const hits = impact.impacts();
+        assert.equal(hits.length, 1);
+        const [hit] = hits;
+        assert.equal(hit.a, 0);
+        assert.equal(hit.b, 1);
+        assert.deepEqual(hit.normal, [1, 0, 0]);
+        near(hit.penetration, 0);
+        // The 2 kg tip rebounds at half speed and sticks tangentially.
+        [1.5, -0.125, 0].forEach((dv, i) => near(hit.impulse[i] / 2, dv));
+        const after = impact.state().nodes[1];
+        near(after.velocity[0], 0.5);
+        near(after.velocity[1], 0);
+        impact.step(0.1);
+        assert.deepEqual(impact.impacts(), []);
+        near(hit.impulse[0] / 2, 1.5);
+
+        for (const options of [{ nodes: [anchor, incoming] }, { horizon: 1.5 },
+            { nodes: [support, { ...incoming, fixed: true, velocity: [0, 0, 0] }] },
+            { contact: { radius: 0.49 } }]) {
+            const skipped = await collide(options);
+            skipped.step(0.1);
+            assert.deepEqual(skipped.impacts(), []);
+        }
+        // Newly exposed surfaces collide after the tensile break.
+        const crackedSolid = await create({ damping: 0, maxStretch: 0.05, implicit: mode,
+            contact: { radius: 0.5 } });
+        crackedSolid.step(0.1);
+        assert.equal(crackedSolid.step(0.1, [0, 0, 0, -50, 0, 0]), 1);
+        const overlap = 1 - crackedSolid.state().nodes[1].position[0];
+        assert.ok(overlap > 0);
+        crackedSolid.step(0.1);
+        near(crackedSolid.impacts()[0].penetration, overlap);
+        assert.ok(crackedSolid.state().nodes[1].velocity[0] > 0);
+    }
+    // Cross-check the native fragment_contact fixture. One bond row
+    // precedes the normal and friction rows in this coupled solve.
+    const coupled = await create({
+        young: 4, density: 1, damping: 0, horizon: 1,
+        nodes: [support, { ...support, position: [1, 0, 0], fixed: false },
+            { ...incoming, position: [2.25, 0, 0], velocity: [-2, 0, 0] }],
+        implicit: { tolerance: 1e-12 }, contact: { radius: 0.625, friction: 0, recovery: 0 },
+    });
+    coupled.step(0.125);
+    const sharedSpeed = -2 / (2 + 24 * 0.125 ** 2);
+    const [collision] = coupled.impacts();
+    assert.deepEqual([collision.a, collision.b], [1, 2]);
+    near(collision.impulse[0], 2 + sharedSpeed);
+    for (const node of coupled.state().nodes.slice(1)) near(node.velocity[0], sharedSpeed);
+
+    await assert.rejects(create({ nodes: [support, tip] }), RangeError);
+    await assert.rejects(create({ nodes: [anchor, { ...tip, boundary: 1 }], contact }), RangeError);
+    for (const invalid of [null, true, {}, { radius: 0 }, { radius: Infinity },
+        { ...contact, restitution: 1.1 }, { ...contact, friction: -1 }, { ...contact, bounceThreshold: -1 },
+        { ...contact, recovery: 1.1 }, { ...contact, maxRecoverySpeed: NaN }]) {
+        await assert.rejects(create({ contact: invalid }), RangeError);
+    }
     for (const invalid of [true, null, [], { breakStretch: 0.01 }, { breakStretch: Infinity },
         { maxIterations: 0 }, { maxIterations: 2.5 }, { maxIterations: 100001 }, { tolerance: 0 }, { tolerance: NaN }]) {
         await assert.rejects(create({ maxStretch: 0.05, implicit: invalid }), RangeError);

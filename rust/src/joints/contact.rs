@@ -44,19 +44,9 @@ pub(super) fn append(
     if !speed.is_finite() || !ra.is_finite() || !rb.is_finite() {
         return Err(());
     }
-    let bounce = if speed < -material.bounce_threshold {
-        -speed * material.restitution
-    } else {
-        0.0
-    };
-    // The narrow phase needs strictly positive overlap. Leave a small
-    // resting allowance so roundoff cannot repeatedly drop a support point.
-    let overlap = (-contact.depth - 1e-6).max(0.);
-    let recovery = (overlap * material.recovery / dt).min(material.max_recovery_speed);
-    let target = bounce.max(recovery);
-    if !target.is_finite() {
-        return Err(());
-    }
+    let target = material
+        .separation_speed(speed, -contact.depth, dt)
+        .ok_or(())?;
 
     // A positive impulse pushes B along the normal. Angular coefficients
     // must be expressed in the principal axes of the previous pose.

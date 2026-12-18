@@ -861,7 +861,7 @@ console.log(nodes[1].position, bonds[0].broken, elasticEnergy);
 - Initial positions define the stress-free reference cloud. Every distinct pair at or within the horizon (m) gets a permanent index. Coincident initial points are invalid. Node mass equals density (kg/m³) times reference volume (m³). Fixed nodes have zero velocity. Wasm supports up to 100,000 nodes and 1,000,000 initial bonds.
 - The modified micro-brittle law follows `ChMatterPeriBB` with Poisson's ratio 1/4. For initial length L, volumes V and intact neighborhood volumes W including each node itself, the stiffness is `6 E Va Vb (1/Wa + 1/Wb) / L²`. Axial damping equals stiffness times `damping` (default 0.001 s). The default relative tensile stretch limit is 1e30.
 - By default, `step(dt, loads)` uses symplectic Euler. Choose a small stable time step in seconds. Optional loads are a flat XYZ force array in newtons per node. Gravity defaults to zero. The return value counts newly broken bonds.
-- `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. In explicit mode, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Fragments can pass through each other.
+- `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. In explicit mode, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Enable contact as described below to detect collisions between fragments.
 - Rust exposes `peridynamics::System::new(nodes, material, horizon, gravity)`, `step(dt, loads)` with a slice of force vectors, and the cached `response()`. Invalid steps leave the full state unchanged.
 
 #### Implicit bonds and partial fracture
@@ -881,6 +881,26 @@ const damage = {
 - This mode follows the compliant constraints in `ChMatterPeriBBimplicit`. It fixes the bond direction for one step of length h. A bond of stiffness K and damping coefficient d uses compliance `1 / (K h (h + d))` and velocity bias `extension / (h + d)`. Projected successive over-relaxation solves for impulses. The tolerance is an absolute velocity residual in m/s. Failure to converge leaves motion, damage and time unchanged.
 - At the start of a step, stretching beyond `maxStretch` permanently removes tensile strength. The bond can still resist compression. Stretching beyond `breakStretch` removes its constraint altogether. Both transitions can happen together. Fractured neighbors drop out of the next neighborhood volume calculation. Only complete breaks mark boundary nodes and count toward the return value of `step`.
 - `state()` adds `pendingBreaks` and a `fractured` flag per bond. A fully broken bond has both flags set. Forces are instantaneous estimates from current extension and axial velocity. They can differ from the average force exerted by the implicit impulse over a step.
+
+#### Fragment contact
+
+Run `node fragments.mjs > fragments.csv` to separate two particles, reverse their motion with a short force pulse and measure their rebound. The example checks the impulse against the analytical prediction from the masses, approach speed and restitution.
+
+For a cloud with 0.1 m spacing, add the following option to `createPeridynamics`.
+
+```js
+const contact = {
+    radius: 0.049, friction: 0.5, restitution: 0.8,
+    bounceThreshold: 0.1, recovery: 0.2, maxRecoverySpeed: 0.6,
+};
+```
+
+Contact is off by default. Set `boundary: true` on initially exposed nodes. Complete bond breaks automatically expose both endpoints starting with the next step. The solver checks touching or overlapping boundary spheres, skips fixed pairs and excludes pairs directly connected by any unbroken bond. Partially fractured bonds already provide compression. The model uses translational degrees of freedom only. There is no particle rotation, continuous collision detection or contact with external rigid bodies. Choose a step small enough to resolve approach and prevent tunneling.
+
+- `radius` is in meters. Restitution defaults to zero. Other defaults match the example. Restitution applies above `bounceThreshold` in m/s. Overlap recovery ignores the first micrometer, corrects a fraction `recovery` per step and is capped at `maxRecoverySpeed` in m/s.
+- The solver applies Coulomb friction and restitution alongside implicit bond constraints, or after computing the free velocity from explicit forces. Explicit mode allows 200 contact sweeps with a velocity tolerance of 1e-10 m/s. Implicit mode uses the supplied solver settings. Wasm allows 250,000 candidate boundary pairs per step.
+- `impacts()` returns positive normal impulse contacts from the last accepted step. Each record contains node indices `a` and `b`, the normal from a to b, initial penetration in meters and the total impulse on b in N·s. The impulse on a is equal and opposite. These impulses are separate from the bond forces in `state()`. Failed steps preserve the previous records.
+- Rust callers use `System::set_contact(Contact { radius, material }, &flags)` before stepping, with a `physics::Nsc` material. Supply one Boolean per node or an empty slice to use the nodes' existing boundary flags.
 
 ### Granular particles
 
@@ -1082,7 +1102,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
-| chrono_peridynamics | Bond-based elastic forces, damping and brittle fracture | One homogeneous material and horizon, explicit or linearly implicit stepping, no fragment collision. |
+| chrono_peridynamics | Bond-based elastic forces, damping and brittle fracture | One homogeneous material and horizon, explicit or linearly implicit stepping, optional spherical boundary contact. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |

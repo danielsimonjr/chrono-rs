@@ -3,12 +3,21 @@
 use super::geometry::DATA;
 use crate::{
     math::Vec3,
-    peridynamics::{Error, Implicit, Material, Node, System},
+    peridynamics::{Contact, Error, Implicit, Material, Node, System},
+    physics::Nsc,
 };
 use std::cell::RefCell;
 
 thread_local! {
     static MODEL: RefCell<Option<System>> = const {RefCell::new(None)};
+}
+
+fn flag(value: f64) -> Option<bool> {
+    match value {
+        0. => Some(false),
+        1. => Some(true),
+        _ => None,
+    }
 }
 
 fn xyz(values: &[f64]) -> Vec3 {
@@ -74,16 +83,11 @@ fn create(material: Material, horizon: f64, gravity: Vec3, implicit: Option<Impl
         let mut nodes = Vec::new();
         nodes.try_reserve_exact(data.len() / 8).ok()?;
         for row in data.chunks_exact(8) {
-            let fixed = match row[7] {
-                0. => false,
-                1. => true,
-                _ => return None,
-            };
             nodes.push(Node {
                 position: xyz(row),
                 velocity: xyz(&row[3..]),
                 volume: row[6],
-                fixed,
+                fixed: flag(row[7])?,
                 boundary: false,
             });
         }
@@ -99,6 +103,79 @@ fn create(material: Material, horizon: f64, gravity: Vec3, implicit: Option<Impl
     let count = model.bonds().len() as i32;
     MODEL.with(|slot| slot.replace(Some(model)));
     count
+}
+
+/// Supply one boundary flag per node and a common sphere contact material.
+#[no_mangle]
+pub extern "C" fn peri_contact(
+    radius: f64,
+    friction: f64,
+    restitution: f64,
+    bounce_threshold: f64,
+    recovery: f64,
+    max_recovery_speed: f64,
+) -> i32 {
+    let contact = Contact {
+        radius,
+        material: Nsc {
+            friction,
+            restitution,
+            bounce_threshold,
+            recovery,
+            max_recovery_speed,
+        },
+    };
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow(|data| {
+            if data.len() != model.nodes().len() {
+                return -1;
+            }
+            let Some(flags) = data.iter().copied().map(flag).collect::<Option<Vec<_>>>() else {
+                return -1;
+            };
+            model.set_contact(contact, &flags).map_or(-1, |()| 0)
+        })
+    })
+}
+
+/// Write [a, b, nx, ny, nz, jx, jy, jz, penetration] per impact.
+#[no_mangle]
+pub extern "C" fn peri_impacts() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            let impacts = model.impacts();
+            let size = 9 * impacts.len();
+            if out
+                .try_reserve_exact(size.saturating_sub(out.len()))
+                .is_err()
+            {
+                return -1;
+            }
+            out.clear();
+            for hit in impacts {
+                let n = hit.normal;
+                let j = hit.impulse;
+                out.extend([
+                    hit.a as f64,
+                    hit.b as f64,
+                    n.x,
+                    n.y,
+                    n.z,
+                    j.x,
+                    j.y,
+                    j.z,
+                    hit.penetration,
+                ]);
+            }
+            out.len() as i32
+        })
+    })
 }
 
 /// Read one external XYZ load per node, or an empty buffer for no loads.

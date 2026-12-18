@@ -24,9 +24,10 @@ impl System {
         }
 
         let response = &self.response;
-        let mut next = match self.implicit {
-            Some(options) => implicit::advance(self, options, dt, loads)?,
-            None => self.explicit_motion(dt, loads)?,
+        let (mut next, impacts) = if self.implicit.is_some() || self.contact.is_some() {
+            implicit::advance(self, self.implicit, dt, loads)?
+        } else {
+            (self.explicit_motion(dt, loads)?, Vec::new())
         };
         for &index in &response.fractures {
             self.bonds[index].fractured = true;
@@ -54,6 +55,7 @@ impl System {
             }
         };
         let count = response.breaks.len();
+        self.impacts = impacts;
         self.response = endpoint;
         self.time = time;
         Ok(count)

@@ -5,6 +5,7 @@
 //! bonds keep their indices so clients can track damage across steps.
 use crate::{math::Vec3, neighbors::NeighborGrid};
 
+mod contact;
 mod forces;
 mod implicit;
 mod step;
@@ -27,6 +28,26 @@ pub struct Implicit {
     pub tolerance: f64,
     /// Sweep limit per step, from 1 through 100,000.
     pub max_iterations: usize,
+}
+
+/// Spherical collision surfaces for exposed nodes. All radii are in meters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Contact {
+    pub radius: f64,
+    pub material: crate::physics::Nsc,
+}
+
+/// One active contact in the last accepted step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Impact {
+    pub a: usize,
+    pub b: usize,
+    /// Unit vector pointing from a to b at the start of the step.
+    pub normal: Vec3,
+    /// Total normal and friction impulse applied to b (N s).
+    pub impulse: Vec3,
+    /// Initial overlap in meters, zero when just touching.
+    pub penetration: f64,
 }
 
 /// Uniform 3D micro-brittle material with Poisson's ratio 1/4.
@@ -86,6 +107,8 @@ pub struct System {
     time: f64,
     response: Response,
     implicit: Option<Implicit>,
+    contact: Option<Contact>,
+    impacts: Vec<Impact>,
 }
 
 impl System {
@@ -176,6 +199,8 @@ impl System {
         let mut model = Self {
             implicit,
             response: Response::default(),
+            contact: None,
+            impacts: Vec::new(),
             nodes,
             bonds,
             material,
@@ -184,6 +209,30 @@ impl System {
         };
         model.response = forces::evaluate(&model)?;
         Ok(model)
+    }
+
+    /// Enable contact before the first step. Pass one boundary flag per
+    /// node, or an empty slice to retain the flags supplied at construction.
+    /// Complete bond breaks expose both endpoints on subsequent steps.
+    pub fn set_contact(&mut self, contact: Contact, flags: &[bool]) -> Result<(), Error> {
+        if self.time != 0.
+            || (!flags.is_empty() && flags.len() != self.nodes.len())
+            || contact.radius <= 0.
+            || !(2. * contact.radius).is_finite()
+            || !contact.material.valid()
+        {
+            return Err(Error::InvalidInput);
+        }
+        for (node, &flag) in self.nodes.iter_mut().zip(flags) {
+            node.boundary = flag;
+        }
+        self.contact = Some(contact);
+        Ok(())
+    }
+
+    /// Contacts with a positive normal impulse, in node-index order.
+    pub fn impacts(&self) -> &[Impact] {
+        &self.impacts
     }
 
     pub fn nodes(&self) -> &[Node] {
@@ -205,6 +254,48 @@ impl System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contact_setup_preserves_flags_and_is_atomic() {
+        let n = Node {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            volume: 1.,
+            fixed: false,
+            boundary: true,
+        };
+        let m = Material {
+            young: 1.,
+            density: 1.,
+            damping: 0.,
+            max_stretch: 1.,
+        };
+        let mut model = System::new(vec![n], m, 1., Vec3::ZERO).unwrap();
+        let contact = Contact {
+            radius: 0.5,
+            material: Default::default(),
+        };
+        model.set_contact(contact, &[]).unwrap();
+        assert!(model.nodes()[0].boundary);
+        let initial = model.clone();
+        for radius in [0., -1., f64::MAX, f64::NAN] {
+            assert_eq!(
+                model.set_contact(Contact { radius, ..contact }, &[false]),
+                Err(Error::InvalidInput)
+            );
+        }
+        assert_eq!(
+            model.set_contact(contact, &[false, false]),
+            Err(Error::InvalidInput)
+        );
+        assert_eq!(model, initial);
+        model.step(0.01, &[]).unwrap();
+        assert_eq!(
+            model.set_contact(contact, &[false]),
+            Err(Error::InvalidInput)
+        );
+        assert!(model.nodes()[0].boundary);
+    }
 
     #[test]
     fn closed_horizon_preserves_face_neighbors_and_rejects_duplicates() {

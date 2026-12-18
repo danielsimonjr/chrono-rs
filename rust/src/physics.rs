@@ -259,6 +259,23 @@ impl Default for Nsc {
     }
 }
 impl Nsc {
+    /// Target normal velocity for rigid and particle contacts. Allow a
+    /// micrometer of overlap to avoid repeatedly losing resting contacts.
+    pub(crate) fn separation_speed(self, speed: f64, penetration: f64, dt: f64) -> Option<f64> {
+        if !speed.is_finite() || !penetration.is_finite() || !dt.is_finite() || dt <= 0. {
+            return None;
+        }
+        let bounce = if speed < -self.bounce_threshold {
+            -speed * self.restitution
+        } else {
+            0.
+        };
+        let overlap = (penetration - 1e-6).max(0.);
+        let recovery = (overlap * self.recovery / dt).min(self.max_recovery_speed);
+        let target = bounce.max(recovery);
+        target.is_finite().then_some(target)
+    }
+
     pub fn valid(&self) -> bool {
         nonnegative(self.friction)
             && (0.0..=1.0).contains(&self.restitution)
