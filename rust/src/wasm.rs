@@ -144,6 +144,7 @@ mod controller;
 mod fluid;
 mod geometry;
 mod mesh;
+mod mesh_io;
 mod models;
 mod points;
 mod shell;

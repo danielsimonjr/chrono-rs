@@ -28,6 +28,7 @@ pub mod lidar;
 pub mod linear;
 pub mod links;
 pub mod math;
+pub mod mesh_io;
 pub mod modal;
 pub mod neighbors;
 pub mod newmark;

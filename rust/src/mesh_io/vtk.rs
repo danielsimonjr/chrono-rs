@@ -1,0 +1,195 @@
+//! Legacy ASCII export following ChMeshExporter and ChFfrfReductionResult::WriteVTK.
+use super::{Error, MeshData};
+use crate::math::Vec3;
+use std::fmt::Write;
+
+fn vectors(out: &mut String, values: &[Vec3]) {
+    for v in values {
+        // Rust's float display preserves round-trip precision. Formatting into
+        // a String is infallible, with no filesystem or stream to flush.
+        writeln!(out, "{} {} {}", v.x, v.y, v.z).unwrap();
+    }
+}
+
+impl MeshData {
+    /// Write an ASCII VTK 3.0 unstructured grid. Coordinates remain in the
+    /// reference configuration. Use the optional displacement point field
+    /// to warp the mesh in a viewer. Named node sets are omitted.
+    ///
+    /// Tetrahedra precede triangles. A negative tetrahedron is reoriented
+    /// in the output only. Triangle winding is preserved.
+    pub fn vtk(
+        &self,
+        displacement: Option<&[Vec3]>,
+        scalar: Option<(&str, &[f64])>,
+    ) -> Result<String, Error> {
+        let n = self.points.len();
+        if n == 0 || self.points.iter().any(|p| !p.is_finite()) {
+            return Err(Error::new(0, "VTK requires finite mesh points"));
+        }
+        if let Some(values) = displacement {
+            if values.len() != n || values.iter().any(|v| !v.is_finite()) {
+                return Err(Error::new(0, "expected one finite displacement per point"));
+            }
+        }
+        if let Some((name, values)) = scalar {
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+                || (displacement.is_some() && name == "displacement")
+            {
+                return Err(Error::new(0, "invalid or duplicate VTK point field name"));
+            }
+            if values.len() != n || values.iter().any(|x| !x.is_finite()) {
+                return Err(Error::new(0, "expected one finite scalar per point"));
+            }
+        }
+
+        // Legacy connectivity uses 32-bit signed integers, including the
+        // node count that precedes the indices of each cell.
+        let nt = self.tetrahedra.len() as u64;
+        let nf = self.triangles.len() as u64;
+        let cells = nt + nf;
+        let entries = 5 * nt + 4 * nf;
+        if n > i32::MAX as usize || entries > i32::MAX as u64 {
+            return Err(Error::new(0, "mesh exceeds legacy VTK index limits"));
+        }
+
+        let mut out = format!(
+            "# vtk DataFile Version 3.0\nProject Chrono mesh\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS {n} double\n"
+        );
+        vectors(&mut out, &self.points);
+        writeln!(out, "CELLS {cells} {entries}").unwrap();
+        let point = |i: usize| {
+            self.points
+                .get(i)
+                .copied()
+                .ok_or(Error::new(0, "cell point index out of range"))
+        };
+        for &[a, b, c, d] in &self.tetrahedra {
+            let origin = point(a)?;
+            let (x, y, z) = (point(b)? - origin, point(c)? - origin, point(d)? - origin);
+            // Scale first so volume tests also work at very small mesh scales.
+            let scale = x.norm().max(y.norm()).max(z.norm());
+            let det = (x / scale).dot((y / scale).cross(z / scale));
+            if !det.is_finite() || det.abs() <= 16.0 * f64::EPSILON {
+                return Err(Error::new(0, "degenerate tetrahedron"));
+            }
+            let (b, c) = if det < 0.0 { (c, b) } else { (b, c) };
+            writeln!(out, "4 {a} {b} {c} {d}").unwrap();
+        }
+        for &[a, b, c] in &self.triangles {
+            let origin = point(a)?;
+            let (x, y) = (point(b)? - origin, point(c)? - origin);
+            let scale = x.norm().max(y.norm());
+            let area = (x / scale).cross(y / scale).norm();
+            if !area.is_finite() || area <= 16.0 * f64::EPSILON {
+                return Err(Error::new(0, "degenerate triangle"));
+            }
+            writeln!(out, "3 {a} {b} {c}").unwrap();
+        }
+        writeln!(out, "CELL_TYPES {cells}").unwrap();
+        for _ in &self.tetrahedra {
+            out.push_str("10\n");
+        }
+        for _ in &self.triangles {
+            out.push_str("5\n");
+        }
+
+        if displacement.is_some() || scalar.is_some() {
+            writeln!(out, "POINT_DATA {n}").unwrap();
+        }
+        if let Some(values) = displacement {
+            out.push_str("VECTORS displacement double\n");
+            vectors(&mut out, values);
+        }
+        if let Some((name, values)) = scalar {
+            writeln!(out, "SCALARS {name} double 1\nLOOKUP_TABLE default").unwrap();
+            for value in values {
+                writeln!(out, "{value}").unwrap();
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mesh() -> MeshData {
+        MeshData {
+            points: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z],
+            tetrahedra: vec![[0, 2, 1, 3]],
+            triangles: vec![[2, 1, 0]],
+            ..MeshData::default()
+        }
+    }
+
+    #[test]
+    fn mixed_cells_are_oriented_and_fields_share_one_point_header() {
+        let mesh = mesh();
+        let displacements = [Vec3::X, Vec3::ZERO, Vec3::Y, Vec3::Z];
+        let out = mesh
+            .vtk(
+                Some(&displacements),
+                Some(("temperature", &[20., 21., 22., 23.])),
+            )
+            .unwrap();
+        assert!(out.starts_with("# vtk DataFile Version 3.0\n"));
+        assert!(out.ends_with(concat!(
+            "ASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 4 double\n",
+            "0 0 0\n1 0 0\n0 1 0\n0 0 1\n",
+            "CELLS 2 9\n4 0 1 2 3\n3 2 1 0\nCELL_TYPES 2\n10\n5\n",
+            "POINT_DATA 4\nVECTORS displacement double\n",
+            "1 0 0\n0 0 0\n0 1 0\n0 0 1\n",
+            "SCALARS temperature double 1\nLOOKUP_TABLE default\n20\n21\n22\n23\n"
+        )));
+        assert_eq!(mesh.tetrahedra, [[0, 2, 1, 3]]);
+    }
+
+    #[test]
+    fn geometry_only_and_scalar_only() {
+        let mut mesh = mesh();
+        mesh.triangles.clear();
+        mesh.tetrahedra[0] = [0, 1, 2, 3];
+        for p in &mut mesh.points {
+            *p *= 1e-150;
+        }
+        let out = mesh.vtk(None, None).unwrap();
+        assert!(out.ends_with("CELLS 1 5\n4 0 1 2 3\nCELL_TYPES 1\n10\n"));
+        let scalar = mesh.vtk(None, Some(("stress_xx", &[0.; 4]))).unwrap();
+        assert!(scalar.starts_with(&out));
+        assert!(scalar.contains("POINT_DATA 4\nSCALARS stress_xx double 1\n"));
+    }
+
+    #[test]
+    fn bad_fields_cannot_corrupt_the_stream() {
+        let mesh = mesh();
+        assert!(mesh.vtk(Some(&[Vec3::ZERO; 3]), None).is_err());
+        assert!(mesh.vtk(Some(&[Vec3::X * f64::NAN; 4]), None).is_err());
+        assert!(mesh.vtk(None, Some(("a", &[f64::INFINITY; 4]))).is_err());
+        assert!(mesh.vtk(None, Some(("a", &[0.; 3]))).is_err());
+        for name in ["", "stress\nCELL_DATA", "displacement"] {
+            assert!(mesh
+                .vtk(Some(&[Vec3::ZERO; 4]), Some((name, &[0.; 4])))
+                .is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_missing_points_and_degenerate_cells() {
+        let mut mesh = mesh();
+        mesh.tetrahedra[0][3] = 4;
+        assert!(mesh.vtk(None, None).is_err());
+        mesh.tetrahedra[0][3] = 1;
+        assert!(mesh.vtk(None, None).is_err());
+        mesh.tetrahedra.clear();
+        mesh.triangles[0][2] = 1;
+        assert!(mesh.vtk(None, None).is_err());
+        mesh.triangles[0][2] = 0;
+        mesh.points[1].x = f64::NAN;
+        assert!(mesh.vtk(None, None).is_err());
+    }
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -567,5 +567,29 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     assert.throws(() => model.projectLoad([force]));
     await assert.rejects(createAssembly(module, { parts: [{...part(1), connect: [0, 1, 2, 3, 4, 4]}] }));
     await assert.rejects(createAssembly(module, { parts: [{...part(1), boundary: [0, 1, 2, 3, 4, 6]}] }));
+}
+
+{
+    const input = "*Node\n10,0,0,0\n20,1,0,0\n30,0,1,0\n40,0,0,1\n" +
+        "*Element,type=C3D4\n90,10,20,30,40\n*Nset,nset=base,generate\n10,30,10\n";
+    const grid = await parseMesh(module, "abaqus", input);
+    assert.deepEqual(grid.sets.get("BASE"), [0, 1, 2]);
+    assert.deepEqual(grid.tetrahedra, [[0, 1, 2, 3]]);
+    const faces = grid.boundary();
+    assert.equal(faces.length, 4);
+    const base = faces.filter(face => !face.includes(3));
+    const loads = grid.pressureLoad(base, 6);
+    near(loads[0][2], 1);
+    assert.throws(() => grid.pressureLoad([[0, 1, 4]], 1));
+    assert.throws(() => grid.vtk({ scalar: { name: "bad name", values: [0, 0, 0, 0] } }));
+    assert.match(grid.vtk({ displacement: loads }), /VECTORS displacement double/);
+    assert.match(grid.vtk(), /CELL_TYPES 1\s+10/);
+    await assert.rejects(parseMesh(module, "abaqus", input.replace("40,0,0,1", "40,0,0,0")), /degenerate/);
+    const plate = await parseMesh(module, "medit",
+        "MeshVersionFormatted 2 Dimension 2 Vertices 4 0 0 1 1 0 1 1 1 2 0 1 2 Quadrilaterals 1 1 2 3 4 7 End");
+    assert.deepEqual(plate.sets.get("quadrilateral:7"), [0, 1, 2, 3]);
+    const force = plate.pressureLoad(plate.triangles, 12);
+    near(force.reduce((sum, f) => sum + f[2], 0), -12);
+    await assert.rejects(parseMesh(module, "tetgen", "4 3 0 0\n1 0 0 0\n1 0 0 0", "0 4 0"), /line 3/);
 }
 console.log("WebAssembly simulation checks passed");

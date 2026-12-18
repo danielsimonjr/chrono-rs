@@ -14,7 +14,7 @@ node rust/web/test.mjs
 cargo doc --no-deps
 ```
 
-The build reads the original palette CSV files in `data/colormaps`. Native tests read the cube and vehicle path fixtures under `data`. Keep the repository layout when building from source.
+The build reads the original palette CSV files in `data/colormaps`. Native tests read the cube, beam, plate, torus, tire and vehicle path fixtures under `data`. Keep the repository layout when building from source.
 
 ## Browser viewer
 
@@ -25,7 +25,7 @@ To build the viewer directory from the repository root after compiling Wasm, run
 ```sh
 mkdir -p dist
 cargo run --locked --example checkpoint -- save target/native.bin
-cp target/native.bin LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+cp target/native.bin data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
 ```
 
 With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
@@ -140,6 +140,26 @@ All factories accept the same Wasm bytes or compiled module as `createSystem`. N
 - A structural mesh can mix bars and tetrahedra. Call `mesh.addTetra([a,b,c,d], { density, young, poisson })` and read `mesh.stress(id)` in xx, yy, zz, xy, yz, xz order in Pa. Solid IDs are independent of bar IDs. The assembled model assumes small displacements. Rust also provides `Tetra::corotated` for evaluating a single element under large rotations.
 - `await createThermalMesh(source)` creates an independent heat model. Use `addNode(position, temperature, fixed)`, `addTetra(ids, { conductivity, density, specificHeat })` and `setPower(node, watts)`. Call `step(seconds)` for backward Euler or `solveSteady()` with at least one fixed temperature per connected component. Read `temperature(node)` and `heatFlux(element)` in W/m². Fixed temperatures are prescribed throughout the solve.
 - `await solveFrame(source, nodes, beams)` solves a static 3D Euler–Bernoulli frame. Each node supplies `position` and optional `fixed`, `force`, `torque`. Each beam supplies endpoint IDs `a`, `b`, an `up` vector defining local Y, and axial, torsional and bending rigidities `ea`, `gj`, `eiy`, `eiz`. The result contains translation in metres and small rotation in radians per node. Fully clamp enough nodes to remove rigid modes.
+
+### Import meshes and export simulation results
+
+Run `node compression.mjs > compression.vtk` in the standalone package. This loads the bundled TetGen beam, clamps the base, applies 1,000 Pa on the opposite end and solves a linear static compression test with zero Poisson ratio. Open the result in ParaView and use Warp By Vector with the displacement field to show the deformation. The grid stores reference coordinates, displacement in metres and the Y component of applied nodal force in newtons.
+
+```js
+import { parseMesh } from "./chrono.mjs";
+const grid = await parseMesh(source, "tetgen", nodeText, elementText);
+const top = grid.boundary().filter(face => face.every(i => grid.points[i][1] === 1));
+const forces = grid.pressureLoad(top, 1000);
+const vtk = grid.vtk({ scalar: { name: "load_y_N", values: forces.map(v => v[1]) } });
+```
+
+- Pass file contents as text. The result contains `points`, `tetrahedra`, `triangles` and a `sets` Map of named node lists. These are copies. Methods use the mesh as imported. IDs are zero-based in input order after removing unused points. Use consistent units and supply materials and supports separately.
+- `"tetgen"` accepts 3D .node and four-node .ele tables with sparse labels. Nonzero boundary markers produce node sets such as `marker_1`.
+- `"abaqus"` accepts a single .inp part with C3D4 or DC3D4 tetrahedra. C3D10 and DC3D10 elements are linearized using their four corners. Midside-only points are removed from sets. Node labels must precede references. Set names are uppercase. Assembly transforms and multiple parts are unsupported.
+- `"medit"` accepts ASCII .mesh files with vertices, edges, triangles, quadrilaterals or tetrahedra. Quads split into triangles. Labels produce node sets such as `edge:3`. Two-dimensional coordinates use Z = 0.
+- `boundary()` extracts outward-facing triangles of a tetrahedral volume and checks manifold connectivity. It does not detect intersections between unrelated cells. For shells use `triangles` directly. Positive `pressureLoad(faces, pressure)` acts opposite the winding normal and returns one XYZ force per point.
+- `vtk({ displacement, scalar })` returns an ASCII VTK unstructured grid. Both fields are optional. Provide one displacement vector and one scalar value per point when enabled. Scalar names accept ASCII letters, digits, underscores, periods and hyphens. Node sets are omitted.
+- Rust callers use `mesh_io::MeshData` with `tetgen`, `abaqus`, `medit`, `boundary`, `pressure_load` and `vtk`. The native mesh loader and Wasm wrapper use the same parsers.
 
 ### Natural frequencies and transient motion
 

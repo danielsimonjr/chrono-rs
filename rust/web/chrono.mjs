@@ -904,3 +904,75 @@ export async function createSeatLogger(source, dt = 0.001) {
         },
     };
 }
+
+// Keep topology in its own instance so the solver can advance independently.
+// Returned arrays are copies of the reference mesh.
+export async function parseMesh(source, format, text, elements) {
+    const kind = ["tetgen", "abaqus", "medit"].indexOf(format);
+    check(kind >= 0 && typeof text === "string" && !text.includes("\0"));
+    if (kind === 0) {
+        check(typeof elements === "string" && !elements.includes("\0"));
+        text += "\0" + elements;
+    } else check(elements === undefined);
+    const wasm = await geometryInput(source, text);
+    const decoder = new TextDecoder();
+    const message = size => decoder.decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    function result(count) {
+        if (count < 0) throw new RangeError(message(-count));
+        return count ? geometryResult(wasm, count) : new Float64Array();
+    }
+    function input(values) {
+        check(values.length <= 0x7fffffff && values.every(Number.isFinite));
+        const offset = wasm.mesh_values(values.length) >>> 0;
+        check(offset);
+        new Float64Array(wasm.memory.buffer, offset, values.length).set(values);
+    }
+    const data = result(wasm.mesh_parse(kind));
+    const [n, nt, nf, ns] = data;
+    let offset = 4;
+    const take = size => {
+        const block = data.subarray(offset, offset + size);
+        offset += size;
+        return block;
+    };
+    const rows = (values, width) => Array.from({ length: values.length / width },
+        (_, i) => Array.from(values.subarray(i * width, (i + 1) * width)));
+    const points = rows(take(n * 3), 3);
+    const tetrahedra = rows(take(nt * 4), 4);
+    const triangles = rows(take(nf * 3), 3);
+    const sets = new Map();
+    for (let i = 0; i < ns; i++) {
+        const [size, count] = take(2);
+        sets.set(decoder.decode(Uint8Array.from(take(size))), Array.from(take(count)));
+    }
+    return {
+        points, tetrahedra, triangles, sets,
+        boundary() { return rows(result(wasm.mesh_boundary()), 3); },
+        pressureLoad(faces, pressure) {
+            check(Array.isArray(faces) && Number.isFinite(pressure));
+            const values = [];
+            for (const face of faces) {
+                check(face?.length === 3);
+                for (const id of face) values.push(index(id, n));
+            }
+            input(values);
+            return rows(result(wasm.mesh_pressure(pressure)), 3);
+        },
+        vtk({ displacement, scalar } = {}) {
+            const values = [];
+            if (displacement !== undefined) {
+                check(displacement?.length === n);
+                for (const v of displacement) values.push(...vector(v));
+            }
+            if (scalar !== undefined) {
+                check(scalar?.values?.length === n);
+                writeText(wasm, scalar.name);
+                for (const v of scalar.values) values.push(v);
+            }
+            input(values);
+            const size = wasm.mesh_vtk(displacement !== undefined, scalar !== undefined);
+            if (size < 0) throw new RangeError(message(-size));
+            return message(size);
+        },
+    };
+}
