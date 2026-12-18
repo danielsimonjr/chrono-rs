@@ -498,6 +498,58 @@ for (const angled of [false, true]) {
     assert.deepEqual(replay.checkpoint(), sim.checkpoint());
 }
 
+for (const tracked of [false, true]) {
+    const type = tracked ? "TrackBrake" : "Brake";
+    const json = JSON.stringify({ Name: "Test brake", Type: type, Template: type + "Shafts",
+        "Maximum Torque": 4, "Shaft Inertia": 1 });
+    for (const spec of [json, { inertia: 1, maxTorque: 4, tracked }]) {
+        const sim = await createShaftCoupledSystem(module);
+        const body = sim.world.addBody();
+        const axle = sim.train.addShaft({ inertia: 1, speed: 10 });
+        const brake = sim.addBrake(body, axle, spec);
+        assert.deepEqual(brake, { shaft: 1, clutch: 0, coupling: 0 });
+        near(sim.brakeLimit(brake), 0);
+        assert.throws(() => sim.brakeTorque(brake), RangeError);
+        sim.train.setModulation(brake.clutch, 0.5);
+        near(sim.brakeLimit(brake), 2);
+        sim.step(0.1);
+        near(sim.brakeTorque(brake), -2);
+        near(sim.train.state(axle).speed, 9.8);
+        // The unit-inertia brake shaft and body share the reaction impulse.
+        near(sim.train.state(brake.shaft).speed, 0.1);
+        near(sim.world.state(body).angularVelocity[1], tracked ? 0.1 : -0.1);
+        const replay = await createShaftCoupledSystem(module);
+        replay.restore(sim.checkpoint());
+        near(replay.brakeTorque(brake), -2);
+        near(replay.brakeLimit(brake), 2);
+        for (const system of [sim, replay]) {
+            system.train.setModulation(brake.clutch, 1);
+            system.step(0.1);
+            near(system.brakeTorque(brake), -4);
+        }
+        assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+    }
+}
+{
+    const sim = await createShaftCoupledSystem(module);
+    const body = sim.world.addBody({ fixed: true });
+    const axle = sim.train.addShaft({ inertia: 1, speed: -1 });
+    const before = sim.checkpoint();
+    for (const bad of [null, {}, "{}", "{", { inertia: 0, maxTorque: 1 }, { inertia: 1, maxTorque: 0 },
+        { inertia: 1, maxTorque: Infinity }, { inertia: 1, maxTorque: 4, tracked: 1 }]) {
+        assert.throws(() => sim.addBrake(body, axle, bad), RangeError);
+    }
+    assert.throws(() => sim.brakeLimit({ clutch: 0 }), RangeError);
+    assert.deepEqual(sim.checkpoint(), before);
+    const brake = sim.addBrake(body, axle, { inertia: 1, maxTorque: 4 });
+    sim.train.setModulation(brake.clutch, 1);
+    sim.step(1);
+    // Stopping a slow reverse axle takes less than the available torque.
+    near(sim.brakeLimit(brake), 4);
+    near(sim.brakeTorque(brake), 1);
+    near(sim.train.state(axle).speed, 0);
+}
+
 for (const model of ["hmmwv", "mrole"]) {
     for (const n of model === "hmmwv" ? [2, 4] : [2, 4, 6, 8]) {
         const sim = await createShaftCoupledSystem(module);

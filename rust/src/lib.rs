@@ -3,6 +3,7 @@ mod archive;
 pub mod assembly;
 pub mod bce;
 pub mod beam;
+pub mod brake;
 mod broadphase;
 pub mod camera;
 pub mod cms;

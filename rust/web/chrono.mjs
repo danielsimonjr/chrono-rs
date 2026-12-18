@@ -1721,6 +1721,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(id >= 0);
         return id;
     }
+    function brakeLimit(brake) {
+        const limit = wasm.brake_limit(index(brake?.clutch, counts.links));
+        check(Number.isFinite(limit));
+        return limit;
+    }
     // Wheel shafts are left/right pairs in axle order. Copy each returned ID
     // before another installation replaces the Wasm handle table.
     function addDriveline(model, chassis, axles) {
@@ -1770,6 +1775,30 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return { input, output, housing };
         },
         addDriveline,
+        // The brake shaft follows the body's local -Y axis for wheels and +Y
+        // for tracks. Apply braking with train.setModulation(brake.clutch, value).
+        addBrake(body, axle, spec) {
+            index(body, counts.bodies);
+            index(axle, counts.shafts);
+            let coupling;
+            if (typeof spec === "string") {
+                writeText(wasm, spec);
+                coupling = wasm.brake_json(body, axle);
+            } else {
+                check(spec && typeof spec === "object" && !Array.isArray(spec));
+                const { inertia, maxTorque, tracked = false } = spec;
+                check(Number.isFinite(inertia) && inertia > 0 && Number.isFinite(maxTorque) && maxTorque > 0);
+                check(typeof tracked === "boolean");
+                coupling = wasm.brake_add(body, axle, inertia, maxTorque, tracked);
+            }
+            check(coupling >= 0);
+            return { shaft: counts.shafts++, clutch: counts.links++, coupling };
+        },
+        brakeLimit,
+        brakeTorque(brake) {
+            brakeLimit(brake);
+            return -train.reaction(brake.clutch);
+        },
         addHmmwv4WD(chassis, axles) {
             check(axles?.length === 4);
             const { drive, branches, carriers, differentials, locks, gears } = addDriveline("hmmwv", chassis, axles);

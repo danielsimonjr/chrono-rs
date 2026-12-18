@@ -461,7 +461,9 @@ pub(crate) fn project(
         match solver {
             Solver::Psor => Psor {
                 tolerance: 1e-10,
-                max_iterations: 768,
+                // A sticking clutch can couple several gear stages to a light
+                // brake shaft. Allow extra sweeps at the same residual tolerance.
+                max_iterations: if shafts.is_some() { 4096 } else { 768 },
                 ..Psor::default()
             }
             .solve(&inv, &free, &mut constraints),

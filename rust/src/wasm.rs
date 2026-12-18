@@ -139,6 +139,7 @@ pub extern "C" fn sine(
 
 mod assembly;
 mod beam;
+mod brake;
 mod checkpoint;
 mod controller;
 mod coupled;
