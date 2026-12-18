@@ -1,9 +1,9 @@
 //! Rigid bodies with principal-axis inertia, linear spring dampers and
-//! sphere and cuboid contacts with optional sliding friction. Quantities are
+//! sphere, capsule and cuboid contacts with optional sliding friction. Quantities are
 //! in world coordinates unless noted.
 
 use crate::broadphase::Sweep;
-use crate::geometry::{sphere_sphere, Contact, Cuboid, Sphere};
+use crate::geometry::{sphere_sphere, Capsule, Contact, Cuboid, Sphere};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 
@@ -49,6 +49,8 @@ pub struct Body {
     pub radius: f64,
     /// Centered collision box, aligned with the local axes. Requires zero radius.
     pub cuboid: Option<Cuboid>,
+    /// Centered capsule with its axis along local Z. Exclusive with other shapes.
+    pub capsule: Option<Capsule>,
     force: Vec3,
     torque: Vec3,
 }
@@ -69,6 +71,7 @@ impl Body {
             fixed: false,
             radius: 0.0,
             cuboid: None,
+            capsule: None,
             force: Vec3::ZERO,
             torque: Vec3::ZERO,
         })
@@ -81,6 +84,17 @@ impl Body {
         let mut body = Self::new(mass, position)?;
         body.cuboid = Some(shape);
         body.inertia = shape.gyration() * mass;
+        body.validate()?;
+        Ok(body)
+    }
+
+    /// Uniform-density solid with hemispherical ends. Height measures the
+    /// straight portion between the centers of the two caps.
+    pub fn capsule(mass: f64, position: Vec3, radius: f64, height: f64) -> Result<Self, Error> {
+        let shape = Capsule::new(radius, height).ok_or(Error::InvalidBody)?;
+        let mut body = Self::new(mass, position)?;
+        body.inertia = shape.gyration() * mass;
+        body.capsule = Some(shape);
         body.validate()?;
         Ok(body)
     }
@@ -126,7 +140,8 @@ impl Body {
             && self.force.is_finite()
             && self.torque.is_finite()
             && nonnegative(self.radius)
-            && (self.radius == 0.0 || self.cuboid.is_none())
+            && (self.radius == 0.0 || (self.cuboid.is_none() && self.capsule.is_none()))
+            && (self.cuboid.is_none() || self.capsule.is_none())
         {
             Ok(())
         } else {
@@ -385,17 +400,21 @@ impl System {
             let (before, after) = self.next.split_at_mut(i);
             let a = &mut after[0];
             let b = &mut before[j];
-            // Put the cuboid first to match the normal convention of contact_sphere.
-            let (a, b) = if b.cuboid.is_some() { (b, a) } else { (a, b) };
+            // Order mixed pairs by the normal convention of each narrow phase.
+            let (a, b) = if b.cuboid.is_some() || (a.radius > 0. && b.capsule.is_some()) {
+                (b, a)
+            } else {
+                (a, b)
+            };
             let apply = |a: &mut Body, b: &mut Body, c: Contact| {
                 // Without friction sphere spin cannot affect the normal force.
                 // Use the full witness arms for sliding, including rolling spheres.
-                let ra = if self.friction > 0.0 || a.cuboid.is_some() {
+                let ra = if self.friction > 0.0 || a.radius == 0. {
                     c.point_a - a.position
                 } else {
                     Vec3::ZERO
                 };
-                let rb = if self.friction > 0.0 || b.cuboid.is_some() {
+                let rb = if self.friction > 0.0 || b.radius == 0. {
                     c.point_b - b.position
                 } else {
                     Vec3::ZERO
@@ -422,13 +441,28 @@ impl System {
                     b.torque += rb.cross(force);
                 }
             };
-            match (a.cuboid, b.cuboid) {
-                (Some(first), Some(second)) => {
+            match (a.cuboid, b.cuboid, a.capsule, b.capsule) {
+                (Some(first), _, _, Some(second)) => {
+                    for c in first.contact_capsule(a.frame(), second, b.frame()) {
+                        apply(a, b, c);
+                    }
+                }
+                (_, _, Some(first), Some(second)) => {
+                    for c in first.contact_capsule(a.frame(), second, b.frame()) {
+                        apply(a, b, c);
+                    }
+                }
+                (_, _, Some(first), None) => {
+                    if let Some(c) = first.contact_sphere(a.frame(), b.position, b.radius, 0.) {
+                        apply(a, b, c);
+                    }
+                }
+                (Some(first), Some(second), _, _) => {
                     for c in first.contact_cuboid(a.frame(), second, b.frame()) {
                         apply(a, b, c);
                     }
                 }
-                (Some(shape), None) => {
+                (Some(shape), None, _, _) => {
                     if let Some(c) = Sphere::new(b.radius)
                         .and_then(|s| shape.contact_sphere(a.frame(), b.position, s, 0.0))
                     {

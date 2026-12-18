@@ -56,6 +56,14 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
 
+### Capsule collisions
+
+Use `world.addBody({ mass: 0.5, capsule: [0.1, 0.4] })` to create a solid with a radius of 0.1 m and a straight section of 0.4 m along local Z. The hemispherical ends bring the total length to 0.6 m. Radius must be positive. A zero straight length gives the inertia of a solid sphere. Choose only one collision shape per body. The native constructor is `Body::capsule(mass, position, radius, height)`.
+
+Capsules interact with spheres, oriented boxes and other capsules. Parallel contact can produce two contact points, each receiving a penalty force. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
+
+Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
+
 ### Rigid assemblies
 
 Run `node pendulum.mjs > pendulum.csv` in the package to reproduce the double pendulum from `utest_CH_double_pend.cpp`. Two 1 kg bodies pivot about parallel Z axes. The output records positions, velocity, mechanical energy and the gap at the moving hinge every 2 ms. The native integration test checks both joint solvers against an independent two-angle model over 5,000 steps.
@@ -131,9 +139,9 @@ The first argument accepts Wasm bytes or a compiled module. Each instance has a 
 - `source.shape` accepts `point` (default), `rectangle` (XY size), `disk` (XY radius) and `box` (XYZ size). The source pose stays fixed at `position` and `rotation`. Gravity defaults to `[0,0,-9.81]`.
 - Supply a local velocity vector, a direction and speed interval, or just a speed interval for isotropic motion. Local `angularVelocity` is in rad/s. Particles inherit world `ownerVelocity` and `ownerAngularVelocity` at birth. Set `uniformRotation` for random alignment or `jitter` for a randomized offset along the velocity during emission.
 - Set `rateMode` to `count` (particles/s) or `mass` (kg/s). Optional `countLimit` and `massLimit` stop emission when either is reached. One whole particle can overshoot the mass limit. A step permits up to 2,048 active bodies before removal.
-- Supply one to four families with nonnegative selection weights, density in kg/m³ and optional uniform `scale: [min, max]`. The default family is a 0.01 m radius sphere of density 1,000 kg/m³.
+- Supply one to four families with nonnegative selection weights, density in kg/m³ and optional uniform `scale: [min, max]`. For capsules use `{ shape: "capsule", radius, height }`. Scaling multiplies both dimensions. The default family is a 0.01 m radius sphere of density 1,000 kg/m³.
 - An optional trigger has its own `position`, `rotation` and `size`. A `rectangle` detects crossings toward negative local Z. `insideBox` and `outsideBox` test each step. Set `remove: true` to discard matching particles.
-- `step(dt)` returns `time`, cumulative `totalCount`, `totalMass`, `eventCount`, `eventMass`, and a copied array of active `particles`. Each particle has `mass`, `position`, `velocity`, `orientation`, `angularVelocity`, `shape` and either `radius` or `size`.
+- `step(dt)` returns `time`, cumulative `totalCount`, `totalMass`, `eventCount`, `eventMass`, and a copied array of active `particles`. Each particle has `mass`, `position`, `velocity`, `orientation`, `angularVelocity`, `shape` and `radius` for spheres, `size` for boxes or `radius` and `height` for capsules.
 
 Native Rust exposes `particle::Emitter`, `Config` and a separate `event::MassDistribution` histogram for rectangular detectors. Seeded sampling uses SplitMix64 and uniform orientations. Results are repeatable within a build but differ from Chrono’s C++ random sequence. Use a small time step for the explicit penalty contacts, particularly with light particles. An oversized batch fails without advancing time or consuming random samples.
 
@@ -426,7 +434,7 @@ Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(
 
 ### Range and motion sensors
 
-- `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres and boxes. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
+- `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres, boxes and capsules. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
 - `car.addObstacle({ position, radius })` or `car.addObstacle({ position, box })` adds a fixed LiDAR target. These objects are sensor geometry only. Use `car.scan(options)` with a car-local offset and rotation, and `car.gps(reference)` for the vehicle center.
 - Use `scan.hit(column, row)` for a return or null. The flat `scan.data` array contains range, intensity, body ID (−1 on misses) and three local coordinates per pixel. Rows start at minimum elevation and columns at minimum azimuth. Intensity is the absolute incidence cosine with unit reflectivity.
 - `system.rpm(id)` reports local rotation in rpm about each axis. For timed readings, use `await createSampler(source, { rate, lag, model, seed })` and call `update(time, vector)` in timestamp order. It returns the newest delivered reading with acquisition time, or null. Rate is in Hz, lag in seconds. The first call starts the sample clock.
@@ -467,8 +475,8 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sphere–sphere, sphere–cuboid and cuboid–cuboid contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
-| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres and boxes with a fixed source pose. Up to 2,048 active particles. |
+| geometry, collision | Sphere, cuboid and capsule properties, bounds and queries | Pairwise contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
+| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |

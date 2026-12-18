@@ -1,8 +1,13 @@
-//! Geometry from `src/chrono/geometry/Ch{AABB,Sphere,Box}.cpp` and contact
+//! Geometry from `src/chrono/geometry/Ch{AABB,Sphere,Box,Capsule}.cpp` and contact
 //! queries from `src/chrono/collision/multicore/ChNarrowphasePRIMS.cpp`.
 
 use crate::math::{Frame, Vec3};
 use std::f64::consts::PI;
+
+mod capsule;
+mod capsule_box;
+mod capsule_pair;
+pub use capsule::Capsule;
 
 /// Axis-aligned bounds. The default inverted box accumulates points via `include`.
 #[derive(Clone, Copy, Debug, PartialEq)]

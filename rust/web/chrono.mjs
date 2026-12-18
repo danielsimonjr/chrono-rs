@@ -74,11 +74,20 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
             restore(bytes) { count = loadCheckpoint(wasm, 0, bytes); },
         } : {}),
         get time() { return wasm.time(); },
-        addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box } = {}) {
+        addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box, capsule } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
-            check(box === undefined || radius === 0);
-            const i = box === undefined ? wasm.add_body(mass, ...vector(position), fixed, radius)
-                : wasm.add_box(mass, ...vector(position), fixed, ...vector(box));
+            const p = vector(position);
+            let i;
+            if (capsule !== undefined) {
+                check(radius === 0 && box === undefined);
+                check(capsule?.length === 2 && Array.from(capsule).every(Number.isFinite));
+                i = wasm.add_capsule(mass, ...p, fixed, ...capsule);
+            } else if (box !== undefined) {
+                check(radius === 0);
+                i = wasm.add_box(mass, ...p, fixed, ...vector(box));
+            } else {
+                i = wasm.add_body(mass, ...p, fixed, radius);
+            }
             check(i >= 0);
             count++;
             return i;

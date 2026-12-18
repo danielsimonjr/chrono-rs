@@ -752,4 +752,47 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     const coupled = world.addBushing(mass, base, { stiffness, neutralPosition: [0.5, 0, 0] });
     near(world.bushingState(coupled).wrench[1], 2);
 }
+{
+    const world = await createSystem(module);
+    const capsule = [0.1, 0.8];
+    for (const args of [{ capsule: [-1, 1] }, { capsule: [1, -1] }, { capsule: [1] },
+        { capsule, radius: 1 }, { capsule, box: [1, 1, 1] }]) {
+        assert.throws(() => world.addBody(args));
+    }
+    const id = world.addBody({ capsule, position: [2, 0, 0] });
+    assert.equal(id, 0);
+    near(world.scan().hit(0).range, 1.9);
+    world.setOrientation(id, [Math.SQRT1_2, 0, Math.SQRT1_2, 0]);
+    near(world.scan().hit(0).range, 1.5);
+    const saved = world.checkpoint();
+    world.reset();
+    world.restore(saved);
+    near(world.scan().hit(0).range, 1.5);
+    // Two parallel witnesses produce a centered separating impulse.
+    world.reset();
+    world.addBody({ capsule });
+    world.addBody({ capsule, position: [0.19, 0, 0] });
+    world.step(0.001);
+    near(world.state(0).velocity[0], -0.2);
+    near(world.state(1).velocity[0], 0.2);
+    near(world.state(0).angularVelocity[1], 0);
+    // A side impact above the center must also turn the capsule.
+    for (const reverse of [false, true]) {
+        world.reset();
+        const pair = [{ capsule }, { radius: 0.1, position: [0.19, 0, 0.3] }];
+        if (reverse) pair.reverse();
+        for (const body of pair) world.addBody(body);
+        world.step(0.001);
+        const hit = world.state(Number(reverse));
+        near(hit.velocity[0], -0.1);
+        assert.ok(hit.angularVelocity[1] < 0);
+    }
+    const family = { shape: "capsule", radius: 0.1, height: 0.8, density: 100, scale: [2, 2] };
+    const emitter = await createEmitter(module, { families: [family], rate: 10 });
+    const [particle] = emitter.step(0.1).particles;
+    assert.equal(particle.shape, "capsule");
+    near(particle.radius, 0.2);
+    near(particle.height, 1.6);
+    near(particle.mass, 100 * Math.PI * 0.2 ** 2 * (1.6 + 4 * 0.2 / 3));
+}
 console.log("WebAssembly simulation checks passed");

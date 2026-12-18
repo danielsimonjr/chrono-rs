@@ -92,14 +92,16 @@ impl Lidar {
         // Precompute the origin in each shape's local frame once per scan.
         let mut shapes = Vec::new();
         for (id, body) in system.bodies().iter().enumerate() {
-            if Some(id) == ignore || (body.radius == 0. && body.cuboid.is_none()) {
+            if Some(id) == ignore
+                || (body.radius == 0. && body.cuboid.is_none() && body.capsule.is_none())
+            {
                 continue;
             }
             if !body.position.is_finite() || !body.radius.is_finite() || body.radius < 0. {
                 return None;
             }
             let center = body.position - pose.position;
-            let shape = if let Some(cuboid) = body.cuboid {
+            let shape = if body.cuboid.is_some() || body.capsule.is_some() {
                 if body.radius != 0.
                     || !body.orientation.is_finite()
                     || body.orientation.norm() <= 0.
@@ -107,10 +109,24 @@ impl Lidar {
                     return None;
                 }
                 let inverse = body.orientation.normalized().conjugate();
-                Shape::Box {
-                    origin: inverse.rotate(-center),
-                    inverse,
-                    half: cuboid.lengths() * 0.5,
+                let origin = inverse.rotate(-center);
+                match (body.cuboid, body.capsule) {
+                    (Some(cuboid), None) => Shape::Box {
+                        origin,
+                        inverse,
+                        half: cuboid.lengths() * 0.5,
+                    },
+                    (None, Some(capsule)) if capsule.height() == 0. => Shape::Sphere {
+                        center,
+                        radius: capsule.radius(),
+                    },
+                    (None, Some(capsule)) => Shape::Capsule {
+                        origin,
+                        inverse,
+                        half_height: capsule.height() * 0.5,
+                        radius: capsule.radius(),
+                    },
+                    _ => return None,
                 }
             } else {
                 Shape::Sphere {
@@ -157,20 +173,26 @@ enum Shape {
         inverse: Quat,
         half: Vec3,
     },
+    Capsule {
+        origin: Vec3,
+        inverse: Quat,
+        half_height: f64,
+        radius: f64,
+    },
+}
+
+// Project onto a unit ray to avoid subtracting large squared ranges for
+// small, distant targets. Tangencies are misses.
+fn chord(center: Vec3, radius: f64, direction: Vec3) -> Option<(f64, f64)> {
+    let half_squared = radius * radius - center.cross(direction).norm_squared();
+    (half_squared > 0.).then(|| (direction.dot(center), half_squared.sqrt()))
 }
 
 impl Shape {
     fn trace(self, direction: Vec3, near: f64, far: f64) -> Option<(f64, f64)> {
         match self {
             Self::Sphere { center, radius } => {
-                // Project onto a unit ray to avoid subtracting large squared
-                // ranges for small, distant targets. Tangencies are misses.
-                let projection = direction.dot(center);
-                let chord_sq = radius * radius - center.cross(direction).norm_squared();
-                if chord_sq <= 0. {
-                    return None;
-                }
-                let chord = chord_sq.sqrt();
+                let (projection, chord) = chord(center, radius, direction)?;
                 let entry = projection - chord;
                 let range = if entry > near {
                     entry
@@ -178,6 +200,49 @@ impl Shape {
                     projection + chord
                 };
                 (range > near && range < far).then_some((range, chord / radius))
+            }
+            Self::Capsule {
+                origin,
+                inverse,
+                half_height,
+                radius,
+            } => {
+                let d = inverse.rotate(direction).normalized();
+                let mut nearest = far;
+                let mut hit = None;
+                let mut record = |range: f64, intensity: f64| {
+                    if range > near && range < nearest {
+                        nearest = range;
+                        hit = Some((range, intensity));
+                    }
+                };
+                // Project onto the local XY plane for the cylindrical wall.
+                // Convert projected chord distances back to full ray distances.
+                let radial = Vec3::new(d.x, d.y, 0.);
+                let speed = radial.norm();
+                if speed > 0. {
+                    let center = Vec3::new(-origin.x, -origin.y, 0.);
+                    if let Some((along, half)) = chord(center, radius, radial / speed) {
+                        for range in [(along - half) / speed, (along + half) / speed] {
+                            if (origin.z + d.z * range).abs() <= half_height {
+                                record(range, speed * half / radius);
+                            }
+                        }
+                    }
+                }
+                // Test both roots of each sphere. Only its outer hemisphere
+                // belongs to the capsule, including for a ray starting inside.
+                for sign in [-1., 1.] {
+                    let center = sign * half_height * Vec3::Z - origin;
+                    if let Some((along, half)) = chord(center, radius, d) {
+                        for range in [along - half, along + half] {
+                            if sign * (origin.z + d.z * range) >= half_height {
+                                record(range, half / radius);
+                            }
+                        }
+                    }
+                }
+                hit
             }
             Self::Box {
                 origin,
@@ -296,6 +361,64 @@ mod tests {
             lidar.scan(&system, outside, None).unwrap()[0],
             Return::default()
         );
+    }
+
+    #[test]
+    fn capsule_wall_caps_and_seams() {
+        let mut system = System::default();
+        let id = system.add_body(Body::capsule(1., 5. * Vec3::X, 1., 2.).unwrap());
+        let read = |height, rotation| {
+            let pose = Frame::new(Vec3::Z * height, rotation);
+            scanner(0., 10.).scan(&system, pose, None).unwrap()[0]
+        };
+        // Tilt the ray to strike the cylindrical wall at its midplane.
+        let angle = 0.125_f64.atan();
+        let wall = read(-0.5, Quat::from_axis_angle(Vec3::Y, -angle));
+        assert_eq!(wall.body, Some(id));
+        assert!((wall.range - 4. / angle.cos()).abs() < 1e-12);
+        assert!((wall.intensity - angle.cos()).abs() < 1e-12);
+        for sign in [-1., 1.] {
+            let cap = read(1.6 * sign, Quat::IDENTITY);
+            assert!((cap.range - 4.2).abs() < 1e-12);
+            assert!((cap.intensity - 0.8).abs() < 1e-12);
+            assert_eq!(read(sign, Quat::IDENTITY).range, 4.);
+            assert_eq!(read(2. * sign, Quat::IDENTITY), Return::default());
+        }
+    }
+
+    #[test]
+    fn rotated_capsule_excludes_internal_hemispheres() {
+        let mut system = System::default();
+        let mut body = Body::capsule(1., 5. * Vec3::X, 1., 4.).unwrap();
+        body.orientation = Quat::from_axis_angle(Vec3::Y, FRAC_PI_2);
+        system.add_body(body);
+        let read = |x, near| {
+            let pose = Frame::new(Vec3::X * x, Quat::IDENTITY);
+            scanner(near, 10.).scan(&system, pose, None).unwrap()[0]
+        };
+        assert!((read(0., 0.).range - 2.).abs() < 1e-12);
+        assert!((read(0., 2.5).range - 8.).abs() < 1e-12);
+        let inside = read(5., 0.);
+        assert!((inside.range - 3.).abs() < 1e-12);
+        assert!((inside.intensity - 1.).abs() < 1e-12);
+    }
+
+    #[test]
+    fn zero_height_capsule_matches_sphere_and_rejects_conflicting_shapes() {
+        let mut system = System::default();
+        let center = Vec3::new(4., 0.5, 0.);
+        let id = system.add_body(Body::capsule(1., center, 1., 0.).unwrap());
+        let sphere_id = system.add_body(sphere(center, 1.));
+        let lidar = scanner(0., 10.);
+        let cap = lidar
+            .scan(&system, Frame::IDENTITY, Some(sphere_id))
+            .unwrap()[0];
+        let ball = lidar.scan(&system, Frame::IDENTITY, Some(id)).unwrap()[0];
+        assert_eq!(cap.body, Some(id));
+        assert_eq!(cap.point, ball.point);
+        assert_eq!(cap.intensity, ball.intensity);
+        system.body_mut(id).unwrap().radius = 1.;
+        assert!(lidar.scan(&system, Frame::IDENTITY, None).is_none());
     }
 
     #[test]

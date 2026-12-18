@@ -176,6 +176,23 @@ pub extern "C" fn add_box(
     b.fixed = fixed;
     WORLD.with_borrow_mut(|w| w.add_body(b) as i32)
 }
+
+#[no_mangle]
+pub extern "C" fn add_capsule(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    radius: f64,
+    height: f64,
+) -> i32 {
+    let Ok(mut body) = Body::capsule(mass, Vec3::new(x, y, z), radius, height) else {
+        return -1;
+    };
+    body.fixed = fixed;
+    WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
 mod dem;
 mod driving;
 mod sensors;

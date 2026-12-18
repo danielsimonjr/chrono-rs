@@ -30,6 +30,8 @@ impl Sweep {
         for (id, body) in bodies.iter().enumerate() {
             let aabb = if let Some(shape) = body.cuboid {
                 shape.bounds().transform(body.frame())
+            } else if let Some(shape) = body.capsule {
+                shape.bounds(body.frame())
             } else if body.radius > 0.0 {
                 let extent = Vec3::new(body.radius, body.radius, body.radius);
                 Aabb {

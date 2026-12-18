@@ -84,13 +84,17 @@ function configure({
     requireValue(Array.isArray(families) && families.length >= 1 && families.length <= 4, "families");
     data[41] = families.length;
     for (const [i, family] of families.entries()) {
-        const shape = code(["sphere", "box"], family?.shape, "family shape");
+        const shape = code(["sphere", "box", "capsule"], family?.shape, "family shape");
         const { density = 1000, weight = 1, scale = [1, 1] } = family;
         requireValue(Number.isFinite(density) && density > 0, "density");
         requireValue(Number.isFinite(weight) && weight >= 0, "weight");
         const [low, high] = dimensions(scale, 2);
         requireValue(high >= low, "scale interval");
-        const size = shape ? dimensions(family.size, 3) : [...dimensions([family.radius], 1), 0, 0];
+        const size = shape === 1 ? dimensions(family.size, 3) : [...dimensions([family.radius], 1), 0, 0];
+        if (shape === 2) {
+            requireValue(Number.isFinite(family.height) && family.height >= 0, "capsule height");
+            size[1] = family.height;
+        }
         data.set([shape, ...size, density, weight, low, high], 42 + 8 * i);
     }
     data.set(vector(ownerVelocity, "owner velocity"), 74);
@@ -123,7 +127,8 @@ export async function createEmitter(source, config = {}) {
                 return {
                     mass: rows[k], position: read(k + 1), velocity: read(k + 4),
                     orientation: read(k + 7, 4), angularVelocity: read(k + 11),
-                    ...(radius > 0 ? { shape: "sphere", radius } : { shape: "box", size: read(k + 15) }),
+                    ...(radius < 0 ? { shape: "capsule", radius: -radius, height: rows[k + 15] }
+                        : radius > 0 ? { shape: "sphere", radius } : { shape: "box", size: read(k + 15) }),
                 };
             });
             return { totalCount, totalMass, eventCount, eventMass, time, particles };

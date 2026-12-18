@@ -4,6 +4,7 @@
 use super::{nonnegative, Body, Cuboid, Spring, System};
 use crate::{
     archive::{Reader, Writer},
+    geometry::Capsule,
     joints::{Joint, Solver},
     links::Link,
     loads::{BodyLoad, Bushing},
@@ -24,9 +25,19 @@ impl Body {
         w.vec3(self.inertia)?;
         w.bool(self.fixed)?;
         w.f64(self.radius)?;
-        w.bool(self.cuboid.is_some())?;
-        if let Some(shape) = self.cuboid {
-            w.vec3(shape.lengths())?;
+        // Tags 0 and 1 retain the original one-byte cuboid flag.
+        match (&self.cuboid, &self.capsule) {
+            (None, None) => w.u8(0)?,
+            (Some(shape), None) if self.radius == 0.0 => {
+                w.u8(1)?;
+                w.vec3(shape.lengths())?;
+            }
+            (None, Some(shape)) if self.radius == 0.0 => {
+                w.u8(2)?;
+                w.f64(shape.radius())?;
+                w.f64(shape.height())?;
+            }
+            _ => return None,
         }
         w.vec3(self.force)?;
         w.vec3(self.torque)
@@ -40,8 +51,11 @@ impl Body {
         body.inertia = r.vec3()?;
         body.fixed = r.bool()?;
         body.radius = r.f64()?;
-        if r.bool()? {
-            body.cuboid = Some(Cuboid::new(r.vec3()?)?);
+        match r.u8()? {
+            0 => {}
+            1 if body.radius == 0.0 => body.cuboid = Some(Cuboid::new(r.vec3()?)?),
+            2 if body.radius == 0.0 => body.capsule = Some(Capsule::new(r.f64()?, r.f64()?)?),
+            _ => return None,
         }
         body.force = r.vec3()?;
         body.torque = r.vec3()?;
@@ -135,7 +149,7 @@ impl System {
         };
 
         // Check counts against the remaining bytes and grow only for
-        // successfully decoded records. A body has 24 scalars and two flags.
+        // successfully decoded records. A body has at least 24 scalars, a flag and a shape tag.
         for _ in 0..r.count(24 * 8 + 2)? {
             system.add_body(Body::read(&mut r)?);
         }
@@ -337,6 +351,89 @@ mod tests {
             w.usize(loads).unwrap();
             w.usize(mounts).unwrap();
             assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    // Construct body records independently of Body::write so an encoding
+    // change cannot make both sides of a compatibility check pass.
+    fn shape_record(radius: f64, tag: u8, dimensions: &[f64]) -> Vec<u8> {
+        let mut w = Writer::new(TAG);
+        w.f64(1.).unwrap();
+        w.vec3(Vec3::X).unwrap();
+        w.vec3(Vec3::ZERO).unwrap();
+        w.quat(crate::math::Quat::IDENTITY).unwrap();
+        w.vec3(Vec3::ZERO).unwrap();
+        w.vec3(Vec3::new(1., 1., 1.)).unwrap();
+        w.bool(false).unwrap();
+        w.f64(radius).unwrap();
+        w.u8(tag).unwrap();
+        for &x in dimensions {
+            w.f64(x).unwrap();
+        }
+        w.vec3(Vec3::Y).unwrap();
+        w.vec3(Vec3::Z).unwrap();
+        w.finish()
+    }
+
+    #[test]
+    fn old_body_records_keep_their_exact_layout() {
+        for bytes in [
+            shape_record(0., 0, &[]),
+            shape_record(0.25, 0, &[]),
+            shape_record(0., 1, &[1., 2., 3.]),
+        ] {
+            let mut r = Reader::new(&bytes, TAG).unwrap();
+            let body = Body::read(&mut r).unwrap();
+            assert!(r.done());
+            assert!(body.capsule.is_none());
+            let mut w = Writer::new(TAG);
+            body.write(&mut w).unwrap();
+            assert_eq!(w.finish(), bytes);
+        }
+    }
+
+    #[test]
+    fn capsule_replay_preserves_dimensions_and_pending_loads() {
+        let mut system = System::new(-Vec3::Z);
+        for (x, height) in [(0., 0.), (4., 1.5)] {
+            let mut body = Body::capsule(2., Vec3::X * x, 0.25, height).unwrap();
+            body.apply_force_at(Vec3::Y, body.position + Vec3::Z);
+            system.add_body(body);
+        }
+        let bytes = system.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&bytes).unwrap();
+        for (body, height) in restored.bodies().iter().zip([0., 1.5]) {
+            let capsule = body.capsule.as_ref().unwrap();
+            assert_eq!(capsule.radius(), 0.25);
+            assert_eq!(capsule.height(), height);
+            assert_eq!(body.radius, 0.);
+            assert!(body.cuboid.is_none());
+        }
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        system.step(0.01).unwrap();
+        restored.step(0.01).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), system.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn rejects_conflicting_and_invalid_shapes() {
+        let mut system = System::default();
+        system.add_body(Body::capsule(1., Vec3::ZERO, 0.5, 1.).unwrap());
+        system.body_mut(0).unwrap().radius = 0.25;
+        assert!(system.checkpoint().is_none());
+        system.body_mut(0).unwrap().radius = 0.;
+        system.body_mut(0).unwrap().cuboid = Cuboid::new(Vec3::new(1., 1., 1.));
+        assert!(system.checkpoint().is_none());
+        for bytes in [
+            shape_record(0.25, 2, &[0.5, 1.]),
+            shape_record(0.25, 1, &[1., 1., 1.]),
+            shape_record(0., 2, &[0., 1.]),
+            shape_record(0., 2, &[0.5, -1.]),
+            shape_record(0., 2, &[0.5]),
+            shape_record(0., 3, &[]),
+        ] {
+            let mut r = Reader::new(&bytes, TAG).unwrap();
+            assert!(Body::read(&mut r).is_none());
         }
     }
 

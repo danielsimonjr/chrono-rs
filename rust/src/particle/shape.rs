@@ -3,7 +3,7 @@
 //! Each draw is independent, using count weights and a uniform scale.
 
 use super::random::Rng;
-use crate::geometry::{Cuboid, Sphere};
+use crate::geometry::{Capsule, Cuboid, Sphere};
 use crate::math::Vec3;
 use crate::physics::Body;
 
@@ -12,6 +12,8 @@ use crate::physics::Body;
 pub enum Shape {
     /// Radius.
     Sphere(f64),
+    /// Straight length excludes the two caps.
+    Capsule { radius: f64, height: f64 },
     /// Full local side lengths.
     Box(Vec3),
 }
@@ -40,6 +42,16 @@ impl Family {
                 body.inertia = shape.gyration() * mass;
                 // All three principal moments of the solid sphere are equal.
                 (body.inertia.is_finite() && body.inertia.x > 0.0).then_some(body)
+            }
+            Shape::Capsule { radius, height } => {
+                let shape = Capsule::new(radius * scale, height * scale)?;
+                Body::capsule(
+                    shape.volume() * self.density,
+                    Vec3::ZERO,
+                    shape.radius(),
+                    shape.height(),
+                )
+                .ok()
             }
             Shape::Box(lengths) => {
                 let shape = Cuboid::new(lengths * scale)?;
