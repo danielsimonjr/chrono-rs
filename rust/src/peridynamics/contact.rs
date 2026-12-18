@@ -1,4 +1,4 @@
-//! Non-smooth contact between exposed particles of a peridynamic solid.
+//! Non-smooth contact of exposed particles and rigid obstacles.
 use super::*;
 use crate::solver::Constraint;
 
@@ -61,44 +61,122 @@ pub(super) fn append(
         } else {
             delta / distance
         };
-        let speed = normal.dot(right.velocity - left.velocity);
-        if (normal.norm_squared() - 1.).abs() > 1e-9 {
-            return Err(Error::NumericalFailure);
-        }
-        let target = material
-            .separation_speed(speed, penetration, dt)
-            .ok_or(Error::NumericalFailure)?;
-        let u = normal
-            .cross(if normal.x.abs() < 0.8 {
-                Vec3::X
-            } else {
-                Vec3::Y
-            })
-            .normalized();
-        let tangents = [u, normal.cross(u)];
-        let jacobian = |n: Vec3| {
-            vec![
-                (3 * a, -n.x),
-                (3 * a + 1, -n.y),
-                (3 * a + 2, -n.z),
-                (3 * b, n.x),
-                (3 * b + 1, n.y),
-                (3 * b + 2, n.z),
-            ]
-        };
-        rows.push(Constraint::unilateral(jacobian(normal), -target));
-        for tangent in tangents {
-            rows.push(Constraint::bilateral(jacobian(tangent), 0.));
-        }
-        pairs.push(Pair {
+        let hit = obstacle::Hit {
             a,
             b,
             normal,
-            tangents,
             penetration,
-        });
+            point: left.position * 0.5 + right.position * 0.5,
+        };
+        pairs.push(append_hit(model, hit, material, dt, rows)?);
+    }
+    for hit in obstacle::hits(model, contact.radius)? {
+        pairs.push(append_hit(model, hit, material, dt, rows)?);
     }
     Ok(pairs)
+}
+
+// Node translations precede the six world coordinates of each obstacle.
+// The fixed box retains its slot but contributes no contact velocity.
+struct Endpoint {
+    start: usize,
+    velocity: Vec3,
+    arm: Option<Vec3>,
+}
+
+impl Endpoint {
+    fn new(model: &System, id: usize, point: Vec3) -> Self {
+        if let Some(node) = model.nodes.get(id) {
+            return Self {
+                start: 3 * id,
+                velocity: node.velocity,
+                arm: None,
+            };
+        }
+        let index = id - model.nodes.len();
+        let start = 3 * model.nodes.len() + 6 * index;
+        match &model.obstacles[index] {
+            Obstacle::Sphere {
+                position,
+                velocity,
+                spin,
+                ..
+            } => {
+                let arm = point - *position;
+                Self {
+                    start,
+                    velocity: *velocity + spin.cross(arm),
+                    arm: Some(arm),
+                }
+            }
+            Obstacle::Box { .. } => Self {
+                start,
+                velocity: Vec3::ZERO,
+                arm: None,
+            },
+        }
+    }
+
+    fn extend(&self, row: &mut Vec<(usize, f64)>, direction: Vec3) {
+        let i = self.start;
+        row.extend([(i, direction.x), (i + 1, direction.y), (i + 2, direction.z)]);
+        if let Some(arm) = self.arm {
+            // direction · (spin × arm) = spin · (arm × direction).
+            let torque = arm.cross(direction);
+            row.extend([(i + 3, torque.x), (i + 4, torque.y), (i + 5, torque.z)]);
+        }
+    }
+}
+
+fn append_hit(
+    model: &System,
+    hit: obstacle::Hit,
+    material: crate::physics::Nsc,
+    dt: f64,
+    rows: &mut Vec<Constraint>,
+) -> Result<Pair, Error> {
+    let obstacle::Hit {
+        a,
+        b,
+        point,
+        penetration,
+        normal,
+    } = hit;
+    if !normal.is_finite() || !point.is_finite() || (normal.norm_squared() - 1.).abs() > 1e-9 {
+        return Err(Error::NumericalFailure);
+    }
+    let left = Endpoint::new(model, a, point);
+    let right = Endpoint::new(model, b, point);
+    let speed = normal.dot(right.velocity - left.velocity);
+    let target = material
+        .separation_speed(speed, penetration, dt)
+        .ok_or(Error::NumericalFailure)?;
+    let u = normal
+        .cross(if normal.x.abs() < 0.8 {
+            Vec3::X
+        } else {
+            Vec3::Y
+        })
+        .normalized();
+    let tangents = [u, normal.cross(u)];
+    let width = 6 + 3 * usize::from(left.arm.is_some()) + 3 * usize::from(right.arm.is_some());
+    let jacobian = |direction: Vec3| {
+        let mut row = Vec::with_capacity(width);
+        left.extend(&mut row, -direction);
+        right.extend(&mut row, direction);
+        row
+    };
+    rows.push(Constraint::unilateral(jacobian(normal), -target));
+    for tangent in tangents {
+        rows.push(Constraint::bilateral(jacobian(tangent), 0.));
+    }
+    Ok(Pair {
+        a,
+        b,
+        normal,
+        tangents,
+        penetration,
+    })
 }
 
 pub(super) fn impacts(pairs: &[Pair], rows: &[Constraint]) -> Vec<Impact> {
@@ -184,6 +262,47 @@ mod tests {
         // Reduced mass 1/2 and restitution 1/2 give 1.5 N s normal.
         // Friction is saturated along the 3:4 slip at 0.6 N s.
         assert!((hit.impulse - Vec3::new(1.5, -0.36, -0.48)).norm() < 1e-12);
+    }
+
+    #[test]
+    fn friction_on_a_spinning_sphere_uses_the_world_contact_arm() {
+        let mut model = cloud(0.25);
+        model.obstacles.push(Obstacle::Box {
+            position: 6. * Vec3::X,
+            lengths: Vec3::new(1., 1., 1.),
+            rotation: crate::math::Quat::IDENTITY,
+        });
+        model.obstacles.push(Obstacle::Sphere {
+            position: 5.01 * Vec3::X,
+            velocity: 2. * Vec3::X,
+            spin: 10. * Vec3::Z,
+            radius: 0.5,
+            mass: 1.,
+        });
+        // Nine node coordinates and six box coordinates precede the sphere.
+        let mut inv_mass = [0.; 21];
+        inv_mass[15..].copy_from_slice(&[1., 1., 1., 10., 10., 10.]);
+        let mut free = [0.; 21];
+        free[15] = 2.;
+        free[20] = 10.;
+        let mut rows = Vec::new();
+        let hit = obstacle::Hit {
+            a: 3,
+            b: 4,
+            normal: -Vec3::X,
+            point: 5.505 * Vec3::X,
+            penetration: 0.01,
+        };
+        let material = model.contact.unwrap().material;
+        let pair = append_hit(&model, hit, material, 0.01, &mut rows).unwrap();
+        let result =
+            coulomb::solve(&inv_mass, &free, &mut rows, 0, material.friction, 1e-10, 50).unwrap();
+        assert!(result.converged);
+        let hits = impacts(&[pair], &rows);
+        // Rebound gives 3 N s along -X. Surface speed from spin alone
+        // saturates friction at 1.2 N s, acting 0.495 m from the center.
+        assert!((hits[0].impulse - Vec3::new(-3., -1.2, 0.)).norm() < 1e-10);
+        assert!((result.velocity[20] - (10. - 1.2 * 0.495 / 0.1)).abs() < 1e-10);
     }
 
     #[test]

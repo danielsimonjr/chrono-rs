@@ -631,10 +631,33 @@ function motionInput(wasm, ...vectors) {
     writeVectors(wasm, wasm.motion_input, ...vectors);
 }
 
+function packObstacles(obstacles) {
+    check(Array.isArray(obstacles) && obstacles.length <= 256);
+    const data = new Float64Array(12 * obstacles.length);
+    for (const [i, obstacle] of obstacles.entries()) {
+        check(obstacle && typeof obstacle === "object");
+        const position = vector(obstacle.position);
+        if (obstacle.type === "sphere") {
+            const { velocity = [0, 0, 0], spin = [0, 0, 0], radius, mass } = obstacle;
+            check(Number.isFinite(radius) && radius > 0 && Number.isFinite(mass) && mass > 0);
+            data.set([0, ...position, ...vector(velocity), ...vector(spin), radius, mass], 12 * i);
+        } else {
+            check(obstacle.type === "box");
+            const lengths = vector(obstacle.lengths);
+            const { rotation = [1, 0, 0, 0] } = obstacle;
+            check(lengths.every(x => x > 0) && rotation?.length === 4);
+            const q = Array.from(rotation);
+            check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+            data.set([1, ...position, ...lengths, ...q, 0], 12 * i);
+        }
+    }
+    return data;
+}
+
 // Bond-based peridynamics. External loads are packed XYZ forces in node
 // order. The reported forces are internal and exclude both loads and gravity.
 export async function createPeridynamics(source, { nodes, young, density, horizon,
-    damping = 0.001, maxStretch = 1e30, gravity = [0, 0, 0], implicit, contact } = {}) {
+    damping = 0.001, maxStretch = 1e30, gravity = [0, 0, 0], implicit, contact, obstacles } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     const properties = [young, density, horizon, damping, maxStretch, ...vector(gravity)];
     check(properties.every(Number.isFinite) && young > 0 && density > 0 && horizon > 0);
@@ -653,6 +676,9 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     const flags = material && new Float64Array(n);
     const radius = contact?.radius;
     if (material) check(Number.isFinite(radius) && radius > 0);
+    check(obstacles === undefined || material);
+    const obstacleData = obstacles === undefined ? null : packObstacles(obstacles);
+    const obstacleCount = obstacleData ? obstacleData.length / 12 : 0;
     const input = new Float64Array(8 * n);
     for (const [i, node] of nodes.entries()) {
         check(node && typeof node === "object");
@@ -671,6 +697,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
         check(wasm.peri_contact(radius, ...material) === 0);
+        if (obstacleCount) {
+            writeVectors(wasm, wasm.mesh_values, obstacleData);
+            check(wasm.peri_obstacles() === obstacleCount);
+        }
     }
     const header = useImplicit ? 4 : 3;
     const stride = useImplicit ? 5 : 4;
@@ -684,7 +714,24 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             check(broken >= 0);
             return broken;
         },
-        // Impulse on b during the most recent successful step.
+        obstacles() {
+            if (!obstacleCount) return [];
+            const size = wasm.peri_obstacle_state();
+            check(size === 12 * obstacleCount);
+            const data = geometryResult(wasm, size);
+            const xyz = k => Array.from(data.subarray(k, k + 3));
+            return Array.from({ length: obstacleCount }, (_, i) => {
+                const k = 12 * i;
+                const position = xyz(k + 1);
+                if (data[k] === 0) return { type: "sphere", position, velocity: xyz(k + 4),
+                    spin: xyz(k + 7), radius: data[k + 10], mass: data[k + 11] };
+                check(data[k] === 1);
+                return { type: "box", position, lengths: xyz(k + 4),
+                    rotation: Array.from(data.subarray(k + 7, k + 11)) };
+            });
+        },
+        // Impulse on b during the most recent successful step. Obstacle
+        // indices follow the n peridynamic nodes, in the input order.
         impacts() {
             const size = wasm.peri_impacts();
             if (size === 0) return [];

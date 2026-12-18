@@ -8,6 +8,8 @@ use crate::{math::Vec3, neighbors::NeighborGrid};
 mod contact;
 mod forces;
 mod implicit;
+mod obstacle;
+pub use obstacle::Obstacle;
 mod step;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +101,13 @@ pub struct Response {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+struct Motion {
+    nodes: Vec<Node>,
+    impacts: Vec<Impact>,
+    obstacles: Vec<Obstacle>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct System {
     nodes: Vec<Node>,
     bonds: Vec<Bond>,
@@ -109,6 +118,7 @@ pub struct System {
     implicit: Option<Implicit>,
     contact: Option<Contact>,
     impacts: Vec<Impact>,
+    obstacles: Vec<Obstacle>,
 }
 
 impl System {
@@ -201,6 +211,7 @@ impl System {
             response: Response::default(),
             contact: None,
             impacts: Vec::new(),
+            obstacles: Vec::new(),
             nodes,
             bonds,
             material,
@@ -230,7 +241,7 @@ impl System {
         Ok(())
     }
 
-    /// Contacts with a positive normal impulse, in node-index order.
+    /// Contacts with a positive normal impulse. Obstacle indices start at the node count.
     pub fn impacts(&self) -> &[Impact] {
         &self.impacts
     }

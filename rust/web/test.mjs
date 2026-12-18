@@ -1055,6 +1055,10 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     const support = { ...anchor, boundary: true };
     const incoming = { ...tip, velocity: [-1, 0.125, 0], boundary: true };
     const contact = { radius: 0.5, restitution: 0.5 };
+    const sphere = { type: "sphere", position: [0, 0, 0], radius: 0.5, mass: 2 };
+    // Cyclic rotation maps the box's long Z dimension onto world X.
+    const box = { type: "box", position: [0, 4, 0], lengths: [0.25, 0.5, 1], rotation: [0.5, 0.5, 0.5, 0.5] };
+    assert.deepEqual(solid.obstacles(), []);
     for (const mode of [undefined, {}]) {
         const collide = options => create({ nodes: [support, incoming], horizon: 0.5,
             contact, implicit: mode, ...options });
@@ -1077,6 +1081,31 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
         impact.step(0.1);
         assert.deepEqual(impact.impacts(), []);
         near(hit.impulse[0] / 2, 1.5);
+
+        const moving = { ...incoming, velocity: [-1, 0, 0] };
+        const mixed = await collide({ nodes: [moving, { ...moving, position: [1, 4, 0] }],
+            obstacles: [sphere, box] });
+        const original = mixed.obstacles();
+        assert.deepEqual(original, [{ ...sphere, velocity: [0, 0, 0], spin: [0, 0, 0] }, box]);
+        mixed.step(0.1);
+        const strikes = mixed.impacts().sort((a, b) => a.a - b.a);
+        assert.deepEqual(strikes.map(({ a, b }) => [a, b]), [[0, 2], [1, 3]]);
+        const [ball, wall] = mixed.obstacles();
+        assert.deepEqual(wall, box);
+        // Equal masses, restitution 1/2. Momentum transfers to the sphere.
+        near(ball.velocity[0], -0.75);
+        near(ball.position[0], -0.075);
+        near(strikes[0].impulse[0] / ball.mass, ball.velocity[0]);
+        near(mixed.state().nodes[0].velocity[0], -0.25);
+        near(mixed.state().nodes[1].velocity[0], 0.5);
+        near(original[0].position[0], 0);
+
+        const inside = await collide({ nodes: [{ ...moving, boundary: false }],
+            obstacles: [{ ...sphere, velocity: [0.5, 0, 0], spin: [1, 2, 3] }] });
+        inside.step(0.1);
+        assert.deepEqual(inside.impacts(), []);
+        assert.deepEqual(inside.obstacles()[0].spin, [1, 2, 3]);
+        near(inside.obstacles()[0].position[0], 0.05);
 
         for (const options of [{ nodes: [anchor, incoming] }, { horizon: 1.5 },
             { nodes: [support, { ...incoming, fixed: true, velocity: [0, 0, 0] }] },
@@ -1112,6 +1141,12 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     for (const node of coupled.state().nodes.slice(1)) near(node.velocity[0], sharedSpeed);
 
     await assert.rejects(create({ nodes: [support, tip] }), RangeError);
+    await assert.rejects(create({ obstacles: [sphere] }), RangeError);
+    for (const obstacles of [null, {}, new Array(257).fill(sphere), [null], [{ ...sphere, type: "mesh" }],
+        [{ ...sphere, radius: -1 }], [{ ...sphere, mass: 0 }], [{ ...sphere, spin: [0, NaN, 0] }],
+        [{ ...box, lengths: [1, 0, 1] }], [{ ...box, rotation: [0, 0, 0, 0] }]]) {
+        await assert.rejects(create({ contact, obstacles }), RangeError);
+    }
     await assert.rejects(create({ nodes: [anchor, { ...tip, boundary: 1 }], contact }), RangeError);
     for (const invalid of [null, true, {}, { radius: 0 }, { radius: Infinity },
         { ...contact, restitution: 1.1 }, { ...contact, friction: -1 }, { ...contact, bounceThreshold: -1 },

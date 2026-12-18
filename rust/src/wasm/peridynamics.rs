@@ -2,8 +2,8 @@
 //! ABI in the shared f64 buffer. Negative results indicate failure.
 use super::geometry::DATA;
 use crate::{
-    math::Vec3,
-    peridynamics::{Contact, Error, Implicit, Material, Node, System},
+    math::{Quat, Vec3},
+    peridynamics::{Contact, Error, Implicit, Material, Node, Obstacle, System},
     physics::Nsc,
 };
 use std::cell::RefCell;
@@ -137,6 +137,88 @@ pub extern "C" fn peri_contact(
                 return -1;
             };
             model.set_contact(contact, &flags).map_or(-1, |()| 0)
+        })
+    })
+}
+
+/// Replace all obstacles using 12 doubles per record. The first field
+/// selects a moving sphere (0) or a fixed oriented box (1).
+#[no_mangle]
+pub extern "C" fn peri_obstacles() -> i32 {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow(|data| {
+            if data.len() > 12 * 256 || !data.len().is_multiple_of(12) {
+                return -1;
+            }
+            let count = data.len() / 12;
+            let mut obstacles = Vec::with_capacity(count);
+            for row in data.chunks_exact(12) {
+                let position = xyz(&row[1..]);
+                obstacles.push(match row[0] {
+                    0. => Obstacle::Sphere {
+                        position,
+                        velocity: xyz(&row[4..]),
+                        spin: xyz(&row[7..]),
+                        radius: row[10],
+                        mass: row[11],
+                    },
+                    1. if row[11] == 0. => Obstacle::Box {
+                        position,
+                        lengths: xyz(&row[4..]),
+                        rotation: Quat::new(row[7], row[8], row[9], row[10]),
+                    },
+                    _ => return -1,
+                });
+            }
+            model.set_obstacles(obstacles).map_or(-1, |()| count as i32)
+        })
+    })
+}
+
+/// Write current obstacle poses and sphere velocities in input order.
+#[no_mangle]
+pub extern "C" fn peri_obstacle_state() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            if out.try_reserve_exact(12 * model.obstacles().len()).is_err() {
+                return -1;
+            }
+            for obstacle in model.obstacles() {
+                match obstacle {
+                    Obstacle::Sphere {
+                        position,
+                        velocity,
+                        spin,
+                        radius,
+                        mass,
+                    } => {
+                        out.push(0.);
+                        for v in [position, velocity, spin] {
+                            out.extend([v.x, v.y, v.z]);
+                        }
+                        out.extend([*radius, *mass]);
+                    }
+                    Obstacle::Box {
+                        position,
+                        lengths,
+                        rotation,
+                    } => {
+                        out.push(1.);
+                        for v in [position, lengths] {
+                            out.extend([v.x, v.y, v.z]);
+                        }
+                        out.extend([rotation.w, rotation.x, rotation.y, rotation.z, 0.]);
+                    }
+                }
+            }
+            out.len() as i32
         })
     })
 }

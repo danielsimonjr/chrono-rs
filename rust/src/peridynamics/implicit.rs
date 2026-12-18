@@ -8,11 +8,13 @@ pub(super) fn advance(
     options: Option<Implicit>,
     dt: f64,
     loads: &[Vec3],
-) -> Result<(Vec<Node>, Vec<Impact>), Error> {
+) -> Result<Motion, Error> {
     // Explicit bond forces enter the free motion. Implicit bonds contribute
     // only through their constraints, so neither force is counted twice.
-    let mut inverse_mass = Vec::with_capacity(3 * model.nodes.len());
-    let mut free = Vec::with_capacity(3 * model.nodes.len());
+    let node_dofs = 3 * model.nodes.len();
+    let dofs = node_dofs + 6 * model.obstacles.len();
+    let mut inverse_mass = Vec::with_capacity(dofs);
+    let mut free = Vec::with_capacity(dofs);
     for (i, node) in model.nodes.iter().enumerate() {
         if node.fixed {
             inverse_mass.extend([0.; 3]);
@@ -29,6 +31,32 @@ pub(super) fn advance(
         let v = node.velocity + (model.gravity + force / mass) * dt;
         inverse_mass.extend([mass.recip(); 3]);
         free.extend([v.x, v.y, v.z]);
+    }
+
+    // Contact Jacobians reserve translation and world spin for each obstacle.
+    for obstacle in &model.obstacles {
+        match *obstacle {
+            Obstacle::Box { .. } => {
+                inverse_mass.extend([0.; 6]);
+                free.extend([0.; 6]);
+            }
+            Obstacle::Sphere {
+                velocity,
+                spin,
+                mass,
+                radius,
+                ..
+            } => {
+                let v = velocity + model.gravity * dt;
+                let inv_inertia = (0.4 * mass * radius * radius).recip();
+                if !inv_inertia.is_finite() || inv_inertia <= 0. {
+                    return Err(Error::NumericalFailure);
+                }
+                inverse_mass.extend([mass.recip(); 3]);
+                inverse_mass.extend([inv_inertia; 3]);
+                free.extend([v.x, v.y, v.z, spin.x, spin.y, spin.z]);
+            }
+        }
     }
 
     let mut constraints = Vec::new();
@@ -63,16 +91,38 @@ pub(super) fn advance(
     if !result.converged {
         return Err(Error::NonConvergence);
     }
+    let (translations, rigid) = result.velocity.split_at(node_dofs);
     let mut next = model.nodes.clone();
-    for (node, v) in next.iter_mut().zip(result.velocity.chunks_exact(3)) {
+    for (node, v) in next.iter_mut().zip(translations.chunks_exact(3)) {
         node.velocity = Vec3::new(v[0], v[1], v[2]);
         node.position += node.velocity * dt;
         if !node.position.is_finite() {
             return Err(Error::NumericalFailure);
         }
     }
+    let mut obstacles = model.obstacles.clone();
+    for (obstacle, v) in obstacles.iter_mut().zip(rigid.chunks_exact(6)) {
+        if let Obstacle::Sphere {
+            position,
+            velocity,
+            spin,
+            ..
+        } = obstacle
+        {
+            *velocity = Vec3::new(v[0], v[1], v[2]);
+            *spin = Vec3::new(v[3], v[4], v[5]);
+            *position += *velocity * dt;
+            if !position.is_finite() || !spin.is_finite() {
+                return Err(Error::NumericalFailure);
+            }
+        }
+    }
     let impacts = contact::impacts(&pairs, &constraints[joint_rows..]);
-    Ok((next, impacts))
+    Ok(Motion {
+        nodes: next,
+        impacts,
+        obstacles,
+    })
 }
 
 fn append_bonds(
@@ -171,7 +221,11 @@ mod tests {
         model.gravity = -Vec3::Z;
         let dt = 0.125;
         let loads = [Vec3::X, Vec3::new(4., 6., 0.)];
-        let (next, impacts) = advance(&model, Some(OPTIONS), dt, &loads).unwrap();
+        let Motion {
+            nodes: next,
+            impacts,
+            ..
+        } = advance(&model, Some(OPTIONS), dt, &loads).unwrap();
         assert!(impacts.is_empty());
         let vx = (2. * 0.2 + dt * (4. - 60. * 0.125)) / (2. + dt * 60. * (dt + 0.125));
         let expected = Vec3::new(vx, 3. * dt, -dt);
@@ -187,7 +241,11 @@ mod tests {
         model.nodes[1].position.x = 1.125;
         model.response = forces::evaluate(&model).unwrap();
         let external = Vec3::Y * 3.;
-        let (next, impacts) = advance(&model, None, 0.125, &[Vec3::ZERO, external]).unwrap();
+        let Motion {
+            nodes: next,
+            impacts,
+            ..
+        } = advance(&model, None, 0.125, &[Vec3::ZERO, external]).unwrap();
         assert!(impacts.is_empty());
         assert_eq!(next[0], model.nodes[0]);
         assert_eq!(
@@ -202,20 +260,20 @@ mod tests {
         let dt = 0.125;
         model.nodes[1].position.x = 1.3;
         assert_eq!(
-            advance(&model, Some(OPTIONS), dt, &[]).unwrap().0[1].velocity,
+            advance(&model, Some(OPTIONS), dt, &[]).unwrap().nodes[1].velocity,
             Vec3::ZERO
         );
         model.bonds[0].fractured = true;
         model.nodes[1].position.x = 0.9;
         assert!(
-            advance(&model, Some(OPTIONS), dt, &[]).unwrap().0[1]
+            advance(&model, Some(OPTIONS), dt, &[]).unwrap().nodes[1]
                 .velocity
                 .x
                 > 0.
         );
         model.bonds[0].broken = true;
         assert_eq!(
-            advance(&model, Some(OPTIONS), dt, &[]).unwrap().0[1].velocity,
+            advance(&model, Some(OPTIONS), dt, &[]).unwrap().nodes[1].velocity,
             Vec3::ZERO
         );
     }
@@ -227,14 +285,14 @@ mod tests {
         model.nodes[1].velocity.x = -4.;
         // At the threshold the unilateral constraint still resists closure.
         assert!(
-            advance(&model, Some(OPTIONS), 0.125, &[]).unwrap().0[1]
+            advance(&model, Some(OPTIONS), 0.125, &[]).unwrap().nodes[1]
                 .velocity
                 .x
                 > -4.
         );
         model.nodes[1].position.x = 1.51;
         assert_eq!(
-            advance(&model, Some(OPTIONS), 0.125, &[]).unwrap().0[1]
+            advance(&model, Some(OPTIONS), 0.125, &[]).unwrap().nodes[1]
                 .velocity
                 .x,
             -4.
@@ -258,7 +316,11 @@ mod tests {
             )
             .unwrap();
         let dt = 0.125;
-        let (next, impacts) = advance(&model, Some(OPTIONS), dt, &[]).unwrap();
+        let Motion {
+            nodes: next,
+            impacts,
+            ..
+        } = advance(&model, Some(OPTIONS), dt, &[]).unwrap();
         // Inelastic normal contact and sticking equalize both velocities.
         // Combined mass is 4, and only the anchored spring adds impedance.
         let vx = -2. / (4. + 60. * dt * (dt + 0.125));
@@ -272,6 +334,68 @@ mod tests {
     }
 
     #[test]
+    fn fixed_box_preserves_sphere_slot_and_free_spin() {
+        let mut model = chain(2);
+        model.gravity = -Vec3::Z;
+        model.obstacles.push(Obstacle::Box {
+            position: -Vec3::Z * 10.,
+            lengths: Vec3::new(1., 1., 1.),
+            rotation: crate::math::Quat::IDENTITY,
+        });
+        model.obstacles.push(Obstacle::Sphere {
+            position: Vec3::X * 3.,
+            velocity: Vec3::Y,
+            spin: -Vec3::X,
+            mass: 2.,
+            radius: 0.5,
+        });
+        let motion = advance(&model, Some(OPTIONS), 0.25, &[]).unwrap();
+        assert_eq!(motion.obstacles[0], model.obstacles[0]);
+        assert_eq!(
+            motion.obstacles[1],
+            Obstacle::Sphere {
+                position: Vec3::new(3., 0.25, -0.0625),
+                velocity: Vec3::new(0., 1., -0.25),
+                spin: -Vec3::X,
+                mass: 2.,
+                radius: 0.5,
+            }
+        );
+    }
+
+    #[test]
+    fn sticking_impulse_transfers_linear_and_angular_momentum() {
+        let mut model = chain(2);
+        model
+            .set_contact(
+                Contact {
+                    radius: 0.5,
+                    material: crate::physics::Nsc::default(),
+                },
+                &[true, false],
+            )
+            .unwrap();
+        let initial = Vec3::new(1., 0.1, 0.);
+        model.obstacles.push(Obstacle::Sphere {
+            position: -Vec3::X,
+            velocity: initial,
+            spin: Vec3::ZERO,
+            mass: 2.,
+            radius: 0.5,
+        });
+        let motion = advance(&model, Some(OPTIONS), 0.125, &[]).unwrap();
+        let Obstacle::Sphere { velocity, spin, .. } = motion.obstacles[0] else {
+            panic!()
+        };
+        assert_eq!(motion.impacts.len(), 1);
+        let impulse = motion.impacts[0].impulse;
+        let arm = Vec3::X * 0.5;
+        assert!((velocity + spin.cross(arm)).norm() < 1e-11);
+        assert!(((velocity - initial) * 2. - impulse).norm() < 1e-11);
+        assert!((spin * 0.2 - arm.cross(impulse)).norm() < 1e-11);
+    }
+
+    #[test]
     fn coupled_rows_must_converge_before_returning_motion() {
         let mut model = chain(3);
         model.nodes[2].velocity.x = 1.;
@@ -279,10 +403,10 @@ mod tests {
             max_iterations: 1,
             ..OPTIONS
         };
-        assert_eq!(
+        assert!(matches!(
             advance(&model, Some(one), 0.1, &[]),
             Err(Error::NonConvergence)
-        );
+        ));
         assert!(advance(&model, Some(OPTIONS), 0.1, &[]).is_ok());
     }
 }

@@ -895,12 +895,31 @@ const contact = {
 };
 ```
 
-Contact is off by default. Set `boundary: true` on initially exposed nodes. Complete bond breaks automatically expose both endpoints starting with the next step. The solver checks touching or overlapping boundary spheres, skips fixed pairs and excludes pairs directly connected by any unbroken bond. Partially fractured bonds already provide compression. The model uses translational degrees of freedom only. There is no particle rotation, continuous collision detection or contact with external rigid bodies. Choose a step small enough to resolve approach and prevent tunneling.
+Contact is off by default. Set `boundary: true` on initially exposed nodes. Complete bond breaks automatically expose both endpoints starting with the next step. The solver checks touching or overlapping boundary spheres, skips fixed pairs and excludes pairs directly connected by any unbroken bond. Partially fractured bonds already provide compression. The model uses translational degrees of freedom only. The particles have no rotational degrees of freedom. Collision detection is discrete. Choose a step small enough to resolve approach and prevent tunneling.
 
 - `radius` is in meters. Restitution defaults to zero. Other defaults match the example. Restitution applies above `bounceThreshold` in m/s. Overlap recovery ignores the first micrometer, corrects a fraction `recovery` per step and is capped at `maxRecoverySpeed` in m/s.
 - The solver applies Coulomb friction and restitution alongside implicit bond constraints, or after computing the free velocity from explicit forces. Explicit mode allows 200 contact sweeps with a velocity tolerance of 1e-10 m/s. Implicit mode uses the supplied solver settings. Wasm allows 250,000 candidate boundary pairs per step.
 - `impacts()` returns positive normal impulse contacts from the last accepted step. Each record contains node indices `a` and `b`, the normal from a to b, initial penetration in meters and the total impulse on b in N·s. The impulse on a is equal and opposite. These impulses are separate from the bond forces in `state()`. Failed steps preserve the previous records.
 - Rust callers use `System::set_contact(Contact { radius, material }, &flags)` before stepping, with a `physics::Nsc` material. Supply one Boolean per node or an empty slice to use the nodes' existing boundary flags.
+
+#### Sphere impact and fixed supports
+
+Run `node striker.mjs > striker.csv` for a small version of the loading setup in `demo_PERI_fracture.cpp`. A heavy sphere strikes a 75-node block on a fixed floor. The example tracks the sphere's momentum against the contact impulses and checks the momentum of all moving bodies against gravity and the reaction from the floor.
+
+Supply `obstacles` alongside `contact` in the options to `createPeridynamics`. The following dimensions are in meters.
+
+```js
+const obstacles = [
+    { type: "sphere", position: [0, 0, 0.105], velocity: [0, 0, -5],
+      radius: 0.03, mass: 0.5 },
+    { type: "box", position: [0, 0, -0.025], lengths: [1, 1, 0.05] },
+];
+```
+
+- Spheres have uniform density, mass in kg and inertia 2mr²/5. They respond to gravity, normal impulses and frictional torque. Initial velocity (m/s) and world spin (rad/s) default to zero. Boxes are fixed, with full side lengths and an optional scalar-first rotation quaternion.
+- Boundary nodes interact with both shapes. Spheres also collide with each other and boxes. All pairs use the same contact material. `obstacles()` returns current states in insertion order. In `impacts()`, obstacle indices start at the node count. A reported impulse acts on endpoint b.
+- In Rust, call `set_obstacles` with up to 256 `Obstacle::Sphere` or `Obstacle::Box` entries after configuring contact and before stepping. Wasm limits obstacle contacts to 250,000 per step.
+- This scaled example uses its own material and loading parameters. Recomputing neighborhood volumes after fracture can increase the stiffness of surviving bonds and their stored energy. Check the energy balance for your parameters, especially with light damping.
 
 ### Granular particles
 
@@ -1102,7 +1121,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
-| chrono_peridynamics | Bond-based elastic forces, damping and brittle fracture | One homogeneous material and horizon, explicit or linearly implicit stepping, optional spherical boundary contact. |
+| chrono_peridynamics | Bond-based elastic forces, damping and brittle fracture | One homogeneous material and horizon, explicit or linearly implicit stepping, optional boundary contact with fragments, dynamic spheres and fixed boxes. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
