@@ -1,4 +1,4 @@
-use crate::shaft::{self, converter::Converter, engine::Engine, Link, Shaft};
+use crate::shaft::{self, automatic::Automatic, converter::Converter, engine::Engine, Link, Shaft};
 use std::cell::RefCell;
 
 use crate::shaft::checkpoint::Train;
@@ -234,6 +234,80 @@ pub extern "C" fn shaft_throttle(id: usize, value: f64) -> bool {
         }
         engine.throttle = value;
         true
+    })
+}
+
+/// The input buffer contains one little-endian f64 per forward gear,
+/// starting in first gear. Reverse has a separate signed ratio.
+#[no_mangle]
+pub extern "C" fn shaft_automatic_add(
+    a: usize,
+    b: usize,
+    c: usize,
+    n: usize,
+    reverse: f64,
+    downshift: f64,
+    upshift: f64,
+    latency: f64,
+) -> i32 {
+    let forward = super::geometry::INPUT.with_borrow(|bytes| {
+        if n.checked_mul(8)? != bytes.len() {
+            return None;
+        }
+        let mut ratios = Vec::new();
+        ratios.try_reserve_exact(n).ok()?;
+        for value in bytes.chunks_exact(8) {
+            ratios.push(f64::from_le_bytes(value.try_into().ok()?));
+        }
+        Some(ratios)
+    });
+    let Some(forward) = forward else {
+        return -1;
+    };
+    let transmission = Automatic {
+        shafts: [a, b, c],
+        forward,
+        reverse,
+        downshift,
+        upshift,
+        latency,
+        gear: 1,
+        automatic: true,
+        elapsed: 0.,
+        output_torque: 0.,
+    };
+    TRAIN.with_borrow_mut(|train| {
+        if !transmission.valid(train.shafts.len()) {
+            return -1;
+        }
+        append_id(&mut train.transmissions, transmission)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_select(id: usize, gear: i32, automatic: bool) -> bool {
+    TRAIN.with_borrow_mut(|train| {
+        train
+            .transmissions
+            .get_mut(id)
+            .is_some_and(|t| t.select(gear, automatic))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_automatic_read(id: usize, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some(t) = train.transmissions.get(id) else {
+            return f64::NAN;
+        };
+        match field {
+            0 => f64::from(t.gear),
+            1 => t.ratio(t.gear).unwrap_or(f64::NAN),
+            2 => u8::from(t.automatic) as f64,
+            3 => t.elapsed,
+            4 => t.output_torque,
+            _ => f64::NAN,
+        }
     })
 }
 

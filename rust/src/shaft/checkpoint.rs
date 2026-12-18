@@ -1,10 +1,14 @@
 //! Portable snapshots of a shaft train including gear phases and freewheel history.
-use super::{converter::Converter, engine::Engine, valid_gear, valid_planetary, Link, Shaft};
+use super::{
+    automatic::Automatic, converter::Converter, engine::Engine, valid_gear, valid_planetary, Link,
+    Shaft,
+};
 use crate::archive::{Reader, Writer};
 
 const TAG: [u8; 4] = *b"SHFT";
 const CONVERTER_TAG: [u8; 4] = *b"SHFC";
 const ENGINE_TAG: [u8; 4] = *b"SHFE";
+const AUTOMATIC_TAG: [u8; 4] = *b"SHFA";
 
 #[derive(Clone, Debug, Default)]
 pub struct Train {
@@ -12,6 +16,7 @@ pub struct Train {
     pub links: Vec<Link>,
     pub converters: Vec<Converter>,
     pub engines: Vec<Engine>,
+    pub transmissions: Vec<Automatic>,
     /// Last solved torque for each link present at the last successful step.
     pub reactions: Vec<f64>,
 }
@@ -60,10 +65,12 @@ fn write_curve(w: &mut Writer, curve: &[[f64; 2]]) -> Option<()> {
     Some(())
 }
 
-/// SHFE requires an engine section after the optional converters. Trains
-/// without engines keep their original SHFT or SHFC layout.
+/// Select the oldest format that represents the whole train. Each extension
+/// requires its final section to be nonempty, even if earlier ones are empty.
 pub fn save_train(train: &Train) -> Option<Vec<u8>> {
-    let tag = if !train.engines.is_empty() {
+    let tag = if !train.transmissions.is_empty() {
+        AUTOMATIC_TAG
+    } else if !train.engines.is_empty() {
         ENGINE_TAG
     } else if !train.converters.is_empty() {
         CONVERTER_TAG
@@ -82,7 +89,7 @@ pub fn save_train(train: &Train) -> Option<Vec<u8>> {
         write_curve(&mut w, &converter.capacity)?;
         write_curve(&mut w, &converter.torque_ratio)?;
     }
-    if tag == ENGINE_TAG {
+    if matches!(tag, ENGINE_TAG | AUTOMATIC_TAG) {
         w.usize(train.engines.len())?;
         for engine in &train.engines {
             if !engine.valid(train.shafts.len()) {
@@ -94,6 +101,29 @@ pub fn save_train(train: &Train) -> Option<Vec<u8>> {
             w.f64(engine.throttle)?;
             write_curve(&mut w, &engine.torque)?;
             write_curve(&mut w, &engine.losses)?;
+        }
+    }
+    if tag == AUTOMATIC_TAG {
+        w.usize(train.transmissions.len())?;
+        for transmission in &train.transmissions {
+            if !transmission.valid(train.shafts.len()) {
+                return None;
+            }
+            for id in transmission.shafts {
+                w.usize(id)?;
+            }
+            w.usize(transmission.forward.len())?;
+            for &ratio in &transmission.forward {
+                w.f64(ratio)?;
+            }
+            w.f64(transmission.reverse)?;
+            w.f64(transmission.downshift)?;
+            w.f64(transmission.upshift)?;
+            w.f64(transmission.latency)?;
+            w.i64(i64::from(transmission.gear))?;
+            w.bool(transmission.automatic)?;
+            w.f64(transmission.elapsed)?;
+            w.f64(transmission.output_torque)?;
         }
     }
     Some(w.finish())
@@ -211,7 +241,7 @@ fn read_curve(r: &mut Reader<'_>) -> Option<Vec<[f64; 2]>> {
 
 /// Decode a complete train. The saved phases preserve stored elastic energy.
 pub fn load(bytes: &[u8]) -> Option<Train> {
-    let (tag, mut r) = [TAG, CONVERTER_TAG, ENGINE_TAG]
+    let (tag, mut r) = [TAG, CONVERTER_TAG, ENGINE_TAG, AUTOMATIC_TAG]
         .into_iter()
         .find_map(|tag| Reader::new(bytes, tag).map(|reader| (tag, reader)))?;
     let mut train = Train::default();
@@ -300,10 +330,10 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
             train.converters.push(converter);
         }
     }
-    if tag == ENGINE_TAG {
+    if matches!(tag, ENGINE_TAG | AUTOMATIC_TAG) {
         // Two shaft indices, throttle and two curve lengths.
         let count = r.count(4 * 4 + 8)?;
-        if count == 0 {
+        if tag == ENGINE_TAG && count == 0 {
             return None;
         }
         for _ in 0..count {
@@ -317,6 +347,38 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 return None;
             }
             train.engines.push(engine);
+        }
+    }
+    if tag == AUTOMATIC_TAG {
+        // Three indices, ratio count, six floats, signed gear and mode.
+        let count = r.count(4 * 4 + 7 * 8 + 1)?;
+        if count == 0 {
+            return None;
+        }
+        for _ in 0..count {
+            let shafts = [r.usize()?, r.usize()?, r.usize()?];
+            let n = r.count(8)?;
+            let mut forward = Vec::new();
+            forward.try_reserve_exact(n).ok()?;
+            for _ in 0..n {
+                forward.push(r.f64()?);
+            }
+            let transmission = Automatic {
+                shafts,
+                forward,
+                reverse: r.f64()?,
+                downshift: r.f64()?,
+                upshift: r.f64()?,
+                latency: r.f64()?,
+                gear: i32::try_from(r.i64()?).ok()?,
+                automatic: r.bool()?,
+                elapsed: r.f64()?,
+                output_torque: r.f64()?,
+            };
+            if !transmission.valid(train.shafts.len()) {
+                return None;
+            }
+            train.transmissions.push(transmission);
         }
     }
     r.done().then_some(train)
@@ -334,6 +396,101 @@ mod tests {
         torque: 0.,
         fixed: false,
     };
+
+    #[test]
+    fn transmission_state_round_trips_all_gears_and_replays() {
+        let mut train = Train {
+            shafts: vec![
+                Shaft {
+                    speed: 120.,
+                    ..SHAFT
+                },
+                SHAFT,
+                Shaft {
+                    fixed: true,
+                    ..SHAFT
+                },
+            ],
+            transmissions: vec![Automatic {
+                shafts: [0, 1, 2],
+                forward: vec![0.25, 0.6],
+                reverse: -0.2,
+                downshift: 25.,
+                upshift: 100.,
+                latency: 0.5,
+                gear: 1,
+                automatic: true,
+                elapsed: 0.49,
+                output_torque: -30.,
+            }],
+            ..Train::default()
+        };
+        for gear in [-1, 0, 2, 1] {
+            train.transmissions[0].gear = gear;
+            train.transmissions[0].automatic = gear == 1;
+            let bytes = save_train(&train).unwrap();
+            assert!(Reader::new(&bytes, *b"SHFA").is_some());
+            let restored = load(&bytes).unwrap();
+            assert_eq!(restored.transmissions, train.transmissions);
+            assert_eq!(save_train(&restored).unwrap(), bytes);
+        }
+        train.converters.push(Converter {
+            shafts: [0, 1, 2],
+            capacity: vec![[0., 12.], [1., 20.]],
+            torque_ratio: vec![[0., 2.], [1., 1.]],
+        });
+        train.engines.push(Engine {
+            shafts: [0, 2],
+            torque: vec![[0., 5.], [200., 10.]],
+            losses: vec![],
+            throttle: 0.75,
+        });
+        let bytes = save_train(&train).unwrap();
+        let mut restored = load(&bytes).unwrap();
+        for _ in 0..3 {
+            train.step(0.01).unwrap();
+            restored.step(0.01).unwrap();
+            assert_eq!(save_train(&restored).unwrap(), save_train(&train).unwrap());
+        }
+        assert_eq!(train.transmissions[0].gear, 2);
+        train.transmissions[0].gear = 3;
+        assert!(save_train(&train).is_none());
+        train.transmissions.clear();
+        assert!(Reader::new(&save_train(&train).unwrap(), *b"SHFE").is_some());
+    }
+
+    #[test]
+    fn transmission_tag_requires_complete_records_and_valid_signed_gear() {
+        let header = || {
+            let mut w = write_train(AUTOMATIC_TAG, &[SHAFT; 3], &[], &[]).unwrap();
+            w.usize(0).unwrap();
+            w.usize(0).unwrap();
+            w
+        };
+        assert!(load(&header().finish()).is_none());
+        let mut empty = header();
+        empty.usize(0).unwrap();
+        assert!(load(&empty.finish()).is_none());
+        for gear in [-2, 0, 1, 2, i64::MAX] {
+            let mut w = header();
+            w.usize(1).unwrap();
+            for id in [0, 1, 2] {
+                w.usize(id).unwrap();
+            }
+            w.usize(1).unwrap();
+            for value in [0.25, -0.2, 25., 100., 0.5] {
+                w.f64(value).unwrap();
+            }
+            w.i64(gear).unwrap();
+            w.bool(true).unwrap();
+            w.f64(0.25).unwrap();
+            // The neutral record is deliberately truncated before output torque.
+            if gear != 0 {
+                w.f64(30.).unwrap();
+            }
+            assert_eq!(load(&w.finish()).is_some(), gear == 1);
+        }
+    }
 
     #[test]
     fn engines_replay_with_or_without_converters() {
@@ -425,6 +582,7 @@ mod tests {
             reactions: vec![1.25],
             converters: vec![],
             engines: vec![],
+            transmissions: vec![],
         };
         let legacy = save(&train.shafts, &train.links, &train.reactions).unwrap();
         assert_eq!(save_train(&train).unwrap(), legacy);

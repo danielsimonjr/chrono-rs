@@ -1500,6 +1500,11 @@ export async function createShaftSystem(source) {
         index(b, shafts);
         check(a !== b);
     }
+    function threeShafts(a, b, c) {
+        endpoints(a, b);
+        index(c, shafts);
+        check(c !== a && c !== b);
+    }
     function writeMaps(first, second, valid) {
         check(Array.isArray(first) && first.length > 0 && Array.isArray(second));
         const put = doubleWriter(wasm, 2 * (first.length + second.length));
@@ -1537,9 +1542,7 @@ export async function createShaftSystem(source) {
         // Constrain the weighted sum of the three shaft speeds to zero.
         // An ordinary ratio t gives speedC - speedA = t * (speedB - speedA).
         addPlanetary(a, b, c, ratios) {
-            endpoints(a, b);
-            index(c, shafts);
-            check(c !== a && c !== b);
+            threeShafts(a, b, c);
             const weights = Number.isFinite(ratios) ? [1 - ratios, ratios, -1] : vector(ratios);
             check(weights.filter(x => x !== 0).length >= 2);
             check(wasm.shaft_planetary(a, b, c, ...weights) === links);
@@ -1550,9 +1553,7 @@ export async function createShaftSystem(source) {
         },
         // Impeller, turbine and stator. Converter IDs are independent of link IDs.
         addTorqueConverter(a, b, c, capacity, torqueRatio) {
-            endpoints(a, b);
-            index(c, shafts);
-            check(c !== a && c !== b);
+            threeShafts(a, b, c);
             check(torqueRatio?.length > 0);
             writeMaps(capacity, torqueRatio, (map, x, value) =>
                 x >= 0 && x <= 1 && (map === capacity ? value > 0 : value >= 0));
@@ -1582,6 +1583,33 @@ export async function createShaftSystem(source) {
         },
         setThrottle(id, value) {
             check(validThrottle(value) && wasm.shaft_throttle(index(id, 2 ** 31), value));
+        },
+        // Shift thresholds in rad/s, latency in seconds. Starts in automatic first gear.
+        addAutomatic(input, output, block, options) {
+            threeShafts(input, output, block);
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { forward, reverse, downshift, upshift, latency = 0.5 } = options;
+            check((Array.isArray(forward) || ArrayBuffer.isView(forward)) && forward.length > 0);
+            check([reverse, downshift, upshift, latency].every(Number.isFinite));
+            check(reverse < 0 && downshift >= 0 && downshift < upshift && latency >= 0);
+            const put = doubleWriter(wasm, forward.length);
+            for (const ratio of forward) {
+                check(Number.isFinite(ratio) && ratio > 0);
+                put(ratio);
+            }
+            const id = wasm.shaft_automatic_add(input, output, block, forward.length,
+                reverse, downshift, upshift, latency);
+            check(id >= 0);
+            return id;
+        },
+        selectGear(id, gear, automatic = false) {
+            check(Number.isInteger(gear) && gear >= -1 && gear < 2 ** 31 && typeof automatic === "boolean");
+            check(wasm.shaft_select(index(id, 2 ** 31), gear, automatic));
+        },
+        transmissionState(id) {
+            const [gear, ratio, automatic, elapsed, outputTorque] =
+                sample(wasm.shaft_automatic_read, 5, index(id, 2 ** 31));
+            return { gear, ratio, automatic: Boolean(automatic), elapsed, outputTorque };
         },
         addCompliantGear(a, b, ratio, stiffness, damping = 0) {
             endpoints(a, b);

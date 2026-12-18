@@ -187,6 +187,7 @@ pub enum Error {
     InvalidLink(usize),
     InvalidConverter(usize),
     InvalidEngine(usize),
+    InvalidTransmission(usize),
     Solve(SolveError),
     NoConvergence,
     Overflow,
@@ -202,13 +203,62 @@ impl checkpoint::Train {
     /// Apply engine and converter torques at the initial velocities, then solve
     /// all mechanical links together. A failed step leaves the train intact.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        self.reactions = advance_train(
+        if !dt.is_finite() || dt <= 0. {
+            return Err(Error::InvalidStep);
+        }
+        // Decide all shifts from the same initial state. A failed solve
+        // must not advance any gearbox clock or change its selected gear.
+        let mut shifts = Vec::with_capacity(self.transmissions.len());
+        for (i, gearbox) in self.transmissions.iter().enumerate() {
+            let invalid = Error::InvalidTransmission(i);
+            if !gearbox.valid(self.shafts.len()) {
+                return Err(invalid);
+            }
+            let input = self.shafts[gearbox.shafts[0]];
+            let speed = if input.fixed { 0. } else { input.speed };
+            let (gear, elapsed) = gearbox.next(speed, dt).ok_or(invalid)?;
+            let ratio = gearbox.ratio(gear).ok_or(invalid)?;
+            shifts.push((gear, elapsed, ratio));
+        }
+
+        // ChShaftsGearbox transfers reaction to the housing. Express the
+        // speed relation in its rotating frame using a planetary row.
+        // Neutral contributes no constraint. Temporary rows follow user
+        // links, preserving their handles and freewheel history indices.
+        let count = self.links.len();
+        for (gearbox, &(_, _, ratio)) in self.transmissions.iter().zip(&shifts) {
+            if ratio != 0. {
+                let [a, b, c] = gearbox.shafts;
+                self.links.push(Link::Planetary {
+                    a,
+                    b,
+                    c,
+                    ratios: [ratio, -1., 1. - ratio],
+                });
+            }
+        }
+        let result = advance_train(
             &mut self.shafts,
             &mut self.links,
             &self.converters,
             &self.engines,
             dt,
-        )?;
+        );
+        self.links.truncate(count);
+        let mut reactions = result?;
+        let mut row = count;
+        for (gearbox, (gear, elapsed, ratio)) in self.transmissions.iter_mut().zip(shifts) {
+            gearbox.gear = gear;
+            gearbox.elapsed = elapsed;
+            gearbox.output_torque = if ratio == 0. {
+                0.
+            } else {
+                row += 1;
+                -reactions[row - 1]
+            };
+        }
+        reactions.truncate(count);
+        self.reactions = reactions;
         Ok(())
     }
 }
@@ -461,6 +511,7 @@ fn solve(
     Ok(reactions)
 }
 
+pub mod automatic;
 pub mod checkpoint;
 pub mod converter;
 pub mod engine;

@@ -373,6 +373,64 @@ assert.throws(() => train.planetaryTorques(gear), RangeError);
 assert.throws(() => train.freewheelState(clutch), RangeError);
 
 {
+    const gearbox = await createShaftSystem(module);
+    const input = gearbox.addShaft({ inertia: 1, speed: 12 });
+    const output = gearbox.addShaft({ inertia: 1, speed: 6 });
+    const block = gearbox.addShaft({ inertia: 1, fixed: true });
+    const options = { forward: [0.5, 1], reverse: -0.5, downshift: 3, upshift: 10 };
+    assert.throws(() => gearbox.addAutomatic(input, output, input, options), RangeError);
+    for (const invalid of [{ forward: [] }, { forward: [0] }, { forward: [-1] }, { forward: [NaN] },
+        { reverse: 0 }, { reverse: 1 }, { downshift: -1 }, { upshift: 3 }, { upshift: Infinity },
+        { latency: -1 }, { latency: NaN }]) {
+        assert.throws(() => gearbox.addAutomatic(input, output, block, { ...options, ...invalid }), RangeError);
+    }
+    const id = gearbox.addAutomatic(input, output, block, options);
+    assert.equal(id, 0);
+    for (const bad of [-2, 3, 1.5, 2 ** 32 + 1]) {
+        assert.throws(() => gearbox.selectGear(id, bad), RangeError);
+    }
+    assert.throws(() => gearbox.selectGear(id, 1, 1), RangeError);
+    assert.throws(() => gearbox.transmissionState(1), RangeError);
+    assert.deepEqual(gearbox.transmissionState(id),
+        { gear: 1, ratio: 0.5, automatic: true, elapsed: 0, outputTorque: 0 });
+    // Checkpoint halfway through the default 0.5 s shift delay.
+    gearbox.step(0.25);
+    near(gearbox.transmissionState(id).elapsed, 0.25);
+    const replay = await createShaftSystem(module);
+    replay.restore(gearbox.checkpoint());
+    for (const system of [gearbox, replay]) {
+        system.step(0.25);
+        assert.equal(system.transmissionState(id).gear, 1);
+        system.step(0.25);
+        const shifted = system.transmissionState(id);
+        assert.equal(shifted.gear, 2);
+        near(shifted.ratio, 1);
+        near(shifted.outputTorque, 12);
+        near(system.state(output).speed, 9);
+    }
+    assert.deepEqual(replay.checkpoint(), gearbox.checkpoint());
+    replay.setTorque(input, -56);
+    replay.step(0.25);
+    near(replay.state(input).speed, 2);
+    replay.setTorque(input, 0);
+    replay.step(0.25);
+    assert.equal(replay.transmissionState(id).gear, 1);
+    near(replay.state(output).speed, 0.5 * replay.state(input).speed);
+    gearbox.selectGear(id, 0);
+    gearbox.setTorque(input, 4);
+    gearbox.step(0.25);
+    assert.equal(gearbox.transmissionState(id).automatic, false);
+    near(gearbox.transmissionState(id).outputTorque, 0);
+    near(gearbox.state(input).speed, 10);
+    near(gearbox.state(output).speed, 9);
+    gearbox.selectGear(id, -1);
+    gearbox.step(0.25);
+    near(gearbox.state(output).speed, -0.5 * gearbox.state(input).speed);
+    gearbox.selectGear(id, 1, true);
+    assert.equal(gearbox.transmissionState(id).automatic, true);
+}
+
+{
     const motor = await createShaftSystem(module);
     const crank = motor.addShaft({ inertia: 2, speed: 8 });
     const block = motor.addShaft({ inertia: 4, speed: 3 });

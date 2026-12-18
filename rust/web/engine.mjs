@@ -2,33 +2,11 @@
 // block is fixed and a lumped driveshaft inertia represents the vehicle load.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
-import { createShaftSystem } from "./chrono.mjs";
+import { createPowertrain, radPerRpm, torque } from "./hmmwv.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
-const train = await createShaftSystem(bytes);
-
-// chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineShafts.cpp
-const radPerRpm = 2 * Math.PI / 60;
-const torque = [
-    [-100, 300], [800, 382], [900, 490], [1000, 579], [1100, 650], [1200, 706],
-    [1300, 746], [1400, 774], [1500, 789], [1600, 793], [1700, 788], [1800, 774],
-    [1900, 754], [2000, 728], [2100, 697], [2200, 664], [2300, 628], [2400, 593],
-    [2500, 558], [2700, -400],
-];
-const losses = [[-50, 30], [0, 0], [50, -30], [1000, -50], [2000, -70], [3000, -90]];
-const radians = map => map.map(([rpm, value]) => [rpm * radPerRpm, value]);
-
-// HMMWV_AutomaticTransmissionShafts.cpp. The crankshaft and impeller
-// rotate together, so their inertias add.
-const capacity = [[0, 15], [0.25, 15], [0.5, 15], [0.75, 16], [0.9, 18], [1, 35]];
-const torqueRatio = [[0, 2], [0.25, 1.8], [0.5, 1.5], [0.75, 1.15], [1, 1]];
 const gear = 0.2, loadInertia = 30;
-const impeller = train.addShaft({ inertia: 1.1 + 0.5, speed: 100 });
-const turbine = train.addShaft({ inertia: 0.3 });
-const stator = train.addShaft({ inertia: 10.5, fixed: true });
-const drive = train.addShaft({ inertia: 0.5 + loadInertia });
-const engine = train.addEngine(impeller, stator, radians(torque), radians(losses), 0.4);
-const converter = train.addTorqueConverter(impeller, turbine, stator, capacity, torqueRatio);
+const { train, impeller, turbine, drive, engine, converter } = await createPowertrain(bytes, 0.4, loadInertia);
 train.addGear(turbine, drive, gear);
 if (process.argv[3]) await writeFile(process.argv[3], train.checkpoint(), { flag: "wx" });
 

@@ -1158,6 +1158,17 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 - On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
 - Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
 
+### Automatic transmissions
+
+Use `addAutomatic(input, output, block, { forward, reverse, downshift, upshift, latency })` on a shaft system. Connect the converter turbine to the input. The third shaft represents the gearbox housing and can be fixed or free to rotate. Each gear constrains output speed relative to the housing to equal the ratio times input speed relative to the housing.
+
+- Supply positive forward ratios in gear order, a negative reverse ratio and shift thresholds in rad/s. The default latency is 0.5 s. Beginning in first gear, the controller waits at least this long before the first automatic shift and between gear changes. It checks the signed input shaft speed before stepping and shifts by one gear when strictly above or below the corresponding threshold.
+- `selectGear(id, gear, automatic = false)` selects reverse (−1), neutral (0) or a numbered forward gear starting at 1. Pass true to resume automatic shifting in a forward gear. Neutral disconnects the shafts.
+- `transmissionState(id)` returns `gear`, `ratio`, `automatic`, `elapsed` seconds since the last gear change and `outputTorque` in N·m. Gear changes synchronize the shafts in one solver step. The reported torque includes this impulse divided by the step duration. Latency controls shift frequency only.
+- Rust callers add `shaft::automatic::Automatic` entries to `shaft::checkpoint::Train::transmissions` and call `Train::step`. Train checkpoints preserve the gear, shift clock, operating mode and last output torque.
+
+Run `node automatic.mjs chrono_rs.wasm automatic.bin > automatic.csv` for a five-second full-throttle launch using the HMMWV engine and converter maps, three forward gears, a fixed housing and a lumped driveshaft load. The controller uses 1,200 and 2,500 rpm thresholds and a one-second latency. The optional checkpoint filename must be new. From the repository root, compare the CSV with native Rust using `cargo run --locked --example converter -- path/to/automatic.bin path/to/automatic.csv`.
+
 ### Shaft engines
 
 Use `addEngine(crank, block, torque, losses = [], throttle = 1)` on a shaft system. Supply a full-throttle curve and optional loss curve as arrays of signed `[speed, torque]` pairs in rad/s and N·m. Speeds must increase strictly. The model interpolates linearly between points and holds the endpoint values outside the table. To model engine braking, use negative loss torque at positive speeds.
