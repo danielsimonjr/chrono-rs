@@ -200,6 +200,7 @@ pub extern "C" fn add_capsule(
     WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
 }
 mod dem;
+mod driveline;
 mod driving;
 mod sensors;
 mod shafts;

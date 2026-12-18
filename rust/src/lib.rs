@@ -15,6 +15,7 @@ pub mod dem;
 mod dense;
 pub mod diffusion;
 pub mod drive;
+pub mod driveline;
 pub mod driver;
 pub mod driving;
 pub mod fea;

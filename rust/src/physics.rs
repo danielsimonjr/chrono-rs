@@ -143,7 +143,7 @@ impl Body {
         self.torque = Vec3::ZERO;
     }
 
-    fn validate(&self) -> Result<(), Error> {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
         let norm = self.orientation.norm();
         if self.position.is_finite()
             && self.velocity.is_finite()

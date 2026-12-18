@@ -18,6 +18,16 @@ pub struct Shaft {
     pub fixed: bool,
 }
 
+impl Shaft {
+    pub(crate) fn valid(&self) -> bool {
+        self.inertia.is_finite()
+            && self.inertia > 0.
+            && self.speed.is_finite()
+            && self.angle.is_finite()
+            && self.torque.is_finite()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Link {
     /// Prescribed relative motion or equal and opposite applied torques.
@@ -361,12 +371,7 @@ fn solve(
     let mut inverse = Vec::with_capacity(shafts.len());
     let mut free = Vec::with_capacity(shafts.len());
     for (i, shaft) in shafts.iter().enumerate() {
-        if !shaft.inertia.is_finite()
-            || shaft.inertia <= 0.0
-            || !shaft.speed.is_finite()
-            || !shaft.angle.is_finite()
-            || !shaft.torque.is_finite()
-        {
+        if !shaft.valid() {
             return Err(Error::InvalidShaft(i));
         }
         if shaft.fixed {

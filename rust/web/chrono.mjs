@@ -1740,6 +1740,28 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [input, output, ...housing] = sample(wasm.gearbox_read, 5, index(id, 2 ** 31));
             return { input, output, housing };
         },
+        // Axle shafts and spindle torques use FL, FR, RL, RR order.
+        // Differential and lock IDs use centre, front, rear order.
+        addHmmwv4WD(chassis, axles) {
+            check(axles?.length === 4);
+            const ids = Array.from(axles, shaft => index(shaft, counts.shafts));
+            check(new Set(ids).size === 4);
+            const gear = wasm.hmmwv_4wd(index(chassis, counts.bodies), ...ids);
+            check(gear >= 0);
+            const drive = counts.shafts, center = counts.links;
+            counts.shafts += 5;
+            counts.links += 6;
+            return {
+                drive, branches: [drive + 1, drive + 2], carriers: [drive + 3, drive + 4],
+                differentials: [center, center + 2, center + 4],
+                locks: [center + 1, center + 3, center + 5], gears: [gear, gear + 1],
+            };
+        },
+        spindleTorques(driveline) {
+            check(driveline?.differentials?.length === 3 && driveline.locks?.length === 3);
+            return [1, 2].flatMap(i => sample(wasm.spindle_torque, 2,
+                index(driveline.differentials[i], counts.links), index(driveline.locks[i], counts.links)));
+        },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));
             check(Number.isFinite(value));
