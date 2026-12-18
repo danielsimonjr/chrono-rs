@@ -1,5 +1,5 @@
 //! Quasi-steady hydrodynamic coupling following ChShaftsTorqueConverter.
-use super::Shaft;
+use super::{lookup, Shaft};
 
 /// Piecewise linear performance maps, held constant beyond their endpoints.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,25 +29,6 @@ fn valid_map(map: &[[f64; 2]], positive: bool) -> bool {
             (0.0..=1.0).contains(&x) && y.is_finite() && if positive { y > 0. } else { y >= 0. }
         })
         && map.windows(2).all(|w| w[0][0] < w[1][0])
-}
-
-fn lookup(map: &[[f64; 2]], ratio: f64) -> f64 {
-    let i = map.partition_point(|p| p[0] <= ratio);
-    if i == 0 {
-        return map[0][1];
-    }
-    let [x0, y0] = map[i - 1];
-    if i == map.len() {
-        return y0;
-    }
-    let [x1, y1] = map[i];
-    // Interpolate from the nearer endpoint to retain small positive
-    // capacities beside much larger map values.
-    if ratio - x0 <= x1 - ratio {
-        y0 + ((ratio - x0) / (x1 - x0)) * (y1 - y0)
-    } else {
-        y1 + ((x1 - ratio) / (x1 - x0)) * (y0 - y1)
-    }
 }
 
 impl Converter {

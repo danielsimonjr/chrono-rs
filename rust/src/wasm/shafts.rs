@@ -1,4 +1,4 @@
-use crate::shaft::{self, converter::Converter, Link, Shaft};
+use crate::shaft::{self, converter::Converter, engine::Engine, Link, Shaft};
 use std::cell::RefCell;
 
 use crate::shaft::checkpoint::Train;
@@ -34,15 +34,15 @@ pub extern "C" fn shaft_link(a: usize, b: usize, clutch: bool, value: f64, modul
         });
     });
 }
-/// Return the new link index, or -1 without changing the train.
-fn add_link(train: &mut Train, link: Link) -> i32 {
-    let Ok(id) = i32::try_from(train.links.len()) else {
+/// Return the new component index, or -1 without changing the train.
+fn append_id<T>(items: &mut Vec<T>, item: T) -> i32 {
+    let Ok(id) = i32::try_from(items.len()) else {
         return -1;
     };
-    if train.links.try_reserve(1).is_err() {
+    if items.try_reserve(1).is_err() {
         return -1;
     }
-    train.links.push(link);
+    items.push(item);
     id
 }
 
@@ -58,7 +58,7 @@ pub extern "C" fn shaft_freewheel(
         let Some(link) = Link::freewheel(a, b, forward, pitch, phase, &train.shafts) else {
             return -1;
         };
-        add_link(train, link)
+        append_id(&mut train.links, link)
     })
 }
 
@@ -88,7 +88,7 @@ pub extern "C" fn shaft_planetary(a: usize, b: usize, c: usize, r1: f64, r2: f64
         if !shaft::valid_planetary(a, b, c, ratios, train.shafts.len()) {
             return -1;
         }
-        add_link(train, Link::Planetary { a, b, c, ratios })
+        append_id(&mut train.links, Link::Planetary { a, b, c, ratios })
     })
 }
 
@@ -105,7 +105,9 @@ pub extern "C" fn shaft_planetary_torque(id: usize, port: usize) -> f64 {
     })
 }
 
-fn converter_table(bytes: &[u8]) -> Option<Vec<[f64; 2]>> {
+type Table = Vec<[f64; 2]>;
+
+fn decode_table(bytes: &[u8]) -> Option<Table> {
     let mut rows = Vec::new();
     rows.try_reserve_exact(bytes.len() / 16).ok()?;
     for row in bytes.chunks_exact(16) {
@@ -115,6 +117,16 @@ fn converter_table(bytes: &[u8]) -> Option<Vec<[f64; 2]>> {
         ]);
     }
     Some(rows)
+}
+
+fn read_tables(first: usize, second: usize) -> Option<(Table, Table)> {
+    super::geometry::INPUT.with_borrow(|bytes| {
+        if first.checked_add(second)?.checked_mul(16)? != bytes.len() {
+            return None;
+        }
+        let (a, b) = bytes.split_at(first * 16);
+        Some((decode_table(a)?, decode_table(b)?))
+    })
 }
 
 /// Read consecutive capacity and torque-ratio tables of little-endian
@@ -127,29 +139,19 @@ pub extern "C" fn shaft_converter_add(
     n_capacity: usize,
     n_ratio: usize,
 ) -> i32 {
-    let converter = super::geometry::INPUT.with_borrow(|bytes| {
-        if n_capacity.checked_add(n_ratio)?.checked_mul(16)? != bytes.len() {
-            return None;
-        }
-        let (capacity, ratio) = bytes.split_at(n_capacity * 16);
-        Some(Converter {
-            shafts: [a, b, c],
-            capacity: converter_table(capacity)?,
-            torque_ratio: converter_table(ratio)?,
-        })
-    });
-    let Some(converter) = converter else {
+    let Some((capacity, torque_ratio)) = read_tables(n_capacity, n_ratio) else {
         return -1;
     };
+    let converter = Converter {
+        shafts: [a, b, c],
+        capacity,
+        torque_ratio,
+    };
     TRAIN.with_borrow_mut(|train| {
-        let Ok(id) = i32::try_from(train.converters.len()) else {
-            return -1;
-        };
-        if !converter.valid(train.shafts.len()) || train.converters.try_reserve(1).is_err() {
+        if !converter.valid(train.shafts.len()) {
             return -1;
         }
-        train.converters.push(converter);
-        id
+        append_id(&mut train.converters, converter)
     })
 }
 
@@ -171,6 +173,67 @@ pub extern "C" fn shaft_converter_read(id: usize, field: usize) -> f64 {
             5 => u8::from(state.wrong_direction) as f64,
             _ => f64::NAN,
         }
+    })
+}
+
+/// Read torque and loss curves as consecutive (angular speed, torque) tables.
+#[no_mangle]
+pub extern "C" fn shaft_engine_add(
+    a: usize,
+    b: usize,
+    n_torque: usize,
+    n_losses: usize,
+    throttle: f64,
+) -> i32 {
+    let Some((torque, losses)) = read_tables(n_torque, n_losses) else {
+        return -1;
+    };
+    let engine = Engine {
+        shafts: [a, b],
+        torque,
+        losses,
+        throttle,
+    };
+    TRAIN.with_borrow_mut(|train| {
+        if !engine.valid(train.shafts.len()) {
+            return -1;
+        }
+        append_id(&mut train.engines, engine)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_engine_read(id: usize, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some(engine) = train.engines.get(id) else {
+            return f64::NAN;
+        };
+        let Some(state) = engine.evaluate(&train.shafts) else {
+            return f64::NAN;
+        };
+        match field {
+            0 => state.speed,
+            1 => state.drive,
+            2 => state.loss,
+            3 => state.torque,
+            4 => u8::from(state.backward) as f64,
+            5 => engine.throttle,
+            _ => f64::NAN,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_throttle(id: usize, value: f64) -> bool {
+    TRAIN.with_borrow_mut(|train| {
+        let Some(engine) = train.engines.get_mut(id) else {
+            return false;
+        };
+        if !(0.0..=1.0).contains(&value) {
+            return false;
+        }
+        engine.throttle = value;
+        true
     })
 }
 

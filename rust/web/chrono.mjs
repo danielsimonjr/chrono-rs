@@ -1500,6 +1500,23 @@ export async function createShaftSystem(source) {
         index(b, shafts);
         check(a !== b);
     }
+    function writeMaps(first, second, valid) {
+        check(Array.isArray(first) && first.length > 0 && Array.isArray(second));
+        const put = doubleWriter(wasm, 2 * (first.length + second.length));
+        for (const map of [first, second]) {
+            let previous = -Infinity;
+            for (const pair of map) {
+                check(pair?.length === 2);
+                const x = pair[0], value = pair[1];
+                check(Number.isFinite(x) && x > previous && Number.isFinite(value));
+                if (valid) check(valid(map, x, value));
+                put(x);
+                put(value);
+                previous = x;
+            }
+        }
+    }
+    const validThrottle = value => Number.isFinite(value) && value >= 0 && value <= 1;
     return {
         checkpoint: () => saveCheckpoint(wasm, 3),
         restore(bytes) {
@@ -1536,21 +1553,9 @@ export async function createShaftSystem(source) {
             endpoints(a, b);
             index(c, shafts);
             check(c !== a && c !== b);
-            const maps = [capacity, torqueRatio];
-            check(maps.every(map => Array.isArray(map) && map.length > 0));
-            const put = doubleWriter(wasm, 2 * (capacity.length + torqueRatio.length));
-            for (const map of maps) {
-                let previous = -1;
-                for (const pair of map) {
-                    check(pair?.length === 2);
-                    const x = pair[0], value = pair[1];
-                    check(Number.isFinite(x) && x >= 0 && x <= 1 && x > previous);
-                    check(Number.isFinite(value) && (map === capacity ? value > 0 : value >= 0));
-                    put(x);
-                    put(value);
-                    previous = x;
-                }
-            }
+            check(torqueRatio?.length > 0);
+            writeMaps(capacity, torqueRatio, (map, x, value) =>
+                x >= 0 && x <= 1 && (map === capacity ? value > 0 : value >= 0));
             const id = wasm.shaft_converter_add(a, b, c, capacity.length, torqueRatio.length);
             check(id >= 0);
             return id;
@@ -1559,6 +1564,24 @@ export async function createShaftSystem(source) {
             const data = sample(wasm.shaft_converter_read, 6, index(id, 2 ** 31));
             return { speedRatio: data[0], torques: data.slice(1, 4),
                 reverseFlow: Boolean(data[4]), wrongDirection: Boolean(data[5]) };
+        },
+        // Signed crank speed relative to the block (rad/s), torque in N·m.
+        // Throttle scales drive torque only. Losses are added with their sign.
+        addEngine(a, b, torque, losses = [], throttle = 1) {
+            endpoints(a, b);
+            check(validThrottle(throttle));
+            writeMaps(torque, losses);
+            const id = wasm.shaft_engine_add(a, b, torque.length, losses.length, throttle);
+            check(id >= 0);
+            return id;
+        },
+        engineState(id) {
+            const [speed, drive, loss, torque, backward, throttle] =
+                sample(wasm.shaft_engine_read, 6, index(id, 2 ** 31));
+            return { speed, drive, loss, torque, backward: Boolean(backward), throttle };
+        },
+        setThrottle(id, value) {
+            check(validThrottle(value) && wasm.shaft_throttle(index(id, 2 ** 31), value));
         },
         addCompliantGear(a, b, ratio, stiffness, damping = 0) {
             endpoints(a, b);

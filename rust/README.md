@@ -1158,6 +1158,16 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 - On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
 - Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
 
+### Shaft engines
+
+Use `addEngine(crank, block, torque, losses = [], throttle = 1)` on a shaft system. Supply a full-throttle curve and optional loss curve as arrays of signed `[speed, torque]` pairs in rad/s and N·m. Speeds must increase strictly. The model interpolates linearly between points and holds the endpoint values outside the table. To model engine braking, use negative loss torque at positive speeds.
+
+- `setThrottle(engineId, value)` changes the drive fraction from 0 to 1. The net torque on the crank is the drive curve multiplied by throttle plus the signed loss curve. The block receives the opposite torque. Losses remain active at zero throttle.
+- `engineState(engineId)` returns the crank speed relative to the block (`speed`), scaled `drive`, signed `loss`, net `torque`, `throttle` and a `backward` flag. Negative speeds still sample the curves. Engine IDs are independent of link and converter IDs.
+- In Rust, add `shaft::engine::Engine` entries to `shaft::checkpoint::Train::engines` and call `Train::step`. All engine and converter loads use the speeds at the start of the step. Use small steps for a steep torque curve or low inertia.
+
+Run `node engine.mjs chrono_rs.wasm engine.bin > engine.csv` in the package to launch in first gear using the HMMWV engine, loss and converter curves. Throttle drops from 40% to 25% at 1.5 s. The engine block is fixed and a lumped driveshaft inertia represents the vehicle load. The optional initial checkpoint needs a new filename. From the repository root, replay it with `cargo run --locked --example converter -- path/to/engine.bin path/to/engine.csv`.
+
 ### Torque converters
 
 On a shaft system, `addTorqueConverter(pump, turbine, stator, capacity, torqueRatio)` couples three distinct shafts. Use a fixed stator for a stationary housing. Each map contains one or more `[speedRatio, value]` pairs in strictly increasing order of speed ratio from 0 to 1. Capacity K must be positive in (rad/s)/√(N·m). Torque ratio T must be nonnegative. The model interpolates linearly and holds endpoint values outside the sampled range.

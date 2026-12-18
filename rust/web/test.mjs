@@ -373,6 +373,50 @@ assert.throws(() => train.planetaryTorques(gear), RangeError);
 assert.throws(() => train.freewheelState(clutch), RangeError);
 
 {
+    const motor = await createShaftSystem(module);
+    const crank = motor.addShaft({ inertia: 2, speed: 8 });
+    const block = motor.addShaft({ inertia: 4, speed: 3 });
+    const curve = [[-10, -4], [0, 20], [10, 40]];
+    const losses = [[-10, 4], [10, -4]];
+    assert.throws(() => motor.addEngine(crank, crank, curve), RangeError);
+    assert.throws(() => motor.addEngine(crank, 2, curve), RangeError);
+    assert.throws(() => motor.addEngine(crank, block, []), RangeError);
+    for (const bad of [null, [[0]], [[0, 1], [0, 2]], [[2, 0], [1, 0]], [[NaN, 1]], [[1, Infinity]]]) {
+        assert.throws(() => motor.addEngine(crank, block, bad), RangeError);
+        assert.throws(() => motor.addEngine(crank, block, curve, bad), RangeError);
+    }
+    for (const bad of [-0.1, 1.1, NaN]) {
+        assert.throws(() => motor.addEngine(crank, block, curve, losses, bad), RangeError);
+    }
+    const id = motor.addEngine(crank, block, curve, losses, 0.5);
+    assert.equal(id, 0);
+    assert.throws(() => motor.engineState(1), RangeError);
+    assert.throws(() => motor.setThrottle(1, 0), RangeError);
+    assert.throws(() => motor.setThrottle(id, -1), RangeError);
+    assert.deepEqual(motor.engineState(id),
+        { speed: 5, drive: 15, loss: -2, torque: 13, backward: false, throttle: 0.5 });
+    motor.step(0.1);
+    near(motor.state(crank).speed, 8.65);
+    near(motor.state(block).speed, 2.675);
+    motor.setThrottle(id, 0);
+    near(motor.engineState(id).torque, -0.4 * (8.65 - 2.675));
+    const restored = await createShaftSystem(module);
+    restored.restore(motor.checkpoint());
+    assert.deepEqual(restored.engineState(id), motor.engineState(id));
+    for (const engine of [motor, restored]) {
+        engine.setThrottle(id, 1);
+        engine.step(0.02);
+    }
+    assert.deepEqual(restored.checkpoint(), motor.checkpoint());
+    const backwards = restored.addEngine(block, crank, [[-10, -10], [0, 0]]);
+    const state = restored.engineState(backwards);
+    assert.equal(state.backward, true);
+    assert.equal(state.throttle, 1);
+    near(state.loss, 0);
+    near(state.torque, state.speed);
+}
+
+{
     const transmission = await createShaftSystem(module);
     const a = transmission.addShaft({ inertia: 1, speed: 10 });
     const b = transmission.addShaft({ inertia: 2, speed: 5 });

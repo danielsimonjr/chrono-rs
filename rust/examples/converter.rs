@@ -1,5 +1,5 @@
 //! Replay the initial WebAssembly shaft checkpoint and compare the HMMWV
-//! launch samples emitted by web/converter.mjs with the native solver.
+//! launch samples emitted by web/converter.mjs or web/engine.mjs with the native solver.
 use chrono_rs::shaft::checkpoint::{load, save_train};
 use std::{env, f64::consts::TAU, fs};
 
@@ -13,9 +13,16 @@ fn main() {
     let dt = 0.001;
     let rpm = 60. / TAU;
     let mut max_error = 0_f64;
-    for i in 0..=5000 {
+    let steps = if train.engines.is_empty() { 5000 } else { 2500 };
+    for i in 0..=steps {
         if i > 0 {
             train.step(dt).unwrap();
+        }
+        // The launch script changes throttle at 1.5 s before sampling.
+        if i == 1500 {
+            if let Some(engine) = train.engines.first_mut() {
+                engine.throttle = 0.25;
+            }
         }
         if i % 25 != 0 {
             continue;
@@ -24,18 +31,38 @@ fn main() {
         let [a, b, c] = state.torques;
         let input = train.shafts[0].speed;
         let output = train.shafts[1].speed;
-        let expected = [
-            f64::from(i) * dt,
-            input * rpm,
-            output * rpm,
-            train.shafts[3].speed * rpm,
-            state.speed_ratio,
-            -b / a,
-            a,
-            b,
-            c,
-            -(a * input + b * output),
-        ];
+        let time = f64::from(i) * dt;
+        let drive = train.shafts[3].speed * rpm;
+        let expected = if let Some(engine) = train.engines.first() {
+            let motor = engine.evaluate(&train.shafts).unwrap();
+            vec![
+                time,
+                engine.throttle,
+                input * rpm,
+                output * rpm,
+                drive,
+                motor.drive,
+                motor.loss,
+                motor.torque,
+                state.speed_ratio,
+                a,
+                b,
+                c,
+            ]
+        } else {
+            vec![
+                time,
+                input * rpm,
+                output * rpm,
+                drive,
+                state.speed_ratio,
+                -b / a,
+                a,
+                b,
+                c,
+                -(a * input + b * output),
+            ]
+        };
         let mut fields = rows.next().expect("missing launch sample").split(',');
         for reference in expected {
             let value: f64 = fields.next().unwrap().parse().unwrap();
@@ -46,5 +73,8 @@ fn main() {
         assert!(fields.next().is_none());
     }
     assert!(rows.next().is_none());
-    println!("201 launch samples, maximum absolute error {max_error:e}");
+    println!(
+        "{} launch samples, maximum absolute error {max_error:e}",
+        steps / 25 + 1
+    );
 }

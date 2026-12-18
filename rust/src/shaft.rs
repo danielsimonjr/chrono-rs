@@ -79,6 +79,30 @@ pub(crate) fn valid_planetary(
         && ratios.iter().filter(|&&x| x != 0.).count() >= 2
 }
 
+// Linear interpolation on a validated nonempty map, with constant tails.
+fn lookup(map: &[[f64; 2]], x: f64) -> f64 {
+    let i = map.partition_point(|p| p[0] <= x);
+    if i == 0 {
+        return map[0][1];
+    }
+    let [x0, y0] = map[i - 1];
+    if i == map.len() || x == x0 {
+        return y0;
+    }
+    let [x1, y1] = map[i];
+    // Opposite finite extremes can have an unrepresentable difference.
+    let t = if (x1 - x0).is_finite() {
+        (x - x0) / (x1 - x0)
+    } else {
+        (0.5 * x - 0.5 * x0) / (0.5 * x1 - 0.5 * x0)
+    };
+    if y0.is_sign_negative() != y1.is_sign_negative() {
+        (1. - t) * y0 + t * y1
+    } else {
+        y0 + t * (y1 - y0)
+    }
+}
+
 fn valid_gear(ratio: f64, stiffness: f64, damping: f64) -> bool {
     ratio.is_finite()
         && ratio != 0.
@@ -162,6 +186,7 @@ pub enum Error {
     InvalidShaft(usize),
     InvalidLink(usize),
     InvalidConverter(usize),
+    InvalidEngine(usize),
     Solve(SolveError),
     NoConvergence,
     Overflow,
@@ -170,14 +195,20 @@ pub enum Error {
 /// Step shafts and commit freewheel records only on success. Returns the
 /// same per-link reaction multipliers as [step].
 pub fn advance(shafts: &mut [Shaft], links: &mut [Link], dt: f64) -> Result<Vec<f64>, Error> {
-    advance_train(shafts, links, &[], dt)
+    advance_train(shafts, links, &[], &[], dt)
 }
 
 impl checkpoint::Train {
-    /// Apply mapped converter torques at the initial velocities, then solve
+    /// Apply engine and converter torques at the initial velocities, then solve
     /// all mechanical links together. A failed step leaves the train intact.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        self.reactions = advance_train(&mut self.shafts, &mut self.links, &self.converters, dt)?;
+        self.reactions = advance_train(
+            &mut self.shafts,
+            &mut self.links,
+            &self.converters,
+            &self.engines,
+            dt,
+        )?;
         Ok(())
     }
 }
@@ -186,10 +217,11 @@ fn advance_train(
     shafts: &mut [Shaft],
     links: &mut [Link],
     converters: &[converter::Converter],
+    engines: &[engine::Engine],
     dt: f64,
 ) -> Result<Vec<f64>, Error> {
     let mut updates = Vec::new();
-    let reactions = solve(shafts, links, converters, dt, &mut updates)?;
+    let reactions = solve(shafts, links, converters, engines, dt, &mut updates)?;
     for (i, angle) in updates {
         if let Link::Freewheel { record, .. } = &mut links[i] {
             *record = Some(angle);
@@ -205,13 +237,14 @@ fn advance_train(
 /// (one for clutches and freewheels). Use [Link::planetary_torques] for three-shaft links.
 /// Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
-    solve(shafts, links, &[], dt, &mut Vec::new())
+    solve(shafts, links, &[], &[], dt, &mut Vec::new())
 }
 
 fn solve(
     shafts: &mut [Shaft],
     links: &[Link],
     converters: &[converter::Converter],
+    engines: &[engine::Engine],
     dt: f64,
     updates: &mut Vec<(usize, f64)>,
 ) -> Result<Vec<f64>, Error> {
@@ -237,19 +270,29 @@ fn solve(
             free.push(shaft.speed + dt * shaft.torque / shaft.inertia);
         }
     }
-    // Sample all converters from the same state. Adding their impulses to
-    // trial velocities leaves persistent external torques untouched.
+    // Evaluate every load from the same initial speeds. Only trial
+    // velocities change, so persistent external torques are preserved.
+    let mut apply = |id: usize, torque: f64| {
+        if !shafts[id].fixed {
+            free[id] += dt * torque * inverse[id];
+            if !free[id].is_finite() {
+                return Err(Error::Overflow);
+            }
+        }
+        Ok(())
+    };
+    for (i, engine) in engines.iter().enumerate() {
+        let state = engine.evaluate(shafts).ok_or(Error::InvalidEngine(i))?;
+        let [crank, block] = engine.shafts;
+        apply(crank, state.torque)?;
+        apply(block, -state.torque)?;
+    }
     for (i, converter) in converters.iter().enumerate() {
         let state = converter
             .evaluate(shafts)
             .ok_or(Error::InvalidConverter(i))?;
         for (id, torque) in converter.shafts.into_iter().zip(state.torques) {
-            if !shafts[id].fixed {
-                free[id] += dt * torque * inverse[id];
-                if !free[id].is_finite() {
-                    return Err(Error::Overflow);
-                }
-            }
+            apply(id, torque)?;
         }
     }
     let mut rows = Vec::new();
@@ -420,12 +463,21 @@ fn solve(
 
 pub mod checkpoint;
 pub mod converter;
+pub mod engine;
 mod freewheel;
 mod planetary;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_maps_interpolate_across_extreme_values() {
+        let map = [[-f64::MAX, f64::MAX], [f64::MAX, -f64::MAX]];
+        assert_eq!(lookup(&map, 0.), 0.);
+        assert_eq!(lookup(&map, -f64::MAX), f64::MAX);
+        assert_eq!(lookup(&map, f64::MAX), -f64::MAX);
+    }
 
     const SHAFT: Shaft = Shaft {
         inertia: 1.0,
