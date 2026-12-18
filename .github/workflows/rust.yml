@@ -67,6 +67,8 @@ jobs:
           node capsule.mjs > ../capsule.csv
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
+          node converter.mjs chrono_rs.wasm ../converter.bin > ../converter.csv
+          (cd .. && cargo run --locked --example converter -- converter.bin converter.csv)
           node freewheel.mjs > ../freewheel.csv
           node differential.mjs > ../differential.csv
           (cd .. && cargo run --locked --example differential -- differential.csv)

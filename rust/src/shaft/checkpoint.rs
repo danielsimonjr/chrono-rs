@@ -1,13 +1,15 @@
 //! Portable snapshots of a shaft train including gear phases and freewheel history.
-use super::{valid_gear, valid_planetary, Link, Shaft};
+use super::{converter::Converter, valid_gear, valid_planetary, Link, Shaft};
 use crate::archive::{Reader, Writer};
 
 const TAG: [u8; 4] = *b"SHFT";
+const CONVERTER_TAG: [u8; 4] = *b"SHFC";
 
 #[derive(Clone, Debug, Default)]
 pub struct Train {
     pub shafts: Vec<Shaft>,
     pub links: Vec<Link>,
+    pub converters: Vec<Converter>,
     /// Last solved torque for each link present at the last successful step.
     pub reactions: Vec<f64>,
 }
@@ -44,10 +46,45 @@ fn valid(link: Link, count: usize) -> bool {
 
 /// Save a train. Links appended since the last solve have no reaction yet.
 pub fn save(shafts: &[Shaft], links: &[Link], reactions: &[f64]) -> Option<Vec<u8>> {
+    Some(write_train(TAG, shafts, links, reactions)?.finish())
+}
+
+/// Preserve the original SHFT layout when there are no torque converters.
+/// SHFC requires a nonempty converter section after the link reactions.
+pub fn save_train(train: &Train) -> Option<Vec<u8>> {
+    if train.converters.is_empty() {
+        return save(&train.shafts, &train.links, &train.reactions);
+    }
+    let mut w = write_train(CONVERTER_TAG, &train.shafts, &train.links, &train.reactions)?;
+    w.usize(train.converters.len())?;
+    for converter in &train.converters {
+        if !converter.valid(train.shafts.len()) {
+            return None;
+        }
+        for id in converter.shafts {
+            w.usize(id)?;
+        }
+        for curve in [&converter.capacity, &converter.torque_ratio] {
+            w.usize(curve.len())?;
+            for &[x, y] in curve {
+                w.f64(x)?;
+                w.f64(y)?;
+            }
+        }
+    }
+    Some(w.finish())
+}
+
+fn write_train(
+    tag: [u8; 4],
+    shafts: &[Shaft],
+    links: &[Link],
+    reactions: &[f64],
+) -> Option<Writer> {
     if reactions.len() > links.len() {
         return None;
     }
-    let mut w = Writer::new(TAG);
+    let mut w = Writer::new(tag);
     w.usize(shafts.len())?;
     for s in shafts {
         if s.inertia <= 0. {
@@ -135,12 +172,25 @@ pub fn save(shafts: &[Shaft], links: &[Link], reactions: &[f64]) -> Option<Vec<u
     for &reaction in reactions {
         w.f64(reaction)?;
     }
-    Some(w.finish())
+    Some(w)
+}
+
+fn read_curve(r: &mut Reader<'_>) -> Option<Vec<[f64; 2]>> {
+    let count = r.count(16)?;
+    let mut points = Vec::new();
+    points.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        points.push([r.f64()?, r.f64()?]);
+    }
+    Some(points)
 }
 
 /// Decode a complete train. The saved phases preserve stored elastic energy.
 pub fn load(bytes: &[u8]) -> Option<Train> {
-    let mut r = Reader::new(bytes, TAG)?;
+    let (mut r, has_converters) = match Reader::new(bytes, TAG) {
+        Some(reader) => (reader, false),
+        None => (Reader::new(bytes, CONVERTER_TAG)?, true),
+    };
     let mut train = Train::default();
     for _ in 0..r.count(4 * 8 + 1)? {
         let s = Shaft {
@@ -209,6 +259,24 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
     for _ in 0..count {
         train.reactions.push(r.f64()?);
     }
+    if has_converters {
+        // Three shaft indices plus two curve lengths, before any samples.
+        let count = r.count(5 * 4)?;
+        if count == 0 {
+            return None;
+        }
+        for _ in 0..count {
+            let converter = Converter {
+                shafts: [r.usize()?, r.usize()?, r.usize()?],
+                capacity: read_curve(&mut r)?,
+                torque_ratio: read_curve(&mut r)?,
+            };
+            if !converter.valid(train.shafts.len()) {
+                return None;
+            }
+            train.converters.push(converter);
+        }
+    }
     r.done().then_some(train)
 }
 
@@ -224,6 +292,81 @@ mod tests {
         torque: 0.,
         fixed: false,
     };
+
+    #[test]
+    fn converter_curves_round_trip_and_empty_trains_keep_legacy_bytes() {
+        let mut train = Train {
+            shafts: vec![SHAFT; 4],
+            links: vec![Link::Gear {
+                a: 1,
+                b: 3,
+                ratio: -2.,
+            }],
+            reactions: vec![1.25],
+            converters: vec![],
+        };
+        let legacy = save(&train.shafts, &train.links, &train.reactions).unwrap();
+        assert_eq!(save_train(&train).unwrap(), legacy);
+        assert!(load(&legacy).unwrap().converters.is_empty());
+        let converter = Converter {
+            shafts: [0, 1, 2],
+            capacity: vec![[0., 12.], [0.5, 16.], [1., 20.]],
+            torque_ratio: vec![[0., 2.2], [1., 1.]],
+        };
+        train.converters.push(converter.clone());
+        train.converters.push(Converter {
+            shafts: [3, 0, 2],
+            ..converter
+        });
+        train.shafts[0].speed = 12.;
+        let bytes = save_train(&train).unwrap();
+        assert!(Reader::new(&bytes, TAG).is_none());
+        let mut restored = load(&bytes).unwrap();
+        assert_eq!(restored.converters, train.converters);
+        assert_eq!(save_train(&restored).unwrap(), bytes);
+        for end in 0..bytes.len() {
+            assert!(load(&bytes[..end]).is_none());
+        }
+        train.step(0.01).unwrap();
+        restored.step(0.01).unwrap();
+        assert_ne!(train.shafts[0].speed, 12.);
+        assert_eq!(save_train(&restored).unwrap(), save_train(&train).unwrap());
+        train.converters[1].shafts[2] = 4;
+        assert!(save_train(&train).is_none());
+        train.converters[1].shafts[2] = 2;
+        train.converters[0].capacity[1][0] = 0.;
+        assert!(save_train(&train).is_none());
+    }
+
+    #[test]
+    fn converter_tag_requires_complete_valid_curves_even_with_a_correct_checksum() {
+        let header = || write_train(CONVERTER_TAG, &[SHAFT; 3], &[], &[]).unwrap();
+        assert!(load(&header().finish()).is_none());
+        let mut empty = header();
+        empty.usize(0).unwrap();
+        assert!(load(&empty.finish()).is_none());
+        for (count, capacity, ratio) in [(2, 2, 2), (1, u32::MAX as usize, 2), (1, 2, 3), (1, 2, 2)]
+        {
+            let mut w = header();
+            w.usize(count).unwrap();
+            for id in [0, 1, 2] {
+                w.usize(id).unwrap();
+            }
+            for n in [capacity, ratio] {
+                w.usize(n).unwrap();
+                // Duplicate abscissas also invalidate a structurally complete record.
+                let end = if (count, capacity, ratio) == (1, 2, 2) {
+                    0.
+                } else {
+                    1.
+                };
+                for value in [0., 2., end, 1.] {
+                    w.f64(value).unwrap();
+                }
+            }
+            assert!(load(&w.finish()).is_none());
+        }
+    }
 
     #[test]
     fn restored_train_continues_with_the_same_tooth_deflection() {

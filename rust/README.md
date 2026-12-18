@@ -437,7 +437,7 @@ branch.step(0.001);
 - Standalone rigid systems, shaft trains and PID controllers provide `checkpoint()` and `restore(bytes)`. The returned Uint8Array is an independent copy. Restore replaces the entire model and its state after validation. Use body, joint, shaft and link IDs from the saved model. Invalid data throws a RangeError and leaves the instance unchanged.
 - Rigid snapshots include joints, drives, winding history, pending loads, contact settings and previous drive reactions. Saving a rigid system temporarily rebuilds a second system to validate the file. Shaft snapshots preserve the unloaded phases and clutch settings. PID snapshots retain gains, integral history and cached output.
 - On the Wasm granular backend, use `const replay = await resumeDem(source, grains.checkpoint())` after the current batch finishes. The checkpoint includes parameters, particle spins, wall reactions and any tangential spring history. Older readers can open coefficient-based files saved without friction, rolling resistance or nonzero spin. The separate `snapshot()` method returns only particle coordinates and velocities. WebGPU and coupled simulations have no checkpoint API for their full state.
-- Native Rust provides `checkpoint` and `from_checkpoint` on `physics::System`, `dem::Dem` and `controller::Pid`. Use `shaft::checkpoint::save` and `shaft::checkpoint::load` for trains. The Rust port uses a versioned little-endian binary format distinct from C++ Chrono's ASCII checkpoints. A CRC-32 detects accidental damage. Use trusted checkpoint sources because the checksum does not authenticate files.
+- Native Rust provides `checkpoint` and `from_checkpoint` on `physics::System`, `dem::Dem` and `controller::Pid`. Use `shaft::checkpoint::save_train` and `shaft::checkpoint::load` for trains. The original `save` accepts shafts, links and reactions only. The Rust port uses a versioned little-endian binary format distinct from C++ Chrono's ASCII checkpoints. A CRC-32 detects accidental damage. Use trusted checkpoint sources because the checksum does not authenticate files.
 - To verify the exchange from the repository root after building Wasm, run
 
 ```sh
@@ -1157,6 +1157,18 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 
 - On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
 - Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
+
+### Torque converters
+
+On a shaft system, `addTorqueConverter(pump, turbine, stator, capacity, torqueRatio)` couples three distinct shafts. Use a fixed stator for a stationary housing. Each map contains one or more `[speedRatio, value]` pairs in strictly increasing order of speed ratio from 0 to 1. Capacity K must be positive in (rad/s)/√(N·m). Torque ratio T must be nonnegative. The model interpolates linearly and holds endpoint values outside the sampled range.
+
+Call `converterState(id)` with the converter ID, which is separate from gear and clutch IDs. The result includes the current `speedRatio`, instantaneous `torques` in N·m ordered by pump, turbine and stator, and two warning flags.
+
+- Speeds for the ratio are relative to the stator. Following `ChShaftsTorqueConverter`, the pump torque uses the absolute shaft speed in −(ω/K)². The turbine receives T times the opposite torque and the stator balances the total.
+- A negative ratio uses stall values. Above 1, `reverseFlow` is true, the map argument becomes max(0, 2 − ratio), the pump torque reverses and T becomes 1. If the pump runs backward relative to the stator, `wrongDirection` is true and all three torques are zero.
+- Rust callers add `shaft::converter::Converter` values to `shaft::checkpoint::Train::converters` and use `Train::step`. Converter loads are evaluated at the start of each step before solving gear and clutch constraints. Use small steps for low inertias or large loads.
+
+Run `node converter.mjs chrono_rs.wasm converter.bin > converter.csv` in the package. The five-second launch uses the HMMWV first gear, shaft inertias and converter maps with 80 N·m of engine torque and a lumped 30 kg·m² load. Omit the checkpoint filename or choose a new one each time. From the repository root, run `cargo run --locked --example converter -- path/to/converter.bin path/to/converter.csv` to replay the initial checkpoint and compare all recorded samples.
 
 ### One-way clutches and ratchets
 

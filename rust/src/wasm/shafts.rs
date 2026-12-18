@@ -1,4 +1,4 @@
-use crate::shaft::{self, Link, Shaft};
+use crate::shaft::{self, converter::Converter, Link, Shaft};
 use std::cell::RefCell;
 
 use crate::shaft::checkpoint::Train;
@@ -105,6 +105,75 @@ pub extern "C" fn shaft_planetary_torque(id: usize, port: usize) -> f64 {
     })
 }
 
+fn converter_table(bytes: &[u8]) -> Option<Vec<[f64; 2]>> {
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(bytes.len() / 16).ok()?;
+    for row in bytes.chunks_exact(16) {
+        rows.push([
+            f64::from_le_bytes(row[..8].try_into().ok()?),
+            f64::from_le_bytes(row[8..].try_into().ok()?),
+        ]);
+    }
+    Some(rows)
+}
+
+/// Read consecutive capacity and torque-ratio tables of little-endian
+/// (speed ratio, value) pairs. Converter IDs are independent of link IDs.
+#[no_mangle]
+pub extern "C" fn shaft_converter_add(
+    a: usize,
+    b: usize,
+    c: usize,
+    n_capacity: usize,
+    n_ratio: usize,
+) -> i32 {
+    let converter = super::geometry::INPUT.with_borrow(|bytes| {
+        if n_capacity.checked_add(n_ratio)?.checked_mul(16)? != bytes.len() {
+            return None;
+        }
+        let (capacity, ratio) = bytes.split_at(n_capacity * 16);
+        Some(Converter {
+            shafts: [a, b, c],
+            capacity: converter_table(capacity)?,
+            torque_ratio: converter_table(ratio)?,
+        })
+    });
+    let Some(converter) = converter else {
+        return -1;
+    };
+    TRAIN.with_borrow_mut(|train| {
+        let Ok(id) = i32::try_from(train.converters.len()) else {
+            return -1;
+        };
+        if !converter.valid(train.shafts.len()) || train.converters.try_reserve(1).is_err() {
+            return -1;
+        }
+        train.converters.push(converter);
+        id
+    })
+}
+
+/// Evaluate the current speed ratio, three torques and flow warnings.
+#[no_mangle]
+pub extern "C" fn shaft_converter_read(id: usize, field: usize) -> f64 {
+    TRAIN.with_borrow(|train| {
+        let Some(state) = train
+            .converters
+            .get(id)
+            .and_then(|c| c.evaluate(&train.shafts))
+        else {
+            return f64::NAN;
+        };
+        match field {
+            0 => state.speed_ratio,
+            1..=3 => state.torques[field - 1],
+            4 => u8::from(state.reverse_flow) as f64,
+            5 => u8::from(state.wrong_direction) as f64,
+            _ => f64::NAN,
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn shaft_torque(id: usize, torque: f64) -> bool {
     TRAIN.with_borrow_mut(|t| {
@@ -127,13 +196,7 @@ pub extern "C" fn shaft_modulation(id: usize, value: f64) -> bool {
 }
 #[no_mangle]
 pub extern "C" fn shaft_step(dt: f64) -> bool {
-    TRAIN.with_borrow_mut(|t| {
-        let Ok(r) = shaft::advance(&mut t.shafts, &mut t.links, dt) else {
-            return false;
-        };
-        t.reactions = r;
-        true
-    })
+    TRAIN.with_borrow_mut(|t| t.step(dt).is_ok())
 }
 #[no_mangle]
 pub extern "C" fn shaft_read(id: usize, i: usize) -> f64 {

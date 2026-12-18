@@ -9,9 +9,7 @@ pub extern "C" fn checkpoint_save(kind: u32) -> usize {
         0 => WORLD.with_borrow(System::checkpoint),
         1 => PID.with_borrow(Pid::checkpoint),
         2 => SYSTEM.with_borrow(|sim| sim.as_ref()?.checkpoint()),
-        3 => TRAIN.with_borrow(|train| {
-            crate::shaft::checkpoint::save(&train.shafts, &train.links, &train.reactions)
-        }),
+        3 => TRAIN.with_borrow(crate::shaft::checkpoint::save_train),
         _ => None,
     };
     let Some(bytes) = bytes else { return 0 };

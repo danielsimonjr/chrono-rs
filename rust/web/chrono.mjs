@@ -642,10 +642,11 @@ export async function solveFrame(source, nodes, beams) {
     });
 }
 
-function sparseWriter(wasm, count) {
+function doubleWriter(wasm, count) {
     // The byte buffer has no f64 alignment guarantee. Write little-endian
-    // doubles directly into Wasm memory to avoid a second triplet allocation.
+    // doubles directly into Wasm memory to avoid a second allocation.
     const size = 8 * count;
+    check(Number.isSafeInteger(count) && count >= 0 && size <= 0xffffffff);
     const offset = wasm.input_buffer(size) >>> 0;
     check(offset);
     const input = new DataView(wasm.memory.buffer, offset, size);
@@ -673,7 +674,7 @@ function writeSparse(wasm, rows, columns, entries, ...vectors) {
     check(Array.isArray(entries) && entries.length <= 1000000);
     check(vectors.every(v => v?.length === rows));
     const nnz = entries.length;
-    const put = sparseWriter(wasm, 3 * nnz + vectors.length * rows);
+    const put = doubleWriter(wasm, 3 * nnz + vectors.length * rows);
     writeEntries(put, entries, rows, columns);
     for (const v of vectors) {
         for (let i = 0; i < rows; i++) put(v[i]);
@@ -774,7 +775,7 @@ export async function factorComplex(source, { size, entries, maxEntries = 100000
     const wasm = await instantiate(source);
     checkComplexSize(size, maxEntries);
     check(Array.isArray(entries) && entries.length <= 250000);
-    const put = sparseWriter(wasm, 4 * entries.length);
+    const put = doubleWriter(wasm, 4 * entries.length);
     writeEntries(put, entries, size, size, 4);
     return complexFactor(wasm, size, wasm.sparse_complex_factor(size, entries.length, maxEntries));
 }
@@ -786,7 +787,7 @@ export async function factorHarmonic(source, { size, stiffness, mass, frequency,
     checkComplexSize(size, maxEntries);
     check([frequency, alpha, beta].every(value => Number.isFinite(value) && value >= 0));
     check(Array.isArray(stiffness) && Array.isArray(mass) && stiffness.length + mass.length <= 250000);
-    const put = sparseWriter(wasm, 3 * (stiffness.length + mass.length));
+    const put = doubleWriter(wasm, 3 * (stiffness.length + mass.length));
     writeEntries(put, stiffness, size, size);
     writeEntries(put, mass, size, size);
     const count = wasm.sparse_harmonic_factor(size, stiffness.length, mass.length, frequency, alpha, beta, maxEntries);
@@ -1529,6 +1530,35 @@ export async function createShaftSystem(source) {
         },
         planetaryTorques(link) {
             return sample(wasm.shaft_planetary_torque, 3, index(link, links));
+        },
+        // Impeller, turbine and stator. Converter IDs are independent of link IDs.
+        addTorqueConverter(a, b, c, capacity, torqueRatio) {
+            endpoints(a, b);
+            index(c, shafts);
+            check(c !== a && c !== b);
+            const maps = [capacity, torqueRatio];
+            check(maps.every(map => Array.isArray(map) && map.length > 0));
+            const put = doubleWriter(wasm, 2 * (capacity.length + torqueRatio.length));
+            for (const map of maps) {
+                let previous = -1;
+                for (const pair of map) {
+                    check(pair?.length === 2);
+                    const x = pair[0], value = pair[1];
+                    check(Number.isFinite(x) && x >= 0 && x <= 1 && x > previous);
+                    check(Number.isFinite(value) && (map === capacity ? value > 0 : value >= 0));
+                    put(x);
+                    put(value);
+                    previous = x;
+                }
+            }
+            const id = wasm.shaft_converter_add(a, b, c, capacity.length, torqueRatio.length);
+            check(id >= 0);
+            return id;
+        },
+        converterState(id) {
+            const data = sample(wasm.shaft_converter_read, 6, index(id, 2 ** 31));
+            return { speedRatio: data[0], torques: data.slice(1, 4),
+                reverseFlow: Boolean(data[4]), wrongDirection: Boolean(data[5]) };
         },
         addCompliantGear(a, b, ratio, stiffness, damping = 0) {
             endpoints(a, b);

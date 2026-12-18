@@ -1,0 +1,209 @@
+//! Quasi-steady hydrodynamic coupling following ChShaftsTorqueConverter.
+use super::Shaft;
+
+/// Piecewise linear performance maps, held constant beyond their endpoints.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Converter {
+    /// Pump (input), turbine (output), and stator shaft indices.
+    pub shafts: [usize; 3],
+    /// [speed ratio, pump speed in rad/s divided by sqrt(input torque magnitude in N·m)].
+    pub capacity: Vec<[f64; 2]>,
+    /// [speed ratio, output to input torque magnitude ratio].
+    pub torque_ratio: Vec<[f64; 2]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConverterState {
+    /// Turbine speed divided by pump speed, both relative to the stator,
+    /// before reflecting or clamping the ratio for map evaluation.
+    pub speed_ratio: f64,
+    /// Applied torques in N·m, ordered as pump, turbine, stator.
+    pub torques: [f64; 3],
+    pub reverse_flow: bool,
+    pub wrong_direction: bool,
+}
+
+fn valid_map(map: &[[f64; 2]], positive: bool) -> bool {
+    !map.is_empty()
+        && map.iter().all(|&[x, y]| {
+            (0.0..=1.0).contains(&x) && y.is_finite() && if positive { y > 0. } else { y >= 0. }
+        })
+        && map.windows(2).all(|w| w[0][0] < w[1][0])
+}
+
+fn lookup(map: &[[f64; 2]], ratio: f64) -> f64 {
+    let i = map.partition_point(|p| p[0] <= ratio);
+    if i == 0 {
+        return map[0][1];
+    }
+    let [x0, y0] = map[i - 1];
+    if i == map.len() {
+        return y0;
+    }
+    let [x1, y1] = map[i];
+    // Interpolate from the nearer endpoint to retain small positive
+    // capacities beside much larger map values.
+    if ratio - x0 <= x1 - ratio {
+        y0 + ((ratio - x0) / (x1 - x0)) * (y1 - y0)
+    } else {
+        y1 + ((x1 - ratio) / (x1 - x0)) * (y0 - y1)
+    }
+}
+
+impl Converter {
+    /// Validate the indices against a shaft count and both map domains.
+    pub fn valid(&self, count: usize) -> bool {
+        let [a, b, c] = self.shafts;
+        a < count
+            && b < count
+            && c < count
+            && a != b
+            && b != c
+            && a != c
+            && valid_map(&self.capacity, true)
+            && valid_map(&self.torque_ratio, false)
+    }
+
+    /// Compute instantaneous loads without changing shaft state. A fixed
+    /// shaft has zero speed but can still carry a reaction torque.
+    pub fn evaluate(&self, shafts: &[Shaft]) -> Option<ConverterState> {
+        if !self.valid(shafts.len()) {
+            return None;
+        }
+        let [pump, turbine, stator] =
+            self.shafts
+                .map(|i| if shafts[i].fixed { 0. } else { shafts[i].speed });
+        let input = pump - stator;
+        let output = turbine - stator;
+        if !input.is_finite() || !output.is_finite() {
+            return None;
+        }
+        let speed_ratio = if input.abs() < 1e-8 || output.abs() < 1e-8 {
+            0.
+        } else {
+            output / input
+        };
+        if !speed_ratio.is_finite() {
+            return None;
+        }
+        let reverse_flow = speed_ratio > 1.;
+        let wrong_direction = input < 0.;
+        let mut torques = [0.; 3];
+        if !wrong_direction {
+            let ratio = if reverse_flow {
+                2. - speed_ratio
+            } else {
+                speed_ratio
+            }
+            .max(0.);
+            // Chrono uses absolute pump shaft speed here even though the
+            // ratio and direction checks use speeds relative to the stator.
+            let magnitude = (pump / lookup(&self.capacity, ratio)).powi(2);
+            let (a, b) = if reverse_flow {
+                (magnitude, -magnitude)
+            } else {
+                (-magnitude, lookup(&self.torque_ratio, ratio) * magnitude)
+            };
+            torques = [a, b, -b - a];
+            if !torques.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+        }
+        Some(ConverterState {
+            speed_ratio,
+            torques,
+            reverse_flow,
+            wrong_direction,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn converter() -> Converter {
+        Converter {
+            shafts: [0, 1, 2],
+            capacity: vec![[0.25, 2.], [0.75, 4.]],
+            torque_ratio: vec![[0., 2.], [1., 1.]],
+        }
+    }
+
+    fn shafts(speeds: [f64; 3]) -> [Shaft; 3] {
+        speeds.map(|speed| Shaft {
+            inertia: 1.,
+            angle: 0.,
+            speed,
+            torque: 0.,
+            fixed: false,
+        })
+    }
+
+    #[test]
+    fn moving_stator_and_stall_follow_distinct_speed_conventions() {
+        let c = converter();
+        let state = c.evaluate(&shafts([12., 8., 4.])).unwrap();
+        assert_eq!(state.speed_ratio, 0.5);
+        assert_eq!(state.torques, [-16., 24., -8.]);
+        assert!(!state.reverse_flow && !state.wrong_direction);
+        let mut stalled = shafts([12., 8., 4.]);
+        stalled[1].fixed = true;
+        let state = c.evaluate(&stalled).unwrap();
+        assert_eq!(state.speed_ratio, -0.5);
+        assert_eq!(state.torques, [-36., 72., -36.]);
+        assert_eq!(
+            c.evaluate(&shafts([12., 12., 0.])).unwrap().torques,
+            [-9., 9., 0.]
+        );
+    }
+
+    #[test]
+    fn reverse_flow_reflects_capacity_and_bypasses_torque_multiplication() {
+        for (speed, expected) in [(18., 16.), (30., 36.)] {
+            let state = converter().evaluate(&shafts([12., speed, 0.])).unwrap();
+            assert!(state.reverse_flow && !state.wrong_direction);
+            assert_eq!(state.speed_ratio, speed / 12.);
+            assert_eq!(state.torques, [expected, -expected, 0.]);
+        }
+        let state = converter().evaluate(&shafts([2., 0., 4.])).unwrap();
+        assert!(state.wrong_direction && state.reverse_flow);
+        assert_eq!(state.torques, [0.; 3]);
+    }
+
+    #[test]
+    fn nearly_stationary_shafts_use_zero_ratio() {
+        for speeds in [[1e-9, 12., 0.], [12., -1e-9, 0.], [10., 14., 10.]] {
+            assert_eq!(
+                converter().evaluate(&shafts(speeds)).unwrap().speed_ratio,
+                0.
+            );
+        }
+        let mut locked = shafts([10., 14., 10.]);
+        locked[0].fixed = true;
+        locked[2].fixed = true;
+        assert_eq!(converter().evaluate(&locked).unwrap().torques, [0.; 3]);
+    }
+
+    #[test]
+    fn invalid_maps_indices_and_overflow_are_rejected() {
+        let mut c = converter();
+        assert!(!c.valid(2));
+        c.shafts = [0, 1, 1];
+        assert!(!c.valid(3));
+        c.shafts = [0, 1, 2];
+        c.torque_ratio = vec![[0., 0.]];
+        assert!(c.valid(3));
+        assert!(c.evaluate(&shafts([f64::MAX, 0., 0.])).is_none());
+        for map in [
+            vec![],
+            vec![[0., 0.]],
+            vec![[0., 1.], [0., 2.]],
+            vec![[1.1, 1.]],
+            vec![[0., f64::INFINITY]],
+        ] {
+            c.capacity = map;
+            assert!(!c.valid(3));
+        }
+    }
+}

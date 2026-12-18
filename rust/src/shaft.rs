@@ -161,6 +161,7 @@ pub enum Error {
     InvalidStep,
     InvalidShaft(usize),
     InvalidLink(usize),
+    InvalidConverter(usize),
     Solve(SolveError),
     NoConvergence,
     Overflow,
@@ -169,8 +170,26 @@ pub enum Error {
 /// Step shafts and commit freewheel records only on success. Returns the
 /// same per-link reaction multipliers as [step].
 pub fn advance(shafts: &mut [Shaft], links: &mut [Link], dt: f64) -> Result<Vec<f64>, Error> {
+    advance_train(shafts, links, &[], dt)
+}
+
+impl checkpoint::Train {
+    /// Apply mapped converter torques at the initial velocities, then solve
+    /// all mechanical links together. A failed step leaves the train intact.
+    pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.reactions = advance_train(&mut self.shafts, &mut self.links, &self.converters, dt)?;
+        Ok(())
+    }
+}
+
+fn advance_train(
+    shafts: &mut [Shaft],
+    links: &mut [Link],
+    converters: &[converter::Converter],
+    dt: f64,
+) -> Result<Vec<f64>, Error> {
     let mut updates = Vec::new();
-    let reactions = solve(shafts, links, dt, &mut updates)?;
+    let reactions = solve(shafts, links, converters, dt, &mut updates)?;
     for (i, angle) in updates {
         if let Link::Freewheel { record, .. } = &mut links[i] {
             *record = Some(angle);
@@ -186,12 +205,13 @@ pub fn advance(shafts: &mut [Shaft], links: &mut [Link], dt: f64) -> Result<Vec<
 /// (one for clutches and freewheels). Use [Link::planetary_torques] for three-shaft links.
 /// Fully grounded links return zero. Errors leave all shafts unchanged.
 pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, Error> {
-    solve(shafts, links, dt, &mut Vec::new())
+    solve(shafts, links, &[], dt, &mut Vec::new())
 }
 
 fn solve(
     shafts: &mut [Shaft],
     links: &[Link],
+    converters: &[converter::Converter],
     dt: f64,
     updates: &mut Vec<(usize, f64)>,
 ) -> Result<Vec<f64>, Error> {
@@ -215,6 +235,21 @@ fn solve(
         } else {
             inverse.push(1.0 / shaft.inertia);
             free.push(shaft.speed + dt * shaft.torque / shaft.inertia);
+        }
+    }
+    // Sample all converters from the same state. Adding their impulses to
+    // trial velocities leaves persistent external torques untouched.
+    for (i, converter) in converters.iter().enumerate() {
+        let state = converter
+            .evaluate(shafts)
+            .ok_or(Error::InvalidConverter(i))?;
+        for (id, torque) in converter.shafts.into_iter().zip(state.torques) {
+            if !shafts[id].fixed {
+                free[id] += dt * torque * inverse[id];
+                if !free[id].is_finite() {
+                    return Err(Error::Overflow);
+                }
+            }
         }
     }
     let mut rows = Vec::new();
@@ -384,6 +419,7 @@ fn solve(
 }
 
 pub mod checkpoint;
+pub mod converter;
 mod freewheel;
 mod planetary;
 

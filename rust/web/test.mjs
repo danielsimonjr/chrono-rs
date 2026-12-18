@@ -373,6 +373,54 @@ assert.throws(() => train.planetaryTorques(gear), RangeError);
 assert.throws(() => train.freewheelState(clutch), RangeError);
 
 {
+    const transmission = await createShaftSystem(module);
+    const a = transmission.addShaft({ inertia: 1, speed: 10 });
+    const b = transmission.addShaft({ inertia: 2, speed: 5 });
+    const c = transmission.addShaft({ inertia: 1, fixed: true });
+    const capacity = [[0, 4], [1, 6]];
+    const ratio = [[0, 2], [0.75, 1.25], [1, 1]];
+    const add = (k, t) => transmission.addTorqueConverter(a, b, c, k, t);
+    for (const invalid of [[], [[0]], [[0, 1], [0, 2]], [[1, 1], [0, 1]],
+        [[-1, 2]], [[1.1, 2]], [[NaN, 1]], [[0, -1]], [[0, Infinity]]]) {
+        assert.throws(() => add(invalid, ratio), RangeError);
+        assert.throws(() => add(capacity, invalid), RangeError);
+    }
+    assert.throws(() => add([[0, 0]], ratio), RangeError);
+    assert.throws(() => transmission.addTorqueConverter(a, b, b, capacity, ratio), RangeError);
+    assert.throws(() => transmission.addTorqueConverter(a, b, 3, capacity, ratio), RangeError);
+    const open = transmission.addClutch(a, b, 1, 0);
+    const id = add(capacity, ratio);
+    assert.equal(open, 0);
+    assert.equal(id, 0);
+    assert.throws(() => transmission.converterState(1), RangeError);
+    assert.deepEqual(transmission.converterState(id),
+        { speedRatio: 0.5, torques: [-4, 6, -2], reverseFlow: false, wrongDirection: false });
+    transmission.step(0.1);
+    near(transmission.state(a).speed, 9.6);
+    near(transmission.state(b).speed, 5.3);
+    near(transmission.converterState(id).speedRatio, 5.3 / 9.6);
+    const copy = await createShaftSystem(module);
+    copy.restore(transmission.checkpoint());
+    assert.deepEqual(copy.converterState(id), transmission.converterState(id));
+    for (const system of [transmission, copy]) system.step(0.1);
+    assert.deepEqual(copy.checkpoint(), transmission.checkpoint());
+    assert.equal(copy.addTorqueConverter(a, b, c, [[0, 1]], [[0, 0]]), 1);
+}
+
+for (const speed of [10, -10]) {
+    const transmission = await createShaftSystem(module);
+    const a = transmission.addShaft({ inertia: 1, speed });
+    const b = transmission.addShaft({ inertia: 1, speed: 15 });
+    const c = transmission.addShaft({ inertia: 1, fixed: true });
+    const id = transmission.addTorqueConverter(a, b, c, [[0, 4], [1, 6]], [[0, 2]]);
+    const state = transmission.converterState(id);
+    near(state.speedRatio, 15 / speed);
+    assert.equal(state.reverseFlow, speed > 0);
+    assert.equal(state.wrongDirection, speed < 0);
+    assert.deepEqual(state.torques, speed > 0 ? [4, -4, 0] : [0, 0, 0]);
+}
+
+{
     const wheel = await createShaftSystem(module);
     const a = wheel.addShaft({ inertia: 1, torque: -4 });
     const b = wheel.addShaft({ inertia: 1, fixed: true });
