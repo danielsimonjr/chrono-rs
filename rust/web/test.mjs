@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse } from "./chrono.mjs";
+import { createHydraulic, parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame, solveSparse, factorSparse, factorSparseQr } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -183,6 +183,38 @@ near(frame[1].rotation[2], -0.015);
     for (const invalid of [
         { size: 0 }, { size: 2.5 }, { size: 100001 }, { maxEntries: 0 }, { maxEntries: 1000001 },
         { entries: [[0, 2, 1]] }, { entries: [[1, 0, NaN]] }, { entries: new Array(1000001) },
+    ]) await assert.rejects(factor(invalid), RangeError);
+}
+
+{
+    // Fit intercept and slope at t = 0, 1, 2 using one reusable QR factor.
+    const entries = [[2, 1, 1], [0, 0, 1], [1, 0, 1], [2, 0, 1], [1, 1, 1], [2, 1, 1]];
+    const factor = options => factorSparseQr(module, { rows: 3, columns: 2, entries, ...options });
+    const qr = await factor();
+    assert.ok(Number.isInteger(qr.storedEntries) && qr.storedEntries >= 2);
+    const exact = qr.solve(new Float64Array([1, 3, 5]));
+    const square = await factor({ rows: 2, entries: [[1, 0, 2], [0, 1, 1]] });
+    const swapped = square.solve([3, 2]);
+    near(swapped.x[0], 1);
+    near(swapped.x[1], 3);
+    near(swapped.residualNorm, 0);
+    // [1, -2, 1] is orthogonal to both columns of the design matrix.
+    const noisy = qr.solve([3, 1, 5]);
+    near(noisy.x[0], 2);
+    near(noisy.x[1], 1);
+    near(noisy.residualNorm, Math.sqrt(6));
+    assert.ok(exact.x instanceof Float64Array && exact.x.length === 2);
+    near(exact.x[0], 1);
+    near(exact.x[1], 2);
+    near(exact.residualNorm, 0);
+    assert.throws(() => qr.solve([1, 2]), RangeError);
+    assert.throws(() => qr.solve([1, NaN, 3]), RangeError);
+    await assert.rejects(factor({ maxEntries: 1 }), /storage limit/);
+    await assert.rejects(factor({ entries: [[0, 0, 1], [0, 1, 2]] }), /rank deficient/);
+    for (const invalid of [
+        { columns: 0 }, { columns: 4 }, { columns: 1.5 }, { rows: 100001 }, { rows: 0 },
+        { maxEntries: 0 }, { maxEntries: 1000001 }, { entries: [[2, 2, 1]] },
+        { entries: [[3, 0, 1]] }, { entries: [[1, 1, NaN]] }, { entries: new Array(1000001) },
     ]) await assert.rejects(factor(invalid), RangeError);
 }
 

@@ -1,13 +1,16 @@
 //! Sparse solve ABI. INPUT contains little-endian f64 (row, column, value)
-//! triplets or vectors. The last successful LU factor belongs to the Wasm
-//! instance and is independent of iterative solver queries.
+//! triplets or vectors. Each Wasm instance stores its most recent successful
+//! LU and QR factors independently of one another and of iterative queries.
 
 use super::geometry::{DATA, INPUT};
-use crate::linear::{CsrMatrix, KrylovMethod, KrylovOptions, LinearError, SparseLu};
+use crate::linear::{CsrMatrix, KrylovMethod, KrylovOptions, LinearError, SparseLu, SparseQr};
 use std::cell::RefCell;
 
+type Triplet = (usize, usize, f64);
+
 thread_local! {
-    static FACTOR: RefCell<Option<(usize, SparseLu)>> = const { RefCell::new(None) };
+    static QR_FACTOR: RefCell<Option<SparseQr>> = const { RefCell::new(None) };
+    static LU_FACTOR: RefCell<Option<(usize, SparseLu)>> = const { RefCell::new(None) };
 }
 
 fn error_code(error: LinearError) -> i32 {
@@ -16,6 +19,7 @@ fn error_code(error: LinearError) -> i32 {
         LinearError::NumericalBreakdown => -3,
         LinearError::NoConvergence => -4,
         LinearError::StorageLimit => -5,
+        LinearError::RankDeficient => -6,
         _ => -1,
     }
 }
@@ -32,18 +36,21 @@ fn index(value: f64, n: usize) -> Result<usize, LinearError> {
     }
 }
 
-fn read_matrix(matrix: &[u8], n: usize) -> Result<CsrMatrix, LinearError> {
+fn read_entries(matrix: &[u8], rows: usize, columns: usize) -> Result<Vec<Triplet>, LinearError> {
     let mut entries = Vec::with_capacity(matrix.len() / 24);
     for triple in matrix.chunks_exact(24) {
-        let row = index(f64::from_le_bytes(triple[..8].try_into().unwrap()), n)?;
-        let col = index(f64::from_le_bytes(triple[8..16].try_into().unwrap()), n)?;
+        let row = index(f64::from_le_bytes(triple[..8].try_into().unwrap()), rows)?;
+        let col = index(
+            f64::from_le_bytes(triple[8..16].try_into().unwrap()),
+            columns,
+        )?;
         let value = f64::from_le_bytes(triple[16..].try_into().unwrap());
         if !value.is_finite() {
             return Err(LinearError::InvalidEntry);
         }
         entries.push((row, col, value));
     }
-    CsrMatrix::from_triplets(n, entries)
+    Ok(entries)
 }
 
 fn read_vectors(vectors: &[u8]) -> Result<Vec<f64>, LinearError> {
@@ -71,7 +78,7 @@ fn solve(
         return Err(LinearError::InvalidInput);
     }
     let (matrix, vectors) = input.split_at(24 * nnz);
-    let a = read_matrix(matrix, n)?;
+    let a = CsrMatrix::from_triplets(n, read_entries(matrix, n, n)?)?;
     let vectors = read_vectors(vectors)?;
     let (rhs, initial) = vectors.split_at(n);
     let result = a.solve_krylov(rhs, guess.then_some(initial), options)?;
@@ -122,21 +129,42 @@ pub extern "C" fn sparse_solve(
         .unwrap_or_else(error_code)
 }
 
+fn factor_input(
+    rows: usize,
+    columns: usize,
+    nnz: usize,
+    limit: usize,
+) -> Result<Vec<Triplet>, LinearError> {
+    if !valid_size(rows, nnz) || !(1..=rows).contains(&columns) || !(1..=1_000_000).contains(&limit)
+    {
+        return Err(LinearError::InvalidInput);
+    }
+    INPUT.with_borrow(|input| {
+        if input.len() != 24 * nnz {
+            return Err(LinearError::InvalidInput);
+        }
+        read_entries(input, rows, columns)
+    })
+}
+
+fn rhs_input(rows: usize) -> Result<Vec<f64>, LinearError> {
+    INPUT.with_borrow(|input| {
+        if input.len() != 8 * rows {
+            return Err(LinearError::InvalidInput);
+        }
+        read_vectors(input)
+    })
+}
+
 /// Read only the triplets. Return the stored entry count. Replace the
 /// previous factor only after both assembly and factorization succeed.
 #[no_mangle]
 pub extern "C" fn sparse_factor(n: usize, nnz: usize, max_entries: usize) -> i32 {
-    if !valid_size(n, nnz) || !(1..=1_000_000).contains(&max_entries) {
-        return -1;
-    }
-    INPUT
-        .with_borrow(|input| {
-            if input.len() != 24 * nnz {
-                return Err(LinearError::InvalidInput);
-            }
-            let factor = read_matrix(input, n)?.factor_lu_with_limit(max_entries)?;
+    factor_input(n, n, nnz, max_entries)
+        .and_then(|entries| {
+            let factor = CsrMatrix::from_triplets(n, entries)?.factor_lu_with_limit(max_entries)?;
             let count = factor.stored_entries();
-            FACTOR.with(|slot| slot.replace(Some((n, factor))));
+            LU_FACTOR.with(|slot| slot.replace(Some((n, factor))));
             Ok(count as i32)
         })
         .unwrap_or_else(error_code)
@@ -145,15 +173,10 @@ pub extern "C" fn sparse_factor(n: usize, nnz: usize, max_entries: usize) -> i32
 /// Read one RHS and write the solution of Ax=b or Aᵀx=b to DATA.
 #[no_mangle]
 pub extern "C" fn sparse_direct(transpose: bool) -> i32 {
-    FACTOR
+    LU_FACTOR
         .with_borrow(|slot| {
             let (n, factor) = slot.as_ref().ok_or(LinearError::InvalidInput)?;
-            let rhs = INPUT.with_borrow(|input| {
-                if input.len() != 8 * n {
-                    return Err(LinearError::InvalidInput);
-                }
-                read_vectors(input)
-            })?;
+            let rhs = rhs_input(*n)?;
             let x = if transpose {
                 factor.solve_transpose(&rhs)?
             } else {
@@ -161,6 +184,41 @@ pub extern "C" fn sparse_direct(transpose: bool) -> i32 {
             };
             DATA.with(|out| out.replace(x));
             Ok(*n as i32)
+        })
+        .unwrap_or_else(error_code)
+}
+
+/// Store a reusable QR factor for a square or overdetermined system.
+#[no_mangle]
+pub extern "C" fn sparse_qr_factor(
+    rows: usize,
+    columns: usize,
+    nnz: usize,
+    max_entries: usize,
+) -> i32 {
+    factor_input(rows, columns, nnz, max_entries)
+        .and_then(|entries| {
+            let factor = SparseQr::from_triplets_with_limit(rows, columns, entries, max_entries)?;
+            let count = factor.stored_entries();
+            QR_FACTOR.with(|slot| slot.replace(Some(factor)));
+            Ok(count as i32)
+        })
+        .unwrap_or_else(error_code)
+}
+
+/// Read a row-sized RHS. Write the residual norm and one value per column.
+#[no_mangle]
+pub extern "C" fn sparse_qr_solve() -> i32 {
+    QR_FACTOR
+        .with_borrow(|slot| {
+            let factor = slot.as_ref().ok_or(LinearError::InvalidInput)?;
+            let solution = factor.solve(&rhs_input(factor.rows())?)?;
+            DATA.with_borrow_mut(|out| {
+                out.clear();
+                out.push(solution.residual_norm);
+                out.extend(solution.x);
+            });
+            Ok((factor.columns() + 1) as i32)
         })
         .unwrap_or_else(error_code)
 }

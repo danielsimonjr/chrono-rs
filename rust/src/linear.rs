@@ -10,8 +10,10 @@ mod bicgstab;
 mod gmres;
 mod krylov;
 mod lu;
+mod qr;
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
 pub use lu::SparseLu;
+pub use qr::{LeastSquares, SparseQr};
 
 fn norm(values: &[f64]) -> f64 {
     values.iter().fold(0., |r, &v| r.hypot(v))
@@ -27,6 +29,8 @@ pub enum LinearError {
     NoConvergence,
     /// Sparse factorization would exceed its stored entry budget.
     StorageLimit,
+    /// The columns are numerically dependent at working precision.
+    RankDeficient,
 }
 
 #[derive(Debug, Clone)]

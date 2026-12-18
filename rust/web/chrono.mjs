@@ -450,14 +450,15 @@ export async function solveFrame(source, nodes, beams) {
     });
 }
 
-function writeSparse(wasm, n, entries, ...vectors) {
-    check(Number.isInteger(n) && n > 0 && n <= 100000);
+function writeSparse(wasm, rows, columns, entries, ...vectors) {
+    check(Number.isInteger(rows) && rows > 0 && rows <= 100000);
+    check(Number.isInteger(columns) && columns > 0 && columns <= rows);
     check(Array.isArray(entries) && entries.length <= 1000000);
-    check(vectors.every(v => v?.length === n));
+    check(vectors.every(v => v?.length === rows));
     const nnz = entries.length;
     // The byte buffer has no f64 alignment guarantee. Write little-endian
     // doubles directly into Wasm memory to avoid a second triplet allocation.
-    const size = 8 * (3 * nnz + vectors.length * n);
+    const size = 8 * (3 * nnz + vectors.length * rows);
     const offset = wasm.input_buffer(size) >>> 0;
     check(offset);
     const input = new DataView(wasm.memory.buffer, offset, size);
@@ -470,12 +471,12 @@ function writeSparse(wasm, n, entries, ...vectors) {
     for (let i = 0; i < nnz; i++) {
         const entry = entries[i];
         check(entry?.length === 3);
-        put(index(entry[0], n));
-        put(index(entry[1], n));
+        put(index(entry[0], rows));
+        put(index(entry[1], columns));
         put(entry[2]);
     }
     for (const v of vectors) {
-        for (let i = 0; i < n; i++) put(v[i]);
+        for (let i = 0; i < rows; i++) put(v[i]);
     }
     return nnz;
 }
@@ -483,7 +484,8 @@ function writeSparse(wasm, n, entries, ...vectors) {
 function sparseCount(count) {
     if (count < 0) {
         const errors = ["Invalid sparse solver input or limits", "Invalid sparse matrix entry",
-            "Sparse solver numerical breakdown", "Sparse solver did not converge", "Sparse LU storage limit exceeded"];
+            "Sparse solver numerical breakdown", "Sparse solver did not converge",
+            "Sparse factor storage limit exceeded", "Sparse matrix is rank deficient"];
         throw new RangeError(errors[-count - 1] ?? "Sparse solver failed");
     }
     return count;
@@ -501,7 +503,7 @@ export async function solveSparse(source, { entries, rhs, initial, method = "gmr
     if (solver === 0) check(restart > 0 && n * Math.min(restart, n, maxIterations) <= 4000000);
 
     const wasm = await instantiate(source);
-    const nnz = writeSparse(wasm, n, entries, rhs, ...(guess ? [initial] : []));
+    const nnz = writeSparse(wasm, n, n, entries, rhs, ...(guess ? [initial] : []));
     const count = sparseCount(wasm.sparse_solve(solver, n, nnz, guess, tolerance, maxIterations, restart, precondition));
     check(count === n + 2);
     const result = geometryResult(wasm, count);
@@ -512,10 +514,10 @@ export async function solveSparse(source, { entries, rhs, initial, method = "gmr
 export async function factorSparse(source, { size, entries, maxEntries = 1000000 } = {}) {
     check(Number.isInteger(maxEntries) && maxEntries > 0 && maxEntries <= 1000000);
     const wasm = await instantiate(source);
-    const nnz = writeSparse(wasm, size, entries);
+    const nnz = writeSparse(wasm, size, size, entries);
     const storedEntries = sparseCount(wasm.sparse_factor(size, nnz, maxEntries));
     function solve(rhs, transpose) {
-        writeSparse(wasm, size, [], rhs);
+        writeSparse(wasm, size, size, [], rhs);
         const count = sparseCount(wasm.sparse_direct(transpose));
         check(count === size);
         return geometryResult(wasm, count);
@@ -524,6 +526,24 @@ export async function factorSparse(source, { size, entries, maxEntries = 1000000
         storedEntries,
         solve: rhs => solve(rhs, false),
         solveTranspose: rhs => solve(rhs, true),
+    };
+}
+
+// Reuse a sparse QR factorization for square or overdetermined systems.
+export async function factorSparseQr(source, { rows, columns, entries, maxEntries = 1000000 } = {}) {
+    check(Number.isInteger(maxEntries) && maxEntries > 0 && maxEntries <= 1000000);
+    const wasm = await instantiate(source);
+    const nnz = writeSparse(wasm, rows, columns, entries);
+    const storedEntries = sparseCount(wasm.sparse_qr_factor(rows, columns, nnz, maxEntries));
+    return {
+        storedEntries,
+        solve(rhs) {
+            writeSparse(wasm, rows, columns, [], rhs);
+            const count = sparseCount(wasm.sparse_qr_solve());
+            check(count === columns + 1);
+            const result = geometryResult(wasm, count);
+            return { x: result.subarray(1), residualNorm: result[0] };
+        },
     };
 }
 

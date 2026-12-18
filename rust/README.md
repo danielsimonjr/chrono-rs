@@ -467,6 +467,25 @@ console.log(lu.storedEntries);
 - The factorization uses partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies throughout elimination, including temporary fill. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
 - Singular pivots, nonfinite arithmetic and storage exhaustion return errors. Near-singular matrices can still give inaccurate results. Check the residual for sensitive applications.
 
+### Sparse least squares
+
+Run `node calibration.mjs > calibration.csv` to fit stiffness, damping and preload from two synthetic force records. Both trials share the same 80 displacement and speed samples. From the source root, run `cargo run --locked --example calibration -- path/to/calibration.csv` to refit the measurements in Rust and compare the rigid-body spring's restoring force with every WebAssembly prediction.
+
+```js
+import { factorSparseQr } from "./chrono.mjs";
+// Fit an intercept and slope to three points at t = 0, 1, 2.
+const qr = await factorSparseQr(source, {
+    rows: 3, columns: 2,
+    entries: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [2, 0, 1], [2, 1, 2]],
+});
+const { x, residualNorm } = qr.solve([1, 3, 5]); // x ≈ [1, 2]
+```
+
+- Supply at least as many rows as columns. Each synchronous `solve` takes one value per row and returns one coefficient per column. Reuse the factor for any number of measurement vectors. `residualNorm` is the Euclidean norm of the trailing coordinates of the rotated measurement vector. It is zero by construction for square systems. Recompute the residual from the original matrix to check roundoff.
+- Sparse Givens rotations eliminate entries below each pivot in input column order. The factorization reports rank deficiency if a column has no pivot or its remaining norm is at most the original column norm times the row count times machine epsilon. No minimum-norm solution is computed for dependent columns.
+- The Wasm interface allows up to 100,000 rows and 1,000,000 triplets. `maxEntries` limits the number of nonzeros plus stored rotations during elimination and defaults to the maximum of 1,000,000. `storedEntries` reports this count for the final factor.
+- Native Rust offers `linear::SparseQr::from_triplets`, `from_triplets_with_limit` and `CsrMatrix::factor_qr`. The returned factor's `solve` method yields `LeastSquares { x, residual_norm }`.
+
 ### Truss analysis
 
 Use an independent mesh for pin-jointed bars. This example loads a node restrained in all three directions.
@@ -806,7 +825,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
-| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB and sparse LU | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
+| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, sparse LU and sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Linear systems up to 256 coordinates per component and assembled model. No floating reference frames or nonlinear static correction. |
