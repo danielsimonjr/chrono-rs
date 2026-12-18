@@ -92,6 +92,8 @@ impl Pid {
     }
 }
 
+mod checkpoint;
+
 #[cfg(test)]
 mod tests {
     use super::*;

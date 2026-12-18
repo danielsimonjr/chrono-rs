@@ -128,6 +128,8 @@ impl Link {
     }
 }
 
+mod checkpoint;
+
 #[cfg(test)]
 mod tests {
     use super::*;

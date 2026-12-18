@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -411,6 +411,16 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     for (let i = 0; i < 80; i++) train.step(0.05);
     near(train.state(b).angle, 1 + load.slip);
     assert.ok(Math.abs(train.reaction(gear) - 1000) < 1e-8);
+    const resumed = await createShaftSystem(module);
+    resumed.restore(train.checkpoint());
+    assert.deepEqual(resumed.state(b), train.state(b));
+    near(resumed.reaction(gear), train.reaction(gear));
+    for (const sim of [train, resumed]) {
+        sim.setTorque(b, 0);
+        sim.step(0.005);
+    }
+    assert.deepEqual(train.checkpoint(), resumed.checkpoint());
+
 }
 
 {
@@ -442,5 +452,59 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     near(world.state(b).angularVelocity[2], -1);
     assert.ok(Math.abs(world.driveReaction(gear) + 10) < 1e-7);
     assert.ok(Math.abs(world.driveReaction(motor) - 25) < 1e-7);
+}
+
+{
+    const world = await createSystem(module, [0, -9.81, 0]);
+    const base = world.addBody({ fixed: true });
+    const id = world.addBody({ box: [1, 2, 3], position: [1, 0, 0] });
+    world.addRevolute(base, id, [0, 0, 0], [0, 0, 1]);
+    world.step(0.01);
+    world.applyTorque(id, [0, 0, 10]);
+    const saved = world.checkpoint();
+    const replay = await createSystem(module);
+    replay.restore(saved);
+    const bad = saved.slice();
+    bad[48] ^= 1;
+    assert.throws(() => replay.restore(bad));
+    assert.deepEqual(replay.checkpoint(), saved);
+    for (let i = 0; i < 100; i++) {
+        world.step(0.001);
+        replay.step(0.001);
+    }
+    assert.deepEqual(world.checkpoint(), replay.checkpoint());
+    assert.equal(replay.addBody({}), 2);
+    replay.restore(saved);
+    assert.throws(() => replay.state(2));
+    assert.deepEqual(replay.checkpoint(), saved);
+
+    const pid = await createPid(module, 1, 3, 2);
+    pid.update(-2, 0.5);
+    pid.update(1, 1);
+    const history = pid.checkpoint();
+    assert.throws(() => pid.restore(saved));
+    assert.throws(() => replay.restore(history));
+    const output = pid.update(4, 2);
+    pid.reset();
+    pid.restore(history);
+    near(pid.update(4, 2), output);
+    assert.equal(coupled.restore, undefined);
+}
+
+{
+    const grains = await createDem(module, { radius: 0.05, mass: 0.1, stiffness: 10000, damping: 20,
+        min: [-1, -1, 0], max: [1, 1, 2],
+        particles: [{ position: [0, 0, 0.05] }, { position: [0, 0, 0.148] }] });
+    await grains.step(0.0001, 50);
+    const saved = grains.checkpoint();
+    await assert.rejects(resumeDem(module, saved.slice(1)));
+    const replay = await resumeDem(module, saved);
+    assert.deepEqual(replay.wallForces(), grains.wallForces());
+    assert.equal(replay.time, grains.time);
+    await Promise.all([grains.step(0.0001, 100), replay.step(0.0001, 100)]);
+    assert.deepEqual(replay.snapshot(), grains.snapshot());
+    assert.deepEqual(replay.checkpoint(), grains.checkpoint());
+    grains.dispose();
+    assert.throws(() => grains.checkpoint());
 }
 console.log("WebAssembly simulation checks passed");

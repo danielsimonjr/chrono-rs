@@ -1,0 +1,266 @@
+//! Portable state of the rigid solver. Scratch arrays, sweep candidates and
+//! trial bodies are rebuilt from the committed state on the next step.
+
+use super::{nonnegative, Body, Cuboid, Spring, System};
+use crate::{
+    archive::{Reader, Writer},
+    joints::{Joint, Solver},
+    links::Link,
+};
+
+const TAG: [u8; 4] = *b"RIGD";
+
+impl Body {
+    fn write(&self, w: &mut Writer) -> Option<()> {
+        w.f64(self.mass)?;
+        w.vec3(self.position)?;
+        w.vec3(self.velocity)?;
+        w.quat(self.orientation)?;
+        w.vec3(self.angular_velocity)?;
+        w.vec3(self.inertia)?;
+        w.bool(self.fixed)?;
+        w.f64(self.radius)?;
+        w.bool(self.cuboid.is_some())?;
+        if let Some(shape) = self.cuboid {
+            w.vec3(shape.lengths())?;
+        }
+        w.vec3(self.force)?;
+        w.vec3(self.torque)
+    }
+
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        let mut body = Self::new(r.f64()?, r.vec3()?).ok()?;
+        body.velocity = r.vec3()?;
+        body.orientation = r.quat()?;
+        body.angular_velocity = r.vec3()?;
+        body.inertia = r.vec3()?;
+        body.fixed = r.bool()?;
+        body.radius = r.f64()?;
+        if r.bool()? {
+            body.cuboid = Some(Cuboid::new(r.vec3()?)?);
+        }
+        body.force = r.vec3()?;
+        body.torque = r.vec3()?;
+        body.validate().ok()?;
+        Some(body)
+    }
+}
+
+impl System {
+    /// Capture the committed system, including pending loads, winding history
+    /// and the last drive reactions. Returns None for an invalid state.
+    pub fn checkpoint(&self) -> Option<Vec<u8>> {
+        let mut w = Writer::new(TAG);
+        w.f64(self.time)?;
+        w.vec3(self.gravity)?;
+        w.f64(self.contact_stiffness)?;
+        w.f64(self.contact_damping)?;
+        w.f64(self.friction)?;
+        w.f64(self.slip_speed)?;
+        w.u8(match self.joint_solver {
+            Solver::Psor => 0,
+            Solver::BarzilaiBorwein => 1,
+        })?;
+        w.usize(self.bodies.len())?;
+        for body in &self.bodies {
+            body.write(&mut w)?;
+        }
+        w.usize(self.springs.len())?;
+        for spring in &self.springs {
+            w.usize(spring.a)?;
+            w.usize(spring.b)?;
+            w.vec3(spring.local_a)?;
+            w.vec3(spring.local_b)?;
+            w.f64(spring.rest_length)?;
+            w.f64(spring.stiffness)?;
+            w.f64(spring.damping)?;
+        }
+        w.usize(self.torsion.len())?;
+        for link in &self.torsion {
+            link.write(&mut w)?;
+        }
+        w.usize(self.joints.len())?;
+        for joint in &self.joints {
+            joint.write(&mut w)?;
+        }
+        w.usize(self.reactions.len())?;
+        for &value in &self.reactions {
+            w.f64(value)?;
+        }
+        let bytes = w.finish();
+        // Use the same validation for both directions, including references
+        // in public joint definitions which may have been edited since stepping.
+        Self::from_checkpoint(&bytes)?;
+        Some(bytes)
+    }
+
+    /// Restore an independent system from a complete rigid checkpoint. Invalid,
+    /// truncated or trailing data fails without changing any existing system.
+    pub fn from_checkpoint(bytes: &[u8]) -> Option<Self> {
+        let mut r = Reader::new(bytes, TAG)?;
+        let time = r.f64()?;
+        let mut system = Self::new(r.vec3()?);
+        system.time = time;
+        system.contact_stiffness = r.f64()?;
+        system.contact_damping = r.f64()?;
+        if !nonnegative(time)
+            || !nonnegative(system.contact_stiffness)
+            || !nonnegative(system.contact_damping)
+            || !system.set_friction(r.f64()?, r.f64()?)
+        {
+            return None;
+        }
+        system.joint_solver = match r.u8()? {
+            0 => Solver::Psor,
+            1 => Solver::BarzilaiBorwein,
+            _ => return None,
+        };
+
+        // Check counts against the remaining bytes and grow only for
+        // successfully decoded records. A body has 24 scalars and two flags.
+        for _ in 0..r.count(24 * 8 + 2)? {
+            system.add_body(Body::read(&mut r)?);
+        }
+        for _ in 0..r.count(9 * 8 + 2 * 4)? {
+            system
+                .add_link(Spring {
+                    a: r.usize()?,
+                    b: r.usize()?,
+                    local_a: r.vec3()?,
+                    local_b: r.vec3()?,
+                    rest_length: r.f64()?,
+                    stiffness: r.f64()?,
+                    damping: r.f64()?,
+                })
+                .ok()?;
+        }
+        for _ in 0..r.count(120)? {
+            system.torsion.push(Link::read(&mut r, &system.bodies)?);
+        }
+        for _ in 0..r.count(18)? {
+            system.joints.push(Joint::read(&mut r, &system.bodies)?);
+        }
+        // A user may have appended new joints since the last successful step.
+        let count = r.count(8)?;
+        if count > system.joints.len() {
+            return None;
+        }
+        for joint in &system.joints[..count] {
+            let value = r.f64()?;
+            if value != 0.0 && !matches!(joint, Joint::Drive(_)) {
+                return None;
+            }
+            system.reactions.push(value);
+        }
+        r.done().then_some(system)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{drive::Drive, math::Vec3};
+
+    fn mechanism() -> System {
+        let mut system = System::new(-Vec3::Y * 9.81);
+        system.contact_stiffness = 9876.;
+        system.contact_damping = 5.5;
+        assert!(system.set_friction(0.6, 0.05));
+        system.joint_solver = Solver::BarzilaiBorwein;
+        let mut base = Body::cuboid(2., -Vec3::Y, Vec3::new(4., 1., 2.)).unwrap();
+        base.fixed = true;
+        system.add_body(base);
+        let mut rotor = Body::new(3., Vec3::ZERO).unwrap();
+        rotor.radius = 0.25;
+        rotor.inertia = Vec3::new(2., 3., 4.);
+        system.add_body(rotor);
+        system.add_torsion(0, 1, Vec3::Z, 0.5, 0.1, 1.).unwrap();
+        system
+            .add_link(Spring {
+                a: 0,
+                b: 1,
+                local_a: Vec3::X,
+                local_b: Vec3::X * 0.1,
+                rest_length: 1.,
+                stiffness: 3.,
+                damping: 0.1,
+            })
+            .unwrap();
+        let hinge = Joint::revolute(0, 1, Vec3::ZERO, Vec3::Z, system.bodies()).unwrap();
+        let drive = Drive::rotation(0, 1, Vec3::Z, 13., None, system.bodies()).unwrap();
+        system.joints.extend([hinge, Joint::Drive(drive)]);
+        system
+    }
+
+    #[test]
+    fn restores_turns_reactions_and_pending_loads_for_identical_replay() {
+        let mut original = mechanism();
+        assert_eq!(original.drive_reaction(1), None);
+        assert!(original.checkpoint().is_some());
+        for _ in 0..60 {
+            original.step(0.01).unwrap();
+        }
+        let rotor = original.body_mut(1).unwrap();
+        rotor.apply_force_at(Vec3::Y * 3., Vec3::X);
+        let saved = original.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(saved, restored.checkpoint().unwrap());
+        assert_eq!(restored.time(), original.time());
+        assert_eq!(restored.body(1).unwrap().force, Vec3::Y * 3.);
+        assert_eq!(restored.body(1).unwrap().torque, Vec3::Z * 3.);
+        assert_eq!(restored.drive_reaction(1), original.drive_reaction(1));
+        assert!(restored.drive_reaction(1).unwrap().abs() > 0.01);
+        for _ in 0..20 {
+            original.step(0.01).unwrap();
+            restored.step(0.01).unwrap();
+            assert_eq!(
+                original.checkpoint().unwrap(),
+                restored.checkpoint().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_bad_references_states_and_incomplete_records() {
+        let mut system = mechanism();
+        let mut bytes = system.checkpoint().unwrap();
+        for end in 0..bytes.len() {
+            assert!(System::from_checkpoint(&bytes[..end]).is_none());
+        }
+        bytes.push(0);
+        assert!(System::from_checkpoint(&bytes).is_none());
+        system.body_mut(1).unwrap().inertia.y = 0.;
+        assert!(system.checkpoint().is_none());
+        system.body_mut(1).unwrap().inertia.y = 3.;
+        system.joints.push(Joint::Guide {
+            body: 4,
+            origin: Vec3::ZERO,
+            axis: Vec3::Z,
+        });
+        assert!(system.checkpoint().is_none());
+        system.joints.pop();
+        system.contact_stiffness = -1.;
+        assert!(system.checkpoint().is_none());
+    }
+
+    #[test]
+    fn rejects_impossible_count_before_allocating_and_empty_roundtrips() {
+        let bytes = System::default().checkpoint().unwrap();
+        assert_eq!(
+            System::from_checkpoint(&bytes)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            bytes
+        );
+        let mut w = Writer::new(TAG);
+        w.f64(0.).unwrap();
+        w.vec3(Vec3::ZERO).unwrap();
+        for x in [1., 1., 0., 0.2] {
+            w.f64(x).unwrap();
+        }
+        w.u8(0).unwrap();
+        w.usize(u32::MAX as usize).unwrap();
+        assert!(System::from_checkpoint(&w.finish()).is_none());
+    }
+}

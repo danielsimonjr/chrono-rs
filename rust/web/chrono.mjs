@@ -21,10 +21,25 @@ function sample(fn, size, ...args) {
 }
 
 export async function createSystem(source, gravity = [0, 0, 0]) {
-    return rigidApi(await instantiate(source), gravity);
+    return rigidApi(await instantiate(source), gravity, false, true);
 }
 
-function rigidApi(wasm, gravity, vehicleMounted = false) {
+function saveCheckpoint(wasm, kind) {
+    const size = wasm.checkpoint_save(kind);
+    check(size > 0);
+    const offset = wasm.checkpoint_buffer() >>> 0;
+    return new Uint8Array(wasm.memory.buffer, offset, size).slice();
+}
+
+function loadCheckpoint(wasm, kind, bytes) {
+    check(bytes instanceof Uint8Array && bytes.length >= 16);
+    writeBytes(wasm, bytes);
+    const count = wasm.checkpoint_load(kind);
+    check(count >= 0);
+    return count;
+}
+
+function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
     let count = 0;
     const id = (i) => {
         check(Number.isInteger(i) && i >= 0 && i < count);
@@ -46,6 +61,10 @@ function rigidApi(wasm, gravity, vehicleMounted = false) {
     reset(gravity);
     return {
         reset,
+        ...(standalone ? {
+            checkpoint: () => saveCheckpoint(wasm, 0),
+            restore(bytes) { count = loadCheckpoint(wasm, 0, bytes); },
+        } : {}),
         get time() { return wasm.time(); },
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
@@ -445,6 +464,8 @@ export async function createPid(source, kp = 1, ki = 0, kd = 0) {
     return {
         setGains,
         reset: () => wasm.pid_reset(),
+        checkpoint: () => saveCheckpoint(wasm, 1),
+        restore(bytes) { loadCheckpoint(wasm, 1, bytes); },
         update(error, time) {
             check([error, time].every(Number.isFinite));
             const value = wasm.pid_update(error, time);
@@ -464,6 +485,11 @@ export async function createShaftSystem(source) {
         check(a !== b);
     }
     return {
+        checkpoint: () => saveCheckpoint(wasm, 3),
+        restore(bytes) {
+            shafts = loadCheckpoint(wasm, 3, bytes);
+            links = wasm.shaft_link_count();
+        },
         addShaft({ inertia, angle = 0, speed = 0, torque = 0, fixed = false }) {
             check([inertia, angle, speed, torque].every(Number.isFinite) && inertia > 0 && typeof fixed === "boolean");
             wasm.shaft_add(inertia, angle, speed, torque, fixed);
@@ -692,7 +718,18 @@ export async function createDem(source, { radius, mass, stiffness, damping = 0, 
     }
     const gpu = backend === "webgpu" ? await (await import("./dem-gpu.mjs")).gpuSolver(
         { radius, mass, stiffness, damping, gravity, min, max }, data, device) : null;
-    let time = 0, busy = false, disposed = false;
+    return demApi(wasm, gpu, data);
+}
+
+export async function resumeDem(source, bytes) {
+    const wasm = await instantiate(source);
+    const size = loadCheckpoint(wasm, 2, bytes);
+    return demApi(wasm, null, size ? geometryResult(wasm, size) : new Float64Array());
+}
+
+function demApi(wasm, gpu, data) {
+    const backend = gpu ? "webgpu" : "wasm";
+    let time = wasm.dem_time(), busy = false, disposed = false;
     return {
         backend,
         get time() { return time; },
@@ -701,6 +738,10 @@ export async function createDem(source, { radius, mass, stiffness, damping = 0, 
             return { position: Array.from(data.slice(start, start + 3)), velocity: Array.from(data.slice(start + 3, start + 6)) };
         },
         snapshot() { return data.slice(); },
+        checkpoint() {
+            check(!gpu && !busy && !disposed);
+            return saveCheckpoint(wasm, 2);
+        },
         wallForces() {
             if (gpu) throw new Error("Wall reactions require the wasm backend");
             return geometryResult(wasm, wasm.dem_reactions());
@@ -711,7 +752,7 @@ export async function createDem(source, { radius, mass, stiffness, damping = 0, 
             busy = true;
             try {
                 data = gpu ? await gpu.run(dt, steps) : geometryResult(wasm, wasm.dem_run(dt, steps));
-                time += dt * steps;
+                time = gpu ? time + dt * steps : wasm.dem_time();
             } finally {
                 busy = false;
             }

@@ -226,6 +226,8 @@ pub fn step(shafts: &mut [Shaft], links: &[Link], dt: f64) -> Result<Vec<f64>, E
     Ok(reactions)
 }
 
+pub mod checkpoint;
+
 #[cfg(test)]
 mod tests {
     use super::*;

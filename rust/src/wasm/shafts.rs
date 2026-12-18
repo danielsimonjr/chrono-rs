@@ -1,15 +1,10 @@
 use crate::shaft::{self, Link, Shaft};
 use std::cell::RefCell;
 
-#[derive(Default)]
-struct Train {
-    shafts: Vec<Shaft>,
-    links: Vec<Link>,
-    reactions: Vec<f64>,
-}
+use crate::shaft::checkpoint::Train;
 
 thread_local! {
-    static TRAIN:RefCell<Train>=RefCell::new(Train::default());
+    pub(super) static TRAIN:RefCell<Train>=RefCell::new(Train::default());
 }
 
 #[no_mangle]
@@ -126,4 +121,9 @@ pub extern "C" fn gear_load(
         ]);
         data.len()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn shaft_link_count() -> usize {
+    TRAIN.with_borrow(|t| t.links.len())
 }

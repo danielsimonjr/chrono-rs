@@ -19,16 +19,23 @@ jobs:
       - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - run: cargo build --locked --release --target wasm32-unknown-unknown
       - run: node rust/web/test.mjs
+      - name: Verify native and WebAssembly checkpoint exchange
+        run: |
+          cargo run --locked --example checkpoint -- save target/native.bin
+          node rust/tests/checkpoint.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm target/native.bin target/wasm.bin
+          cargo run --locked --example checkpoint -- verify target/wasm.bin
       - name: Prepare standalone package
         run: |
           mkdir dist
-          cp LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+          cp target/native.bin LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
           cd dist
           node test.mjs chrono_rs.wasm
           node lane-change.mjs > ../trajectory.csv
           node ride.mjs > ../ride.csv
           node pendulum.mjs > ../pendulum.csv
           node crank.mjs > ../crank.csv
+          node resume.mjs ../target/replay.bin > ../replay.csv
+          cmp ../target/wasm.bin ../target/replay.bin
       - uses: actions/upload-artifact@v4
         with:
           name: chrono-wasm

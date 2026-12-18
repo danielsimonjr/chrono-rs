@@ -202,6 +202,8 @@ impl Dem {
     }
 }
 
+mod checkpoint;
+
 #[cfg(test)]
 mod tests {
     use super::*;

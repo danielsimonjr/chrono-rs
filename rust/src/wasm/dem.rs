@@ -2,7 +2,7 @@ use super::geometry::DATA;
 use crate::{dem::Dem, math::Vec3};
 use std::cell::RefCell;
 thread_local! {
-    static SYSTEM:RefCell<Option<Dem>>=const{RefCell::new(None)};
+    pub(super) static SYSTEM:RefCell<Option<Dem>>=const{RefCell::new(None)};
 }
 
 #[no_mangle]
@@ -66,15 +66,24 @@ pub extern "C" fn dem_run(dt: f64, count: usize) -> usize {
             }
             _ => return 0,
         }
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            for particle in sim.particles() {
-                let p = particle.position;
-                let v = particle.velocity;
-                out.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
-            }
-            out.len()
-        })
+        export_particles(sim)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_time() -> f64 {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(f64::NAN, Dem::time))
+}
+
+pub(super) fn export_particles(sim: &Dem) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        for particle in sim.particles() {
+            let p = particle.position;
+            let v = particle.velocity;
+            out.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
+        }
+        out.len()
     })
 }
 

@@ -1,0 +1,275 @@
+//! Portable snapshots of a shaft train including unloaded gear phases.
+use super::{valid_gear, Link, Shaft};
+use crate::archive::{Reader, Writer};
+
+const TAG: [u8; 4] = *b"SHFT";
+
+#[derive(Clone, Debug, Default)]
+pub struct Train {
+    pub shafts: Vec<Shaft>,
+    pub links: Vec<Link>,
+    /// Last solved torque for each link present at the last successful step.
+    pub reactions: Vec<f64>,
+}
+
+fn valid(link: Link, count: usize) -> bool {
+    let (a, b, ok) = match link {
+        Link::Gear { a, b, ratio } => (a, b, ratio.is_finite() && ratio != 0.),
+        Link::CompliantGear {
+            a,
+            b,
+            ratio,
+            stiffness,
+            damping,
+            ..
+        } => (a, b, valid_gear(ratio, stiffness, damping)),
+        Link::Clutch {
+            a,
+            b,
+            capacity,
+            modulation,
+        } => (a, b, capacity >= 0. && (0.0..=1.0).contains(&modulation)),
+    };
+    a < count && b < count && a != b && ok
+}
+
+/// Save a train. Links appended since the last solve have no reaction yet.
+pub fn save(shafts: &[Shaft], links: &[Link], reactions: &[f64]) -> Option<Vec<u8>> {
+    if reactions.len() > links.len() {
+        return None;
+    }
+    let mut w = Writer::new(TAG);
+    w.usize(shafts.len())?;
+    for s in shafts {
+        if s.inertia <= 0. {
+            return None;
+        }
+        w.f64(s.inertia)?;
+        w.f64(s.angle)?;
+        w.f64(s.speed)?;
+        w.f64(s.torque)?;
+        w.bool(s.fixed)?;
+    }
+    w.usize(links.len())?;
+    for &link in links {
+        if !valid(link, shafts.len()) {
+            return None;
+        }
+        match link {
+            Link::Gear { a, b, ratio } => {
+                w.u8(0)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.f64(ratio)?;
+            }
+            Link::CompliantGear {
+                a,
+                b,
+                ratio,
+                stiffness,
+                damping,
+                phase_a,
+                phase_b,
+            } => {
+                w.u8(1)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.f64(ratio)?;
+                w.f64(stiffness)?;
+                w.f64(damping)?;
+                w.f64(phase_a)?;
+                w.f64(phase_b)?;
+            }
+            Link::Clutch {
+                a,
+                b,
+                capacity,
+                modulation,
+            } => {
+                w.u8(2)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.f64(capacity)?;
+                w.f64(modulation)?;
+            }
+        }
+    }
+    w.usize(reactions.len())?;
+    for &reaction in reactions {
+        w.f64(reaction)?;
+    }
+    Some(w.finish())
+}
+
+/// Decode a complete train. The saved phases preserve stored elastic energy.
+pub fn load(bytes: &[u8]) -> Option<Train> {
+    let mut r = Reader::new(bytes, TAG)?;
+    let mut train = Train::default();
+    for _ in 0..r.count(4 * 8 + 1)? {
+        let s = Shaft {
+            inertia: r.f64()?,
+            angle: r.f64()?,
+            speed: r.f64()?,
+            torque: r.f64()?,
+            fixed: r.bool()?,
+        };
+        if s.inertia <= 0. {
+            return None;
+        }
+        train.shafts.push(s);
+    }
+    // The shortest link record is an ideal gear.
+    for _ in 0..r.count(1 + 2 * 4 + 8)? {
+        let kind = r.u8()?;
+        let a = r.usize()?;
+        let b = r.usize()?;
+        let link = match kind {
+            0 => Link::Gear {
+                a,
+                b,
+                ratio: r.f64()?,
+            },
+            1 => Link::CompliantGear {
+                a,
+                b,
+                ratio: r.f64()?,
+                stiffness: r.f64()?,
+                damping: r.f64()?,
+                phase_a: r.f64()?,
+                phase_b: r.f64()?,
+            },
+            2 => Link::Clutch {
+                a,
+                b,
+                capacity: r.f64()?,
+                modulation: r.f64()?,
+            },
+            _ => return None,
+        };
+        if !valid(link, train.shafts.len()) {
+            return None;
+        }
+        train.links.push(link);
+    }
+    let count = r.count(8)?;
+    if count > train.links.len() {
+        return None;
+    }
+    for _ in 0..count {
+        train.reactions.push(r.f64()?);
+    }
+    r.done().then_some(train)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shaft::step;
+
+    const SHAFT: Shaft = Shaft {
+        inertia: 1.,
+        speed: 0.,
+        angle: 0.,
+        torque: 0.,
+        fixed: false,
+    };
+
+    #[test]
+    fn restored_train_continues_with_the_same_tooth_deflection() {
+        let mut shafts = [
+            Shaft {
+                fixed: true,
+                angle: 1.,
+                ..SHAFT
+            },
+            Shaft {
+                angle: -0.25,
+                torque: 20.,
+                ..SHAFT
+            },
+            SHAFT,
+            Shaft { speed: 3., ..SHAFT },
+        ];
+        let links = [
+            Link::compliant_gear(0, 1, -2., 500., 3., &shafts).unwrap(),
+            Link::Gear {
+                a: 1,
+                b: 2,
+                ratio: -0.5,
+            },
+            Link::Clutch {
+                a: 2,
+                b: 3,
+                capacity: 2.,
+                modulation: 0.5,
+            },
+        ];
+        let empty = save(&shafts, &links, &[]).unwrap();
+        assert!(load(&empty).unwrap().reactions.is_empty());
+        let reactions = step(&mut shafts, &links, 0.01).unwrap();
+        assert_ne!(shafts[1].angle, -0.25);
+        let bytes = save(&shafts, &links, &reactions).unwrap();
+        let mut train = load(&bytes).unwrap();
+        assert_eq!(train.shafts, shafts);
+        assert_eq!(train.reactions, reactions);
+        assert_eq!(
+            save(&train.shafts, &train.links, &train.reactions).unwrap(),
+            bytes
+        );
+        for _ in 0..10 {
+            let expected = step(&mut shafts, &links, 0.01).unwrap();
+            assert_eq!(
+                step(&mut train.shafts, &train.links, 0.01).unwrap(),
+                expected
+            );
+            assert_eq!(train.shafts, shafts);
+        }
+    }
+
+    #[test]
+    fn invalid_snapshots_are_rejected_even_with_valid_checksums() {
+        let shafts = [SHAFT; 2];
+        let gear = Link::Gear {
+            a: 0,
+            b: 1,
+            ratio: 1.,
+        };
+        let partial = save(&shafts, &[gear, gear], &[3.]).unwrap();
+        assert_eq!(load(&partial).unwrap().reactions, [3.]);
+        assert!(save(&shafts, &[gear], &[0., 0.]).is_none());
+        assert!(save(
+            &shafts,
+            &[Link::Gear {
+                a: 0,
+                b: 2,
+                ratio: 1.
+            }],
+            &[]
+        )
+        .is_none());
+        let bytes = save(&shafts, &[gear], &[]).unwrap();
+        for end in 0..bytes.len() {
+            assert!(load(&bytes[..end]).is_none());
+        }
+        for (kind, b, ratio) in [(99, 1, 1.), (0, 0, 1.), (0, 2, 1.), (0, 1, 0.)] {
+            let mut w = Writer::new(TAG);
+            w.usize(2).unwrap();
+            for _ in 0..2 {
+                for v in [1., 0., 0., 0.] {
+                    w.f64(v).unwrap();
+                }
+                w.bool(false).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.u8(kind).unwrap();
+            w.usize(0).unwrap();
+            w.usize(b).unwrap();
+            w.f64(ratio).unwrap();
+            w.usize(0).unwrap();
+            assert!(load(&w.finish()).is_none());
+        }
+        let mut w = Writer::new(TAG);
+        w.usize(u32::MAX as usize).unwrap();
+        assert!(load(&w.finish()).is_none());
+    }
+}

@@ -24,7 +24,8 @@ To build the viewer directory from the repository root after compiling Wasm, run
 
 ```sh
 mkdir -p dist
-cp LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+cargo run --locked --example checkpoint -- save target/native.bin
+cp target/native.bin LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
 ```
 
 With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
@@ -85,6 +86,31 @@ Run `node crank.mjs > crank.csv` in the package for one complete revolution of a
 - `addGear(a, b, axisA, axisB, ratio)` on a rigid system constrains projected angular velocities to ωB = ratio × ωA. Use world axes at assembly. The signed ratio represents an ideal transmission with no tooth geometry or phase correction.
 - Motors and gears return joint handles. Use `setMotorSpeed(handle, speed)` before stepping to change a motor target. After stepping, `driveReaction(handle)` reports the signed effort on B in N or N·m along its positive drive direction. Discard handles on reset.
 - `await createPid(source, kp, ki, kd)` provides `update(error, time)`, `terms()`, `setGains(kp, ki, kd)` and `reset()`. Supply absolute simulation time in seconds. Repeated times reuse the previous output, initially zero. A backward timestamp clears the history. The three weighted terms use trapezoidal integration and a backward difference. Apply actuator limits separately.
+
+### Save and resume
+
+Run `node resume.mjs replay.bin > replay.csv` in the extracted package. The example reads the bundled native checkpoint, advances a motor and pendulum from 1.2 to 1.5 seconds in Wasm, and saves the result with a pending torque. Choose a new output filename each time or omit it to print only the CSV.
+
+```js
+const saved = world.checkpoint();
+const branch = await createSystem(source);
+branch.restore(saved);
+branch.step(0.001);
+```
+
+- Standalone rigid systems, shaft trains and PID controllers provide `checkpoint()` and `restore(bytes)`. The returned Uint8Array is an independent copy. Restore replaces the entire model and its state after validation. Use body, joint, shaft and link IDs from the saved model. Invalid data throws a RangeError and leaves the instance unchanged.
+- Rigid snapshots include joints, drives, winding history, pending loads, contact settings and previous drive reactions. Saving a rigid system temporarily rebuilds a second system to validate the file. Shaft snapshots preserve the unloaded phases and clutch settings. PID snapshots retain gains, integral history and cached output.
+- On the Wasm granular backend, use `const replay = await resumeDem(source, grains.checkpoint())` after the current batch finishes. The checkpoint includes parameters and wall reactions. The separate `snapshot()` method returns only particle coordinates and velocities. WebGPU and coupled simulations have no checkpoint API for their full state.
+- Native Rust provides `checkpoint` and `from_checkpoint` on `physics::System`, `dem::Dem` and `controller::Pid`. Use `shaft::checkpoint::save` and `shaft::checkpoint::load` for trains. The Rust port uses a versioned little-endian binary format distinct from C++ Chrono's ASCII checkpoints. A CRC-32 detects accidental damage. Use trusted checkpoint sources because the checksum does not authenticate files.
+- To verify the exchange from the repository root after building Wasm, run
+
+```sh
+cargo run --locked --example checkpoint -- save target/native.bin
+node rust/tests/checkpoint.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm target/native.bin target/wasm.bin
+cargo run --locked --example checkpoint -- verify target/wasm.bin
+```
+
+The final command checks the returned state and another 80 native steps against an uninterrupted reference. Cross-platform trigonometric rounding can produce small differences.
 
 ### Truss analysis
 

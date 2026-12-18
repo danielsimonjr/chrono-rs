@@ -433,6 +433,8 @@ pub(crate) fn project(
     Ok(reactions)
 }
 
+mod checkpoint;
+
 #[cfg(test)]
 mod tests {
     use super::*;

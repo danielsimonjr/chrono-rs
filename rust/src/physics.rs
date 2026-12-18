@@ -480,6 +480,8 @@ impl System {
     }
 }
 
+mod checkpoint;
+
 #[cfg(test)]
 mod tests {
     use super::*;

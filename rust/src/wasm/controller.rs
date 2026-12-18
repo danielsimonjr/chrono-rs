@@ -2,7 +2,7 @@ use crate::controller::Pid;
 use std::cell::RefCell;
 
 thread_local! {
-    static PID: RefCell<Pid> = RefCell::new(Pid::default());
+    pub(super) static PID: RefCell<Pid> = RefCell::new(Pid::default());
 }
 
 #[no_mangle]

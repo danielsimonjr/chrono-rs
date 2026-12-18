@@ -176,6 +176,8 @@ impl Drive {
     }
 }
 
+mod checkpoint;
+
 #[cfg(test)]
 mod tests {
     use super::*;
