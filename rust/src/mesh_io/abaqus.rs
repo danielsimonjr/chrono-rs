@@ -302,6 +302,32 @@ mod tests {
     }
 
     #[test]
+    fn electrostatics_electrodes_survive_both_import_orders() {
+        // Use the original deck, including the embedded NUL in its material
+        // header. The electrostatics demo prescribes 0 V and 21 V on these sets.
+        let input = include_str!("../../../data/fea/electrostatics.INP");
+        let linear = MeshData::abaqus(input).unwrap();
+        assert_eq!(linear.points.len(), 4572);
+        assert_eq!(linear.tetrahedra.len(), 23745);
+        assert_eq!(linear.sets["NSET1"].len(), 4572);
+        assert_eq!(linear.sets["IMPV1"].len(), 669);
+        assert_eq!(linear.sets["IMPV2"].len(), 148);
+
+        let quadratic = MeshData::abaqus_quadratic(input).unwrap();
+        assert_eq!(quadratic.points.len(), 34147);
+        assert_eq!(quadratic.quadratic.len(), 23745);
+        assert_eq!(quadratic.sets["NSET1"].len(), 34147);
+        assert_eq!(quadratic.sets["IMPV1"].len(), 2670);
+        assert_eq!(quadratic.sets["IMPV2"].len(), 586);
+
+        for mesh in [&linear, &quadratic] {
+            assert!(mesh.sets["IMPV1"]
+                .iter()
+                .all(|id| mesh.sets["IMPV2"].binary_search(id).is_err()));
+        }
+    }
+
+    #[test]
     fn malformed_records_and_unbounded_ranges() {
         for tail in [
             "30,1,1,1",

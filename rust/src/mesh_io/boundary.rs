@@ -261,13 +261,55 @@ impl MeshData {
             return Err(Error::new(0, "non-finite pressure"));
         }
         let mut forces = vec![Vec3::ZERO; self.points.len()];
+        self.integrate_quadratic(faces, |face, shape, area, weight| {
+            for (id, value) in face.into_iter().zip(shape) {
+                forces[id] += area * (-pressure * weight * value);
+            }
+        })?;
+        if forces.iter().any(|f| !f.is_finite()) {
+            return Err(Error::new(0, "pressure force overflow"));
+        }
+        Ok(forces)
+    }
+
+    /// Integrate uniform scalar flux over six-node triangles. Positive flux
+    /// enters the body regardless of winding. The six-point rule samples
+    /// the true local area, approximating the integral on curved surfaces.
+    /// On a triangle with edge nodes at the midpoints, the three midside nodes each receive one third
+    /// of the total source and the corners receive zero.
+    pub fn quadratic_surface_flux(
+        &self,
+        faces: &[[usize; 6]],
+        flux: f64,
+    ) -> Result<Vec<f64>, Error> {
+        if !flux.is_finite() {
+            return Err(Error::new(0, "non-finite flux"));
+        }
+        let mut sources = vec![0.0; self.points.len()];
+        self.integrate_quadratic(faces, |face, shape, area, weight| {
+            let power = area.norm() * (flux * weight);
+            for (id, value) in face.into_iter().zip(shape) {
+                sources[id] += power * value;
+            }
+        })?;
+        if sources.iter().any(|s| !s.is_finite()) {
+            return Err(Error::new(0, "surface flux overflow"));
+        }
+        Ok(sources)
+    }
+
+    fn integrate_quadratic(
+        &self,
+        faces: &[[usize; 6]],
+        mut add: impl FnMut([usize; 6], [f64; 6], Vec3, f64),
+    ) -> Result<(), Error> {
         let mut seen = BTreeSet::new();
         let mut mids = Midpoints::default();
         for &face in faces {
             let p = coordinates(self, face)?;
             let [a, b, c, ab, bc, ca] = face;
             if !seen.insert(sorted([a, b, c])) {
-                return Err(Error::new(0, "duplicate pressure face"));
+                return Err(Error::new(0, "duplicate surface face"));
             }
             mids.insert(a, b, ab)?;
             mids.insert(b, c, bc)?;
@@ -277,7 +319,7 @@ impl MeshData {
             if !size.is_finite()
                 || size <= 16. * f64::EPSILON * (p[1] - p[0]).norm() * (p[2] - p[0]).norm()
             {
-                return Err(Error::new(0, "degenerate pressure face"));
+                return Err(Error::new(0, "degenerate surface face"));
             }
             let normal = normal / size;
             // Repeated barycentric coordinate and weight on a triangle
@@ -290,18 +332,13 @@ impl MeshData {
                 for bary in [[v, u, u], [u, v, u], [u, u, v]] {
                     let (shape, area) = quadratic_sample(&p, bary);
                     if !area.is_finite() || area.dot(normal) <= 16. * f64::EPSILON * size {
-                        return Err(Error::new(0, "folded or degenerate pressure face"));
+                        return Err(Error::new(0, "folded or degenerate surface face"));
                     }
-                    for (id, value) in face.into_iter().zip(shape) {
-                        forces[id] += area * (-pressure * w * value);
-                        if !forces[id].is_finite() {
-                            return Err(Error::new(0, "pressure force overflow"));
-                        }
-                    }
+                    add(face, shape, area, w);
                 }
             }
         }
-        Ok(forces)
+        Ok(())
     }
 
     /// Assemble consistent nodal forces for uniform pressure on oriented
@@ -313,28 +350,55 @@ impl MeshData {
             return Err(Error::new(0, "non-finite pressure"));
         }
         let mut forces = vec![Vec3::ZERO; self.points.len()];
+        self.integrate_linear(faces, |id, cross, _| {
+            forces[id] += cross * (-pressure / 6.);
+        })?;
+        if forces.iter().any(|f| !f.is_finite()) {
+            return Err(Error::new(0, "pressure force overflow"));
+        }
+        Ok(forces)
+    }
+
+    /// Integrate a uniform scalar flux per unit area over linear triangles.
+    /// Positive flux enters the body regardless of winding. A heat flux in
+    /// W/m² and coordinates in m give a vector of nodal powers in W.
+    pub fn surface_flux(&self, faces: &[[usize; 3]], flux: f64) -> Result<Vec<f64>, Error> {
+        if !flux.is_finite() {
+            return Err(Error::new(0, "non-finite flux"));
+        }
+        let mut sources = vec![0.0; self.points.len()];
+        self.integrate_linear(faces, |id, _, area2| {
+            sources[id] += area2 * (flux / 6.);
+        })?;
+        if sources.iter().any(|s| !s.is_finite()) {
+            return Err(Error::new(0, "surface flux overflow"));
+        }
+        Ok(sources)
+    }
+
+    fn integrate_linear(
+        &self,
+        faces: &[[usize; 3]],
+        mut add: impl FnMut(usize, Vec3, f64),
+    ) -> Result<(), Error> {
         let mut seen = BTreeSet::new();
         for &face in faces {
             if !seen.insert(sorted(face)) {
-                return Err(Error::new(0, "duplicate pressure face"));
+                return Err(Error::new(0, "duplicate surface face"));
             }
             let [a, b, c] = coordinates(self, face)?;
             let (u, v) = (b - a, c - a);
             let cross = u.cross(v);
             let area2 = cross.norm();
             if !area2.is_finite() || area2 <= 16. * f64::EPSILON * u.norm() * v.norm() {
-                return Err(Error::new(0, "degenerate pressure face"));
+                return Err(Error::new(0, "degenerate surface face"));
             }
             // The integral of each linear shape function is area / 3.
-            let nodal = cross * (-pressure / 6.);
             for id in face {
-                forces[id] += nodal;
-                if !forces[id].is_finite() {
-                    return Err(Error::new(0, "pressure force overflow"));
-                }
+                add(id, cross, area2);
             }
         }
-        Ok(forces)
+        Ok(())
     }
 }
 
@@ -512,5 +576,70 @@ mod tests {
             .quadratic_pressure_load(&[[0, 1, 2, 5, 6, 99]], 1.)
             .is_err());
         assert!(mesh.quadratic_pressure_load(&[face], f64::NAN).is_err());
+    }
+
+    #[test]
+    fn linear_flux_conserves_total_power_independent_of_winding() {
+        let mesh = pair();
+        let power = mesh.surface_flux(&[[0, 1, 2], [0, 1, 3]], 12.).unwrap();
+        assert_eq!(power, [4., 4., 2., 2., 0.]);
+        assert_eq!(power.iter().sum::<f64>(), 12.);
+        let cooling = mesh.surface_flux(&[[0, 2, 1], [3, 1, 0]], -12.).unwrap();
+        for (a, b) in power.iter().zip(cooling) {
+            assert_eq!(*a, -b);
+        }
+        let faces = mesh.boundary().unwrap();
+        let total: f64 = mesh.surface_flux(&faces, 3.).unwrap().iter().sum();
+        assert!((total - 3. * (2. + 3_f64.sqrt())).abs() < 1e-12);
+        assert!(mesh.surface_flux(&[[0, 1, 2], [2, 1, 0]], 1.).is_err());
+        assert!(mesh.surface_flux(&[[0, 1, 0]], 1.).is_err());
+        assert!(mesh.surface_flux(&[], f64::NAN).is_err());
+    }
+
+    #[test]
+    fn quadratic_flux_matches_linear_total_on_straight_faces() {
+        let mesh = quadratic_pair();
+        let face = [0, 1, 2, 5, 6, 7];
+        let sources = mesh.quadratic_surface_flux(&[face], 12.).unwrap();
+        for &power in &sources[..3] {
+            assert!(power.abs() < 1e-12);
+        }
+        for &power in &sources[5..8] {
+            assert!((power - 2.).abs() < 1e-12);
+        }
+        let faces = mesh.quadratic_boundary().unwrap();
+        let total: f64 = mesh
+            .quadratic_surface_flux(&faces, -3.)
+            .unwrap()
+            .iter()
+            .sum();
+        assert!((total + 3. * (2. + 3_f64.sqrt())).abs() < 1e-12);
+        assert!(mesh.quadratic_surface_flux(&[face, face], 1.).is_err());
+        assert!(mesh.quadratic_surface_flux(&[face], f64::INFINITY).is_err());
+        assert!(mesh
+            .quadratic_surface_flux(&[[0, 1, 2, 0, 6, 7]], 1.)
+            .is_err());
+    }
+
+    #[test]
+    fn curved_flux_uses_local_area_and_ignores_winding() {
+        let mut mesh = quadratic_pair();
+        // z = k x²/2, area = integral from 0 to 1 of (1-x) sqrt(1+k² x²).
+        let k: f64 = 0.2;
+        mesh.points[1].z = k / 2.;
+        mesh.points[5].z = k / 8.;
+        mesh.points[6].z = k / 8.;
+        let end = (1. + k * k).sqrt();
+        let area = (end + k.asinh() / k) / 2. - (end.powi(3) - 1.) / (3. * k * k);
+        let heating = mesh
+            .quadratic_surface_flux(&[[0, 1, 2, 5, 6, 7]], 1.)
+            .unwrap();
+        let cooling = mesh
+            .quadratic_surface_flux(&[[0, 2, 1, 7, 6, 5]], -1.)
+            .unwrap();
+        assert!((heating.iter().sum::<f64>() - area).abs() < 1e-8);
+        for (a, b) in heating.iter().zip(cooling) {
+            assert!((a + b).abs() < 1e-12);
+        }
     }
 }

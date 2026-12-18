@@ -25,7 +25,7 @@ To build the viewer directory from the repository root after compiling Wasm, run
 ```sh
 mkdir -p dist
 cargo run --locked --example checkpoint -- save target/native.bin
-cp target/native.bin rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+cp target/native.bin data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
 ```
 
 With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
@@ -179,7 +179,30 @@ const output = grid.vtk({ displacement });
 - `"abaqus10"` preserves C3D10 or DC3D10 connectivity. Each cell lists four corners followed by nodes on edges 01, 12, 20, 03, 13, 23. Each outward face has three corners and three edge nodes. Pressure integration uses the local normal and the quadratic basis. The importer checks corner geometry. Assembly checks for folded mappings at nodes, centroid and integration points. These samples can miss folds elsewhere.
 - `grid.solveStatic` uses sparse conjugate gradients for homogeneous small-strain elasticity. Provide fixed node IDs that eliminate rigid motion on every component and a three-component load for every point. The defaults are a relative residual tolerance of 1e-9 and 5,000 iterations. The returned vectors include zero displacement at fixed points. Memory and convergence limit model size.
 - `node tire-static.mjs > tire.vtk` runs a larger example with the bundled HMMWV geometry. Some cells in the original file reverse orientation near corners. This example explicitly selects `"abaqus10-straight"` to move each edge node to the midpoint on an in-memory copy, preserving quadratic displacement interpolation. It clamps BC_CONN nodes and applies 1,000 Pa on BC_INT faces. The assumed homogeneous material has Young’s modulus 100 MPa and Poisson ratio 0.3. This simplified example demonstrates the numerical solver and does not predict actual tire performance.
-- Rust provides `MeshData::abaqus_quadratic`, `straighten_edges`, `quadratic_boundary` and `quadratic_pressure_load`. The `tetra10` module implements static, stiffness, mass and stress calculations. The formulations use reference geometry and small strains, without corotational updates. DC3D10 import reads geometry only. The heat solver still requires four-node cells.
+- Rust provides `MeshData::abaqus_quadratic`, `straighten_edges`, `quadratic_boundary` and `quadratic_pressure_load`. The `tetra10` module implements static, stiffness, mass and stress calculations. The formulations use reference geometry and small strains, without corotational updates.
+
+### Heat flow and electrostatics
+
+Use `grid.solveField` on imported four- or ten-node tetrahedra. Supply materials and loads explicitly. The importer ignores Abaqus step and material definitions. The separate `createThermalMesh` API still uses four-node cells.
+
+- Run `node electrostatics.mjs > electrostatics.vtk` to reproduce the geometry and boundary conditions in Chrono’s electrostatics demo. It uses the corner nodes of the DC3D10 mesh, unit permittivity and electrodes at 0 and 21 V. The script checks charge balance and compares field energy with half the product of voltage and electrode charge. Use `node electrostatics.mjs --quadratic > quadratic-field.vtk` to retain all 34,147 nodes and compare the effect of element order.
+- Run `node heating.mjs > heating.vtk` to heat a quadratic unit cube from 300 K with an inward flux of 4 W/m² at the top and a fixed base at 300 K. After 150 backward Euler steps the script checks the temperature against the steady solution 300 + 2z K.
+
+```js
+const prescribed = new Map(grid.sets.get("BASE").map(i => [i, 300]));
+const sources = grid.surfaceFlux(topFaces, 4);
+const previous = new Float64Array(grid.points.length).fill(300);
+const { values, reactions } = grid.solveField({
+    coefficient: 2, capacity: 4, prescribed, sources, previous, dt: 0.1
+});
+const vtk = grid.fieldVtk(values, "temperature_K", "heat_flux_W_m2", -2);
+```
+
+- Use a uniform positive `coefficient` for conductivity in W/(m·K) or permittivity in F/m. For transient heat flow, supply positive volumetric heat capacity in J/(m³·K), previous nodal temperatures and a time step in seconds. Pass the returned `values` as the next step’s `previous`. The mesh caches the most recent material matrices.
+- Omit `previous` and `dt` for steady problems. Prescribe at least one value per connected component using zero-based node indices. Optional `sources` are integrated nodal loads in W or C. `surfaceFlux` integrates a uniform flux over selected faces, positive inward for either winding. Solver defaults are `tolerance: 1e-9` and `maxIterations: 5000`.
+- `reactions` gives the additional nodal loads needed to enforce prescribed values. The returned `energy` is half the quadratic form of the conductivity or permittivity matrix. This represents electrostatic energy in joules. For heat flow, stored heat depends on the capacity matrix instead.
+- `grid.gradients(values, bary)` samples each cell at the specified four barycentric coordinates, defaulting to its centroid. `fieldVtk` writes point values and scaled centroid gradients. Its default scale of −1 gives the electric field. Use negative conductivity for heat flux.
+- Native Rust exposes `field::Field::new`, `Field::solve`, `diffusion::gradient` and the `MeshData` methods `surface_flux`, `quadratic_surface_flux` and `field_vtk`.
 
 ### Natural frequencies and transient motion
 

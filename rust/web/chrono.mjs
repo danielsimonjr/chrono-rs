@@ -926,9 +926,9 @@ export async function createSeatLogger(source, dt = 0.001) {
 // Returned arrays are copies of the reference mesh.
 export async function parseMesh(source, format, text, elements) {
     const kind = ["tetgen", "abaqus", "medit", "abaqus10", "abaqus10-straight"].indexOf(format);
-    check(kind >= 0 && typeof text === "string" && !text.includes("\0"));
+    check(kind >= 0 && typeof text === "string");
     if (kind === 0) {
-        check(typeof elements === "string" && !elements.includes("\0"));
+        check(!text.includes("\0") && typeof elements === "string" && !elements.includes("\0"));
         text += "\0" + elements;
     } else check(elements === undefined);
     const wasm = await geometryInput(source, text);
@@ -964,18 +964,69 @@ export async function parseMesh(source, format, text, elements) {
         const [size, count] = take(2);
         sets.set(decoder.decode(Uint8Array.from(take(size))), Array.from(take(count)));
     }
+    function faceInput(faces) {
+        check(Array.isArray(faces));
+        const values = [];
+        for (const face of faces) {
+            check(face?.length === faceSize);
+            for (const id of face) values.push(index(id, n));
+        }
+        input(values);
+    }
     return {
         points, tetrahedra, triangles, sets,
         boundary() { return rows(result(wasm.mesh_boundary()), faceSize); },
         pressureLoad(faces, pressure) {
-            check(Array.isArray(faces) && Number.isFinite(pressure));
-            const values = [];
-            for (const face of faces) {
-                check(face?.length === faceSize);
-                for (const id of face) values.push(index(id, n));
-            }
-            input(values);
+            check(Number.isFinite(pressure));
+            faceInput(faces);
             return rows(result(wasm.mesh_pressure(pressure)), 3);
+        },
+        surfaceFlux(faces, flux) {
+            check(Number.isFinite(flux));
+            faceInput(faces);
+            return result(wasm.mesh_flux(flux));
+        },
+        solveField({ coefficient, capacity = 0, prescribed = new Map(), sources,
+                     previous, dt, tolerance = 1e-9, maxIterations = 5000 }) {
+            check(nt > 0 && [coefficient, capacity, tolerance].every(Number.isFinite));
+            check(coefficient > 0 && capacity >= 0 && tolerance > 0 && tolerance < 1);
+            check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 0xffffffff);
+            const transient = previous !== undefined;
+            if (transient) {
+                check(capacity > 0 && previous?.length === n && Number.isFinite(dt) && dt > 0);
+            } else check(dt === undefined);
+            check(prescribed instanceof Map);
+            const data = new Float64Array(n * (transient ? 4 : 3));
+            for (const [i, value] of prescribed) {
+                check(Number.isFinite(value));
+                data[index(i, n)] = 1;
+                data[n + i] = value;
+            }
+            if (sources !== undefined) {
+                check(sources?.length === n && Array.from(sources).every(Number.isFinite));
+                data.set(sources, 2 * n);
+            }
+            if (transient) {
+                check(Array.from(previous).every(Number.isFinite));
+                data.set(previous, 3 * n);
+            }
+            input(data);
+            const solved = result(wasm.field_solve(coefficient, capacity, dt ?? 0, tolerance, maxIterations));
+            return { energy: solved[0], values: solved.subarray(1, n + 1), reactions: solved.subarray(n + 1) };
+        },
+        gradients(values, bary = [0.25, 0.25, 0.25, 0.25]) {
+            check(nt > 0 && values?.length === n && bary?.length === 4 && Array.from(bary).every(Number.isFinite));
+            input(values);
+            return rows(result(wasm.field_gradients(...bary)), 3);
+        },
+        fieldVtk(values, scalar, vectorName, scale = -1) {
+            check(nt > 0 && values?.length === n && Number.isFinite(scale));
+            check([scalar, vectorName].every(name => typeof name === "string" && !name.includes("\0")));
+            writeText(wasm, scalar + "\0" + vectorName);
+            input(values);
+            const size = wasm.field_vtk(scale);
+            if (size < 0) throw new RangeError(message(-size));
+            return message(size);
         },
         ...(order === 10 ? {
             solveStatic({ young, poisson, fixed, loads, tolerance = 1e-9, maxIterations = 5000 }) {

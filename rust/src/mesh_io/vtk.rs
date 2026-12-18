@@ -12,6 +12,42 @@ fn vectors(out: &mut String, values: &[Vec3]) {
 }
 
 impl MeshData {
+    /// Write a nodal scalar and a scaled centroid gradient per volume cell.
+    /// Use -1 for the electric field or negative conductivity for heat flux.
+    pub fn field_vtk(
+        &self,
+        values: &[f64],
+        scalar: &str,
+        vector: &str,
+        scale: f64,
+    ) -> Result<String, Error> {
+        if !self.triangles.is_empty()
+            || vector.is_empty()
+            || !vector
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            || !scale.is_finite()
+        {
+            return Err(Error::new(
+                0,
+                "expected a volume mesh, valid vector name and finite scale",
+            ));
+        }
+        let mut out = self.vtk(None, Some((scalar, values)))?;
+        let cells = self.tetrahedra.len() + self.quadratic.len();
+        writeln!(out, "CELL_DATA {cells}\nVECTORS {vector} double").unwrap();
+        for cell in 0..cells {
+            let g = crate::diffusion::gradient(self, values, cell, [0.25; 4])
+                .map_err(|_| Error::new(0, "invalid scalar gradient"))?
+                * scale;
+            if !g.is_finite() {
+                return Err(Error::new(0, "nonfinite cell vector"));
+            }
+            vectors(&mut out, &[g]);
+        }
+        Ok(out)
+    }
+
     /// Write an ASCII VTK 3.0 unstructured grid. Coordinates remain in the
     /// reference configuration. Use the optional displacement point field
     /// to warp the mesh in a viewer. Named node sets are omitted.

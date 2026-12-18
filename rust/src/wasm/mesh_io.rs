@@ -1,5 +1,6 @@
 //! Each loader owns its compact mesh. Numeric arrays cross the Wasm boundary
 //! in bulk. The shared byte buffer carries source text, diagnostics and VTK.
+mod field;
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::Vec3,
@@ -79,6 +80,7 @@ pub extern "C" fn mesh_parse(kind: u32) -> i32 {
         out.len() as i32
     });
     MODEL.with(|slot| slot.replace(mesh));
+    field::clear();
     len
 }
 

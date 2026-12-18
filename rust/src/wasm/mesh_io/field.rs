@@ -1,0 +1,138 @@
+//! One cached pair of material matrices per imported mesh. The caller owns
+//! the previous field, so it can branch or retry a failed transient step.
+use super::{read_faces, text, DATA, MODEL};
+use crate::{diffusion, field::Field};
+use std::cell::RefCell;
+
+struct Cache {
+    coefficient: f64,
+    capacity: f64,
+    field: Field,
+}
+
+thread_local! {
+    static CACHE:RefCell<Option<Cache>> = const {RefCell::new(None)};
+}
+
+pub(super) fn clear() {
+    CACHE.with(|slot| slot.replace(None));
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_flux(flux: f64) -> i32 {
+    MODEL.with_borrow(|mesh| {
+        DATA.with_borrow_mut(|data| {
+            let result = if mesh.quadratic.is_empty() {
+                read_faces(data).and_then(|faces| mesh.surface_flux(&faces, flux))
+            } else {
+                read_faces(data).and_then(|faces| mesh.quadratic_surface_flux(&faces, flux))
+            };
+            match result {
+                Ok(load) => {
+                    *data = load;
+                    data.len() as i32
+                }
+                Err(e) => -text(e.to_string()),
+            }
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn field_solve(
+    coefficient: f64,
+    capacity: f64,
+    dt: f64,
+    tolerance: f64,
+    iterations: usize,
+) -> i32 {
+    MODEL.with_borrow(|mesh| {
+        CACHE.with_borrow_mut(|cache| {
+            DATA.with_borrow_mut(|data| {
+                let n = mesh.points.len();
+                if n == 0 || data.len() != n * if dt == 0. { 3 } else { 4 } {
+                    return -text("invalid field vector length".into());
+                }
+                if !cache
+                    .as_ref()
+                    .is_some_and(|c| c.coefficient == coefficient && c.capacity == capacity)
+                {
+                    let field = match Field::new(mesh, coefficient, capacity) {
+                        Ok(field) => field,
+                        Err(e) => return -text(format!("field assembly failed: {e:?}")),
+                    };
+                    *cache = Some(Cache {
+                        coefficient,
+                        capacity,
+                        field,
+                    });
+                }
+                let mut fixed = Vec::with_capacity(n);
+                for i in 0..n {
+                    fixed.push(match data[i] {
+                        0. => None,
+                        1. => Some(data[n + i]),
+                        _ => return -text("invalid constraint flag".into()),
+                    });
+                }
+                let previous = (dt != 0.).then_some((&data[3 * n..], dt));
+                let solved = cache.as_ref().unwrap().field.solve(
+                    &fixed,
+                    &data[2 * n..3 * n],
+                    previous,
+                    tolerance,
+                    iterations,
+                );
+                match solved {
+                    Ok(solution) => {
+                        data.clear();
+                        data.push(solution.energy);
+                        data.extend(solution.values);
+                        data.extend(solution.reactions);
+                        data.len() as i32
+                    }
+                    Err(e) => -text(format!("field solve failed: {e:?}")),
+                }
+            })
+        })
+    })
+}
+
+/// Evaluate each cell at the same reference position, in mesh order.
+#[no_mangle]
+pub extern "C" fn field_gradients(a: f64, b: f64, c: f64, d: f64) -> i32 {
+    MODEL.with_borrow(|mesh| {
+        DATA.with_borrow_mut(|data| {
+            let cells = mesh.tetrahedra.len() + mesh.quadratic.len();
+            let mut out = Vec::with_capacity(3 * cells);
+            for i in 0..cells {
+                match diffusion::gradient(mesh, data, i, [a, b, c, d]) {
+                    Ok(g) => out.extend([g.x, g.y, g.z]),
+                    Err(e) => return -text(format!("field gradient at cell {i} failed: {e:?}")),
+                }
+            }
+            *data = out;
+            data.len() as i32
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn field_vtk(scale: f64) -> i32 {
+    use super::{Error, INPUT};
+    let result = MODEL.with_borrow(|mesh| {
+        DATA.with_borrow(|values| {
+            INPUT.with_borrow(|bytes| {
+                let (scalar, vector) = std::str::from_utf8(bytes)
+                    .ok()
+                    .and_then(|s| s.split_once('\0'))
+                    .ok_or(Error::new(0, "invalid field names"))?;
+                mesh.field_vtk(values, scalar, vector, scale)
+            })
+        })
+    });
+    match result {
+        Ok(s) => text(s),
+        Err(e) => -text(e.to_string()),
+    }
+}

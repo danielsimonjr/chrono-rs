@@ -1,9 +1,9 @@
 name: Rust and WebAssembly
 on:
   push:
-    paths: ['rust/**', 'data/fea/beam.*', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
   pull_request:
-    paths: ['rust/**', 'data/fea/beam.*', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
 permissions:
   contents: read
 jobs:
@@ -27,7 +27,7 @@ jobs:
       - name: Prepare standalone package
         run: |
           mkdir dist
-          cp target/native.bin rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+          cp target/native.bin data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
           cd dist
           node test.mjs chrono_rs.wasm
           node lane-change.mjs > ../trajectory.csv
@@ -39,6 +39,9 @@ jobs:
           node compression.mjs > ../compression.vtk
           node quadratic.mjs > ../quadratic.vtk
           node tire-static.mjs > ../tire.vtk
+          node electrostatics.mjs > ../electrostatics.vtk
+          node electrostatics.mjs --quadratic > ../quadratic-field.vtk
+          node heating.mjs > ../heating.vtk
           node resume.mjs ../target/replay.bin > ../replay.csv
           cmp ../target/wasm.bin ../target/replay.bin
       - uses: actions/upload-artifact@v4
