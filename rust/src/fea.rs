@@ -1,4 +1,4 @@
-//! Three-dimensional pin-jointed trusses, following src/chrono/fea/ChElementBar.cpp.
+//! Three-dimensional trusses and linear tetrahedra, following src/chrono/fea/ChElementBar.cpp.
 //! Bars carry axial tension and compression with stiffness-proportional damping.
 //! All quantities use SI units. No bending stiffness or rotational DOFs are present.
 
@@ -8,6 +8,7 @@ use crate::math::Vec3;
 pub enum Error {
     InvalidNode,
     InvalidBar,
+    InvalidTetra,
     InvalidStep,
     MasslessNode,
     DegenerateBar,
@@ -18,9 +19,10 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::InvalidNode => "unknown node",
+            Self::InvalidTetra => "unknown or invalid solid element",
             Self::InvalidBar => "unknown bar or invalid bar properties",
             Self::InvalidStep => "time must advance by a finite positive amount",
-            Self::MasslessNode => "a free node requires a connected bar",
+            Self::MasslessNode => "a free node requires a connected element",
             Self::DegenerateBar => "coincident endpoints have no axial direction",
             Self::NonFinite => "non-finite mesh state or load",
         })
@@ -37,7 +39,7 @@ pub struct Node {
     /// Persistent external force, excluding gravity.
     pub load: Vec3,
     pub fixed: bool,
-    /// Half the mass of each connected bar, summed over the node.
+    /// Lumped contributions from all attached bars and tetrahedra.
     pub mass: f64,
 }
 
@@ -96,10 +98,23 @@ impl Bar {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct Solid {
+    pub ids: [usize; 4],
+    pub element: crate::tetra::Tetra,
+}
+
+impl Solid {
+    pub fn displacement(&self, nodes: &[Node]) -> [Vec3; 4] {
+        self.ids.map(|i| nodes[i].position - nodes[i].reference)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
     pub gravity: Vec3,
     pub(crate) nodes: Vec<Node>,
+    pub(crate) solids: Vec<Solid>,
     pub(crate) bars: Vec<Bar>,
     pub(crate) time: f64,
     forces: Vec<Vec3>,
@@ -186,6 +201,50 @@ impl Mesh {
         Ok(id)
     }
 
+    /// Add a four-node linear solid. Element IDs are independent of bar IDs.
+    pub fn add_tetra(
+        &mut self,
+        ids: [usize; 4],
+        density: f64,
+        young: f64,
+        poisson: f64,
+    ) -> Result<usize, Error> {
+        if ids.iter().any(|&i| i >= self.nodes.len()) {
+            return Err(Error::InvalidNode);
+        }
+        let element = crate::tetra::Tetra::new(
+            ids.map(|i| self.nodes[i].reference),
+            density,
+            young,
+            poisson,
+        )
+        .map_err(|_| Error::InvalidTetra)?;
+        let mass = element.nodal_mass();
+        if ids
+            .iter()
+            .any(|&i| !(self.nodes[i].mass + mass).is_finite())
+        {
+            return Err(Error::NonFinite);
+        }
+        for i in ids {
+            self.nodes[i].mass += mass;
+        }
+        let id = self.solids.len();
+        self.solids.push(Solid { ids, element });
+        Ok(id)
+    }
+
+    /// Small-strain Cauchy stress, ordered xx, yy, zz, xy, yz, xz.
+    pub fn tetra_stress(&self, id: usize) -> Result<[f64; 6], Error> {
+        let s = self.solids.get(id).ok_or(Error::InvalidTetra)?;
+        let stress = s.element.stress(s.displacement(&self.nodes));
+        if stress.iter().all(|v| v.is_finite()) {
+            Ok(stress)
+        } else {
+            Err(Error::NonFinite)
+        }
+    }
+
     pub fn set_load(&mut self, id: usize, load: Vec3) -> Result<(), Error> {
         if !load.is_finite() {
             return Err(Error::NonFinite);
@@ -244,6 +303,14 @@ impl Mesh {
             let internal = axis * state.force;
             self.forces[bar.a] += internal;
             self.forces[bar.b] -= internal;
+        }
+        for solid in &self.solids {
+            let forces = solid
+                .element
+                .internal_forces(solid.displacement(&self.nodes));
+            for (id, force) in solid.ids.into_iter().zip(forces) {
+                self.forces[id] += force;
+            }
         }
         self.next.clone_from(&self.nodes);
         for (node, &force) in self.next.iter_mut().zip(&self.forces) {

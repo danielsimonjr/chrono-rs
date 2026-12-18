@@ -1,0 +1,315 @@
+//! CPU weakly compressible SPH for equal-mass fluid particles in free space.
+//!
+//! Implements the laminar branch of `CfdCalcDvDt_D` in
+//! `src/chrono_fsi/sph/physics/SphForceWCSPH.cu`. Uses continuity to evolve
+//! density. Defaults to an isothermal equation of state and cubic spline.
+//! The caller selects a stable time step. No boundary markers, density
+//! diffusion, particle shifting or rigid body coupling are applied.
+
+use crate::{
+    math::Vec3,
+    neighbors::NeighborGrid,
+    sph::{Eos, Kernel},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Particle {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub density: f64,
+    pub pressure: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidStep,
+    InvalidGrid,
+    InvalidState,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Model {
+    kernel: Kernel,
+    eos: Eos,
+    base_pressure: f64,
+    h: f64,
+    mass: f64,
+    rest_density: f64,
+    sound_speed: f64,
+    viscosity: f64,
+    gravity: Vec3,
+}
+
+impl Model {
+    fn particle(self, position: Vec3, velocity: Vec3, density: f64) -> Option<Particle> {
+        let pressure = self.eos.pressure(
+            density,
+            self.rest_density,
+            self.sound_speed,
+            self.base_pressure,
+        );
+        (position.is_finite()
+            && velocity.is_finite()
+            && density > 0.
+            && density.is_finite()
+            && pressure.is_finite())
+        .then_some(Particle {
+            position,
+            velocity,
+            density,
+            pressure,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Rate {
+    velocity: Vec3,
+    acceleration: Vec3,
+    density_rate: f64,
+}
+
+// Retain stage buffers across steps, including the grid used for both passes.
+#[derive(Default, Debug)]
+struct Workspace {
+    grid: NeighborGrid,
+    positions: Vec<Vec3>,
+    rates: Vec<Rate>,
+}
+
+impl Workspace {
+    fn evaluate(&mut self, model: Model, particles: &[Particle]) -> Result<(), Error> {
+        self.positions.clear();
+        self.rates.clear();
+        for p in particles {
+            self.positions.push(p.position);
+            self.rates.push(Rate {
+                velocity: p.velocity,
+                acceleration: model.gravity,
+                density_rate: 0.,
+            });
+        }
+        let kernel = model.kernel;
+        let radius = kernel.support_radius(model.h);
+        let pairs = self
+            .grid
+            .pairs(&self.positions, radius)
+            .ok_or(Error::InvalidGrid)?;
+        for &(i, j) in pairs {
+            let a = particles[i];
+            let b = particles[j];
+            let r = a.position - b.position;
+            let v = a.velocity - b.velocity;
+            let grad = kernel.gradient(r, model.h);
+
+            // Reversing the pair changes both v and grad signs, so each
+            // particle gets the same density rate and opposite acceleration.
+            let drho = model.mass * v.dot(grad);
+            self.rates[i].density_rate += drho;
+            self.rates[j].density_rate += drho;
+
+            let pressure = a.pressure / a.density.powi(2) + b.pressure / b.density.powi(2);
+            // Chrono's default epsMinMarkersDis regularizes the viscous term.
+            let distance_sq = r.norm_squared() + 0.01 * model.h.powi(2);
+            let viscous =
+                8. * model.viscosity * r.dot(grad) / distance_sq / (a.density + b.density).powi(2);
+            let acceleration = model.mass * (viscous * v - pressure * grad);
+            self.rates[i].acceleration += acceleration;
+            self.rates[j].acceleration -= acceleration;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct Fluid {
+    model: Model,
+    particles: Vec<Particle>,
+    stage: Vec<Particle>,
+    workspace: Workspace,
+    time: f64,
+}
+
+impl Fluid {
+    /// Construct an empty system. Units are m, kg, kg/m³, m/s, Pa·s and m/s².
+    /// The smoothing length h gives a full support radius of 2h.
+    pub fn new(
+        h: f64,
+        mass: f64,
+        rest_density: f64,
+        sound_speed: f64,
+        viscosity: f64,
+        gravity: Vec3,
+    ) -> Option<Self> {
+        if ![h, mass, rest_density, sound_speed]
+            .into_iter()
+            .all(|x| x.is_finite() && x > 0.)
+            || !viscosity.is_finite()
+            || viscosity < 0.
+            || !gravity.is_finite()
+            || !Kernel::CubicSpline.support_radius(h).is_finite()
+        {
+            return None;
+        }
+        Some(Self {
+            model: Model {
+                kernel: Kernel::CubicSpline,
+                eos: Eos::Isothermal,
+                base_pressure: 0.,
+                h,
+                mass,
+                rest_density,
+                sound_speed,
+                viscosity,
+                gravity,
+            },
+            particles: Vec::new(),
+            stage: Vec::new(),
+            workspace: Workspace::default(),
+            time: 0.,
+        })
+    }
+
+    /// Select a kernel and pressure law before seeding the fluid.
+    /// A nonzero base pressure requires the Tait law.
+    pub fn configure(&mut self, kernel: Kernel, eos: Eos, base_pressure: f64) -> Result<(), Error> {
+        if !self.particles.is_empty()
+            || !kernel.support_radius(self.model.h).is_finite()
+            || !base_pressure.is_finite()
+            || (eos == Eos::Isothermal && base_pressure != 0.)
+        {
+            return Err(Error::InvalidState);
+        }
+        self.model.kernel = kernel;
+        self.model.eos = eos;
+        self.model.base_pressure = base_pressure;
+        Ok(())
+    }
+
+    /// Add a particle and return its stable zero-based index.
+    pub fn add_particle(&mut self, position: Vec3, velocity: Vec3, density: f64) -> Option<usize> {
+        let p = self.model.particle(position, velocity, density)?;
+        let index = self.particles.len();
+        self.particles.push(p);
+        Some(index)
+    }
+
+    pub fn particle(&self, i: usize) -> Option<&Particle> {
+        self.particles.get(i)
+    }
+
+    pub fn particles(&self) -> &[Particle] {
+        &self.particles
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    /// Explicit midpoint RK2. Evaluate velocity, acceleration and density
+    /// rate at the half step. Failed steps leave all particles and time intact.
+    pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.advance(dt, true)
+    }
+
+    /// First-order forward Euler, as in SphFluidDynamics::EulerStep.
+    pub fn step_euler(&mut self, dt: f64) -> Result<(), Error> {
+        self.advance(dt, false)
+    }
+
+    fn advance(&mut self, dt: f64, midpoint: bool) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        self.workspace.evaluate(self.model, &self.particles)?;
+        if midpoint {
+            self.write_stage(dt / 2.)?;
+            self.workspace.evaluate(self.model, &self.stage)?;
+        }
+        self.write_stage(dt)?;
+        std::mem::swap(&mut self.particles, &mut self.stage);
+        self.time = time;
+        Ok(())
+    }
+
+    fn write_stage(&mut self, dt: f64) -> Result<(), Error> {
+        self.stage.clear();
+        for (p, rate) in self.particles.iter().zip(&self.workspace.rates) {
+            self.stage.push(
+                self.model
+                    .particle(
+                        p.position + rate.velocity * dt,
+                        p.velocity + rate.acceleration * dt,
+                        p.density + rate.density_rate * dt,
+                    )
+                    .ok_or(Error::InvalidState)?,
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn midpoint_matches_free_fall_without_neighbors() {
+        let mut f = Fluid::new(1., 1., 1000., 20., 0., -10. * Vec3::Y).unwrap();
+        for x in [0., 3.] {
+            f.add_particle(x * Vec3::X, Vec3::ZERO, 1001.).unwrap();
+        }
+        f.step(0.5).unwrap();
+        for p in f.particles() {
+            assert_eq!(p.velocity, -5. * Vec3::Y);
+            assert_eq!(p.position.y, -1.25);
+            assert_eq!(p.pressure, 400.);
+        }
+    }
+
+    #[test]
+    fn euler_matches_pair_equations_at_one_smoothing_length() {
+        let mut f = Fluid::new(1., 2., 1., 3., 0.5, Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::ZERO, Vec3::X, 2.).unwrap();
+        f.add_particle(Vec3::X, -Vec3::X, 2.).unwrap();
+        f.step_euler(0.01).unwrap();
+        // At r=h=1, grad W(-X) = 3 X / (4 pi); the initial pressure is 9.
+        let g = 0.75 / std::f64::consts::PI;
+        let acceleration = -2. * g * (2. * 9. / 4. + 8. * 0.5 * 2. / (1.01 * 16.));
+        let a = f.particle(0).unwrap();
+        let b = f.particle(1).unwrap();
+        assert!((a.velocity.x - (1. + acceleration * 0.01)).abs() < 1e-12);
+        assert_eq!(a.velocity, -b.velocity);
+        assert!((a.density - (2. + 0.04 * g)).abs() < 1e-12);
+        assert_eq!(a.density, b.density);
+        assert_eq!(a.pressure, 9. * (a.density - 1.));
+    }
+
+    #[test]
+    fn viscosity_damps_shear_and_preserves_momentum() {
+        let mut f = Fluid::new(1., 1., 1., 1., 1., Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::ZERO, Vec3::Y, 1.).unwrap();
+        f.add_particle(Vec3::X, -Vec3::Y, 1.).unwrap();
+        f.step(0.01).unwrap();
+        let a = f.particle(0).unwrap();
+        let b = f.particle(1).unwrap();
+        assert!(a.velocity.norm() < 1.);
+        assert_eq!(a.velocity + b.velocity, Vec3::ZERO);
+    }
+
+    #[test]
+    fn invalid_density_rolls_back_and_allows_retry() {
+        let mut f = Fluid::new(1., 1., 1., 1., 0., Vec3::ZERO).unwrap();
+        assert!(f.add_particle(Vec3::ZERO, Vec3::ZERO, 0.).is_none());
+        f.add_particle(Vec3::ZERO, -Vec3::X, 1.).unwrap();
+        f.add_particle(Vec3::X, Vec3::X, 1.).unwrap();
+        let original = f.particles().to_vec();
+        assert_eq!(f.step(f64::NAN), Err(Error::InvalidStep));
+        assert_eq!(f.step(10.), Err(Error::InvalidState));
+        assert_eq!(f.particles(), original);
+        assert_eq!(f.time(), 0.);
+        f.step(0.01).unwrap();
+        assert_eq!(f.time(), 0.01);
+    }
+}

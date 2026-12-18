@@ -92,16 +92,22 @@ export async function createSystem(source, gravity = [0, 0, 0]) {
     };
 }
 
+function index(i, count) {
+    check(Number.isInteger(i) && i >= 0 && i < count);
+    return i;
+}
+
+function corners(ids, count) {
+    check(ids?.length === 4);
+    return Array.from(ids, i => index(i, count));
+}
+
 export async function createMesh(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
-    let nodes, bars;
-    const index = (i, count) => {
-        check(Number.isInteger(i) && i >= 0 && i < count);
-        return i;
-    };
+    let nodes, bars, solids;
     const reset = (g = [0, 0, 0]) => {
         check(wasm.mesh_reset(...vector(g)));
-        nodes = bars = 0;
+        nodes = bars = solids = 0;
     };
     reset(gravity);
     return {
@@ -117,6 +123,12 @@ export async function createMesh(source, gravity = [0, 0, 0]) {
             check(wasm.mesh_bar(index(a, nodes), index(b, nodes), area, density, young, damping) === bars);
             return bars++;
         },
+        addTetra(ids, { density, young, poisson }) {
+            check([density, young, poisson].every(Number.isFinite));
+            check(wasm.mesh_tetra(...corners(ids, nodes), density, young, poisson) === solids);
+            return solids++;
+        },
+        stress(i) { return sample(wasm.mesh_stress, 6, index(i, solids)); },
         setLoad(i, load) { check(wasm.mesh_load(index(i, nodes), ...vector(load))); },
         node(i) {
             index(i, nodes);
@@ -137,4 +149,71 @@ export async function createMesh(source, gravity = [0, 0, 0]) {
             check(wasm.mesh_step(dt, method === "implicit"));
         },
     };
+}
+
+export async function createFluid(source, {
+    h, mass, restDensity, soundSpeed, viscosity, gravity = [0, 0, 0],
+    kernel = "cubic", eos = "isothermal", basePressure = 0,
+}) {
+    const wasm = await instantiate(source);
+    check([h, mass, restDensity, soundSpeed, viscosity, basePressure].every(Number.isFinite));
+    check(wasm.fluid_init(h, mass, restDensity, soundSpeed, viscosity, ...vector(gravity),
+        ["cubic", "quadratic", "quintic", "wendland"].indexOf(kernel),
+        ["isothermal", "tait"].indexOf(eos), basePressure));
+    let count = 0;
+    return {
+        get time() { return wasm.fluid_time(); },
+        addParticle(position, velocity = [0, 0, 0], density = restDensity) {
+            check(Number.isFinite(density));
+            check(wasm.fluid_particle(...vector(position), ...vector(velocity), density) === count);
+            return count++;
+        },
+        particle(i) {
+            const data = sample(wasm.fluid_read, 8, index(i, count));
+            return { position: data.slice(0, 3), velocity: data.slice(3, 6), density: data[6], pressure: data[7] };
+        },
+        step(dt, method = "midpoint") {
+            check(Number.isFinite(dt) && ["midpoint", "euler"].includes(method));
+            check(wasm.fluid_step(dt, method === "euler"));
+        },
+    };
+}
+
+export async function createThermalMesh(source) {
+    const wasm = await instantiate(source);
+    let nodes = 0, elements = 0;
+    return {
+        addNode(position, temperature, fixed = false) {
+            check(Number.isFinite(temperature) && typeof fixed === "boolean");
+            check(wasm.heat_node(...vector(position), temperature, fixed) === nodes);
+            return nodes++;
+        },
+        addTetra(ids, { conductivity, density, specificHeat }) {
+            check([conductivity, density, specificHeat].every(Number.isFinite));
+            check(wasm.heat_tetra(...corners(ids, nodes), conductivity, density, specificHeat) === elements);
+            return elements++;
+        },
+        setPower(i, watts) { check(Number.isFinite(watts) && wasm.heat_power(index(i, nodes), watts)); },
+        solveSteady() { check(wasm.heat_steady()); },
+        step(dt) { check(Number.isFinite(dt) && wasm.heat_step(dt)); },
+        temperature(i) { return wasm.temperature(index(i, nodes)); },
+        heatFlux(i) { return sample(wasm.heat_flux, 3, index(i, elements)); },
+    };
+}
+
+export async function solveFrame(source, nodes, beams) {
+    const wasm = await instantiate(source);
+    for (const { position, fixed = false, force = [0, 0, 0], torque = [0, 0, 0] } of nodes) {
+        check(typeof fixed === "boolean");
+        wasm.frame_node(...vector(position), fixed, ...vector(force), ...vector(torque));
+    }
+    for (const { a, b, up, ea, gj, eiy, eiz } of beams) {
+        check([ea, gj, eiy, eiz].every(Number.isFinite));
+        wasm.frame_beam(index(a, nodes.length), index(b, nodes.length), ...vector(up), ea, gj, eiy, eiz);
+    }
+    check(wasm.frame_solve());
+    return nodes.map((_, i) => {
+        const data = sample(wasm.frame_read, 6, i);
+        return { translation: data.slice(0, 3), rotation: data.slice(3) };
+    });
 }

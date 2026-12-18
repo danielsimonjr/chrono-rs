@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem, createMesh } from "./chrono.mjs";
+import { createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -88,4 +88,52 @@ assert.throws(() => sys.drive(engine, cvt, 10, 0.5, "invalid"), RangeError);
 const tire = sys.tireContact(0.05, [4.2, 0, 0], 10, 0.8);
 near(tire.force[2], 29000);
 near(tire.moment[1], -435);
+
+const points = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const ids = [0, 1, 2, 3];
+mesh.reset();
+points.forEach((p, i) => mesh.addNode(p, i < 3));
+mesh.addTetra(ids, { density: 24, young: 6000, poisson: 0 });
+mesh.setLoad(3, [0, 0, 1]);
+mesh.solveStatic();
+near(mesh.stress(0)[2], 6);
+near(mesh.node(3).position[2], 1.001);
+assert.throws(() => mesh.stress(1), RangeError);
+
+const heat = await createThermalMesh(module);
+points.forEach((p, i) => heat.addNode(p, 20, i < 3));
+heat.addTetra(ids, { conductivity: 6, density: 4, specificHeat: 12 });
+heat.setPower(3, 12);
+heat.step(1);
+near(heat.temperature(3), 24);
+heat.solveSteady();
+near(heat.temperature(3), 32);
+near(heat.heatFlux(0)[2], -72);
+
+const frame = await solveFrame(module, [
+    { position: [0, 0, 0], fixed: true },
+    { position: [2, 0, 0], force: [0, -3, 0] },
+], [{ a: 0, b: 1, up: [0, 1, 0], ea: 1e6, gj: 100, eiy: 200, eiz: 400 }]);
+near(frame[1].translation[1], -0.02);
+near(frame[1].rotation[2], -0.015);
+
+const fluid = await createFluid(module, {
+    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001, gravity: [0, 0, -10],
+});
+fluid.addParticle([0, 0, 0], [0, 0, 0], 1001);
+fluid.addParticle([0.1, 0, 0], [0, 0, 0], 1001);
+fluid.step(0.0001);
+assert.ok(fluid.particle(0).velocity[0] < 0);
+near(fluid.particle(0).velocity[0], -fluid.particle(1).velocity[0]);
+near(fluid.particle(0).position[2], -5e-8);
+assert.throws(() => fluid.step(-0.1), RangeError);
+near(fluid.time, 0.0001);
+const params = { h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0 };
+const longRange = await createFluid(module, { ...params, kernel: "quintic", eos: "tait", basePressure: 10 });
+longRange.addParticle([0, 0, 0]);
+longRange.addParticle([0.25, 0, 0]);
+near(longRange.particle(0).pressure, 10);
+longRange.step(0.0001, "euler");
+assert.ok(longRange.particle(1).velocity[0] > 0);
+await assert.rejects(createFluid(module, { ...params, kernel: "unknown" }), RangeError);
 console.log("WebAssembly simulation checks passed");

@@ -60,6 +60,33 @@ Use SI units. Optional bar `damping` is the stiffness-proportional coefficient i
 
 `solveStatic()` computes linear displacements from the reference shape and zeros velocities. Restrain all mechanisms before solving. For dynamics, use `step(dt)` for explicit internal forces or `step(dt, "implicit")` for a single linearized implicit Euler step. The sparse solver requires a symmetric positive definite matrix. Buckling or insufficient supports can cause failure. Failed solves preserve the mesh state. Each mesh has its own clock and gravity, with no automatic rigid-body coupling.
 
+### Solids, heat transfer and beams
+
+All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. Use four distinct, noncoplanar nodes per tetrahedron.
+
+- A structural mesh can mix bars and tetrahedra. Call `mesh.addTetra([a,b,c,d], { density, young, poisson })` and read `mesh.stress(id)` in xx, yy, zz, xy, yz, xz order in Pa. Solid IDs are independent of bar IDs. The assembled model assumes small displacements. Rust also provides `Tetra::corotated` for evaluating a single element under large rotations.
+- `await createThermalMesh(source)` creates an independent heat model. Use `addNode(position, temperature, fixed)`, `addTetra(ids, { conductivity, density, specificHeat })` and `setPower(node, watts)`. Call `step(seconds)` for backward Euler or `solveSteady()` with at least one fixed temperature per connected component. Read `temperature(node)` and `heatFlux(element)` in W/m². Fixed temperatures are prescribed throughout the solve.
+- `await solveFrame(source, nodes, beams)` solves a static 3D Euler–Bernoulli frame. Each node supplies `position` and optional `fixed`, `force`, `torque`. Each beam supplies endpoint IDs `a`, `b`, an `up` vector defining local Y, and axial, torsional and bending rigidities `ea`, `gj`, `eiy`, `eiz`. The result contains translation in metres and small rotation in radians per node. Fully clamp enough nodes to remove rigid modes.
+
+### Fluid particles
+
+```js
+import { createFluid } from "./chrono.mjs";
+const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
+const fluid = await createFluid(source, {
+    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
+    gravity: [0, 0, -9.81],
+});
+fluid.addParticle([0, 0, 0], [0, 0, 0], 1001);
+fluid.addParticle([0.1, 0, 0], [0, 0, 0], 1001);
+fluid.step(0.0001);
+console.log(fluid.time, fluid.particle(0));
+```
+
+Use a smoothing length `h` in metres, particle mass in kg, density in kg/m³, sound speed in m/s and dynamic viscosity in Pa·s. Particle velocity defaults to zero and density defaults to the reference density. The result includes position, velocity, density and pressure in Pa. Choose a step small enough to resolve acoustic and viscous time scales. Midpoint RK2 is the default. Use `step(dt, "euler")` for forward Euler.
+
+Set `kernel` to "cubic" (default), "quadratic", "wendland" or "quintic". The first three have support radius 2h and the last has radius 3h. Set `eos` to "isothermal" (default) or "tait". Only Tait accepts nonzero `basePressure` in Pa. This CPU model simulates equal-mass particles in free space without boundary markers or rigid-body coupling.
+
 ### Vehicle and sensor calculations
 
 The following methods on a system return measurements or force estimates. They do not automatically apply loads.
@@ -95,10 +122,11 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | physics | Rigid bodies, forces, torques, spring dampers and center constraints | Diagonal local inertia. Guides leave rotation free. Distance constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR with sparse scalar rows | Diagonal inverse mass, no friction cones. |
 | timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
-| fea, linear | Axial bars, lumped mass, static and dynamic analysis, sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. No beams or shells. |
+| fea, linear | Bars, linear solids, static beams, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. No shells. |
+| chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU only, laminar flow in free space. |
 | chrono_vehicle | Simple engine, CVT, torque split, Fiala contact | Individual models. Terrain queries and full vehicle assembly remain external. |
 | chrono_sensor | GPS, IMU, magnetometer | Instantaneous ideal measurements without noise, delay or rendering. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 
-Other core APIs and finite elements, full vehicle and sensor systems, fluids, visualization, GPU backends and existing language bindings still use C++. Keep using the original build for those features.
+Other core APIs and finite elements, full vehicle and sensor systems, coupled fluid dynamics, visualization, GPU backends and existing language bindings still use C++. Keep using the original build for those features.

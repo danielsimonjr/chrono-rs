@@ -1,4 +1,4 @@
-//! Static and linearized implicit analysis of axial-bar meshes.
+//! Static and linearized implicit analysis of mixed bar and linear solid meshes.
 use crate::{
     fea::{Error, Mesh},
     linear::{CsrMatrix, LinearError},
@@ -18,6 +18,26 @@ impl From<Error> for AnalysisError {
 impl From<LinearError> for AnalysisError {
     fn from(e: LinearError) -> Self {
         Self::Solve(e)
+    }
+}
+
+fn assemble<const N: usize>(
+    entries: &mut Vec<(usize, usize, f64)>,
+    bases: &[Option<usize>],
+    ids: &[usize],
+    h: &[[f64; N]; N],
+    scale: f64,
+) {
+    let global = |i: usize| bases[ids[i / 3]].map(|base| base + i % 3);
+    for (i, row) in h.iter().enumerate() {
+        let Some(r) = global(i) else { continue };
+        for (j, &value) in row.iter().enumerate() {
+            if let Some(c) = global(j) {
+                if value != 0. {
+                    entries.push((r, c, scale * value));
+                }
+            }
+        }
     }
 }
 
@@ -67,6 +87,38 @@ impl Mesh {
             rhs.extend([r.x, r.y, r.z]);
         }
         let mut entries = Vec::new();
+        // Assemble the lumped mass once per free node across all element types.
+        if step.is_some() {
+            for (node, base) in self.nodes.iter().zip(&bases) {
+                if let Some(start) = base {
+                    for j in *start..*start + 3 {
+                        entries.push((j, j, node.mass));
+                    }
+                }
+            }
+        }
+        for solid in &self.solids {
+            if let Some(dt) = step {
+                let forces = solid
+                    .element
+                    .internal_forces(solid.displacement(&self.nodes));
+                for (id, force) in solid.ids.into_iter().zip(forces) {
+                    if let Some(base) = bases[id] {
+                        for (j, v) in [force.x, force.y, force.z].into_iter().enumerate() {
+                            rhs[base + j] += dt * v;
+                        }
+                    }
+                }
+            }
+            let scale = step.map_or(1., |dt| dt * dt);
+            assemble(
+                &mut entries,
+                &bases,
+                &solid.ids,
+                solid.element.stiffness(),
+                scale,
+            );
+        }
         for (id, bar) in self.bars.iter().enumerate() {
             let h = if let Some(dt) = step {
                 // Damping is on the left hand side, evaluated at the new velocity.
@@ -80,22 +132,11 @@ impl Mesh {
                         }
                     }
                 }
-                self.krm(id, dt * dt, dt, 1.)?
+                self.krm(id, dt * dt, dt, 0.)?
             } else {
                 self.krm(id, 1., 0., 0.)?
             };
-            let global =
-                |i: usize| bases[if i < 3 { bar.a } else { bar.b }].map(|base| base + i % 3);
-            for (i, row) in h.iter().enumerate() {
-                let Some(r) = global(i) else { continue };
-                for (j, &value) in row.iter().enumerate() {
-                    if let Some(c) = global(j) {
-                        if value != 0. {
-                            entries.push((r, c, value));
-                        }
-                    }
-                }
-            }
+            assemble(&mut entries, &bases, &[bar.a, bar.b], &h, 1.);
         }
         let matrix = CsrMatrix::from_triplets(rhs.len(), entries)?;
         let x = matrix.solve(&rhs, 1e-11, 2 * rhs.len() + 10)?;

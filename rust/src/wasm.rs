@@ -137,5 +137,8 @@ pub extern "C" fn sine(
         .unwrap_or(f64::NAN)
 }
 
+mod beam;
+mod fluid;
 mod mesh;
 mod models;
+mod thermal;

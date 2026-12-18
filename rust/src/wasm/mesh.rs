@@ -89,3 +89,29 @@ pub extern "C" fn mesh_read_bar(i: usize, j: usize) -> f64 {
             .unwrap_or(f64::NAN)
     })
 }
+
+#[no_mangle]
+pub extern "C" fn mesh_tetra(
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    density: f64,
+    young: f64,
+    poisson: f64,
+) -> i32 {
+    MESH.with_borrow_mut(|m| {
+        m.add_tetra([a, b, c, d], density, young, poisson)
+            .map_or(-1, |i| i as i32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_stress(id: usize, i: usize) -> f64 {
+    MESH.with_borrow(|m| {
+        m.tetra_stress(id)
+            .ok()
+            .and_then(|s| s.get(i).copied())
+            .unwrap_or(f64::NAN)
+    })
+}
