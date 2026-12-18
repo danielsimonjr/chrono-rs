@@ -1,0 +1,328 @@
+//! Rigid terrain queries in Chrono's ISO frame (Z up). Based on
+//! `src/chrono_vehicle/terrain/{FlatTerrain,RigidTerrain}.cpp`.
+//! Dimensions and elevations are in meters.
+
+use crate::math::{Frame, Vec3};
+
+/// Vertical intersection and material at one horizontal location.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    pub point: Vec3,
+    pub height: f64,
+    pub normal: Vec3,
+    pub friction: f64,
+}
+
+#[derive(Clone, Debug)]
+struct Heightfield {
+    center: Vec3,
+    length: f64,
+    width: f64,
+    cols: usize,
+    heights: Vec<f64>,
+}
+
+impl Heightfield {
+    fn sample(&self, x: f64, y: f64) -> Option<(f64, Vec3)> {
+        let x = x - self.center.x;
+        let y = y - self.center.y;
+        if x.abs() > self.length * 0.5 || y.abs() > self.width * 0.5 {
+            return None;
+        }
+        let rows = self.heights.len() / self.cols;
+        let dx = self.length / (self.cols - 1) as f64;
+        let dy = self.width / (rows - 1) as f64;
+        // At the positive boundary use the last cell and fraction one.
+        let cell = |coord: f64, extent: f64, step: f64, count: usize| {
+            let t = (coord + extent * 0.5) / step;
+            let index = (t as usize).min(count - 2);
+            (index, (t - index as f64).min(1.0))
+        };
+        let (i, u) = cell(x, self.length, dx, self.cols);
+        let (j, v) = cell(y, self.width, dy, rows);
+        let a = i + self.cols * j;
+        let z00 = self.heights[a];
+        let z10 = self.heights[a + 1];
+        let z01 = self.heights[a + self.cols];
+        let z11 = self.heights[a + self.cols + 1];
+        // Chrono splits each cell along its lower-left to upper-right diagonal.
+        // The first triangle owns the diagonal. Return its collision normal.
+        let (sx, sy) = if v >= u {
+            (z11 - z01, z01 - z00)
+        } else {
+            (z10 - z00, z11 - z10)
+        };
+        let normal = Vec3::new(-sx / dx, -sy / dy, 1.0).normalized();
+        Some((self.center.z + (z00 + sx * u + sy * v), normal))
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Surface {
+    Plane {
+        point: Vec3,
+        normal: Vec3,
+    },
+    Rectangle {
+        frame: Frame,
+        half_length: f64,
+        half_width: f64,
+    },
+    Grid(Heightfield),
+}
+
+impl Surface {
+    fn sample(&self, x: f64, y: f64) -> Option<(f64, Vec3)> {
+        let intersection = |p: Vec3, n: Vec3| p.z - ((x - p.x) * n.x + (y - p.y) * n.y) / n.z;
+        match self {
+            Self::Plane { point, normal } => Some((intersection(*point, *normal), *normal)),
+            Self::Rectangle {
+                frame,
+                half_length,
+                half_width,
+            } => {
+                let normal = frame.rotation.rotate(Vec3::Z);
+                let height = intersection(frame.position, normal);
+                let local = frame.inverse_transform_point(Vec3::new(x, y, height));
+                (local.x.abs() <= *half_length && local.y.abs() <= *half_width)
+                    .then_some((height, normal))
+            }
+            Self::Grid(grid) => grid.sample(x, y),
+        }
+    }
+}
+
+/// A set of rigid patches with an infinite horizontal fallback on misses.
+#[derive(Clone, Debug)]
+pub struct Terrain {
+    height: f64,
+    friction: f64,
+    patches: Vec<(Surface, f64)>,
+}
+
+impl Default for Terrain {
+    fn default() -> Self {
+        Self {
+            height: 0.0,
+            friction: 0.8,
+            patches: Vec::new(),
+        }
+    }
+}
+
+fn valid_friction(mu: f64) -> bool {
+    mu.is_finite() && mu >= 0.0
+}
+
+fn valid_size(length: f64, width: f64) -> bool {
+    length.is_finite() && width.is_finite() && length > 0.0 && width > 0.0
+}
+
+impl Terrain {
+    /// Set the elevation and friction returned outside all patches.
+    pub fn flat(height: f64, friction: f64) -> Option<Self> {
+        (height.is_finite() && valid_friction(friction)).then_some(Self {
+            height,
+            friction,
+            patches: Vec::new(),
+        })
+    }
+
+    /// Infinite plane passing through a point, with an upward normal.
+    pub fn add_plane(&mut self, point: Vec3, normal: Vec3, friction: f64) -> Option<()> {
+        if !point.is_finite() || !normal.is_finite() || !valid_friction(friction) {
+            return None;
+        }
+        let normal = normal.normalized();
+        if normal.z <= 0.0 {
+            return None;
+        }
+        self.patches
+            .push((Surface::Plane { point, normal }, friction));
+        Some(())
+    }
+
+    /// Top face of a box. The frame origin is the face center. Its local X
+    /// and Y axes span the full length and width, and local Z points upward.
+    pub fn add_patch(
+        &mut self,
+        frame: Frame,
+        length: f64,
+        width: f64,
+        friction: f64,
+    ) -> Option<()> {
+        if !frame.position.is_finite()
+            || !frame.rotation.is_finite()
+            || frame.rotation.norm() < f64::MIN_POSITIVE
+            || !valid_size(length, width)
+            || !valid_friction(friction)
+        {
+            return None;
+        }
+        let frame = Frame::new(frame.position, frame.rotation);
+        if frame.rotation.rotate(Vec3::Z).z <= f64::EPSILON {
+            return None;
+        }
+        self.patches.push((
+            Surface::Rectangle {
+                frame,
+                half_length: length * 0.5,
+                half_width: width * 0.5,
+            },
+            friction,
+        ));
+        Some(())
+    }
+
+    /// Axis-aligned grid of vertex elevations relative to center.z. Heights
+    /// start at the lower-left corner (-X,-Y), X varying fastest, with at
+    /// least two rows and columns. Reverse image rows before importing.
+    pub fn add_heightfield(
+        &mut self,
+        center: Vec3,
+        length: f64,
+        width: f64,
+        cols: usize,
+        heights: Vec<f64>,
+        friction: f64,
+    ) -> Option<()> {
+        if !center.is_finite()
+            || !valid_size(length, width)
+            || !valid_friction(friction)
+            || cols < 2
+            || !heights.len().is_multiple_of(cols)
+            || heights.len() / cols < 2
+            || length / (cols - 1) as f64 == 0.0
+            || width / (heights.len() / cols - 1) as f64 == 0.0
+            || heights.iter().any(|&z| !(center.z + z).is_finite())
+        {
+            return None;
+        }
+        self.patches.push((
+            Surface::Grid(Heightfield {
+                center,
+                length,
+                width,
+                cols,
+                heights,
+            }),
+            friction,
+        ));
+        Some(())
+    }
+
+    /// Select the highest patch, keeping the first on a tie. The fallback
+    /// does not mask patches below it. Invalid coordinates return None.
+    pub fn sample(&self, x: f64, y: f64) -> Option<Sample> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let mut best = None;
+        for (patch, friction) in &self.patches {
+            if let Some((z, n)) = patch.sample(x, y) {
+                if !z.is_finite() || !n.is_finite() {
+                    return None;
+                }
+                if best.is_none_or(|(height, _, _)| z > height) {
+                    best = Some((z, n, *friction));
+                }
+            }
+        }
+        let (height, normal, friction) = best.unwrap_or((self.height, Vec3::Z, self.friction));
+        Some(Sample {
+            point: Vec3::new(x, y, height),
+            height,
+            normal,
+            friction,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+
+    #[test]
+    fn split_friction_and_fallback() {
+        let mut terrain = Terrain::flat(2.0, 0.9).unwrap();
+        for (y, mu) in [(-1.0, 0.3), (1.0, 0.8)] {
+            terrain
+                .add_patch(Frame::new(Vec3::Y * y, Quat::IDENTITY), 10.0, 2.0, mu)
+                .unwrap();
+        }
+        assert_eq!(terrain.sample(0.0, -1.0).unwrap().friction, 0.3);
+        assert_eq!(terrain.sample(0.0, 1.0).unwrap().friction, 0.8);
+        let seam = terrain.sample(5.0, 0.0).unwrap();
+        assert_eq!(seam.friction, 0.3);
+        assert_eq!(seam.point, Vec3::X * 5.0);
+        let off = terrain.sample(5.1, 0.0).unwrap();
+        assert_eq!(off.height, 2.0);
+        assert_eq!(off.normal, Vec3::Z);
+        assert_eq!(off.friction, 0.9);
+    }
+
+    #[test]
+    fn tilted_rectangle_above_plane() {
+        let mut terrain = Terrain::default();
+        terrain
+            .add_plane(Vec3::ZERO, Vec3::new(0.0, -2.0, 2.0), 0.4)
+            .unwrap();
+        let frame = Frame::new(Vec3::Z, Quat::from_axis_angle(Vec3::Y, -FRAC_PI_4));
+        terrain.add_patch(frame, 4.0, 4.0, 0.7).unwrap();
+        let sample = terrain.sample(1.0, 0.0).unwrap();
+        assert!((sample.height - 2.0).abs() < 1e-12);
+        assert!((sample.normal - (Vec3::Z - Vec3::X).normalized()).norm() < 1e-12);
+        assert_eq!(sample.friction, 0.7);
+        assert_eq!(terrain.sample(-1.0, 0.5).unwrap().height, 0.5);
+        assert_eq!(terrain.sample(1.5, 0.0).unwrap().friction, 0.4);
+    }
+
+    #[test]
+    fn heightfield_split_normals_and_outer_edges() {
+        let mut terrain = Terrain::default();
+        terrain
+            .add_heightfield(
+                Vec3::new(1.0, 1.0, 3.0),
+                4.0,
+                2.0,
+                3,
+                vec![0., 0., 1., 0., 2., 4.],
+                0.6,
+            )
+            .unwrap();
+        let top = terrain.sample(-0.5, 1.5).unwrap();
+        assert_eq!(top.height, 3.5);
+        assert_eq!(top.normal, (Vec3::Z - Vec3::X).normalized());
+        let bottom = terrain.sample(0.5, 0.5).unwrap();
+        assert_eq!(bottom.height, 3.5);
+        assert_eq!(bottom.normal, (Vec3::Z - Vec3::Y).normalized());
+        assert_eq!(terrain.sample(0.0, 1.0).unwrap().height, 4.0);
+        assert_eq!(terrain.sample(3.0, 2.0).unwrap().height, 7.0);
+        assert_eq!(terrain.sample(3.0, 0.0).unwrap().friction, 0.6);
+        assert_eq!(terrain.sample(3.1, 0.0).unwrap().friction, 0.8);
+    }
+
+    #[test]
+    fn rejects_bad_patches_without_mutation() {
+        let mut terrain = Terrain::default();
+        assert!(terrain.add_plane(Vec3::ZERO, Vec3::X, 1.0).is_none());
+        assert!(terrain
+            .add_patch(
+                Frame::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, FRAC_PI_2)),
+                1.0,
+                1.0,
+                1.0
+            )
+            .is_none());
+        assert!(terrain
+            .add_heightfield(Vec3::ZERO, 1.0, 1.0, 2, vec![0.0; 5], 1.0)
+            .is_none());
+        assert!(terrain
+            .add_heightfield(Vec3::ZERO, 1.0, 1.0, 2, vec![f64::NAN; 4], 1.0)
+            .is_none());
+        assert!(terrain.sample(f64::NAN, 0.0).is_none());
+        assert!(terrain.patches.is_empty());
+    }
+}

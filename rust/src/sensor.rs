@@ -124,6 +124,11 @@ pub fn magnetometer(pose: Frame, reference: Vec3) -> Vec3 {
     ))
 }
 
+/// Local rotational speeds in rpm, following ChFilterTachometerUpdate.
+pub fn tachometer(body: &Body) -> Vec3 {
+    gyroscope(body) * (60. / std::f64::consts::TAU)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

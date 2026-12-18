@@ -4,8 +4,8 @@ use crate::{curve::BezierCurve, math::Vec3, surface::TriangleMesh};
 use std::cell::RefCell;
 
 thread_local! {
-    static INPUT:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())};
-    static DATA:RefCell<Vec<f64>>=const {RefCell::new(Vec::new())};
+    pub(super) static INPUT:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())};
+    pub(super) static DATA:RefCell<Vec<f64>>=const {RefCell::new(Vec::new())};
     static PATH:RefCell<Option<BezierCurve>>=const {RefCell::new(None)};
 }
 

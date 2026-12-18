@@ -243,6 +243,19 @@ impl BezierCurve {
         }
     }
 
+    /// Continue a local projection from a previous segment, or search the
+    /// whole path when no prior projection is available.
+    pub fn track_from(&self, segment: Option<usize>, query: Vec3) -> Option<CurveSample> {
+        if segment.is_some_and(|i| i >= self.segment_count()) {
+            return None;
+        }
+        PathTracker {
+            curve: self,
+            segment,
+        }
+        .track(query)
+    }
+
     /// Search every segment for an approximate nearest point.
     pub fn closest_point(&self, query: Vec3) -> Option<CurveSample> {
         if !query.is_finite() {

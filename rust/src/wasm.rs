@@ -170,4 +170,6 @@ pub extern "C" fn add_box(
     b.fixed = fixed;
     WORLD.with_borrow_mut(|w| w.add_body(b) as i32)
 }
+mod driving;
+mod sensors;
 mod shafts;

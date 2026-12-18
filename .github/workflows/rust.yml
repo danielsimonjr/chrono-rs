@@ -1,9 +1,9 @@
 name: Rust and WebAssembly
 on:
   push:
-    paths: ['rust/**', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
   pull_request:
-    paths: ['rust/**', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
 permissions:
   contents: read
 jobs:
@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo fmt --check
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
@@ -21,9 +22,10 @@ jobs:
       - name: Prepare standalone package
         run: |
           mkdir dist
-          cp LICENSE rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+          cp LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
           cd dist
           node test.mjs chrono_rs.wasm
+          node lane-change.mjs > ../trajectory.csv
       - uses: actions/upload-artifact@v4
         with:
           name: chrono-wasm

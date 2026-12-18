@@ -24,7 +24,7 @@ export async function createSystem(source, gravity = [0, 0, 0]) {
     return rigidApi(await instantiate(source), gravity);
 }
 
-function rigidApi(wasm, gravity) {
+function rigidApi(wasm, gravity, vehicleMounted = false) {
     let count = 0;
     const id = (i) => {
         check(Number.isInteger(i) && i >= 0 && i < count);
@@ -82,6 +82,26 @@ function rigidApi(wasm, gravity) {
         imu(i, acceleration, angularAcceleration, offset = [0, 0, 0]) {
             const v = sample(wasm.imu, 6, id(i), ...vector(offset), ...vector(acceleration), ...vector(angularAcceleration));
             return { accelerometer: v.slice(0, 3), gyroscope: v.slice(3) };
+        },
+        rpm(i) { return sample(wasm.rpm, 3, id(i)); },
+        scan({ width = 1, height = 1, fov = 0, minElevation = 0, maxElevation = 0,
+               near = 0, far = 100, position = [0, 0, 0], rotation = [1, 0, 0, 0], mount } = {}) {
+            check([width, height].every(n => Number.isSafeInteger(n) && n > 0) && width * height <= 2 ** 21);
+            check([fov, minElevation, maxElevation, near, far].every(Number.isFinite));
+            check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+            const count = wasm.scan(width, height, fov, minElevation, maxElevation, near, far,
+                ...vector(position), ...rotation, mount === undefined ? (vehicleMounted ? -2 : -1) : id(mount));
+            const data = geometryResult(wasm, count);
+            return {
+                width, height, data,
+                hit(column, row = 0) {
+                    const k = 6 * (index(row, height) * width + index(column, width));
+                    return data[k + 2] < 0 ? null : {
+                        range: data[k], intensity: data[k + 1], body: data[k + 2],
+                        point: Array.from(data.subarray(k + 3, k + 6)),
+                    };
+                },
+            };
         },
         tireContact(depth, velocity, omega, mu) {
             const [fx, fy, fz, my, mz] = sample(wasm.tire_contact, 5, depth, ...vector(velocity), omega, mu);
@@ -400,13 +420,21 @@ export async function createShaftSystem(source) {
 }
 
 async function geometryInput(source, text) {
-    check(typeof text === "string" && text.length > 0);
     const wasm = await instantiate(source);
-    const bytes = new TextEncoder().encode(text);
+    writeText(wasm, text);
+    return wasm;
+}
+
+function writeText(wasm, text) {
+    check(typeof text === "string" && text.length > 0);
+    writeBytes(wasm, new TextEncoder().encode(text));
+}
+
+function writeBytes(wasm, bytes) {
+    check(bytes.length <= 0xffffffff);
     const offset = wasm.input_buffer(bytes.length) >>> 0;
     check(offset);
     new Uint8Array(wasm.memory.buffer, offset, bytes.length).set(bytes);
-    return wasm;
 }
 
 function geometryResult(wasm, count) {
@@ -441,5 +469,100 @@ export async function parsePath(source, text, closed = false) {
     return {
         sample(t) { check(Number.isFinite(t) && t >= 0 && t <= 1); return query(false, t, 0, 0); },
         closestPoint(point) { return query(true, ...vector(point)); },
+    };
+}
+
+export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, speed = 0, friction = 0.8 } = {}) {
+    const wasm = await instantiate(source);
+    const scene = rigidApi(wasm, [0, 0, 0], true);
+    const validFriction = mu => Number.isFinite(mu) && mu >= 0 && mu <= 1;
+    check([yaw, speed].every(Number.isFinite) && validFriction(friction));
+    check(wasm.car_init(...vector(position), yaw, speed, friction));
+    return {
+        addObstacle(options) { return scene.addBody({ ...options, fixed: true }); },
+        scan(options = {}) {
+            check(options.mount === undefined);
+            return scene.scan(options);
+        },
+        gps(reference) { return scene.toGps(geometryResult(wasm, wasm.car_state()).subarray(1, 4), reference); },
+        addHeightfield(center, length, width, mu, columns, heights) {
+            check(Number.isInteger(columns) && columns >= 2 && columns <= 0xffffffff);
+            check([length, width].every(Number.isFinite) && validFriction(mu));
+            check(heights.length >= 2 * columns && heights.length % columns === 0);
+            const buffer = new DataView(new ArrayBuffer(heights.length * 8));
+            for (let i = 0; i < heights.length; i++) {
+                check(Number.isFinite(heights[i]));
+                buffer.setFloat64(i * 8, heights[i], true);
+            }
+            writeBytes(wasm, new Uint8Array(buffer.buffer));
+            check(wasm.road_grid(...vector(center), length, width, columns, mu));
+        },
+        addPatch(center, length, width, mu, heading = 0) {
+            check([heading, length, width].every(Number.isFinite) && validFriction(mu));
+            check(wasm.road_patch(...vector(center), heading, length, width, mu));
+        },
+        road(x, y) {
+            check(Number.isFinite(x) && Number.isFinite(y));
+            const [height, friction, ...normal] = geometryResult(wasm, wasm.road_sample(x, y));
+            return { height, friction, normal };
+        },
+        follow(text, { targetSpeed, lookahead = 5, steeringGains = [0.5, 0, 0],
+                       speedGains = [0.4, 0, 0], closed = false, hold = 0, ramp = 0 }) {
+            check([targetSpeed, lookahead, hold, ramp].every(Number.isFinite) && typeof closed === "boolean");
+            writeText(wasm, text);
+            check(wasm.car_driver(false, closed, targetSpeed, lookahead, ...vector(steeringGains),
+                ...vector(speedGains), hold, ramp));
+        },
+        playback(text) {
+            writeText(wasm, text);
+            check(wasm.car_driver(true, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        },
+        setTargetSpeed(value) { check(Number.isFinite(value) && wasm.car_speed(value)); },
+        step(dt, inputs) {
+            const { steering = 0, throttle = 0, brake = 0 } = inputs ?? {};
+            check([dt, steering, throttle, brake].every(Number.isFinite));
+            check(wasm.car_step(dt, inputs !== undefined, steering, throttle, brake));
+        },
+        state() {
+            const d = Array.from(geometryResult(wasm, wasm.car_state()));
+            return { time: d[0], position: d.slice(1, 4), yaw: d[4], yawRate: d[5], speed: d[6],
+                velocity: d.slice(7, 10), acceleration: d.slice(10, 13), wheelSpeeds: d.slice(13, 17),
+                friction: d.slice(17, 21), inputs: d.length === 21 ? null :
+                    { steering: d[21], throttle: d[22], brake: d[23] } };
+        },
+    };
+}
+
+export async function createSampler(source, { rate, lag = 0, seed = 0, model = "ideal", mean = [0, 0, 0],
+    stdev = [0, 0, 0], bias = 0, tau = 1, sigma = 0, walkRate = rate, maxVelocity = 1, maxAcceleration = 1 }) {
+    const wasm = await instantiate(source);
+    check([rate, lag, bias, tau, sigma, walkRate, maxVelocity, maxAcceleration].every(Number.isFinite));
+    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+    check(wasm.sampler_init(rate, lag, seed, ["ideal", "normal", "drift", "walk"].indexOf(model),
+        ...vector(mean), ...vector(stdev), bias, tau, sigma, walkRate, maxVelocity, maxAcceleration));
+    return {
+        update(time, reading) {
+            check(Number.isFinite(time));
+            const count = wasm.sampler_update(time, ...vector(reading));
+            if (count === 0) return null;
+            const [timestamp, ...value] = geometryResult(wasm, count);
+            return { time: timestamp, value };
+        },
+    };
+}
+
+export async function createSoilNode(source, { kPhi = 2e6, kC = 0, n = 1.1, cohesion = 50,
+    frictionDegrees = 20, janosi = 0.01, elastic = 5e7, damping = 0 } = {}) {
+    const wasm = await instantiate(source);
+    const properties = [kPhi, kC, n, cohesion, frictionDegrees, janosi, elastic, damping];
+    check(properties.every(Number.isFinite));
+    return {
+        step(dt, { sinkage, normalSpeed = 0, slipSpeed = 0, patchArea, patchPerimeter }) {
+            const inputs = [sinkage, normalSpeed, slipSpeed, patchArea, patchPerimeter, dt];
+            check(inputs.every(Number.isFinite));
+            const [pressure, shear, elasticSinkage, plasticFlow, plasticSinkage, yieldPressure, shearDisplacement] =
+                geometryResult(wasm, wasm.soil_step(...properties, ...inputs));
+            return { pressure, shear, elasticSinkage, plasticFlow, plasticSinkage, yieldPressure, shearDisplacement };
+        },
     };
 }

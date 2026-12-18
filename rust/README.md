@@ -24,7 +24,7 @@ To build the viewer directory from the repository root after compiling Wasm, run
 
 ```sh
 mkdir -p dist
-cp LICENSE rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+cp LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
 ```
 
 With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
@@ -141,6 +141,38 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 - `await createColormap(source)` returns a function taking a name from `palettes` and a fraction in [0, 1]. It returns packed RGB. All twelve Chrono tables are embedded at compile time, including first samples in headerless CSVs.
 - `await createShaftSystem(source)` creates a one-dimensional rotational system. Use `addShaft({ inertia, angle, speed, torque, fixed })`, `addGear(a, b, ratio)` and `addClutch(a, b, capacity, modulation)`. The signed ratio is speed B divided by speed A. Applied torque persists until changed with `setTorque`. Set engagement from zero to one with `setModulation`. After `step(dt)`, read `state(shaftId)` and `reaction(linkId)` in radians, rad/s and N·m. The reaction on shaft B is the negative multiplier.
 
+### Driving a vehicle
+
+The planar HMMWV model combines four independently spinning wheels, a simple engine and CVT, torque distribution, Ackermann steering, Fiala tires and brakes. Use `node lane-change.mjs > trajectory.csv` in the standalone package for a complete 18-second example with Chrono’s ISO double-lane-change path. This exercises the controller and is not a certification test.
+
+```js
+import { createVehicle } from "./chrono.mjs";
+const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
+const car = await createVehicle(source, { position: [-50, -125, 0.1], speed: 6 });
+const path = await (await fetch("./ISO_double_lane_change.txt")).text();
+car.follow(path, { targetSpeed: 6, lookahead: 5 });
+for (let i = 0; i < 1800; i++) car.step(0.01);
+console.log(car.state());
+```
+
+- World axes are Z up. Yaw is counterclockwise from +X in radians. Velocity and acceleration use vehicle axes X forward, Y left. Wheel speeds in rad/s and friction samples follow front left, front right, rear left, rear right order.
+- Supply `step(dt, { steering, throttle, brake })` for manual driving. Steering ranges from −1 to 1, positive left. Throttle and brake range from 0 to 1. Passing an empty object coasts. Omitting the object uses the active driver. A manual override pauses the path controller while recorded playback uses simulation time.
+- `follow` accepts optional `steeringGains` and `speedGains` triples in proportional, integral, derivative order. For open paths the Rust controller continues the endpoint tangent to avoid spurious steering as the lookahead point passes the end. Use `setTargetSpeed(metresPerSecond)` to change the goal. `playback(text)` accepts whitespace-separated rows of time, steering, throttle, brake and optional clutch. The CVT ignores clutch input.
+- `addPatch(center, length, width, friction, heading)` places a horizontal rectangle. `addHeightfield(center, length, width, friction, columns, heights)` adds vertex offsets in bottom-up rows with X varying fastest. `road(x,y)` samples the highest patch or the fallback road. Only friction affects driving. Height and normal are available for queries.
+- The model holds controls and friction over each requested step. Use small steps around turns and patch boundaries. The solver substeps wheel dynamics at up to 0.25 ms. It assumes static axle loads and omits suspension motion, grade, load transfer and drag. Low-speed tire slip is regularized. The shaft speed uses wheel speed divided by the final ratio to match the torque reduction convention.
+
+### Range and motion sensors
+
+- `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres and boxes. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
+- `car.addObstacle({ position, radius })` or `car.addObstacle({ position, box })` adds a fixed LiDAR target. These objects are sensor geometry only. Use `car.scan(options)` with a car-local offset and rotation, and `car.gps(reference)` for the vehicle center.
+- Use `scan.hit(column, row)` for a return or null. The flat `scan.data` array contains range, intensity, body ID (−1 on misses) and three local coordinates per pixel. Rows start at minimum elevation and columns at minimum azimuth. Intensity is the absolute incidence cosine with unit reflectivity.
+- `system.rpm(id)` reports local rotation in rpm about each axis. For timed readings, use `await createSampler(source, { rate, lag, model, seed })` and call `update(time, vector)` in timestamp order. It returns the newest delivered reading with acquisition time, or null. Rate is in Hz, lag in seconds. The first call starts the sample clock.
+- Models include "ideal", "normal" with vector mean and stdev, "drift" with additional bias and tau, and "walk" with sigma, walkRate, maxVelocity and maxAcceleration. Apply GPS noise in Cartesian metres before conversion. Seeded Gaussian sequences use Box–Muller and can differ from C++.
+
+### Soil contact
+
+`await createSoilNode(source)` creates one stateful SCM node. Call `step(dt, { sinkage, normalSpeed, slipSpeed, patchArea, patchPerimeter })` to compute pressure, shear, elastic and plastic sinkage, plastic flow, yield pressure and shear displacement. Normal speed is positive outward. Use SI units and supply the entire patch convex hull area and perimeter. Terrain grid search, bulldozing and direct vehicle coupling are outside this local model.
+
 ### Vehicle and sensor calculations
 
 The following methods on a system return measurements or force estimates. They do not automatically apply loads.
@@ -178,8 +210,8 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | timestepper | Explicit first- and second-order integrators | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, linear solids, static beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
-| chrono_vehicle | Simple engine, CVT, torque split, Fiala contact | Individual models. Terrain queries and full vehicle assembly remain external. |
-| chrono_sensor | GPS, IMU, magnetometer | Instantaneous ideal measurements without noise, delay or rendering. |
+| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and fixed axle loads. Full suspension and deformable terrain interaction remain external. |
+| chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, noise and sampling delay | No camera rendering, multi-return rays or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 

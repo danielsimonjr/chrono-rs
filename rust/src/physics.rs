@@ -243,6 +243,11 @@ impl System {
         id
     }
 
+    /// Bodies in stable insertion order, indexed by body ID.
+    pub fn bodies(&self) -> &[Body] {
+        &self.bodies
+    }
+
     pub fn body(&self, id: usize) -> Option<&Body> {
         self.bodies.get(id)
     }
