@@ -62,6 +62,7 @@ pub mod truss;
 pub mod urdf;
 pub mod vehicle;
 pub mod vibration;
+mod xml;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;

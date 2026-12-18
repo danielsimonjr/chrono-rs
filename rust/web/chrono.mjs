@@ -805,6 +805,12 @@ export async function parseStl(source, asset) {
     return surfaceData(geometryResult(wasm, wasm.parse_stl()));
 }
 
+export async function parseCollada(source, asset) {
+    const wasm = await instantiate(source);
+    writeSurface(wasm, asset);
+    return surfaceData(geometryResult(wasm, wasm.parse_collada()));
+}
+
 function surfaceData(data) {
     const [vertices, faces, area, signedVolume, closed] = data;
     const split = 5 + vertices * 3;
@@ -1207,8 +1213,9 @@ export async function parseUrdf(source, text, assets = new Map()) {
         const entry = meshes.get(filename);
         if (!entry) throw new RangeError("Unknown URDF collision mesh " + filename);
         const extension = filename.toLowerCase();
-        const format = extension.endsWith(".obj") ? 0 : extension.endsWith(".stl") ? 1 : -1;
-        if (format < 0) throw new RangeError("Expected OBJ or STL for " + filename);
+        const format = extension.endsWith(".obj") ? 0 : extension.endsWith(".stl") ? 1
+            : extension.endsWith(".dae") ? 2 : -1;
+        if (format < 0) throw new RangeError("Expected OBJ, STL or DAE for " + filename);
         writeSurface(wasm, asset);
         const count = wasm.urdf_attach_mesh(entry.link, entry.collider, format);
         if (count < 0) throw new RangeError(filename + " " + decode(-count));

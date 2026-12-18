@@ -25,7 +25,7 @@ To build the viewer directory from the repository root after compiling Wasm, run
 ```sh
 mkdir -p dist
 cargo run --locked --example checkpoint -- save target/native.bin
-cp target/native.bin data/robot/robosimian/rs.urdf data/robot/robosimian/stl/robosim_sled_coll.stl data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
+cp target/native.bin data/robot/r2d2/r2d2.urdf data/robot/r2d2/meshes/l_finger*.dae data/robot/robosimian/rs.urdf data/robot/robosimian/stl/robosim_sled_coll.stl data/fea/electrostatics.INP rust/web/quadratic.inp data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/fea/beam.node data/fea/beam.ele LICENSE data/vehicle/paths/ISO_double_lane_change.txt rust/README.md rust/web/*.mjs rust/web/index.html target/wasm32-unknown-unknown/release/chrono_rs.wasm dist/
 ```
 
 With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
@@ -224,10 +224,27 @@ const equipped = await parseUrdf(source, xml, assets);
 console.log(equipped.links.get("sled").collisions);
 ```
 
-- The optional third argument maps **exact collision filenames** in the XML to OBJ or STL data. Pass a string for text or use a Uint8Array or ArrayBuffer. The JavaScript loader selects the format by extension and accepts up to 8 MiB per supplied asset. It rejects unknown keys, unsupported formats and invalid geometry. It does no path resolution or network access. COLLADA files require conversion.
+- The optional third argument maps **exact collision filenames** in the XML to OBJ, STL or COLLADA (.dae) data. Pass a string for text or use a Uint8Array or ArrayBuffer. The JavaScript loader selects the format by extension and accepts up to 8 MiB per supplied asset. It rejects unknown keys, unsupported formats and invalid geometry. It does no path resolution or network access.
 - A mesh entry reports `filename`, local `origin`, XYZ `scale` and `vertexCount`. An omitted asset has zero vertices. Repeated references share the same input, each with its own nonzero scale applied before the local transform. Negative components mirror the geometry.
 - Ground contact samples each distinct position referenced by a triangle once per instance. The robot supports 250,000 mesh samples in total. Finer tessellation can increase the total force at a given penetration. This method does not compute triangle intersections or collisions between links.
-- Native Rust accepts `robot.attach_mesh(filename, &mesh)` with a `surface::TriangleMesh` from `from_obj(text)`, `from_stl(bytes)` or `new(vertices, faces)`. Replacement affects all matching references and validation errors leave the previous samples intact.
+- Native Rust accepts `robot.attach_mesh(filename, &mesh)` with a `surface::TriangleMesh` from `from_obj(text)`, `from_stl(bytes)`, `from_collada(text)` or `new(vertices, faces)`. Replacement affects all matching references and validation errors leave the previous samples intact.
+
+#### COLLADA gripper example
+
+Run `node gripper.mjs > gripper.csv` to point R2D2’s gripper at the ground and measure the load as both jaws open. Each DAE mesh is used twice. The example checks the force and joint torques against a separate calculation using the transformed vertices.
+
+```js
+const r2d2 = await (await fetch("./r2d2.urdf")).text();
+const fingers = new Map();
+for (const file of ["l_finger.dae", "l_finger_tip.dae"]) {
+    fingers.set("meshes/" + file, await (await fetch("./" + file)).arrayBuffer());
+}
+const gripper = await parseUrdf(source, r2d2, fingers);
+```
+
+The static COLLADA reader resolves local triangle geometry in the selected visual scene. It applies nested translations, rotations in degrees, scales and affine matrices, then converts the declared units and up axis to metres with Z up. Defaults are metres and Y up. A reflection reverses triangle winding. With no scene the reader imports each library geometry once. URDF mesh scaling and link placement follow the scene conversion.
+
+The loader accepts UTF-8 XML up to 8 MiB, with at most 250,000 vertices and 250,000 triangles after instancing. Triangulate polygons before import. Skinning, animation playback, external geometry references and instance nodes are unsupported. Materials and textures are ignored.
 
 ### Rigid assemblies
 
@@ -562,6 +579,7 @@ Bending uses adjacent triangles and the current dihedral-angle gradient. Free ed
 
 ### Geometry, colors and rotating shafts
 
+- `await parseCollada(source, asset)` accepts static indexed triangle scenes as text or bytes and returns the same fields as `parseObj` in Z-up metres.
 - `await parseStl(source, asset)` reads ASCII or binary STL up to 8 MiB. It returns the same fields as `parseObj`, welding exact position matches and deriving normals from face winding.
 - `await parseObj(source, text)` returns flat positions, vertex normals, zero-based triangle indices, area, signedVolume and closed. Use consistently oriented closed surfaces for volume. This geometry reader supports triangles and convex polygons without materials or textures.
 - `await parsePath(source, text, closed)` reads Chrono path text with a count and column count in the header, then rows of 3 or 9 numbers. Use `sample(t)` with a global fraction or `closestPoint([x,y,z])` for approximate projection. Returned derivatives and t are local to the returned segment.

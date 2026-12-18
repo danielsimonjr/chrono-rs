@@ -49,6 +49,22 @@ pub extern "C" fn parse_stl() -> usize {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn parse_collada() -> usize {
+    INPUT.with_borrow(|bytes| {
+        if bytes.len() > 8 * 1024 * 1024 {
+            return 0;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return 0;
+        };
+        let Ok(mesh) = TriangleMesh::from_collada(text) else {
+            return 0;
+        };
+        surface_data(&mesh)
+    })
+}
+
 fn surface_data(mesh: &TriangleMesh) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();

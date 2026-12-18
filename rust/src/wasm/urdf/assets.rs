@@ -15,12 +15,17 @@ fn parse(bytes: &[u8], format: i32) -> Result<TriangleMesh, String> {
             TriangleMesh::from_obj(text).map_err(|e| e.to_string())
         }
         1 => TriangleMesh::from_stl(bytes),
+        2 => {
+            let text = std::str::from_utf8(bytes).map_err(|_| "invalid COLLADA UTF-8")?;
+            TriangleMesh::from_collada(text)
+        }
         _ => Err("unknown collision mesh format".into()),
     }
 }
 
 /// Select a mesh by link and local collider index. Replace every reference
 /// with the same filename and return the number of unique mesh vertices.
+/// Format codes are 0 for OBJ, 1 for STL and 2 for COLLADA.
 #[no_mangle]
 pub extern "C" fn urdf_attach_mesh(link: usize, collider: usize, format: i32) -> i32 {
     let result = ROBOT.with_borrow_mut(|slot| -> Result<i32, String> {

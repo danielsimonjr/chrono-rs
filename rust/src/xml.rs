@@ -1,18 +1,21 @@
-//! Element-only XML subset for URDF. Names use ASCII, values use UTF-8.
+//! Restricted XML for URDF and COLLADA. Names use ASCII, values use UTF-8.
 //! No DTDs, entity declarations, processing instructions or resource loading.
 
-use super::Result;
 use std::collections::BTreeMap;
+
+type Result<T> = std::result::Result<T, String>;
 
 const MAX_DEPTH: usize = 64;
 const MAX_NODES: usize = 100_000;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
-pub(super) struct Node {
+pub(crate) struct Node {
     pub name: String,
     pub attrs: BTreeMap<String, String>,
     pub children: Vec<Node>,
+    /// Concatenated direct character data, excluding text of child elements.
+    pub text: String,
 }
 
 impl Node {
@@ -61,6 +64,7 @@ fn decode(mut raw: &str) -> Result<String> {
 struct Parser<'a> {
     rest: &'a str,
     nodes: usize,
+    allow_text: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -79,18 +83,24 @@ impl<'a> Parser<'a> {
         self.rest.len() < len
     }
 
-    fn skip_comments(&mut self) -> Result<()> {
-        loop {
-            self.space();
-            if !self.take("<!--") {
-                return Ok(());
-            }
-            let (_, tail) = self
-                .rest
-                .split_once("--")
-                .ok_or("unterminated XML comment")?;
-            self.rest = tail.strip_prefix('>').ok_or("invalid XML comment")?;
+    fn comment(&mut self) -> Result<bool> {
+        if !self.take("<!--") {
+            return Ok(false);
         }
+        let (_, tail) = self
+            .rest
+            .split_once("--")
+            .ok_or("unterminated XML comment")?;
+        self.rest = tail.strip_prefix('>').ok_or("invalid XML comment")?;
+        Ok(true)
+    }
+
+    fn skip_comments(&mut self) -> Result<()> {
+        self.space();
+        while self.comment()? {
+            self.space();
+        }
+        Ok(())
     }
 
     fn name(&mut self) -> Result<&'a str> {
@@ -169,6 +179,7 @@ impl<'a> Parser<'a> {
             name: self.name()?.to_owned(),
             attrs: BTreeMap::new(),
             children: Vec::new(),
+            text: String::new(),
         };
         loop {
             let spaced = self.space();
@@ -187,7 +198,26 @@ impl<'a> Parser<'a> {
             }
         }
         loop {
-            self.skip_comments()?;
+            if self.allow_text {
+                if !self.rest.starts_with('<') {
+                    let end = self.rest.find('<').ok_or("unterminated XML element")?;
+                    let (raw, tail) = self.rest.split_at(end);
+                    if raw.contains("]]>") {
+                        return Err("forbidden ']]>' in XML text".into());
+                    }
+                    if raw.contains('&') {
+                        node.text.push_str(&decode(raw)?);
+                    } else {
+                        node.text.push_str(raw);
+                    }
+                    self.rest = tail;
+                }
+            } else {
+                self.space();
+            }
+            if self.comment()? {
+                continue;
+            }
             if self.take("</") {
                 if self.name()? != node.name {
                     return Err(format!("mismatched end tag for {}", node.name));
@@ -203,13 +233,24 @@ impl<'a> Parser<'a> {
     }
 }
 
-pub(super) fn parse(text: &str) -> Result<Node> {
+/// URDF uses element-only content with optional whitespace and comments.
+pub(crate) fn parse(text: &str) -> Result<Node> {
+    document(text, false)
+}
+
+/// Read character data such as COLLADA float arrays and triangle indices.
+pub(crate) fn parse_data(text: &str) -> Result<Node> {
+    document(text, true)
+}
+
+fn document(text: &str, allow_text: bool) -> Result<Node> {
     if text.len() > MAX_BYTES || !text.chars().all(xml_char) {
         return Err("oversized XML input or invalid XML character".into());
     }
     let mut parser = Parser {
         rest: text.strip_prefix('\u{feff}').unwrap_or(text),
         nodes: 0,
+        allow_text,
     };
     parser.declaration()?;
     parser.skip_comments()?;
@@ -225,22 +266,18 @@ pub(super) fn parse(text: &str) -> Result<Node> {
 mod tests {
     use super::*;
 
+    macro_rules! fixture {
+        ($path:literal) => {
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/", $path))
+        };
+    }
+
     #[test]
     fn bundled_robot_trees() {
         for (text, name, links, joints) in [
-            (include_str!("../../../data/urdf/box.urdf"), "box", 4, 3),
-            (
-                include_str!("../../../data/robot/r2d2/r2d2.urdf"),
-                "physics",
-                16,
-                15,
-            ),
-            (
-                include_str!("../../../data/robot/robosimian/rs.urdf"),
-                "robosim",
-                47,
-                46,
-            ),
+            (fixture!("urdf/box.urdf"), "box", 4, 3),
+            (fixture!("robot/r2d2/r2d2.urdf"), "physics", 16, 15),
+            (fixture!("robot/robosimian/rs.urdf"), "robosim", 47, 46),
         ] {
             let root = parse(text).unwrap();
             assert_eq!(root.name, "robot");
@@ -248,6 +285,60 @@ mod tests {
             let count = |tag: &str| root.children.iter().filter(|n| n.name == tag).count();
             assert_eq!(count("link"), links);
             assert_eq!(count("joint"), joints);
+        }
+    }
+
+    #[test]
+    fn collada_position_arrays() {
+        for (text, count) in [
+            (fixture!("robot/r2d2/meshes/l_finger.dae"), 3006),
+            (fixture!("robot/r2d2/meshes/l_finger_tip.dae"), 1506),
+        ] {
+            assert!(parse(text).is_err());
+            let root = parse_data(text).unwrap();
+            assert_eq!(root.name, "COLLADA");
+            let mut node = &root;
+            for tag in [
+                "library_geometries",
+                "geometry",
+                "mesh",
+                "source",
+                "float_array",
+            ] {
+                node = node
+                    .children
+                    .iter()
+                    .find(|child| child.name == tag)
+                    .unwrap();
+            }
+            let numbers: Vec<_> = node
+                .text
+                .split_whitespace()
+                .map(|x| x.parse::<f64>().unwrap())
+                .collect();
+            assert_eq!(numbers.len(), count);
+            assert!(numbers.iter().all(|x| x.is_finite()));
+        }
+    }
+
+    #[test]
+    fn text_is_opt_in_and_decoded_once() {
+        let input = "<a> 1<!--comment--> 2 <b>&amp;lt;</b>&#x33; &gt; β </a>";
+        assert!(parse(input).is_err());
+        let root = parse_data(input).unwrap();
+        assert_eq!(root.text, " 1 2 3 > β ");
+        assert_eq!(root.children[0].text, "&lt;");
+        assert!(parse("<a> &#32; </a>").is_err());
+        assert!(parse("<a> <!--comment--> </a>").unwrap().text.is_empty());
+        for bad in [
+            "<a>&bad;</a>",
+            "<a>&#0;</a>",
+            "<a>]]></a>",
+            "<a>abc",
+            "<a/>tail",
+            "<!DOCTYPE a><a/>",
+        ] {
+            assert!(parse_data(bad).is_err(), "{bad}");
         }
     }
 

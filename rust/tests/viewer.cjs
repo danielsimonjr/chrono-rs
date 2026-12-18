@@ -42,8 +42,11 @@ const fs = require("node:fs");
         assert.equal(await time.textContent(), "0.001 s");
         // Load the packaged robot through browser fetch and exercise both solvers.
         const error = await page.evaluate(async () => {
-            const { parseUrdf } = await import("./chrono.mjs");
+            const { parseUrdf, parseCollada } = await import("./chrono.mjs");
             const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+            const tip = await (await fetch("./l_finger_tip.dae")).arrayBuffer();
+            const mesh = await parseCollada(source, tip);
+            if (mesh.indices.length !== 3000 || mesh.positions.length !== 1506) throw Error("invalid DAE mesh");
             const sled = await (await fetch("./robosim_sled_coll.stl")).arrayBuffer();
             const assets = new Map([["./stl/robosim_sled_coll.stl", sled]]);
             const robot = await parseUrdf(source, await (await fetch("./rs.urdf")).text(), assets);

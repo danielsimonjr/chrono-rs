@@ -1,5 +1,6 @@
 //! Indexed triangle geometry based on `src/chrono/geometry/ChTriangleMeshConnected.cpp`.
 //! Connectivity follows vertex indices. STL import welds coincident positions.
+mod collada;
 mod stl;
 
 use crate::math::Vec3;

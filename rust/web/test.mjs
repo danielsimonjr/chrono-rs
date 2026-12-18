@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { parseUrdf, createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parseStl, parseCollada, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -221,6 +221,19 @@ train.step(0.1);
 near(Math.abs(train.reaction(clutch)), 0.2);
 assert.throws(() => train.setModulation(gear, 0), RangeError);
 
+const dae = `<COLLADA><asset><unit meter="0.1"/></asset><library_geometries>
+<geometry id="tri"><mesh>
+<source id="src"><float_array id="arr" count="9">0 0 0 10 0 0 0 0 -10</float_array>
+<technique_common><accessor source="#arr" count="3" stride="3"/></technique_common></source>
+<vertices id="v"><input semantic="POSITION" source="#src"/></vertices>
+<triangles count="1"><input semantic="VERTEX" source="#v" offset="0"/><p>0 1 2</p></triangles>
+</mesh></geometry></library_geometries></COLLADA>`;
+const colladaTriangle = await parseCollada(module, dae);
+near(colladaTriangle.area, 0.5);
+near(colladaTriangle.positions[7], 1);
+await assert.rejects(parseCollada(module, dae.replace("0 1 2", "0 1 3")), RangeError);
+await assert.rejects(parseCollada(module, "<!DOCTYPE COLLADA>" + dae), RangeError);
+await assert.rejects(parseCollada(module, new Uint8Array([255])), RangeError);
 const stlTriangle = await parseStl(module, `solid tri
 facet normal 0 0 1
 outer loop

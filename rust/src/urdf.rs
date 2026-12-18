@@ -109,8 +109,8 @@ mod schur;
 mod step;
 mod support;
 mod velocity;
-mod xml;
 use crate::math::Quat;
+use crate::xml;
 use std::collections::BTreeMap;
 use xml::Node;
 
