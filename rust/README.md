@@ -1169,9 +1169,29 @@ Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(
 
 - `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres, boxes and capsules. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
 - `car.addObstacle({ position, radius })` or `car.addObstacle({ position, box })` adds a fixed LiDAR or camera target. These objects are sensor geometry only. Use `car.scan(options)` with a car-local offset and rotation, and `car.gps(reference)` for the vehicle center.
-- Use `scan.hit(column, row)` for a return or null. The flat `scan.data` array contains range, intensity, body ID (−1 on misses) and three local coordinates per pixel. Rows start at minimum elevation and columns at minimum azimuth. Intensity is the absolute incidence cosine with unit reflectivity.
+- Use `scan.hit(column, row)` for a return or null. The flat `scan.data` array contains range, intensity, body ID (−1 for misses or mixed-body means) and three local coordinates per pixel. Rows start at minimum elevation and columns at minimum azimuth. Intensity is the absolute incidence cosine with unit reflectivity.
 - `system.rpm(id)` reports local rotation in rpm about each axis. For timed readings, use `await createSampler(source, { rate, lag, model, seed })` and call `update(time, vector)` in timestamp order. It returns the newest delivered reading with acquisition time, or null. Rate is in Hz, lag in seconds. The first call starts the sample clock.
 - Models include "ideal", "normal" with vector mean and stdev, "drift" with additional bias and tau, and "walk" with sigma, walkRate, maxVelocity and maxAcceleration. Apply GPS noise in Cartesian metres before conversion. Seeded Gaussian sequences use Box–Muller and can differ from C++.
+
+#### Finite LiDAR beams
+
+Run `node lidar-beam.mjs > lidar-beam.csv` to move a narrow panel at 5 m across a beam aimed at a wall 15 m away. The example compares all five return modes with direct ray intersections for rectangular and elliptical beams.
+
+```js
+const scan = system.scan({
+    width: 101, fov: Math.PI / 3,
+    beam: { sampleRadius: 2, horizontal: 0.03, vertical: 0.03, shape: "elliptical", mode: "dual" }
+});
+const strongest = scan.hit(50, 0, 0);
+const first = scan.hit(50, 0, 1);
+```
+
+- Omit `beam` for a single ray per pixel. Each beam uses `(2 * sampleRadius - 1)²` rays, so a radius of two gives nine samples. Defaults are radius one, 0.003 radians full divergence on each axis, `"rectangular"` and `"mean"`. Both divergences must be between zero and π inclusive. Each scan may trace at most 2,097,152 rays and emit at most that many echoes.
+- The rectangular grid samples cell centres. The elliptical pattern maps successive grid rings to ellipses. Rust assigns the options to their named footprints and uses the horizontal grid index for azimuth. Chrono's OptiX shader reverses the shape branches and transposes indices in its ring mapping. A zero divergence collapses either pattern along that axis.
+- `"first"` selects the nearest positive return and `"strongest"` selects the largest weighted intensity. Both sum sample intensities with a triangular weight that falls linearly to zero at a 5 cm range difference, then divide by the total sample count. Only actual positive returns can win. `"last"` keeps the farthest positive return and its original intensity.
+- `"mean"` averages ranges whose intensities exceed 10⁻⁶ and averages intensity over all samples, including misses. If no sample qualifies, the hit is null. A mean spanning multiple bodies has a null body ID. Every output point lies on the nominal beam axis at the reported range.
+- `"dual"` interleaves strongest and first, even when they coincide. `scan.returnsPerBeam` is two in this mode and one otherwise. The third argument of `hit(column, row, echo)` defaults to zero. The vehicle API accepts the same beam settings.
+- Native Rust exposes `lidar::Lidar::scan_beam(&system, pose, ignore, beam)` with `Beam`, `BeamShape` and `ReturnMode`. Test `range == 0.0` for a miss. Mixed-body means have a positive range and `body: None`.
 
 #### Radar
 
@@ -1281,7 +1301,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node | Forward CVT and optional linearized suspension. Detailed linkages and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
-| chrono_sensor | GPS, IMU, magnetometer, tachometer, CPU LiDAR, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering, multi-return rays or scan motion distortion. |
+| chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 

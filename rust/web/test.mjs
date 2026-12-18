@@ -431,7 +431,44 @@ assert.equal(scan.hit(0), null);
 near(scan.hit(1).range, 4);
 assert.equal(scan.hit(1).body, target);
 assert.deepEqual(scan.hit(1).point, [4, 0, 0]);
+assert.equal(scan.returnsPerBeam, 1);
+assert.throws(() => scan.hit(1, 0, 1), RangeError);
 assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
+{
+    // A narrow foreground slab intercepts the centre ray. The eight outer
+    // samples hit the larger box behind it, producing the strongest echo.
+    const world = await createSystem(module);
+    const foreground = world.addBody({ position: [2.5, 0, 0], box: [1, 0.02, 0.02] });
+    const background = world.addBody({ position: [5, 0, 0], box: [2, 2, 2] });
+    assert.deepEqual(world.scan({ beam: {} }).hit(0), world.scan().hit(0));
+    const beam = { sampleRadius: 2, horizontal: 0.06, vertical: 0.06 };
+    const mean = world.scan({ beam }).hit(0);
+    assert.equal(mean.body, null);
+    assert.ok(mean.range > 3.7 && mean.range < 3.9);
+    assert.deepEqual(mean.point, [mean.range, 0, 0]);
+    const capture = mode => world.scan({ width: 3, fov: Math.PI / 2,
+        beam: { ...beam, shape: "elliptical", mode } });
+    const dual = capture("dual");
+    assert.equal(dual.returnsPerBeam, 2);
+    assert.equal(dual.data.length, 36);
+    assert.equal(dual.hit(0), null);
+    assert.equal(dual.hit(2, 0, 1), null);
+    assert.equal(dual.hit(1).body, background);
+    assert.equal(dual.hit(1, 0, 1).body, foreground);
+    near(dual.hit(1, 0, 1).range, 2);
+    assert.deepEqual(dual.hit(1), capture("strongest").hit(1));
+    near(dual.hit(1, 0, 1).range, capture("first").hit(1).range);
+    const last = capture("last").hit(1);
+    assert.ok(last.range > 4);
+    assert.deepEqual(last.point, [last.range, 0, 0]);
+    assert.throws(() => dual.hit(1, 0, 2), RangeError);
+    for (const bad of [null, false, [], { sampleRadius: 0 }, { sampleRadius: 1.5 },
+        { sampleRadius: 1024 }, { horizontal: -1 }, { vertical: Math.PI + 0.01 },
+        { horizontal: NaN }, { shape: "round" }, { mode: "both" }]) {
+        assert.throws(() => world.scan({ beam: bad }), RangeError);
+    }
+    assert.throws(() => world.scan({ width: 2 ** 21, beam: { mode: "dual" } }), RangeError);
+}
 {
     // The lower left pixel looks along (1, 2/3, -2/3). Its distance to
     // the x = 4 face includes both lateral and vertical displacement.
@@ -715,6 +752,8 @@ near(savedEcho.points[0].position[0], 9);
 const travel = instrumented.state().position[1];
 assert.ok(travel > 0.3);
 near(instrumented.scan().hit(0).range, 9 - travel);
+const vehicleBeam = instrumented.scan({ beam: { sampleRadius: 2, mode: "first" } });
+near(vehicleBeam.hit(0).range, 9 - travel);
 near(instrumented.depthCamera({ position: [1, 0, 0] }).depth(0), 8 - travel);
 assert.deepEqual(instrumented.segmentationCamera({ labels: [[42, 50]] }).label(0), [42, 50]);
 assert.throws(() => instrumented.segmentationCamera({ labels: [[42, 50]], mount: 0 }), RangeError);

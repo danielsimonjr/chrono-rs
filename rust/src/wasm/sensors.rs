@@ -1,7 +1,7 @@
 use super::{geometry::DATA, WORLD};
 use crate::{
     camera::{DepthCamera, Label, Lens},
-    lidar::{Lidar, MAX_RAYS},
+    lidar::{Beam, BeamShape, Lidar, ReturnMode, MAX_RAYS},
     math::{Frame, Quat, Vec3},
     noise::{Noise, Sampler},
     physics::System,
@@ -222,30 +222,101 @@ pub extern "C" fn scan(
     qz: f64,
     mount: i32,
 ) -> usize {
+    lidar_scan(
+        [width, height],
+        [fov, low, high, near, far],
+        Vec3::new(x, y, z),
+        Quat::new(w, qx, qy, qz),
+        mount,
+        None,
+    )
+}
+
+/// Multi-sample lidar with the same six-value return layout as scan.
+/// A mixed-body mean uses body -1 and a nonzero range.
+#[no_mangle]
+pub extern "C" fn scan_beam(
+    width: usize,
+    height: usize,
+    fov: f64,
+    low: f64,
+    high: f64,
+    near: f64,
+    far: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    mount: i32,
+    sample_radius: usize,
+    horizontal: f64,
+    vertical: f64,
+    shape: i32,
+    mode: i32,
+) -> usize {
+    let shape = match shape {
+        0 => BeamShape::Rectangular,
+        1 => BeamShape::Elliptical,
+        _ => return 0,
+    };
+    let mode = match mode {
+        0 => ReturnMode::Mean,
+        1 => ReturnMode::First,
+        2 => ReturnMode::Last,
+        3 => ReturnMode::Strongest,
+        4 => ReturnMode::Dual,
+        _ => return 0,
+    };
+    let beam = Beam {
+        sample_radius,
+        horizontal,
+        vertical,
+        shape,
+        mode,
+    };
+    lidar_scan(
+        [width, height],
+        [fov, low, high, near, far],
+        Vec3::new(x, y, z),
+        Quat::new(w, qx, qy, qz),
+        mount,
+        Some(beam),
+    )
+}
+
+fn lidar_scan(
+    [width, height]: [usize; 2],
+    [fov, low, high, near, far]: [f64; 5],
+    position: Vec3,
+    rotation: Quat,
+    mount: i32,
+    beam: Option<Beam>,
+) -> usize {
     let Some(lidar) = Lidar::new(width, height, fov, low, high, near, far) else {
         return 0;
     };
-    WORLD.with_borrow(|s| {
-        let Some((pose, id, _)) =
-            sensor_pose(s, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))
-        else {
-            return 0;
-        };
-        let Some(hits) = lidar.scan(s, pose, id) else {
-            return 0;
-        };
-        write_rows(hits, |h| {
-            [
-                h.range,
-                h.intensity,
-                h.body.map_or(-1., |i| i as f64),
-                h.point.x,
-                h.point.y,
-                h.point.z,
-            ]
+    WORLD
+        .with_borrow(|s| {
+            let (pose, id, _) = sensor_pose(s, mount, position, rotation)?;
+            let hits = match beam {
+                None => lidar.scan(s, pose, id),
+                Some(beam) => lidar.scan_beam(s, pose, id, beam),
+            }?;
+            write_rows(hits, |h| {
+                [
+                    h.range,
+                    h.intensity,
+                    h.body.map_or(-1., |i| i as f64),
+                    h.point.x,
+                    h.point.y,
+                    h.point.z,
+                ]
+            })
         })
         .unwrap_or(0)
-    })
 }
 
 /// Supply world velocity for an unmounted radar. Mounted radars inherit

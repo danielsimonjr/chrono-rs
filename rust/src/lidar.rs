@@ -1,4 +1,4 @@
-//! Ideal single-sample CPU LiDAR following `src/chrono_sensor/optix/shaders/`
+//! Single-ray and finite-beam CPU LiDAR following `src/chrono_sensor/optix/shaders/`
 //! (`lidar_raygen.cu`, `lidar_shader.cuh`, `sphere.cu` and `box.cu`).
 //! A scan samples rigid collision shapes at one instant with unit reflectivity.
 //! Coordinates are X forward, Y left, Z up. Angles are in radians.
@@ -9,6 +9,16 @@ use crate::{
 };
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+mod beam;
+mod reduce;
+pub use beam::{Beam, BeamShape, ReturnMode};
+
+fn ray(azimuth: f64, elevation: f64) -> Vec3 {
+    let (s, c) = azimuth.sin_cos();
+    let (z, xy) = elevation.sin_cos();
+    Vec3::new(xy * c, xy * s, z)
+}
+
 /// Bound storage for the row-major output, including on wasm32.
 pub const MAX_RAYS: usize = 1 << 21;
 
@@ -16,10 +26,11 @@ pub const MAX_RAYS: usize = 1 << 21;
 pub struct Return {
     /// Distance in metres, or zero for a miss.
     pub range: f64,
-    /// Absolute cosine of the incidence angle, or zero for a miss.
+    /// Absolute incidence cosine for a single ray, or reduced beam intensity.
     pub intensity: f64,
+    /// None for a miss or a mean spanning several bodies. Check range for a miss.
     pub body: Option<usize>,
-    /// Sensor-local hit coordinates, or the origin for a miss.
+    /// Sensor-local point on the nominal beam axis, or the origin for a miss.
     pub point: Vec3,
 }
 
@@ -72,12 +83,54 @@ impl Lidar {
         if column >= self.width || row >= self.height {
             return None;
         }
+        let (azimuth, elevation) = self.angles(column, row);
+        Some(ray(azimuth, elevation))
+    }
+
+    fn angles(&self, column: usize, row: usize) -> (f64, f64) {
         let u = column as f64 / (self.width - 1).max(1) as f64;
         let v = row as f64 / (self.height - 1).max(1) as f64;
-        let (s, c) = (u * self.h_fov - 0.5 * self.h_fov).sin_cos();
-        let (z, xy) =
-            (self.min_elevation + v * (self.max_elevation - self.min_elevation)).sin_cos();
-        Some(Vec3::new(xy * c, xy * s, z))
+        (
+            u * self.h_fov - 0.5 * self.h_fov,
+            self.min_elevation + v * (self.max_elevation - self.min_elevation),
+        )
+    }
+
+    /// Trace a finite beam around each nominal direction. The output is in
+    /// scan order. Dual mode interleaves strongest then first per beam.
+    /// Both the total number of rays and the return count must fit MAX_RAYS.
+    pub fn scan_beam(
+        &self,
+        system: &System,
+        pose: Frame,
+        ignore: Option<usize>,
+        beam: Beam,
+    ) -> Option<Vec<Return>> {
+        let size = self.width * self.height;
+        let offsets = beam.offsets(size)?;
+        let echoes = beam.mode.returns_per_beam();
+        if offsets.len() == 1 && echoes == 1 {
+            return self.scan(system, pose, ignore);
+        }
+        let scene = Scene::new(system, pose, ignore)?;
+        let mut samples = Vec::new();
+        samples.try_reserve_exact(offsets.len()).ok()?;
+        let mut points = Vec::new();
+        points.try_reserve_exact(size * echoes).ok()?;
+        for row in 0..self.height {
+            for column in 0..self.width {
+                let (azimuth, elevation) = self.angles(column, row);
+                let axis = ray(azimuth, elevation);
+                samples.clear();
+                for &(theta, phi) in &offsets {
+                    let direction = ray(azimuth + theta, elevation + phi);
+                    samples.push(scene.trace(direction, self.near, self.far));
+                }
+                let reduced = reduce::reduce(&samples, beam.mode, axis)?;
+                points.extend_from_slice(&reduced[..echoes]);
+            }
+        }
+        Some(points)
     }
 
     /// Trace the closest visible surface for each pixel at a world-space

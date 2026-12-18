@@ -340,17 +340,36 @@ function rigidApi(wasm, gravity, vehicleMounted = false, standalone = false) {
         },
         rpm(i) { return sample(wasm.rpm, 3, id(i)); },
         scan({ width = 1, height = 1, fov = 0, minElevation = 0, maxElevation = 0,
-               near = 0, far = 100, position, rotation, mount } = {}) {
+               near = 0, far = 100, position, rotation, mount, beam } = {}) {
             check([fov, minElevation, maxElevation, near, far].every(Number.isFinite));
-            const count = wasm.scan(width, height, fov, minElevation, maxElevation, near, far,
-                ...sensorPose(width, height, position, rotation, mount));
-            const data = geometryResult(wasm, count);
+            const args = [width, height, fov, minElevation, maxElevation, near, far,
+                ...sensorPose(width, height, position, rotation, mount)];
+            let returnsPerBeam = 1;
+            if (beam !== undefined) {
+                check(beam && typeof beam === "object" && !Array.isArray(beam));
+                const { sampleRadius = 1, horizontal = 0.003, vertical = 0.003,
+                    shape = "rectangular", mode = "mean" } = beam;
+                const shapeCode = ["rectangular", "elliptical"].indexOf(shape);
+                const modeCode = ["mean", "first", "last", "strongest", "dual"].indexOf(mode);
+                check(shapeCode >= 0 && modeCode >= 0);
+                check([horizontal, vertical].every(x => Number.isFinite(x) && x >= 0 && x <= Math.PI));
+                check(Number.isSafeInteger(sampleRadius) && sampleRadius > 0);
+                check((2 * sampleRadius - 1) ** 2 * width * height <= 2 ** 21);
+                returnsPerBeam = mode === "dual" ? 2 : 1;
+                check(returnsPerBeam * width * height <= 2 ** 21);
+                args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode);
+            }
+            const size = beam === undefined ? wasm.scan(...args) : wasm.scan_beam(...args);
+            check(size === 6 * returnsPerBeam * width * height);
+            const data = geometryResult(wasm, size);
             return {
-                width, height, data,
-                hit(column, row = 0) {
-                    const k = 6 * (index(row, height) * width + index(column, width));
-                    return data[k + 2] < 0 ? null : {
-                        range: data[k], intensity: data[k + 1], body: data[k + 2],
+                width, height, returnsPerBeam, data,
+                // Dual echoes are strongest then first. Mixed-body means keep their range.
+                hit(column, row = 0, echo = 0) {
+                    const beamIndex = index(row, height) * width + index(column, width);
+                    const k = 6 * (returnsPerBeam * beamIndex + index(echo, returnsPerBeam));
+                    return data[k] === 0 ? null : {
+                        range: data[k], intensity: data[k + 1], body: data[k + 2] < 0 ? null : data[k + 2],
                         point: Array.from(data.subarray(k + 3, k + 6)),
                     };
                 },
