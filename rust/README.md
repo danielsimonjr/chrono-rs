@@ -77,6 +77,35 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - Use `pointToWorld`, `pointToLocal`, `directionToWorld` and `directionToLocal` with a body ID and vector. `velocityAt(id, point)` takes a world point. `linearMomentum(id)`, `angularMomentum(id)` about the body center and `kineticEnergy(id)` use the current velocities.
 - `massProperties()` combines every body including fixed supports. It returns total mass, center, world inertia about that center, ascending principal moments and corresponding axes as matrix columns. Rust's `composite::with_voids` also supports subtracting components.
 
+### Particle emission
+
+Copy `emitter.mjs` alongside `chrono.mjs` when using `createEmitter` outside the package. Run `node emission.mjs > emission.csv` from the package to drop a seeded mixture of spheres and boxes through a rectangular counter. The demo checks particle counts, masses and orientations.
+
+```js
+const emitter = await createEmitter(source, {
+    seed: 42, rate: 20, countLimit: 24, position: [0, 0, 1],
+    source: { shape: "rectangle", size: [0.6, 0.6] },
+    velocity: { direction: [0, 0, -1], speed: [1, 2] },
+    families: [
+        { shape: "sphere", radius: 0.012, density: 7800, weight: 2 },
+        { shape: "box", size: [0.02, 0.016, 0.024], density: 2700 },
+    ],
+    trigger: { shape: "rectangle", size: [1, 1], remove: true },
+});
+const snapshot = emitter.step(0.001);
+```
+
+The first argument accepts Wasm bytes or a compiled module. Each instance has a separate random stream and rigid-body system. Use SI units, full side lengths and quaternions in `[w,x,y,z]` order.
+
+- `source.shape` accepts `point` (default), `rectangle` (XY size), `disk` (XY radius) and `box` (XYZ size). The source pose stays fixed at `position` and `rotation`. Gravity defaults to `[0,0,-9.81]`.
+- Supply a local velocity vector, a direction and speed interval, or just a speed interval for isotropic motion. Local `angularVelocity` is in rad/s. Particles inherit world `ownerVelocity` and `ownerAngularVelocity` at birth. Set `uniformRotation` for random alignment or `jitter` for a randomized offset along the velocity during emission.
+- Set `rateMode` to `count` (particles/s) or `mass` (kg/s). Optional `countLimit` and `massLimit` stop emission when either is reached. One whole particle can overshoot the mass limit. A step permits up to 2,048 active bodies before removal.
+- Supply one to four families with nonnegative selection weights, density in kg/m³ and optional uniform `scale: [min, max]`. The default family is a 0.01 m radius sphere of density 1,000 kg/m³.
+- An optional trigger has its own `position`, `rotation` and `size`. A `rectangle` detects crossings toward negative local Z. `insideBox` and `outsideBox` test each step. Set `remove: true` to discard matching particles.
+- `step(dt)` returns `time`, cumulative `totalCount`, `totalMass`, `eventCount`, `eventMass`, and a copied array of active `particles`. Each particle has `mass`, `position`, `velocity`, `orientation`, `angularVelocity`, `shape` and either `radius` or `size`.
+
+Native Rust exposes `particle::Emitter`, `Config` and a separate `event::MassDistribution` histogram for rectangular detectors. Seeded sampling uses SplitMix64 and uniform orientations. Results are repeatable within a build but differ from Chrono’s C++ random sequence. Use a small time step for the explicit penalty contacts, particularly with light particles. An oversized batch fails without advancing time or consuming random samples.
+
 ### Motors and sliders
 
 Run `node crank.mjs > crank.csv` in the package for one complete revolution of a slider crank. The crank starts from rest and an ideal motor immediately imposes π rad/s. The first torque sample therefore includes the startup impulse divided by the 1 ms step. The script compares the piston position and speed to an analytical solution throughout the cycle.
@@ -408,6 +437,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
 | geometry, collision | Sphere and cuboid properties, bounding boxes, sphere and box queries | Sphere–sphere, sphere–cuboid and cuboid–cuboid contact with linear penalty and optional sliding friction. Dense overlaps may require quadratic storage. |
+| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres and boxes with a fixed source pose. Up to 2,048 active particles. |
 | physics | Rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliders, speed motors and gears | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | solver | Projected SOR, projected Barzilai–Borwein and sparse MINRES | SOR uses diagonal inverse mass without friction cones. MINRES requires a symmetric matrix. |
 | timestepper | Explicit integrators and implicit Newmark for linear structures | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |

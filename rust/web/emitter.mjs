@@ -1,0 +1,132 @@
+// Each emitter owns a Wasm instance. No mutable memory views escape step().
+const zero = [0, 0, 0];
+const identity = [1, 0, 0, 0];
+
+function requireValue(ok, name) {
+    if (!ok) throw new RangeError(`Invalid emitter ${name}`);
+}
+
+function vector(value, name, size = 3) {
+    requireValue(value?.length === size && Array.from(value).every(Number.isFinite), name);
+    return Array.from(value);
+}
+
+function dimensions(value, size) {
+    const lengths = vector(value, "size", size);
+    requireValue(lengths.every(x => x > 0), "size");
+    return lengths;
+}
+
+function rotation(value) {
+    const q = vector(value, "rotation", 4);
+    requireValue(Math.hypot(...q) > 0, "rotation");
+    return q;
+}
+
+function code(options, value, name) {
+    const index = options.indexOf(value);
+    requireValue(index >= 0, name);
+    return index;
+}
+
+function flag(value, name) {
+    requireValue(typeof value === "boolean", name);
+    return Number(value);
+}
+
+function configure({
+    gravity = [0, 0, -9.81], position = zero, rotation: orientation = identity,
+    source = { shape: "point" }, velocity = zero, angularVelocity = zero,
+    uniformRotation = false, jitter = false, rateMode = "count", rate = 1,
+    countLimit = -1, massLimit = -1, trigger,
+    families = [{ shape: "sphere", radius: 0.01 }],
+    ownerVelocity = zero, ownerAngularVelocity = zero,
+}) {
+    const data = new Float64Array(80);
+    data.set(vector(gravity, "gravity"), 0);
+    data.set(vector(position, "position"), 3);
+    data.set(rotation(orientation), 6);
+    data[10] = code(["point", "rectangle", "box", "disk"], source?.shape, "source shape");
+    if (source.shape === "rectangle") data.set(dimensions(source.size, 2), 11);
+    if (source.shape === "box") data.set(dimensions(source.size, 3), 11);
+    if (source.shape === "disk") data.set(dimensions([source.radius], 1), 11);
+
+    if (velocity?.speed === undefined) {
+        data.set(vector(velocity, "velocity"), 15);
+    } else {
+        const [low, high] = vector(velocity.speed, "speed", 2);
+        requireValue(low >= 0 && high >= low, "speed interval");
+        data.set([low, high], 18);
+        if (velocity.direction === undefined) {
+            data[14] = 2;
+        } else {
+            const direction = vector(velocity.direction, "direction");
+            requireValue(Math.hypot(...direction) > 0, "direction");
+            data[14] = 1;
+            data.set(direction, 15);
+        }
+    }
+    data.set(vector(angularVelocity, "angular velocity"), 20);
+    data[23] = flag(uniformRotation, "uniformRotation");
+    data[24] = flag(jitter, "jitter");
+    data[25] = code(["count", "mass"], rateMode, "rate mode");
+    requireValue(Number.isFinite(rate) && rate >= 0, "rate");
+    requireValue(Number.isSafeInteger(countLimit) && countLimit >= -1 && countLimit <= 0xffffffff, "count limit");
+    requireValue(Number.isFinite(massLimit) && (massLimit === -1 || massLimit >= 0), "mass limit");
+    data.set([rate, countLimit, massLimit], 26);
+    if (trigger !== undefined) {
+        data[29] = 1 + code(["rectangle", "insideBox", "outsideBox"], trigger?.shape, "trigger shape");
+        data.set(vector(trigger.position ?? zero, "trigger position"), 30);
+        data.set(rotation(trigger.rotation ?? identity), 33);
+        data.set(dimensions(trigger.size, trigger.shape === "rectangle" ? 2 : 3), 37);
+        data[40] = flag(trigger.remove ?? false, "trigger removal");
+    }
+    requireValue(Array.isArray(families) && families.length >= 1 && families.length <= 4, "families");
+    data[41] = families.length;
+    for (const [i, family] of families.entries()) {
+        const shape = code(["sphere", "box"], family?.shape, "family shape");
+        const { density = 1000, weight = 1, scale = [1, 1] } = family;
+        requireValue(Number.isFinite(density) && density > 0, "density");
+        requireValue(Number.isFinite(weight) && weight >= 0, "weight");
+        const [low, high] = dimensions(scale, 2);
+        requireValue(high >= low, "scale interval");
+        const size = shape ? dimensions(family.size, 3) : [...dimensions([family.radius], 1), 0, 0];
+        data.set([shape, ...size, density, weight, low, high], 42 + 8 * i);
+    }
+    data.set(vector(ownerVelocity, "owner velocity"), 74);
+    data.set(vector(ownerAngularVelocity, "owner angular velocity"), 77);
+    return data;
+}
+
+export async function createEmitter(source, config = {}) {
+    const { seed = 1 } = config;
+    requireValue(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff, "seed");
+    const data = configure(config);
+    const result = await WebAssembly.instantiate(source);
+    const wasm = (result.instance ?? result).exports;
+    const buffer = wasm.emitter_buffer() >>> 0;
+    new Float64Array(wasm.memory.buffer, buffer, data.length).set(data);
+    requireValue(wasm.emitter_init(seed) === 1, "configuration");
+    return {
+        step(dt) {
+            requireValue(Number.isFinite(dt) && dt > 0, "time step");
+            const count = wasm.emitter_step(dt);
+            if (count < 0) throw new RangeError("Emitter step failed");
+            const offset = wasm.emitter_data() >>> 0;
+            if (!offset) throw new RangeError("Emitter snapshot allocation failed");
+            const rows = new Float64Array(wasm.memory.buffer, offset, 5 + 18 * count);
+            const [totalCount, totalMass, eventCount, eventMass, time] = rows;
+            const read = (at, n = 3) => Array.from(rows.subarray(at, at + n));
+            const particles = Array.from({ length: count }, (_, i) => {
+                const k = 5 + 18 * i;
+                const radius = rows[k + 14];
+                return {
+                    mass: rows[k], position: read(k + 1), velocity: read(k + 4),
+                    orientation: read(k + 7, 4), angularVelocity: read(k + 11),
+                    ...(radius > 0 ? { shape: "sphere", radius } : { shape: "box", size: read(k + 15) }),
+                };
+            });
+            return { totalCount, totalMass, eventCount, eventMass, time, particles };
+        },
+    };
+}

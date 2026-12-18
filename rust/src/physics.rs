@@ -277,6 +277,11 @@ impl System {
         id
     }
 
+    /// Consume the system and release its bodies in insertion order.
+    pub fn into_bodies(self) -> Vec<Body> {
+        self.bodies
+    }
+
     /// Bodies in stable insertion order, indexed by body ID.
     pub fn bodies(&self) -> &[Body] {
         &self.bodies

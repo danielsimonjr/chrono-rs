@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
+import { createEmitter, parseMesh, createAssembly, createDynamics, resumeDem, createPid, createDem, createSeatLogger, createSampler, createVehicle, createSoilNode, parseObj, parsePath, createFlexibleSystem, createColormap, palettes, createShaftSystem, createCoupledSystem, createShell, createSystem, createMesh, createFluid, createThermalMesh, solveFrame } from "./chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -647,5 +647,35 @@ assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
     await assert.rejects(createDynamics(module, { nodes, tetrahedra: [...tetrahedra, { ids: [0, 1, 2, 3], ...material }] }));
     const folded = await parseMesh(module, "abaqus10", input.replace("0.5,0,-0.02", "0.5,0,1"));
     await assert.rejects(createDynamics(module, { nodes: folded.points.map(position => ({ position })), tetrahedra }));
+}
+{
+    const config = {
+        seed: 123, gravity: [0, 0, 0], rate: 100,
+        source: { shape: "disk", radius: 0.25 }, uniformRotation: true,
+        velocity: { direction: [0, 0, -1], speed: [1, 2] }, jitter: true,
+    };
+    const a = await createEmitter(module, config);
+    const b = await createEmitter(bytes, config);
+    // An over-capacity batch must roll back the credit and random stream.
+    assert.throws(() => a.step(25));
+    assert.deepEqual(a.step(0.01), b.step(0.01));
+    await assert.rejects(createEmitter(module, { rotation: [0, 0, 0, 0] }));
+    await assert.rejects(createEmitter(module, { families: [] }));
+    const stream = await createEmitter(module, {
+        gravity: [0, 0, 0], rateMode: "mass", rate: 1, massLimit: 0.5,
+        families: [{ shape: "box", size: [1, 1, 1], density: 1 }],
+        rotation: [0, 0, 0, 1], velocity: [-1, 0, 0], ownerVelocity: [1, 0, 0],
+        trigger: { shape: "outsideBox", size: [1, 1, 1], remove: true },
+    });
+    const first = stream.step(0.125);
+    assert.equal(first.particles.length, 1);
+    near(first.particles[0].position[0], 0.25);
+    assert.deepEqual(first.particles[0].size, [1, 1, 1]);
+    const last = stream.step(2);
+    assert.equal(last.totalCount, 1);
+    assert.equal(last.eventCount, 1);
+    near(last.eventMass, 1);
+    assert.equal(last.particles.length, 0);
+    near(first.particles[0].position[0], 0.25);
 }
 console.log("WebAssembly simulation checks passed");

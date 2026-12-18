@@ -1,3 +1,8 @@
+export async function createEmitter(source, config) {
+    const emitter = await import("./emitter.mjs");
+    return emitter.createEmitter(source, config);
+}
+
 // Accept bytes from a browser fetch or node:fs, or a reusable WebAssembly.Module.
 async function instantiate(source) {
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);

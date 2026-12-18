@@ -141,6 +141,7 @@ mod assembly;
 mod beam;
 mod checkpoint;
 mod controller;
+mod emitter;
 mod fluid;
 mod geometry;
 mod mesh;

@@ -35,6 +35,7 @@ pub mod modal;
 pub mod neighbors;
 pub mod newmark;
 pub mod noise;
+pub mod particle;
 pub mod physics;
 pub mod powertrain;
 pub mod quadratic;
