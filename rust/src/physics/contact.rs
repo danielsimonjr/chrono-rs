@@ -17,7 +17,7 @@ pub enum MeshContactMode {
     PerTriangle,
     /// Refresh scalar Bullet witnesses for mesh pairs and for boxes and
     /// cylinders against meshes. The coupled BB mesh tree also refreshes
-    /// box-cylinder pairs. Other primitives use the per-triangle path.
+    /// direct contacts among boxes and cylinders. Other primitives use the per-triangle path.
     Scalar,
 }
 
@@ -364,8 +364,7 @@ pub(super) fn detect(
             continue;
         }
         if candidates.uses_mesh_tree() {
-            // The only direct pair admitted by the scalar mesh tree is
-            // box-cylinder. Bullet stores anchors in proxy creation order.
+            // Bullet stores direct anchors in proxy creation order.
             let (a, b) = if candidates.proxy_precedes(i, j) {
                 (i, j)
             } else {
@@ -405,8 +404,9 @@ pub(super) fn detect(
                 );
             }
             if !(bodies[a].fixed && bodies[b].fixed) {
-                // Keep the public cylinder-first convention.
-                let swap = bodies[b].cylinder.is_some();
+                // A filter edit can reverse proxy order without changing
+                // the public cylinder-first, then lower-ID convention.
+                let swap = (bodies[a].cylinder.is_none(), a) > (bodies[b].cylinder.is_none(), b);
                 hits.extend(contacts.into_iter().map(|mut contact| {
                     if swap {
                         std::mem::swap(&mut contact.point_a, &mut contact.point_b);

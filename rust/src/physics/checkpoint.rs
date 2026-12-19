@@ -570,7 +570,8 @@ fn current_dispatch_key(system: &System, (a, b): (usize, usize)) -> Option<(usiz
     Some(MeshTree::pair_key(&system.bodies, a, b))
 }
 
-// PD01 follows proxy, tree and binding records. Keys are ascending body
+// PD01 stores box and cylinder pairs (including like shapes) after the
+// proxy, tree and binding records. Keys are ascending body
 // IDs, but the local witnesses remain in the original binding order. A
 // fixed/fixed proxy can keep its points until one body moves again.
 fn direct_proxies(system: &System) -> std::collections::BTreeSet<(usize, usize)> {
@@ -4284,7 +4285,17 @@ mod tests {
 
     #[test]
     fn direct_manifold_keeps_binding_order_across_role_changes() {
-        let mut world = direct_scene();
+        for (moving, fixed) in [(1, 2), (1, 1), (2, 2)] {
+            let mut world = direct_scene();
+            world.bodies[1] = world.bodies[moving].clone();
+            world.bodies[2] = world.bodies[fixed].clone();
+            world.bodies[1].fixed = false;
+            world.bodies[2].fixed = true;
+            check_direct_manifold(world);
+        }
+    }
+
+    fn check_direct_manifold(mut world: System) {
         world.child_pairs.entry((1, 2)).or_default();
         let legacy = world.checkpoint().unwrap();
         let direct = ContactManifold::from_points(&direct_points()).unwrap();
@@ -4359,23 +4370,37 @@ mod tests {
     }
 
     #[test]
-    fn mixed_tree_rejects_same_shape_pairs_and_incompatible_filters() {
+    fn mixed_tree_accepts_same_shape_proxies_across_pending_filter_changes() {
         let mut world = mixed_proxy_scene();
         world.bodies[2] = world.bodies[1].clone();
         world.bodies[2].fixed = true;
+        world.sweep.mesh_order.push((1, 2));
         let bytes = world.checkpoint().unwrap();
         let restored = System::from_checkpoint(&bytes).unwrap();
-        assert_eq!(restored.sweep.mesh_order, [(1, 0), (1, 3)]);
+        assert_eq!(restored.sweep.mesh_order, [(1, 0), (1, 3), (1, 2)]);
         assert_eq!(restored.checkpoint().unwrap(), bytes);
-        let mut w = append_to_checkpoint(&bytes);
-        for byte in MESH_FILTER_TAG {
-            w.u8(byte).unwrap();
-        }
-        w.usize(2).unwrap();
-        for id in [1, 2] {
-            write_filter(&mut w, (id, 1, u16::MAX)).unwrap();
-        }
-        assert!(System::from_checkpoint(&w.finish()).is_none());
+        // The current masks exclude cylinder pairs but a cached proxy may
+        // have been created under different filters before the next rebind.
+        let record_filters = |family: u8, mask: u16| {
+            let mut w = append_to_checkpoint(&bytes);
+            for byte in MESH_FILTER_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(2).unwrap();
+            for id in [1, 2] {
+                w.usize(id).unwrap();
+                w.u8(family).unwrap();
+                for byte in mask.to_le_bytes() {
+                    w.u8(byte).unwrap();
+                }
+            }
+            w.finish()
+        };
+        let pending = record_filters(1, u16::MAX);
+        let replay = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        assert!(System::from_checkpoint(&record_filters(16, u16::MAX)).is_none());
+        assert!(System::from_checkpoint(&record_filters(1, !2)).is_none());
 
         world.sweep.mesh_tree = None;
         world.sweep.mesh_order.clear();
@@ -4385,10 +4410,18 @@ mod tests {
             System::from_checkpoint(&w.finish())
         };
         assert!(record(&world, (1, 0)).is_some());
-        assert!(record(&world, (1, 2)).is_none());
+        assert!(record(&world, (1, 2)).is_some());
         world.bodies[1].mask = u16::MAX;
         world.bodies[2].mask = u16::MAX;
-        assert!(record(&world, (1, 0)).is_none());
+        assert!(record(&world, (1, 2)).is_some());
+        // At least one mesh is required. Neither a primitive-only scene
+        // nor an isolated mesh/primitive pair uses this tree.
+        world.bodies.truncate(3);
+        assert!(record(&world, (1, 2)).is_some());
+        let mesh = world.bodies[0].clone();
+        world.bodies[0] = world.bodies[2].clone();
+        assert!(record(&world, (1, 2)).is_none());
+        world.bodies[0] = mesh;
         world.bodies.truncate(2);
         assert!(record(&world, (1, 0)).is_none());
     }

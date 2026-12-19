@@ -76,12 +76,10 @@ impl crate::geometry::Primitive {
         margins: [f64; 2],
         manifold: &mut ContactManifold,
     ) -> Option<Vec<Contact>> {
-        // Box-box has its own clipping algorithm.
-        if matches!((self, other), (Self::Cuboid(_), Self::Cuboid(_)))
-            || envelopes
-                .into_iter()
-                .chain(margins)
-                .any(|x| x < 0. || !(x as f32).is_finite())
+        if envelopes
+            .into_iter()
+            .chain(margins)
+            .any(|x| x < 0. || !(x as f32).is_finite())
         {
             return None;
         }
@@ -119,9 +117,20 @@ impl crate::geometry::Primitive {
         }
         let mut next = manifold.clone();
         // Insert against stored depths before refreshing the old slots.
-        if let Some(hit) =
-            crate::geometry::separated::detect_pair(cores, frames, full, true, threshold, true)
-        {
+        let candidates = match cores {
+            [Core::Box(ha), Core::Box(hb)] => {
+                crate::geometry::box_detector::detect(frames, [ha, hb], full)?
+            }
+            _ => {
+                crate::geometry::separated::detect_pair(cores, frames, full, true, threshold, true)
+                    .into_iter()
+                    .collect()
+            }
+        };
+        for hit in candidates {
+            if hit.distance > f64::from(threshold) {
+                continue;
+            }
             let point = ManifoldPoint::from_world(a, b, hit.point_a, hit.point_b, hit.normal_on_b)?;
             next.insert(
                 CachedContact {

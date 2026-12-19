@@ -88,7 +88,9 @@ impl MeshTree {
     }
 
     pub(crate) fn direct_pair(a: &Body, b: &Body) -> bool {
-        (a.cuboid.is_some() && b.cylinder.is_some()) || (a.cylinder.is_some() && b.cuboid.is_some())
+        [a, b]
+            .into_iter()
+            .all(|body| body.cuboid.is_some() || body.cylinder.is_some())
     }
 
     pub(crate) fn supports(bodies: &[Body]) -> bool {
@@ -100,31 +102,13 @@ impl MeshTree {
     }
 
     fn supported_scene(bodies: &[Body], filters: impl Iterator<Item = (u8, u16)>) -> bool {
-        // Only same-shape primitive pairs are unsupported. For each family, the
-        // union of prior primitive masks tells whether any member would
-        // accept the current primitive if its own mask permits that family.
-        let mut masks = [[0u16; 16]; 2];
-        let mut meshes = 0;
-        for (body, (family, permitted)) in bodies.iter().zip(filters) {
-            if family >= 16 || Self::order_faces(body) == 0 {
-                return false;
-            }
-            if body.mesh.is_some() {
-                meshes += 1;
-                continue;
-            }
-            let family = usize::from(family);
-            let accepted = &mut masks[usize::from(body.cylinder.is_some())];
-            if accepted
+        bodies.len() >= 2
+            && bodies.iter().any(|body| body.mesh.is_some())
+            && (bodies.len() >= 3 || bodies.iter().all(|body| body.mesh.is_some()))
+            && bodies
                 .iter()
-                .enumerate()
-                .any(|(prior, mask)| permitted & (1 << prior) != 0 && mask & (1 << family) != 0)
-            {
-                return false;
-            }
-            accepted[family] |= permitted;
-        }
-        meshes > 0 && (bodies.len() >= 3 || meshes == 2)
+                .zip(filters)
+                .all(|(body, (family, _))| family < 16 && Self::order_faces(body) != 0)
     }
 
     pub(super) fn binding_rank(&self, id: usize) -> usize {
@@ -184,8 +168,7 @@ impl MeshTree {
     pub(crate) fn compatible(&self, bodies: &[Body]) -> bool {
         self.nodes.len() + 1 == 2 * bodies.len()
             && Self::supports(bodies)
-            // Collider replacements can turn an old mesh pair into an
-            // unsupported primitive pair even if the new masks exclude it.
+            // Pending edits replay against the previously committed filters.
             && (self.filters.is_empty() || Self::supports_filters(bodies, &self.filters))
     }
 
@@ -634,9 +617,12 @@ mod tests {
         bodies[1].mask = u16::MAX;
         bodies[3].family = 7;
         assert!(MeshTree::supports(&bodies));
-        // The second family-15 mask must not hide the earlier accepting one.
+        // Enabling two matching boxes should allocate a direct slot.
         bodies[3].mask |= 1 << 15;
-        assert!(!MeshTree::supports(&bodies));
+        assert!(MeshTree::supports(&bodies));
+        let mut order = Vec::new();
+        MeshTree::advance(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
+        assert!(order.contains(&(3, 1)));
         let old = [(0, u16::MAX), (15, 1), (15, 1), (7, 1)];
         assert!(MeshTree::supports_filters(&bodies, &old));
         assert!(!MeshTree::supports_filters(&bodies, &old[..3]));
@@ -673,9 +659,11 @@ mod tests {
     }
 
     #[test]
-    fn incompatible_committed_filters_invalidate_replaced_mesh_proxies() {
+    fn invalid_committed_family_prevents_tree_reuse() {
         let mut bodies = triangles([0.; 3]).to_vec();
-        let tree = MeshTree::advance(None, &bodies, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+        let mut tree =
+            MeshTree::advance(None, &bodies, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+        tree.filters[1].0 = 16;
         bodies[1] = primitive(false);
         bodies[2] = primitive(false);
         assert!(MeshTree::supports(&bodies));

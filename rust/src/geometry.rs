@@ -4,6 +4,7 @@
 use crate::math::{Frame, Vec3};
 use std::f64::consts::PI;
 
+mod box_detector;
 mod capsule;
 mod capsule_box;
 mod capsule_pair;

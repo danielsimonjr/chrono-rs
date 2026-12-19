@@ -1244,8 +1244,8 @@ checkpoints after each step. These checks prescribe the poses and rates.
 They do not measure long-term motion or primitive-to-primitive impacts.
 
 For scalar BB contact, the global tree accepts mixed scenes with at least
-three bodies when every body has a nonempty mesh, box or cylinder, at
-least one has a mesh, and the masks rule out box–box and cylinder–cylinder pairs.
+three bodies when every body has a nonempty mesh, box or cylinder and at
+least one has a mesh. All three primitive pair types can collide.
 A cylinder uses the rotated bounds of its enclosing box in the tree.
 This preserves empty triangle slots that a tighter bound could discard.
 
@@ -1286,6 +1286,38 @@ The prescribed jump is unsuitable for physical impact calculations.
 bash src/tests/rust/mesh-mixed-direct.sh build out/fan-direct
 diff -u rust/tests/mesh-mixed-direct.csv out/fan-direct/direct.csv
 diff -u rust/tests/mesh-mixed-jump.csv out/fan-direct/jump.csv
+```
+
+### Two boxes or two cylinders on the fan
+
+The same C++ generator also places two unequal boxes or two unequal
+cylinders on the four-face floor. Each pair runs through 11 placements in
+six insertion orders, first aligned and then with the second shape rotated
+by 0.125 rad around Z for boxes or Y for cylinders. Both shapes have a
+1/128 m safe margin and zero envelope.
+
+| Pair | Floor contacts | Direct contacts | Total |
+| --- | ---: | ---: | ---: |
+| Two boxes | 1,020 | 312 | 1,332 |
+| Two cylinders | 966 | 108 | 1,074 |
+
+The box detector tests the six face axes and nine edge cross products.
+It clips the incident face against the reference face or selects the
+closest points on the supporting edge lines. On the aligned slide, reversing
+the two boxes can reduce the direct contact count from four to three.
+The cylinder pair uses the same scalar convex solver as the box–cylinder
+pair. Both routines refresh the existing manifold after inserting new
+candidates. The public contact lists the lower body ID first for like
+shapes even when a filter change reverses proxy order.
+
+Native Rust and Wasm compare the body IDs, gap, witnesses and normal
+in C++ order with a 1e−14 absolute tolerance, including restarts. These
+controlled placements do not test long-term motion.
+
+```sh
+bash src/tests/rust/mesh-mixed-direct.sh build out/fan-direct
+diff -u rust/tests/mesh-mixed-boxes.csv out/fan-direct/boxes.csv
+diff -u rust/tests/mesh-mixed-cylinders.csv out/fan-direct/cylinders.csv
 ```
 
 ### Sliding along a shared edge

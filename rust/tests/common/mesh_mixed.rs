@@ -6,7 +6,13 @@ use chrono_rs::{
     surface::TriangleMesh,
 };
 
-fn scene(order: &str, direct: bool) -> System {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Probe {
+    Box,
+    Cylinder,
+}
+
+fn scene(order: &str, direct: bool, probes: [Probe; 2], labels: [char; 2]) -> System {
     let mut world = System::new(Vec3::ZERO);
     world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::BarzilaiBorweinContact;
@@ -26,78 +32,106 @@ fn scene(order: &str, direct: bool) -> System {
     floor.mesh = Some(CollisionMesh::new(surface).unwrap());
     floor.mesh_sweep_radius = 1. / 32.;
     floor.fixed = true;
+    floor.mask = 0x7fff;
 
     for kind in order.chars() {
-        let mut body = match kind {
-            'm' => floor.clone(),
-            'b' => Body::cuboid(2., Vec3::ZERO, Vec3::new(0.5, 0.25, 0.375)).unwrap(),
-            'c' => Body::cylinder(2., Vec3::ZERO, 0.1875, 0.5).unwrap(),
-            _ => panic!("unknown body {kind}"),
-        };
-        body.mask = 0x7fff;
-        if kind != 'm' {
-            body.inertia = Vec3::new(1., 1., 1.);
-            if direct {
-                if kind == 'b' {
-                    body.mesh_box_margin = 1. / 128.;
-                } else {
-                    body.mesh_cylinder_margin = 1. / 128.;
-                }
-            } else {
-                body.family = 1;
-                body.mask = 0x7ffd;
+        if kind == 'm' {
+            world.add_body(floor.clone());
+            continue;
+        }
+        let second = kind == labels[1];
+        let shape = probes[usize::from(second)];
+        let mut body = match (shape, second) {
+            (Probe::Box, false) => Body::cuboid(2., Vec3::ZERO, Vec3::new(0.5, 0.25, 0.375)),
+            (Probe::Box, true) => Body::cuboid(2., Vec3::ZERO, Vec3::new(0.375, 0.375, 0.5)),
+            (Probe::Cylinder, false) => Body::cylinder(2., Vec3::ZERO, 0.25, 0.375),
+            (Probe::Cylinder, true) => Body::cylinder(2., Vec3::ZERO, 0.1875, 0.5),
+        }
+        .unwrap();
+        body.inertia = Vec3::new(1., 1., 1.);
+        if direct {
+            body.mask = 0x7fff;
+            match shape {
+                Probe::Box => body.mesh_box_margin = 1. / 128.,
+                Probe::Cylinder => body.mesh_cylinder_margin = 1. / 128.,
             }
+        } else {
+            body.family = 1;
+            body.mask = 0x7ffd;
         }
         world.add_body(body);
     }
     world
 }
 
-fn place(world: &mut System, id: usize, x: f64, y: f64, half_height: f64) {
+fn place(world: &mut System, id: usize, x: f64, y: f64, half_height: f64, rotation: Quat) {
     let body = world.body_mut(id).unwrap();
     let center = Vec3::new(x, y, half_height + 1. / 32. - 1. / 512.);
-    body.set_reference_to_world(Frame::new(center, Quat::IDENTITY))
+    body.set_reference_to_world(Frame::new(center, rotation))
         .unwrap();
     body.velocity = Vec3::ZERO;
     body.angular_velocity = Vec3::ZERO;
 }
 
-// Each row starts with insertion order, pass number and prescribed positions.
-// The direct-contact fixture adds cylinder Y and names both sides of each pair.
-pub fn replay(csv: &str, passes: usize) -> usize {
+// Same-shape fixtures add a rotation flag after the insertion order. The
+// filtered fixture omits the second Y coordinate and keeps it at 0.5.
+pub fn replay(csv: &str, passes: usize, probes: [Probe; 2]) -> usize {
     let mut lines = csv.lines();
-    let direct = lines.next().unwrap().split(',').nth(4) == Some("cylinderY");
-    let prefix = if direct { 5 } else { 4 };
+    let direct = lines.next().unwrap().contains(",pair,");
+    let same = probes[0] == probes[1];
+    let labels = if same { ['a', 'b'] } else { ['b', 'c'] };
+    let call = if same { 2 } else { 1 };
+    let prefix = call + if direct { 4 } else { 3 };
     let rows: Vec<_> = lines
         .map(|line| line.split(',').collect::<Vec<_>>())
         .collect();
     let mut orders = std::collections::BTreeSet::new();
-    for sequence in rows.chunk_by(|a, b| a[0] == b[0]) {
+    for sequence in rows.chunk_by(|a, b| a[..call] == b[..call]) {
         let order = sequence[0][0];
-        assert!(orders.insert(order));
-        let [floor, cuboid, cylinder] = ['m', 'b', 'c'].map(|k| order.find(k).unwrap());
-        let mut world = scene(order, direct);
+        let rotated = same && sequence[0][1] == "1";
+        assert!(orders.insert((order, rotated)));
+        let floor = order.find('m').unwrap();
+        let [first, second] = labels.map(|k| order.find(k).unwrap());
+        let rotation = if rotated {
+            let axis = match probes[1] {
+                Probe::Box => Vec3::Z,
+                Probe::Cylinder => Vec3::Y,
+            };
+            Quat::from_axis_angle(axis, 0.125)
+        } else {
+            Quat::IDENTITY
+        };
+        let mut world = scene(order, direct, probes, labels);
         let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
         let mut calls = 0;
-        for group in sequence.chunk_by(|a, b| a[1] == b[1]) {
+        for group in sequence.chunk_by(|a, b| a[call] == b[call]) {
             let row = &group[0];
-            assert_eq!(row[1].parse::<usize>().unwrap(), calls);
+            assert_eq!(row[call].parse::<usize>().unwrap(), calls);
             assert_eq!(row[prefix].parse::<usize>().unwrap(), group.len());
-            let cylinder_y = if direct { row[4].parse().unwrap() } else { 0.5 };
+            let first_x = row[call + 1].parse().unwrap();
+            let second_x = row[call + 2].parse().unwrap();
+            let second_y = if direct {
+                row[call + 3].parse().unwrap()
+            } else {
+                0.5
+            };
             for system in [&mut world, &mut replay] {
                 // Reset motion, leaving the shared dispatcher slots intact.
-                place(system, cuboid, row[2].parse().unwrap(), 0.5, 0.1875);
-                place(system, cylinder, row[3].parse().unwrap(), cylinder_y, 0.25);
+                place(system, first, first_x, 0.5, 0.1875, Quat::IDENTITY);
+                place(system, second, second_x, second_y, 0.25, rotation);
                 let hits = system.contacts().unwrap();
                 assert_eq!(hits.len(), group.len(), "{row:?}");
                 for (i, (hit, expected)) in hits.iter().zip(group).enumerate() {
                     let fields = &expected[prefix..];
                     assert_eq!(fields[1].parse::<usize>().unwrap(), i);
                     let pair = match fields[2] {
-                        "box" | "mb" => (floor, cuboid),
-                        "cylinder" | "mc" => (floor, cylinder),
-                        "cb" if direct => (cylinder, cuboid),
-                        other => panic!("unknown pair {other}"),
+                        "box" | "ma" => (floor, first),
+                        "mb" if !same => (floor, first),
+                        "cylinder" | "mc" | "mb" => (floor, second),
+                        "cb" => (second, first),
+                        "ab" if first < second => (first, second),
+                        "ba" if second < first => (second, first),
+                        other => panic!("unexpected pair {other} for order {order}"),
                     };
                     assert_eq!((hit.a, hit.b), pair, "{expected:?}");
                     let c = hit.contact;
@@ -121,6 +155,6 @@ pub fn replay(csv: &str, passes: usize) -> usize {
         }
         assert_eq!(calls, passes);
     }
-    assert_eq!(orders.len(), 6);
+    assert_eq!(orders.len(), if same { 12 } else { 6 });
     rows.len()
 }
