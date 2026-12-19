@@ -14,33 +14,49 @@ use super::{
     WORLD,
 };
 use crate::{
+    coupled::Couplings,
     math::{Frame, Quat, Vec3},
+    physics::System,
+    powertrain::Driveline,
+    shaft::checkpoint::Train,
     wheel::FialaTire,
-    wheeled::{Axle, Steering, VehicleSpec},
+    wheeled::{
+        Axle, SimpleDrive, SimpleVehicleSpec, Steering, VehicleAssembly, VehicleDefinition,
+        VehicleSpec, WheelBrake,
+    },
 };
 use std::collections::BTreeMap;
 
 // NUL-separated UTF-8 fields: manifest, optional tire, then filename/JSON pairs.
-fn parse(bytes: &[u8], omit_contact: bool) -> Option<VehicleSpec> {
-    let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
-    let manifest = fields.next()?;
-    let tire = fields.next()?;
-    let mut parts = BTreeMap::new();
-    while let Some(key) = fields.next() {
-        let text = fields.next()?;
-        if key.is_empty() || text.is_empty() || parts.insert(key, text).is_some() {
-            return None;
+fn parse<D, B>(
+    omit_contact: u32,
+    from_json: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<VehicleDefinition<D, B>>,
+    without_contact: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<VehicleDefinition<D, B>>,
+) -> Option<VehicleDefinition<D, B>> {
+    if omit_contact > 1 {
+        return None;
+    }
+    INPUT.with_borrow(|bytes| {
+        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+        let manifest = fields.next()?;
+        let tire = fields.next()?;
+        let mut parts = BTreeMap::new();
+        while let Some(key) = fields.next() {
+            let text = fields.next()?;
+            if key.is_empty() || text.is_empty() || parts.insert(key, text).is_some() {
+                return None;
+            }
         }
-    }
-    let mut spec = if omit_contact {
-        VehicleSpec::from_json_without_contact(manifest, &parts)
-    } else {
-        VehicleSpec::from_json(manifest, &parts)
-    }?;
-    if !tire.is_empty() {
-        spec.tire = Some(FialaTire::from_json(tire)?);
-    }
-    Some(spec)
+        let mut spec = if omit_contact == 1 {
+            without_contact(manifest, &parts)?
+        } else {
+            from_json(manifest, &parts)?
+        };
+        if !tire.is_empty() {
+            spec.tire = Some(FialaTire::from_json(tire)?);
+        }
+        Some(spec)
+    })
 }
 
 // Prefix the existing handle records with their lengths for variant decoding.
@@ -60,6 +76,57 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
 fn write_steering(data: &mut Vec<f64>, ids: &[usize]) {
     data.push(ids.len() as f64);
     data.extend(ids.iter().map(|&id| id as f64));
+}
+
+// Body count, wheelbase, chassis, prefixed steering and axle records,
+// four wheels, two optional bars and up to two driven axle indices.
+const COMMON: usize = 2 + 23 + (1 + 6) + 2 * (1 + 39) + 4 + 2 * 6 + 2;
+
+fn install<L, B>(
+    extra: usize,
+    build: impl FnOnce(&mut System, &mut Train, &mut Couplings) -> Option<VehicleAssembly<L, B>>,
+    write_brake: impl Fn(&mut Vec<f64>, B),
+    write_line: impl FnOnce(&mut Vec<f64>, L),
+) -> usize {
+    DATA.with_borrow_mut(|data| {
+        // Reserve the largest record before the world can be changed.
+        data.clear();
+        if data.try_reserve_exact(COMMON + extra).is_err() {
+            return 0;
+        }
+        let result = WORLD.with_borrow_mut(|world| {
+            let vehicle = TRAIN.with_borrow_mut(|train| {
+                COUPLINGS.with_borrow_mut(|couplings| build(world, train, couplings))
+            })?;
+            Some((vehicle, world.bodies().len()))
+        });
+        let Some((vehicle, count)) = result else {
+            return 0;
+        };
+        data.extend([count as f64, vehicle.wheelbase]);
+        write_chassis(data, vehicle.chassis);
+        match vehicle.steering {
+            Steering::Rack(rack) => write_steering(data, &rack_ids(rack)),
+            Steering::Pitman(pitman) => write_steering(data, &pitman_ids(pitman)),
+        }
+        write_axle(data, vehicle.front);
+        write_axle(data, vehicle.rear);
+        data.extend(vehicle.wheels.map(|id| id as f64));
+        for brake in vehicle.brakes {
+            write_brake(data, brake);
+        }
+        for bar in vehicle.bars {
+            if let Some(bar) = bar {
+                write_bar(data, bar);
+            } else {
+                data.extend([-1.; 6]);
+            }
+        }
+        write_line(data, vehicle.line);
+        data.extend(vehicle.driven.into_iter().map(|id| id as f64));
+        debug_assert!(data.len() <= COMMON + extra);
+        data.len()
+    })
 }
 
 /// DATA contains total body count, wheelbase, chassis, length-prefixed
@@ -82,54 +149,151 @@ pub extern "C" fn wheeled_add(
     rr: f64,
     omit_contact: u32,
 ) -> usize {
-    const MAX_SIZE: usize = 2 + 23 + (1 + 6) + 2 * (1 + 39) + 4 + 4 + 2 * 6 + 2;
-    if omit_contact > 1 {
-        return 0;
-    }
-    let Some(spec) = INPUT.with_borrow(|bytes| parse(bytes, omit_contact == 1)) else {
+    let Some(spec) = parse(
+        omit_contact,
+        VehicleSpec::from_json,
+        VehicleSpec::from_json_without_contact,
+    ) else {
         return 0;
     };
     let frame = Frame {
         position: Vec3::new(x, y, z),
         rotation: Quat::new(qw, qx, qy, qz),
     };
+    install(
+        4,
+        |world, train, couplings| {
+            spec.install(world, train, couplings, frame, speed, [fl, fr, rl, rr])
+        },
+        |data, id| data.push(id as f64),
+        |_, line| {
+            save_ids(Some(line));
+        },
+    )
+}
+
+/// Same records as wheeled_add, with brake triples (hub, -1, -1) or
+/// (shaft, clutch, coupling). The nine drive values precede the driven indices.
+#[no_mangle]
+pub extern "C" fn simple_vehicle_add(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    fl: f64,
+    fr: f64,
+    rl: f64,
+    rr: f64,
+    omit_contact: u32,
+) -> usize {
+    let Some(spec) = parse(
+        omit_contact,
+        SimpleVehicleSpec::from_json,
+        SimpleVehicleSpec::from_json_without_contact,
+    ) else {
+        return 0;
+    };
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    install(
+        4 * 3 + 9,
+        |world, train, couplings| {
+            spec.install(world, train, couplings, frame, speed, [fl, fr, rl, rr])
+        },
+        |data, brake| match brake {
+            WheelBrake::Hub(id) => data.extend([id as f64, -1., -1.]),
+            WheelBrake::Shaft(b) => {
+                data.extend([b.shaft, b.clutch, b.coupling].map(|id| id as f64))
+            }
+        },
+        |data, line| {
+            let (fraction, ratios, biases) = line.model.parameters();
+            data.extend(line.axles.map(|id| id as f64));
+            data.push(fraction);
+            data.extend(ratios);
+            data.extend(biases);
+        },
+    )
+}
+
+// Keep all drive parameters in the caller's handle so checkpoint restore
+// needs no independent per-instance table of simple drivelines.
+fn simple_drive(
+    axles: [usize; 4],
+    fraction: f64,
+    ratios: [f64; 2],
+    biases: [f64; 2],
+) -> Option<SimpleDrive> {
+    Some(SimpleDrive {
+        axles,
+        model: Driveline::new(fraction, ratios, biases)?,
+    })
+}
+
+/// Return speed and (when loads changed) four spindle torques in DATA.
+#[no_mangle]
+pub extern "C" fn simple_drive_apply(
+    fl: usize,
+    fr: usize,
+    rl: usize,
+    rr: usize,
+    fraction: f64,
+    front_ratio: f64,
+    rear_ratio: f64,
+    front_bias: f64,
+    rear_bias: f64,
+    torque: f64,
+) -> usize {
+    let Some(line) = simple_drive(
+        [fl, fr, rl, rr],
+        fraction,
+        [front_ratio, rear_ratio],
+        [front_bias, rear_bias],
+    ) else {
+        return 0;
+    };
     DATA.with_borrow_mut(|data| {
-        // Reserve the largest record before the world can be changed.
         data.clear();
-        if data.try_reserve_exact(MAX_SIZE).is_err() {
+        if data.try_reserve_exact(5).is_err() {
             return 0;
         }
-        let result = WORLD.with_borrow_mut(|world| {
-            let vehicle = TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| {
-                    spec.install(world, train, couplings, frame, speed, [fl, fr, rl, rr])
-                })
-            })?;
-            Some((vehicle, world.bodies().len()))
-        });
-        let Some((vehicle, count)) = result else {
+        let Some((speed, torques)) = TRAIN.with_borrow_mut(|train| line.apply(train, torque))
+        else {
             return 0;
         };
-        data.extend([count as f64, vehicle.wheelbase]);
-        write_chassis(data, vehicle.chassis);
-        match vehicle.steering {
-            Steering::Rack(rack) => write_steering(data, &rack_ids(rack)),
-            Steering::Pitman(pitman) => write_steering(data, &pitman_ids(pitman)),
+        data.push(speed);
+        if let Some(values) = torques {
+            data.extend(values);
         }
-        write_axle(data, vehicle.front);
-        write_axle(data, vehicle.rear);
-        data.extend(vehicle.wheels.map(|id| id as f64));
-        data.extend(vehicle.brakes.map(|id| id as f64));
-        for bar in vehicle.bars {
-            if let Some(bar) = bar {
-                write_bar(data, bar);
-            } else {
-                data.extend([-1.; 6]);
-            }
-        }
-        data.extend(vehicle.driven.into_iter().map(|id| id as f64));
-        save_ids(Some(vehicle.line));
-        debug_assert!(data.len() <= MAX_SIZE);
         data.len()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn simple_drive_release(
+    fl: usize,
+    fr: usize,
+    rl: usize,
+    rr: usize,
+    fraction: f64,
+    front_ratio: f64,
+    rear_ratio: f64,
+    front_bias: f64,
+    rear_bias: f64,
+) -> bool {
+    let Some(line) = simple_drive(
+        [fl, fr, rl, rr],
+        fraction,
+        [front_ratio, rear_ratio],
+        [front_bias, rear_bias],
+    ) else {
+        return false;
+    };
+    TRAIN.with_borrow_mut(|train| line.release(train))
 }

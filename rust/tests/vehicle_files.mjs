@@ -82,7 +82,7 @@ const manifests = [
     "fmi/wheeled_vehicle/Vehicle.json", "fmi/wheeled_vehicle_ptrain/Vehicle.json",
     "Nissan_Patrol/json/suv_Vehicle.json", "audi/json/audi_Vehicle.json", "sedan/vehicle/Sedan_Vehicle.json",
 ];
-for (const file of manifests) {
+async function vehicleParts(file) {
     const text = await readFile(join(root, file), "utf8");
     const spec = JSON.parse(text.replace(/\/\/.*$/gm, ""));
     // The FMI catalogs live beside their manifests. Keep keys exactly as written.
@@ -93,6 +93,10 @@ for (const file of manifests) {
             if (key.endsWith("Input File")) parts[name] ??= await readFile(join(folder, name), "utf8");
         }
     }
+    return { text, spec, parts };
+}
+for (const file of manifests) {
+    const { text, spec, parts } = await vehicleParts(file);
     const sim = await createShaftCoupledSystem(wasm);
     const { world, train } = sim;
     world.setJointSolver("bb");
@@ -155,6 +159,66 @@ for (const file of manifests) {
         system.train.setTorque(line.drive, 10);
         system.step(0.0001);
         assert.equal(system.spindleTorques(line).length, 2 * driven.length, file);
+    }
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint(), file);
+}
+
+const simpleManifests = ["Polaris/Polaris.json", "hmmwv/vehicle/HMMWV_Vehicle_simple.json"];
+for (const file of simpleManifests) {
+    const { text, spec, parts } = await vehicleParts(file);
+    const sim = await createShaftCoupledSystem(wasm);
+    const { world, train } = sim;
+    world.setJointSolver("bb");
+    world.addBody({ fixed: true });
+    train.addShaft({ inertia: 1 });
+    const initial = sim.checkpoint();
+    assert.throws(() => sim.addSimpleVehicle(text, {}), RangeError);
+    assert.throws(() => sim.addWheeledVehicle(text, parts), RangeError);
+    assert.deepEqual(sim.checkpoint(), initial);
+    const vehicle = sim.addSimpleVehicle(text, parts, { spin: [1, 2, 3, 4] });
+    const { front, rear, line, brakes, bars, wheels, wheelbase } = vehicle;
+    assert.deepEqual(vehicle.driven, [0, 1], file);
+    assert.deepEqual(line, { axles: [...front.shafts, ...rear.shafts], frontFraction: 0.5,
+        ratios: [0.25, 0.25], biases: [2, 2] }, file);
+    if (file.startsWith("Polaris/")) {
+        // The inferred wheelbase uses suspension origins. The rear offset is in the spindle data.
+        assert.equal(wheelbase, 0);
+        const [xFront, xRear] = [0, 2].map(i => world.wheelState(wheels[i]).position[0]);
+        assert.ok(Math.abs(xFront - xRear - 2.71526) < 1e-9);
+        assert.deepEqual(bars.map(Boolean), [false, true]);
+        for (const brake of brakes) {
+            train.setModulation(brake.clutch, 0.1);
+            assert.equal(sim.brakeLimit(brake), 200);
+            assert.ok(Number.isFinite(train.state(brake.shaft).speed));
+        }
+    } else {
+        assert.equal(wheelbase, spec.Wheelbase);
+        for (const id of brakes) assert.equal(world.brakeState(id).modulation, 0);
+    }
+    const before = sim.checkpoint();
+    for (const bad of [null, { ...line, axles: [1, 1, 2, 3] }, { ...line, ratios: [1] },
+                       { ...line, biases: [Infinity, 2] }, { ...line, frontFraction: 2 }]) {
+        assert.throws(() => sim.applySimpleTorque(bad, 20), RangeError);
+        assert.throws(() => sim.releaseSimpleTorque(bad), RangeError);
+    }
+    assert.throws(() => sim.applySimpleTorque(line, NaN), RangeError);
+    assert.deepEqual(sim.checkpoint(), before);
+    const split = sim.simpleDriveline(line.axles, 20, parts[spec.Driveline["Input File"]]);
+    assert.deepEqual(sim.applySimpleTorque(line, 20), split);
+    assert.equal(split.speed, -0.625);
+    const loaded = sim.checkpoint();
+    assert.notDeepEqual(loaded, before);
+    assert.deepEqual(sim.applySimpleTorque(line, -19), { speed: split.speed, torques: null });
+    assert.deepEqual(sim.checkpoint(), loaded);
+    sim.releaseSimpleTorque(line);
+    assert.deepEqual(sim.checkpoint(), before);
+    // Spindle torques have the opposite sign from the corresponding shaft loads.
+    const replay = await createShaftCoupledSystem(wasm);
+    replay.restore(loaded);
+    line.axles.forEach((shaft, i) => train.setTorque(shaft, -split.torques[i]));
+    for (const system of [sim, replay]) system.step(0.0001);
+    for (const brake of brakes) {
+        if (typeof brake !== "number") assert.ok(Number.isFinite(sim.reaction(brake.coupling)));
     }
     assert.deepEqual(replay.checkpoint(), sim.checkpoint(), file);
 }
@@ -354,7 +418,7 @@ for (const tire of tires) {
         assert.ok(world.state(spindle).velocity[2] > 0);
     }
 }
-console.log("Checked", manifests.length, "vehicle manifests,", chassisFiles.length, "chassis,", engines.length * transmissions.length, "shaft powertrain combinations,",
+console.log("Checked", manifests.length + simpleManifests.length, "vehicle manifests,", chassisFiles.length, "chassis,", engines.length * transmissions.length, "shaft powertrain combinations,",
     brakes.length, "brakes,", suspensions.length, "rigid suspensions,", racks.length, "steering racks,",
     semiArms.length, "semi-trailing arm suspensions,", rotaryArms.length, "rotary arms,",
     threeLinks.length, "three-link suspensions,", antirollBars.length, "antiroll bars,",

@@ -2082,6 +2082,65 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         refreshTrain();
         return driveline;
     }
+    // Resolve each manifest filename against the supplied JSON texts, without any file I/O.
+    function installVehicle(manifestJson, parts, options, simple) {
+        const motion = vehicleMotion(options);
+        const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+        check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
+        const { tire, omitContact = false } = options;
+        check(typeof omitContact === "boolean" && (tire === undefined || validText(tire)));
+        const fields = [manifestJson, tire ?? ""];
+        for (const [name, text] of Object.entries(parts)) {
+            check(validText(name) && validText(text));
+            fields.push(name, text);
+        }
+        writeText(wasm, fields.join("\0"));
+        const add = simple ? wasm.simple_vehicle_add : wasm.wheeled_add;
+        const data = Array.from(geometryResult(wasm, add(...motion, Number(omitContact))));
+        counts.bodies = data[0];
+        const wheelbase = data[1];
+        const chassis = chassisHandles(data.slice(2, 25));
+        // Steering and axle records are length-prefixed to support mixed suspension types.
+        let offset = 25;
+        function take(count) {
+            const start = offset;
+            offset += count;
+            return data.slice(start, offset);
+        }
+        const record = () => take(data[offset++]);
+        const ids = record();
+        const steering = ids.length === 3 ? rackHandles(ids) : pitmanHandles(ids);
+        const front = axleHandles(record());
+        const rear = axleHandles(record());
+        const wheels = take(4);
+        const brakes = simple ? Array.from({ length: 4 }, () => {
+            const [shaft, clutch, coupling] = take(3);
+            return clutch < 0 ? shaft : { shaft, clutch, coupling };
+        }) : take(4);
+        const bars = [antirollHandles(take(6)), antirollHandles(take(6))];
+        let line;
+        if (simple) {
+            refreshTrain();
+            line = { axles: take(4), frontFraction: take(1)[0], ratios: take(2), biases: take(2) };
+        } else {
+            line = readDriveline();
+        }
+        const driven = data.slice(offset);
+        return { chassis, steering, front, rear, wheels, brakes, bars, line, wheelbase, driven };
+    }
+    function simpleArgs(line) {
+        const ids = axleIds(line?.axles, 4);
+        const { frontFraction, ratios, biases } = line;
+        check(ratios?.length === 2 && biases?.length === 2);
+        const params = [frontFraction, ratios[0], ratios[1], biases[0], biases[1]];
+        check(params.every(Number.isFinite));
+        return [...ids, ...params];
+    }
+    function splitResult(size, n) {
+        check(size === 1 || size === n + 1);
+        const data = geometryResult(wasm, size);
+        return { speed: data[0], torques: size === 1 ? null : Array.from(data.subarray(1)) };
+    }
     return {
         world, train,
         get time() { return world.time; },
@@ -2116,41 +2175,19 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addDoubleWishbone(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "double", steering);
         },
-        // Resolve each manifest filename against the supplied JSON texts, without any file I/O.
         addWheeledVehicle(manifestJson, parts, options = {}) {
-            const motion = vehicleMotion(options);
-            const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
-            check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
-            const { tire, omitContact = false } = options;
-            check(typeof omitContact === "boolean" && (tire === undefined || validText(tire)));
-            const fields = [manifestJson, tire ?? ""];
-            for (const [name, text] of Object.entries(parts)) {
-                check(validText(name) && validText(text));
-                fields.push(name, text);
-            }
-            writeText(wasm, fields.join("\0"));
-            const data = Array.from(geometryResult(wasm, wasm.wheeled_add(...motion, Number(omitContact))));
-            counts.bodies = data[0];
-            const line = readDriveline();
-            const wheelbase = data[1];
-            const chassis = chassisHandles(data.slice(2, 25));
-            // Steering and axle records are length-prefixed to support mixed suspension types.
-            let offset = 25;
-            function take(count) {
-                const start = offset;
-                offset += count;
-                return data.slice(start, offset);
-            }
-            const record = () => take(data[offset++]);
-            const ids = record();
-            const steering = ids.length === 3 ? rackHandles(ids) : pitmanHandles(ids);
-            const front = axleHandles(record());
-            const rear = axleHandles(record());
-            const wheels = take(4);
-            const brakes = take(4);
-            const bars = [antirollHandles(take(6)), antirollHandles(take(6))];
-            const driven = data.slice(offset);
-            return { chassis, steering, front, rear, wheels, brakes, bars, line, wheelbase, driven };
+            return installVehicle(manifestJson, parts, options, false);
+        },
+        addSimpleVehicle(manifestJson, parts, options = {}) {
+            return installVehicle(manifestJson, parts, options, true);
+        },
+        // Commands below 20 Nm in magnitude leave all four previous shaft loads in place.
+        applySimpleTorque(line, torque) {
+            check(Number.isFinite(torque));
+            return splitResult(wasm.simple_drive_apply(...simpleArgs(line), torque), 4);
+        },
+        releaseSimpleTorque(line) {
+            check(wasm.simple_drive_release(...simpleArgs(line)));
         },
         // Four wheel spins in rad/s, front left/right then rear left/right.
         addHmmwvReduced(options = {}) { return installHmmwv(options, false); },
@@ -2195,10 +2232,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const speeds = axleIds(axles, n).map(id => wasm.shaft_read(id, 1));
             writeText(wasm, json);
             writeVectors(wasm, wasm.mesh_values, speeds);
-            const size = wasm.simple_driveline(n, torque);
-            check(size === 1 || size === n + 1);
-            const data = geometryResult(wasm, size);
-            return { speed: data[0], torques: size === 1 ? null : Array.from(data.subarray(1)) };
+            return splitResult(wasm.simple_driveline(n, torque), n);
         },
         addTrackDriveline(chassis, axles, json) {
             index(chassis, counts.bodies);

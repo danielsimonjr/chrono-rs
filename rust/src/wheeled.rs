@@ -8,18 +8,44 @@ use crate::{
         DoubleAxle, DoubleSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec, SemiAxle,
         SemiSpec, ThreeLinkAxle, ThreeLinkSpec,
     },
-    brake::SimpleBrakeSpec,
+    brake::{BrakeSpec, ShaftBrake, SimpleBrakeSpec},
     chassis::{Chassis, ChassisSpec},
     coupled::Couplings,
     driveline::{ShaftDriveline, ShaftSpec},
     math::{Frame, Quat, Vec3},
     physics::System,
+    powertrain::Driveline,
     shaft::checkpoint::Train,
     steering::{PitmanArm, PitmanSpec, Rack, RackSpec},
     wheel::{FialaTire, WheelSpec},
 };
 
 mod json;
+mod simple;
+pub use simple::SimpleDrive;
+
+/// Brake configuration for an analytical driveline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BrakePart {
+    Hub(SimpleBrakeSpec),
+    Shaft(BrakeSpec),
+}
+
+/// A hub brake drive ID or the components of a shaft brake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelBrake {
+    Hub(usize),
+    Shaft(ShaftBrake),
+}
+
+/// A 2WD or 4WD shaft driveline with simple hub brakes.
+pub type VehicleSpec = VehicleDefinition<ShaftSpec, SimpleBrakeSpec>;
+/// A four-wheel torque split with either kind of wheel brake.
+pub type SimpleVehicleSpec = VehicleDefinition<Driveline, BrakePart>;
+/// Installed shaft-driven vehicle.
+pub type Vehicle = VehicleAssembly<ShaftDriveline, usize>;
+/// Installed vehicle using [SimpleDrive::apply] for propulsion.
+pub type SimpleVehicle = VehicleAssembly<SimpleDrive, WheelBrake>;
 
 #[derive(Clone, Debug)]
 pub enum SteeringSpec {
@@ -39,29 +65,29 @@ pub enum SuspensionSpec {
 /// The suspension origin is in the vehicle reference frame. Wheel and
 /// brake pairs are left first.
 #[derive(Clone, Debug)]
-pub struct AxleSpec {
+pub struct AxleSpec<B = SimpleBrakeSpec> {
     pub suspension: SuspensionSpec,
     pub location: Vec3,
     /// Optional anti-roll bar and its mount in vehicle reference coordinates.
     pub bar: Option<(AntirollBarSpec, Vec3)>,
     pub wheels: [WheelSpec; 2],
-    pub brakes: [SimpleBrakeSpec; 2],
+    pub brakes: [B; 2],
 }
 
-/// A free chassis with front steering, two axles, and a shaft driveline.
+/// A free chassis with front steering, two axles and a selected driveline.
 #[derive(Clone, Debug)]
-pub struct VehicleSpec {
+pub struct VehicleDefinition<D, B> {
     pub chassis: ChassisSpec,
     pub steering: SteeringSpec,
     /// Steering mount in the vehicle reference frame.
     pub mount: Frame,
-    pub axles: [AxleSpec; 2],
-    pub line: ShaftSpec,
+    pub axles: [AxleSpec<B>; 2],
+    pub line: D,
     /// Axle indices in driveline order. Front is 0, rear is 1.
     pub driven: Vec<usize>,
     /// Optional tire model for all four wheels. Defaults to bare rims.
     pub tire: Option<FialaTire>,
-    /// Declared wheelbase in metres.
+    /// Wheelbase in metres. Simple models may use the suspension origin spacing.
     pub wheelbase: f64,
 }
 
@@ -143,7 +169,7 @@ impl Axle {
 /// Keep these component IDs with the coupled checkpoint. Four-element
 /// arrays are ordered front left, front right, rear left, rear right.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Vehicle {
+pub struct VehicleAssembly<L, H> {
     pub chassis: Chassis,
     pub steering: Steering,
     pub front: Axle,
@@ -151,8 +177,8 @@ pub struct Vehicle {
     /// Anti-roll bar IDs, front then rear.
     pub bars: [Option<AntirollBar>; 2],
     pub wheels: [usize; 4],
-    pub brakes: [usize; 4],
-    pub line: ShaftDriveline,
+    pub brakes: [H; 4],
+    pub line: L,
     pub driven: Vec<usize>,
     pub wheelbase: f64,
 }
@@ -190,12 +216,112 @@ impl VehicleSpec {
         spin: [f64; 4],
         finish: impl FnOnce(Vehicle, &System, &mut Train, &mut Couplings) -> Option<T>,
     ) -> Option<T> {
+        if self.wheelbase <= 0. || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1]) {
+            return None;
+        }
+        self.assemble(
+            (world, train, couplings),
+            frame,
+            speed,
+            spin,
+            |scene, shafts, links, body, axles| {
+                let driven: Vec<_> = self
+                    .driven
+                    .iter()
+                    .flat_map(|&i| axles[i].shafts())
+                    .collect();
+                let line = self.line.install(scene, shafts, links, body, &driven)?;
+                let mut brakes = [0; 4];
+                for (i, axle) in axles.into_iter().enumerate() {
+                    for (j, part) in self.axles[i].brakes.iter().enumerate() {
+                        if part.tracked {
+                            return None;
+                        }
+                        brakes[2 * i + j] = part.install(scene, axle.hubs()[j], false)?;
+                    }
+                }
+                Some((line, brakes))
+            },
+            finish,
+        )
+    }
+}
+
+impl SimpleVehicleSpec {
+    /// Install four driven wheels. Call [SimpleDrive::apply] each time the
+    /// torque command or speed split changes. No additional drive shaft is added.
+    pub fn install(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        frame: Frame,
+        speed: f64,
+        spin: [f64; 4],
+    ) -> Option<SimpleVehicle> {
+        if self.driven != [0, 1] || self.wheelbase < 0. {
+            return None;
+        }
+        self.assemble(
+            (world, train, couplings),
+            frame,
+            speed,
+            spin,
+            |scene, shafts, links, body, axles| {
+                let [fl, fr] = axles[0].shafts();
+                let [rl, rr] = axles[1].shafts();
+                let line = SimpleDrive {
+                    model: self.line,
+                    axles: [fl, fr, rl, rr],
+                };
+                let mut brakes = [WheelBrake::Hub(0); 4];
+                for (i, axle) in axles.into_iter().enumerate() {
+                    for (j, part) in self.axles[i].brakes.iter().enumerate() {
+                        brakes[2 * i + j] = match part {
+                            BrakePart::Hub(b) if !b.tracked => {
+                                WheelBrake::Hub(b.install(scene, axle.hubs()[j], false)?)
+                            }
+                            // These suspensions use ChBrakeShafts' chassis fallback.
+                            BrakePart::Shaft(b) if !b.tracked => WheelBrake::Shaft(b.install(
+                                scene,
+                                shafts,
+                                links,
+                                body,
+                                axle.shafts()[j],
+                            )?),
+                            _ => return None,
+                        };
+                    }
+                }
+                Some((line, brakes))
+            },
+            |car, _, _, _| Some(car),
+        )
+    }
+}
+
+impl<D, B> VehicleDefinition<D, B> {
+    // Build both axles first. The two driveline models then add their own
+    // shafts and brakes, keeping the original insertion order for checkpoints.
+    fn assemble<L, H, T>(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        spin: [f64; 4],
+        drive: impl FnOnce(
+            &mut System,
+            &mut Train,
+            &mut Couplings,
+            usize,
+            [&Axle; 2],
+        ) -> Option<(L, [H; 4])>,
+        finish: impl FnOnce(VehicleAssembly<L, H>, &System, &mut Train, &mut Couplings) -> Option<T>,
+    ) -> Option<T> {
         if !self.wheelbase.is_finite()
-            || self.wheelbase <= 0.
             || self.chassis.driver.is_none()
             || !self.mount.rotation.is_finite()
             || self.mount.rotation.norm() < f64::MIN_POSITIVE
-            || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1])
             || !spin.iter().all(|v| v.is_finite())
         {
             return None;
@@ -269,16 +395,8 @@ impl VehicleSpec {
         let front = install_axle(0, [spin[0], spin[1]], Some(steering.link()))?;
         let rear = install_axle(1, [spin[2], spin[3]], None)?;
         let axles = [&front, &rear];
-        let driven: Vec<_> = self
-            .driven
-            .iter()
-            .flat_map(|&i| axles[i].shafts())
-            .collect();
-        let line = self
-            .line
-            .install(&scene, &mut shafts, &mut links, body, &driven)?;
+        let (line, brakes) = drive(&mut scene, &mut shafts, &mut links, body, axles)?;
         let mut wheels = [0; 4];
-        let mut brakes = [0; 4];
         let mut bars = [None; 2];
         for (i, axle) in axles.into_iter().enumerate() {
             let parts = &self.axles[i];
@@ -290,22 +408,13 @@ impl VehicleSpec {
                     chassis.reference.transform_point(location),
                 )?);
             }
-            for side in 0..2 {
+            for (side, &wheel) in parts.wheels.iter().enumerate() {
                 let corner = 2 * i + side;
-                let brake = parts.brakes[side];
-                if brake.tracked {
-                    return None;
-                }
-                brakes[corner] = brake.install(&mut scene, axle.hubs()[side], false)?;
-                wheels[corner] = scene.add_wheel(
-                    axle.spindles()[side],
-                    parts.wheels[side],
-                    0.,
-                    self.tire.clone(),
-                )?;
+                wheels[corner] =
+                    scene.add_wheel(axle.spindles()[side], wheel, 0., self.tire.clone())?;
             }
         }
-        let vehicle = Vehicle {
+        let vehicle = VehicleAssembly {
             chassis,
             steering,
             front,

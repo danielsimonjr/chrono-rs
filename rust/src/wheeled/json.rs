@@ -1,11 +1,14 @@
-//! Two-axle WheeledVehicle manifests with front steering and shaft drive.
-use super::{AxleSpec, SteeringSpec, SuspensionSpec, VehicleSpec};
+//! Two-axle WheeledVehicle manifests with front steering.
+use super::{
+    AxleSpec, BrakePart, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, VehicleDefinition,
+    VehicleSpec,
+};
 use crate::{
     antiroll::AntirollBarSpec,
     axle::{DoubleSpec, ReducedSpec, RigidAxleSpec, SemiSpec, ThreeLinkSpec},
-    brake::SimpleBrakeSpec,
+    brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::ChassisSpec,
-    driveline::ShaftSpec,
+    driveline::{ShaftSpec, SimpleDriveline},
     math::{Frame, Quat},
     steering::{PitmanSpec, RackSpec},
     vehicle_json::Object,
@@ -42,7 +45,25 @@ fn steering(part: &Object, parts: &BTreeMap<&str, &str>) -> Option<(SteeringSpec
     Some((spec, mount))
 }
 
-fn axle(part: &Object, parts: &BTreeMap<&str, &str>, front: bool) -> Option<AxleSpec> {
+fn hub_brake(text: &str) -> Option<SimpleBrakeSpec> {
+    let spec = SimpleBrakeSpec::from_json(text)?;
+    (!spec.tracked).then_some(spec)
+}
+
+fn brake_part(text: &str) -> Option<BrakePart> {
+    if let Some(hub) = hub_brake(text) {
+        return Some(BrakePart::Hub(hub));
+    }
+    let spec = BrakeSpec::from_json(text)?;
+    (!spec.tracked).then_some(BrakePart::Shaft(spec))
+}
+
+fn axle<B>(
+    part: &Object,
+    parts: &BTreeMap<&str, &str>,
+    front: bool,
+    brake: fn(&str) -> Option<B>,
+) -> Option<AxleSpec<B>> {
     if !part.only_keys(&[
         "Suspension Input File",
         "Suspension Location",
@@ -85,10 +106,6 @@ fn axle(part: &Object, parts: &BTreeMap<&str, &str>, front: bool) -> Option<Axle
     } else {
         None
     };
-    let brake = |key| {
-        let spec = SimpleBrakeSpec::from_json(input(key)?)?;
-        (!spec.tracked).then_some(spec)
-    };
     Some(AxleSpec {
         suspension,
         bar,
@@ -98,8 +115,8 @@ fn axle(part: &Object, parts: &BTreeMap<&str, &str>, front: bool) -> Option<Axle
             WheelSpec::from_json(input("Right Wheel Input File")?)?,
         ],
         brakes: [
-            brake("Left Brake Input File")?,
-            brake("Right Brake Input File")?,
+            brake(input("Left Brake Input File")?)?,
+            brake(input("Right Brake Input File")?)?,
         ],
     })
 }
@@ -118,6 +135,58 @@ impl VehicleSpec {
     }
 
     fn parse(text: &str, parts: &BTreeMap<&str, &str>, omit_contact: bool) -> Option<Self> {
+        Self::manifest(
+            text,
+            parts,
+            omit_contact,
+            hub_brake,
+            |file| {
+                let line = ShaftSpec::from_json(file)?;
+                Some((line, line.wheel_count()))
+            },
+            false,
+        )
+    }
+}
+
+impl SimpleVehicleSpec {
+    /// Load a two-axle SimpleDriveline with simple or shaft brakes. If Wheelbase
+    /// is omitted, use the longitudinal spacing of the suspension origins.
+    pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, false)
+    }
+
+    /// Explicitly omit chassis collision geometry while retaining tire contact.
+    pub fn from_json_without_contact(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, true)
+    }
+
+    fn parse(text: &str, parts: &BTreeMap<&str, &str>, omit_contact: bool) -> Option<Self> {
+        Self::manifest(
+            text,
+            parts,
+            omit_contact,
+            brake_part,
+            |file| {
+                let SimpleDriveline::Simple(line) = SimpleDriveline::from_json(file)? else {
+                    return None;
+                };
+                Some((line, 4))
+            },
+            true,
+        )
+    }
+}
+
+impl<D, B> VehicleDefinition<D, B> {
+    fn manifest(
+        text: &str,
+        parts: &BTreeMap<&str, &str>,
+        omit_contact: bool,
+        brake: fn(&str) -> Option<B>,
+        driveline: fn(&str) -> Option<(D, usize)>,
+        allow_spacing_fallback: bool,
+    ) -> Option<Self> {
         let root = Object::parse_vehicle(text)?;
         if root.part()? != ("Vehicle", "WheeledVehicle")
             || !root.only_keys(&[
@@ -135,10 +204,7 @@ impl VehicleSpec {
         {
             return None;
         }
-        // Declared wheelbase can differ from the suspension origin spacing.
-        let wheelbase = root.number("Wheelbase")?;
-        if wheelbase <= 0.
-            || root.number_or("Minimum Turning Radius", 1.)? <= 0.
+        if root.number_or("Minimum Turning Radius", 1.)? <= 0.
             || root.number_or("Maximum Steering Angle (deg)", 1.)? <= 0.
         {
             return None;
@@ -164,12 +230,28 @@ impl VehicleSpec {
         let [front, rear] = root.objects("Axles")? else {
             return None;
         };
-        let axles = [axle(front, parts, true)?, axle(rear, parts, false)?];
-        if axles[0].location.x <= axles[1].location.x {
+        let axles = [
+            axle(front, parts, true, brake)?,
+            axle(rear, parts, false, brake)?,
+        ];
+        let spacing = axles[0].location.x - axles[1].location.x;
+        // Polaris defines both suspension origins at X=0. Its hardpoints
+        // separate the wheels, while Chrono reports a zero fallback wheelbase.
+        if !spacing.is_finite() || spacing < 0. || (spacing == 0. && !allow_spacing_fallback) {
             return None;
         }
-        let line = ShaftSpec::from_json(resolve(drive, "Input File", parts)?)?;
-        let driven = match (line.wheel_count(), drive.numbers("Suspension Indexes")?) {
+        let wheelbase = if allow_spacing_fallback && !root.contains("Wheelbase") {
+            spacing
+        } else {
+            // Declared wheelbase can differ from suspension origin spacing.
+            let declared = root.number("Wheelbase")?;
+            if declared <= 0. {
+                return None;
+            }
+            declared
+        };
+        let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
+        let driven = match (wheels, drive.numbers("Suspension Indexes")?) {
             (2, [0.]) => vec![0],
             (2, [1.]) => vec![1],
             (4, [0., 1.]) => vec![0, 1],
@@ -317,5 +399,106 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    macro_rules! files {
+        ($($name:literal),+ $(,)?) => {
+            BTreeMap::from([$(($name, include_str!(concat!("../../../data/vehicle/",$name)))),+])
+        };
+    }
+
+    const POLARIS: &str = include_str!("../../../data/vehicle/Polaris/Polaris.json");
+    const SIMPLE: &str =
+        include_str!("../../../data/vehicle/hmmwv/vehicle/HMMWV_Vehicle_simple.json");
+
+    #[test]
+    fn polaris_uses_shaft_brakes_and_zero_origin_spacing() {
+        let mut files = files!(
+            "Polaris/Polaris_Chassis.json",
+            "Polaris/Polaris_Front_DoubleWishbone.json",
+            "Polaris/Polaris_Rear_TrailingArm.json",
+            "Polaris/Polaris_Wheel.json",
+            "Polaris/Polaris_BrakeShafts.json",
+            "Polaris/Polaris_PitmanArm.json",
+            "Polaris/Polaris_Antirollbar.json",
+            "Polaris/Polaris_DrivelineSimple.json",
+        );
+        let spec = SimpleVehicleSpec::from_json(POLARIS, &files).unwrap();
+        assert_eq!(spec.wheelbase, 0.);
+        let declared = POLARIS.replacen('{', r#"{"Wheelbase":2.71526,"#, 1);
+        assert_eq!(
+            SimpleVehicleSpec::from_json(&declared, &files)
+                .unwrap()
+                .wheelbase,
+            2.71526
+        );
+        assert_eq!(spec.driven, [0, 1]);
+        assert!(matches!(spec.axles[1].suspension, SuspensionSpec::Three(_)));
+        assert!(spec.axles[1].bar.is_some());
+        for brake in spec.axles.iter().flat_map(|a| &a.brakes) {
+            assert!(
+                matches!(brake, BrakePart::Shaft(b) if b.inertia == 0.4 && b.max_torque == 2000.)
+            );
+        }
+        assert!(VehicleSpec::from_json(POLARIS, &files).is_none());
+        files.insert(
+            "Polaris/Polaris_BrakeShafts.json",
+            include_str!("../../../data/vehicle/M113/brake/M113_TrackBrakeShafts.json"),
+        );
+        assert!(SimpleVehicleSpec::from_json(POLARIS, &files).is_none());
+    }
+
+    #[test]
+    fn hmmwv_simple_hub_brakes_and_contact_opt_out() {
+        let mut files = files!(
+            "hmmwv/chassis/HMMWV_Chassis.json",
+            "hmmwv/suspension/HMMWV_DoubleWishboneFront.json",
+            "hmmwv/suspension/HMMWV_DoubleWishboneRear.json",
+            "hmmwv/wheel/HMMWV_Wheel.json",
+            "hmmwv/brake/HMMWV_BrakeSimple_Front.json",
+            "hmmwv/brake/HMMWV_BrakeSimple_Rear.json",
+            "hmmwv/steering/HMMWV_PitmanArm.json",
+            "hmmwv/driveline/HMMWV_DrivelineSimple.json",
+        );
+        let spec = SimpleVehicleSpec::from_json(SIMPLE, &files).unwrap();
+        assert_eq!(spec.wheelbase, 3.378);
+        assert_eq!(spec.driven, [0, 1]);
+        assert!(spec
+            .axles
+            .iter()
+            .flat_map(|a| &a.brakes)
+            .all(|b| matches!(b, BrakePart::Hub(_))));
+        assert!(VehicleSpec::from_json(SIMPLE, &files).is_none());
+        let omitted = SIMPLE.replace(r#""Wheelbase": 3.378,"#, "");
+        assert_eq!(
+            SimpleVehicleSpec::from_json(&omitted, &files)
+                .unwrap()
+                .wheelbase,
+            2. * 1.688965
+        );
+        for bad in [
+            SIMPLE.replace("3.378", "0"),
+            SIMPLE.replace("3.378", r#""3.378""#),
+            SIMPLE.replace("[ 0, 1 ]", "[1,0]"),
+            SIMPLE.replace("[ 0, 1 ]", "[0]"),
+            omitted.replace("-1.688965", "2"),
+        ] {
+            assert!(
+                SimpleVehicleSpec::from_json(&bad, &files).is_none(),
+                "{bad}"
+            );
+        }
+        files.insert(
+            "hmmwv/chassis/HMMWV_Chassis.json",
+            include_str!("../../../data/vehicle/M113/chassis/M113_Chassis_box.json"),
+        );
+        assert!(SimpleVehicleSpec::from_json(SIMPLE, &files).is_none());
+        let spec = SimpleVehicleSpec::from_json_without_contact(SIMPLE, &files).unwrap();
+        assert!(!spec.chassis.has_contact);
+        files.insert(
+            "hmmwv/driveline/HMMWV_DrivelineSimple.json",
+            include_str!("../../../data/vehicle/truck/json/truck_DrivelineSimpleXWD.json"),
+        );
+        assert!(SimpleVehicleSpec::from_json_without_contact(SIMPLE, &files).is_none());
     }
 }

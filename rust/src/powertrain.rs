@@ -222,7 +222,7 @@ pub fn differential_split(
 
 /// Front/rear torque split and two axle differentials. Wheel arrays use
 /// front left, front right, rear left, rear right order.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Driveline {
     front_fraction: f64,
     ratios: [f64; 2],
@@ -243,6 +243,12 @@ impl Driveline {
             ratios,
             biases,
         })
+    }
+
+    /// Front torque fraction, conical gear ratios and maximum biases.
+    /// The two arrays are in front, rear order.
+    pub fn parameters(&self) -> (f64, [f64; 2], [f64; 2]) {
+        (self.front_fraction, self.ratios, self.biases)
     }
 
     pub fn shaft_speed(&self, [fl, fr, rl, rr]: [f64; 4]) -> f64 {

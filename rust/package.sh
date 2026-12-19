@@ -22,6 +22,13 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/hmmwv/driveline/HMMWV_Driveline4WD.json \
     data/vehicle/hmmwv/brake/HMMWV_BrakeSimple_Rear.json \
     data/vehicle/hmmwv/chassis/HMMWV_Chassis.json \
+    data/vehicle/Polaris/Polaris.json \
+    data/vehicle/Polaris/Polaris_BrakeShafts.json \
+    data/vehicle/Polaris/Polaris_Chassis.json \
+    data/vehicle/Polaris/Polaris_DrivelineSimple.json \
+    data/vehicle/Polaris/Polaris_Front_DoubleWishbone.json \
+    data/vehicle/Polaris/Polaris_PitmanArm.json \
+    data/vehicle/Polaris/Polaris_Wheel.json \
     data/vehicle/Polaris/Polaris_Rear_TrailingArm.json \
     data/vehicle/Polaris/Polaris_Antirollbar.json \
     data/vehicle/hmmwv/steering/HMMWV_PitmanArm.json \

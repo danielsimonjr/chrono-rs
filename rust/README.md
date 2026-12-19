@@ -697,6 +697,41 @@ system.step(0.00025);
 
 Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
 
+### Simple driveline vehicles
+
+For a two-axle `SimpleDriveline` with both axles driven, use `system.addSimpleVehicle(manifest, parts, options)`. The same catalog and initial conditions apply. Supply drive torque directly at each step. The model splits it between four wheel shafts using the front fraction, gear ratios and differential bias from the input file.
+
+This example spins up the packaged Polaris in zero gravity with bare wheels, releases the drive load and applies the four shaft brakes.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+async function read(name) {
+    const response = await fetch("./" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+}
+const names = ["Chassis", "Front_DoubleWishbone", "Rear_TrailingArm", "Antirollbar",
+               "PitmanArm", "Wheel", "BrakeShafts", "DrivelineSimple"];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`Polaris/Polaris_${name}.json`, await read("Polaris_" + name)])));
+const car = system.addSimpleVehicle(await read("Polaris"), parts);
+for (let i = 0; i < 96; i++) {
+    system.applySimpleTorque(car.line, 180);
+    system.step(0.0001);
+}
+system.releaseSimpleTorque(car.line);
+for (const brake of car.brakes) system.train.setModulation(brake.clutch, 0.04);
+system.step(0.0001);
+```
+
+- `applySimpleTorque` returns the signed drive speed in rad/s and four spindle torques in N·m as `{speed, torques}`. Forward wheel spin gives negative shaft speeds. **Any command below 20 N·m in magnitude, including zero, keeps the previous shaft loads** and returns `torques: null`. Use `releaseSimpleTorque` to coast.
+- Shaft brakes return handles with a `clutch` field. For the simple HMMWV's hub brakes, pass each integer handle to `system.world.setBraking(handle, fraction)`. Keep the returned handles and line parameters with your checkpoint.
+- The Polaris manifest omits the wheelbase. Chrono's fallback uses the difference between the two suspension mount X coordinates, which is zero here. The actual spindle spacing is 2.71526 m.
+- In Rust use `wheeled::SimpleVehicleSpec::from_json` and `install` as above, then `car.line.apply(&mut train, torque)` or `car.line.release(&mut train)`. Match each brake against `wheeled::WheelBrake::Shaft` or `Hub`.
+
+Run `node polaris.mjs chrono_rs.wasm polaris.bin > polaris.csv` in the package. From a Rust checkout, run `cargo run --locked --example polaris -- path/to/polaris.bin path/to/polaris.csv` to check the recorded spin and brake response after the checkpoint.
+
 ### Full and reduced HMMWV in three dimensions
 
 `addHmmwvReduced` installs a free chassis with two reduced double wishbone suspensions, rack steering, Fiala tires, simple hub brakes, a four-wheel shaft driveline, an engine and an automatic transmission. It reads `HMMWV_Chassis.json` and uses the attachment points from `HMMWV_VehicleReduced.cpp`.
@@ -1795,7 +1830,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Two-axle vehicle manifests, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Two-axle vehicle manifests with shaft or simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 
