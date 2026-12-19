@@ -24,6 +24,8 @@ fn mesh_body(points: Vec<Vec3>, faces: Vec<[usize; 3]>, fixed: bool) -> Body {
 enum Scene {
     Single,
     Seam,
+    SplitFloor,
+    SplitReversed,
     Fan,
     OffsetFan,
     Crossing,
@@ -60,6 +62,7 @@ impl Scene {
 
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
     let seam = scene != Scene::Single;
+    let split_floor = matches!(scene, Scene::SplitFloor | Scene::SplitReversed);
     let double_fan = matches!(scene, Scene::DoubleFan | Scene::TiltedFan);
     let edge_crossing = scene.edge_parameters().is_some();
     let plate_crossing = double_fan || edge_crossing || scene == Scene::PlateCrossing;
@@ -100,11 +103,11 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         mesh_body(vec![Vec3::ZERO, x, y, x + y, center], faces, true)
     } else if seam {
         let (x, y) = (2. * Vec3::X, 2. * Vec3::Y);
-        mesh_body(
-            vec![Vec3::ZERO, x, y, x + y],
-            vec![[0, 1, 2], [1, 3, 2]],
-            true,
-        )
+        let mut faces = vec![[0, 1, 2]];
+        if !split_floor {
+            faces.push([1, 3, 2]);
+        }
+        mesh_body(vec![Vec3::ZERO, x, y, x + y], faces, true)
     } else {
         mesh_body(
             vec![Vec3::ZERO, 4. * Vec3::X, 4. * Vec3::Y],
@@ -159,12 +162,26 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         floor.collision_envelope = envelope;
         moving.collision_envelope = envelope;
     }
+    // The selected floor order stays fixed when the moving body changes sides.
+    let mut floors = vec![floor];
+    if split_floor {
+        let (x, y) = (2. * Vec3::X, 2. * Vec3::Y);
+        floors.push(mesh_body(vec![x, x + y, y], vec![[0, 1, 2]], true));
+        if scene == Scene::SplitReversed {
+            floors.reverse();
+        }
+    }
+    let add_floor = |world: &mut System| {
+        for body in floors {
+            world.add_body(body);
+        }
+    };
     let id = if reverse {
         let id = world.add_body(moving);
-        world.add_body(floor);
+        add_floor(&mut world);
         id
     } else {
-        world.add_body(floor);
+        add_floor(&mut world);
         world.add_body(moving)
     };
     let mut touched = false;
@@ -220,6 +237,8 @@ fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
         [mode] if mode == "--seam" => Scene::Seam,
+        [mode] if mode == "--split-floor" => Scene::SplitFloor,
+        [mode] if mode == "--split-reversed" => Scene::SplitReversed,
         [mode] if mode == "--fan" => Scene::Fan,
         [mode] if mode == "--offset-fan" => Scene::OffsetFan,
         [mode] if mode == "--crossing" => Scene::Crossing,

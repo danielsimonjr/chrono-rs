@@ -325,7 +325,24 @@ With the plate first and friction 0.5, the micro and parallel runs both
 rebound above 1 m after a deep overlap. This also occurs in C++. Matching
 these trajectories does not guarantee stable support for aligned edges.
 
-All nineteen drop replays compare the iteration count on every step.
+Two three-body replays separate the two triangles of the seam floor
+into independent fixed bodies. Each owns its diagonal edge. The first
+impact at step 29 reports seven points, including both seam crossings
+on each triangle. The connected seam reports only three.
+
+| Fixed body insertion order | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| Lower then upper (`--split-floor`) | 630 | 2,896 | 229 |
+| Upper then lower (`--split-reversed`) | 648 | 2,887 | 247 |
+
+With the moving triangle inserted last, Bullet reports the newer fixed
+body first. With the moving triangle inserted first, it reports the
+fixed bodies in insertion order. Both ports reproduce this order under
+both friction settings. The scalar coupled solver groups consecutive
+fixed single-triangle bodies with identical expanded world bounds to
+resolve this tie. Checkpoint tests restore just before the first impact.
+
+All twenty-one drop replays compare the iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and unchanged free velocity.
@@ -334,7 +351,8 @@ The scalar path rebuilds the spatial trees on each query while preserving
 the order and witnesses of overlapping children across accepted steps.
 Skewed trees can exhaust the mesh work budget. The general compound path
 limits dispatched and retained pairs to 65,536 each per body pair.
-Ordering across multiple body pairs remains unverified. The direct
+Ordering for unequal bounds, larger groups and multiple moving meshes
+remains unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
 With a shared Chrono_core build using single-precision Bullet, run
@@ -355,7 +373,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in split-floor split-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

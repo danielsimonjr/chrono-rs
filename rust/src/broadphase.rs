@@ -21,11 +21,12 @@ struct Interval {
 pub(crate) struct Sweep {
     intervals: Vec<Interval>,
     pairs: Vec<(usize, usize)>,
+    fixed_mesh_groups: Vec<usize>,
 }
 
 impl Sweep {
-    /// Return (higher ID, lower ID) in the original nested-loop order to
-    /// preserve floating-point force accumulation even if the axis changes.
+    /// Return (higher ID, lower ID) independently of the chosen sweep axis.
+    /// Scalar mesh pairs use Bullet's tie order for coincident fixed bounds.
     pub(crate) fn try_candidates(
         &mut self,
         bodies: &[Body],
@@ -104,6 +105,29 @@ impl Sweep {
         if self.intervals.len() < 2 {
             return Some(&self.pairs);
         }
+        // Before axis sorting, intervals are in body insertion order.
+        // Bullet visits the newest leaf first when a later mesh overlaps
+        // fixed triangles with identical bounds. Record just those ties.
+        self.fixed_mesh_groups.clear();
+        if scalar && bullet {
+            let fixed_triangle = |i: usize| {
+                bodies[i].fixed
+                    && bodies[i]
+                        .mesh
+                        .as_ref()
+                        .is_some_and(|m| m.faces().len() == 1)
+            };
+            for group in self.intervals.chunk_by(|a, b| {
+                a.bounds == b.bounds && fixed_triangle(a.id) && fixed_triangle(b.id)
+            }) {
+                if group.len() > 1 {
+                    self.fixed_mesh_groups.resize(bodies.len(), usize::MAX);
+                    for interval in group {
+                        self.fixed_mesh_groups[interval.id] = group[0].id;
+                    }
+                }
+            }
+        }
         let span = bounds.size();
         let project: fn(Vec3) -> f64 = if span.x >= span.y && span.x >= span.z {
             |p| p.x
@@ -169,6 +193,23 @@ impl Sweep {
             }
         }
         self.pairs.sort_unstable();
+        let groups = &self.fixed_mesh_groups;
+        if !groups.is_empty() {
+            // Reverse only the tied lower IDs. A moving mesh inserted
+            // first encounters the floor bodies in their original order.
+            for run in self.pairs.chunk_by_mut(|&(i, a), &(j, b)| {
+                i == j && groups[a] != usize::MAX && groups[a] == groups[b]
+            }) {
+                if run.len() > 1
+                    && bodies[run[0].0]
+                        .mesh
+                        .as_ref()
+                        .is_some_and(|m| m.faces().len() == 1)
+                {
+                    run.reverse();
+                }
+            }
+        }
         Some(&self.pairs)
     }
 

@@ -30,7 +30,8 @@ const square = plateCrossing || tilt || mode === "--square";
 const offsetFan = mode === "--offset-fan";
 const crossing = plateCrossing || mode === "--crossing";
 const fan = (crossing && !edgeCrossing) || offsetFan || mode === "--fan";
-const seam = fan || square || mode === "--seam";
+const splitFloor = mode === "--split-floor" || mode === "--split-reversed";
+const seam = fan || square || splitFloor || mode === "--seam";
 assert.equal(process.argv.length, seam ? 4 : 3, "expected a runtime directory and one optional mesh-drop.sh mode");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
@@ -70,6 +71,19 @@ if (doubleFan) {
 const [floorSweep, plateSweep, envelope] = edge ?? [1 / 32, 1 / 32, 0];
 floor.mesh.sweepRadius = floorSweep;
 moving.mesh.sweepRadius = plateSweep;
+// Keep the lower and upper floor bodies in the same order for both insertions.
+const floors = [floor];
+if (splitFloor) {
+    floor.mesh.triangles = [[0, 1, 2]];
+    const upper = mesh([[2, 0, 0], [2, 2, 0], [0, 2, 0]]);
+    upper.sweepRadius = floorSweep;
+    floors.push({ fixed: true, mesh: upper });
+    if (mode === "--split-reversed") floors.reverse();
+}
+function addFloor() {
+    for (const body of floors) world.setCollisionEnvelope(world.addBody(body), envelope);
+}
+
 const rows = [];
 for (const friction of [0, 0.5]) {
     for (const reverse of [0, 1]) {
@@ -77,11 +91,10 @@ for (const friction of [0, 0.5]) {
         world.setJointSolver("bb-contact");
         world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
         world.setMeshContactMode("scalar");
-        if (!reverse) world.addBody(floor);
+        if (!reverse) addFloor();
         const id = world.addBody(moving);
-        if (reverse) world.addBody(floor);
+        if (reverse) addFloor();
         world.setCollisionEnvelope(id, envelope);
-        world.setCollisionEnvelope(1 - id, envelope);
         world.setInertia(id, [1, 1, 1]);
         if (yaw !== undefined) world.setOrientation(id, [Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)]);
         if (tilt) world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);

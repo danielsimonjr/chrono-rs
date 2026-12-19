@@ -1329,3 +1329,52 @@ fn parallel_plate_does_not_retain_a_vertex_beyond_the_floor() {
         assert_eq!(world.contact_solve_stats().unwrap().iterations, iterations);
     }
 }
+
+// mesh-drop.sh --split-floor. The seam belongs to both fixed bodies.
+#[test]
+fn scalar_floor_pairs_follow_insertion_order_across_a_checkpoint() {
+    let x = 2. * Vec3::X;
+    let y = 2. * Vec3::Y;
+    let floor = |vertices| {
+        let mut body = seam_floor();
+        let mesh = TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap();
+        body.mesh = Some(CollisionMesh::new(mesh).unwrap());
+        body
+    };
+    for moving_first in [false, true] {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        world.mesh_contact_mode = Scalar;
+        world.joint_solver = Solver::BarzilaiBorweinContact;
+        assert!(world.set_nsc(Some(Nsc::default())));
+        let mut bodies = [
+            floor(vec![Vec3::ZERO, x, y]),
+            floor(vec![x, x + y, y]),
+            moving_triangle(Vec3::new(0.875, 1., 0.125)),
+        ];
+        if moving_first {
+            bodies.rotate_right(1);
+        }
+        for body in bodies {
+            world.add_body(body);
+        }
+        for _ in 0..29 {
+            world.step(1. / 256.).unwrap();
+        }
+        let mut restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        for sim in [&mut world, &mut restored] {
+            let ids: Vec<_> = sim
+                .contacts()
+                .unwrap()
+                .iter()
+                .map(|hit| if moving_first { hit.a } else { hit.b })
+                .collect();
+            if moving_first {
+                assert_eq!(ids, [1, 1, 1, 2, 2, 2, 2]);
+            } else {
+                assert_eq!(ids, [1, 1, 1, 1, 0, 0, 0]);
+            }
+            sim.step(1. / 256.).unwrap();
+        }
+        assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+    }
+}

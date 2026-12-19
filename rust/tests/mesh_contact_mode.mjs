@@ -401,11 +401,20 @@ async function meshDrop(reverse, mode = "single") {
         floor.mesh.sweepRadius = 0;
         mesh.sweepRadius = 0;
     }
-    if (!reverse) world.addBody(floor);
+    const addFloor = () => {
+        if (mode === "split-floor") {
+            const [a, b, c, d] = floor.mesh.vertices;
+            world.addBody({ fixed: true, mesh: triangle([a, b, c]) });
+            world.addBody({ fixed: true, mesh: triangle([b, d, c]) });
+        } else {
+            world.addBody(floor);
+        }
+    };
+    if (!reverse) addFloor();
     const id = world.addBody({
         mass: 2, mesh, position: seam ? [crossing ? 0.5 : 0.875, 1, 0.125] : [0.75, 0.75, 0.125],
     });
-    if (reverse) world.addBody(floor);
+    if (reverse) addFloor();
     world.setInertia(id, [1, 1, 1]);
     if (mode === "tilted-fan") {
         const [cx, sx, cy, sy] = [Math.cos(0.06), Math.sin(0.06), Math.cos(0.04), Math.sin(0.04)];
@@ -413,6 +422,17 @@ async function meshDrop(reverse, mode = "single") {
     }
     world.setVelocity(id, [crossing ? 1 : 0.25, 0, 0]);
     return { world, id };
+}
+
+// Independent fixed triangles both own the two seam crossings.
+for (const reverse of [false, true]) {
+    const { world, id } = await meshDrop(reverse, "split-floor");
+    for (let step = 0; step < 29; step++) world.step(1 / 256);
+    world.restore(world.checkpoint());
+    const floors = world.contacts().map(hit => hit.a === id ? hit.b : hit.a);
+    assert.deepEqual(floors, reverse ? [1, 1, 1, 2, 2, 2, 2] : [1, 1, 1, 1, 0, 0, 0]);
+    world.step(1 / 256);
+    assert.equal(world.contactSolveStats().iterations, 38);
 }
 
 // mesh-drop.sh, mu=0.5. The two insertion orders give different exact

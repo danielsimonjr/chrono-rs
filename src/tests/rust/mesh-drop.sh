@@ -2,6 +2,8 @@
 # Drop one connected mesh on another with a single-precision Bullet build.
 #   bash src/tests/rust/mesh-drop.sh BUILD OUT [MODE]
 # --seam starts the moving triangle across the shared edge of two floor faces.
+# --split-floor gives each of those faces its own fixed body and independent edges.
+# --split-reversed inserts those fixed bodies in the opposite order.
 # --square drops a two-face plate on the same split floor.
 # --tilt rotates the two-face plate 0.08 radians around Y before release.
 # --fan drops a single triangle on four floor faces sharing a center vertex.
@@ -26,7 +28,8 @@
 # Each group is the pre-step signed gap, floor point (3), moving point (3)
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
-modes='seam|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan|edge-crossing|edge-envelope'
+modes='seam|split-floor|split-reversed|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan'
+modes+='|edge-crossing|edge-envelope'
 modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
 modes+='|parallel-crossing|shallow-crossing|micro-crossing'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
@@ -148,7 +151,14 @@ void run(double friction, bool reverse, std::string_view mode) {
     material->SetRestitution(0);
 
     auto ground = std::make_shared<ChTriangleMeshConnected>();
-    if (strip) {
+    std::shared_ptr<ChTriangleMeshConnected> second;
+    if (mode == "--split-floor" || mode == "--split-reversed") {
+        ground->AddTriangle({0, 0, 0}, {2, 0, 0}, {0, 2, 0});
+        second = std::make_shared<ChTriangleMeshConnected>();
+        second->AddTriangle({2, 0, 0}, {2, 2, 0}, {0, 2, 0});
+        if (mode == "--split-reversed")
+            ground.swap(second);
+    } else if (strip) {
         const double dy = equal_width ? 0.125 : 0.0625;
         ground->GetCoordsVertices() = {{0, 1 - dy, 0}, {2, 1 - dy, 0}, {0, 1 + dy, 0}, {2, 1 + dy, 0}};
         ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
@@ -179,7 +189,8 @@ void run(double friction, bool reverse, std::string_view mode) {
     } else {
         plate->AddTriangle({-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
     }
-    const auto max_hits = 4 * ground->GetIndicesVertices().size() * plate->GetIndicesVertices().size();
+    const auto floor_faces = ground->GetIndicesVertices().size() + (second ? second->GetIndicesVertices().size() : 0);
+    const auto max_hits = 4 * floor_faces * plate->GetIndicesVertices().size();
     const double envelope = (mode == "--edge-envelope" || mode == "--bare-envelope") ? 1. / 128. : 0.;
     auto floor = mesh_body(material, true, ground, envelope, bare_floor ? 0. : 1. / 32.);
     auto body = mesh_body(material, false, plate, envelope, bare_plate ? 0. : 1. / 32.);
@@ -198,8 +209,13 @@ void run(double friction, bool reverse, std::string_view mode) {
     else if (mode == "--tilt")
         body->SetRot(QuatFromAngleY(0.08));
     body->SetPosDt({crossing ? 1. : 0.25, 0, 0});
-    sys.AddBody(reverse ? body : floor);
-    sys.AddBody(reverse ? floor : body);
+    if (reverse)
+        sys.AddBody(body);
+    sys.AddBody(floor);
+    if (second)
+        sys.AddBody(mesh_body(material, true, second, envelope, 1. / 32.));
+    if (!reverse)
+        sys.AddBody(body);
 
     int contacts = 0, at_limit = 0;
     for (int step = 0; step < 256; ++step) {
@@ -241,7 +257,8 @@ void run(double friction, bool reverse, std::string_view mode) {
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
-    if (argc != 1 && mode != "--seam" && mode != "--square" && mode != "--tilt" &&
+    if (argc != 1 && mode != "--seam" && mode != "--split-floor" && mode != "--split-reversed" &&
+        mode != "--square" && mode != "--tilt" &&
         mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing" &&
         mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing" && mode != "--edge-envelope" &&
         mode != "--bare-floor" && mode != "--bare-plate" && mode != "--bare-envelope" && mode != "--bare-crossing" &&
