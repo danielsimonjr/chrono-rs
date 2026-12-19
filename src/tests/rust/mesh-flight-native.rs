@@ -1,5 +1,6 @@
 // Run beside flight.csv from mesh-flight.sh, or pass the CSV path.
-// Append --friction for mu=0.5 or --slide for mu=1/32.
+// Append --friction for mu=0.5, --slide for mu=1/32, or --seam for
+// the frictionless two-triangle floor with up to two recorded contacts.
 // Write native-free.csv and native-step.csv with the same schema as the input.
 use chrono_rs::{
     geometry::CollisionMesh,
@@ -15,13 +16,12 @@ use std::{
 
 const STEPS: usize = 256;
 const DT: f64 = 1. / 256.;
-type Row = [f64; 43];
 
-fn xyz(row: &Row, i: usize) -> Vec3 {
+fn xyz(row: &[f64], i: usize) -> Vec3 {
     Vec3::new(row[i], row[i + 1], row[i + 2])
 }
 
-fn scene(r: &Row, friction: f64) -> (System, usize) {
+fn scene(r: &[f64], friction: f64, seam: bool) -> (System, usize) {
     let mut world = System::new(-9.81 * Vec3::Z);
     world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::BarzilaiBorweinContact;
@@ -34,11 +34,13 @@ fn scene(r: &Row, friction: f64) -> (System, usize) {
     })));
     let mut floor = Body::new(1., Vec3::ZERO).unwrap();
     floor.fixed = true;
-    let mesh = TriangleMesh::new(
-        vec![Vec3::ZERO, 2. * Vec3::X, 2. * Vec3::Y],
-        vec![[0, 1, 2]],
-    )
-    .unwrap();
+    let mut vertices = vec![Vec3::ZERO, 2. * Vec3::X, 2. * Vec3::Y];
+    let mut faces = vec![[0, 1, 2]];
+    if seam {
+        vertices.push(Vec3::new(2., 2., 0.));
+        faces.push([1, 3, 2]);
+    }
+    let mesh = TriangleMesh::new(vertices, faces).unwrap();
     floor.mesh = Some(CollisionMesh::new(mesh).unwrap());
     floor.mesh_sweep_radius = 1. / 32.;
 
@@ -76,21 +78,24 @@ fn state(body: &Body) -> [f64; 13] {
     ]
 }
 
-fn predict(world: &mut System, id: usize, source: &Row) -> Row {
-    let mut row = [0.; 43];
+fn predict(world: &mut System, id: usize, source: &[f64], seam: bool) -> Vec<f64> {
+    let mut row = vec![0.; source.len()];
     row[..4].copy_from_slice(&source[..4]);
     row[4..17].copy_from_slice(&state(world.body(id).unwrap()));
     // The C++ report refers to the witnesses before integration.
     let hits = world.contacts().unwrap();
-    assert!(hits.len() <= 1);
-    if let Some(hit) = hits.first() {
+    assert!(hits.len() <= if seam { 2 } else { 1 });
+    row[30] = hits.len() as f64;
+    // Keep native hit order. Unused ten-field groups remain zero.
+    for (i, hit) in hits.iter().enumerate() {
         let c = hit.contact;
         let (a, b, n) = if hit.b == id {
             (c.point_a, c.point_b, c.normal)
         } else {
             (c.point_b, c.point_a, -c.normal)
         };
-        row[30..41].copy_from_slice(&[1., c.depth, a.x, a.y, a.z, b.x, b.y, b.z, n.x, n.y, n.z]);
+        let k = 31 + 10 * i;
+        row[k..k + 10].copy_from_slice(&[c.depth, a.x, a.y, a.z, b.x, b.y, b.z, n.x, n.y, n.z]);
     }
     world
         .step(DT)
@@ -105,13 +110,18 @@ fn predict(world: &mut System, id: usize, source: &Row) -> Row {
         "scene and step {:?}: impulse {impulse:?}, expected {expected:?}",
         &source[..4]
     );
-    row[41] = impulse.dot(xyz(&row, 38));
-    row[42] = impulse.z;
+    let j = row.len() - 2;
+    row[j] = if seam {
+        impulse.norm()
+    } else {
+        impulse.dot(xyz(&row, 38))
+    };
+    row[j + 1] = impulse.z;
     assert!(row.iter().all(|x| x.is_finite()));
     row
 }
 
-fn write_row(out: &mut impl Write, row: Row) -> std::io::Result<()> {
+fn write_row(out: &mut impl Write, row: Vec<f64>) -> std::io::Result<()> {
     write!(out, "{}", row[0])?;
     for value in &row[1..] {
         write!(out, ",{value}")?;
@@ -121,28 +131,31 @@ fn write_row(out: &mut impl Write, row: Row) -> std::io::Result<()> {
 
 fn main() -> std::io::Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    let friction = match args.last().map(String::as_str) {
-        Some("--friction") => 0.5,
-        Some("--slide") => 1. / 32.,
-        _ => 0.,
+    let (friction, seam) = match args.last().map(String::as_str) {
+        Some("--friction") => (0.5, false),
+        Some("--slide") => (1. / 32., false),
+        Some("--seam") => (0., true),
+        _ => (0., false),
     };
-    if friction > 0. {
+    if friction > 0. || seam {
         args.pop();
     }
     let path = match args.as_slice() {
         [] => "flight.csv",
         [path] if !path.starts_with("--") => path,
-        _ => panic!("usage: mesh-flight-native [flight.csv] [--friction|--slide]"),
+        _ => panic!("usage: mesh-flight-native [flight.csv] [--friction|--slide|--seam]"),
     };
     let text = read_to_string(path)?;
     let mut lines = text.lines();
     let header = lines.next().unwrap();
-    assert_eq!(header.split(',').count(), 43);
-    let rows: Vec<Row> = lines
+    let width = if seam { 53 } else { 43 };
+    assert_eq!(header.split(',').count(), width);
+    let rows: Vec<Vec<f64>> = lines
         .map(|line| {
             let values: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
             assert!(values.iter().all(|x| x.is_finite()));
-            values.try_into().unwrap()
+            assert_eq!(values.len(), width);
+            values
         })
         .collect();
     assert_eq!(rows.len(), 8 * STEPS);
@@ -151,14 +164,14 @@ fn main() -> std::io::Result<()> {
     writeln!(free, "{header}")?;
     writeln!(step, "{header}")?;
     for sequence in rows.chunks_exact(STEPS) {
-        let (mut world, id) = scene(&sequence[0], friction);
+        let (mut world, id) = scene(&sequence[0], friction, seam);
         for (i, r) in sequence.iter().enumerate() {
             assert_eq!(r[..3], sequence[0][..3]);
             assert_eq!(r[3], i as f64);
-            write_row(&mut free, predict(&mut world, id, r))?;
+            write_row(&mut free, predict(&mut world, id, r, seam))?;
             // New world for each one-step prediction, including solver history.
-            let (mut fresh, id) = scene(r, friction);
-            write_row(&mut step, predict(&mut fresh, id, r))?;
+            let (mut fresh, id) = scene(r, friction, seam);
+            write_row(&mut step, predict(&mut fresh, id, r, seam))?;
         }
     }
     free.flush()?;

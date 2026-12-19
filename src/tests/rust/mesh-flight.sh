@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# One second of free motion in each of eight single-triangle scenes.
+# One second of free motion in each of eight triangle mesh scenes.
 # Use the shared, single-precision Chrono_core build described by mesh-box.sh.
-#   bash src/tests/rust/mesh-flight.sh /path/to/build /path/to/output [runtime|-] [--friction|--slide]
+#   bash src/tests/rust/mesh-flight.sh BUILD OUT [runtime|-] [--friction|--slide|--seam]
 # With a packaged Wasm runtime, also run mesh-flight-wasm.mjs in the output directory.
-# Use - to skip Wasm. Choose a separate output directory for --friction (mu=0.5) or --slide (mu=1/32).
+# Use - to skip Wasm. Choose separate output directories for each variant.
+# --friction sets mu=0.5, --slide sets mu=1/32, --seam uses two triangles with mu=0.
 #
 # flight.csv records both ends of each 1/256 s step. Quaternions use wxyz,
 # velocities and contact points use world coordinates. A is the mesh, B the
 # primitive. J projects the impulse on the contact normal, Jz on world +Z.
-# A missing contact has count 0 and zero-filled contact data.
+# In seam mode the two contact groups follow Chrono's reporting order and
+# J is the magnitude of the net impulse. Unused contact groups contain zeros.
 set -euo pipefail
-if (( $# > 4 )) || [[ -n "${4:-}" && "$4" != --friction && "$4" != --slide ]] || [[ "${3:-}" == --* ]]; then
-    echo "Usage: bash mesh-flight.sh BUILD OUT [RUNTIME|-] [--friction|--slide]" >&2
+if (( $# > 4 )) || [[ "${3:-}" == --* || ! "${4:-}" =~ ^(--friction|--slide|--seam)?$ ]]; then
+    echo "Usage: bash mesh-flight.sh BUILD OUT [RUNTIME|-] [--friction|--slide|--seam]" >&2
     exit 2
 fi
 options=()
@@ -57,23 +59,28 @@ using V = ChVector3d;
 constexpr double dt = 1. / 256.;
 static_assert(sizeof(cbtScalar) == 4, "This test requires single-precision Bullet");
 
+struct Hit {
+    V a = VNULL, b = VNULL, normal = VNULL;
+    double gap = 0;
+};
+
 struct Report : ChContactContainer::ReportContactCallback {
     ChBody* body;
     int count = 0;
-    V a = VNULL, b = VNULL, normal = VNULL;
-    double gap = 0;
+    Hit hits[2];
 
     explicit Report(ChBody* p) : body(p) {}
 
     bool OnReportContact(const V& p, const V& q, const ChMatrix33<>& plane,
                          double d, double, const V&, const V&,
                          ChContactable* A, ChContactable* B, int) override {
-        if ((A != body && B != body) || ++count > 1)
+        if ((A != body && B != body) || count >= 2)
             throw std::runtime_error("Unexpected contact pair or count");
-        normal = (B == body ? 1. : -1.) * plane.GetAxisX();
-        a = B == body ? p : q;
-        b = B == body ? q : p;
-        gap = d;
+        auto& hit = hits[count++];
+        hit.normal = (B == body ? 1. : -1.) * plane.GetAxisX();
+        hit.a = B == body ? p : q;
+        hit.b = B == body ? q : p;
+        hit.gap = d;
         return true;
     }
 };
@@ -90,7 +97,7 @@ void state(const ChBody& body) {
     xyz(body.GetAngVelParent());
 }
 
-void run(bool cylinder, bool reverse, double envelope, double friction) {
+void run(bool cylinder, bool reverse, double envelope, double friction, bool seam) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -108,6 +115,10 @@ void run(bool cylinder, bool reverse, double envelope, double friction) {
     auto mesh = std::make_shared<ChTriangleMeshConnected>();
     mesh->GetCoordsVertices() = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}};
     mesh->GetIndicesVertices() = {{0, 1, 2}};
+    if (seam) {
+        mesh->GetCoordsVertices().push_back({2, 2, 0});
+        mesh->GetIndicesVertices().push_back({1, 3, 2});
+    }
     auto floor = std::make_shared<ChBody>();
     floor->SetFixed(true);
     floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, true, false, 1. / 32.));
@@ -126,8 +137,9 @@ void run(bool cylinder, bool reverse, double envelope, double friction) {
     body->EnableCollision(true);
 
     // The initial gap is measured above the swept physical surface.
-    body->SetPos({0.5, 0.5, (cylinder ? 0.25 : 0.1875) + 1. / 32. + 0.0625});
-    body->SetPosDt({0.25, 0, 0});
+    const double start = seam ? 1. : 0.5;
+    body->SetPos({start, start, (cylinder ? 0.25 : 0.1875) + 1. / 32. + 0.0625});
+    body->SetPosDt({0.25, seam ? -0.25 : 0., 0});
     sys.AddBody(reverse ? body : floor);
     sys.AddBody(reverse ? floor : body);
 
@@ -140,36 +152,50 @@ void run(bool cylinder, bool reverse, double envelope, double friction) {
         state(*body);
         auto report = std::make_shared<Report>(body.get());
         sys.GetContactContainer()->ReportAllContacts(report);
-        std::cout << ',' << report->count << ',' << report->gap;
-        xyz(report->a);
-        xyz(report->b);
-        xyz(report->normal);
+        const int groups = seam ? 2 : 1;
+        if (report->count > groups)
+            throw std::runtime_error("More contacts than triangles");
+        std::cout << ',' << report->count;
+        for (int i = 0; i < groups; ++i) {
+            const auto& hit = report->hits[i];
+            std::cout << ',' << hit.gap;
+            xyz(hit.a);
+            xyz(hit.b);
+            xyz(hit.normal);
+        }
         const V impulse = dt * body->GetContactForce();
         const V momentum = body->GetMass() * (body->GetPosDt() - velocity - dt * gravity);
         if (!((momentum - impulse).Length() < 1e-9))
             throw std::runtime_error("Contact impulse failed momentum check");
-        const double normal = impulse.Dot(report->normal);
-        const double tangent = (impulse - normal * report->normal).Length();
-        if (!(normal >= -1e-9 && tangent <= friction * normal + 1e-9))
-            throw std::runtime_error("Contact impulse outside friction cone");
-        std::cout << ',' << normal << ',' << impulse.z() << '\n';
+        const auto& n = report->hits[0].normal;
+        const double normal = impulse.Dot(n);
+        if (report->count <= 1) {
+            const double tangent = (impulse - normal * n).Length();
+            if (!(normal >= -1e-9 && tangent <= friction * normal + 1e-9))
+                throw std::runtime_error("Contact impulse outside friction cone");
+        }
+        std::cout << ',' << (seam ? impulse.Length() : normal) << ',' << impulse.z() << '\n';
     }
 }
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
-    if (argc > 2 || (!mode.empty() && mode != "--friction" && mode != "--slide"))
-        throw std::runtime_error("Expected optional --friction or --slide");
+    const bool seam = mode == "--seam";
+    if (argc > 2 || (!mode.empty() && mode != "--friction" && mode != "--slide" && !seam))
+        throw std::runtime_error("Expected optional --friction, --slide or --seam");
     const double friction = mode == "--slide" ? 1. / 32 : mode == "--friction" ? 0.5 : 0.;
     std::cout << std::setprecision(17) << "cylinder,reverse,envelope,step";
     for (auto phase : {"pre", "post"})
         for (auto field : {"x", "y", "z", "qw", "qx", "qy", "qz", "vx", "vy", "vz", "wx", "wy", "wz"})
             std::cout << ',' << phase << '_' << field;
-    std::cout << ",count,depth,ax,ay,az,bx,by,bz,nx,ny,nz,J,Jz\n";
+    std::cout << ",count,depth,ax,ay,az,bx,by,bz,nx,ny,nz";
+    if (seam)
+        std::cout << ",depth2,ax2,ay2,az2,bx2,by2,bz2,nx2,ny2,nz2";
+    std::cout << ",J,Jz\n";
     for (bool cylinder : {false, true})
         for (bool reverse : {false, true})
             for (double envelope : {0., 1. / 64})
-                run(cylinder, reverse, envelope, friction);
+                run(cylinder, reverse, envelope, friction, seam);
 }
 CPP
 

@@ -326,7 +326,7 @@ A box or cylinder starts 0.0625 m above the swept triangle with a horizontal spe
 | Cylinder | 0 | 110 | 136 |
 | Cylinder | 0.015625 | 232 | 232 |
 
-Native Rust and Wasm matched C++ contact presence on all 2,048 steps in each replay. Across both targets the free-running peak errors were below 6e-15 m in position, 2.1e-13 m/s in velocity, 2.4e-13 rad/s in angular velocity and 6.2e-13 N·s in normal impulse. These measurements apply to the tested scalar build and scenes. Longer runs and multiple simultaneous supports require separate validation.
+Native Rust and Wasm matched C++ contact presence on all 2,048 steps in each replay. Across both targets the free-running peak errors were below 6e-15 m in position, 2.1e-13 m/s in velocity, 2.4e-13 rad/s in angular velocity and 6.2e-13 N·s in normal impulse. These measurements apply to the tested scalar build and scenes. The shared-edge comparison below adds simultaneous supports.
 
 With the positive envelope, the detector reports a 0.0175933837890625 m physical gap on step 24 (zero-based). The first positive impulse occurs on step 28. The scalar sweep now includes the smaller breaking distance. For frictionless BB contact systems without joints or cohesion, Rust computes the impulse contribution separately from the free velocity and differences successive gradients as in ChSolverBB. Previously a rounding difference changed a cylinder support point after several dozen steps.
 
@@ -356,6 +356,22 @@ for mode in friction slide; do
     (cd "out/$mode" && ../flight/native flight.csv "--$mode")
     python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode"
 done
+```
+
+### Two simultaneous supports on a shared edge
+
+The frictionless drop starts over the diagonal of a two-triangle square and moves along it at (0.25, −0.25, 0) m/s. The eight runs cover both insertion orders, two envelopes and both shapes. Across 2,048 steps, Chrono reported 744 steps without contact, 252 with one contact and 1,052 with two. The comparator checks both witnesses in reporting order, the magnitude and vertical component of the combined impulse, and all three components reconstructed from momentum.
+
+With a 0.015625 m envelope both faces first report on step 25 and load on step 28. The compound checks each child's bounds in local and world coordinates before invoking the convex solver. The two-leaf tree visits the last child first. Larger tree traversal orders and frictional impacts on this seam remain unverified.
+
+The frictionless BB solver now sums squared gradient differences in the order used by Eigen on the reference SSE2 build. With sequential summation the cylinder's support changed at step 190 despite agreement on independent restarts. Native Rust and Wasm now match all 2,356 ordered contacts on both the free trajectories and the restarts. Peak free-running errors were below 4e-15 m in position, 9e-13 rad/s in angular velocity and 5e-13 N·s per net impulse component.
+
+After building the native replay as above, run
+
+```sh
+bash src/tests/rust/mesh-flight.sh build out/seam dist-runtime --seam
+(cd out/seam && ../flight/native flight.csv --seam)
+python3 src/tests/rust/mesh-flight.py out/seam --seam
 ```
 
 ### Smooth contact on a shared edge

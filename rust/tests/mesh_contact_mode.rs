@@ -290,6 +290,75 @@ fn scalar_sweep_keeps_a_rotated_tip_at_the_rounding_boundary() {
     assert_eq!(hits[0].contact.depth, -2f64.powi(-25));
 }
 
+fn scalar_drop(plate: &Body, body: &Body, reverse: bool, friction: f64) -> (System, usize) {
+    let mut world = System::new(-9.81 * Vec3::Z);
+    world.mesh_contact_mode = Scalar;
+    world.joint_solver = Solver::BarzilaiBorweinContact;
+    assert!(world.set_nsc(Some(Nsc {
+        friction,
+        restitution: 0.,
+        recovery: 1.,
+        max_recovery_speed: 8.,
+        ..Nsc::default()
+    })));
+    let mut pair = [plate.clone(), body.clone()];
+    if reverse {
+        pair.reverse();
+    }
+    for b in pair {
+        world.add_body(b);
+    }
+    (world, usize::from(!reverse))
+}
+
+#[test]
+fn scalar_compound_seam_admits_both_faces_on_the_same_step() {
+    // mesh-flight.sh --seam, scenes 1, 3, 5 and 7. On step 24 the broad
+    // phase admits the pair, but neither compound child overlaps yet.
+    let x = 2. * Vec3::X;
+    let y = 2. * Vec3::Y;
+    let mesh =
+        TriangleMesh::new(vec![Vec3::ZERO, x, y, x + y], vec![[0, 1, 2], [1, 3, 2]]).unwrap();
+    let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    plate.mesh = Some(CollisionMesh::new(mesh).unwrap());
+    plate.mesh_sweep_radius = 1. / 32.;
+    plate.fixed = true;
+
+    let block = Body::cuboid(2., Vec3::new(1., 1., 0.28125), Vec3::new(0.5, 0.25, 0.375)).unwrap();
+    let cylinder = Body::cylinder(2., Vec3::new(1., 1., 0.34375), 0.1875, 0.5).unwrap();
+    for (mut body, expected_impulse, spin) in [
+        (block, 1.3386457469961741, -0.002240224809505504),
+        (cylinder, 1.3374422063937708, -0.006781508092634459),
+    ] {
+        body.velocity = Vec3::new(0.25, -0.25, 0.);
+        body.inertia = Vec3::new(1., 1., 1.);
+        body.collision_envelope = 1. / 64.;
+        for reverse in [false, true] {
+            let (mut world, id) = scalar_drop(&plate, &body, reverse, 0.);
+            for step in 0..=28 {
+                let hits = world.contacts().unwrap();
+                assert_eq!(hits.len(), if step < 25 { 0 } else { 2 }, "step {step}");
+                if step == 25 {
+                    // Each triangle contributes a separated witness on its side of x+y=2.
+                    let side = |p: Vec3| p.x + p.y - 2.;
+                    assert!(side(hits[0].contact.point_a) * side(hits[1].contact.point_a) < 0.);
+                    for hit in hits {
+                        assert!((hit.contact.depth - 0.013851165771484375).abs() < 1e-8);
+                    }
+                }
+                world.step(1. / 256.).unwrap();
+                let impulse = world.contact_load(id).unwrap().force.norm() / 256.;
+                let expected = if step == 28 { expected_impulse } else { 0. };
+                assert!((impulse - expected).abs() < 1e-9, "step {step}");
+            }
+            for _ in 29..256 {
+                world.step(1. / 256.).unwrap();
+            }
+            assert!((world.body(id).unwrap().angular_velocity.y - spin).abs() < 1e-9);
+        }
+    }
+}
+
 #[test]
 fn scalar_cylinder_drop_matches_chrono_in_both_orders() {
     // mesh-flight.sh, scenes 5 and 7. A tiny impulse difference can
@@ -347,24 +416,7 @@ fn scalar_cylinder_drop_matches_chrono_in_both_orders() {
             0.0247209045674498,
         ),
     ] {
-        let mut world = System::new(-9.81 * Vec3::Z);
-        world.mesh_contact_mode = Scalar;
-        world.joint_solver = Solver::BarzilaiBorweinContact;
-        assert!(world.set_nsc(Some(Nsc {
-            friction,
-            restitution: 0.,
-            recovery: 1.,
-            max_recovery_speed: 8.,
-            ..Nsc::default()
-        })));
-        let mut pair = [plate.clone(), body.clone()];
-        if reverse {
-            pair.reverse();
-        }
-        for b in pair {
-            world.add_body(b);
-        }
-        let id = usize::from(!reverse);
+        let (mut world, id) = scalar_drop(&plate, &body, reverse, friction);
         for step in 0..256 {
             let hits = world.contacts().unwrap();
             assert_eq!(hits.len(), usize::from(step >= 24));

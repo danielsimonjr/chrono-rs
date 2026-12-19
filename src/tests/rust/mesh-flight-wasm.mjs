@@ -1,4 +1,4 @@
-// node mesh-flight-wasm.mjs /path/to/wasm-runtime [flight.csv] [--friction|--slide]
+// node mesh-flight-wasm.mjs /path/to/wasm-runtime [flight.csv] [--friction|--slide|--seam]
 // Emit the same columns as mesh-flight.sh for the free trajectory and for
 // independent single steps initialized from each recorded C++ state.
 import assert from "node:assert/strict";
@@ -7,8 +7,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const args = process.argv.slice(2);
-const friction = args.at(-1) === "--slide" ? 1 / 32 : args.at(-1) === "--friction" ? 0.5 : 0;
-if (friction) args.pop();
+const option = ["--friction", "--slide", "--seam"].includes(args.at(-1)) ? args.pop() : null;
+const friction = option === "--slide" ? 1 / 32 : option === "--friction" ? 0.5 : 0;
+const seam = option === "--seam";
 assert.ok(args.length >= 1 && args.length <= 2 && !args.some(s => s.startsWith("--")));
 const runtime = pathToFileURL(resolve(args[0]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
@@ -23,6 +24,12 @@ const mesh = {
     triangles: [[0, 1, 2]],
     sweepRadius: 1 / 32,
 };
+if (seam) {
+    mesh.vertices.push([2, 2, 0]);
+    mesh.triangles.push([1, 3, 2]);
+}
+const slots = mesh.triangles.length;
+const columns = 31 + 10 * slots + 2;
 
 function setup(world, row) {
     const [cylinder, reverse, envelope] = row;
@@ -53,7 +60,7 @@ function state(world, id) {
 function prediction(world, id, key) {
     const before = state(world, id);
     const hits = world.contacts();
-    assert.ok(hits.length <= 1, key.join("/"));
+    assert.ok(hits.length <= slots, key.join("/"));
     try {
         world.step(dt);
     } catch (cause) {
@@ -75,32 +82,33 @@ function prediction(world, id, key) {
         assert.ok(Math.abs(angular - dt * torque[i]) < 1e-11, "angular impulse " + label);
         assert.ok(Math.abs(impulse[i] + dt * reaction[i]) < 1e-11, "floor reaction " + label);
     }
-    if (hits.length) {
+    if (!hits.length) assert.ok(impulse.every(x => x === 0), key.join("/"));
+    // At the seam preserve Wasm contact order and report the magnitude
+    // of the combined impulse, since the two normals need not coincide.
+    let j = seam ? Math.hypot(...impulse) : 0;
+    for (const hit of hits) {
         // Output mesh first regardless of the order in which bodies were added.
-        const hit = hits[0];
         const forward = hit.b === id;
         const [a, b] = forward ? [hit.pointA, hit.pointB] : [hit.pointB, hit.pointA];
         const normal = hit.normal.map(x => forward ? x : -x);
-        const normalImpulse = normal.reduce((sum, n, i) => sum + n * impulse[i], 0);
-        result.push(hit.depth, ...a, ...b, ...normal, normalImpulse, impulse[2]);
-    } else {
-        assert.ok(impulse.every(x => x === 0), key.join("/"));
-        result.push(...Array(12).fill(0));
+        if (!seam) j = normal.reduce((sum, n, i) => sum + n * impulse[i], 0);
+        result.push(hit.depth, ...a, ...b, ...normal);
     }
-    assert.equal(result.length, 43);
+    result.push(...Array(10 * (slots - hits.length)).fill(0), j, impulse[2]);
+    assert.equal(result.length, columns);
     assert.ok(result.every(Number.isFinite), key.join("/"));
     return result.join(",");
 }
 
 const input = await readFile(args[1] ?? "flight.csv", "utf8");
 const [header, ...rows] = input.trim().split(/\r?\n/);
-assert.equal(header.split(",").length, 43);
+assert.equal(header.split(",").length, columns);
 assert.equal(rows.length, 8 * 256);
 const trajectory = [header], steps = [header];
 let moving;
 for (const [i, line] of rows.entries()) {
     const row = line.split(",").map(x => x.trim() ? Number(x) : NaN);
-    assert.equal(row.length, 43);
+    assert.equal(row.length, columns);
     assert.ok(row.every(Number.isFinite), `nonfinite row ${i + 1}`);
     const key = row.slice(0, 4);
     const scene = Math.floor(i / 256);

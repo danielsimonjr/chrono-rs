@@ -145,6 +145,21 @@ impl Transform {
         })
     }
 
+    // Match cbtTransform::inverse() * other, including the rounding of
+    // each rotated origin before addition.
+    pub(super) fn inverse_product(&self, other: &Self) -> Self {
+        let [x, y, z] = self.rows;
+        let [a, b, c] = other.rows;
+        Self {
+            origin: self.inverse_rotate(other.origin) + self.inverse_rotate(-self.origin),
+            rows: [
+                a * x.0 + b * y.0 + c * z.0,
+                a * x.1 + b * y.1 + c * z.1,
+                a * x.2 + b * y.2 + c * z.2,
+            ],
+        }
+    }
+
     pub(super) fn world(&self, local: Vec3) -> V {
         self.apply(V::narrow(local))
     }

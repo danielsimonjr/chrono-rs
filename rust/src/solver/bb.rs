@@ -26,6 +26,27 @@ impl Default for Bb {
     }
 }
 
+// Eigen reduces a dynamic double vector in two alternating pairs on the
+// reference SSE2 build. Preserve that order even on Wasm. A one-bit change
+// in the BB2 denominator can change a later single-precision support point.
+fn squared_norm(values: &[f64]) -> f64 {
+    let mut lanes = [0.; 4];
+    let (groups, mut tail) = values.as_chunks::<4>();
+    for group in groups {
+        for (lane, x) in lanes.iter_mut().zip(group) {
+            *lane += x * x;
+        }
+    }
+    let mut even = lanes[0] + lanes[2];
+    let mut odd = lanes[1] + lanes[3];
+    if let [a, b, rest @ ..] = tail {
+        even += a * a;
+        odd += b * b;
+        tail = rest;
+    }
+    tail.iter().fold(even + odd, |sum, x| sum + x * x)
+}
+
 impl Bb {
     /// Minimize the dual quadratic over the constraint impulse bounds.
     /// Returns the best feasible iterate if the iteration budget is exhausted.
@@ -290,7 +311,15 @@ impl Bb {
                     let s = direction[i];
                     d_metric_d += s * s;
                     curvature += s * y;
-                    y_inverse_metric_y += y * y;
+                    if frictionless {
+                        // The accepted step is no longer needed.
+                        direction[i] = y;
+                    } else {
+                        y_inverse_metric_y += y * y;
+                    }
+                }
+                if frictionless {
+                    y_inverse_metric_y = squared_norm(&direction);
                 }
                 finite(curvature)?;
             }

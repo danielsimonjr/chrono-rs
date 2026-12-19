@@ -15,18 +15,28 @@ def tangent(row):
     return [j - n * row[41] for j, n in zip(impulse(row), row[38:41])]
 
 
-def read(path, mu):
+def read(path, mu, seam):
+    width = 53 if seam else 43
     with path.open(newline="") as stream:
         rows = csv.reader(stream)
         header = next(rows)
         values = [list(map(float, row)) for row in rows]
-    assert len(header) == 43 and len(values) == 2048, path
+    assert len(header) == width and len(values) == 2048, path
     for i, row in enumerate(values):
         case, step = divmod(i, 256)
-        assert len(row) == 43 and all(map(math.isfinite, row)), (path, i)
+        assert len(row) == width and all(map(math.isfinite, row)), (path, i)
         assert row[:4] == [case // 4, case // 2 % 2, case % 2 / 64, step], (path, i)
-        assert row[30] in (0, 1), (path, i)
+        assert row[30] in range(3 if seam else 2), (path, i)
         j = impulse(row)
+        if seam:
+            # Neither individual normal represents the combined reaction.
+            assert abs(math.hypot(*j) - row[51]) < 1e-9, (path, i)
+            assert abs(j[2] - row[52]) < 1e-9, (path, i)
+            if row[30] < 2:
+                assert not any(row[41:51]), (path, i)
+            if not row[30]:
+                assert not any(row[31:]), (path, i)
+            continue
         normal = sum(v * n for v, n in zip(j, row[38:41]))
         assert abs(j[2] - row[42]) < 1e-9 and abs(normal - row[41]) < 1e-9, (path, i)
         assert row[41] >= -1e-9 and math.hypot(*tangent(row)) <= mu * row[41] + 1e-9, (path, i)
@@ -43,11 +53,14 @@ def errors(ref, row):
     # Both signs of a quaternion encode the same rotation.
     q = ref[20:24]
     rot = min(delta(q, row[20:24]), delta([-v for v in q], row[20:24]))
+    seam = len(ref) == 53
+    end = 51 if seam else 41
+    vector = impulse if seam else tangent
     return [
         delta(ref[17:20], row[17:20]), rot,
         delta(ref[24:27], row[24:27]), delta(ref[27:30], row[27:30]),
-        delta(ref[31:41], row[31:41]) if ref[30] and row[30] else 0.,
-        delta(ref[41:], row[41:]), delta(tangent(ref), tangent(row)),
+        delta(ref[31:end], row[31:end]) if ref[30] and row[30] else 0.,
+        delta(ref[end:], row[end:]), delta(vector(ref), vector(row)),
     ]
 
 
@@ -70,13 +83,16 @@ def compare(ref, data, label, driven):
         assert first is None, (label, "scene", start // 256, "first difference", first, peak)
 
 
-def main(folder, mu):
-    ref = read(folder / "flight.csv", mu)
+def main(folder, mu, seam):
+    ref = read(folder / "flight.csv", mu, seam)
     counts = {
         0: [34, 232, 47, 232, 110, 232, 136, 232],
         0.5: [64, 232, 50, 232, 103, 232, 100, 232],
         1/32: [57, 232, 49, 232, 76, 232, 66, 232],
     }
+    if seam:
+        counts[0] = [116, 462, 116, 462, 138, 462, 138, 462]
+        assert sum(row[30] == 2 for row in ref) == 1052
     for start, count in enumerate(counts[mu]):
         scene = ref[256 * start:256 * (start + 1)]
         assert sum(r[30] for r in scene) == count
@@ -88,10 +104,11 @@ def main(folder, mu):
         assert 0 < capped < len(loaded)
         if mu == 1/32:
             assert capped > 0.9 * len(loaded)
-    print("run scene contacts count_diffs first_diff position rotation velocity spin witness impulse tangent")
+    print("run scene contacts count_diffs first_diff position rotation velocity spin witness impulse",
+          "net_xyz" if seam else "tangent")
     for mode in ["step", "free"]:
-        native = read(folder / f"native-{mode}.csv", mu)
-        wasm = read(folder / f"wasm-{mode}.csv", mu)
+        native = read(folder / f"native-{mode}.csv", mu, seam)
+        wasm = read(folder / f"wasm-{mode}.csv", mu, seam)
         for name, data in [("native", native), ("wasm", wasm)]:
             compare(ref, data, f"{name}-{mode}", mode == "step")
         compare(native, wasm, f"cross-{mode}", mode == "step")
@@ -103,5 +120,6 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--friction", dest="mu", action="store_const", const=0.5)
     mode.add_argument("--slide", dest="mu", action="store_const", const=1/32)
+    mode.add_argument("--seam", action="store_true")
     args = parser.parse_args()
-    main(args.folder, args.mu or 0)
+    main(args.folder, args.mu or 0, args.seam)

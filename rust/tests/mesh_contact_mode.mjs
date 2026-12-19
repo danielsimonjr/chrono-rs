@@ -153,6 +153,52 @@ for (const position of [[0, 0, 0.625], [0, -2 - 0.6 * 0.64, 0.8 * 0.64]]) {
     }
 }
 
+async function flight(reverse, friction, probe, seam = false) {
+    const world = await createSystem(module, [0, 0, -9.81]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    const mesh = {
+        vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0]], triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
+    };
+    if (seam) {
+        mesh.vertices.push([2, 2, 0]);
+        mesh.triangles.push([1, 3, 2]);
+    }
+    if (!reverse) world.addBody({ fixed: true, mesh });
+    const id = world.addBody({ mass: 2, ...probe });
+    if (reverse) world.addBody({ fixed: true, mesh });
+    world.setCollisionEnvelope(id, 1 / 64);
+    world.setInertia(id, [1, 1, 1]);
+    world.setVelocity(id, [0.25, seam ? -0.25 : 0, 0]);
+    return { world, id };
+}
+
+// In mesh-flight.sh --seam, the compound's two children both enter at
+// step 25. The first nonzero impulse follows three steps later.
+for (const [shape, z, depths, impulseZ, spin] of [
+    [{ box: [0.5, 0.25, 0.375] }, 0.28125, [0.013851165771484375, 0.013851173222064972], 1.338645746995592, -0.0022402248095055042],
+    [{ cylinder: [0.1875, 0.5] }, 0.34375, [0.013851165771484375, 0.013851165771484375], 1.337442206386765, -0.006781508092634459],
+]) {
+    for (const reverse of [false, true]) {
+        const { world, id } = await flight(reverse, 0, { ...shape, position: [1, 1, z] }, true);
+        for (let step = 0; step <= 28; step++) {
+            const hits = world.contacts();
+            assert.equal(hits.length, step < 25 ? 0 : 2, `compound seam step ${step}`);
+            if (step === 25) {
+                assert.deepEqual(hits.map(h => h.depth).sort((a, b) => a - b), depths);
+                // The witnesses lie on opposite sides of x + y = 2.
+                const side = hits.map(h => h.pointA[0] + h.pointA[1] - 2);
+                assert.ok(side[0] * side[1] < 0);
+            }
+            world.step(1 / 256);
+            near(world.contactLoad(id).force[2] / 256, step < 28 ? 0 : impulseZ);
+        }
+        for (let step = 29; step < 256; step++) world.step(1 / 256);
+        near(world.state(id).angularVelocity[1], spin);
+    }
+}
+
 // Free-running cylinder from mesh-flight.sh. Check both contact onset and
 // accumulated rotation after one second without resetting the body pose.
 for (const [reverse, friction, x, z, spin] of [
@@ -163,20 +209,7 @@ for (const [reverse, friction, x, z, spin] of [
     [false, 0.5, 0.5273842061574899, 0.28142245680774286, 0.031178962970757083],
     [true, 0.5, 0.5274924121357008, 0.28140222440949675, 0.0247209045674498],
 ]) {
-    const world = await createSystem(module);
-    world.reset([0, 0, -9.81]);
-    world.setMeshContactMode("scalar");
-    world.setJointSolver("bb-contact");
-    world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
-    const addPlate = () => world.addBody({ fixed: true, mesh: {
-        vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0]], triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
-    } });
-    if (!reverse) addPlate();
-    const id = world.addBody({ mass: 2, cylinder: [0.1875, 0.5], position: [0.5, 0.5, 0.34375] });
-    if (reverse) addPlate();
-    world.setCollisionEnvelope(id, 1 / 64);
-    world.setInertia(id, [1, 1, 1]);
-    world.setVelocity(id, [0.25, 0, 0]);
+    const { world, id } = await flight(reverse, friction, { cylinder: [0.1875, 0.5], position: [0.5, 0.5, 0.34375] });
     for (let step = 0; step < 256; step++) {
         const hits = world.contacts();
         assert.equal(hits.length, Number(step >= 24));
