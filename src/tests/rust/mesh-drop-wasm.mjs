@@ -7,7 +7,8 @@ import { pathToFileURL } from "node:url";
 
 const trio = /^--trio(-late|-floor)?(-spin)?$/.exec(process.argv[3]);
 const stack = trio ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
-const impact = /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
+const plates = /^--plates(-offset)?(-spin)?$/.exec(process.argv[3]);
+const impact = plates ?? /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
 const dual = /^--dual(-split)?(-late)?$/.exec(process.argv[3]);
 const mode = dual ? (dual[1] ? "--split-floor" : undefined) : process.argv[3];
 // Narrow strip variants (floor sweep, plate sweep, shared envelope).
@@ -63,21 +64,26 @@ if (edgeCrossing) {
 }
 const moving = {
     mass: 2, position: seam ? [crossing ? 0.5 : 0.875, 1, 0.125] : [0.75, 0.75, 0.125],
-    mesh: square
+    mesh: square || plates
         ? mesh([[-0.25, -0.125, 0], [-0.25, 0.125, 0], [0.25, 0.125, 0], [0.25, -0.125, 0]],
             [[0, 1, 2], [0, 2, 3]])
         : mesh([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
 };
 
-// In direct impacts both triangles are dynamic, including the lower one.
+// In direct impacts both meshes are dynamic, including the lower one.
 if (impact) {
     floor.fixed = false;
     floor.mass = moving.mass;
-    floor.mesh = impact[1]
-        ? mesh([[-0.25, 0.125, 0], [0, -0.25, 0], [0.25, 0.125, 0]])
-        : mesh([[-0.5, -0.25, 0], [0.5, -0.25, 0], [0, 0.5, 0]]);
+    if (plates) {
+        floor.mesh = mesh([[-0.5, -0.25, 0], [0.5, -0.25, 0], [-0.5, 0.25, 0], [0.5, 0.25, 0]],
+            [[0, 1, 2], [1, 3, 2]]);
+    } else {
+        floor.mesh = impact[1]
+            ? mesh([[-0.25, 0.125, 0], [0, -0.25, 0], [0.25, 0.125, 0]])
+            : mesh([[-0.5, -0.25, 0], [0.5, -0.25, 0], [0, 0.5, 0]]);
+    }
     floor.position = [0, 0, -1 / 16];
-    moving.position = [0, 0, 1 / 16];
+    moving.position = [plates?.[1] ? 0.125 : 0, 0, 1 / 16];
 }
 if (stack) {
     floor.mesh = mesh([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]);

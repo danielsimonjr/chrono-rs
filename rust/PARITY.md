@@ -486,9 +486,34 @@ scenes with at least three active bodies. The 2²⁴ work budget covers
 insertion descents and overlap traversal. The replays verify up to
 three movers. Larger moving groups remain unverified.
 
+### Impacts between two moving two-face plates
+
+Both 2 kg plates move toward each other at 0.375 m/s in zero gravity.
+The lower rectangle measures 1 × 0.5 m and the upper 0.5 × 0.25 m.
+Their diagonals slope in opposite directions. Without spin or offset,
+two upper corners lie on the lower diagonal at step 22. Each corner
+appears in two child manifolds. Both insertion orders produce six
+contacts, with different witness sequences. Shifting the upper plate
+by 0.125 m along X moves those corners off the seam and leaves four
+contacts at first impact.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--plates` | 4 | 24 | 0 |
+| `--plates-spin` | 4 | 16 | 2 |
+| `--plates-offset` | 6 | 24 | 0 |
+| `--plates-offset-spin` | 8 | 28 | 4 |
+
+Both ports resume before steps 22, 23 and 100. The offset cases
+include separating contacts at step 23 with no additional impulse.
+The spinning cases start with opposite angular velocities of 0.5 rad/s
+about Z. Six solves reach the 300-iteration limit in C++ and both ports.
+The comparison checks the ordered geometry and iterations exactly,
+with a separate tolerance of 1e−15 on normalized quaternion components.
+
 ### Reproducing the mesh replays
 
-The 49 replays cover 50,176 steps and 88,944 contacts. They compare the
+The 53 replays cover 54,272 steps and 89,036 contacts. They compare the
 iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
@@ -519,7 +544,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in plates plates-spin plates-offset plates-offset-spin trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

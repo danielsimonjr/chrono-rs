@@ -20,6 +20,10 @@ IMPACT_SOLVES = {
     "impact-spin": ([(22, 3, 6), (23, 2, 1)], [(22, 3, 43)]),
     "impact-edge": ([(22, 4, 104), (23, 3, 1)], [(22, 4, 125), (23, 3, 1)]),
     "impact-edge-spin": ([(22, 4, 13), (23, 3, 1)], [(22, 4, 89)]),
+    "plates": ([(22, 6, 2)], [(22, 6, 2)]),
+    "plates-spin": ([(22, 4, 2)], [(22, 4, 300)]),
+    "plates-offset": ([(22, 4, 8), (23, 4, 1)], [(22, 4, 11)]),
+    "plates-offset-spin": ([(22, 4, 300), (23, 2, 1)], [(22, 4, 300), (23, 4, 1)]),
 }
 
 # Active steps, contacts, solves at limit, total iterations, steps touching
@@ -171,20 +175,57 @@ def check_stack(rows, mode, scene):
     assert observed == STACK_COUNTS[mode][scene][3:], (scene, "stack solves and impulses", observed)
 
 
+def check_plate_order(rows, scene, spin, offset):
+    # Upper-plate vertices in mesh order, starting at the lower left.
+    corners = {(False, False): 0, (False, True): 1, (True, True): 2, (True, False): 3}
+
+    def order(row):
+        return [corners[x > offset, y > 0] for x, y in zip(row[37::12], row[38::12])]
+
+    first, following = rows[22:24]
+    if not spin and not offset:
+        # The two vertices on the lower plate's diagonal each touch both faces.
+        expected = [3, 1, 2, 3, 0, 1] if scene % 2 else [3, 3, 1, 2, 0, 1]
+        vertices = [(-0.25, -0.125), (-0.25, 0.125), (0.25, 0.125), (0.25, -0.125)]
+        assert list(zip(first[34::12], first[35::12])) == [vertices[i] for i in expected]
+    else:
+        expected = [1, 2, 3, 0] if scene % 2 and not offset else [3, 1, 2, 0]
+    assert order(first) == expected, (scene, "plate dispatch order")
+    if offset:
+        assert first[14] > 0 and first[27] > 0, (scene, "offset pitching motion")
+    if following[29]:
+        # Retained witnesses on the separating plates produce no new impulse.
+        assert order(following) == ([3, 0] if spin and scene < 2 else expected)
+        assert following[10:13] == first[10:13] and following[23:26] == first[23:26]
+
+
 def check_impact(rows, mode, scene):
     solves = IMPACT_SOLVES[mode][scene // 2]
+    offset = 0.125 if "offset" in mode else 0
+    low_x, high_x = 0, offset
     assert [(r[2], r[29], r[30]) for r in rows if r[29]] == solves, (scene, "impact schedule")
     assert sum(r[29:31] == [0, 1] for r in rows) == 256 - len(solves), (scene, "empty solves")
     for step, row in enumerate(rows):
-        # Equal masses and no gravity. Both the center of mass and total
-        # linear momentum stay at zero throughout the free flight and impact.
-        assert all(row[i] == -row[i + 13] for i in (3, 4, 5, 10, 11, 12)), (scene, step, "symmetry")
+        # Equal masses and no gravity. Offset plates can acquire opposite
+        # horizontal velocities, so check their integrated X positions.
+        assert all(row[i] == -row[i + 13] for i in (4, 5, 10, 11, 12)), (scene, step, "symmetry")
+        if offset:
+            low_x += row[10] / 256
+            high_x += row[23] / 256
+            assert (row[3], row[16]) == (low_x, high_x), (scene, step, "plate X positions")
+        else:
+            assert row[3] == -row[16], (scene, step, "X symmetry")
         if step < 22:
             assert row[5] == -1 / 16 + (step + 1) * 0.375 / 256 and row[12] == 0.375
         for k in range(31, len(row), 12):
             assert row[k:k + 2] == [0, 1], (scene, step, "lower and upper IDs")
             gap = sum(row[k + 9 + j] * (row[k + 6 + j] - row[k + 3 + j]) for j in range(3))
-            assert abs(gap - row[k + 2]) < 1e-20, (scene, step, "signed witness gap")
+            # Bullet stores a float gap before Chrono normalizes the tilted
+            # contact normal. All recorded geometry is still compared exactly.
+            if offset and step == 23:
+                assert math.isclose(gap, row[k + 2], rel_tol=2**-23), (scene, step, "tilted witness gap")
+            else:
+                assert abs(gap - row[k + 2]) < 1e-20, (scene, step, "signed witness gap")
     first = rows[22]
     assert first[12] < 0 < first[25], (scene, "separating velocities")
     for k in range(31, len(first), 12):
@@ -196,6 +237,9 @@ def check_impact(rows, mode, scene):
             assert 0 < first[15] < 0.4 and -0.4 < first[28] < 0, (scene, "frictional spin transfer")
     else:
         assert rows[0][15] == rows[0][28] == 0
+    if mode.startswith("plates"):
+        check_plate_order(rows, scene, spin, offset)
+        return
     xs, ys = first[34::12], first[35::12]
     if "edge" in mode:
         # Reversing insertion mirrors the four selected edge intersections.
@@ -269,8 +313,8 @@ def compare(folder, mode):
         max_hits = 8
         expected = [counts[:3] for counts in STACK_COUNTS[mode]]
     elif mode in IMPACT_SOLVES:
-        max_hits = 4
-        expected = [(len(events), sum(n for _, n, _ in events), 0)
+        max_hits = 16 if mode.startswith("plates") else 4
+        expected = [(len(events), sum(n for _, n, _ in events), sum(it == 300 for _, _, it in events))
                     for events in IMPACT_SOLVES[mode] for _ in range(2)]
     elif mode in DUAL_COUNTS:
         max_hits = 16 if "split" in mode else 8
@@ -369,7 +413,7 @@ def compare(folder, mode):
             # Chrono exports the raw quaternion, the ports expose a unit rotation.
             q = ref[start + 3:start + 7]
             tolerance = 1e-14
-            if mode in STACK_COUNTS or mode in TRIO_COUNTS:
+            if mode in STACK_COUNTS or mode in TRIO_COUNTS or (mode and mode.startswith("plates")):
                 norm = math.hypot(*q)
                 drift = 1.25e-14 if mode in TRIO_COUNTS else 1.2e-14
                 assert abs(norm - 1) < drift, (i, start, "raw quaternion drift")
@@ -587,6 +631,10 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
     for name, help_text in [
+        ("plates", "collide two moving two-triangle plates"),
+        ("plates-spin", "counter-rotate two moving plates before impact"),
+        ("plates-offset", "shift the upper moving plate by 1/8 m along X"),
+        ("plates-offset-spin", "counter-rotate two moving plates with a 1/8 m offset"),
         ("trio", "collide three vertically aligned moving triangles"),
         ("trio-spin", "collide three moving triangles with opposing upper spins"),
         ("trio-late", "delay the upper triangle in a free three-body impact"),

@@ -34,6 +34,9 @@
 # --impact sends two triangles toward each other at 0.375 m/s each in zero gravity.
 # --impact-edge uses two crossing outlines instead of one inside the other.
 # --impact-spin and --impact-edge-spin give the bodies opposite 0.5 rad/s spins.
+# --plates repeats the impact with two rectangular plates split on opposite diagonals.
+# --plates-offset shifts the upper plate by 1/8 m along X.
+# --plates-spin and --plates-offset-spin give the corresponding plates opposite spins.
 # --stack sends both triangles down toward a larger fixed triangle in zero gravity.
 # --stack-spin adds opposite spins. --stack-gravity and --stack-gravity-spin
 # repeat those cases with gravity to exercise repeated collisions.
@@ -48,8 +51,8 @@
 # and normal from floor to moving body (3), independent of insertion order.
 # Dual runs record both 13-value states before the hit count and prefix each
 # hit with zero-based moving and floor indices, independent of insertion order.
-# Impact runs record lower and upper states, then prefix hits with 0,1 for
-# their indices. Points and normals always run from lower to upper.
+# The --impact and --plates variants record lower and upper states and prefix
+# hits with their indices 0,1. Points and normals always run from lower to upper.
 # Stack runs record middle and top states, then prefix hits with 0,1 for floor
 # to middle or 1,2 for middle to top, independent of insertion order.
 # Trio runs record all three moving states from bottom to top. Hit IDs count
@@ -64,6 +67,7 @@ modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
 modes+='|parallel-crossing|shallow-crossing|micro-crossing'
 modes+='|dual|dual-late|dual-split|dual-split-late'
 modes+='|impact|impact-spin|impact-edge|impact-edge-spin'
+modes+='|plates|plates-spin|plates-offset|plates-offset-spin'
 modes+='|stack|stack-spin|stack-gravity|stack-gravity-spin'
 modes+='|trio|trio-spin|trio-late|trio-late-spin|trio-floor|trio-floor-spin'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
@@ -187,17 +191,20 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool strip =
         equal_width || bare_floor || bare_plate || mode == "--edge-crossing" || mode == "--edge-envelope";
     const bool crossing_plate = fan_plate || mode == "--plate-crossing" || strip;
-    const bool square = crossing_plate || mode == "--square" || mode == "--tilt";
+    const bool plates_offset = mode == "--plates-offset" || mode == "--plates-offset-spin";
+    const bool plates = plates_offset || mode == "--plates" || mode == "--plates-spin";
+    const bool square = crossing_plate || plates || mode == "--square" || mode == "--tilt";
     const bool dual_split = mode == "--dual-split" || mode == "--dual-split-late";
     const bool dual = dual_split || mode == "--dual" || mode == "--dual-late";
     const bool edge = mode == "--impact-edge" || mode == "--impact-edge-spin";
-    const bool impact = edge || mode == "--impact-spin" || mode == "--impact";
+    const bool impact = edge || plates || mode == "--impact-spin" || mode == "--impact";
     const bool trio_late = mode == "--trio-late" || mode == "--trio-late-spin";
     const bool trio_floor = mode == "--trio-floor" || mode == "--trio-floor-spin";
     const bool trio = trio_floor || trio_late || mode == "--trio" || mode == "--trio-spin";
     const bool stack_gravity = trio_floor || mode == "--stack-gravity" || mode == "--stack-gravity-spin";
     const bool stack = trio || stack_gravity || mode == "--stack" || mode == "--stack-spin";
     const bool spin = mode == "--impact-spin" || mode == "--impact-edge-spin" ||
+                      mode == "--plates-spin" || mode == "--plates-offset-spin" ||
                       mode == "--stack-spin" || mode == "--stack-gravity-spin" ||
                       mode == "--trio-spin" || mode == "--trio-late-spin" || mode == "--trio-floor-spin";
     const bool seam = !mode.empty() && !dual && !impact && !stack;
@@ -223,6 +230,9 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool raised = mode == "--raised-floor" || mode == "--raised-reversed";
     if (stack) {
         ground->AddTriangle({-1, -0.5, 0}, {1, -0.5, 0}, {0, 1, 0});
+    } else if (plates) {
+        ground->GetCoordsVertices() = {{-0.5, -0.25, 0}, {0.5, -0.25, 0}, {-0.5, 0.25, 0}, {0.5, 0.25, 0}};
+        ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
     } else if (impact) {
         if (edge)
             ground->AddTriangle({-0.25, 0.125, 0}, {0, -0.25, 0}, {0.25, 0.125, 0});
@@ -311,7 +321,7 @@ void run(double friction, bool reverse, std::string_view mode) {
             upper[1]->SetAngVelParent({0, 0, -0.5});
         }
     } else if (impact) {
-        upper.push_back(make_mover(plate, {0, 0, 1. / 16.}, {0, 0, -0.375}));
+        upper.push_back(make_mover(plate, {plates_offset ? 0.125 : 0., 0, 1. / 16.}, {0, 0, -0.375}));
         if (spin)
             upper.front()->SetAngVelParent({0, 0, -0.5});
     } else if (dual) {
@@ -428,6 +438,7 @@ int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (argc != 1 && mode != "--seam" && mode != "--split-floor" && mode != "--split-reversed" &&
         mode != "--impact" && mode != "--impact-spin" && mode != "--impact-edge" && mode != "--impact-edge-spin" &&
+        mode != "--plates" && mode != "--plates-spin" && mode != "--plates-offset" && mode != "--plates-offset-spin" &&
         mode != "--stack" && mode != "--stack-spin" && mode != "--stack-gravity" && mode != "--stack-gravity-spin" &&
         mode != "--trio" && mode != "--trio-spin" && mode != "--trio-late" && mode != "--trio-late-spin" &&
         mode != "--trio-floor" && mode != "--trio-floor-spin" &&

@@ -1659,3 +1659,50 @@ fn three_movers_rejoin_in_cache_order_after_separation() {
         world.step(1. / 256.).unwrap();
     }
 }
+
+// mesh-drop.sh --plates. Two upper corners lie on the lower diagonal.
+// Each contributes to two child manifolds, in dispatcher order.
+#[test]
+fn opposing_plates_keep_both_seam_witnesses_in_dispatch_order() {
+    let mut upper = moving_square(false);
+    upper.position = Vec3::Z / 16.;
+    upper.velocity = -0.375 * Vec3::Z;
+    let mut lower = upper.clone();
+    lower.position = -upper.position;
+    lower.velocity = -upper.velocity;
+    let points = vec![
+        Vec3::new(-0.5, -0.25, 0.),
+        Vec3::new(0.5, -0.25, 0.),
+        Vec3::new(-0.5, 0.25, 0.),
+        Vec3::new(0.5, 0.25, 0.),
+    ];
+    let surface = TriangleMesh::new(points, vec![[0, 1, 2], [1, 3, 2]]).unwrap();
+    lower.mesh = Some(CollisionMesh::new(surface).unwrap());
+    let a = (0.25, -0.125);
+    let b = (-0.25, 0.125);
+    let c = (0.25, 0.125);
+    let d = (-0.25, -0.125);
+    for (reverse, expected) in [(false, [a, a, b, c, d, b]), (true, [a, b, c, a, d, b])] {
+        let (mut world, _) = scalar_drop(&lower, &upper, reverse, 0.5);
+        world.gravity = Vec3::ZERO;
+        for _ in 0..22 {
+            world.step(1. / 256.).unwrap();
+        }
+        let mut restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        for sim in [&mut world, &mut restored] {
+            let points: Vec<_> = sim
+                .contacts()
+                .unwrap()
+                .iter()
+                .map(|hit| {
+                    let p = hit.contact.point_a;
+                    (p.x, p.y)
+                })
+                .collect();
+            assert_eq!(points, expected);
+            sim.step(1. / 256.).unwrap();
+            assert_eq!(sim.contact_solve_stats().unwrap().iterations, 2);
+        }
+        assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+    }
+}

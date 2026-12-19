@@ -33,6 +33,7 @@ enum Scene {
     Single,
     Trio { floor: bool, late: bool, spin: bool },
     Stack { gravity: bool, spin: bool },
+    Plates { offset: bool, spin: bool },
     Impact { edge: bool, spin: bool },
     Dual { split: bool, late: bool },
     Seam,
@@ -100,7 +101,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         Scene::Dual { split: false, .. } => Scene::Single,
         other => other,
     };
-    let impact = matches!(scene, Scene::Impact { .. });
+    let impact = matches!(scene, Scene::Impact { .. } | Scene::Plates { .. });
     let trio = matches!(scene, Scene::Trio { .. });
     let stack = trio || matches!(scene, Scene::Stack { .. });
     let seam = scene != Scene::Single && !impact && !stack;
@@ -131,7 +132,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         max_recovery_speed: 8.,
         ..Nsc::default()
     })));
-    // In the impact fixtures the lower triangle is also dynamic.
+    // In the impact fixtures the lower mesh is also dynamic.
     let mut floor = if let Scene::Impact { edge, .. } = scene {
         let points = if edge {
             vec![
@@ -147,6 +148,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             ]
         };
         mesh_body(points, vec![[0, 1, 2]], false)
+    } else if matches!(scene, Scene::Plates { .. }) {
+        mesh_body(
+            vec![
+                Vec3::new(-0.5, -0.25, 0.),
+                Vec3::new(0.5, -0.25, 0.),
+                Vec3::new(-0.5, 0.25, 0.),
+                Vec3::new(0.5, 0.25, 0.),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+            false,
+        )
     } else if stack {
         mesh_body(
             vec![Vec3::new(-1., -0.5, 0.), Vec3::new(1., -0.5, 0.), Vec3::Y],
@@ -196,31 +208,32 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             true,
         )
     };
-    let mut moving = if plate_crossing || matches!(scene, Scene::Square | Scene::Tilt) {
-        let mut vertices = vec![
-            Vec3::new(-0.25, -0.125, 0.),
-            Vec3::new(-0.25, 0.125, 0.),
-            Vec3::new(0.25, 0.125, 0.),
-            Vec3::new(0.25, -0.125, 0.),
-        ];
-        let faces = if double_fan {
-            vertices.push(Vec3::ZERO);
-            vec![[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]
-        } else {
-            vec![[0, 1, 2], [0, 2, 3]]
-        };
-        mesh_body(vertices, faces, false)
-    } else {
-        mesh_body(
-            vec![
+    let mut moving =
+        if plate_crossing || matches!(scene, Scene::Square | Scene::Tilt | Scene::Plates { .. }) {
+            let mut vertices = vec![
                 Vec3::new(-0.25, -0.125, 0.),
-                0.25 * Vec3::Y,
+                Vec3::new(-0.25, 0.125, 0.),
+                Vec3::new(0.25, 0.125, 0.),
                 Vec3::new(0.25, -0.125, 0.),
-            ],
-            vec![[0, 1, 2]],
-            false,
-        )
-    };
+            ];
+            let faces = if double_fan {
+                vertices.push(Vec3::ZERO);
+                vec![[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]
+            } else {
+                vec![[0, 1, 2], [0, 2, 3]]
+            };
+            mesh_body(vertices, faces, false)
+        } else {
+            mesh_body(
+                vec![
+                    Vec3::new(-0.25, -0.125, 0.),
+                    0.25 * Vec3::Y,
+                    Vec3::new(0.25, -0.125, 0.),
+                ],
+                vec![[0, 1, 2]],
+                false,
+            )
+        };
     moving.position = if crossing {
         Vec3::new(0.5, 1., 0.125)
     } else if seam {
@@ -237,13 +250,16 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             Quat::from_axis_angle(Vec3::Y, 0.08) * Quat::from_axis_angle(Vec3::X, 0.12);
     }
     moving.velocity = if crossing { Vec3::X } else { 0.25 * Vec3::X };
-    if let Scene::Impact { spin, .. } = scene {
+    if let Scene::Impact { spin, .. } | Scene::Plates { spin, .. } = scene {
         for (body, sign) in [(&mut floor, 1.), (&mut moving, -1.)] {
             body.position = (-sign / 16.) * Vec3::Z;
             body.velocity = (sign * 0.375) * Vec3::Z;
             if spin {
                 body.angular_velocity = (sign * 0.5) * Vec3::Z;
             }
+        }
+        if matches!(scene, Scene::Plates { offset: true, .. }) {
+            moving.position.x = 0.125;
         }
     }
     if let Some((floor_sweep, plate_sweep, envelope)) = scene.edge_parameters() {
@@ -363,7 +379,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         let restart = match scene {
             Scene::Trio { .. } => matches!(step, 10 | 45 | 125),
             Scene::Stack { .. } => matches!(step, 10 | 22 | 100),
-            Scene::Impact { .. } => matches!(step, 22 | 23 | 100),
+            _ if impact => matches!(step, 22 | 23 | 100),
             _ if dual => matches!(step, 24 | 100),
             Scene::FanBodies { crossing, .. } => {
                 step == 100 || step == if crossing { 12 } else { 24 }
@@ -468,6 +484,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
 fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
+        [mode]
+            if matches!(
+                mode.as_str(),
+                "--plates" | "--plates-spin" | "--plates-offset" | "--plates-offset-spin"
+            ) =>
+        {
+            Scene::Plates {
+                offset: mode.contains("-offset"),
+                spin: mode.ends_with("-spin"),
+            }
+        }
         [mode]
             if matches!(
                 mode.as_str(),
