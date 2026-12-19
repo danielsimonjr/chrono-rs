@@ -47,6 +47,46 @@ function loadCheckpoint(wasm, kind, bytes) {
     return count;
 }
 
+// Solve contact blocks independently of the live world's bodies and solver.
+// Jacobians are dense in generalized velocity order. Each N,U,V block gains
+// spin,roll-U,roll-V rows when either angular coefficient is nonzero.
+function solveContactRows(wasm, inverseMass, freeVelocity, rows, friction, options) {
+    check(typeof wasm.solve_contact_rows === "function" &&
+        Object.prototype.toString.call(options) === "[object Object]");
+    const { maxIterations = 300, tolerance = 1e-11, warmStart = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && Number.isInteger(maxIterations) &&
+        maxIterations >= 1 && maxIterations <= 10000 &&
+        Number.isFinite(tolerance) && tolerance >= 0 && typeof warmStart === "boolean");
+    const dense = (values, size) => (Array.isArray(values) || ArrayBuffer.isView(values)) &&
+        values.length === size;
+    const d = inverseMass?.length;
+    check(Number.isInteger(d) && d >= 1 && d <= 4096 && dense(inverseMass, d) &&
+        dense(freeVelocity, d) && Array.isArray(rows) && rows.length >= 1 &&
+        rows.length <= 4096 && d * rows.length <= 1048576 &&
+        Array.isArray(friction) && friction.length >= 1 && 3 * friction.length <= rows.length);
+    const input = [inverseMass, freeVelocity];
+    for (const row of rows) {
+        check(Object.prototype.toString.call(row) === "[object Object]");
+        const { jacobian, bias = 0, compliance = 0, lambda = 0, cohesion = 0, ...other } = row;
+        check(!Object.keys(other).length && dense(jacobian, d));
+        input.push(jacobian, [bias, compliance, lambda, cohesion]);
+    }
+    let required = 0;
+    for (const triple of friction) {
+        check(dense(triple, 3));
+        required += triple[1] || triple[2] ? 6 : 3;
+        input.push(triple);
+    }
+    check(required === rows.length);
+    writeVectors(wasm, wasm.mesh_values, ...input);
+    const size = wasm.solve_contact_rows(d, rows.length, friction.length, maxIterations, tolerance, warmStart);
+    check(size === d + rows.length + 3);
+    const data = geometryResult(wasm, size);
+    const [iterations, relativeResidual, converged] = data.subarray(size - 3);
+    return { velocity: data.slice(0, d), impulses: data.slice(d, size - 3),
+        iterations, relativeResidual, converged: Boolean(converged) };
+}
+
 function nscParameters(material) {
     check(material && typeof material === "object" && !Array.isArray(material));
     const { friction = 0.5, restitution = 0, bounceThreshold = 0.1,
@@ -734,6 +774,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // World-space contact force and torque about the body center from the last successful step.
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
+        solveContactRows: (inverseMass, freeVelocity, rows, friction, options = {}) =>
+            solveContactRows(wasm, inverseMass, freeVelocity, rows, friction, options),
         contactSolveStats() {
             const count = wasm.contact_solve_stats?.();
             if (count === 0) return null;

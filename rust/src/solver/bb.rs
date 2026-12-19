@@ -8,7 +8,8 @@ use super::{finite, initialize, Constraint, InitialState, Solution, SolveError};
 #[derive(Clone, Copy, Debug)]
 pub struct Bb {
     pub max_iterations: usize,
-    /// Absolute maximum projected violation, measured as for [super::Psor].
+    /// Absolute maximum projected violation for [Self::solve], or relative
+    /// projected gradient tolerance for [Self::solve_contacts] with contacts.
     pub tolerance: f64,
     pub warm_start: bool,
     /// Scale each gradient entry by the inverse Schur diagonal.
@@ -78,9 +79,36 @@ impl Bb {
         self.iterate(inverse_mass, free_velocity, constraints, count, &[])
     }
 
-    /// Use the unscaled impulse metric for coupled friction cones. Scaling
-    /// components separately would change the slope of each cone.
-    pub(crate) fn solve_contacts(
+    /// Solve joint rows followed by coupled friction cones.
+    ///
+    /// Each entry in `friction` gives [sliding, rolling, spinning] coefficients.
+    /// After the first `joint_rows` constraints, supply a unilateral normal
+    /// and two bilateral tangents per contact. If rolling or spinning is
+    /// nonzero, append three bilateral torque rows in spin, roll, roll order.
+    /// A normal lower bound of `-cohesion` allows tensile impulse. All contact
+    /// upper bounds must be infinite. The solver disables preconditioning so
+    /// that scaling the components separately cannot change the cone slope.
+    ///
+    /// With contacts, [Solution::max_violation] is the best projected gradient
+    /// norm relative to the initial gradient norm (denominator at least 1e-10).
+    /// Check [Solution::converged] even on success. The best impulses are
+    /// returned in [Constraint::lambda]. Errors preserve all input impulses.
+    ///
+    /// ```
+    /// use chrono_rs::solver::{Bb, Constraint};
+    /// let mut rows = [
+    ///     Constraint::unilateral(vec![(0, 1.)], 0.),
+    ///     Constraint::bilateral(vec![(1, 1.)], 0.),
+    ///     Constraint::bilateral(vec![(2, 1.)], 0.),
+    /// ];
+    /// let result = Bb::default().solve_contacts(
+    ///     &[1.; 3], &[-1., 0.2, 0.], &mut rows, 0, &[[0.5, 0., 0.]],
+    /// ).unwrap();
+    /// assert!(result.converged);
+    /// assert!((rows[0].lambda - 1.).abs() < 1e-9);
+    /// assert!(result.velocity[1].abs() < 1e-9);
+    /// ```
+    pub fn solve_contacts(
         &self,
         inverse_mass: &[f64],
         free_velocity: &[f64],

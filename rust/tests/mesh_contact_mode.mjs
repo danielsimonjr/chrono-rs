@@ -259,3 +259,53 @@ for (const reverse of [false, true]) {
     assert.ok(Math.abs(angularVelocity[0] + 0.17213893613049683) < 1e-13);
     assert.ok(Math.abs(angularVelocity[1] + 0.0953978853804672) < 1e-13);
 }
+
+// Independent dense contact solves must not replace the live BB result.
+{
+    const { world, id } = await flight(false, 0.5, { box: [0.5, 0.25, 0.375], position: [1, 1, 0.28125] }, true);
+    for (let i = 0; i < 29; i++) world.step(1 / 256);
+    const saved = world.checkpoint(), stats = world.contactSolveStats(), load = world.contactLoad(id);
+    assert.ok(stats && load.force[2] > 0);
+    const identity = n => Array.from({ length: n }, (_, i) =>
+        ({ jacobian: Float64Array.from({ length: n }, (_, j) => Number(i === j)) }));
+    const rows = identity(3), mass = [1, 1, 1], free = [-1, 3, 0], friction = [[1, 0, 0]];
+    const solve = world.solveContactRows;
+    // Projection of (1,-3,0) onto the unit friction cone.
+    const result = solve(mass, free, rows, friction);
+    assert.ok(result.converged && result.iterations > 0 && result.iterations <= 300);
+    assert.ok(result.relativeResidual <= 1e-11);
+    [2, -2, 0].forEach((x, i) => near(result.impulses[i], x));
+    [1, 1, 0].forEach((x, i) => near(result.velocity[i], x));
+    const stopped = solve(mass, free, rows, friction, { maxIterations: 1, tolerance: 0 });
+    assert.equal(stopped.iterations, 1);
+    assert.equal(stopped.converged, false);
+
+    // An exact compliant warm start has zero projected residual.
+    const warm = identity(3);
+    Object.assign(warm[0], { bias: -1, compliance: 0.5, lambda: 1, cohesion: 0.25 });
+    const initial = solve([0.5, 1, 1], [0, 0, 0], warm, friction, { warmStart: true });
+    assert.equal(initial.iterations, 0);
+    assert.equal(initial.converged, true);
+    assert.deepEqual([...initial.velocity], [0.5, 0, 0]);
+
+    // Angular rows follow N,U,V. For saturated spin S=-mu*N.
+    const spin = solve([0.5, 0.5, 0.5, 5, 5, 5], [-1, 0, 0, 2, 0, 0], identity(6), [[0, 0, 0.125]]);
+    near(spin.impulses[0], 1.25 / 0.578125);
+    near(spin.impulses[3], -0.125 * spin.impulses[0]);
+    near(spin.velocity[3], 2 + 5 * spin.impulses[3]);
+
+    for (const args of [
+        [[], [], [], []], [[1, 1, -1], free, rows, friction], [mass, [0], rows, friction],
+        [mass, [NaN, 0, 0], rows, friction], [mass, free, rows, [[1, 0, 1]]],
+        [mass, free, rows, [[1, 0]]], [mass, free, rows, [[-1, 0, 0]]],
+        [mass, free, [rows[0], { ...rows[1], cohesion: 1 }, rows[2]], friction],
+        ...[{ jacobian: [0] }, { jacobian: [0, 0, 0] }, { compliance: -1 }, { lambda: Infinity }]
+            .map(patch => [mass, free, [{ ...rows[0], ...patch }, ...rows.slice(1)], friction]),
+        ...[{ tolerance: -1 }, { maxIterations: 2 ** 32 + 1 }, { warmStart: 1 }, null]
+            .map(options => [mass, free, rows, friction, options]),
+    ]) assert.throws(() => solve(...args), RangeError);
+    assert.deepEqual(solve(mass, free, rows, friction), result);
+    assert.deepEqual(world.contactSolveStats(), stats);
+    assert.deepEqual(world.contactLoad(id), load);
+    assert.deepEqual(world.checkpoint(), saved);
+}

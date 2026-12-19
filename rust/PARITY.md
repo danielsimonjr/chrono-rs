@@ -402,6 +402,35 @@ for mode in seam-slide seam-friction; do
 done
 ```
 
+### Replaying the coupled solver
+
+The two frictional seam runs above exercise 2,696 active calls to Chrono's
+`ChSolverBB`. The instrumented fixture checks that both body traces remain
+byte-identical to the original traces. It records each free velocity, bias
+and Jacobian before solving, then records the multipliers and final velocity.
+
+| Friction | Single contact | Two contacts | Calls reaching 300 iterations |
+| --- | ---: | ---: | ---: |
+| 1/32 | 214 | 1,068 | 66 |
+| 0.5 | 350 | 1,064 | 198 |
+
+Given these inputs, Rust's `Bb::solve_contacts` and Wasm's `solveContactRows`
+both matched every iteration count (129,956 iterations in total), all 14,484
+impulses and all 16,176 velocity components with exact numeric equality.
+This includes the zero-envelope box at step 213 with friction 0.5, where
+both targets took 276 iterations and matched all six multipliers. This
+replay bypasses pose reconstruction, collision detection and constraint
+assembly. The restart discrepancy above remains open.
+
+With the debug Rust library, runtime and shared Chrono build from above, run
+
+```sh
+bash src/tests/rust/mesh-bb.sh build out/bb
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-bb-native.rs -o out/bb/native
+out/bb/native out/bb/bb.csv
+node src/tests/rust/mesh-bb-wasm.mjs dist-runtime out/bb/bb.csv
+```
+
 ### Native and Wasm reproducibility
 
 The six drop variants above cover 48 trajectories at 256 Hz. Across all 12,288 continuous steps and 12,288 independent restarts, native Rust and Wasm produced exactly equal numeric CSV values for body state, contact count, depth, witness coordinates and normals. Use `--cross-exact` to check these fields after generating the two replays. The two impulse summary columns are checked against momentum separately because the JavaScript reporter uses its own length calculation. The default comparison still checks the dynamics against C++.

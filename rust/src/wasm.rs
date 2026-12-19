@@ -205,6 +205,7 @@ mod beam;
 mod brake;
 mod chassis;
 mod checkpoint;
+mod contact_solver;
 mod controller;
 mod coupled;
 mod double;

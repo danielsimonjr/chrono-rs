@@ -166,6 +166,27 @@ world.setNsc({
 - In `"bb-contact"` the threshold applies to rebound speed (approach speed times restitution). A qualifying rebound replaces penetration recovery. Otherwise recovery uses the full overlap, with the configured fraction and speed limit. Set `recovery: 1` for Chrono's full correction or `recovery: 0` to disable correction.
 - **Check convergence after each coupled step.** As in Chrono, `"bb-contact"` retains the best iterate even if all 300 iterations run without reaching the relative tolerance of 1e-11. Simultaneous rolling and spinning near their friction limits can leave a large residual. Inspect `world.contactSolveStats()` for `iterations`, `relativeResidual` and `converged`. Native Rust exposes `System::contact_solve_stats()` with `relative_residual`. The result is absent before stepping, after restoring a checkpoint or when the last successful step did not use coupled contact. A failed step preserves previous diagnostics.
 
+### Solve contact rows independently
+
+Use `world.solveContactRows(inverseMass, freeVelocity, rows, friction, options)` to test a coupled Barzilai–Borwein solve without advancing the world or replacing its diagnostics. For example, this unit mass approaches a surface at 1 m/s and slides tangentially at 3 m/s.
+
+```js
+const rows = [
+    { jacobian: [1, 0, 0] },
+    { jacobian: [0, 1, 0] },
+    { jacobian: [0, 0, 1] },
+];
+const result = world.solveContactRows([1, 1, 1], [-1, 3, 0], rows, [[1, 0, 0]]);
+// result.impulses ≈ [2, -2, 0], result.velocity ≈ [1, 1, 0]
+```
+
+- Supply diagonal inverse masses and free velocities in the same coordinate order. Use zero inverse mass to fix a coordinate. For rigid bodies use world translation followed by local rotation in principal axes.
+- Each row supplies a dense `jacobian` and optional `bias`, nonnegative `compliance`, initial impulse `lambda` and nonnegative `cohesion` (normal row only). All four default to zero. The residual is the row times velocity plus bias and compliance times impulse.
+- Each friction triple gives sliding, rolling and spinning coefficients. Provide one normal and two tangent rows per contact. If rolling or spinning is positive, append the spin row and the two rolling rows for that contact.
+- The defaults are `{ maxIterations: 300, tolerance: 1e-11, warmStart: false }`. Read `iterations`, `relativeResidual` and `converged` alongside the returned `Float64Array` values. With warm starting enabled, the solver projects the supplied impulses before iterating.
+- Wasm accepts 1 to 4,096 coordinates, up to 4,096 rows, at most 1,048,576 Jacobian entries and 1 to 10,000 iterations. Include at least one contact. Invalid input throws `RangeError`.
+- Native Rust exposes `solver::Bb::solve_contacts`. It takes sparse constraints and allows leading joint rows. Set `max_iterations` and `tolerance` explicitly to match the JavaScript defaults. The solution writes impulses into the constraints. The [reference replay](PARITY.md#replaying-the-coupled-solver) preserves all Jacobian entries including zeros to match the C++ summation order.
+
 ### NSC collision envelopes
 
 Use `world.setCollisionEnvelope(id, metres)` and `world.collisionEnvelope(id)` or set `Body::collision_envelope` in Rust. Each body defaults to zero. Checkpoints preserve this finite, nonnegative distance even when NSC is disabled. Penalty contact ignores it.
