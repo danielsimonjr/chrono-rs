@@ -3,7 +3,7 @@
 //! Both the clutch and the mount constraint participate in the coupled solve.
 use crate::{
     coupled::{Coupling, Couplings},
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::System,
     shaft::{checkpoint::Train, Link, Shaft},
 };
@@ -49,12 +49,30 @@ impl BrakeSpec {
         body: usize,
         axle: usize,
     ) -> Option<ShaftBrake> {
+        self.install_mounted(world, train, couplings, body, axle, Quat::IDENTITY)
+    }
+
+    /// Express the brake mount's Y axis in the body's principal inertia frame.
+    pub(crate) fn install_mounted(
+        self,
+        world: &System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        body: usize,
+        axle: usize,
+        reference: Quat,
+    ) -> Option<ShaftBrake> {
         if !self.valid() || !train.shafts.get(axle)?.valid() {
             return None;
         }
         let mount = world.body(body)?;
         mount.validate().ok()?;
         let axis = if self.tracked { Vec3::Y } else { -Vec3::Y };
+        let axis = if reference == Quat::IDENTITY {
+            axis
+        } else {
+            reference.rotate(axis)
+        };
         // Match the initial mount velocity even when installing on a
         // moving vehicle, so a released brake creates no locking impulse.
         let speed = if mount.fixed {

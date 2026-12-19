@@ -14,6 +14,16 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleMap.json \
     data/vehicle/hmmwv/powertrain/HMMWV_EngineSimple.json \
     data/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleCVT.json \
+    data/vehicle/mtv/vehicle/MTV_Vehicle_WalkingBeam.json \
+    data/vehicle/mtv/chassis/FMTV_Chassis.json \
+    data/vehicle/mtv/chassis/MTV_RearChassis.json \
+    data/vehicle/mtv/chassis/MTV_ChassisConnector.json \
+    data/vehicle/mtv/chassis/MTV_Balancer.json \
+    data/vehicle/mtv/suspension/FMTV_ToeBarLeafSpringAxle.json \
+    data/vehicle/mtv/suspension/MTV_SolidThreeLinkAxleF.json \
+    data/vehicle/mtv/suspension/MTV_SolidThreeLinkAxleR.json \
+    data/vehicle/mtv/wheel/FMTV_Wheel.json \
+    data/vehicle/mtv/steering/FMTV_RotaryArm.json \
     data/vehicle/mtv/driveline/FMTV_Driveline4WD.json \
     data/vehicle/articulated_chassis/ACV_FrontChassis.json \
     data/vehicle/articulated_chassis/ACV_RearChassis.json \

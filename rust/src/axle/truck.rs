@@ -1,10 +1,11 @@
 //! Solid three-link suspensions with a central triangular guide, two
 //! longitudinal links and optional axle-mounted bell-crank steering.
-use super::{connect, mirror, Hub, LeafElement, Mount};
+use super::{connect, mirror, reference_base, Hub, LeafElement, Mount};
 use crate::{
+    chassis::Chassis,
     coupled::Couplings,
     joints::Joint,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
 };
@@ -61,8 +62,7 @@ struct Side {
     shock: usize,
 }
 
-// Both templates use a world axis as the reference. Body frames stay
-// chassis-aligned while the universal joint frame follows the link.
+// Body frames stay chassis-aligned while the universal joint frame follows the link.
 fn universal(
     trial: &System,
     a: usize,
@@ -172,6 +172,54 @@ impl TruckSpec {
         spin: [f64; 2],
         steering: Option<usize>,
     ) -> Option<TruckAxle> {
+        self.assemble(
+            (world, train, couplings),
+            (chassis, Frame::IDENTITY),
+            location,
+            spin,
+            steering,
+            None,
+        )
+    }
+
+    /// Mount a plain three-link axle on a rear chassis and its left and
+    /// right walking beams. The location is in chassis reference coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_mounted(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: Chassis,
+        location: Vec3,
+        spin: [f64; 2],
+        beams: [usize; 2],
+    ) -> Option<TruckAxle> {
+        if self.steering.is_some() || beams[0] == beams[1] || beams.contains(&chassis.body) {
+            return None;
+        }
+        for id in beams {
+            world.body(id)?.validate().ok()?;
+        }
+        self.assemble(
+            (world, train, couplings),
+            (chassis.body, chassis.reference),
+            location,
+            spin,
+            None,
+            Some(beams),
+        )
+    }
+
+    fn assemble(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        (chassis, reference): (usize, Frame),
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+        beams: Option<[usize; 2]>,
+    ) -> Option<TruckAxle> {
         if !self.valid()
             || !location.is_finite()
             || !spin.into_iter().all(f64::is_finite)
@@ -179,13 +227,13 @@ impl TruckSpec {
         {
             return None;
         }
-        let base = world.body(chassis)?;
-        base.validate().ok()?;
+        let base = reference_base(world.body(chassis)?, reference)?;
+        let reference = Frame::new(reference.position, reference.rotation);
         if let Some(id) = steering {
             world.body(id)?.validate().ok()?;
         }
         let mount = Mount {
-            base,
+            base: &base,
             location,
             spindle: self.spindle,
             axle_inertia: self.axle_inertia,
@@ -247,7 +295,15 @@ impl TruckSpec {
                 chassis,
                 point(m(rod.chassis)),
                 rotation.rotate(m(rod.chassis - rod.axle)),
-                Vec3::Y,
+                // The MTV links are longitudinal. World Y becomes parallel
+                // to them at a quarter turn. Use the rear chassis transverse
+                // axis on a walking beam and retain the original convention
+                // for standalone axles and legacy truck assemblies.
+                if beams.is_some() {
+                    rotation.rotate(Vec3::Y)
+                } else {
+                    Vec3::Y
+                },
             )?;
             let first = trial.joints.len();
             trial.joints.extend([ball, pivot]);
@@ -266,15 +322,14 @@ impl TruckSpec {
             } else {
                 mount.add_hub(&mut trial, tube, side, alignment[i], spin[i], -1.)?
             };
-            let mut element = |e: &LeafElement| {
+            let mut element = |e: &LeafElement, beam: Option<usize>| {
+                let p = location + m(e.chassis);
+                let (support, anchor) = match beam {
+                    Some(id) => (id, trial.body(id)?.point_to_local(base.point_to_world(p))),
+                    None => (chassis, reference.transform_point(p)),
+                };
                 let id = trial
-                    .add_tsda(
-                        chassis,
-                        tube,
-                        location + m(e.chassis),
-                        m(e.axle) - t.com,
-                        e.law.clone(),
-                    )
+                    .add_tsda(support, tube, anchor, m(e.axle) - t.com, e.law.clone())
                     .ok()?;
                 (trial.spring_state(id)?.length > 0.).then_some(id)
             };
@@ -283,8 +338,10 @@ impl TruckSpec {
                 link,
                 ball: first,
                 universal: first + 1,
-                shock: element(&self.shock)?,
-                spring: element(&self.spring)?,
+                shock: element(&self.shock, None)?,
+                // ChSolidThreeLinkAxle::Construct passes scbeamL twice.
+                // Use the matching beam on each side for the MTV balancer.
+                spring: element(&self.spring, beams.map(|ids| ids[i]))?,
             })
         };
         let sides = [add_side(0, 1.)?, add_side(1, -1.)?];

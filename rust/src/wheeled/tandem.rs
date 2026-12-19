@@ -69,7 +69,8 @@ impl MultiAxleSpec {
             speed,
             spin,
             |scene, shafts, links, chassis, inputs| {
-                self.line.install(scene, shafts, links, chassis, &inputs)
+                self.line
+                    .install(scene, shafts, links, chassis.body, &inputs)
             },
         )
     }
@@ -124,7 +125,7 @@ impl<D> MultiAxleDefinition<D> {
         frame: Frame,
         speed: f64,
         spin: &[f64],
-        drive: impl FnOnce(&System, &mut Train, &mut Couplings, usize, Vec<usize>) -> Option<L>,
+        drive: impl FnOnce(&System, &mut Train, &mut Couplings, Chassis, Vec<usize>) -> Option<L>,
     ) -> Option<MultiAxleAssembly<L>> {
         let n = self.axles.len();
         if !self.valid_layout() || spin.len() != 2 * n || !spin.iter().all(|v| v.is_finite()) {
@@ -154,35 +155,54 @@ impl<D> MultiAxleDefinition<D> {
                 link,
             )?);
         }
+        let vehicle = self.finish(
+            (&mut scene, &mut shafts, &mut links),
+            &vec![chassis; n],
+            steering,
+            axles,
+            drive,
+        )?;
+        *world = scene;
+        *train = shafts;
+        *couplings = links;
+        Some(vehicle)
+    }
+
+    // Keep driveline, brake and wheel insertion order identical for all axle
+    // layouts. Each brake reacts on the chassis that carries its suspension.
+    pub(super) fn finish<L>(
+        &self,
+        (scene, shafts, links): (&mut System, &mut Train, &mut Couplings),
+        supports: &[Chassis],
+        steering: Vec<Steering>,
+        axles: Vec<Axle>,
+        drive: impl FnOnce(&System, &mut Train, &mut Couplings, Chassis, Vec<usize>) -> Option<L>,
+    ) -> Option<MultiAxleAssembly<L>> {
+        let n = self.axles.len();
+        if supports.len() != n || axles.len() != n {
+            return None;
+        }
+        let chassis = *supports.first()?;
         let inputs = self
             .driven
             .iter()
             .flat_map(|&i| axles[i].shafts())
             .collect::<Vec<_>>();
-        let line = drive(&scene, &mut shafts, &mut links, chassis.body, inputs)?;
+        let line = drive(scene, shafts, links, chassis, inputs)?;
         let mut brakes = Vec::with_capacity(2 * n);
-        for (parts, axle) in self.axles.iter().zip(&axles) {
-            brakes.extend(parts.install_brake_pair(
-                &mut scene,
-                &mut shafts,
-                &mut links,
-                chassis.body,
-                axle,
-            )?);
+        for ((parts, axle), &support) in self.axles.iter().zip(&axles).zip(supports) {
+            brakes.extend(parts.install_brake_pair(scene, shafts, links, support, axle)?);
         }
         let mut wheels = Vec::with_capacity(2 * n);
         let mut outer_wheels = Vec::with_capacity(n);
         let mut bars = Vec::with_capacity(n);
-        for (parts, axle) in self.axles.iter().zip(&axles) {
+        for ((parts, axle), &support) in self.axles.iter().zip(&axles).zip(supports) {
             let MountedWheels { bar, inner, outer } =
-                parts.install_wheels(&mut scene, chassis, axle, self.tire.as_ref())?;
+                parts.install_wheels(scene, support, axle, self.tire.as_ref())?;
             bars.push(bar);
             wheels.extend(inner);
             outer_wheels.push(outer);
         }
-        *world = scene;
-        *train = shafts;
-        *couplings = links;
         Some(MultiAxleAssembly {
             chassis,
             steering,

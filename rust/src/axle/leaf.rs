@@ -1,16 +1,19 @@
 //! Leaf spring suspensions with a rigid axle tube guided in heave and roll.
 //! ChToeBarLeafspringAxle adds steering knuckles, a tie rod and a drag link.
-use super::{connect, mirror, Hub, Mount, Spindle, TierodSpec, Upright};
+use super::{connect, mirror, reference_base, Hub, Mount, Spindle, TierodSpec, Upright};
 use crate::{
+    chassis::Chassis,
     coupled::Couplings,
     joints::Joint,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
     tsda::ForceLaw,
 };
 
 mod json;
+#[cfg(test)]
+mod tests;
 
 /// Left-side suspension coordinates in metres. The tube COM and drag link
 /// endpoints are shared by the two sides and retain their signed coordinates.
@@ -205,9 +208,48 @@ impl LeafSpec {
         spin: [f64; 2],
         steering: Option<usize>,
     ) -> Option<LeafAxle> {
-        self.install_with(
+        self.install_standard(
             (world, train, couplings),
-            chassis,
+            (chassis, Frame::IDENTITY),
+            location,
+            spin,
+            steering,
+        )
+    }
+
+    /// Place the suspension in chassis reference coordinates even when
+    /// the chassis principal axes are rotated relative to that frame.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_mounted(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: Chassis,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<LeafAxle> {
+        self.install_standard(
+            (world, train, couplings),
+            (chassis.body, chassis.reference),
+            location,
+            spin,
+            steering,
+        )
+    }
+
+    fn install_standard(
+        &self,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        (chassis, reference): (usize, Frame),
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<LeafAxle> {
+        self.assemble(
+            systems,
+            (chassis, reference),
             location,
             spin,
             steering,
@@ -236,8 +278,30 @@ impl LeafSpec {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn install_with<G>(
         &self,
-        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        systems: (&mut System, &mut Train, &mut Couplings),
         chassis: usize,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+        model: ToeBarModel,
+        add_guide: impl FnOnce(&Mount<'_>, &mut System, usize) -> Option<(usize, G)>,
+    ) -> Option<(LeafAxle, G)> {
+        self.assemble(
+            systems,
+            (chassis, Frame::IDENTITY),
+            location,
+            spin,
+            steering,
+            model,
+            add_guide,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble<G>(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        (chassis, reference): (usize, Frame),
         location: Vec3,
         spin: [f64; 2],
         steering: Option<usize>,
@@ -251,12 +315,12 @@ impl LeafSpec {
         {
             return None;
         }
-        let base = world.body(chassis)?;
-        base.validate().ok()?;
+        let base = reference_base(world.body(chassis)?, reference)?;
+        let reference = Frame::new(reference.position, reference.rotation);
         let support = steering.unwrap_or(chassis);
         world.body(support)?.validate().ok()?;
         let mount = Mount {
-            base,
+            base: &base,
             location,
             spindle: self.spindle,
             axle_inertia: self.axle_inertia,
@@ -302,7 +366,7 @@ impl LeafSpec {
                 mount.add_hub(&mut trial, tube, side, alignment[i], spin[i], -1.)?
             };
             let mut add_element = |e: &LeafElement| {
-                let a = location + mirror(e.chassis, side);
+                let a = reference.transform_point(location + mirror(e.chassis, side));
                 let b = mirror(e.axle, side) - t.com;
                 let id = trial
                     .add_tsda_allowing_overlap(chassis, tube, a, b, e.law.clone())

@@ -120,6 +120,31 @@ struct Hub {
     shaft: Shaft,
 }
 
+/// Kinematics at a reference frame expressed in the physical body's local
+/// coordinates. Only use this copy to place parts and set initial velocities.
+/// The actual body and its principal inertia frame stay in the system.
+fn reference_base(base: &Body, reference: crate::math::Frame) -> Option<Body> {
+    base.validate().ok()?;
+    if reference == crate::math::Frame::IDENTITY {
+        return Some(base.clone());
+    }
+    if !reference.position.is_finite()
+        || !reference.rotation.is_finite()
+        || reference.rotation.norm() < f64::MIN_POSITIVE
+    {
+        return None;
+    }
+    let pose = base.frame() * reference;
+    let mut origin = base.clone();
+    origin.position = pose.position;
+    origin.orientation = pose.rotation;
+    if !base.fixed {
+        origin.velocity = base.point_velocity(reference.position);
+    }
+    origin.validate().ok()?;
+    Some(origin)
+}
+
 fn mirror(point: Vec3, side: f64) -> Vec3 {
     Vec3::new(point.x, side * point.y, point.z)
 }

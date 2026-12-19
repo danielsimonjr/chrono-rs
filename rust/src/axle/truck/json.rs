@@ -165,6 +165,16 @@ impl TruckSpec {
     }
 
     pub(crate) fn from_object(part: &Object) -> Option<Self> {
+        Self::read(part, None)
+    }
+
+    /// The MTV walking-beam parts contain singular [0, Iy, 0] spindle
+    /// tensors. Only an explicit replacement for this case is accepted.
+    pub(crate) fn from_object_with_spindle_inertia(part: &Object, inertia: Vec3) -> Option<Self> {
+        Self::read(part, Some(inertia))
+    }
+
+    fn read(part: &Object, replacement: Option<Vec3>) -> Option<Self> {
         let steering = match part.part()? {
             ("Suspension", "SolidBellcrankThreeLinkAxle") => Some(TruckSteeringSpec::read(part)?),
             ("Suspension", "SolidThreeLinkAxle")
@@ -184,8 +194,28 @@ impl TruckSpec {
         {
             return None;
         }
+        let spindle = if let Some(inertia) = replacement {
+            let old = spindle.vector("Inertia")?;
+            if steering.is_some()
+                || !spindle.only_keys(&["Mass", "COM", "Inertia", "Radius", "Width"])
+                || old.x != 0.
+                || old.y <= 0.
+                || old.z != 0.
+            {
+                return None;
+            }
+            Spindle {
+                mass: spindle.number("Mass")?,
+                com: spindle.vector("COM")?,
+                inertia,
+                radius: spindle.number("Radius")?,
+                width: spindle.number("Width")?,
+            }
+        } else {
+            Spindle::from_object(spindle)?
+        };
         let spec = Self {
-            spindle: Spindle::from_object(spindle)?,
+            spindle,
             tube: Upright::from_object(tube)?,
             triangle: TruckLink::read(part.object("Triangular Link")?)?,
             link: TruckLink::read(part.object("Longitudinal Link")?)?,

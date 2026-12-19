@@ -354,3 +354,141 @@ fn failed_install_leaves_existing_bodies_shafts_and_couplings_unchanged() {
         .is_none());
     assert_eq!(links.checkpoint(&world, &train).unwrap(), extra);
 }
+
+const MTV_F: &str = fixture!("mtv/suspension/MTV_SolidThreeLinkAxleF");
+const MTV_R: &str = fixture!("mtv/suspension/MTV_SolidThreeLinkAxleR");
+const INERTIA: Vec3 = Vec3::new(0.2700752, 0.4822912, 0.2700752);
+
+fn replacement(text: &str, inertia: Vec3) -> Option<TruckSpec> {
+    let root = crate::vehicle_json::Object::parse_suspension(text)?;
+    TruckSpec::from_object_with_spindle_inertia(&root, inertia)
+}
+
+#[test]
+fn spindle_replacement_requires_a_plain_axle_with_two_zero_moments() {
+    for text in [MTV_F, MTV_R] {
+        assert!(TruckSpec::from_json(text).is_none());
+        let corrected = replacement(text, INERTIA).unwrap();
+        assert_eq!(corrected.spindle.inertia, INERTIA);
+        assert_eq!(corrected.spindle.mass, 60.2905);
+        assert_eq!(corrected.spindle.com, Vec3::new(0., 1.035, 0.));
+        assert!(replacement(text, Vec3::new(0., 1., 1.)).is_none());
+        assert!(replacement(text, Vec3::new(1., f64::NAN, 1.)).is_none());
+    }
+    for moments in ["[0,0,0]", "[0,-1,0]", "[0,1,1]", "[1,1,0]", "[1,1,1]"] {
+        let bad = MTV_R.replace("[ 0.0, 1.035, 0.0 ]", moments);
+        assert!(replacement(&bad, INERTIA).is_none(), "{moments}");
+    }
+    let bell = FRONT.replace("[ 0.2700752, 0.4822912, 0.2700752 ]", "[0,1,0]");
+    assert_ne!(bell, FRONT);
+    for text in [
+        REAR,
+        &bell,
+        &MTV_F.replace("60.2905", "0"),
+        &MTV_F.replace("709.0", "-1"),
+    ] {
+        assert!(replacement(text, INERTIA).is_none());
+    }
+}
+
+#[test]
+fn rear_pair_uses_separate_walking_beams_and_chassis_fixed_shock_mounts() {
+    let mut world = System::new(Vec3::ZERO);
+    let mut train = Train::default();
+    let mut links = Couplings::default();
+    let pose = Frame::new(
+        Vec3::new(-3., 5., 2.),
+        Quat::from_axis_angle(Vec3::new(-2., 1., 3.), 0.55),
+    );
+    let rear = crate::chassis::ChassisSpec::from_json(fixture!("mtv/chassis/MTV_RearChassis"))
+        .unwrap()
+        .install(&mut world, pose, 2., false)
+        .unwrap();
+    assert_ne!(rear.reference.rotation, Quat::IDENTITY);
+    let beams = [0.529, -0.529].map(|y| {
+        let center = pose.transform_point(Vec3::new(-4.1, y, 0.26));
+        let mut beam = Body::new(50., center).unwrap();
+        beam.orientation = pose.rotation;
+        beam.velocity = world.body(rear.body).unwrap().velocity_at(center);
+        world.add_body(beam)
+    });
+    let axles = [(MTV_F, -3.4), (MTV_R, -4.8)].map(|(file, x)| {
+        let spec = replacement(file, INERTIA).unwrap();
+        let axle = spec
+            .install_mounted(
+                &mut world,
+                &mut train,
+                &mut links,
+                rear,
+                Vec3::new(x, 0., 0.),
+                [1., 2.],
+                beams,
+            )
+            .unwrap();
+        let body = |id| world.body(id).unwrap();
+        near(body(axle.tube).position, pose.transform_point(x * Vec3::X));
+        let Joint::Anchored { a, b, local_b, .. } = world.joints[axle.triangle_hinge] else {
+            panic!()
+        };
+        assert_eq!((a, b), (axle.triangle, rear.body));
+        near(
+            body(b).point_to_world(local_b),
+            pose.transform_point(Vec3::new(x + spec.triangle.chassis.x, 0., 0.26)),
+        );
+        for (i, side) in [1., -1.].into_iter().enumerate() {
+            let spindle = body(axle.spindles[i]);
+            near(
+                spindle.position,
+                pose.transform_point(Vec3::new(x, side * 1.035, 0.)),
+            );
+            near(
+                spindle.direction_to_world(Vec3::Y),
+                pose.rotation.rotate(Vec3::Y),
+            );
+            assert_eq!(spindle.inertia, INERTIA);
+            let Joint::Anchored { a, b, .. } = world.joints[axle.universals[i]] else {
+                panic!()
+            };
+            assert_eq!((a, b), (axle.links[i], rear.body));
+            let spring = world.spring_state(axle.springs[i]).unwrap();
+            assert!((spring.length - 0.3).abs() < 1e-10);
+            assert!((spring.force - 0.6 * 24105.4).abs() < 1e-7);
+        }
+        axle
+    });
+    // A positive left beam pitch lowers the forward seat and raises the rear seat.
+    let pitch = Quat::from_axis_angle(Vec3::Y, 0.08);
+    world.body_mut(beams[0]).unwrap().orientation = pose.rotation * pitch;
+    for (axle, x) in axles.iter().zip([0.7, -0.7]) {
+        let top = pitch.rotate(Vec3::new(x, 0., 0.14));
+        let length = (top - Vec3::new(x, 0., -0.16)).norm();
+        assert!((world.spring_state(axle.springs[0]).unwrap().length - length).abs() < 1e-10);
+        assert!((world.spring_state(axle.springs[1]).unwrap().length - 0.3).abs() < 1e-10);
+        for id in axle.shocks {
+            let shock = world.spring_state(id).unwrap();
+            assert!((shock.length - 0.1_f64.hypot(0.67)).abs() < 1e-10);
+        }
+    }
+    world.body_mut(rear.body).unwrap().position += pose.rotation.rotate(0.03 * Vec3::Z);
+    for axle in &axles {
+        for id in axle.shocks {
+            assert!((world.spring_state(id).unwrap().length - 0.1_f64.hypot(0.7)).abs() < 1e-10);
+        }
+    }
+    let before = links.checkpoint(&world, &train).unwrap();
+    for bad in [[beams[0]; 2], [rear.body, beams[0]], [beams[0], usize::MAX]] {
+        assert!(replacement(MTV_F, INERTIA)
+            .unwrap()
+            .install_mounted(
+                &mut world,
+                &mut train,
+                &mut links,
+                rear,
+                Vec3::ZERO,
+                [0.; 2],
+                bad
+            )
+            .is_none());
+        assert_eq!(before, links.checkpoint(&world, &train).unwrap());
+    }
+}

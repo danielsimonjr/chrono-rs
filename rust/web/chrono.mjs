@@ -2206,16 +2206,30 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     // Resolve each manifest filename against the supplied JSON texts, without any file I/O.
     function installVehicle(manifestJson, parts, options, mode) {
         const xwd = mode === "xwd";
-        const multi = xwd || mode === "multi";
+        const walking = mode === "walking";
+        const multi = walking || xwd || mode === "multi";
         const simple = mode === "simple";
-        const add = xwd ? wasm.xwd_vehicle_add : multi ? wasm.multi_axle_vehicle_add
-            : simple ? wasm.simple_vehicle_add : wasm.wheeled_with_brakes_add;
+        const add = {
+            shaft: wasm.wheeled_with_brakes_add,
+            simple: wasm.simple_vehicle_add,
+            multi: wasm.multi_axle_vehicle_add,
+            xwd: wasm.xwd_vehicle_add,
+            walking: wasm.walking_beam_vehicle_add,
+        }[mode];
         check(typeof add === "function");
         const motion = multi ? vehiclePose(options) : vehicleMotion(options);
         const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
         check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
         const { tire, omitContact = false } = options;
         check(typeof omitContact === "boolean" && (tire === undefined || validText(tire)));
+        if (walking) {
+            check(!omitContact);
+            const inertia = options.rearSpindleInertia;
+            if (inertia === undefined) motion.push(0, 0, 0, 0);
+            else motion.push(1, ...vector(inertia));
+        } else {
+            motion.push(Number(omitContact));
+        }
         const fields = [manifestJson, tire ?? ""];
         for (const [name, text] of Object.entries(parts)) {
             check(validText(name) && validText(text));
@@ -2228,7 +2242,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             if (spin !== undefined) check([4, 6, 8].includes(spin?.length));
             writeVectors(wasm, wasm.mesh_values, spin ?? []);
         }
-        const data = Array.from(geometryResult(wasm, add(...motion, Number(omitContact))));
+        const data = Array.from(geometryResult(wasm, add(...motion)));
         counts.bodies = data[0];
         const wheelbase = data[1];
         const chassis = chassisHandles(data.slice(2, 25));
@@ -2274,8 +2288,15 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             } else {
                 line = readDriveline();
             }
-            const driven = data.slice(offset);
-            return { chassis, steering, steeringIndices, axles, wheels, outerWheels, brakes, bars, line, wheelbase, driven };
+            const vehicle = { chassis, steering, steeringIndices, axles, wheels, outerWheels, brakes, bars, line, wheelbase };
+            if (walking) {
+                vehicle.rearChassis = chassisHandles(take(23));
+                const [joint, torsion] = take(2);
+                vehicle.connector = { joint, torsion };
+                vehicle.balancer = { beams: take(2), hinges: take(2), limits: take(2) };
+            }
+            vehicle.driven = data.slice(offset);
+            return vehicle;
         }
         let line;
         if (simple) {
@@ -2378,6 +2399,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addMultiAxleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "multi");
+        },
+        addWalkingBeamVehicle(manifestJson, parts, options = {}) {
+            return installVehicle(manifestJson, parts, options, "walking");
         },
         addXwdVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "xwd");

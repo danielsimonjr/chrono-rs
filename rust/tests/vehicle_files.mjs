@@ -114,8 +114,8 @@ async function vehicleParts(file) {
     // The FMI catalogs live beside their manifests. Keep keys exactly as written.
     const folder = file.startsWith("fmi/") ? join(root, dirname(file)) : root;
     const parts = Object.create(null);
-    for (const part of [spec.Chassis, ...(spec["Rear Chassis"] ?? []), ...spec.Axles,
-                        ...(spec["Steering Subsystems"] ?? []), spec.Driveline]) {
+    for (const part of [spec.Chassis, ...(spec["Rear Chassis"] ?? []), ...(spec.Subchassis ?? []),
+                        ...spec.Axles, ...(spec["Steering Subsystems"] ?? []), spec.Driveline]) {
         for (const [key, name] of Object.entries(part)) {
             if (key.endsWith("Input File")) parts[name] ??= await readFile(join(folder, name), "utf8");
         }
@@ -484,6 +484,136 @@ function checkXwdDrive(sim, { line, axles, driven }, spin, file) {
         system.step(0.0001);
         assert.equal(system.world.time, 0.0001);
     }
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+}
+
+// Count this separately because both shipped rear spindles have singular inertia.
+const walkingBeam = "mtv/vehicle/MTV_Vehicle_WalkingBeam.json";
+{
+    const { text, spec, parts } = await vehicleParts(walkingBeam);
+    Object.freeze(parts);
+    const sim = await createShaftCoupledSystem(wasm);
+    const { world, train } = sim;
+    world.setJointSolver("bb");
+    world.addBody({ fixed: true });
+    train.addShaft({ inertia: 1 });
+    const before = sim.checkpoint();
+    // MTV_Solid3LinkAxle1.cpp and MTV_Solid3LinkAxle2.cpp use the same inertia.
+    const rearSpindleInertia = [0.2700752, 0.4822912, 0.2700752];
+    const correction = { rearSpindleInertia };
+    const reject = (options, manifest = text, catalog = parts) => {
+        assert.throws(() => sim.addWalkingBeamVehicle(manifest, catalog, options), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+    };
+    reject();
+    for (const value of [null, [1, 2], [0, 1, 0], [1, -1, 1], [1, 1, NaN]]) {
+        reject({ rearSpindleInertia: value });
+    }
+    reject({ ...correction, omitContact: true });
+    reject({ ...correction, spin: [1, 2, 3, 4] });
+    reject({ ...correction, spin: [1, 2, 3, 4, 5, Infinity] });
+    const mixed = structuredClone(spec);
+    mixed.Axles[2]["Subchassis Index"] = -1;
+    reject(correction, JSON.stringify(mixed));
+    const ordinary = await vehicleParts(multiManifests[0]);
+    reject({}, ordinary.text, ordinary.parts);
+    const missing = { ...parts };
+    delete missing[spec.Subchassis[0]["Input File"]];
+    reject(correction, text, missing);
+    const corrected = { ...parts };
+    for (const axle of spec.Axles.slice(1)) {
+        const key = axle["Suspension Input File"];
+        const original = JSON.parse(parts[key]);
+        assert.deepEqual(original.Spindle.Inertia, [0, 1.035, 0]);
+        original.Spindle.Inertia = rearSpindleInertia;
+        corrected[key] = JSON.stringify(original);
+        // The override must never silently replace a valid spindle.
+        reject(correction, text, { ...parts, [key]: corrected[key] });
+    }
+    assert.throws(() => sim.addMultiAxleVehicle(text, corrected), RangeError);
+    assert.deepEqual(sim.checkpoint(), before);
+
+    const spin = [1, 2, 3, 4, 5, 6];
+    const pose = { position: [2, 3, 0.7], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], speed: 2, spin };
+    const car = sim.addWalkingBeamVehicle(text, parts, { ...pose, ...correction });
+    const { chassis, rearChassis, connector, balancer, steering, axles, wheels, brakes, line } = car;
+    const strict = await createShaftCoupledSystem(wasm);
+    strict.restore(before);
+    strict.addWalkingBeamVehicle(text, corrected, pose);
+    assert.deepEqual(strict.checkpoint(), sim.checkpoint());
+    assert.equal(car.wheelbase, 4.1);
+    assert.deepEqual(car.driven, [1, 2]);
+    assert.deepEqual(car.steeringIndices, [0, null, null]);
+    assert.deepEqual(car.outerWheels, [null, null, null]);
+    assert.deepEqual(car.bars, [null, null, null]);
+    assert.equal(new Set(balancer.beams).size, 2);
+    assert.equal(new Set(wheels).size, 6);
+    assert.equal(new Set(brakes.map(b => b.clutch)).size, 6);
+    assert.equal(new Set([connector.joint, ...balancer.hinges, ...balancer.limits]).size, 5);
+    assert.equal(axles[0].steering.actuated, 0);
+    assert.equal(rearChassis.driver, null);
+
+    // Both chassis have nonzero products of inertia. Check hardpoints in the
+    // translated, yawed vehicle frame, independently of the principal axes.
+    const point = (actual, x, y, z) => {
+        const expected = [2 - y, 3 + x, 0.7 + z];
+        expected.forEach((v, i) => assert.ok(Math.abs(actual[i] - v) < 1e-9, `${actual} vs ${expected}`));
+    };
+    point(world.state(chassis.body).position, -0.6972, 0, 0.6672);
+    point(world.state(rearChassis.body).position, -3.4919, 0, 0.8404);
+    for (const id of [chassis.body, rearChassis.body, ...balancer.beams]) {
+        assert.ok(Math.abs(world.state(id).velocity[1] - pose.speed) < 1e-9);
+    }
+    point(world.pointToWorld(chassis.body, chassis.rear), -1.85, 0, 0.45);
+    point(world.pointToWorld(rearChassis.body, rearChassis.front), -1.85, 0, 0.45);
+    point(world.pointToWorld(steering[0].link, steering[0].draglink), 1, 0.708341392, 0.1);
+    for (const [i, axle] of axles.entries()) {
+        const mount = spec.Axles[i];
+        if (i > 0) checkTruckAxle(world, axle, JSON.parse(parts[mount["Suspension Input File"]]), walkingBeam);
+        for (const [side, sign] of [1, -1].entries()) {
+            const j = i * 2 + side;
+            const state = world.wheelState(wheels[j]);
+            point(state.position, mount["Suspension Location"][0], sign * (i ? 1.035 : 1.0025), 0);
+            assert.ok(Math.abs(state.omega - spin[j]) < 1e-9);
+            assert.ok(Math.abs(train.state(axle.shafts[side]).speed + spin[j]) < 1e-9);
+        }
+    }
+    const torsion = () => world.torsionState(connector.torsion);
+    assert.deepEqual(torsion().bodies, [chassis.body, rearChassis.body]);
+    world.setAngularVelocity(rearChassis.body, [0, 1, 0]);
+    assert.ok(Math.abs(torsion().torques[1][1] + 70.85) < 1e-8);
+    world.setAngularVelocity(rearChassis.body, [0, 0, 0]);
+
+    // Pitch one beam at a time. Only its own two springs follow the beam,
+    // in opposite directions. The shocks stay attached to the rear chassis.
+    for (const [side, beam] of balancer.beams.entries()) {
+        point(world.state(beam).position, -4.1, side ? -0.529 : 0.529, 0.26);
+        world.setAngularVelocity(beam, [-1, 0, 0]);
+        for (const [i, axle] of axles.slice(1).entries()) {
+            for (const [j, id] of axle.springs.entries()) {
+                const expected = j === side ? (i ? 0.7 : -0.7) : 0;
+                assert.ok(Math.abs(world.springState(id).velocity - expected) < 1e-9);
+                assert.ok(Math.abs(world.springState(axle.shocks[j]).velocity) < 1e-9);
+            }
+        }
+        world.setAngularVelocity(beam, [0, 0, 0]);
+    }
+    const replay = await createShaftCoupledSystem(wasm);
+    replay.restore(sim.checkpoint());
+    for (const system of [sim, replay]) {
+        system.train.setTorque(line.drive, 10);
+        system.train.setModulation(brakes[5].clutch, 0.01);
+        system.world.setSteering(steering[0].actuator, 0.0001);
+        system.step(0.0001);
+        const torques = system.spindleTorques(line);
+        assert.equal(torques.length, 4);
+        assert.ok(torques.every(Number.isFinite) && torques.some(t => Math.abs(t) > 1e-6));
+        assert.equal(system.brakeLimit(brakes[5]), 75);
+    }
+    const { target, displacement } = world.steeringState(steering[0].actuator);
+    assert.ok(Math.abs(target + 0.0001 * 22.7 * Math.PI / 180) < 1e-12);
+    assert.ok(Math.abs(displacement - target) < 1e-7);
+    assert.ok(world.state(axles[2].tube).velocity[2] < 0);
     assert.deepEqual(replay.checkpoint(), sim.checkpoint());
 }
 
@@ -1233,7 +1363,9 @@ for (const tire of tires) {
 }
 const vehicles = [...manifests, ...simpleManifests, ...multiManifests, ...xwdManifests];
 assert.equal(new Set(vehicles).size, vehicles.length);
-console.log("Checked", vehicles.length, "vehicle manifests,", chassisFiles.length, "chassis,",
+assert.ok(!vehicles.includes(walkingBeam));
+console.log("Checked", vehicles.length, "vehicle manifests plus 1 MTV with explicit spindle inertia,",
+    chassisFiles.length, "chassis,",
     engines.length * transmissions.length, "shaft powertrain combinations,",
     brakes.length, "brakes,", suspensions.length, "rigid suspensions,", racks.length, "steering racks,",
     semiArms.length, "semi-trailing arm suspensions,", rotaryArms.length, "rotary arms,",

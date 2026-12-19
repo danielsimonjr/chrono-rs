@@ -29,18 +29,19 @@ use crate::{
     wheel::FialaTire,
     wheeled::{
         Axle, MultiAxleAssembly, MultiAxleSpec, ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec,
-        Steering, VehicleAssembly, VehicleSpec, WheelBrake, XwdDrive, XwdVehicleSpec,
+        Steering, VehicleAssembly, VehicleSpec, WalkingBeamSpec, WheelBrake, XwdDrive,
+        XwdVehicleSpec,
     },
 };
 use std::collections::BTreeMap;
 
 // NUL-separated UTF-8 fields: manifest, optional tire, then filename/JSON pairs.
 fn parse<S>(
-    omit_contact: u32,
+    use_alternate: u32,
     from_json: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<S>,
-    without_contact: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<S>,
+    alternate: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<S>,
 ) -> Option<(S, Option<FialaTire>)> {
-    if omit_contact > 1 {
+    if use_alternate > 1 {
         return None;
     }
     INPUT.with_borrow(|bytes| {
@@ -54,8 +55,8 @@ fn parse<S>(
                 return None;
             }
         }
-        let spec = if omit_contact == 1 {
-            without_contact(manifest, &parts)?
+        let spec = if use_alternate == 1 {
+            alternate(manifest, &parts)?
         } else {
             from_json(manifest, &parts)?
         };
@@ -286,11 +287,11 @@ pub extern "C" fn wheeled_with_brakes_add(
     )
 }
 
-fn install_multi<L>(
+fn install_multi<V>(
     n: usize,
     extra: usize,
-    build: impl FnOnce(&mut System, &mut Train, &mut Couplings, &[f64]) -> Option<MultiAxleAssembly<L>>,
-    write_line: impl FnOnce(&mut Vec<f64>, L),
+    build: impl FnOnce(&mut System, &mut Train, &mut Couplings, &[f64]) -> Option<V>,
+    write: impl FnOnce(&mut Vec<f64>, V),
 ) -> usize {
     if !(2..=4).contains(&n) {
         return 0;
@@ -316,32 +317,38 @@ fn install_multi<L>(
     assemble(
         HEADER + 2 + n * PER_AXLE + extra,
         |world, train, couplings| build(world, train, couplings, spin),
-        |data, vehicle| {
-            data.push(vehicle.wheelbase);
-            write_chassis(data, vehicle.chassis);
-            data.extend([n as f64, vehicle.steering.len() as f64]);
-            for steering in vehicle.steering {
-                write_steering_system(data, steering, None);
-            }
-            data.extend(
-                vehicle
-                    .steering_indices
-                    .into_iter()
-                    .map(|index| index.map_or(-1., |id| id as f64)),
-            );
-            for axle in vehicle.axles {
-                write_axle(data, axle);
-            }
-            data.extend(vehicle.wheels.into_iter().map(|id| id as f64));
-            for brake in vehicle.brakes {
-                write_brake(data, brake);
-            }
-            write_bars(data, vehicle.bars);
-            write_outer(data, vehicle.outer_wheels);
-            write_line(data, vehicle.line);
-            data.extend(vehicle.driven.into_iter().map(|id| id as f64));
-        },
+        write,
     )
+}
+
+fn write_multi_vehicle<L>(
+    data: &mut Vec<f64>,
+    vehicle: MultiAxleAssembly<L>,
+    write_line: impl FnOnce(&mut Vec<f64>, L),
+) {
+    data.push(vehicle.wheelbase);
+    write_chassis(data, vehicle.chassis);
+    data.extend([vehicle.axles.len() as f64, vehicle.steering.len() as f64]);
+    for steering in vehicle.steering {
+        write_steering_system(data, steering, None);
+    }
+    data.extend(
+        vehicle
+            .steering_indices
+            .into_iter()
+            .map(|index| index.map_or(-1., |id| id as f64)),
+    );
+    for axle in vehicle.axles {
+        write_axle(data, axle);
+    }
+    data.extend(vehicle.wheels.into_iter().map(|id| id as f64));
+    for brake in vehicle.brakes {
+        write_brake(data, brake);
+    }
+    write_bars(data, vehicle.bars);
+    write_outer(data, vehicle.outer_wheels);
+    write_line(data, vehicle.line);
+    data.extend(vehicle.driven.into_iter().map(|id| id as f64));
 }
 
 /// Two to four axles. INPUT holds the manifest and parts as in wheeled_add.
@@ -378,7 +385,58 @@ pub extern "C" fn multi_axle_vehicle_add(
         spec.axles.len(),
         0,
         |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
-        save_driveline,
+        |data, vehicle| write_multi_vehicle(data, vehicle, save_driveline),
+    )
+}
+
+/// Same as multi_axle_vehicle_add, with 31 values before the driven indices:
+/// rear chassis, connector joint and torsion spring, then three left/right
+/// pairs for balancer beams, hinges and limits. Set replace_inertia to 1 to
+/// supply explicit principal inertias for placeholder rear spindles.
+#[no_mangle]
+pub extern "C" fn walking_beam_vehicle_add(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    replace_inertia: u32,
+    ix: f64,
+    iy: f64,
+    iz: f64,
+) -> usize {
+    let Some((mut spec, tire)) = parse(
+        replace_inertia,
+        WalkingBeamSpec::from_json,
+        |text, parts| {
+            WalkingBeamSpec::from_json_with_spindle_inertia(text, parts, Vec3::new(ix, iy, iz))
+        },
+    ) else {
+        return 0;
+    };
+    spec.vehicle.tire = tire;
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    install_multi(
+        spec.vehicle.axles.len(),
+        23 + 2 + 3 * 2,
+        |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
+        |data, assembly| {
+            write_multi_vehicle(data, assembly.vehicle, |data, line| {
+                save_driveline(data, line);
+                write_chassis(data, assembly.rear.chassis);
+                data.extend([assembly.rear.joint as f64, assembly.torsion as f64]);
+                let bar = assembly.balancer;
+                for pair in [bar.beams, bar.hinges, bar.limits] {
+                    data.extend(pair.map(|id| id as f64));
+                }
+            });
+        },
     )
 }
 
@@ -413,9 +471,11 @@ pub extern "C" fn xwd_vehicle_add(
         n,
         2 + 2 * n,
         |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
-        |data, line| {
-            data.push(line.bias);
-            write_ids(data, &line.axles);
+        |data, vehicle| {
+            write_multi_vehicle(data, vehicle, |data, line| {
+                data.push(line.bias);
+                write_ids(data, &line.axles);
+            });
         },
     )
 }

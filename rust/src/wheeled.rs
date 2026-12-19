@@ -22,15 +22,19 @@ use crate::{
     wheel::{FialaTire, WheelSpec},
 };
 
+mod balancer;
 mod json;
 mod simple;
 mod tandem;
+mod walking;
 mod xwd;
+pub use balancer::{Balancer, BalancerSpec};
 pub use simple::SimpleDrive;
 pub use tandem::{
     MultiAxleAssembly, MultiAxleDefinition, MultiAxleSpec, MultiAxleVehicle, XwdVehicle,
     XwdVehicleSpec,
 };
+pub use walking::{WalkingBeamSpec, WalkingBeamVehicle};
 pub use xwd::XwdDrive;
 
 /// Wheel brake configuration for a shaft or analytical driveline.
@@ -322,7 +326,7 @@ impl VehicleSpec {
             speed,
             spin,
             |scene, shafts, links, supports, axles| {
-                let line = self.install_line(scene, shafts, links, supports[0], axles)?;
+                let line = self.install_line(scene, shafts, links, supports[0].body, axles)?;
                 let mut brakes = [0; 4];
                 for (i, axle) in axles.into_iter().enumerate() {
                     for (j, part) in self.axles[i].brakes.iter().enumerate() {
@@ -366,7 +370,7 @@ impl<D> VehicleDefinition<D, BrakePart> {
         scene: &mut System,
         shafts: &mut Train,
         links: &mut Couplings,
-        supports: [usize; 2],
+        supports: &[Chassis; 2],
         axles: [&Axle; 2],
     ) -> Option<[WheelBrake; 4]> {
         let mut brakes = [WheelBrake::Hub(0); 4];
@@ -396,7 +400,7 @@ impl ShaftVehicleSpec {
             speed,
             spin,
             |scene, shafts, links, supports, axles| {
-                let line = self.install_line(scene, shafts, links, supports[0], axles)?;
+                let line = self.install_line(scene, shafts, links, supports[0].body, axles)?;
                 let brakes = self.install_brakes(scene, shafts, links, supports, axles)?;
                 Some((line, brakes))
             },
@@ -456,7 +460,7 @@ impl<D, B> VehicleDefinition<D, B> {
             &mut System,
             &mut Train,
             &mut Couplings,
-            [usize; 2],
+            &[Chassis; 2],
             [&Axle; 2],
         ) -> Option<(L, [H; 4])>,
         finish: impl FnOnce(VehicleAssembly<L, H>, &System, &mut Train, &mut Couplings) -> Option<T>,
@@ -476,7 +480,6 @@ impl<D, B> VehicleDefinition<D, B> {
         if chassis.reference.rotation != Quat::IDENTITY {
             return None;
         }
-        let body = chassis.body;
         let mut rear_chassis = None;
         let steering = match &self.steering {
             SteeringSpec::Articulated { rear, connector } => {
@@ -518,7 +521,7 @@ impl<D, B> VehicleDefinition<D, B> {
             None,
         )?;
         let axles = [&front, &rear];
-        let supports = [body, rear_chassis.unwrap_or(chassis).body];
+        let supports = &[chassis, rear_chassis.unwrap_or(chassis)];
         let (line, brakes) = drive(&mut scene, &mut shafts, &mut links, supports, axles)?;
         let mut wheels = [0; 4];
         let mut outer_wheels = [None; 2];
@@ -575,7 +578,7 @@ impl AxleSpec<BrakePart> {
         scene: &mut System,
         shafts: &mut Train,
         links: &mut Couplings,
-        support: usize,
+        support: Chassis,
         axle: &Axle,
     ) -> Option<[WheelBrake; 2]> {
         let mut brakes = [WheelBrake::Hub(0); 2];
@@ -585,9 +588,14 @@ impl AxleSpec<BrakePart> {
                     WheelBrake::Hub(b.install(scene, axle.hubs()[j], false)?)
                 }
                 // These suspensions use ChBrakeShafts' chassis fallback.
-                BrakePart::Shaft(b) if !b.tracked => {
-                    WheelBrake::Shaft(b.install(scene, shafts, links, support, axle.shafts()[j])?)
-                }
+                BrakePart::Shaft(b) if !b.tracked => WheelBrake::Shaft(b.install_mounted(
+                    scene,
+                    shafts,
+                    links,
+                    support.body,
+                    axle.shafts()[j],
+                    support.reference.rotation,
+                )?),
                 _ => return None,
             };
         }

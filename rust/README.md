@@ -792,10 +792,50 @@ console.log(speed, torques);
 
 - The initial drive speed is −3 rad/s because the shaft and wheel axes point in opposite directions. Each axle receives 600 N·m. The initial spindle torques from front to back are `[400, 200, 200, 400, 300, 300, 300, 300]` N·m. Reapply the command before each step to account for changing shaft speeds. `releaseXwdDrive` clears the loads only on driven shafts.
 - The MAN 7t file is labeled 6×4, but its `Suspension Indexes` select all three axles. The generic `truck_Vehicle.json` selects only axles 1 and 2. Set `omitContact: true` for that truck to explicitly exclude its chassis collision mesh. The three MAN files load with default options.
-- Use `addTruckAxle(chassis, json, location, spin, steeringLink)` for a standalone `SolidThreeLinkAxle` or `SolidBellcrankThreeLinkAxle`. A triangular guide and two longitudinal links locate the axle tube. Omit the steering link on the plain axle. The bell-crank model returns its steering joints and bodies in `steering`. Both MTV axle files have invalid spindle inertias and are rejected.
+- Use `addTruckAxle(chassis, json, location, spin, steeringLink)` for a standalone `SolidThreeLinkAxle` or `SolidBellcrankThreeLinkAxle`. A triangular guide and two longitudinal links locate the axle tube. Omit the steering link on the plain axle. The bell-crank model returns its steering joints and bodies in `steering`. The standalone loader rejects the invalid spindle inertias in the two MTV rear axle files.
 - Rust callers can use `axle::TruckSpec`, `wheeled::XwdVehicleSpec` and `wheeled::XwdDrive`. The multi-axle interfaces share their assembly code. The `line` field of the XWD specification holds the maximum differential bias. Keep the installed drive handle with the checkpoint to continue applying commands after a restore.
 
 Run `node truck.mjs chrono_rs.wasm truck.bin > truck.csv` from the package to steer both front axles under load and then coast. Use `cargo run --locked --example truck -- path/to/truck.bin path/to/truck.csv` from the Rust source tree to compare the native run and resume at 9.6 ms.
+
+### Walking-beam suspension on the MTV
+
+The MTV has a steered leaf-spring axle on the main chassis. A torsion connector lets the rear chassis roll. The two driven axles share a pair of walking beams. Each beam pivots independently up to ±0.14 rad. The springs move with the beam on their own side, while the dampers attach to the rear chassis.
+
+The two rear suspension files list spindle moments of [0, 1.035, 0] kg·m², which would give singular inertia tensors. The default loader rejects them. This example explicitly supplies the moments used in Chrono's `MTV_Solid3LinkAxle1.cpp` and `MTV_Solid3LinkAxle2.cpp`. The option applies only when both plain three-link axles have zero X and Z moments and a positive Y moment. Omit it for a catalog with valid inertia.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+const read = async name => {
+    const response = await fetch("./" + name.split("/").pop());
+    if (!response.ok) throw new Error(name);
+    return response.text();
+};
+const json = await read("MTV_Vehicle_WalkingBeam.json");
+const manifest = JSON.parse(json.replace(/\/\/.*$/gm, ""));
+const parts = Object.create(null);
+for (const part of [manifest.Chassis, ...manifest["Rear Chassis"],
+                    ...manifest.Subchassis, ...manifest.Axles,
+                    ...manifest["Steering Subsystems"], manifest.Driveline]) {
+    for (const [key, name] of Object.entries(part)) {
+        if (key.endsWith("Input File")) parts[name] ??= await read(name);
+    }
+}
+const car = system.addWalkingBeamVehicle(json, parts, {
+    rearSpindleInertia: [0.2700752, 0.4822912, 0.2700752],
+});
+system.train.setTorque(car.line.drive, 600);
+system.world.applyForce(car.axles[1].spindles[0], [0, 0, 50000]);
+system.step(0.0002);
+const roll = system.world.torsionState(car.connector.torsion).angle;
+console.log(roll, car.balancer.beams);
+```
+
+- Keep the `rearChassis`, `connector` and `balancer` handles with the other vehicle IDs. Beam, hinge and pitch limit IDs are ordered left then right. The 4.1 m wheelbase runs to the tandem midpoint. The first and last axle centers are 4.8 m apart.
+- Rust exposes `wheeled::WalkingBeamSpec::from_json`, `from_json_with_spindle_inertia` and the standalone `wheeled::BalancerSpec`. The vehicle loader requires a torsion connector, two rigidly pinned beams and a shaft driveline driving axles 1 and 2. Chassis collision geometry and compliant balancer pins are unsupported.
+- Three mounting choices differ from the C++ implementation in this tree. `ChSolidThreeLinkAxle.cpp` passes the left beam for both sides. Rust attaches the right spring to the right beam. `ChBalancer.cpp` rotates an already transformed pin direction during hinge placement. Rust applies the chassis reference rotation once. The walking-beam axles also use the rear chassis transverse axis to orient the longitudinal link joints. The C++ world Y reference becomes parallel to these links at a 90° heading.
+
+Run `node walking-beam.mjs chrono_rs.wasm walking-beam.bin > walking-beam.csv` from the package to steer under drive torque and pulse the left spindle of the middle axle. Use `cargo run --locked --example walking_beam -- path/to/walking-beam.bin path/to/walking-beam.csv` from the Rust source tree to compare the native results and resume at 9.6 ms.
 
 ### SAE leaf springs and generic suspensions
 
@@ -2113,7 +2153,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

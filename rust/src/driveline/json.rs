@@ -58,6 +58,13 @@ impl ShaftSpec {
         Some(Self { wheels, parameters })
     }
 
+    /// Convert reaction axes from vehicle coordinates to principal body axes.
+    pub(crate) fn in_chassis_frame(mut self, rotation: crate::math::Quat) -> Self {
+        self.parameters.motor_axis = rotation.rotate(self.parameters.motor_axis);
+        self.parameters.axle_axis = rotation.rotate(self.parameters.axle_axis);
+        self
+    }
+
     /// Number of driven wheels required by this driveline.
     pub fn wheel_count(&self) -> usize {
         self.wheels

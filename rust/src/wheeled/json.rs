@@ -1,8 +1,8 @@
 //! WheeledVehicle manifests with steering links or articulated chassis.
 use super::{
-    AxleSpec, BrakePart, DualWheels, MultiAxleDefinition, MultiAxleSpec, ShaftVehicleSpec,
-    SimpleVehicleSpec, SteeringSpec, SuspensionSpec, VehicleDefinition, VehicleSpec,
-    XwdVehicleSpec,
+    AxleSpec, BalancerSpec, BrakePart, DualWheels, MultiAxleDefinition, MultiAxleSpec,
+    ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, VehicleDefinition,
+    VehicleSpec, WalkingBeamSpec, XwdVehicleSpec,
 };
 use crate::{
     antiroll::AntirollBarSpec,
@@ -13,7 +13,7 @@ use crate::{
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::{ChassisSpec, ConnectorSpec},
     driveline::{ShaftSpec, SimpleDriveline},
-    math::{Frame, Quat},
+    math::{Frame, Quat, Vec3},
     steering::{PitmanSpec, RackSpec, RotarySpec},
     vehicle_json::Object,
     wheel::WheelSpec,
@@ -150,6 +150,7 @@ enum Mount {
     Main(Option<usize>),
     ArticulatedFront,
     ArticulatedRear,
+    WalkingRear(Option<Vec3>),
 }
 
 fn axle<B>(
@@ -161,7 +162,12 @@ fn axle<B>(
     let (steering_index, chassis_index) = match mount {
         Mount::Main(link) => (link.map_or(-1., |i| i as f64), -1.),
         Mount::ArticulatedFront => (-1., -1.),
-        Mount::ArticulatedRear => (-1., 0.),
+        Mount::ArticulatedRear | Mount::WalkingRear(_) => (-1., 0.),
+    };
+    let subchassis_index = if matches!(mount, Mount::WalkingRear(_)) {
+        0.
+    } else {
+        -1.
     };
     if !part.only_keys(&[
         "Chassis Index",
@@ -182,13 +188,21 @@ fn axle<B>(
         "Right Brake Input File",
     ]) || part.number_or("Steering Index", -1.)? != steering_index
         || part.number_or("Chassis Index", -1.)? != chassis_index
-        || part.number_or("Subchassis Index", -1.)? != -1.
+        || part.number_or("Subchassis Index", -1.)? != subchassis_index
     {
         return None;
     }
     let input = |key| resolve(part, key, parts);
-    let suspension = SuspensionSpec::from_json(input("Suspension Input File")?)?;
-    if !matches!(mount, Mount::Main(_)) {
+    let file = input("Suspension Input File")?;
+    let suspension = if let Mount::WalkingRear(Some(inertia)) = mount {
+        let part = Object::parse_suspension(file)?;
+        SuspensionSpec::Truck(Box::new(TruckSpec::from_object_with_spindle_inertia(
+            &part, inertia,
+        )?))
+    } else {
+        SuspensionSpec::from_json(file)?
+    };
+    if matches!(mount, Mount::ArticulatedFront | Mount::ArticulatedRear) {
         if !matches!(suspension, SuspensionSpec::Rigid(_)) {
             return None;
         }
@@ -367,14 +381,25 @@ fn vehicle(
     parts: &BTreeMap<&str, &str>,
     omit_contact: bool,
 ) -> Option<(Object, ChassisSpec)> {
+    vehicle_root(text, parts, omit_contact, false)
+}
+
+fn vehicle_root(
+    text: &str,
+    parts: &BTreeMap<&str, &str>,
+    omit_contact: bool,
+    walking: bool,
+) -> Option<(Object, ChassisSpec)> {
     let root = Object::parse_vehicle(text)?;
     if root.part()? != ("Vehicle", "WheeledVehicle")
+        || root.contains("Subchassis") != walking
         || !root.only_keys(&[
             "Type",
             "Template",
             "Name",
             "Chassis",
             "Rear Chassis",
+            "Subchassis",
             "Axles",
             "Steering Subsystems",
             "Driveline",
@@ -499,6 +524,76 @@ impl<D> MultiAxleDefinition<D> {
             driven,
             tire: None,
             wheelbase,
+        };
+        result.valid_layout().then_some(result)
+    }
+}
+
+impl WalkingBeamSpec {
+    /// Load a walking-beam manifest. Both rear spindles must have valid inertia.
+    pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, None)
+    }
+
+    /// Explicitly supply the rear spindle moments in kg·m² for files with
+    /// [0, positive, 0] placeholders on both rear axles. Valid moments are
+    /// never overwritten. The original catalog is left unchanged.
+    pub fn from_json_with_spindle_inertia(
+        text: &str,
+        parts: &BTreeMap<&str, &str>,
+        inertia: Vec3,
+    ) -> Option<Self> {
+        Self::parse(text, parts, Some(inertia))
+    }
+
+    fn parse(text: &str, parts: &BTreeMap<&str, &str>, inertia: Option<Vec3>) -> Option<Self> {
+        let (root, main) = vehicle_root(text, parts, false, true)?;
+        let [back] = root.objects("Rear Chassis")? else {
+            return None;
+        };
+        let [beam] = root.objects("Subchassis")? else {
+            return None;
+        };
+        let [front, middle, last] = root.objects("Axles")? else {
+            return None;
+        };
+        let [mount] = root.objects("Steering Subsystems")? else {
+            return None;
+        };
+        if !back.only_keys(&["Input File", "Connector Input File", "Chassis Index"])
+            || back.number("Chassis Index")? != -1.
+            || !beam.only_keys(&["Input File", "Subchassis Location", "Chassis Index"])
+            || beam.number("Chassis Index")? != 0.
+            || root.number_or("Maximum Steering Angle (deg)", 1.)? <= 0.
+        {
+            return None;
+        }
+        let rear = chassis(back, parts, false)?;
+        let connector = ConnectorSpec::from_json(resolve(back, "Connector Input File", parts)?)?;
+        let balancer = BalancerSpec::from_json(resolve(beam, "Input File", parts)?)?;
+        let drive = root.object("Driveline")?;
+        let (line, wheels) = shaft_line(resolve(drive, "Input File", parts)?)?;
+        let axles = vec![
+            axle(front, parts, Mount::Main(Some(0)), brake_part)?,
+            axle(middle, parts, Mount::WalkingRear(inertia), brake_part)?,
+            axle(last, parts, Mount::WalkingRear(inertia), brake_part)?,
+        ];
+        let spacing = axles[0].location.x - (main.rear.x - rear.front?.x + axles[2].location.x);
+        let result = Self {
+            vehicle: MultiAxleSpec {
+                chassis: main,
+                steering: vec![steering(mount, parts)?],
+                steering_indices: vec![Some(0), None, None],
+                axles,
+                line,
+                driven: driven_axles(drive, wheels, 3)?,
+                tire: None,
+                wheelbase: root.number_or("Wheelbase", spacing)?,
+            },
+            rear,
+            connector,
+            balancer,
+            location: beam.vector("Subchassis Location")?,
         };
         result.valid_layout().then_some(result)
     }
