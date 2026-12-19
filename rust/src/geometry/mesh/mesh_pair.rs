@@ -661,7 +661,7 @@ mod tests {
             .unwrap();
         assert!(remaining > 0);
         assert_eq!(hits.len(), 2 * N);
-        for (i, pair) in hits.chunks_exact(2).enumerate() {
+        for (i, pair) in hits.as_chunks::<2>().0.iter().enumerate() {
             for (hit, x) in pair.iter().zip([0.5, -0.5]) {
                 assert_eq!(hit.point_a, offset(N - 1 - i) + Vec3::X * x + Vec3::Z * D);
             }
