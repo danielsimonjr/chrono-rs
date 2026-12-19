@@ -1,4 +1,5 @@
 // Run beside flight.csv from mesh-flight.sh, or pass the CSV path.
+// Append --friction for mu=0.5 or --slide for mu=1/32.
 // Write native-free.csv and native-step.csv with the same schema as the input.
 use chrono_rs::{
     geometry::CollisionMesh,
@@ -20,12 +21,12 @@ fn xyz(row: &Row, i: usize) -> Vec3 {
     Vec3::new(row[i], row[i + 1], row[i + 2])
 }
 
-fn scene(r: &Row) -> (System, usize) {
+fn scene(r: &Row, friction: f64) -> (System, usize) {
     let mut world = System::new(-9.81 * Vec3::Z);
     world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::BarzilaiBorweinContact;
     assert!(world.set_nsc(Some(Nsc {
-        friction: 0.,
+        friction,
         restitution: 0.,
         recovery: 1.,
         max_recovery_speed: 8.,
@@ -96,6 +97,14 @@ fn predict(world: &mut System, id: usize, source: &Row) -> Row {
         .unwrap_or_else(|e| panic!("scene and step {:?}: {e}", &source[..4]));
     row[17..30].copy_from_slice(&state(world.body(id).unwrap()));
     let impulse = DT * world.contact_load(id).unwrap().force;
+    // The only other force is gravity. Check both tangential components
+    // as well as the vertical component, including steps without contact.
+    let expected = 2. * (xyz(&row, 24) - xyz(&row, 11) + (9.81 * DT) * Vec3::Z);
+    assert!(
+        (impulse - expected).norm() <= 1e-10,
+        "scene and step {:?}: impulse {impulse:?}, expected {expected:?}",
+        &source[..4]
+    );
     row[41] = impulse.dot(xyz(&row, 38));
     row[42] = impulse.z;
     assert!(row.iter().all(|x| x.is_finite()));
@@ -111,9 +120,20 @@ fn write_row(out: &mut impl Write, row: Row) -> std::io::Result<()> {
 }
 
 fn main() -> std::io::Result<()> {
-    let path = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "flight.csv".into());
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let friction = match args.last().map(String::as_str) {
+        Some("--friction") => 0.5,
+        Some("--slide") => 1. / 32.,
+        _ => 0.,
+    };
+    if friction > 0. {
+        args.pop();
+    }
+    let path = match args.as_slice() {
+        [] => "flight.csv",
+        [path] if !path.starts_with("--") => path,
+        _ => panic!("usage: mesh-flight-native [flight.csv] [--friction|--slide]"),
+    };
     let text = read_to_string(path)?;
     let mut lines = text.lines();
     let header = lines.next().unwrap();
@@ -131,13 +151,13 @@ fn main() -> std::io::Result<()> {
     writeln!(free, "{header}")?;
     writeln!(step, "{header}")?;
     for sequence in rows.chunks_exact(STEPS) {
-        let (mut world, id) = scene(&sequence[0]);
+        let (mut world, id) = scene(&sequence[0], friction);
         for (i, r) in sequence.iter().enumerate() {
             assert_eq!(r[..3], sequence[0][..3]);
             assert_eq!(r[3], i as f64);
             write_row(&mut free, predict(&mut world, id, r))?;
             // New world for each one-step prediction, including solver history.
-            let (mut fresh, id) = scene(r);
+            let (mut fresh, id) = scene(r, friction);
             write_row(&mut step, predict(&mut fresh, id, r))?;
         }
     }

@@ -155,15 +155,19 @@ for (const position of [[0, 0, 0.625], [0, -2 - 0.6 * 0.64, 0.8 * 0.64]]) {
 
 // Free-running cylinder from mesh-flight.sh. Check both contact onset and
 // accumulated rotation after one second without resetting the body pose.
-for (const [reverse, z, spin] of [
-    [false, 0.2813814045603544, -0.03747360349172946],
-    [true, 0.2812838933436779, 0.0029932689957128953],
+for (const [reverse, friction, x, z, spin] of [
+    [false, 0., 0.7499983584725225, 0.2813814045603544, -0.03747360349172946],
+    [true, 0., 0.7500031161202688, 0.2812838933436779, 0.0029932689957128953],
+    [false, 0.03125, 0.6041403120255994, 0.28138480933720483, -0.0176936163606433],
+    [true, 0.03125, 0.6038463136643353, 0.28127837862305627, -0.011050813557615016],
+    [false, 0.5, 0.5273842061574899, 0.28142245680774286, 0.031178962970757083],
+    [true, 0.5, 0.5274924121357008, 0.28140222440949675, 0.0247209045674498],
 ]) {
     const world = await createSystem(module);
     world.reset([0, 0, -9.81]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
-    world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
     const addPlate = () => world.addBody({ fixed: true, mesh: {
         vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0]], triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
     } });
@@ -180,6 +184,7 @@ for (const [reverse, z, spin] of [
         world.step(1 / 256);
         if (step < 28) assert.equal(world.contactLoad(id).force[2], 0);
     }
+    near(world.state(id).position[0], x);
     near(world.state(id).position[2], z);
     near(world.state(id).angularVelocity[1], spin);
 }

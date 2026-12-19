@@ -1,4 +1,4 @@
-// node mesh-flight-wasm.mjs /path/to/wasm-runtime [flight.csv]
+// node mesh-flight-wasm.mjs /path/to/wasm-runtime [flight.csv] [--friction|--slide]
 // Emit the same columns as mesh-flight.sh for the free trajectory and for
 // independent single steps initialized from each recorded C++ state.
 import assert from "node:assert/strict";
@@ -6,12 +6,18 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
+const args = process.argv.slice(2);
+const friction = args.at(-1) === "--slide" ? 1 / 32 : args.at(-1) === "--friction" ? 0.5 : 0;
+if (friction) args.pop();
+assert.ok(args.length >= 1 && args.length <= 2 && !args.some(s => s.startsWith("--")));
+const runtime = pathToFileURL(resolve(args[0]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
 const free = await createSystem(module);
 const single = await createSystem(module);
 const dt = 1 / 256;
+const mass = 2;
+const gravity = [0, 0, -9.81];
 const mesh = {
     vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0]],
     triangles: [[0, 1, 2]],
@@ -20,14 +26,14 @@ const mesh = {
 
 function setup(world, row) {
     const [cylinder, reverse, envelope] = row;
-    world.reset([0, 0, -9.81]);
+    world.reset(gravity);
     world.setJointSolver("bb-contact");
-    world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
     world.setMeshContactMode("scalar");
     const floor = { fixed: true, mesh };
     const shape = cylinder ? { cylinder: [0.1875, 0.5] } : { box: [0.5, 0.25, 0.375] };
     if (!reverse) world.addBody(floor);
-    const id = world.addBody({ ...shape, mass: 2, position: row.slice(4, 7) });
+    const id = world.addBody({ ...shape, mass, position: row.slice(4, 7) });
     if (reverse) world.addBody(floor);
     world.setCollisionEnvelope(id, envelope);
     world.setInertia(id, [1, 1, 1]);
@@ -54,8 +60,21 @@ function prediction(world, id, key) {
         const mode = world === free ? "free" : "step";
         throw new Error(`Wasm ${mode} integration failed at ${key.join("/")}`, { cause });
     }
-    const result = [...key, ...before, ...state(world, id), hits.length];
-    const impulse = world.contactLoad(id).force.map(f => dt * f);
+    const after = state(world, id);
+    const result = [...key, ...before, ...after, hits.length];
+    const { force, torque } = world.contactLoad(id);
+    const reaction = world.contactLoad(1 - id).force;
+    const impulse = force.map(f => dt * f);
+    // Check all components independently of the two projected CSV values.
+    // The unit inertia tensor is unchanged by rotation into world axes.
+    for (let i = 0; i < 3; i++) {
+        const linear = mass * (after[7 + i] - before[7 + i] - dt * gravity[i]);
+        const angular = after[10 + i] - before[10 + i];
+        const label = key.join("/") + " axis " + i;
+        assert.ok(Math.abs(linear - impulse[i]) < 1e-11, "linear impulse " + label);
+        assert.ok(Math.abs(angular - dt * torque[i]) < 1e-11, "angular impulse " + label);
+        assert.ok(Math.abs(impulse[i] + dt * reaction[i]) < 1e-11, "floor reaction " + label);
+    }
     if (hits.length) {
         // Output mesh first regardless of the order in which bodies were added.
         const hit = hits[0];
@@ -73,7 +92,7 @@ function prediction(world, id, key) {
     return result.join(",");
 }
 
-const input = await readFile(process.argv[3] ?? "flight.csv", "utf8");
+const input = await readFile(args[1] ?? "flight.csv", "utf8");
 const [header, ...rows] = input.trim().split(/\r?\n/);
 assert.equal(header.split(",").length, 43);
 assert.equal(rows.length, 8 * 256);

@@ -1,11 +1,21 @@
 """Compare free trajectories and individual steps driven from Chrono states."""
+import argparse
 import csv
 import math
 from pathlib import Path
-import sys
 
 
-def read(path):
+def impulse(row):
+    # Integrate gravity separately to recover the net contact impulse from
+    # the change of momentum of the two-kilogram moving body.
+    return [2 * (row[24+i] - row[11+i] + g / 256) for i, g in enumerate((0, 0, 9.81))]
+
+
+def tangent(row):
+    return [j - n * row[41] for j, n in zip(impulse(row), row[38:41])]
+
+
+def read(path, mu):
     with path.open(newline="") as stream:
         rows = csv.reader(stream)
         header = next(rows)
@@ -16,8 +26,10 @@ def read(path):
         assert len(row) == 43 and all(map(math.isfinite, row)), (path, i)
         assert row[:4] == [case // 4, case // 2 % 2, case % 2 / 64, step], (path, i)
         assert row[30] in (0, 1), (path, i)
-        # Check vertical momentum independently of the reference trace.
-        assert abs(2 * (row[26] - row[13] + 9.81 / 256) - row[42]) < 1e-9, (path, i)
+        j = impulse(row)
+        normal = sum(v * n for v, n in zip(j, row[38:41]))
+        assert abs(j[2] - row[42]) < 1e-9 and abs(normal - row[41]) < 1e-9, (path, i)
+        assert row[41] >= -1e-9 and math.hypot(*tangent(row)) <= mu * row[41] + 1e-9, (path, i)
         if not row[30]:
             assert not any(row[31:]), (path, i)
     return values
@@ -35,13 +47,13 @@ def errors(ref, row):
         delta(ref[17:20], row[17:20]), rot,
         delta(ref[24:27], row[24:27]), delta(ref[27:30], row[27:30]),
         delta(ref[31:41], row[31:41]) if ref[30] and row[30] else 0.,
-        delta(ref[41:], row[41:]),
+        delta(ref[41:], row[41:]), delta(tangent(ref), tangent(row)),
     ]
 
 
 def compare(ref, data, label, driven):
     for start in range(0, len(ref), 256):
-        peak = [0.] * 6
+        peak = [0.] * 7
         first = None
         mismatches = hits = 0
         for i in range(start, start + 256):
@@ -58,20 +70,38 @@ def compare(ref, data, label, driven):
         assert first is None, (label, "scene", start // 256, "first difference", first, peak)
 
 
-def main(folder):
-    ref = read(folder / "flight.csv")
-    for start, count in enumerate([34, 232, 47, 232, 110, 232, 136, 232]):
+def main(folder, mu):
+    ref = read(folder / "flight.csv", mu)
+    counts = {
+        0: [34, 232, 47, 232, 110, 232, 136, 232],
+        0.5: [64, 232, 50, 232, 103, 232, 100, 232],
+        1/32: [57, 232, 49, 232, 76, 232, 66, 232],
+    }
+    for start, count in enumerate(counts[mu]):
         scene = ref[256 * start:256 * (start + 1)]
         assert sum(r[30] for r in scene) == count
         assert all(a[17:30] == b[4:17] for a, b in zip(scene, scene[1:]))
-    print("run scene contacts count_diffs first_diff position rotation velocity spin witness impulse")
+    if mu:
+        loaded = [r for r in ref if r[41] > 1e-9]
+        capped = sum(abs(math.hypot(*tangent(r)) - mu * r[41]) < 1e-9 for r in loaded)
+        print(f"mu={mu} loaded={len(loaded)} at_limit={capped}")
+        assert 0 < capped < len(loaded)
+        if mu == 1/32:
+            assert capped > 0.9 * len(loaded)
+    print("run scene contacts count_diffs first_diff position rotation velocity spin witness impulse tangent")
     for mode in ["step", "free"]:
-        native = read(folder / f"native-{mode}.csv")
-        wasm = read(folder / f"wasm-{mode}.csv")
+        native = read(folder / f"native-{mode}.csv", mu)
+        wasm = read(folder / f"wasm-{mode}.csv", mu)
         for name, data in [("native", native), ("wasm", wasm)]:
             compare(ref, data, f"{name}-{mode}", mode == "step")
         compare(native, wasm, f"cross-{mode}", mode == "step")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1] if len(sys.argv) > 1 else "."))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--friction", dest="mu", action="store_const", const=0.5)
+    mode.add_argument("--slide", dest="mu", action="store_const", const=1/32)
+    args = parser.parse_args()
+    main(args.folder, args.mu or 0)

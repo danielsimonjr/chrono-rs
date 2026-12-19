@@ -326,7 +326,7 @@ A box or cylinder starts 0.0625 m above the swept triangle with a horizontal spe
 | Cylinder | 0 | 110 | 136 |
 | Cylinder | 0.015625 | 232 | 232 |
 
-Native Rust and Wasm matched C++ contact presence on all 2,048 steps in each replay. Across both targets the free-running peak errors were below 6e-15 m in position, 2.1e-13 m/s in velocity, 2.4e-13 rad/s in angular velocity and 6.2e-13 N·s in normal impulse. These measurements apply to the tested scalar build and scenes. Frictional sliding, longer runs and multiple simultaneous supports require separate validation.
+Native Rust and Wasm matched C++ contact presence on all 2,048 steps in each replay. Across both targets the free-running peak errors were below 6e-15 m in position, 2.1e-13 m/s in velocity, 2.4e-13 rad/s in angular velocity and 6.2e-13 N·s in normal impulse. These measurements apply to the tested scalar build and scenes. Longer runs and multiple simultaneous supports require separate validation.
 
 With the positive envelope, the detector reports a 0.0175933837890625 m physical gap on step 24 (zero-based). The first positive impulse occurs on step 28. The scalar sweep now includes the smaller breaking distance. For frictionless BB contact systems without joints or cohesion, Rust computes the impulse contribution separately from the free velocity and differences successive gradients as in ChSolverBB. Previously a rounding difference changed a cylinder support point after several dozen steps.
 
@@ -335,6 +335,27 @@ bash src/tests/rust/mesh-flight.sh build out/flight dist-runtime
 rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-flight-native.rs -o out/flight/native
 (cd out/flight && ./native)
 python3 src/tests/rust/mesh-flight.py out/flight
+```
+
+### Frictional box and cylinder drops
+
+The same eight scenes run at two nonzero Coulomb coefficients. The replay reconstructs the three components of the impulse from the change of momentum after subtracting gravity, compares the normal and tangential impulses and checks the friction cone. A loaded step has a normal impulse above 1e-9 N·s. The limit count includes loaded steps within 1e-9 N·s of the cone boundary.
+
+| Coefficient | Reported steps | Loaded steps | At friction limit | Peak position error (m) | Peak tangential impulse component error (N·s) |
+|---|---:|---:|---:|---:|---:|
+| 0.5 | 1,245 | 1,208 | 4 | < 6.84e-15 | < 8.36e-15 |
+| 0.03125 | 1,176 | 1,146 | 1,132 | < 5.24e-13 | < 1.36e-11 |
+
+Both targets matched contact presence on all 4,096 free-running steps and on all 4,096 restarts from C++ states. The table reports the worst free-running component errors across native Rust and Wasm. The two settings exercise different parts of the cone. The higher coefficient mostly permits impulses inside the cone. At the lower coefficient the tangential impulse reaches the bound on nearly every loaded step.
+
+After compiling the native replay above, run from the checkout root with a separate output directory per coefficient.
+
+```sh
+for mode in friction slide; do
+    bash src/tests/rust/mesh-flight.sh build "out/$mode" dist-runtime "--$mode"
+    (cd "out/$mode" && ../flight/native flight.csv "--$mode")
+    python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode"
+done
 ```
 
 ### Smooth contact on a shared edge

@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # One second of free motion in each of eight single-triangle scenes.
 # Use the shared, single-precision Chrono_core build described by mesh-box.sh.
-#   bash src/tests/rust/mesh-flight.sh /path/to/build /path/to/output [runtime]
+#   bash src/tests/rust/mesh-flight.sh /path/to/build /path/to/output [runtime|-] [--friction|--slide]
 # With a packaged Wasm runtime, also run mesh-flight-wasm.mjs in the output directory.
+# Use - to skip Wasm. Choose a separate output directory for --friction (mu=0.5) or --slide (mu=1/32).
 #
 # flight.csv records both ends of each 1/256 s step. Quaternions use wxyz,
 # velocities and contact points use world coordinates. A is the mesh, B the
 # primitive. J projects the impulse on the contact normal, Jz on world +Z.
 # A missing contact has count 0 and zero-filled contact data.
 set -euo pipefail
+if (( $# > 4 )) || [[ -n "${4:-}" && "$4" != --friction && "$4" != --slide ]] || [[ "${3:-}" == --* ]]; then
+    echo "Usage: bash mesh-flight.sh BUILD OUT [RUNTIME|-] [--friction|--slide]" >&2
+    exit 2
+fi
+options=()
+if [[ -n "${4:-}" ]]; then options+=("$4"); fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
 out=$(realpath "$2")
@@ -43,6 +50,7 @@ cat > "$out/mesh-flight.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 using namespace chrono;
 using V = ChVector3d;
@@ -82,7 +90,7 @@ void state(const ChBody& body) {
     xyz(body.GetAngVelParent());
 }
 
-void run(bool cylinder, bool reverse, double envelope) {
+void run(bool cylinder, bool reverse, double envelope, double friction) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -94,7 +102,7 @@ void run(bool cylinder, bool reverse, double envelope) {
     solver->SetMaxIterations(300);
     solver->SetTolerance(1e-11);
     auto material = std::make_shared<ChContactMaterialNSC>();
-    material->SetFriction(0);
+    material->SetFriction(friction);
     material->SetRestitution(0);
 
     auto mesh = std::make_shared<ChTriangleMeshConnected>();
@@ -136,15 +144,23 @@ void run(bool cylinder, bool reverse, double envelope) {
         xyz(report->a);
         xyz(report->b);
         xyz(report->normal);
-        const auto force = body->GetContactForce();
+        const V impulse = dt * body->GetContactForce();
         const V momentum = body->GetMass() * (body->GetPosDt() - velocity - dt * gravity);
-        if (!((momentum - dt * force).Length() < 1e-9))
+        if (!((momentum - impulse).Length() < 1e-9))
             throw std::runtime_error("Contact impulse failed momentum check");
-        std::cout << ',' << dt * force.Dot(report->normal) << ',' << dt * force.z() << '\n';
+        const double normal = impulse.Dot(report->normal);
+        const double tangent = (impulse - normal * report->normal).Length();
+        if (!(normal >= -1e-9 && tangent <= friction * normal + 1e-9))
+            throw std::runtime_error("Contact impulse outside friction cone");
+        std::cout << ',' << normal << ',' << impulse.z() << '\n';
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (argc > 2 || (!mode.empty() && mode != "--friction" && mode != "--slide"))
+        throw std::runtime_error("Expected optional --friction or --slide");
+    const double friction = mode == "--slide" ? 1. / 32 : mode == "--friction" ? 0.5 : 0.;
     std::cout << std::setprecision(17) << "cylinder,reverse,envelope,step";
     for (auto phase : {"pre", "post"})
         for (auto field : {"x", "y", "z", "qw", "qx", "qy", "qz", "vx", "vy", "vz", "wx", "wy", "wz"})
@@ -153,16 +169,16 @@ int main() {
     for (bool cylinder : {false, true})
         for (bool reverse : {false, true})
             for (double envelope : {0., 1. / 64})
-                run(cylinder, reverse, envelope);
+                run(cylinder, reverse, envelope, friction);
 }
 CPP
 
 "${CXX:-$compiler}" -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -std=c++17 \
     -I"$root/src" -I"$build" -I"$root/src/chrono/collision/bullet" -isystem "$eigen" \
     "$out/mesh-flight.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/mesh-flight"
-"$out/mesh-flight" > "$out/flight.csv"
-if [[ -n "${3:-}" ]]; then
+"$out/mesh-flight" "${options[@]}" > "$out/flight.csv"
+if [[ "${3:--}" != - ]]; then
     runtime=$(realpath "$3")
     script=$(realpath "$(dirname "$0")/mesh-flight-wasm.mjs")
-    (cd "$out" && node "$script" "$runtime")
+    (cd "$out" && node "$script" "$runtime" flight.csv "${options[@]}")
 fi
