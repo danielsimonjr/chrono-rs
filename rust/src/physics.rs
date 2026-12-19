@@ -1186,7 +1186,8 @@ impl System {
                     && self.nsc.is_some();
                 if coupled {
                     for (body, old) in self.next.iter_mut().zip(&self.bodies) {
-                        if old.rotation_state.is_some()
+                        if !old.fixed
+                            && (old.rotation_state.is_some() || old.mesh.is_some())
                             && body.angular_velocity == old.angular_velocity
                         {
                             old.continue_rotation(body, dt);

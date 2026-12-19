@@ -31,6 +31,7 @@ enum Upper {
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
+    Impact { edge: bool, spin: bool },
     Dual { split: bool, late: bool },
     Seam,
     SplitFloor { upper: Upper, reversed: bool },
@@ -97,7 +98,8 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         Scene::Dual { split: false, .. } => Scene::Single,
         other => other,
     };
-    let seam = scene != Scene::Single;
+    let impact = matches!(scene, Scene::Impact { .. });
+    let seam = scene != Scene::Single && !impact;
     let double_fan = matches!(scene, Scene::DoubleFan | Scene::TiltedFan);
     let edge_crossing = scene.edge_parameters().is_some();
     let plate_crossing = double_fan || edge_crossing || scene == Scene::PlateCrossing;
@@ -106,7 +108,8 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             scene,
             Scene::Crossing | Scene::FanBodies { crossing: true, .. }
         );
-    let mut world = System::new(-9.81 * Vec3::Z);
+    let gravity = if impact { Vec3::ZERO } else { -9.81 * Vec3::Z };
+    let mut world = System::new(gravity);
     world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::BarzilaiBorweinContact;
     assert!(world.set_nsc(Some(Nsc {
@@ -116,7 +119,23 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         max_recovery_speed: 8.,
         ..Nsc::default()
     })));
-    let mut floor = if edge_crossing {
+    // In the impact fixtures the lower triangle is also dynamic.
+    let mut floor = if let Scene::Impact { edge, .. } = scene {
+        let points = if edge {
+            vec![
+                Vec3::new(-0.25, 0.125, 0.),
+                -0.25 * Vec3::Y,
+                Vec3::new(0.25, 0.125, 0.),
+            ]
+        } else {
+            vec![
+                Vec3::new(-0.5, -0.25, 0.),
+                Vec3::new(0.5, -0.25, 0.),
+                0.5 * Vec3::Y,
+            ]
+        };
+        mesh_body(points, vec![[0, 1, 2]], false)
+    } else if edge_crossing {
         // Yaw cases align the strip edges with the unrotated plate.
         let half = if matches!(scene, Scene::YawCrossing(_)) {
             0.125
@@ -200,6 +219,15 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             Quat::from_axis_angle(Vec3::Y, 0.08) * Quat::from_axis_angle(Vec3::X, 0.12);
     }
     moving.velocity = if crossing { Vec3::X } else { 0.25 * Vec3::X };
+    if let Scene::Impact { spin, .. } = scene {
+        for (body, sign) in [(&mut floor, 1.), (&mut moving, -1.)] {
+            body.position = (-sign / 16.) * Vec3::Z;
+            body.velocity = (sign * 0.375) * Vec3::Z;
+            if spin {
+                body.angular_velocity = (sign * 0.5) * Vec3::Z;
+            }
+        }
+    }
     if let Some((floor_sweep, plate_sweep, envelope)) = scene.edge_parameters() {
         floor.mesh_sweep_radius = floor_sweep;
         moving.mesh_sweep_radius = plate_sweep;
@@ -251,15 +279,22 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             .map(|b| world.add_body(b))
             .collect::<Vec<_>>()
     };
-    let (ids, ground) = if reverse {
+    let (mover_ids, ground) = if reverse {
         (add(&mut world, movers), add(&mut world, floors))
     } else {
         let ground = add(&mut world, floors);
         (add(&mut world, movers), ground)
     };
+    // State rows and witnesses both use lower then upper order in impacts.
+    let ids = if impact {
+        vec![ground[0], mover_ids[0]]
+    } else {
+        mover_ids.clone()
+    };
     let mut touched = false;
     for step in 0..256 {
         let restart = match scene {
+            Scene::Impact { .. } => matches!(step, 22 | 23 | 100),
             _ if dual => matches!(step, 24 | 100),
             Scene::FanBodies { crossing, .. } => {
                 step == 100 || step == if crossing { 12 } else { 24 }
@@ -290,9 +325,13 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             row.extend([q.w, q.x, q.y, q.z]);
             row.extend(vector(body.velocity));
             row.extend(vector(body.angular_velocity));
-            let momentum = 2. * (body.velocity - v + dt * 9.81 * Vec3::Z);
+            let momentum = 2. * (body.velocity - v - dt * gravity);
             let impulse = dt * world.contact_load(id).unwrap().force;
             assert!((momentum - impulse).norm() < 1e-9);
+        }
+        if impact {
+            let total = world.body(ids[0]).unwrap().velocity + world.body(ids[1]).unwrap().velocity;
+            assert!(total.norm() < 1e-10);
         }
         row.push(hits.len() as f64);
         row.push(
@@ -305,8 +344,10 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             // Chrono reports plane.GetAxisX(). SetFromAxisX normalizes the
             // collision normal again by multiplying by the reciprocal length.
             let axis = c.normal * c.normal.norm_squared().sqrt().recip();
-            let on_b = ids.contains(&hit.b);
-            if dual {
+            let on_b = mover_ids.contains(&hit.b);
+            if impact {
+                row.extend([0., 1.]);
+            } else if dual {
                 let (m, f) = if on_b { (hit.b, hit.a) } else { (hit.a, hit.b) };
                 row.push(ids.iter().position(|&id| id == m).unwrap() as f64);
                 row.push(ground.iter().position(|&id| id == f).unwrap() as f64);
@@ -339,6 +380,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
 fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
+        [mode]
+            if matches!(
+                mode.as_str(),
+                "--impact" | "--impact-spin" | "--impact-edge" | "--impact-edge-spin"
+            ) =>
+        {
+            Scene::Impact {
+                edge: mode.contains("-edge"),
+                spin: mode.ends_with("-spin"),
+            }
+        }
         [mode]
             if matches!(
                 mode.as_str(),

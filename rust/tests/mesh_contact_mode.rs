@@ -1503,3 +1503,54 @@ fn shared_floor_dispatch_keeps_each_movers_pairs_together() {
         }
     }
 }
+
+// mesh-drop.sh --impact-spin. Rounding the free-flight spin back to
+// 0.5 changes the frictional impact from 43 BB iterations to 46.
+#[test]
+fn opposing_mesh_spin_survives_flight_and_restart_before_impact() {
+    let mut world = System::new(Vec3::ZERO);
+    world.mesh_contact_mode = Scalar;
+    world.joint_solver = Solver::BarzilaiBorweinContact;
+    assert!(world.set_nsc(Some(Nsc {
+        friction: 0.5,
+        restitution: 0.,
+        recovery: 1.,
+        max_recovery_speed: 8.,
+        ..Nsc::default()
+    })));
+    let mut lower = moving_triangle(-Vec3::Z / 16.);
+    let points = vec![
+        Vec3::new(-0.5, -0.25, 0.),
+        Vec3::new(0.5, -0.25, 0.),
+        0.5 * Vec3::Y,
+    ];
+    let face = TriangleMesh::new(points, vec![[0, 1, 2]]).unwrap();
+    lower.mesh = Some(CollisionMesh::new(face).unwrap());
+    lower.velocity = 0.375 * Vec3::Z;
+    lower.angular_velocity = 0.5 * Vec3::Z;
+    let mut upper = moving_triangle(Vec3::Z / 16.);
+    upper.velocity = -lower.velocity;
+    upper.angular_velocity = -lower.angular_velocity;
+    world.add_body(lower);
+    world.add_body(upper);
+    let dt = 1. / 256.;
+    world.step(dt).unwrap();
+    assert_eq!(
+        world.body(0).unwrap().angular_velocity.z,
+        0.49999999999999994
+    );
+    for _ in 1..22 {
+        world.step(dt).unwrap();
+    }
+    let mut restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+    for sim in [&mut world, &mut restored] {
+        assert_eq!(sim.contacts().unwrap().len(), 3);
+        sim.step(dt).unwrap();
+        assert_eq!(sim.contact_solve_stats().unwrap().iterations, 43);
+        assert_eq!(
+            sim.body(0).unwrap().velocity,
+            -sim.body(1).unwrap().velocity
+        );
+    }
+    assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}

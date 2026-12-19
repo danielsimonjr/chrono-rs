@@ -125,6 +125,14 @@ impl Body {
     pub(crate) fn continue_rotation(&self, next: &mut Body, dt: f64) {
         if let Some((q, d)) = self.rotation_state() {
             scatter(next, q, local_rate(q, d), dt);
+        } else if self.mesh.is_some() && self.angular_velocity != Vec3::ZERO {
+            // Initialize qdot before the first impact of a spinning mesh.
+            scatter(
+                next,
+                rotation(self),
+                local_spin(self, self.angular_velocity),
+                dt,
+            );
         }
     }
 }

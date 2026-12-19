@@ -400,13 +400,43 @@ shared solve against uninterrupted C++.
 
 The two movers stay more than 1.06 m apart in these tests. Mixed scenes,
 overlapping mover proxies and larger groups still use approximate order.
-Moving-mesh impacts, simultaneous removal and addition of pairs, and
-edits to fixed bodies remain unverified by these drops.
+Simultaneous removal and addition of pairs and edits to fixed bodies
+remain unverified by these drops.
 
-All thirty-five drop replays compare the iteration count on every step.
+### Direct impact between two moving triangles
+
+With gravity off and no floor, two 2 kg triangles start 1/8 m apart
+and approach each other along Z at 0.375 m/s each. The spinning cases
+start at opposite angular velocities of 0.5 rad/s. All four modes first
+touch at step 22 with a signed gap of −1/512 m. Both body orders give
+the following initial contact counts and BB iterations.
+
+| Mode | Contacts | Iterations at μ = 0 | Iterations at μ = 0.5 |
+| --- | ---: | ---: | ---: |
+| `--impact` | 3 | 2 | 2 |
+| `--impact-spin` | 3 | 6 | 43 |
+| `--impact-edge` | 4 | 104 | 125 |
+| `--impact-edge-spin` | 4 | 13 | 89 |
+
+The ports restore before steps 22, 23 and 100. They check both bodies,
+the ordered contact points, normals and gaps, and the impulse on each
+body against its momentum change. The edge tests also exercise contact
+reduction with reversed insertion. These isolated impacts do not test
+a simultaneous third-body collision.
+
+The coupled BB free-flight path initializes the quaternion derivative
+for a spinning mesh before contact. Without this step, a spin of 0.5
+rad/s stays exactly 0.5 after the first step instead of rounding to
+0.49999999999999994. The difference changed the frictional solve from
+43 to 46 iterations for face contact and from 89 to 91 for edge contact.
+
+### Reproducing the mesh replays
+
+The 39 replays cover 39,936 steps and 81,744 contacts. They compare the
+iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
-during free flight, with zero residual and unchanged free velocity.
+during free flight, with zero residual and no contact impulse.
 
 The scalar compound path rebuilds the child trees on each query while preserving
 the order and witnesses of overlapping children across accepted steps.
@@ -433,7 +463,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

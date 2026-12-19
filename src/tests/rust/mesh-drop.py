@@ -12,10 +12,18 @@ DUAL_COUNTS = {
     "dual-split-late": [(206, 1537, 104), (202, 1492, 94), (203, 1516, 116), (204, 1474, 124)],
 }
 
+# Active (step, contacts, BB iterations) for friction 0 and 0.5, respectively.
+# The insertion order changes the edge witnesses but not this schedule.
+IMPACT_SOLVES = {
+    "impact": ([(22, 3, 2)], [(22, 3, 2)]),
+    "impact-spin": ([(22, 3, 6), (23, 2, 1)], [(22, 3, 43)]),
+    "impact-edge": ([(22, 4, 104), (23, 3, 1)], [(22, 4, 125), (23, 3, 1)]),
+    "impact-edge-spin": ([(22, 4, 13), (23, 3, 1)], [(22, 4, 89)]),
+}
+
 
 def read(path, max_hits, dual=False):
-    # Dual rows have another 13-value body state, then each witness
-    # includes the moving triangle ID and the fixed floor ID.
+    # Two-body traces have another 13-value state and two IDs per witness.
     count, stride = (29, 12) if dual else (16, 10)
     with path.open(newline="") as stream:
         rows = [list(map(float, row)) for row in csv.reader(stream)]
@@ -31,6 +39,42 @@ def read(path, max_hits, dual=False):
         if not hits:
             assert iterations == 1, (path, i, "empty step")
     return rows
+
+
+def check_impact(rows, mode, scene):
+    solves = IMPACT_SOLVES[mode][scene // 2]
+    assert [(r[2], r[29], r[30]) for r in rows if r[29]] == solves, (scene, "impact schedule")
+    assert sum(r[29:31] == [0, 1] for r in rows) == 256 - len(solves), (scene, "empty solves")
+    for step, row in enumerate(rows):
+        # Equal masses and no gravity. Both the center of mass and total
+        # linear momentum stay at zero throughout the free flight and impact.
+        assert all(row[i] == -row[i + 13] for i in (3, 4, 5, 10, 11, 12)), (scene, step, "symmetry")
+        if step < 22:
+            assert row[5] == -1 / 16 + (step + 1) * 0.375 / 256 and row[12] == 0.375
+        for k in range(31, len(row), 12):
+            assert row[k:k + 2] == [0, 1], (scene, step, "lower and upper IDs")
+            gap = sum(row[k + 9 + j] * (row[k + 6 + j] - row[k + 3 + j]) for j in range(3))
+            assert abs(gap - row[k + 2]) < 1e-20, (scene, step, "signed witness gap")
+    first = rows[22]
+    assert first[12] < 0 < first[25], (scene, "separating velocities")
+    for k in range(31, len(first), 12):
+        assert first[k + 2] == -1 / 512 and first[k + 5] == 1 / 1024 and first[k + 8] == -1 / 1024
+    spin = mode.endswith("-spin")
+    if spin:
+        assert abs(rows[0][15] - 0.5) < 1e-14 and rows[0][15] == -rows[0][28]
+        if scene >= 2:
+            assert 0 < first[15] < 0.4 and -0.4 < first[28] < 0, (scene, "frictional spin transfer")
+    else:
+        assert rows[0][15] == rows[0][28] == 0
+    xs, ys = first[34::12], first[35::12]
+    if "edge" in mode:
+        # Reversing insertion mirrors the four selected edge intersections.
+        signs = [0, 1, 1, -1] if spin else [1, 1, 0, -1]
+        direction = -1 if scene % 2 else 1
+        assert [(y > 0) - (y < 0) for y in ys] == [direction * sign for sign in signs]
+        assert [x > 0 for x in xs] == [False, True, not spin, True]
+    else:
+        assert xs[0] < xs[1] < xs[2] and ys[0] < 0 < ys[1] and ys[2] < 0, (scene, "vertex order")
 
 
 def check_dual(rows, mode, scene):
@@ -85,8 +129,12 @@ def square_order(rows, step, centers=False):
 
 
 def compare(folder, mode):
-    dual = mode in DUAL_COUNTS
-    if dual:
+    dual = mode in DUAL_COUNTS or mode in IMPACT_SOLVES
+    if mode in IMPACT_SOLVES:
+        max_hits = 4
+        expected = [(len(events), sum(n for _, n, _ in events), 0)
+                    for events in IMPACT_SOLVES[mode] for _ in range(2)]
+    elif mode in DUAL_COUNTS:
         max_hits = 16 if "split" in mode else 8
         expected = DUAL_COUNTS[mode]
     elif mode == "fan-bodies":
@@ -188,7 +236,7 @@ def compare(folder, mode):
         "tilted-fan": 19, "tilt": 24, "edge-envelope": 25,
         "raised-floor": 25, "raised-reversed": 25,
         "bare-floor": 35, "bare-plate": 35, "bare-envelope": 38,
-    }.get(mode, 29)
+    }.get(mode, 22 if mode in IMPACT_SOLVES else 29)
     for scene, target in enumerate(expected):
         rows = reference[256 * scene:256 * (scene + 1)]
         active = [r for r in rows if r[count]]
@@ -201,7 +249,9 @@ def compare(folder, mode):
                 assert abs(row[5] - z) < 1e-12, (scene, n, "free fall")
             continue
         assert active[0][2] == impact, (scene, "first contact")
-        if dual:
+        if mode in IMPACT_SOLVES:
+            check_impact(rows, mode, scene)
+        elif mode in DUAL_COUNTS:
             check_dual(rows, mode, scene)
         elif mode in ("fan-bodies", "fan-bodies-reversed"):
             first = active[0]
@@ -387,6 +437,10 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
     for name, help_text in [
+        ("impact", "collide two moving triangles in zero gravity"),
+        ("impact-spin", "collide two counter-rotating triangles"),
+        ("impact-edge", "check the edge intersections of two moving triangles"),
+        ("impact-edge-spin", "check edge intersections with opposite initial spins"),
         ("dual", "drop two moving triangles onto a single floor"),
         ("dual-late", "delay the second triangle's impact on the single floor"),
         ("dual-split", "drop two moving triangles onto independent floor triangles"),
