@@ -175,24 +175,13 @@ impl MeshTree {
         for b in bodies {
             budget = budget.checked_sub(b.mesh.as_ref()?.faces().len())?;
         }
-        let mut tree = if let Some(old) = prior.filter(|t| t.compatible(bodies)) {
-            old.clone()
-        } else {
-            let mut nodes = vec![Node::leaf(Aabb::default()); 2 * n - 1];
-            for (slot, body) in nodes.iter_mut().zip(bodies) {
-                slot.bounds = Self::bounds(body)?;
-            }
-            let mut tree = Self {
-                nodes,
-                root: 0,
-                path: 0,
-                cleanup: 0,
-            };
-            for leaf in 1..n {
-                tree.insert(leaf, n + leaf - 1, &mut budget)?;
-            }
-            tree
-        };
+        let prior = prior.filter(|tree| tree.compatible(bodies));
+        let mut tree = prior.cloned().unwrap_or_else(|| Self {
+            nodes: vec![Node::leaf(Aabb::default()); 2 * n - 1],
+            root: 0,
+            path: 0,
+            cleanup: 0,
+        });
         order.extend(
             previous
                 .iter()
@@ -205,8 +194,17 @@ impl MeshTree {
         // existing pairs once instead of scanning every slot per mover.
         let mut cached: std::collections::BTreeSet<_> = order.iter().copied().collect();
         let mut changed = false;
+        let mut has_mover = false;
         for (id, b) in bodies.iter().enumerate() {
             let new = Self::bounds(b)?;
+            // createProxy queries the tree immediately after insertion.
+            // Later leaves can change traversal order even among older pairs.
+            if prior.is_none() {
+                tree.nodes[id].bounds = new;
+                if id > 0 {
+                    tree.insert(id, n + id - 1, &mut budget)?;
+                }
+            }
             let old = tree.nodes[id].bounds;
             let moved = !contains(old, new);
             if moved {
@@ -218,7 +216,8 @@ impl MeshTree {
                 };
                 tree.reinsert(id, &mut budget)?;
             }
-            if b.fixed {
+            has_mover |= !b.fixed;
+            if b.fixed && (prior.is_some() || !has_mover) {
                 continue;
             }
             // Query before updating the next mover. Its reinsertion
@@ -233,12 +232,12 @@ impl MeshTree {
                 }
                 if tree.branch(i) {
                     stack.extend(node.children);
-                } else if i != id {
+                } else if i != id && !(b.fixed && bodies[i].fixed) {
                     callbacks += usize::from(moved);
                     if Self::allowed(b, &bodies[i]) {
                         // Moving/fixed keys put the mover first. When both
                         // move, use the same descending IDs as the sweep.
-                        let pair = if bodies[i].fixed || id > i {
+                        let pair = if !b.fixed && (bodies[i].fixed || id > i) {
                             (id, i)
                         } else {
                             (i, id)
@@ -254,10 +253,6 @@ impl MeshTree {
             intersects(tree.nodes[m].bounds, tree.nodes[f].bounds)
                 && Self::allowed(&bodies[m], &bodies[f])
         };
-        // Initial proxies collide as they are inserted, before later leaves exist.
-        if prior.is_none() {
-            order.sort_by_key(|&(a, b)| a.max(b));
-        }
         if changed {
             // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
             // cache on updates. A separated pair retains its slot until the
@@ -350,5 +345,37 @@ impl MeshTree {
             path,
             cleanup: 0,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{geometry::CollisionMesh, surface::TriangleMesh};
+
+    #[test]
+    fn initial_proxy_pairs_follow_each_insertion_query() {
+        let face = TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap();
+        let mesh = CollisionMesh::new(face).unwrap();
+        let mut bodies = [0., 1., 2.].map(|i| {
+            let mut body = Body::new(1., Vec3::Z * (i / 64.)).unwrap();
+            body.mesh = Some(mesh.clone());
+            body.mesh_sweep_radius = 1. / 32.;
+            body
+        });
+
+        // cbtDbvtBroadphase::createProxy runs collideTV after each insert.
+        // Leaf 1 finds 0 first. Leaf 2 splits its nearer neighbor 1, so the
+        // LIFO traversal visits 2 (self), 1, 0. Sorting by the larger ID
+        // after querying all movers would put (2, 0) before (2, 1).
+        let mut order = Vec::new();
+        MeshTree::advance(None, &bodies, &[], &mut order, 0).unwrap();
+        assert_eq!(order, [(1, 0), (2, 1), (2, 0)]);
+
+        // A newly inserted fixed proxy also queries earlier movers.
+        bodies[2].fixed = true;
+        order.clear();
+        MeshTree::advance(None, &bodies, &[], &mut order, 0).unwrap();
+        assert_eq!(order, [(1, 0), (1, 2), (0, 2)]);
     }
 }

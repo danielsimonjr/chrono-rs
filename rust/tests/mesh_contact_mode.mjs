@@ -726,3 +726,28 @@ for (const reverse of [false, true]) {
         reverse ? [0, -0.00021995198374207843, -0.00043990423903355214] : [6.282186072586793e-5, -3.408803770918318e-5, 0.002293040009222836],
         reverse ? [0.007038462952001636, 0, 0] : [0.0010910034170756298, 0.0020100659398003175, -8.566136437230897e-9]);
 }
+
+// Bullet queries each proxy on insertion. For three initially overlapping
+// leaves, the third one finds its nearer neighbor before the first leaf.
+for (const fixedLast of [false, true]) {
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    const mesh = {
+        vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
+    };
+    for (let i = 0; i < 3; i++) {
+        world.addBody({ mesh, position: [0, 0, i / 64], fixed: fixedLast && i === 2 });
+    }
+    world.step(1 / 256);
+    const saved = world.checkpoint();
+    const data = Buffer.from(saved);
+    const at = data.indexOf("MP02");
+    assert.ok(at >= 0);
+    const order = Array.from({ length: 7 }, (_, i) => data.readUInt32LE(at + 4 + 4 * i));
+    assert.deepEqual(order, fixedLast ? [3, 1, 0, 1, 2, 0, 2] : [3, 1, 0, 2, 1, 2, 0]);
+    world.restore(saved);
+    assert.deepEqual(world.checkpoint(), saved);
+}

@@ -483,6 +483,14 @@ C++ norm drift separately at 1.25e−14.
 The global tree runs in scalar `bb-contact` scenes with at least three
 bodies, including at least one mover. Every body must have a nonempty
 collision mesh and a nonzero collision mask. Face counts can differ.
+On initial insertion, each mesh proxy queries the tree before the next
+leaf enters it. For three identical triangle bounds at heights 0, 1/64
+and 2/64 m with a 1/32 m sweep, Chrono’s single-precision
+`cbtDbvtBroadphase` reports pairs 0–1, 1–2, 0–2 in that order.
+The native test `initial_proxy_pairs_follow_each_insertion_query` and
+`rust/tests/mesh_contact_mode.mjs` check this sequence with a moving
+or fixed last body. The Wasm test also checks the saved `MP02` order.
+
 Mixed primitive and mesh scenes use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
 The moving-body replays exercise up to three movers and up to four faces
