@@ -40,6 +40,40 @@ const fs = require("node:fs");
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
         await page.getByText("Step 1 ms").click();
         assert.equal(await time.textContent(), "0.001 s");
+        // Load both driveline families in the same world. The second vehicle
+        // must use its own chassis and axle handles after the first is installed.
+        const response = await page.evaluate(async () => {
+            const { createShaftCoupledSystem } = await import("./chrono.mjs");
+            const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+            const system = await createShaftCoupledSystem(source);
+            system.world.setJointSolver("bb");
+            const read = async file => (await fetch("./" + file)).text();
+            const catalog = async (path, prefix, parts) => Object.fromEntries(
+                await Promise.all(parts.map(async part => {
+                    const file = prefix + part + ".json";
+                    return [path + "/" + file, await read(file)];
+                })));
+            const polaris = system.addSimpleVehicle(await read("Polaris.json"),
+                await catalog("Polaris", "Polaris_", ["Front_DoubleWishbone", "Rear_TrailingArm",
+                    "Chassis", "BrakeShafts", "Antirollbar", "Wheel", "PitmanArm", "DrivelineSimple"]));
+            const acv = system.addWheeledVehicle(await read("ACV_Vehicle.json"),
+                await catalog("articulated_chassis", "ACV_", ["FrontChassis", "RearChassis",
+                    "Connector", "RigidSuspension", "Wheel", "BrakeSimple", "Driveline2WD"]),
+                { position: [0, 5, 0] });
+            for (let i = 1; i <= 50; i++) {
+                system.applySimpleTorque(polaris.line, 180);
+                system.world.setSteering(acv.steering.actuator, 0.01 * (i / 50) ** 3);
+                system.step(0.0001);
+            }
+            return {
+                spin: polaris.wheels.map(id => system.world.wheelState(id).omega),
+                yaw: system.world.steeringState(acv.steering.actuator).displacement,
+                rearY: system.world.state(acv.rearChassis.body).position[1],
+            };
+        });
+        assert.ok(response.spin.every(rate => rate > 1));
+        assert.ok(Math.abs(response.yaw + Math.PI / 600) < 1e-6);
+        assert.ok(Math.abs(response.rearY - 5) < 0.01);
         // Load the packaged robot through browser fetch and exercise both solvers.
         const error = await page.evaluate(async () => {
             const { parseUrdf, parseCollada, createHydraulic, createShaftCoupledSystem } = await import("./chrono.mjs");

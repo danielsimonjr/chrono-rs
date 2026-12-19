@@ -80,7 +80,7 @@ fn write_steering(data: &mut Vec<f64>, ids: &[usize]) {
 
 // Body count, wheelbase, chassis, prefixed steering and axle records,
 // four wheels, two optional bars and up to two driven axle indices.
-const COMMON: usize = 2 + 23 + (1 + 6) + 2 * (1 + 39) + 4 + 2 * 6 + 2;
+const COMMON: usize = 2 + 23 + (1 + 25) + 2 * (1 + 39) + 4 + 2 * 6 + 2;
 
 fn install<L, B>(
     extra: usize,
@@ -108,6 +108,16 @@ fn install<L, B>(
         match vehicle.steering {
             Steering::Rack(rack) => write_steering(data, &rack_ids(rack)),
             Steering::Pitman(pitman) => write_steering(data, &pitman_ids(pitman)),
+            Steering::Articulated {
+                joint, actuator, ..
+            } => {
+                data.push(25.);
+                write_chassis(
+                    data,
+                    vehicle.rear_chassis.expect("articulated rear chassis"),
+                );
+                data.extend([joint as f64, actuator as f64]);
+            }
         }
         write_axle(data, vehicle.front);
         write_axle(data, vehicle.rear);
@@ -130,7 +140,8 @@ fn install<L, B>(
 }
 
 /// DATA contains total body count, wheelbase, chassis, length-prefixed
-/// steering and axle records, four wheels, four brakes, two anti-roll bars
+/// steering (rack, Pitman or rear chassis plus joint and actuator) and axle
+/// records, four wheels, four brakes, two anti-roll bars
 /// (six IDs per axle, -1 if absent), then driven axle indices.
 /// Use driveline_id for the matching driveline before the next installation.
 #[no_mangle]

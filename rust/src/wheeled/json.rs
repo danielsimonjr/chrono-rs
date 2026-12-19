@@ -1,4 +1,4 @@
-//! Two-axle WheeledVehicle manifests with front steering.
+//! Two-axle WheeledVehicle manifests with front or articulated steering.
 use super::{
     AxleSpec, BrakePart, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, VehicleDefinition,
     VehicleSpec,
@@ -7,7 +7,7 @@ use crate::{
     antiroll::AntirollBarSpec,
     axle::{DoubleSpec, ReducedSpec, RigidAxleSpec, SemiSpec, ThreeLinkSpec},
     brake::{BrakeSpec, SimpleBrakeSpec},
-    chassis::ChassisSpec,
+    chassis::{ChassisSpec, ConnectorSpec},
     driveline::{ShaftSpec, SimpleDriveline},
     math::{Frame, Quat},
     steering::{PitmanSpec, RackSpec},
@@ -45,6 +45,39 @@ fn steering(part: &Object, parts: &BTreeMap<&str, &str>) -> Option<(SteeringSpec
     Some((spec, mount))
 }
 
+fn chassis(part: &Object, parts: &BTreeMap<&str, &str>, omit_contact: bool) -> Option<ChassisSpec> {
+    let mut spec = ChassisSpec::from_json(resolve(part, "Input File", parts)?)?;
+    if omit_contact {
+        spec.has_contact = false;
+    }
+    (!spec.has_contact).then_some(spec)
+}
+
+fn articulation(
+    root: &Object,
+    parts: &BTreeMap<&str, &str>,
+    omit_contact: bool,
+) -> Option<SteeringSpec> {
+    let [part] = root.objects("Rear Chassis")? else {
+        return None;
+    };
+    if root.contains("Steering Subsystems")
+        || !part.only_keys(&["Input File", "Connector Input File", "Chassis Index"])
+        || part.number("Chassis Index")? != -1.
+    {
+        return None;
+    }
+    let rear = chassis(part, parts, omit_contact)?;
+    let connector = ConnectorSpec::from_json(resolve(part, "Connector Input File", parts)?)?;
+    if rear.front.is_none() || !matches!(connector, ConnectorSpec::Articulated { .. }) {
+        return None;
+    }
+    Some(SteeringSpec::Articulated {
+        rear: Box::new(rear),
+        connector,
+    })
+}
+
 fn hub_brake(text: &str) -> Option<SimpleBrakeSpec> {
     let spec = SimpleBrakeSpec::from_json(text)?;
     (!spec.tracked).then_some(spec)
@@ -62,9 +95,12 @@ fn axle<B>(
     part: &Object,
     parts: &BTreeMap<&str, &str>,
     front: bool,
+    articulated: bool,
     brake: fn(&str) -> Option<B>,
 ) -> Option<AxleSpec<B>> {
+    let steered = front && !articulated;
     if !part.only_keys(&[
+        "Chassis Index",
         "Suspension Input File",
         "Suspension Location",
         "Antirollbar Input File",
@@ -74,14 +110,18 @@ fn axle<B>(
         "Right Wheel Input File",
         "Left Brake Input File",
         "Right Brake Input File",
-    ]) || part.contains("Steering Index") != front
-        || (front && part.number("Steering Index")? != 0.)
+    ]) || part.contains("Steering Index") != steered
+        || (steered && part.number("Steering Index")? != 0.)
+        || part.contains("Chassis Index") != articulated
+        || (articulated && part.number("Chassis Index")? != if front { -1. } else { 0. })
     {
         return None;
     }
     let input = |key| resolve(part, key, parts);
     let text = input("Suspension Input File")?;
-    let suspension = if let Some(double) = DoubleSpec::from_json(text) {
+    let suspension = if articulated {
+        SuspensionSpec::Rigid(RigidAxleSpec::from_json(text)?)
+    } else if let Some(double) = DoubleSpec::from_json(text) {
         SuspensionSpec::Double(Box::new(double))
     } else if let Some(reduced) = ReducedSpec::from_json(text) {
         SuspensionSpec::Reduced(Box::new(reduced))
@@ -144,7 +184,7 @@ impl VehicleSpec {
                 let line = ShaftSpec::from_json(file)?;
                 Some((line, line.wheel_count()))
             },
-            false,
+            LineKind::Shaft,
         )
     }
 }
@@ -173,9 +213,14 @@ impl SimpleVehicleSpec {
                 };
                 Some((line, 4))
             },
-            true,
+            LineKind::Simple,
         )
     }
+}
+
+enum LineKind {
+    Shaft,
+    Simple,
 }
 
 impl<D, B> VehicleDefinition<D, B> {
@@ -185,7 +230,7 @@ impl<D, B> VehicleDefinition<D, B> {
         omit_contact: bool,
         brake: fn(&str) -> Option<B>,
         driveline: fn(&str) -> Option<(D, usize)>,
-        allow_spacing_fallback: bool,
+        kind: LineKind,
     ) -> Option<Self> {
         let root = Object::parse_vehicle(text)?;
         if root.part()? != ("Vehicle", "WheeledVehicle")
@@ -194,6 +239,7 @@ impl<D, B> VehicleDefinition<D, B> {
                 "Template",
                 "Name",
                 "Chassis",
+                "Rear Chassis",
                 "Axles",
                 "Steering Subsystems",
                 "Driveline",
@@ -204,9 +250,9 @@ impl<D, B> VehicleDefinition<D, B> {
         {
             return None;
         }
-        if root.number_or("Minimum Turning Radius", 1.)? <= 0.
-            || root.number_or("Maximum Steering Angle (deg)", 1.)? <= 0.
-        {
+        let articulated = root.contains("Rear Chassis");
+        let allow_spacing_fallback = matches!(kind, LineKind::Simple);
+        if root.number_or("Minimum Turning Radius", 1.)? <= 0. {
             return None;
         }
         let base = root.object("Chassis")?;
@@ -216,25 +262,38 @@ impl<D, B> VehicleDefinition<D, B> {
         {
             return None;
         }
-        let mut chassis = ChassisSpec::from_json(resolve(base, "Input File", parts)?)?;
-        if omit_contact {
-            chassis.has_contact = false;
-        }
-        if chassis.driver.is_none() || chassis.has_contact {
-            return None;
-        }
-        let [mounting] = root.objects("Steering Subsystems")? else {
-            return None;
+        let chassis = chassis(base, parts, omit_contact)?;
+        chassis.driver?;
+        let (steering, mount) = if articulated {
+            // The connector, not a steering subsystem, defines the yaw limit.
+            if matches!(kind, LineKind::Simple)
+                || root.number_or("Maximum Steering Angle (deg)", 0.)? != 0.
+            {
+                return None;
+            }
+            (articulation(&root, parts, omit_contact)?, Frame::IDENTITY)
+        } else {
+            if root.number_or("Maximum Steering Angle (deg)", 1.)? <= 0. {
+                return None;
+            }
+            let [mounting] = root.objects("Steering Subsystems")? else {
+                return None;
+            };
+            steering(mounting, parts)?
         };
-        let (steering, mount) = steering(mounting, parts)?;
         let [front, rear] = root.objects("Axles")? else {
             return None;
         };
         let axles = [
-            axle(front, parts, true, brake)?,
-            axle(rear, parts, false, brake)?,
+            axle(front, parts, true, articulated, brake)?,
+            axle(rear, parts, false, articulated, brake)?,
         ];
-        let spacing = axles[0].location.x - axles[1].location.x;
+        // Compare suspension mounts in the main chassis frame at zero yaw.
+        let rear_origin = match &steering {
+            SteeringSpec::Articulated { rear, .. } => chassis.rear.x - rear.front?.x,
+            _ => 0.,
+        };
+        let spacing = axles[0].location.x - (rear_origin + axles[1].location.x);
         // Polaris defines both suspension origins at X=0. Its hardpoints
         // separate the wheels, while Chrono reports a zero fallback wheelbase.
         if !spacing.is_finite() || spacing < 0. || (spacing == 0. && !allow_spacing_fallback) {
@@ -405,6 +464,116 @@ mod tests {
         ($($name:literal),+ $(,)?) => {
             BTreeMap::from([$(($name, include_str!(concat!("../../../data/vehicle/",$name)))),+])
         };
+    }
+
+    const ACV: &str = include_str!("../../../data/vehicle/articulated_chassis/ACV_Vehicle.json");
+
+    fn articulated_parts() -> BTreeMap<&'static str, &'static str> {
+        files!(
+            "articulated_chassis/ACV_FrontChassis.json",
+            "articulated_chassis/ACV_RearChassis.json",
+            "articulated_chassis/ACV_Connector.json",
+            "articulated_chassis/ACV_RigidSuspension.json",
+            "articulated_chassis/ACV_Wheel.json",
+            "articulated_chassis/ACV_BrakeSimple.json",
+            "articulated_chassis/ACV_Driveline2WD.json",
+        )
+    }
+
+    #[test]
+    fn articulated_vehicle_resolves_pivot_and_preserves_declared_wheelbase() {
+        let mut files = articulated_parts();
+        let spec = VehicleSpec::from_json(ACV, &files).unwrap();
+        assert_eq!(spec.mount, Frame::IDENTITY);
+        assert_eq!(spec.driven, [0]);
+        assert_eq!(spec.wheelbase, 1.);
+        let SteeringSpec::Articulated { rear, connector } = spec.steering else {
+            panic!("expected an articulated vehicle");
+        };
+        assert_eq!(
+            connector,
+            ConnectorSpec::Articulated {
+                max_angle: 30f64.to_radians()
+            }
+        );
+        assert_eq!(spec.chassis.rear.x - rear.front.unwrap().x, -2.);
+        assert!(spec
+            .axles
+            .iter()
+            .all(|a| a.bar.is_none() && matches!(a.suspension, SuspensionSpec::Rigid(_))));
+        let key = "articulated_chassis/ACV_Driveline2WD.json";
+        let all = ACV.replace("[ 0 ]", "[ 0, 1 ]");
+        files.insert(
+            key,
+            include_str!("../../../data/vehicle/hmmwv/driveline/HMMWV_Driveline4WD.json"),
+        );
+        assert_eq!(VehicleSpec::from_json(&all, &files).unwrap().driven, [0, 1]);
+        files.insert(
+            key,
+            include_str!("../../../data/vehicle/hmmwv/driveline/HMMWV_DrivelineSimple.json"),
+        );
+        assert!(SimpleVehicleSpec::from_json(&all, &files).is_none());
+    }
+
+    #[test]
+    fn articulated_mounts_and_connector_must_match_roles() {
+        let mut files = articulated_parts();
+        for bad in [
+            ACV.replacen(r#""Chassis Index": -1"#, r#""Chassis Index": 0"#, 1),
+            ACV.replace("-1, // attached to main chassis", "0,"),
+            ACV.replace(r#""Chassis Index": 0,"#, r#""Chassis Index": -1,"#),
+            ACV.replace(r#""Chassis Index": 0,"#, ""),
+            ACV.replace(r#""Rear Chassis": ["#, r#""Rear Chassis": [{},"#),
+            ACV.replacen('{', r#"{"Steering Subsystems":[{}],"#, 1),
+            ACV.replace(
+                r#""Maximum Steering Angle (deg)": 0"#,
+                r#""Maximum Steering Angle (deg)": 2"#,
+            ),
+            ACV.replace(
+                r#""Suspension Input File":"#,
+                r#""Steering Index":0,"Suspension Input File":"#,
+            ),
+            ACV.replace(
+                r#""Suspension Input File":"#,
+                r#""Antirollbar Location":[0,0,0],"Suspension Input File":"#,
+            ),
+            ACV.replace("ACV_RearChassis.json", "ACV_FrontChassis.json"),
+        ] {
+            assert_ne!(bad, ACV);
+            assert!(VehicleSpec::from_json(&bad, &files).is_none(), "{bad}");
+        }
+        let connector = "articulated_chassis/ACV_Connector.json";
+        let original = files
+            .insert(
+                connector,
+                r#"{"Type":"ChassisConnector","Template":"ChassisConnectorHitch","Name":"Hitch"}"#,
+            )
+            .unwrap();
+        assert!(VehicleSpec::from_json(ACV, &files).is_none());
+        files.insert(connector, original);
+        files.insert(
+            "articulated_chassis/ACV_RigidSuspension.json",
+            fmi!("DoubleWishboneRear.json"),
+        );
+        assert!(VehicleSpec::from_json(ACV, &files).is_none());
+    }
+
+    #[test]
+    fn articulated_contact_opt_out_applies_to_both_bodies() {
+        for key in [
+            "articulated_chassis/ACV_FrontChassis.json",
+            "articulated_chassis/ACV_RearChassis.json",
+        ] {
+            let mut files = articulated_parts();
+            let contact = files[key].replacen('{', r#"{"Contact":{},"#, 1);
+            files.insert(key, &contact);
+            assert!(VehicleSpec::from_json(ACV, &files).is_none());
+            let spec = VehicleSpec::from_json_without_contact(ACV, &files).unwrap();
+            assert!(!spec.chassis.has_contact);
+            assert!(
+                matches!(spec.steering, SteeringSpec::Articulated{rear,..} if !rear.has_contact)
+            );
+        }
     }
 
     const POLARIS: &str = include_str!("../../../data/vehicle/Polaris/Polaris.json");

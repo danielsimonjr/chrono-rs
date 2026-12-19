@@ -78,7 +78,7 @@ const manifests = [
     ...["", "_4WD", "_balanced", "_bushings", "_mapShock"].map(s => `hmmwv/vehicle/HMMWV_Vehicle${s}.json`),
     ...["DoubleWishbones", "RigidPinnedAxle", "RigidSuspension", "DoubleWishbones_ARB", "ThreeLinkIRS",
         "SemiTrailingArm"].map(s => `generic/vehicle/Vehicle_${s}.json`),
-    "VW_microbus/json/van_Vehicle.json",
+    "VW_microbus/json/van_Vehicle.json", "articulated_chassis/ACV_Vehicle.json",
     "fmi/wheeled_vehicle/Vehicle.json", "fmi/wheeled_vehicle_ptrain/Vehicle.json",
     "Nissan_Patrol/json/suv_Vehicle.json", "audi/json/audi_Vehicle.json", "sedan/vehicle/Sedan_Vehicle.json",
 ];
@@ -88,7 +88,8 @@ async function vehicleParts(file) {
     // The FMI catalogs live beside their manifests. Keep keys exactly as written.
     const folder = file.startsWith("fmi/") ? join(root, dirname(file)) : root;
     const parts = Object.create(null);
-    for (const part of [spec.Chassis, ...spec.Axles, ...spec["Steering Subsystems"], spec.Driveline]) {
+    for (const part of [spec.Chassis, ...(spec["Rear Chassis"] ?? []), ...spec.Axles,
+                        ...(spec["Steering Subsystems"] ?? []), spec.Driveline]) {
         for (const [key, name] of Object.entries(part)) {
             if (key.endsWith("Input File")) parts[name] ??= await readFile(join(folder, name), "utf8");
         }
@@ -103,6 +104,17 @@ for (const file of manifests) {
     world.addBody({ fixed: true });
     train.addShaft({ inertia: 1 });
     const options = {};
+    const articulated = !!spec["Rear Chassis"];
+    if (articulated) {
+        const before = sim.checkpoint();
+        const connector = spec["Rear Chassis"][0]["Connector Input File"];
+        const bad = structuredClone(spec);
+        bad.Axles[1]["Chassis Index"] = 1;
+        assert.throws(() => sim.addWheeledVehicle(text, { ...parts, [connector]: "{}" }), RangeError);
+        assert.throws(() => sim.addWheeledVehicle(JSON.stringify(bad), parts), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+        options.position = [2, 3, 0.4];
+    }
     if (file.startsWith("VW_microbus/")) {
         const before = sim.checkpoint();
         assert.throws(() => sim.addWheeledVehicle(text, parts), RangeError);
@@ -121,10 +133,12 @@ for (const file of manifests) {
             assert.deepEqual(sim.checkpoint(), before);
         }
         options.position = [2, 3, 0.466];
+        options.tire = await readFile(join(root, "hmmwv/tire/HMMWV_FialaTire.json"), "utf8");
+    }
+    if (articulated || file === manifests[0]) {
         options.rotation = [Math.SQRT1_2, 0, 0, Math.SQRT1_2];
         options.speed = 1;
         options.spin = [1, 2, 3, 4];
-        options.tire = await readFile(join(root, "hmmwv/tire/HMMWV_FialaTire.json"), "utf8");
     }
     const model = sim.addWheeledVehicle(text, parts, options);
     const { chassis, steering, front, rear, wheels, brakes, line, wheelbase, driven } = model;
@@ -153,12 +167,40 @@ for (const file of manifests) {
         assert.equal(world.brakeState(brakes[i]).modulation, 0, file);
         assert.equal(state.depth > 0, !!options.tire, file);
     }
+    if (articulated) {
+        const { rearChassis } = model;
+        assert.equal(rearChassis.driver, null);
+        assert.notEqual(rearChassis.body, chassis.body);
+        assert.equal(steering.link, rearChassis.body);
+        assert.ok(Number.isInteger(steering.joint) && steering.joint !== steering.actuator);
+        const hitch = world.pointToWorld(chassis.body, chassis.rear);
+        const mounted = world.pointToWorld(rearChassis.body, rearChassis.front);
+        [2, 2, 0.5].forEach((x, i) => {
+            assert.ok(Math.abs(hitch[i] - x) < 1e-10);
+            assert.ok(Math.abs(mounted[i] - x) < 1e-10);
+        });
+        // The declared 1 m wheelbase excludes the 2 m between the chassis origins.
+        assert.ok(Math.abs(world.state(front.spindles[0]).position[1] - 3.5) < 1e-10);
+        assert.ok(Math.abs(world.state(rear.spindles[0]).position[1] - 0.5) < 1e-10);
+        assert.ok(Math.abs(world.state(rearChassis.body).velocity[1] - options.speed) < 1e-10);
+        world.setSteering(steering.actuator, 0.001);
+    } else {
+        assert.equal(model.rearChassis, undefined);
+    }
     const replay = await createShaftCoupledSystem(wasm);
     replay.restore(sim.checkpoint());
     for (const system of [sim, replay]) {
         system.train.setTorque(line.drive, 10);
         system.step(0.0001);
         assert.equal(system.spindleTorques(line).length, 2 * driven.length, file);
+    }
+    if (articulated) {
+        const yaw = id => {
+            const [x, y] = world.directionToWorld(id, [1, 0, 0]);
+            return Math.atan2(y, x);
+        };
+        const relative = yaw(model.rearChassis.body) - yaw(chassis.body);
+        assert.ok(Math.abs(relative + 0.001 * Math.PI / 6) < 1e-8);
     }
     assert.deepEqual(replay.checkpoint(), sim.checkpoint(), file);
 }

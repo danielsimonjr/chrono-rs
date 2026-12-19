@@ -158,6 +158,10 @@ function chassisHandles(data) {
         front: data[16] ? data.slice(17, 20) : null, rear: data.slice(20, 23) };
 }
 
+function rearChassisHandles(data) {
+    return { chassis: chassisHandles(data), joint: data[23], actuator: data[24] < 0 ? null : data[24] };
+}
+
 function rackHandles([link, guide, actuator]) {
     return { link, guide, actuator };
 }
@@ -284,7 +288,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(size === 25);
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies++;
-            return { chassis: chassisHandles(data), joint: data[23], actuator: data[24] < 0 ? null : data[24] };
+            return rearChassisHandles(data);
         },
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box, capsule } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
@@ -2109,7 +2113,15 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         }
         const record = () => take(data[offset++]);
         const ids = record();
-        const steering = ids.length === 3 ? rackHandles(ids) : pitmanHandles(ids);
+        let steering, rearChassis;
+        if (ids.length === 25) {
+            // An articulated vehicle steers at the joint between its two chassis bodies.
+            const connector = rearChassisHandles(ids);
+            rearChassis = connector.chassis;
+            steering = { link: rearChassis.body, joint: connector.joint, actuator: connector.actuator };
+        } else {
+            steering = ids.length === 3 ? rackHandles(ids) : pitmanHandles(ids);
+        }
         const front = axleHandles(record());
         const rear = axleHandles(record());
         const wheels = take(4);
@@ -2126,7 +2138,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             line = readDriveline();
         }
         const driven = data.slice(offset);
-        return { chassis, steering, front, rear, wheels, brakes, bars, line, wheelbase, driven };
+        const vehicle = { chassis, steering, front, rear, wheels, brakes, bars, line, wheelbase, driven };
+        if (rearChassis) vehicle.rearChassis = rearChassis;
+        return vehicle;
     }
     function simpleArgs(line) {
         const ids = axleIds(line?.axles, 4);

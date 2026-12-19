@@ -9,7 +9,7 @@ use crate::{
         SemiSpec, ThreeLinkAxle, ThreeLinkSpec,
     },
     brake::{BrakeSpec, ShaftBrake, SimpleBrakeSpec},
-    chassis::{Chassis, ChassisSpec},
+    chassis::{Chassis, ChassisSpec, ConnectorSpec},
     coupled::Couplings,
     driveline::{ShaftDriveline, ShaftSpec},
     math::{Frame, Quat, Vec3},
@@ -51,6 +51,11 @@ pub type SimpleVehicle = VehicleAssembly<SimpleDrive, WheelBrake>;
 pub enum SteeringSpec {
     Rack(RackSpec),
     Pitman(Box<PitmanSpec>),
+    /// A steerable connector between two rigid chassis sections.
+    Articulated {
+        rear: Box<ChassisSpec>,
+        connector: ConnectorSpec,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -62,7 +67,7 @@ pub enum SuspensionSpec {
     Semi(Box<SemiSpec>),
 }
 
-/// The suspension origin is in the vehicle reference frame. Wheel and
+/// The suspension origin is relative to its supporting chassis. Wheel and
 /// brake pairs are left first.
 #[derive(Clone, Debug)]
 pub struct AxleSpec<B = SimpleBrakeSpec> {
@@ -74,12 +79,12 @@ pub struct AxleSpec<B = SimpleBrakeSpec> {
     pub brakes: [B; 2],
 }
 
-/// A free chassis with front steering, two axles and a selected driveline.
+/// A free vehicle with front or articulated steering and two axles.
 #[derive(Clone, Debug)]
 pub struct VehicleDefinition<D, B> {
     pub chassis: ChassisSpec,
     pub steering: SteeringSpec,
-    /// Steering mount in the vehicle reference frame.
+    /// Steering mount in the vehicle frame. Articulated steering uses identity.
     pub mount: Frame,
     pub axles: [AxleSpec<B>; 2],
     pub line: D,
@@ -95,6 +100,12 @@ pub struct VehicleDefinition<D, B> {
 pub enum Steering {
     Rack(Rack),
     Pitman(PitmanArm),
+    /// The steered link is the rear chassis body.
+    Articulated {
+        link: usize,
+        joint: usize,
+        actuator: usize,
+    },
 }
 
 impl Steering {
@@ -102,6 +113,7 @@ impl Steering {
         match self {
             Self::Rack(r) => r.link,
             Self::Pitman(p) => p.link,
+            Self::Articulated { link, .. } => link,
         }
     }
 
@@ -110,6 +122,7 @@ impl Steering {
         match self {
             Self::Rack(r) => r.actuator,
             Self::Pitman(p) => p.actuator,
+            Self::Articulated { actuator, .. } => actuator,
         }
     }
 }
@@ -171,6 +184,8 @@ impl Axle {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VehicleAssembly<L, H> {
     pub chassis: Chassis,
+    /// Rear section of a vehicle steered by its chassis connector.
+    pub rear_chassis: Option<Chassis>,
     pub steering: Steering,
     pub front: Axle,
     pub rear: Axle,
@@ -259,7 +274,10 @@ impl SimpleVehicleSpec {
         speed: f64,
         spin: [f64; 4],
     ) -> Option<SimpleVehicle> {
-        if self.driven != [0, 1] || self.wheelbase < 0. {
+        if self.driven != [0, 1]
+            || self.wheelbase < 0.
+            || matches!(self.steering, SteeringSpec::Articulated { .. })
+        {
             return None;
         }
         self.assemble(
@@ -337,13 +355,39 @@ impl<D, B> VehicleDefinition<D, B> {
         }
         let body = chassis.body;
         let mount = chassis.reference * Frame::new(self.mount.position, self.mount.rotation);
+        let mut rear_chassis = None;
         let steering = match &self.steering {
             SteeringSpec::Rack(s) => Steering::Rack(s.install(&mut scene, body, mount)?),
             SteeringSpec::Pitman(s) => Steering::Pitman(s.install(&mut scene, body, mount)?),
+            SteeringSpec::Articulated { rear, connector } => {
+                if self.mount != Frame::IDENTITY
+                    || self.axles.iter().any(|a| {
+                        a.bar.is_some() || !matches!(a.suspension, SuspensionSpec::Rigid(_))
+                    })
+                {
+                    return None;
+                }
+                let attached = rear.attach(&mut scene, &chassis, *connector)?;
+                if attached.chassis.reference.rotation != Quat::IDENTITY {
+                    return None;
+                }
+                rear_chassis = Some(attached.chassis);
+                Steering::Articulated {
+                    link: attached.chassis.body,
+                    joint: attached.joint,
+                    actuator: attached.actuator?,
+                }
+            }
         };
-        let mut install_axle = |index: usize, rates, link| {
+        let mut install_axle = |index: usize, rates, link: Option<usize>| {
             let spec = &self.axles[index];
-            let origin = chassis.reference.transform_point(spec.location);
+            let support = if index == 0 {
+                chassis
+            } else {
+                rear_chassis.unwrap_or(chassis)
+            };
+            let body = support.body;
+            let origin = support.reference.transform_point(spec.location);
             Some(match &spec.suspension {
                 SuspensionSpec::Three(s) if index == 1 => Axle::Three(Box::new(s.install(
                     &mut scene,
@@ -361,7 +405,7 @@ impl<D, B> VehicleDefinition<D, B> {
                     origin,
                     rates,
                 )?)),
-                SuspensionSpec::Rigid(s) if index == 1 => Axle::Rigid(s.install(
+                SuspensionSpec::Rigid(s) if link.is_none() => Axle::Rigid(s.install(
                     &mut scene,
                     &mut shafts,
                     &mut links,
@@ -392,7 +436,8 @@ impl<D, B> VehicleDefinition<D, B> {
                 )?)),
             })
         };
-        let front = install_axle(0, [spin[0], spin[1]], Some(steering.link()))?;
+        let tie_rod = rear_chassis.is_none().then_some(steering.link());
+        let front = install_axle(0, [spin[0], spin[1]], tie_rod)?;
         let rear = install_axle(1, [spin[2], spin[3]], None)?;
         let axles = [&front, &rear];
         let (line, brakes) = drive(&mut scene, &mut shafts, &mut links, body, axles)?;
@@ -416,6 +461,7 @@ impl<D, B> VehicleDefinition<D, B> {
         }
         let vehicle = VehicleAssembly {
             chassis,
+            rear_chassis,
             steering,
             front,
             rear,

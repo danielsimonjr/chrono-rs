@@ -92,6 +92,8 @@ jobs:
           (cd .. && cargo run --locked --example steering -- steering.bin steering.csv)
           node articulated.mjs chrono_rs.wasm ../articulated.bin > ../articulated.csv
           (cd .. && cargo run --locked --example articulated -- articulated.bin articulated.csv)
+          node acv.mjs chrono_rs.wasm ../acv.bin > ../acv.csv
+          (cd .. && cargo run --locked --example acv -- acv.bin acv.csv)
           node pitman.mjs chrono_rs.wasm ../pitman.bin > ../pitman.csv
           (cd .. && cargo run --locked --example pitman -- pitman.bin pitman.csv)
           node hmmwv-reduced.mjs chrono_rs.wasm ../hmmwv.bin > ../hmmwv.csv

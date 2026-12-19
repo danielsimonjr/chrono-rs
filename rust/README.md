@@ -11,6 +11,7 @@ rustup target add wasm32-unknown-unknown
 cargo test --locked
 cargo build --locked --release --target wasm32-unknown-unknown
 node rust/web/test.mjs
+node rust/tests/vehicle_files.mjs
 cargo doc --no-deps
 ```
 
@@ -691,11 +692,39 @@ system.step(0.00025);
 
 - Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to all four wheels.
 - The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. `wheelbase` is the declared distance in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
-- Supported manifests use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, double wishbones in front, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full wishbones. The rear can also use a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
+- Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, double wishbones in front, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full wishbones. The rear can also use a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
 - For a chassis file with a collision mesh, explicitly pass `omitContact: true` to ignore the chassis geometry, as in the VW bus fixture. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
 - Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::VehicleSpec::from_json(manifest, &parts)`. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
 
 Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
+
+### Articulated vehicles with two rigid axles
+
+The same `addWheeledVehicle` loader can attach a single rear chassis to the main chassis. In the ACV manifest the front axle belongs to chassis index -1 and the rear axle to index 0. Each suspension origin is relative to its own section. The declared `wheelbase` is 1 m. The two chassis origins are 2 m apart, so the spindle centers on the same side are 3 m apart at zero yaw.
+
+```js
+const system = await createShaftCoupledSystem(source);
+async function read(name) {
+    const response = await fetch("./ACV_" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+}
+const names = ["FrontChassis", "RearChassis", "Connector", "RigidSuspension",
+               "Wheel", "BrakeSimple", "Driveline2WD"];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`articulated_chassis/ACV_${name}.json`, await read(name)])));
+const car = system.addWheeledVehicle(await read("Vehicle"), parts);
+system.train.setTorque(car.line.drive, 60);
+for (let i = 1; i <= 120; i++) {
+    system.world.setSteering(car.steering.actuator, 0.25 * Math.sin(Math.PI * i / 240) ** 3);
+    system.step(0.001);
+}
+const yaw = system.world.steeringState(car.steering.actuator).displacement;
+```
+
+The connector sets the steering limit to 30°. At quarter input the rear chassis rotates clockwise by 7.5° relative to the front. Use `car.rearChassis` for its body and local mounts, `car.steering.joint` for the hinge and `car.steering.actuator` for the prescribed angle. Native Rust returns `car.rear_chassis` and `wheeled::Steering::Articulated` from `VehicleSpec::install`.
+
+Run `node acv.mjs chrono_rs.wasm acv.bin > acv.csv` in the package to sweep the joint while driving the front wheels in zero gravity. Check the hitch gap, wheel speeds and differential torques in native Rust with `cargo run --locked --example acv -- path/to/acv.bin path/to/acv.csv`.
 
 ### Simple driveline vehicles
 
@@ -1801,7 +1830,14 @@ Run `node test.mjs chrono_rs.wasm` from the unpacked binary distribution to veri
 
 ## Rust users
 
-Add a path dependency on the repository's `rust` directory, then use the native API directly.
+In a separate Cargo project next to a checkout named `chrono_rs`, add the following dependency to `Cargo.toml`. Adjust the path for the directory where you unpacked the source. Keep the adjacent `data` directory in place for the files embedded at compile time.
+
+```toml
+[dependencies]
+chrono_rs = { path = "../chrono_rs/rust" }
+```
+
+For a first simulation, put this in `src/main.rs` and run `cargo run`.
 
 ```rust
 use chrono_rs::{math::Vec3, physics::{Body, System}};
@@ -1830,7 +1866,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Two-axle vehicle manifests with shaft or simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Single and articulated two-axle vehicles from manifests, shaft and simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 
