@@ -27,65 +27,11 @@ GJK-EPA collision solver by Nathanael Presson, 2008
 //! The final EPA face (and therefore the torque arm) depends on rounding,
 //! support ties and traversal order. Retain Bullet's single precision here.
 
+use super::super::scalar::V;
 use crate::math::{Frame, Vec3};
 
 const ACCURACY: f32 = 1e-4;
 const PLANE_EPS: f32 = 1e-5;
-
-#[derive(Clone, Copy, Debug, Default)]
-struct V(f32, f32, f32);
-impl std::ops::Add for V {
-    type Output = Self;
-    fn add(self, v: Self) -> Self {
-        V(self.0 + v.0, self.1 + v.1, self.2 + v.2)
-    }
-}
-
-impl std::ops::Sub for V {
-    type Output = Self;
-    fn sub(self, v: Self) -> Self {
-        V(self.0 - v.0, self.1 - v.1, self.2 - v.2)
-    }
-}
-
-impl std::ops::Neg for V {
-    type Output = Self;
-    fn neg(self) -> Self {
-        V(-self.0, -self.1, -self.2)
-    }
-}
-
-impl std::ops::Mul<f32> for V {
-    type Output = Self;
-    fn mul(self, t: f32) -> Self {
-        V(self.0 * t, self.1 * t, self.2 * t)
-    }
-}
-
-impl V {
-    fn narrow(p: Vec3) -> Self {
-        V(p.x as f32, p.y as f32, p.z as f32)
-    }
-    fn dot(self, v: V) -> f32 {
-        self.0 * v.0 + self.1 * v.1 + self.2 * v.2
-    }
-    fn cross(self, v: V) -> V {
-        V(
-            self.1 * v.2 - self.2 * v.1,
-            self.2 * v.0 - self.0 * v.2,
-            self.0 * v.1 - self.1 * v.0,
-        )
-    }
-    fn sq(self) -> f32 {
-        self.dot(self)
-    }
-    fn len(self) -> f32 {
-        self.sq().sqrt()
-    }
-    fn unit(self) -> V {
-        self * self.len().recip()
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Sample {

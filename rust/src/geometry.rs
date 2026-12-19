@@ -9,10 +9,13 @@ mod capsule_box;
 mod capsule_pair;
 mod convex;
 mod cylinder;
+mod manifold;
 mod mesh;
 mod pair;
+mod scalar;
 pub use capsule::Capsule;
 pub use cylinder::Cylinder;
+pub use manifold::{ManifoldPoint, RefreshedPoint};
 pub use mesh::CollisionMesh;
 pub(crate) use pair::Primitive;
 

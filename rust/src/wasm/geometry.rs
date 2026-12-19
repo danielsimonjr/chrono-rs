@@ -1,6 +1,11 @@
 //! An instance owns its text input and output arrays. The JS wrapper copies
 //! each array before any further Wasm operation can grow linear memory.
-use crate::{curve::BezierCurve, math::Vec3, surface::TriangleMesh};
+use crate::{
+    curve::BezierCurve,
+    geometry::ManifoldPoint,
+    math::{Frame, Quat, Vec3},
+    surface::TriangleMesh,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -73,6 +78,65 @@ pub extern "C" fn input_buffer(len: usize) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn output_buffer() -> *const f64 {
     DATA.with_borrow(|data| data.as_ptr())
+}
+
+// DATA holds point A, point B, the world normal on B and two poses
+// (position and wxyz). Keep the original unit vectors for threshold tests.
+fn manifold_input(data: &[f64]) -> Option<(Frame, Frame, [Vec3; 3])> {
+    if data.len() != 23 {
+        return None;
+    }
+    let xyz = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
+    let frame = |i: usize| Frame {
+        position: xyz(i),
+        rotation: Quat::new(data[i + 3], data[i + 4], data[i + 5], data[i + 6]),
+    };
+    Some((frame(9), frame(16), [xyz(0), xyz(3), xyz(6)]))
+}
+
+#[no_mangle]
+pub extern "C" fn manifold_point_from_world() -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some((a, b, [point_a, point_b, normal])) = manifold_input(data) else {
+            return 0;
+        };
+        let Some(point) = ManifoldPoint::from_world(a, b, point_a, point_b, normal) else {
+            return 0;
+        };
+        data.clear();
+        for v in [point.local_a, point.local_b, point.normal_on_b] {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn refresh_manifold_point(threshold: f64, report_margin: f64) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some((a, b, [local_a, local_b, normal_on_b])) = manifold_input(data) else {
+            return 0;
+        };
+        let point = ManifoldPoint {
+            local_a,
+            local_b,
+            normal_on_b,
+        };
+        let Some(result) = point.refresh(a, b, threshold, report_margin) else {
+            return 0;
+        };
+        data.clear();
+        for v in [result.point_a, result.point_b] {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.extend([
+            result.distance,
+            result.transverse_squared,
+            f64::from(result.retained),
+            f64::from(result.reported),
+        ]);
+        data.len()
+    })
 }
 
 #[no_mangle]

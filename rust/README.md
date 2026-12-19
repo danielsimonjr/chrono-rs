@@ -294,6 +294,22 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 
 Run `node mesh-contact.mjs chrono_rs.wasm mesh-contact.bin > mesh-contact.csv` in the example package to roll a sphere along a six-panel channel. Compare all 41 samples and the restart from the source tree with `cargo run --locked --example mesh_contact -- path/to/mesh-contact.bin path/to/mesh-contact.csv`.
 
+### Refreshing a cached contact
+
+Use `geometry::ManifoldPoint::from_world` and `refresh` or the corresponding Wasm queries to replay a single Bullet contact. Pass the collision frames in manifold order. The unit normal points from B toward A and stays in world axes. Positions, the breaking threshold and the sum of both safe margins are in metres.
+
+```js
+const a = { position: [0, 0, 0] };
+const b = { position: [0, 0, 1] };
+const cached = world.manifoldPointFromWorld(
+    [0, 0, 0.49], [0, 0, 0.5], [0, 0, 1], a, b);
+const moved = { position: [0.002, 0, 1] };
+const hit = world.refreshManifoldPoint(cached, a, moved, 0.005, 0);
+console.log(hit.distance, hit.transverseSquared, hit.retained, hit.reported);
+```
+
+The cache stores `localA`, `localB` and `normalOnB`. Refresh returns the new world points, signed normal distance and squared sideways displacement. Bullet retains a point when both normal distance and sideways displacement are at most the breaking threshold. Chrono reports a retained contact only when its signed distance is strictly below the combined safe margin. A zero threshold can discard a penetrating contact due to single-precision rounding. Supply the original witness coordinates and normal for replay. These queries leave the system and its normal collision detection unchanged.
+
 ### Mesh-to-mesh collision
 
 By default, give one or both meshes a nonnegative `sweepRadius` in metres. The triangle winding defines the outward face for this query. Orient the faces toward each other. A positive gap smaller than the sum of the radii produces a negative contact depth. Two zero-radius surfaces can pass through each other without a contact. Each triangle pair retains up to four contacts. A shared edge can contribute contacts from both of its triangles. Prefer two positive radii when comparing with Bullet. With only one positive radius, Rust retains contacts that Bullet can drop due to roundoff during zero-tolerance refresh. Use small enough timesteps to resolve the contact band before the underlying triangles cross.

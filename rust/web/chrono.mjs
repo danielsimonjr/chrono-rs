@@ -283,6 +283,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         const { p, q, rest } = poseFields(frame);
         check(Object.keys(rest).length === 0 && wasm.set_body_reference?.(id(body), kind, ...p, ...q));
     }
+    function manifoldPose(frame) {
+        // Accept state() and movingFrame() snapshots as well as bare poses.
+        const { p, q, rest } = poseFields(frame);
+        for (const field of Object.keys(rest)) {
+            check(["velocity", "angularVelocity", "acceleration", "angularAcceleration"].includes(field));
+        }
+        return [p, q];
+    }
+    function manifoldInput(pointA, pointB, normalOnB, a, b) {
+        writeVectors(wasm, wasm.mesh_values, vector(pointA), vector(pointB), vector(normalOnB),
+            ...manifoldPose(a), ...manifoldPose(b));
+    }
     function transformFrame(body, kind, frame) {
         check(typeof wasm.moving_frame === "function");
         const { p, q, rest } = poseFields(frame);
@@ -765,6 +777,26 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof wasm.scm_stats === "function" && wasm.scm_stats() === 3);
             const [hits, patches, active] = geometryResult(wasm, 3);
             return { hits, patches, active };
+        },
+        // A cached point has two body-local anchors and a world-space normal
+        // pointing from B toward A. Neither query changes the simulation.
+        manifoldPointFromWorld(pointA, pointB, normalOnB, a, b) {
+            check(typeof wasm.manifold_point_from_world === "function");
+            manifoldInput(pointA, pointB, normalOnB, a, b);
+            check(wasm.manifold_point_from_world() === 9);
+            const data = Array.from(geometryResult(wasm, 9));
+            return { localA: data.slice(0, 3), localB: data.slice(3, 6), normalOnB: data.slice(6, 9) };
+        },
+        refreshManifoldPoint(point, a, b, threshold, reportMargin) {
+            check(typeof wasm.refresh_manifold_point === "function" && Number.isFinite(threshold) &&
+                Number.isFinite(reportMargin) && Object.prototype.toString.call(point) === "[object Object]");
+            const { localA, localB, normalOnB, ...unknown } = point;
+            check(Object.keys(unknown).length === 0);
+            manifoldInput(localA, localB, normalOnB, a, b);
+            check(wasm.refresh_manifold_point(threshold, reportMargin) === 10);
+            const data = Array.from(geometryResult(wasm, 10));
+            return { pointA: data.slice(0, 3), pointB: data.slice(3, 6), distance: data[6],
+                transverseSquared: data[7], retained: Boolean(data[8]), reported: Boolean(data[9]) };
         },
         contacts() {
             const count = wasm.contact_geometry();

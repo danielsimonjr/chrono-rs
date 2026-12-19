@@ -224,7 +224,29 @@ Rigid systems and URDF link contacts apply mesh sweep to cylinders. Rigid system
 
 ### Contact retention near the detection limit
 
-In the box and cylinder tests, every count difference away from the exact cutoff had a zero breaking threshold. For boxes this covers 87 presence and 16 multiplicity differences. For cylinders it covers 81 presence and 30 multiplicity differences. Bullet's `cbtPersistentManifold::refreshContactPoints` can discard a witness at this threshold if reprojection introduces any transverse error. This is consistent with the observed dependence on body order. No per-contact trace distinguishes refresh losses from earlier narrow-phase rejection. Rust retains geometrically valid contacts. With positive thresholds, counts agreed in both tests away from the cutoff.
+The single-precision Bullet callback traces separate initial contact generation, manifold refresh and Chrono reporting. Each trial contains a fixed mesh and one moving primitive. Native Rust and Wasm both reproduced the local points, refreshed world points, normal distances, squared transverse displacement and filtering decisions exactly for all 4,383 recorded contacts. The 5,760 final counts agree when starting from the C++ witnesses.
+
+| Shape and placement | Trials | Bullet starts | Retained | Reported by C++ | Rust analytical contacts |
+|---|---:|---:|---:|---:|---:|
+| Box away from cutoff | 2,624 | 1,944 | 1,839 | 1,839 | 1,944 |
+| Cylinder away from cutoff | 2,624 | 1,944 | 1,831 | 1,831 | 1,944 |
+| Box at cutoff | 256 | 264 | 260 | 209 | 296 |
+| Cylinder at cutoff | 256 | 231 | 230 | 188 | 298 |
+
+Away from the cutoff the Rust count agrees with the initial count in every trial. All 218 losses came from transverse drift at zero breaking threshold. They account for 103 box and 111 cylinder count differences. At the cutoff five contacts failed refresh and 93 more failed Chrono's strict safe-margin test. The initial counts also differ there. Matching the full collision path still requires generating Bullet's original scalar GJK and EPA witnesses. Applying this query directly to the analytical points can remove valid contacts. The solver retains the existing analytical path.
+
+To reproduce from the checkout root, prepare a shared scalar Chrono_core build and a Wasm runtime. Use a separate directory for each shape. The trace uses one contact per child manifold and observes one step.
+
+```sh
+for shape in box cylinder; do
+    bash src/tests/rust/mesh-$shape.sh build out/$shape dist-runtime
+    bash src/tests/rust/mesh-refresh.sh build out/refresh/$shape "$shape"
+    python3 src/tests/rust/mesh-refresh.py "$shape" out/refresh/$shape out/$shape
+done
+cargo build --locked --lib
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-refresh-native.rs -o out/refresh/replay
+(cd out/refresh && ./replay && node ../../src/tests/rust/mesh-refresh-wasm.mjs ../../dist-runtime)
+```
 
 ### Smooth contact on a shared edge
 
