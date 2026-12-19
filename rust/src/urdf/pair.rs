@@ -147,16 +147,15 @@ impl<'a> Query<'a> {
         if !a.swept_bounds(ra)?.overlaps(b.swept_bounds(rb)?) {
             return Ok(Vec::new());
         }
-        let work = a
-            .mesh
-            .faces()
-            .len()
-            .checked_mul(b.mesh.faces().len())
-            .ok_or("self-contact mesh work limit exceeded")?;
-        self.charge(work)?;
         a.mesh
-            .mesh_contacts(fa, b.mesh, fb, ra, rb)
-            .ok_or_else(|| "self-contact mesh pair query failed".into())
+            .mesh_contacts_with_budget(fa, b.mesh, fb, ra, rb, &mut self.remaining)
+            .ok_or_else(|| {
+                if self.remaining == 0 {
+                    "self-contact mesh work limit exceeded".into()
+                } else {
+                    "self-contact mesh pair query failed".into()
+                }
+            })
     }
 
     pub(super) fn contacts(

@@ -84,10 +84,9 @@ impl Robot {
     /// Meshes need attached triangle data. An explicit pair of meshes
     /// requires a positive sweep radius on at least one link. Two zero
     /// radii are an error here. The rigid-body system skips such pairs.
-    /// The work limit is 2^24 mesh vertices plus faces or face pairs.
-    /// Mesh-primitive pairs charge all vertices and faces. Mesh pairs
-    /// charge both vertex lists and, for overlapping swept bounds, the
-    /// product of the face counts.
+    /// Each query allows 2^24 units of mesh work. Mesh-primitive pairs
+    /// charge vertices and faces. Mesh pairs charge both vertex lists
+    /// for bounds, then preparation and traversal for overlapping bounds.
     pub fn self_loads(
         &self,
         root: Frame,

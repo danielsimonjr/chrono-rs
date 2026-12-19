@@ -152,3 +152,25 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
     assert.equal(wasm.add_mesh_body(...args), 0);
     assert.equal(wasm.add_mesh_body_with_sweep(...args, 0.125), 1);
 }
+
+// Only the first triangles share space. The full Cartesian product of
+// 4097² faces would exceed the per-step budget.
+{
+    function strip(points, stride) {
+        const vertices = [], triangles = [];
+        for (let i = 0; i < 4097; ++i) {
+            const n = vertices.length;
+            triangles.push([n, n + 1, n + 2]);
+            for (const [x, y, z] of points) vertices.push([x + stride * i, y, z]);
+        }
+        return { vertices, triangles, sweepRadius: 1 / 16 };
+    }
+    const world = await createSystem(module);
+    world.addBody({ fixed: true, mesh: strip([[-1,-1,0], [1,-1,0], [0,1,0]], -4) });
+    world.addBody({ position: [0.125, 0, gap], mesh: strip(tip.vertices, 4) });
+    const hits = world.contacts();
+    assert.equal(hits.length, 1);
+    near(hits[0].depth, -1 / 32);
+    world.step(dt);
+    near(world.time, dt);
+}

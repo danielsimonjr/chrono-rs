@@ -109,6 +109,10 @@ The reference extracts the connected triangle algorithm from Chrono's Bullet bac
 
 In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contacts after 1,540 proximity merges and 3,076 slot replacements. The maximum depth difference was below 1.6 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. Rust retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.
 
+### Large mesh pairs
+
+Rigid and URDF queries use a bounding volume hierarchy for two surfaces with more than eight faces each. The query restores original face order before contact generation. A native regression covers 4,097 × 8,194 faces and 8,194 ordered contacts. Another compares spatial queries against exhaustive tests under rotation. URDF and Wasm regressions cover 4,097 × 4,097 faces with one local contact. Dense overlapping meshes can still exceed the work budget. The Wasm test verifies rollback on rejection.
+
 ## Hertz force reference check
 
 From the full checkout run `sh rust/package.sh --runtime` followed by `bash src/tests/rust/hertz.sh dist-runtime`. The reference uses Python 3, C++17 and Node.js to compare against the original material composition and smooth contact force routine. It covers 16,800 prescribed contacts and 83,335 steps across five two-sphere impacts. The trajectory check uses the parameters of `utest_SMC_cor_normal.cpp`, the reduced sphere radius of 0.25 m and semi-implicit Euler. It does not run a complete C++ Bullet simulation.

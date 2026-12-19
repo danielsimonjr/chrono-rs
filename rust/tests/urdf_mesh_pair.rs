@@ -118,3 +118,46 @@ fn disjoint_meshes_skip_the_face_product_but_overlaps_obey_the_budget() {
     robot.links[2].collisions[0].origin.position = 3. * Vec3::Z;
     assert_eq!(loads(&robot).unwrap().contacts, 0);
 }
+
+#[test]
+fn sparse_overlapping_surfaces_preserve_the_single_triangle_load() {
+    let mut robot = fixture();
+    robot.set_mesh_sweep_radius(2, 0.125).unwrap();
+    let loads = |robot: &Robot| {
+        robot
+            .self_loads(Frame::IDENTITY, &[0.; 2], &[0., 0.5], &contact((2, 1)))
+            .unwrap()
+    };
+    let expected = loads(&robot);
+    assert_eq!(expected.contacts, 1);
+    for (name, points, stride) in [
+        (
+            "plate.obj",
+            [-Vec3::X - Vec3::Y, Vec3::X - Vec3::Y, Vec3::Y],
+            -4.,
+        ),
+        (
+            "tip.obj",
+            [
+                Vec3::ZERO,
+                Vec3::new(-0.5, 0.5, 1.),
+                Vec3::new(0.5, 0.5, 1.),
+            ],
+            8.,
+        ),
+    ] {
+        let mut vertices = Vec::new();
+        let mut faces = Vec::new();
+        for i in 0..4097 {
+            let n = vertices.len();
+            faces.push([n, n + 1, n + 2]);
+            vertices.extend(points.map(|p| p + (stride * i as f64) * Vec3::X));
+        }
+        robot
+            .attach_mesh(name, &TriangleMesh::new(vertices, faces).unwrap())
+            .unwrap();
+    }
+    let actual = loads(&robot);
+    assert_eq!(actual.contacts, expected.contacts);
+    assert_eq!(actual.effort, expected.effort);
+}

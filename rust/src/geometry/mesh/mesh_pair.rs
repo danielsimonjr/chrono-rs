@@ -247,11 +247,109 @@ impl Wing {
     }
 }
 
+// Each step may share the same allowance across several body pairs.
+// A rejected budget charge leaves zero, including on 32-bit Wasm.
+fn charge(remaining: &mut usize, amount: usize) -> Option<()> {
+    let result = remaining.checked_sub(amount);
+    *remaining = result.unwrap_or(0);
+    result.map(|_| ())
+}
+
+// Flat pre-order AABB hierarchy on B. Contiguous subtrees let the
+// stackless query skip a disjoint node or accept a whole contained one.
+struct Node {
+    bounds: Aabb,
+    range: std::ops::Range<usize>,
+    next: usize,
+}
+
+struct Tree {
+    nodes: Vec<Node>,
+    ids: Vec<usize>,
+}
+
+impl Tree {
+    fn build(faces: &[Face], remaining: &mut usize) -> Option<Self> {
+        let mut tree = Self {
+            nodes: Vec::new(),
+            ids: (0..faces.len()).collect(),
+        };
+        tree.split(faces, 0..faces.len(), remaining)?;
+        Some(tree)
+    }
+
+    fn split(
+        &mut self,
+        faces: &[Face],
+        range: std::ops::Range<usize>,
+        remaining: &mut usize,
+    ) -> Option<()> {
+        charge(remaining, range.len())?;
+        let mut bounds = Aabb::default();
+        let mut centers = Aabb::default();
+        for &id in &self.ids[range.clone()] {
+            bounds = bounds.union(faces[id].bounds);
+            centers.include(faces[id].bounds.center());
+        }
+        let index = self.nodes.len();
+        self.nodes.push(Node {
+            bounds,
+            range: range.clone(),
+            next: index + 1,
+        });
+        if range.len() > 8 {
+            let spread = centers.size();
+            let key = |id: usize| {
+                let c = faces[id].bounds.center();
+                if spread.x >= spread.y.max(spread.z) {
+                    c.x
+                } else if spread.y >= spread.z {
+                    c.y
+                } else {
+                    c.z
+                }
+            };
+            let half = range.len() / 2;
+            self.ids[range.clone()]
+                .select_nth_unstable_by(half, |&a, &b| key(a).total_cmp(&key(b)).then(a.cmp(&b)));
+            let mid = range.start + half;
+            self.split(faces, range.start..mid, remaining)?;
+            self.split(faces, mid..range.end, remaining)?;
+            self.nodes[index].next = self.nodes.len();
+        }
+        Some(())
+    }
+
+    // Return node tests plus candidate face tests. Bound the sum before
+    // running any narrow phase on pathologically dense inputs.
+    fn query(&self, region: Aabb, mut visit: impl FnMut(&[usize])) -> usize {
+        let mut i = 0;
+        let mut work = 0;
+        while i < self.nodes.len() {
+            let node = &self.nodes[i];
+            work += 1;
+            if !region.overlaps(node.bounds) {
+                i = node.next;
+            } else if node.next == i + 1
+                || (region.contains(node.bounds.min) && region.contains(node.bounds.max))
+            {
+                work += node.range.len();
+                visit(&self.ids[node.range.clone()]);
+                i = node.next;
+            } else {
+                i += 1;
+            }
+        }
+        work
+    }
+}
+
 impl CollisionMesh {
     /// Chrono connected triangle contacts with nonnegative sphere sweeps.
     /// Face winding is outward. Only positive gaps strictly below the sum
     /// of sweeps qualify. Two unswept meshes therefore return no contacts.
-    /// Returns None on invalid input, over 2^24 face pairs or over 65536 hits.
+    /// Returns None on invalid input, more than 65536 hits or exhaustion
+    /// of the 2^24 work budget for preparation, search and face tests.
     pub fn mesh_contacts(
         &self,
         frame: Frame,
@@ -259,6 +357,26 @@ impl CollisionMesh {
         other_frame: Frame,
         radius: f64,
         other_radius: f64,
+    ) -> Option<Vec<Contact>> {
+        let mut remaining = 1 << 24;
+        self.mesh_contacts_with_budget(
+            frame,
+            other,
+            other_frame,
+            radius,
+            other_radius,
+            &mut remaining,
+        )
+    }
+
+    pub(crate) fn mesh_contacts_with_budget(
+        &self,
+        frame: Frame,
+        other: &CollisionMesh,
+        other_frame: Frame,
+        radius: f64,
+        other_radius: f64,
+        remaining: &mut usize,
     ) -> Option<Vec<Contact>> {
         let frame = checked_frame(frame)?;
         let other_frame = checked_frame(other_frame)?;
@@ -269,29 +387,63 @@ impl CollisionMesh {
         if reach == 0. {
             return Some(Vec::new());
         }
-        if self.faces().len().checked_mul(other.faces().len())? > 1 << 24 {
-            return None;
-        }
+        charge(
+            remaining,
+            self.vertices().len()
+                + other.vertices().len()
+                + self.faces().len()
+                + other.faces().len(),
+        )?;
         let vertices = patch::local_vertices(other, other_frame, frame)?;
         let first = prepare(self, self.vertices())?;
         let second = prepare(other, &vertices)?;
+        let margin = Vec3::new(reach, reach, reach);
+        // Direct scanning costs less for small inputs. Keep the tree on B
+        // for large queries so we never transpose Bullet's local-A cache.
+        let tree = if first.len() <= 8 || second.len() <= 8 {
+            charge(remaining, first.len() * second.len())?;
+            None
+        } else {
+            let tree = Tree::build(&second, remaining)?;
+            for a in &first {
+                charge(remaining, tree.query(a.bounds.inflate(margin), |_| {}))?;
+            }
+            Some(tree)
+        };
         let mut pair = Contacts::new(radius, other_radius);
         let mut hits = Vec::new();
+        let mut candidates = Vec::new();
         for a in &first {
-            let expanded = a.bounds.inflate(Vec3::new(reach, reach, reach));
-            for b in &second {
-                if expanded.overlaps(b.bounds) {
-                    pair.vertex_face(a, b, false)?;
-                    pair.vertex_face(b, a, true)?;
-                    pair.edge_edge(a, b)?;
-                    // Bullet clears the manifold for each triangle pair.
-                    // Separate pairs may contribute identical seam contacts.
-                    if hits.len() + pair.cache.len() > Self::MAX_ELEMENTS {
-                        return None;
-                    }
-                    for hit in pair.cache.drain(..) {
-                        hits.push(patch::to_world(hit, frame)?);
-                    }
+            let expanded = a.bounds.inflate(margin);
+            candidates.clear();
+            if let Some(tree) = &tree {
+                tree.query(expanded, |ids| {
+                    candidates.extend(
+                        ids.iter()
+                            .copied()
+                            .filter(|&i| expanded.overlaps(second[i].bounds)),
+                    )
+                });
+                // Restore the former nested-loop order regardless of split
+                // axis and traversal, including coincident seam witnesses.
+                candidates.sort_unstable();
+            } else {
+                candidates
+                    .extend((0..second.len()).filter(|&i| expanded.overlaps(second[i].bounds)));
+            }
+            for &i in &candidates {
+                let b = &second[i];
+                pair.vertex_face(a, b, false)?;
+                pair.vertex_face(b, a, true)?;
+                pair.edge_edge(a, b)?;
+                // Bullet clears the manifold for each triangle pair.
+                // Separate pairs may contribute identical seam contacts.
+                if hits.len() + pair.cache.len() > Self::MAX_ELEMENTS {
+                    *remaining = 0;
+                    return None;
+                }
+                for hit in pair.cache.drain(..) {
+                    hits.push(patch::to_world(hit, frame)?);
                 }
             }
         }
@@ -470,6 +622,86 @@ mod tests {
         }
     }
 
+    fn copies(vertices: &[Vec3], offsets: impl Iterator<Item = Vec3>) -> CollisionMesh {
+        let mut points = Vec::new();
+        let mut faces = Vec::new();
+        for offset in offsets {
+            let n = points.len();
+            points.extend(vertices.iter().map(|&v| v + offset));
+            faces.push([n, n + 1, n + 2]);
+        }
+        CollisionMesh::new(TriangleMesh::new(points, faces).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn sparse_large_query_preserves_both_face_orders() {
+        // 33 million potential pairs, just two contacts per floor tile.
+        // The first probe is spatially to the right of the second and
+        // floor tiles run in decreasing X, opposite to the tree traversal.
+        const N: usize = 4097;
+        let offset = |i| Vec3::X * (8. * i as f64);
+        let floor = copies(
+            &[
+                Vec3::new(-2., -2., 0.),
+                Vec3::new(2., -2., 0.),
+                Vec3::Y * 2.,
+            ],
+            (0..N).rev().map(offset),
+        );
+        let probes = copies(
+            point().vertices(),
+            [0.5, -0.5]
+                .into_iter()
+                .flat_map(|x| (0..N).map(move |i| offset(i) + Vec3::X * x)),
+        );
+        let raised = Frame::new(Vec3::Z * D, Quat::IDENTITY);
+        let mut remaining = 1 << 20;
+        let hits = floor
+            .mesh_contacts_with_budget(I, &probes, raised, D, D / 2., &mut remaining)
+            .unwrap();
+        assert!(remaining > 0);
+        assert_eq!(hits.len(), 2 * N);
+        for (i, pair) in hits.chunks_exact(2).enumerate() {
+            for (hit, x) in pair.iter().zip([0.5, -0.5]) {
+                assert_eq!(hit.point_a, offset(N - 1 - i) + Vec3::X * x + Vec3::Z * D);
+            }
+        }
+        // Identical geometry with a translated gap should prune at the root.
+        let distant = Frame::new(Vec3::Z, Quat::IDENTITY);
+        assert!(floor
+            .mesh_contacts(I, &probes, distant, D, D)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn rotated_tree_queries_agree_with_brute_force_bounds() {
+        let offset = |i: usize| Vec3::new((i % 5) as f64, ((i / 5) % 4) as f64, (i / 20) as f64);
+        let mesh = copies(point().vertices(), (0..100).map(offset));
+        let rotated = Frame::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::X + Vec3::Y, 0.7));
+        let vertices = patch::local_vertices(&mesh, rotated, I).unwrap();
+        let faces = prepare(&mesh, &vertices).unwrap();
+        let mut budget = 1 << 20;
+        let tree = Tree::build(&faces, &mut budget).unwrap();
+        for face in &faces {
+            for margin in [
+                Vec3::ZERO,
+                Vec3::new(0.25, 0.5, 0.75),
+                Vec3::new(10., 10., 10.),
+            ] {
+                let region = face.bounds.inflate(margin);
+                let mut ids = Vec::new();
+                tree.query(region, |block| ids.extend_from_slice(block));
+                ids.retain(|&id| region.overlaps(faces[id].bounds));
+                ids.sort_unstable();
+                let expected: Vec<_> = (0..faces.len())
+                    .filter(|&i| region.overlaps(faces[i].bounds))
+                    .collect();
+                assert_eq!(ids, expected);
+            }
+        }
+    }
+
     #[test]
     fn rejects_bad_inputs_and_excess_work() {
         let a = point();
@@ -486,6 +718,11 @@ mod tests {
         )
         .unwrap();
         assert!(dense.mesh_contacts(I, &dense, I, D, D).is_none());
+        let mut remaining = 1 << 24;
+        assert!(dense
+            .mesh_contacts_with_budget(I, &dense, I, D, D, &mut remaining)
+            .is_none());
+        assert_eq!(remaining, 0);
         assert!(dense
             .mesh_contacts(I, &dense, I, 0., 0.)
             .unwrap()
