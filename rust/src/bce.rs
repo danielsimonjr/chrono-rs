@@ -316,11 +316,20 @@ mod tests {
         let grid = sphere(1.0, 1.0, 1, false, false).unwrap();
         assert_eq!(grid.len(), 12);
         assert_eq!(grid.iter().filter(|&&p| p == Vec3::X).count(), 2);
-        for polar in [false, true] {
-            let outside = sphere(1.0, 1.0, 2, true, polar).unwrap();
-            assert!(outside.iter().any(|p| p.norm() > 1.5));
-            assert!(outside.iter().all(|p| p.norm() <= 3.0));
+        let rings = sphere(1.0, 1.0, 2, true, true).unwrap();
+        for radius in [1.0, 2.0] {
+            assert!(rings.iter().any(|p| (p.norm() - radius).abs() < 1e-12));
         }
+        assert!(rings.iter().all(|p| {
+            let r = p.norm();
+            (r - 1.0).abs() < 1e-12 || (r - 2.0).abs() < 1e-12
+        }));
+
+        // With unit spacing the grid coordinates are integers. Their squared
+        // lengths are exact, while nested hypot can round the radius up.
+        let outer = sphere(1.0, 1.0, 2, true, false).unwrap();
+        assert!(outer.contains(&Vec3::new(1., 2., 2.)));
+        assert!(outer.iter().all(|p| p.norm_squared() <= 9.0));
     }
 
     #[test]
