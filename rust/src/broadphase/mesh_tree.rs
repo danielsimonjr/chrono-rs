@@ -1,4 +1,4 @@
-//! Incremental scalar broadphase for a moving triangle over independent
+//! Incremental scalar broadphase for moving triangles over independent
 //! fixed triangles. The sweep still decides which narrow phases to run.
 use super::{Aabb, Body, Vec3};
 
@@ -73,11 +73,34 @@ fn expand(bounds: Aabb) -> Aabb {
 
 impl MeshTree {
     pub(super) fn supports(bodies: &[Body]) -> bool {
-        bodies.len() >= 3
-            && bodies.iter().filter(|b| !b.fixed).count() == 1
-            && bodies
+        if bodies.len() < 3
+            || !bodies
                 .iter()
                 .all(|b| b.mask != 0 && b.mesh.as_ref().is_some_and(|m| m.faces().len() == 1))
+        {
+            return false;
+        }
+        // MP01 stores only moving/fixed pairs. Keep two movers on the
+        // tree path only when even their padded proxies cannot meet.
+        let mut movers = bodies.iter().filter(|b| !b.fixed);
+        match (movers.next(), movers.next(), movers.next()) {
+            (Some(_), None, _) => true,
+            (Some(a), Some(b), None) => {
+                let padded = |body: &Body| Self::bounds(body).map(expand);
+                padded(a)
+                    .zip(padded(b))
+                    .is_some_and(|(x, y)| !intersects(x, y))
+            }
+            _ => false,
+        }
+    }
+
+    fn bounds(b: &Body) -> Option<Aabb> {
+        b.mesh.as_ref()?.scalar_face_bounds(
+            b.collision_frame(),
+            b.collision_envelope as f32,
+            b.mesh_sweep_radius as f32,
+        )
     }
 
     pub(crate) fn compatible(&self, bodies: &[Body]) -> bool {
@@ -150,6 +173,10 @@ impl MeshTree {
         self.reinsert(i, budget)
     }
 
+    fn allowed(a: &Body, b: &Body) -> bool {
+        a.mask & (1 << b.family) != 0 && b.mask & (1 << a.family) != 0
+    }
+
     pub(super) fn advance(
         prior: Option<&Self>,
         bodies: &[Body],
@@ -158,21 +185,13 @@ impl MeshTree {
         fixed_pairs: usize,
     ) -> Option<Self> {
         let n = bodies.len();
-        let moving = bodies.iter().position(|b| !b.fixed)?;
-        let bounds = |b: &Body| {
-            b.mesh.as_ref()?.scalar_face_bounds(
-                b.collision_frame(),
-                b.collision_envelope as f32,
-                b.mesh_sweep_radius as f32,
-            )
-        };
         let mut budget = 1usize << 24;
         let mut tree = if let Some(old) = prior.filter(|t| t.compatible(bodies)) {
             old.clone()
         } else {
             let mut nodes = vec![Node::leaf(Aabb::default()); 2 * n - 1];
             for (slot, body) in nodes.iter_mut().zip(bodies) {
-                slot.bounds = bounds(body)?;
+                slot.bounds = Self::bounds(body)?;
             }
             let mut tree = Self {
                 nodes,
@@ -185,11 +204,21 @@ impl MeshTree {
             }
             tree
         };
+        order.extend(
+            previous
+                .iter()
+                .copied()
+                .filter(|&(m, f)| m < n && f < n && !bodies[m].fixed && bodies[f].fixed),
+        );
+        let mut callbacks = 1;
+        let mut stack = Vec::new();
+        let mut cached = vec![false; n];
         let mut changed = false;
         for (id, b) in bodies.iter().enumerate() {
-            let new = bounds(b)?;
+            let new = Self::bounds(b)?;
             let old = tree.nodes[id].bounds;
-            if !contains(old, new) {
+            let moved = !contains(old, new);
+            if moved {
                 changed = true;
                 tree.nodes[id].bounds = if intersects(old, new) {
                     expand(new)
@@ -198,54 +227,50 @@ impl MeshTree {
                 };
                 tree.reinsert(id, &mut budget)?;
             }
-        }
-        let region = tree.nodes[moving].bounds;
-        let mut stack = vec![tree.root];
-        let mut present = vec![false; n];
-        let mut found = Vec::new();
-        while let Some(i) = stack.pop() {
-            let node = tree.nodes[i];
-            if !intersects(region, node.bounds) {
+            if b.fixed {
                 continue;
             }
-            if tree.branch(i) {
-                stack.extend(node.children);
-            } else if i != moving
-                && bodies[i].mask & (1 << bodies[moving].family) != 0
-                && bodies[moving].mask & (1 << bodies[i].family) != 0
-            {
-                present[i] = true;
-                found.push(i);
+            // Query before updating the next mover. Its reinsertion
+            // can change the order in which this mover sees the floor.
+            let region = tree.nodes[id].bounds;
+            cached.fill(false);
+            for &(m, f) in order.iter() {
+                if m == id {
+                    cached[f] = true;
+                }
+            }
+            stack.push(tree.root);
+            while let Some(i) = stack.pop() {
+                let node = tree.nodes[i];
+                if !intersects(region, node.bounds) {
+                    continue;
+                }
+                if tree.branch(i) {
+                    stack.extend(node.children);
+                } else if i != id {
+                    callbacks += usize::from(moved);
+                    if bodies[i].fixed && !cached[i] && Self::allowed(b, &bodies[i]) {
+                        order.push((id, i));
+                    }
+                }
             }
         }
-        order.extend(
-            previous
-                .iter()
-                .copied()
-                .filter(|&(m, f)| m == moving && f < n),
-        );
-        let mut cached = vec![false; n];
-        for &(_, id) in order.iter() {
-            cached[id] = true;
-        }
-        order.extend(
-            found
-                .iter()
-                .filter(|&&id| !cached[id])
-                .map(|&id| (moving, id)),
-        );
+        let present = |(m, f): (usize, usize)| {
+            intersects(tree.nodes[m].bounds, tree.nodes[f].bounds)
+                && Self::allowed(&bodies[m], &bodies[f])
+        };
         if changed {
             // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
             // cache on updates. A separated pair retains its slot until the
             // cursor reaches it. Skip runs of fixed pairs in constant time.
             let mut size = fixed_pairs.checked_add(order.len())?;
-            let mut count = size.min((found.len() + 1).max(size / 10));
+            let mut count = size.min(callbacks.max(size / 10));
             let mut i = 0;
             while i < count {
                 let slot = (tree.cleanup + i) % size;
                 if slot < fixed_pairs {
                     i = count.min(i + fixed_pairs - slot);
-                } else if present[order[slot - fixed_pairs].1] {
+                } else if present(order[slot - fixed_pairs]) {
                     i += 1;
                 } else {
                     order.swap_remove(slot - fixed_pairs);

@@ -126,7 +126,8 @@ impl Sweep {
                 .filter(|i| bodies[i.id].fixed && triangle(i.id))
                 .nth(1)
                 .is_some();
-        let use_tree = track && self.intervals.len() == bodies.len() && MeshTree::supports(bodies);
+        let use_tree =
+            scalar && bullet && self.intervals.len() == bodies.len() && MeshTree::supports(bodies);
         let mut fixed_pairs = 0usize;
         // Bullet's default contact threshold plus the dynamic tree proxy
         // margin. This expands the order cache only, never the physical hits.
@@ -232,14 +233,17 @@ impl Sweep {
                 &mut self.trial_order,
                 fixed_pairs,
             )?);
-            // Only one moving body participates, so a fixed ID identifies
-            // the pair. Scalar rounding can admit extra sweep candidates.
-            let mut ranks = vec![usize::MAX; bodies.len()];
-            for (slot, &(_, fixed)) in self.trial_order.iter().enumerate() {
-                ranks[fixed] = slot;
-            }
-            self.pairs
-                .sort_by_key(|&(a, b)| ranks[if bodies[a].fixed { a } else { b }]);
+            let ranks: std::collections::BTreeMap<_, _> = self
+                .trial_order
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(slot, pair)| (pair, slot))
+                .collect();
+            self.pairs.sort_by_key(|&(a, b)| {
+                let key = if bodies[a].fixed { (b, a) } else { (a, b) };
+                ranks.get(&key).copied().unwrap_or(usize::MAX)
+            });
         } else if !proxies.is_empty() {
             self.order_mesh_pairs(&mut proxies)?;
         }

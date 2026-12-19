@@ -379,11 +379,31 @@ keeps its slot past step 222 until cleanup at step 235.
 The optional `MP01` checkpoint section records pair order. `MT01` stores
 tree topology, leaf bounds, optimization path and cleanup cursor.
 The slow drops resume at steps 24 and 100, the crossings at 12 and 100.
-Mixed scenes and multiple moving bodies still use approximate ordering
-for independent triangles. Simultaneous pair changes and edits to fixed
-bodies remain unverified.
 
-All thirty-one drop replays compare the iteration count on every step.
+Two moving triangles can also share the tree when their padded bounds
+are disjoint and the scene contains at least one fixed triangle. Each
+mover queries the tree before the next mover updates its leaf. Pair
+order uses both body IDs. In the simultaneous split-floor drop, each
+mover reports the lower floor first when the floors are inserted first.
+Inserting the movers first reverses the floor order for both. The first
+impact has 14 contacts at step 29. Raising the second mover by 1/32 m
+delays its first contact to step 35. Both ports resume at steps 24 and
+100, comparing both body states, pair IDs, ordered geometry and the
+shared solve against uninterrupted C++.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--dual` | 551 | 2,463 | 138 |
+| `--dual-late` | 622 | 2,582 | 178 |
+| `--dual-split` | 726 | 5,799 | 391 |
+| `--dual-split-late` | 815 | 6,019 | 438 |
+
+The two movers stay more than 1.06 m apart in these tests. Mixed scenes,
+overlapping mover proxies and larger groups still use approximate order.
+Moving-mesh impacts, simultaneous removal and addition of pairs, and
+edits to fixed bodies remain unverified by these drops.
+
+All thirty-five drop replays compare the iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and unchanged free velocity.
@@ -392,8 +412,7 @@ The scalar compound path rebuilds the child trees on each query while preserving
 the order and witnesses of overlapping children across accepted steps.
 Skewed trees can exhaust the mesh work budget. The general compound path
 limits dispatched and retained pairs to 65,536 each per body pair.
-Ordering for larger groups and multiple moving meshes
-remains unverified. The direct
+The direct
 double-precision query above remains available independently of scalar mode.
 
 With a shared Chrono_core build using single-precision Bullet, run
@@ -414,7 +433,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

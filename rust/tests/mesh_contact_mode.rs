@@ -1458,3 +1458,48 @@ fn independent_fan_keeps_tree_order_through_deferred_pair_removal() {
         world.step(1. / 256.).unwrap();
     }
 }
+
+// mesh-drop.sh --dual-split. Two movers share each floor ID, so sorting
+// by the floor alone would interleave the movers' contacts.
+#[test]
+fn shared_floor_dispatch_keeps_each_movers_pairs_together() {
+    let mut world = independent_floor_drop(false, 2.);
+    world.body_mut(2).unwrap().position = Vec3::new(0.5, 1.375, 0.125);
+    world.add_body(moving_triangle(Vec3::new(1.25, 0.625, 0.125)));
+    for step in 0..=64 {
+        if matches!(step, 24 | 30) {
+            world = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        }
+        if matches!(step, 29 | 64) {
+            let pairs: Vec<_> = world
+                .contacts()
+                .unwrap()
+                .iter()
+                .map(|hit| (hit.a, hit.b))
+                .collect();
+            assert_eq!(
+                pairs,
+                [
+                    (2, 0),
+                    (2, 0),
+                    (2, 0),
+                    (2, 1),
+                    (2, 1),
+                    (2, 1),
+                    (2, 1),
+                    (3, 0),
+                    (3, 0),
+                    (3, 0),
+                    (3, 1),
+                    (3, 1),
+                    (3, 1),
+                    (3, 1),
+                ]
+            );
+        }
+        world.step(1. / 256.).unwrap();
+        if step == 29 {
+            assert_eq!(world.contact_solve_stats().unwrap().iterations, 22);
+        }
+    }
+}

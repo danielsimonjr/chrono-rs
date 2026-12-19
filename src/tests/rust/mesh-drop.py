@@ -5,20 +5,67 @@ import math
 from pathlib import Path
 
 
-def read(path, max_hits):
+DUAL_COUNTS = {
+    "dual": [(97, 582, 0), (97, 582, 0), (173, 669, 62), (184, 630, 76)],
+    "dual-late": [(107, 606, 0), (107, 606, 0), (207, 694, 83), (201, 676, 95)],
+    "dual-split": [(185, 1468, 95), (179, 1467, 81), (183, 1471, 110), (179, 1393, 105)],
+    "dual-split-late": [(206, 1537, 104), (202, 1492, 94), (203, 1516, 116), (204, 1474, 124)],
+}
+
+
+def read(path, max_hits, dual=False):
+    # Dual rows have another 13-value body state, then each witness
+    # includes the moving triangle ID and the fixed floor ID.
+    count, stride = (29, 12) if dual else (16, 10)
     with path.open(newline="") as stream:
         rows = [list(map(float, row)) for row in csv.reader(stream)]
     assert len(rows) == 1024, path
     for i, row in enumerate(rows):
         scene, step = divmod(i, 256)
-        assert len(row) >= 18, (path, i)
+        assert len(row) >= count + 2, (path, i)
         assert row[:3] == [scene // 2 * 0.5, scene % 2, step], (path, i)
         assert all(map(math.isfinite, row)), (path, i)
-        assert row[16] in range(max_hits + 1) and len(row) == 18 + 10 * row[16], (path, i)
-        assert row[17] in range(1, 301), (path, i)
-        if not row[16]:
-            assert row[17] == 1, (path, i, "empty step")
+        hits, iterations = row[count:count + 2]
+        assert hits in range(max_hits + 1) and len(row) == count + 2 + stride * hits, (path, i)
+        assert iterations in range(1, 301), (path, i)
+        if not hits:
+            assert iterations == 1, (path, i, "empty step")
     return rows
+
+
+def check_dual(rows, mode, scene):
+    split = "split" in mode
+    late = mode.endswith("-late")
+    reverse = scene % 2
+    # The two movers retain their relative insertion order. On a split
+    # floor the floor order for each mover depends on insertion order.
+    for step, row in enumerate(rows):
+        pairs = list(zip(row[31::12], row[32::12]))
+        assert all(m in (0, 1) and f in range(1 + split) for m, f in pairs), (scene, step, "body ID")
+        assert all(pairs.count(pair) <= 4 for pair in set(pairs)), (scene, step, "manifold size")
+        assert pairs == sorted(pairs, key=lambda p: (p[0], -p[1] if reverse else p[1])), (
+            scene, step, "dispatch order")
+    for mover, step in enumerate((29, 35 if late else 29)):
+        assert not any(mover in row[31::12] for row in rows[:step]), (scene, mover, "early impact")
+        row = rows[step]
+        hits = [k for k in range(31, len(row), 12) if row[k] == mover]
+        x, y = 0.5 + 0.75 * mover + step / 1024, 1.375 - 0.75 * mover
+        corners = [(x - 0.25, y - 0.125), (x, y + 0.25), (x + 0.25, y - 0.125)]
+        points = [(row[k + 3], row[k + 4]) for k in hits]
+        if split:
+            # Both floor triangles independently report the two seam crossings.
+            floors = [row[k + 1] for k in hits]
+            expected = [0] * 3 + [1] * 4
+            assert floors == (expected[::-1] if reverse else expected), (scene, mover, "first pairs")
+            lower = [point for f, point in zip(floors, points) if f == 0]
+            upper = [point for f, point in zip(floors, points) if f == 1]
+            assert lower[1:] == upper[2:], (scene, mover, "shared edge witnesses")
+            assert all(abs(u + v - 2) < 2e-7 for u, v in lower[1:]), (scene, mover, "seam")
+            points = lower[:1] + upper[:2]
+        assert points == corners, (scene, mover, "first vertices")
+    together = [i for i, row in enumerate(rows) if len(set(row[31::12])) == 2]
+    first = (64, 64, 64, 65) if split else (67, 67, 64, 64)
+    assert together and together[0] == (first[scene] if late else 29), (scene, "first joint solve")
 
 
 def square_order(rows, step, centers=False):
@@ -38,7 +85,11 @@ def square_order(rows, step, centers=False):
 
 
 def compare(folder, mode):
-    if mode == "fan-bodies":
+    dual = mode in DUAL_COUNTS
+    if dual:
+        max_hits = 16 if "split" in mode else 8
+        expected = DUAL_COUNTS[mode]
+    elif mode == "fan-bodies":
         max_hits = 16
         expected = [(156, 1423, 65), (158, 1423, 74), (161, 1414, 84), (169, 1436, 83)]
     elif mode == "fan-bodies-reversed":
@@ -119,16 +170,20 @@ def compare(folder, mode):
     else:
         max_hits = 3
         expected = [(97, 291, 0), (97, 291, 0), (162, 336, 60), (155, 323, 39)]
-    reference = read(folder / "drop.csv", max_hits)
-    native = read(folder / "native.csv", max_hits)
-    wasm = read(folder / "wasm.csv", max_hits)
+    reference = read(folder / "drop.csv", max_hits, dual)
+    native = read(folder / "native.csv", max_hits, dual)
+    wasm = read(folder / "wasm.csv", max_hits, dual)
+    count = 29 if dual else 16
     for i, (ref, a, b) in enumerate(zip(reference, native, wasm)):
         assert a == b, (i, "native and Wasm differ")
-        assert a[17] == ref[17], (i, "iterations")
-        assert a[16] == ref[16] and a[18:] == ref[18:], (i, "ordered geometry")
-        assert a[3:6] == ref[3:6] and a[10:16] == ref[10:16], (i, "body motion")
-        # Chrono exports the raw quaternion, the ports expose a unit rotation.
-        assert max(abs(a[j] - ref[j]) for j in range(6, 10)) < 1e-14, (i, "orientation")
+        assert a[count + 1] == ref[count + 1], (i, "iterations")
+        assert a[count] == ref[count] and a[count + 2:] == ref[count + 2:], (i, "ordered geometry")
+        for start in range(3, count, 13):
+            assert a[start:start + 3] == ref[start:start + 3], (i, start, "position")
+            assert a[start + 7:start + 13] == ref[start + 7:start + 13], (i, start, "velocity and spin")
+            # Chrono exports the raw quaternion, the ports expose a unit rotation.
+            assert max(abs(a[j] - ref[j]) for j in range(start + 3, start + 7)) < 1e-14, (
+                i, start, "orientation")
     impact = {
         "tilted-fan": 19, "tilt": 24, "edge-envelope": 25,
         "raised-floor": 25, "raised-reversed": 25,
@@ -136,8 +191,8 @@ def compare(folder, mode):
     }.get(mode, 29)
     for scene, target in enumerate(expected):
         rows = reference[256 * scene:256 * (scene + 1)]
-        active = [r for r in rows if r[16]]
-        counts = len(active), sum(int(r[16]) for r in active), sum(r[17] == 300 for r in active)
+        active = [r for r in rows if r[count]]
+        counts = len(active), sum(int(r[count]) for r in active), sum(r[count + 1] == 300 for r in active)
         assert counts == target, (scene, counts)
         if mode == "bare-crossing":
             # With no sweep or envelope the strict upper distance bound is zero.
@@ -146,7 +201,9 @@ def compare(folder, mode):
                 assert abs(row[5] - z) < 1e-12, (scene, n, "free fall")
             continue
         assert active[0][2] == impact, (scene, "first contact")
-        if mode in ("fan-bodies", "fan-bodies-reversed"):
+        if dual:
+            check_dual(rows, mode, scene)
+        elif mode in ("fan-bodies", "fan-bodies-reversed"):
             first = active[0]
             assert first[16] == 15
             centers = [i for i, xy in enumerate(zip(first[19::10], first[20::10])) if xy == (1, 1)]
@@ -320,8 +377,8 @@ def compare(folder, mode):
             if scene >= 2:
                 assert rows[30][16] == 1 and rows[30][18] == 0, (scene, "tangent contact")
         print("scene", scene, "active steps, contacts, solves at limit", counts)
-    contacts = sum(int(r[16]) for r in reference)
-    solves = sum(r[16] > 0 for r in reference)
+    contacts = sum(int(r[count]) for r in reference)
+    solves = sum(r[count] > 0 for r in reference)
     print(f"Matched {len(reference):,} steps with {contacts:,} contacts and {solves} active solves on both targets.")
 
 
@@ -330,6 +387,10 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
     for name, help_text in [
+        ("dual", "drop two moving triangles onto a single floor"),
+        ("dual-late", "delay the second triangle's impact on the single floor"),
+        ("dual-split", "drop two moving triangles onto independent floor triangles"),
+        ("dual-split-late", "delay the second triangle's impact on the independent floor triangles"),
         ("seam", "check the indexed two-triangle floor"),
         ("square", "check a two-triangle plate on the split floor"),
         ("tilt", "check a two-triangle plate tilted 0.08 radians around Y"),

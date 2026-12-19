@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drop one connected mesh on another with a single-precision Bullet build.
+# Drop connected meshes on a fixed floor with a single-precision Bullet build.
 #   bash src/tests/rust/mesh-drop.sh BUILD OUT [MODE]
 # --seam starts the moving triangle across the shared edge of two floor faces.
 # --split-floor gives each of those faces its own fixed body and independent edges.
@@ -28,12 +28,17 @@
 # --parallel-crossing widens the strip to match the 0.25 m plate width.
 # --shallow-crossing adds 1/1024 radian of yaw on this wider strip.
 # --micro-crossing reduces that yaw to 1/1048576 radian.
+# --dual drops two triangles side by side onto the same large floor.
+# --dual-split drops both across the seam between two independent floors.
+# --dual-late and --dual-split-late raise the second launch point by 1/32 m.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
 #   then one group per hit in Chrono's reporting order.
 # Each group is the pre-step signed gap, floor point (3), moving point (3)
 # and normal from floor to moving body (3), independent of insertion order.
+# Dual runs record both 13-value states before the hit count and prefix each
+# hit with zero-based moving and floor indices, independent of insertion order.
 set -euo pipefail
 modes='seam|split-floor|split-reversed|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan'
 modes+='|fan-bodies|fan-bodies-reversed'
@@ -42,6 +47,7 @@ modes+='|wide-floor|wide-reversed|offset-floor|offset-reversed|raised-floor|rais
 modes+='|edge-crossing|edge-envelope'
 modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
 modes+='|parallel-crossing|shallow-crossing|micro-crossing'
+modes+='|dual|dual-late|dual-split|dual-split-late'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
     echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
     exit 2
@@ -86,35 +92,50 @@ cat > "$out/mesh-drop.cpp" <<'CPP'
 
 using namespace chrono;
 using V = ChVector3d;
+using Bodies = std::vector<std::shared_ptr<ChBody>>;
 constexpr double dt = 1. / 256.;
 static_assert(sizeof(cbtScalar) == 4, "This test requires single-precision Bullet");
 
 struct Hit {
+    size_t mover, ground;
     double gap;
     V floor, moving, normal;
 };
 
 struct Report : ChContactContainer::ReportContactCallback {
-    ChBody* moving;
+    const Bodies& movers;
+    const Bodies& floors;
     double friction;
     size_t max_hits;
     std::vector<Hit> hits;
 
-    Report(ChBody* body, double mu, size_t limit) : moving(body), friction(mu), max_hits(limit) {}
+    Report(const Bodies& moving, const Bodies& fixed, double mu, size_t limit)
+        : movers(moving), floors(fixed), friction(mu), max_hits(limit) {}
+
+    static size_t index(const Bodies& bodies, ChContactable* object) {
+        for (size_t i = 0; i < bodies.size(); ++i)
+            if (bodies[i].get() == object)
+                return i;
+        return bodies.size();
+    }
 
     bool OnReportContact(const V& p, const V& q, const ChMatrix33<>& plane,
                          double d, double, const V& reaction, const V&,
                          ChContactable* a, ChContactable* b, int) override {
-        if ((a != moving && b != moving) || hits.size() >= max_hits)
+        const size_t mover_b = index(movers, b);
+        const bool moving_second = mover_b < movers.size();
+        const size_t mover = moving_second ? mover_b : index(movers, a);
+        const size_t ground = index(floors, moving_second ? a : b);
+        if (mover == movers.size() || ground == floors.size() || hits.size() >= max_hits)
             throw std::runtime_error("Unexpected triangle pair or manifold size");
         const double normal = dt * reaction.x();
         const double tangent = dt * std::hypot(reaction.y(), reaction.z());
         if (!(normal >= -1e-9 && tangent <= friction * normal + 1e-9))
             throw std::runtime_error("Impulse outside friction cone");
-        if (b == moving)
-            hits.push_back({d, p, q, plane.GetAxisX()});
+        if (moving_second)
+            hits.push_back({mover, ground, d, p, q, plane.GetAxisX()});
         else
-            hits.push_back({d, q, p, -plane.GetAxisX()});
+            hits.push_back({mover, ground, d, q, p, -plane.GetAxisX()});
         return true;
     }
 };
@@ -146,7 +167,9 @@ void run(double friction, bool reverse, std::string_view mode) {
         equal_width || bare_floor || bare_plate || mode == "--edge-crossing" || mode == "--edge-envelope";
     const bool crossing_plate = fan_plate || mode == "--plate-crossing" || strip;
     const bool square = crossing_plate || mode == "--square" || mode == "--tilt";
-    const bool seam = !mode.empty();
+    const bool dual_split = mode == "--dual-split" || mode == "--dual-split-late";
+    const bool dual = dual_split || mode == "--dual" || mode == "--dual-late";
+    const bool seam = !mode.empty() && !dual;
     const bool crossing = crossing_plate || crossing_fan || mode == "--crossing";
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
@@ -167,7 +190,7 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool wide = mode == "--wide-floor" || mode == "--wide-reversed";
     const bool offset_floor = mode == "--offset-floor" || mode == "--offset-reversed";
     const bool raised = mode == "--raised-floor" || mode == "--raised-reversed";
-    if (wide || offset_floor || raised || mode == "--split-floor" || mode == "--split-reversed") {
+    if (dual_split || wide || offset_floor || raised || mode == "--split-floor" || mode == "--split-reversed") {
         ground->AddTriangle({0, 0, 0}, {2, 0, 0}, {0, 2, 0});
         second = std::make_shared<ChTriangleMeshConnected>();
         const double z = raised ? 1. / 64. : 0.;
@@ -210,7 +233,7 @@ void run(double friction, bool reverse, std::string_view mode) {
     const auto floor_faces = ground->GetIndicesVertices().size() + (second ? second->GetIndicesVertices().size() : 0);
     const auto max_hits = 4 * floor_faces * plate->GetIndicesVertices().size();
     const double envelope = (mode == "--edge-envelope" || mode == "--bare-envelope") ? 1. / 128. : 0.;
-    std::vector<std::shared_ptr<ChBody>> floors;
+    Bodies floors;
     if (separate_fan) {
         const auto& vertices = ground->GetCoordsVertices();
         for (const auto& face : ground->GetIndicesVertices()) {
@@ -225,52 +248,70 @@ void run(double friction, bool reverse, std::string_view mode) {
         if (second)
             floors.push_back(mesh_body(material, true, second, envelope, 1. / 32.));
     }
-    auto body = mesh_body(material, false, plate, envelope, bare_plate ? 0. : 1. / 32.);
-    body->SetMass(2.);
-    body->SetInertiaXX({1, 1, 1});
-    body->SetPos(seam ? V(crossing ? 0.5 : 0.875, 1, 0.125) : V(0.75, 0.75, 0.125));
+    Bodies movers;
+    auto add_mover = [&](std::shared_ptr<ChTriangleMeshConnected> shape, const V& position) {
+        auto body = mesh_body(material, false, shape, envelope, bare_plate ? 0. : 1. / 32.);
+        body->SetMass(2.);
+        body->SetInertiaXX({1, 1, 1});
+        body->SetPos(position);
+        body->SetPosDt({crossing ? 1. : 0.25, 0, 0});
+        movers.push_back(body);
+    };
+    if (dual) {
+        const bool late = mode == "--dual-late" || mode == "--dual-split-late";
+        add_mover(plate, {0.5, 1.375, 0.125});
+        add_mover(std::make_shared<ChTriangleMeshConnected>(*plate), {1.25, 0.625, late ? 0.15625 : 0.125});
+    } else {
+        add_mover(plate, seam ? V(crossing ? 0.5 : 0.875, 1, 0.125) : V(0.75, 0.75, 0.125));
+    }
     if (equal_width) {
         double yaw = 0;
         if (mode == "--shallow-crossing")
             yaw = 1. / 1024.;
         if (mode == "--micro-crossing")
             yaw = 1. / 1048576.;
-        body->SetRot(QuatFromAngleZ(yaw));
+        movers.front()->SetRot(QuatFromAngleZ(yaw));
     } else if (mode == "--tilted-fan")
-        body->SetRot(QuatFromAngleY(0.08) * QuatFromAngleX(0.12));
+        movers.front()->SetRot(QuatFromAngleY(0.08) * QuatFromAngleX(0.12));
     else if (mode == "--tilt")
-        body->SetRot(QuatFromAngleY(0.08));
-    body->SetPosDt({crossing ? 1. : 0.25, 0, 0});
-    if (reverse)
+        movers.front()->SetRot(QuatFromAngleY(0.08));
+    for (const auto& body : reverse ? movers : floors)
         sys.AddBody(body);
-    for (const auto& floor : floors)
-        sys.AddBody(floor);
-    if (!reverse)
+    for (const auto& body : reverse ? floors : movers)
         sys.AddBody(body);
 
     int contacts = 0, at_limit = 0;
+    std::vector<V> velocity(movers.size());
     for (int step = 0; step < 256; ++step) {
-        const V velocity = body->GetPosDt();
+        for (size_t i = 0; i < movers.size(); ++i)
+            velocity[i] = movers[i]->GetPosDt();
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Integration failed");
-        auto report = std::make_shared<Report>(body.get(), friction, max_hits);
+        auto report = std::make_shared<Report>(movers, floors, friction, max_hits * movers.size());
         sys.GetContactContainer()->ReportAllContacts(report);
-        const V impulse = dt * body->GetContactForce();
-        const V momentum = body->GetMass() * (body->GetPosDt() - velocity - dt * gravity);
-        if (!((momentum - impulse).Length() < 1e-9))
-            throw std::runtime_error("Contact impulse failed momentum check");
+        for (size_t i = 0; i < movers.size(); ++i) {
+            const auto& body = movers[i];
+            const V impulse = dt * body->GetContactForce();
+            const V momentum = body->GetMass() * (body->GetPosDt() - velocity[i] - dt * gravity);
+            if (!((momentum - impulse).Length() < 1e-9))
+                throw std::runtime_error("Contact impulse failed momentum check");
+        }
         contacts += report->hits.size();
         if (solver->GetIterations() == 300)
             ++at_limit;
 
         std::cout << friction << ',' << reverse << ',' << step;
-        xyz(body->GetPos());
-        const auto& q = body->GetRot();
-        std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
-        xyz(body->GetPosDt());
-        xyz(body->GetAngVelParent());
+        for (const auto& body : movers) {
+            xyz(body->GetPos());
+            const auto& q = body->GetRot();
+            std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+            xyz(body->GetPosDt());
+            xyz(body->GetAngVelParent());
+        }
         std::cout << ',' << report->hits.size() << ',' << solver->GetIterations();
         for (const auto& hit : report->hits) {
+            if (dual)
+                std::cout << ',' << hit.mover << ',' << hit.ground;
             std::cout << ',' << hit.gap;
             xyz(hit.floor);
             xyz(hit.moving);
@@ -289,6 +330,7 @@ void run(double friction, bool reverse, std::string_view mode) {
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (argc != 1 && mode != "--seam" && mode != "--split-floor" && mode != "--split-reversed" &&
+        mode != "--dual" && mode != "--dual-late" && mode != "--dual-split" && mode != "--dual-split-late" &&
         mode != "--wide-floor" && mode != "--wide-reversed" && mode != "--raised-floor" && mode != "--raised-reversed" &&
         mode != "--offset-floor" && mode != "--offset-reversed" && mode != "--square" && mode != "--tilt" &&
         mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing" &&

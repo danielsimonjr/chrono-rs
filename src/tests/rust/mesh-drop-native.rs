@@ -31,6 +31,7 @@ enum Upper {
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
+    Dual { split: bool, late: bool },
     Seam,
     SplitFloor { upper: Upper, reversed: bool },
     Fan,
@@ -86,6 +87,16 @@ impl Scene {
 }
 
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
+    let dual = matches!(scene, Scene::Dual { .. });
+    let late = matches!(scene, Scene::Dual { late: true, .. });
+    let scene = match scene {
+        Scene::Dual { split: true, .. } => Scene::SplitFloor {
+            upper: Upper::Standard,
+            reversed: false,
+        },
+        Scene::Dual { split: false, .. } => Scene::Single,
+        other => other,
+    };
     let seam = scene != Scene::Single;
     let double_fan = matches!(scene, Scene::DoubleFan | Scene::TiltedFan);
     let edge_crossing = scene.edge_parameters().is_some();
@@ -226,22 +237,30 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             floors.reverse();
         }
     }
-    let add_floor = |world: &mut System| {
-        for body in floors {
-            world.add_body(body);
-        }
-    };
-    let id = if reverse {
-        let id = world.add_body(moving);
-        add_floor(&mut world);
-        id
+    let movers = if dual {
+        moving.position = Vec3::new(0.5, 1.375, 0.125);
+        let mut other = moving.clone();
+        other.position = Vec3::new(1.25, 0.625, if late { 0.15625 } else { 0.125 });
+        vec![moving, other]
     } else {
-        add_floor(&mut world);
-        world.add_body(moving)
+        vec![moving]
+    };
+    let add = |world: &mut System, bodies: Vec<Body>| {
+        bodies
+            .into_iter()
+            .map(|b| world.add_body(b))
+            .collect::<Vec<_>>()
+    };
+    let (ids, ground) = if reverse {
+        (add(&mut world, movers), add(&mut world, floors))
+    } else {
+        let ground = add(&mut world, floors);
+        (add(&mut world, movers), ground)
     };
     let mut touched = false;
     for step in 0..256 {
         let restart = match scene {
+            _ if dual => matches!(step, 24 | 100),
             Scene::FanBodies { crossing, .. } => {
                 step == 100 || step == if crossing { 12 } else { 24 }
             }
@@ -256,15 +275,25 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         }
         let hits = world.contacts().unwrap().to_vec();
         touched |= !hits.is_empty();
-        world.step(1. / 256.).unwrap();
-        let body = world.body(id).unwrap();
-        let q = body.orientation;
+        let before: Vec<_> = ids
+            .iter()
+            .map(|&id| world.body(id).unwrap().velocity)
+            .collect();
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
         let vector = |v: Vec3| [v.x, v.y, v.z];
         let mut row = vec![friction, f64::from(reverse), step as f64];
-        row.extend(vector(body.position));
-        row.extend([q.w, q.x, q.y, q.z]);
-        row.extend(vector(body.velocity));
-        row.extend(vector(body.angular_velocity));
+        for (&id, v) in ids.iter().zip(before) {
+            let body = world.body(id).unwrap();
+            let q = body.orientation;
+            row.extend(vector(body.position));
+            row.extend([q.w, q.x, q.y, q.z]);
+            row.extend(vector(body.velocity));
+            row.extend(vector(body.angular_velocity));
+            let momentum = 2. * (body.velocity - v + dt * 9.81 * Vec3::Z);
+            let impulse = dt * world.contact_load(id).unwrap().force;
+            assert!((momentum - impulse).norm() < 1e-9);
+        }
         row.push(hits.len() as f64);
         row.push(
             world
@@ -276,7 +305,13 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             // Chrono reports plane.GetAxisX(). SetFromAxisX normalizes the
             // collision normal again by multiplying by the reciprocal length.
             let axis = c.normal * c.normal.norm_squared().sqrt().recip();
-            let (a, b, n) = if hit.b == id {
+            let on_b = ids.contains(&hit.b);
+            if dual {
+                let (m, f) = if on_b { (hit.b, hit.a) } else { (hit.a, hit.b) };
+                row.push(ids.iter().position(|&id| id == m).unwrap() as f64);
+                row.push(ground.iter().position(|&id| id == f).unwrap() as f64);
+            }
+            let (a, b, n) = if on_b {
                 (c.point_a, c.point_b, axis)
             } else {
                 (c.point_b, c.point_a, -axis)
@@ -304,6 +339,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
 fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
+        [mode]
+            if matches!(
+                mode.as_str(),
+                "--dual" | "--dual-late" | "--dual-split" | "--dual-split-late"
+            ) =>
+        {
+            Scene::Dual {
+                split: mode.contains("-split"),
+                late: mode.ends_with("-late"),
+            }
+        }
         [mode] if mode == "--seam" => Scene::Seam,
         [mode] if mode == "--fan" => Scene::Fan,
         [mode]
