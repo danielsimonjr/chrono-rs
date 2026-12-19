@@ -31,7 +31,7 @@ pub(crate) struct Sweep {
 
 impl Sweep {
     /// Return (higher ID, lower ID) independently of the chosen sweep axis.
-    /// Single-triangle scalar mesh contacts retain fixed-body dispatch order.
+    /// Single-triangle scalar mesh contacts retain broadphase pair order.
     pub(crate) fn try_candidates(
         &mut self,
         bodies: &[Body],

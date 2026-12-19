@@ -398,8 +398,8 @@ shared solve against uninterrupted C++.
 | `--dual-split` | 726 | 5,799 | 391 |
 | `--dual-split-late` | 815 | 6,019 | 438 |
 
-The two movers stay more than 1.06 m apart in these tests. Mixed scenes and
-groups with more than two movers still use approximate order.
+The two movers stay more than 1.06 m apart in these tests. Scenes mixing single
+triangles with other collider types still use approximate order.
 Simultaneous removal and addition of pairs and edits to fixed bodies
 remain unverified by these drops.
 
@@ -455,9 +455,40 @@ quaternion norm drift separately (at most 1.2e−14) and compares unit
 quaternions within 1e−15 per component. Positions, velocities, spins,
 ordered contacts and iteration counts must match exactly.
 
+### Three independently moving triangles
+
+The lowest triangle in the stack now moves freely with a mass of 2 kg
+and zero initial velocity. Raising the top triangle another 1/32 m
+delays its first impact. Without spin or gravity the lower pair touches
+at step 22, the upper pair at 34 and the lower pair again at 43. The
+floor modes add gravity and a fixed fourth triangle at z = −3/32 m.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--trio` | 4 | 24 | 0 |
+| `--trio-spin` | 8 | 34 | 2 |
+| `--trio-late` | 12 | 36 | 0 |
+| `--trio-late-spin` | 22 | 44 | 2 |
+| `--trio-floor` | 530 | 2,232 | 0 |
+| `--trio-floor-spin` | 623 | 1,397 | 59 |
+
+In the frictionless floor replay with the top body inserted first,
+Bullet dispatches the upper pair first at step 22. Removing that pair
+at step 44 brings the floor pair to the front. The upper pair returns
+at step 124 and reports last when all three pairs touch at step 137.
+Both ports restore before steps 10, 45 and 125. The checks compare
+the three body states, ordered contacts and iteration counts. The
+orientation check uses unit quaternions within 1e−15 and bounds raw
+C++ norm drift separately at 1.25e−14.
+
+The scalar tree supports any number of movers in single-triangle
+scenes with at least three active bodies. The 2²⁴ work budget covers
+insertion descents and overlap traversal. The replays verify up to
+three movers. Larger moving groups remain unverified.
+
 ### Reproducing the mesh replays
 
-The 43 replays cover 44,032 steps and 85,177 contacts. They compare the
+The 49 replays cover 50,176 steps and 88,944 contacts. They compare the
 iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
@@ -488,7 +519,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

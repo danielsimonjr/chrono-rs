@@ -31,6 +31,7 @@ enum Upper {
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
+    Trio { floor: bool, late: bool, spin: bool },
     Stack { gravity: bool, spin: bool },
     Impact { edge: bool, spin: bool },
     Dual { split: bool, late: bool },
@@ -100,7 +101,8 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         other => other,
     };
     let impact = matches!(scene, Scene::Impact { .. });
-    let stack = matches!(scene, Scene::Stack { .. });
+    let trio = matches!(scene, Scene::Trio { .. });
+    let stack = trio || matches!(scene, Scene::Stack { .. });
     let seam = scene != Scene::Single && !impact && !stack;
     let double_fan = matches!(scene, Scene::DoubleFan | Scene::TiltedFan);
     let edge_crossing = scene.edge_parameters().is_some();
@@ -110,7 +112,11 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             scene,
             Scene::Crossing | Scene::FanBodies { crossing: true, .. }
         );
-    let gravity = if impact || matches!(scene, Scene::Stack { gravity: false, .. }) {
+    let gravity = if impact
+        || matches!(
+            scene,
+            Scene::Stack { gravity: false, .. } | Scene::Trio { floor: false, .. }
+        ) {
         Vec3::ZERO
     } else {
         -9.81 * Vec3::Z
@@ -145,7 +151,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         mesh_body(
             vec![Vec3::new(-1., -0.5, 0.), Vec3::new(1., -0.5, 0.), Vec3::Y],
             vec![[0, 1, 2]],
-            true,
+            !trio,
         )
     } else if edge_crossing {
         // Yaw cases align the strip edges with the unrotated plate.
@@ -277,7 +283,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             floors.reverse();
         }
     }
-    let mut movers = if let Scene::Stack { spin, .. } = scene {
+    let mut movers = if let Scene::Stack { spin, .. } | Scene::Trio { spin, .. } = scene {
         let mut middle = mesh_body(
             vec![
                 Vec3::new(-0.5, -0.25, 0.),
@@ -295,7 +301,29 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             middle.angular_velocity = 0.5 * Vec3::Z;
             moving.angular_velocity = -0.5 * Vec3::Z;
         }
-        vec![middle, moving]
+        if let Scene::Trio { floor, late, .. } = scene {
+            // The stack base becomes free. The floor case adds a wider fixed support.
+            let lower = floors.pop().unwrap();
+            if late {
+                moving.position.z += 1. / 32.;
+            }
+            if floor {
+                let mut support = mesh_body(
+                    vec![
+                        Vec3::new(-2., -1., 0.),
+                        Vec3::new(2., -1., 0.),
+                        2. * Vec3::Y,
+                    ],
+                    vec![[0, 1, 2]],
+                    true,
+                );
+                support.position = -0.09375 * Vec3::Z;
+                floors.push(support);
+            }
+            vec![lower, middle, moving]
+        } else {
+            vec![middle, moving]
+        }
     } else if dual {
         moving.position = Vec3::new(0.5, 1.375, 0.125);
         let mut other = moving.clone();
@@ -333,6 +361,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     let mut touched = false;
     for step in 0..256 {
         let restart = match scene {
+            Scene::Trio { .. } => matches!(step, 10 | 45 | 125),
             Scene::Stack { .. } => matches!(step, 10 | 22 | 100),
             Scene::Impact { .. } => matches!(step, 22 | 23 | 100),
             _ if dual => matches!(step, 24 | 100),
@@ -374,7 +403,13 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             assert!(total.norm() < 1e-10);
         }
         if stack {
-            assert!(hits.len() <= 8);
+            assert!(hits.len() <= 4 * (levels.len() - 1));
+            if trio && ground.is_empty() {
+                let sum = ids.iter().fold(Vec3::ZERO, |sum, &id| {
+                    sum + world.body(id).unwrap().velocity
+                });
+                assert!((sum + 1.125 * Vec3::Z).norm() < 1e-10);
+            }
             let total = levels.iter().fold(Vec3::ZERO, |sum, &id| {
                 sum + dt * world.contact_load(id).unwrap().force
             });
@@ -433,6 +468,23 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
 fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
+        [mode]
+            if matches!(
+                mode.as_str(),
+                "--trio"
+                    | "--trio-spin"
+                    | "--trio-floor"
+                    | "--trio-floor-spin"
+                    | "--trio-late"
+                    | "--trio-late-spin"
+            ) =>
+        {
+            Scene::Trio {
+                floor: mode.contains("-floor"),
+                late: mode.contains("-late"),
+                spin: mode.ends_with("-spin"),
+            }
+        }
         [mode]
             if matches!(
                 mode.as_str(),

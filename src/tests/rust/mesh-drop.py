@@ -2,6 +2,7 @@
 import argparse
 import csv
 import math
+from itertools import groupby
 from pathlib import Path
 
 
@@ -33,10 +34,30 @@ STACK_COUNTS = {
     ],
 }
 
+# The first four columns follow STACK_COUNTS. The remaining three count
+# steps touching multiple interfaces, touching all, and loading all.
+TRIO_COUNTS = {
+    "trio": [(1, 6, 0, 257, 1, 1, 1)] * 4,
+    "trio-spin": [(2, 8, 0, 267, 2, 2, 1)] * 2 + [(2, 9, 1, 555, 1, 1, 1)] * 2,
+    "trio-late": [(3, 9, 0, 259, 0, 0, 0)] * 4,
+    "trio-late-spin": [
+        (7, 13, 0, 279, 0, 0, 0), (7, 13, 0, 279, 0, 0, 0),
+        (4, 9, 0, 454, 0, 0, 0), (4, 9, 2, 883, 0, 0, 0),
+    ],
+    "trio-floor": [
+        (103, 411, 0, 659, 31, 3, 3), (162, 705, 0, 1107, 64, 9, 9),
+        (103, 411, 0, 658, 31, 3, 3), (162, 705, 0, 1107, 64, 9, 9),
+    ],
+    "trio-floor-spin": [
+        (166, 407, 0, 1943, 105, 20, 14), (165, 371, 0, 1658, 88, 14, 12),
+        (144, 299, 35, 15416, 47, 7, 5), (148, 320, 24, 11911, 63, 11, 10),
+    ],
+}
 
-def read(path, max_hits, dual=False):
-    # Two-body traces have another 13-value state and two IDs per witness.
-    count, stride = (29, 12) if dual else (16, 10)
+
+def read(path, max_hits, count):
+    # Traces with multiple movers include two IDs per witness.
+    stride = 10 if count == 16 else 12
     with path.open(newline="") as stream:
         rows = [list(map(float, row)) for row in csv.reader(stream)]
     assert len(rows) == 1024, path
@@ -51,6 +72,62 @@ def read(path, max_hits, dual=False):
         if not hits:
             assert iterations == 1, (path, i, "empty step")
     return rows
+
+
+def check_trio(rows, mode, scene):
+    floor = "floor" in mode
+    late = "late" in mode
+    spin = mode.endswith("-spin")
+    gravity = 9.81 if floor else 0
+    interfaces = 3 if floor else 2
+    assert rows[0][15] == 0 and rows[0][28] == -rows[0][41]
+    assert abs(rows[0][28] - (0.5 if spin else 0)) < 1e-15
+    for n, row in enumerate(rows, 1):
+        if row[42]:
+            break
+        for i, column in enumerate((5, 18, 31)):
+            z = i * (3 / 32 - n * 0.375 / 256) - gravity * n * (n + 1) / (2 * 256**2)
+            if late and i == 2:
+                z += 1 / 32
+            assert abs(row[column] - z) < 1e-15, (scene, n, "free flight")
+
+    multiple = together = loaded = 0
+    previous = [0, -0.375, -0.75]
+    for step, row in enumerate(rows):
+        pairs = list(zip(row[44::12], row[45::12]))
+        blocks = [pair for pair, _ in groupby(pairs)]
+        assert len(blocks) == len(set(blocks)), (scene, step, "interleaved manifolds")
+        for a, b in blocks:
+            assert a in range(interfaces) and b == a + 1 and pairs.count((a, b)) <= 4, (
+                scene, step, "adjacent bodies")
+        multiple += len(blocks) > 1
+        together += len(blocks) == interfaces
+        # Sum momentum changes above each interface to cancel internal loads.
+        # With no fixed floor, all three axes conserve total momentum.
+        vz = [row[12], row[25], row[38]]
+        net = [2 * (v - old + gravity / 256) for v, old in zip(vz, previous)]
+        previous = vz
+        impulses = [sum(net[i:]) for i in range(3 - interfaces, 3)]
+        for i, impulse in enumerate(impulses):
+            assert impulse >= -1e-9 and ((i, i + 1) in blocks or abs(impulse) < 1e-9), (
+                scene, step, "vertical impulse")
+        loaded += min(impulses) > 1e-9
+        if not floor:
+            velocity_sum = [row[j] + row[j + 13] + row[j + 26] for j in range(10, 13)]
+            assert math.dist(velocity_sum, (0, 0, -1.125)) < 1e-10, (scene, step, "momentum")
+
+    if floor:
+        assert rows[20][44::12] == [0] * 3 and rows[21][44::12] == [1] * 3
+        order = (2, 1, 0) if scene % 2 else (1, 0, 2)
+        assert rows[22][44::12] == [i for i in order for _ in range(3)], (scene, "first joint solve")
+    elif late:
+        upper = 33 if spin and scene >= 2 else 34
+        assert rows[22][44::12] == [0] * 3 and rows[upper][44::12] == [1] * 3
+        assert not any(1 in row[44::12] for row in rows[:upper]), (scene, "early upper impact")
+    else:
+        assert rows[22][44::12] == [1] * 3 + [0] * 3 and rows[22][46::12] == [-1 / 1024] * 6
+    observed = sum(row[43] for row in rows), multiple, together, loaded
+    assert observed == TRIO_COUNTS[mode][scene][3:], (scene, "trio solves and impulses", observed)
 
 
 def check_stack(rows, mode, scene):
@@ -183,7 +260,12 @@ def square_order(rows, step, centers=False):
 
 def compare(folder, mode):
     dual = mode in DUAL_COUNTS or mode in IMPACT_SOLVES or mode in STACK_COUNTS
-    if mode in STACK_COUNTS:
+    count = 29 if dual else 16
+    if mode in TRIO_COUNTS:
+        count = 42
+        max_hits = 12 if "floor" in mode else 8
+        expected = [counts[:3] for counts in TRIO_COUNTS[mode]]
+    elif mode in STACK_COUNTS:
         max_hits = 8
         expected = [counts[:3] for counts in STACK_COUNTS[mode]]
     elif mode in IMPACT_SOLVES:
@@ -274,10 +356,9 @@ def compare(folder, mode):
     else:
         max_hits = 3
         expected = [(97, 291, 0), (97, 291, 0), (162, 336, 60), (155, 323, 39)]
-    reference = read(folder / "drop.csv", max_hits, dual)
-    native = read(folder / "native.csv", max_hits, dual)
-    wasm = read(folder / "wasm.csv", max_hits, dual)
-    count = 29 if dual else 16
+    reference = read(folder / "drop.csv", max_hits, count)
+    native = read(folder / "native.csv", max_hits, count)
+    wasm = read(folder / "wasm.csv", max_hits, count)
     for i, (ref, a, b) in enumerate(zip(reference, native, wasm)):
         assert a == b, (i, "native and Wasm differ")
         assert a[count + 1] == ref[count + 1], (i, "iterations")
@@ -288,9 +369,10 @@ def compare(folder, mode):
             # Chrono exports the raw quaternion, the ports expose a unit rotation.
             q = ref[start + 3:start + 7]
             tolerance = 1e-14
-            if mode in STACK_COUNTS:
+            if mode in STACK_COUNTS or mode in TRIO_COUNTS:
                 norm = math.hypot(*q)
-                assert abs(norm - 1) < 1.2e-14, (i, start, "raw quaternion drift")
+                drift = 1.25e-14 if mode in TRIO_COUNTS else 1.2e-14
+                assert abs(norm - 1) < drift, (i, start, "raw quaternion drift")
                 q = [x / norm for x in q]
                 tolerance = 1e-15
             assert max(abs(a[start + 3 + j] - q[j]) for j in range(4)) < tolerance, (i, start, "orientation")
@@ -299,7 +381,8 @@ def compare(folder, mode):
         "raised-floor": 25, "raised-reversed": 25,
         "bare-floor": 35, "bare-plate": 35, "bare-envelope": 38,
         "stack": 22, "stack-spin": 22, "stack-gravity": 13, "stack-gravity-spin": 13,
-    }.get(mode, 22 if mode in IMPACT_SOLVES else 29)
+        "trio-floor": 20, "trio-floor-spin": 20,
+    }.get(mode, 22 if mode in IMPACT_SOLVES or mode in TRIO_COUNTS else 29)
     for scene, target in enumerate(expected):
         rows = reference[256 * scene:256 * (scene + 1)]
         active = [r for r in rows if r[count]]
@@ -312,7 +395,9 @@ def compare(folder, mode):
                 assert abs(row[5] - z) < 1e-12, (scene, n, "free fall")
             continue
         assert active[0][2] == impact, (scene, "first contact")
-        if mode in STACK_COUNTS:
+        if mode in TRIO_COUNTS:
+            check_trio(rows, mode, scene)
+        elif mode in STACK_COUNTS:
             check_stack(rows, mode, scene)
         elif mode in IMPACT_SOLVES:
             check_impact(rows, mode, scene)
@@ -502,6 +587,12 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
     for name, help_text in [
+        ("trio", "collide three vertically aligned moving triangles"),
+        ("trio-spin", "collide three moving triangles with opposing upper spins"),
+        ("trio-late", "delay the upper triangle in a free three-body impact"),
+        ("trio-late-spin", "delay the upper spinning triangle in a free three-body impact"),
+        ("trio-floor", "drop three vertically aligned moving triangles onto a fixed floor"),
+        ("trio-floor-spin", "drop three moving triangles with opposing upper spins onto a fixed floor"),
         ("stack", "collide two moving triangles with each other and a fixed floor"),
         ("stack-spin", "check simultaneous impacts with counter-rotating triangles"),
         ("stack-gravity", "drop two vertically stacked triangles under gravity"),

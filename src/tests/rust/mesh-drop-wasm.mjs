@@ -5,7 +5,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const stack = /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
+const trio = /^--trio(-late|-floor)?(-spin)?$/.exec(process.argv[3]);
+const stack = trio ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
 const impact = /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
 const dual = /^--dual(-split)?(-late)?$/.exec(process.argv[3]);
 const mode = dual ? (dual[1] ? "--split-floor" : undefined) : process.argv[3];
@@ -41,7 +42,8 @@ const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
 const dt = 1 / 256;
-const gravity = [0, 0, impact || (stack && !stack[1]) ? 0 : -9.81];
+const freeStack = stack && stack[1] !== "-gravity" && stack[1] !== "-floor";
+const gravity = [0, 0, impact || freeStack ? 0 : -9.81];
 const world = await createSystem(module, gravity);
 const mesh = (vertices, triangles = [[0, 1, 2]]) => ({ vertices, triangles });
 const floor = {
@@ -79,7 +81,7 @@ if (impact) {
 }
 if (stack) {
     floor.mesh = mesh([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]);
-    moving.position = [0, 0, 0.1875];
+    moving.position = [0, 0, 0.1875 + (trio?.[1] === "-late" ? 1 / 32 : 0)];
 }
 if (doubleFan) {
     moving.mesh.vertices.push([0, 0, 0]);
@@ -122,6 +124,16 @@ if (stack) {
     middle.sweepRadius = plateSweep;
     movers.unshift({ mass: 2, position: [0, 0, 0.09375], mesh: middle });
 }
+if (trio) {
+    // Release the stack base and optionally add a wider support below it.
+    const lower = floors.pop();
+    movers.unshift({ mass: 2, position: [0, 0, 0], mesh: lower.mesh });
+    if (trio[1] === "-floor") {
+        const support = mesh([[-2, -1, 0], [2, -1, 0], [0, 2, 0]]);
+        support.sweepRadius = floorSweep;
+        floors.push({ fixed: true, position: [0, 0, -0.09375], mesh: support });
+    }
+}
 const rows = [];
 for (const friction of [0, 0.5]) {
     for (const reverse of [0, 1]) {
@@ -142,9 +154,9 @@ for (const friction of [0, 0.5]) {
             world.setCollisionEnvelope(id, envelope);
             world.setInertia(id, [1, 1, 1]);
             if (stack) {
-                const level = levels.indexOf(id);
+                const level = moverIds.indexOf(id) + (trio ? 0 : 1);
                 world.setVelocity(id, [0, 0, -level * 0.375]);
-                if (stack[2]) world.setAngularVelocity(id, [0, 0, level === 1 ? 0.5 : -0.5]);
+                if (level && stack[2]) world.setAngularVelocity(id, [0, 0, level === 1 ? 0.5 : -0.5]);
             } else if (impact) {
                 const sign = id === ground[0] ? 1 : -1;
                 world.setVelocity(id, [0, 0, sign * 0.375]);
@@ -164,7 +176,8 @@ for (const friction of [0, 0.5]) {
         }
         let touched = false;
         for (let step = 0; step < 256; step++) {
-            if (stack && (step === 10 || step === 22 || step === 100)) world.restore(world.checkpoint());
+            if (trio && (step === 10 || step === 45 || step === 125)) world.restore(world.checkpoint());
+            if (stack && !trio && (step === 10 || step === 22 || step === 100)) world.restore(world.checkpoint());
             if (impact && (step === 22 || step === 23 || step === 100)) world.restore(world.checkpoint());
             if ((dual || fanBodies) && (step === (crossing ? 12 : 24) || step === 100)) world.restore(world.checkpoint());
             if (step === 248 && splitFloor?.[1] === "offset") world.restore(world.checkpoint());
@@ -186,9 +199,14 @@ for (const friction of [0, 0.5]) {
                 assert.ok(Math.hypot(...low.map((v, i) => v + high[i])) < 1e-10);
             }
             if (stack) {
-                assert.ok(contacts.length <= 8);
+                assert.ok(contacts.length <= 4 * (levels.length - 1));
+                if (trio && !ground.length) {
+                    const [a, b, c] = ids.map(id => world.state(id).velocity);
+                    const residual = a.map((v, i) => v + b[i] + c[i] + (i === 2 ? 1.125 : 0));
+                    assert.ok(Math.hypot(...residual) < 1e-10);
+                }
                 const forces = levels.map(id => world.contactLoad(id).force);
-                const net = forces[0].map((v, i) => v + forces[1][i] + forces[2][i]);
+                const net = [0, 1, 2].map(i => forces.reduce((sum, force) => sum + force[i], 0));
                 assert.ok(dt * Math.hypot(...net) < 1e-9);
             }
             row.push(contacts.length, world.contactSolveStats()?.iterations ?? 0);
@@ -215,7 +233,7 @@ for (const friction of [0, 0.5]) {
                 if (onB) row.push(hit.depth, ...hit.pointA, ...hit.pointB, ...axis);
                 else row.push(hit.depth, ...hit.pointB, ...hit.pointA, ...axis.map(component => -component));
             }
-            assert.equal(row.length, dual || impact || stack ? 31 + 12 * contacts.length : 18 + 10 * contacts.length);
+            assert.equal(row.length, 5 + 13 * ids.length + (ids.length > 1 ? 12 : 10) * contacts.length);
             assert.ok(row.every(Number.isFinite));
             rows.push(row.join(","));
         }

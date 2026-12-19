@@ -1,5 +1,5 @@
-//! Incremental scalar broadphase for moving triangles over independent
-//! fixed triangles. The sweep still decides which narrow phases to run.
+//! Incremental scalar broadphase for independent single-triangle bodies.
+//! The sweep still decides which narrow phases to run.
 use super::{Aabb, Body, Vec3};
 
 const NONE: usize = usize::MAX;
@@ -73,14 +73,11 @@ fn expand(bounds: Aabb) -> Aabb {
 
 impl MeshTree {
     pub(super) fn supports(bodies: &[Body]) -> bool {
-        if bodies.len() < 3
-            || !bodies
+        bodies.len() >= 3
+            && bodies.iter().any(|b| !b.fixed)
+            && bodies
                 .iter()
                 .all(|b| b.mask != 0 && b.mesh.as_ref().is_some_and(|m| m.faces().len() == 1))
-        {
-            return false;
-        }
-        matches!(bodies.iter().filter(|b| !b.fixed).count(), 1 | 2)
     }
 
     fn bounds(b: &Body) -> Option<Aabb> {
@@ -200,7 +197,9 @@ impl MeshTree {
         );
         let mut callbacks = 1;
         let mut stack = Vec::new();
-        let mut cached = vec![false; n];
+        // Each moving pair may be discovered from either leaf. Index
+        // existing pairs once instead of scanning every slot per mover.
+        let mut cached: std::collections::BTreeSet<_> = order.iter().copied().collect();
         let mut changed = false;
         for (id, b) in bodies.iter().enumerate() {
             let new = Self::bounds(b)?;
@@ -221,16 +220,9 @@ impl MeshTree {
             // Query before updating the next mover. Its reinsertion
             // can change the order in which this mover sees the floor.
             let region = tree.nodes[id].bounds;
-            cached.fill(false);
-            for &(m, f) in order.iter() {
-                if m == id {
-                    cached[f] = true;
-                } else if f == id {
-                    cached[m] = true;
-                }
-            }
             stack.push(tree.root);
             while let Some(i) = stack.pop() {
+                budget = budget.checked_sub(1)?;
                 let node = tree.nodes[i];
                 if !intersects(region, node.bounds) {
                     continue;
@@ -239,14 +231,17 @@ impl MeshTree {
                     stack.extend(node.children);
                 } else if i != id {
                     callbacks += usize::from(moved);
-                    if !cached[i] && Self::allowed(b, &bodies[i]) {
+                    if Self::allowed(b, &bodies[i]) {
                         // Moving/fixed keys put the mover first. When both
                         // move, use the same descending IDs as the sweep.
-                        order.push(if bodies[i].fixed || id > i {
+                        let pair = if bodies[i].fixed || id > i {
                             (id, i)
                         } else {
                             (i, id)
-                        });
+                        };
+                        if cached.insert(pair) {
+                            order.push(pair);
+                        }
                     }
                 }
             }

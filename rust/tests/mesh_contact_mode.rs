@@ -1555,41 +1555,46 @@ fn opposing_mesh_spin_survives_flight_and_restart_before_impact() {
     assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }
 
+fn upward(size: f64, fixed: bool) -> Body {
+    let mut body = moving_triangle(Vec3::ZERO);
+    body.velocity = Vec3::ZERO;
+    body.fixed = fixed;
+    let points = vec![
+        Vec3::new(-size, -0.5 * size, 0.),
+        Vec3::new(size, -0.5 * size, 0.),
+        size * Vec3::Y,
+    ];
+    let face = TriangleMesh::new(points, vec![[0, 1, 2]]).unwrap();
+    body.mesh = Some(CollisionMesh::new(face).unwrap());
+    body
+}
+
+fn triangle_stack(gravity: Vec3, bottom_fixed: bool) -> (System, [Body; 3]) {
+    let mut world = System::new(gravity);
+    world.mesh_contact_mode = Scalar;
+    world.joint_solver = Solver::BarzilaiBorweinContact;
+    assert!(world.set_nsc(Some(Nsc {
+        friction: 0.,
+        restitution: 0.,
+        recovery: 1.,
+        max_recovery_speed: 8.,
+        ..Nsc::default()
+    })));
+    let mut mid = upward(0.5, false);
+    mid.position = 0.09375 * Vec3::Z;
+    mid.velocity = -0.375 * Vec3::Z;
+    let mut top = moving_triangle(2. * mid.position);
+    top.velocity = 2. * mid.velocity;
+    (world, [upward(1., bottom_fixed), mid, top])
+}
+
 // mesh-drop.sh --stack. Both interfaces carry load at step 22, but
 // Bullet allocated their dispatch slots during free flight at step 1.
 #[test]
 fn three_triangle_stack_restores_both_interfaces_before_impact() {
     let dt = 1. / 256.;
-    let upward = |size: f64, fixed| {
-        let mut body = moving_triangle(Vec3::ZERO);
-        body.velocity = Vec3::ZERO;
-        body.fixed = fixed;
-        let points = vec![
-            Vec3::new(-size, -0.5 * size, 0.),
-            Vec3::new(size, -0.5 * size, 0.),
-            size * Vec3::Y,
-        ];
-        let face = TriangleMesh::new(points, vec![[0, 1, 2]]).unwrap();
-        body.mesh = Some(CollisionMesh::new(face).unwrap());
-        body
-    };
     for reverse in [false, true] {
-        let mut world = System::new(Vec3::ZERO);
-        world.mesh_contact_mode = Scalar;
-        world.joint_solver = Solver::BarzilaiBorweinContact;
-        assert!(world.set_nsc(Some(Nsc {
-            friction: 0.,
-            restitution: 0.,
-            recovery: 1.,
-            max_recovery_speed: 8.,
-            ..Nsc::default()
-        })));
-        let mut mid = upward(0.5, false);
-        mid.position = 0.09375 * Vec3::Z;
-        mid.velocity = -0.375 * Vec3::Z;
-        let mut top = moving_triangle(2. * mid.position);
-        top.velocity = 2. * mid.velocity;
-        let mut stack = [upward(1., true), mid, top];
+        let (mut world, mut stack) = triangle_stack(Vec3::ZERO, true);
         if reverse {
             stack.reverse();
         }
@@ -1623,5 +1628,34 @@ fn three_triangle_stack_restores_both_interfaces_before_impact() {
             }
         }
         assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+    }
+}
+
+// mesh-drop.sh --trio-floor, top first. Removing the top pair moves
+// the floor pair to the first slot. The returning pair goes at the end.
+#[test]
+fn three_movers_rejoin_in_cache_order_after_separation() {
+    let (mut world, stack) = triangle_stack(-9.81 * Vec3::Z, false);
+    for body in stack.into_iter().rev() {
+        world.add_body(body);
+    }
+    let mut floor = upward(2., true);
+    floor.position = -0.09375 * Vec3::Z;
+    world.add_body(floor);
+    for step in 0..=137 {
+        if matches!(step, 45 | 125) {
+            world = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        }
+        if matches!(step, 22 | 137) {
+            let contacts = world.contacts().unwrap();
+            let ids: Vec<_> = contacts.iter().map(|hit| hit.b).collect();
+            assert!(contacts.iter().all(|hit| hit.a == hit.b + 1));
+            if step == 22 {
+                assert_eq!(ids, [0, 0, 0, 1, 1, 1, 2, 2, 2]);
+            } else {
+                assert_eq!(ids, [2, 2, 2, 1, 1, 1, 0, 0, 0]);
+            }
+        }
+        world.step(1. / 256.).unwrap();
     }
 }
