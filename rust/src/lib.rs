@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 mod archive;
 pub mod assembly;
+pub mod axle;
 pub mod bce;
 pub mod beam;
 pub mod brake;

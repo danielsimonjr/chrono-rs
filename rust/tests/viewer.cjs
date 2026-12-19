@@ -42,7 +42,7 @@ const fs = require("node:fs");
         assert.equal(await time.textContent(), "0.001 s");
         // Load the packaged robot through browser fetch and exercise both solvers.
         const error = await page.evaluate(async () => {
-            const { parseUrdf, parseCollada, createHydraulic, createShaftCoupledSystem, createSystem } = await import("./chrono.mjs");
+            const { parseUrdf, parseCollada, createHydraulic, createShaftCoupledSystem } = await import("./chrono.mjs");
             const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
             // Exercise the packaged JSON descriptions with a four-wheel driveline.
             const vehicle = await createShaftCoupledSystem(source);
@@ -72,17 +72,23 @@ const fs = require("node:fs");
                 throw Error("unexpected locked hub response");
             }
             // Raising the road compresses the 470 mm tire by 20 mm.
-            const bench = await createSystem(source);
-            const spindle = bench.addBody({ mass: 4, position: [0, 0, 0.5] });
+            const testRig = await createShaftCoupledSystem(source);
+            const bench = testRig.world;
+            const support = bench.addBody({ fixed: true, position: [0, 0, 0.5] });
+            const suspension = await (await fetch("./RigidPinnedAxle.json")).text();
+            const axle = testRig.addRigidAxle(support, suspension);
+            const [spindle] = axle.spindles;
             const rim = await (await fetch("./HMMWV_Wheel.json")).text();
             const tire = await (await fetch("./HMMWV_FialaTire.json")).text();
             const wheel = bench.addWheel(spindle, rim, tire);
             if (bench.wheelState(wheel).force[2] !== 0) throw Error("unexpected airborne tire load");
-            bench.setWheelRoad(wheel, [0, 0, 0.05]);
+            bench.addWheelPatch([0, axle.track / 2, 0.05], 1, 1, 0.8);
             const loaded = bench.wheelState(wheel);
             if (!(Math.abs(loaded.depth - 0.02) < 1e-10 && Math.abs(loaded.force[2] - 3477) < 1e-6)) {
                 throw Error("unexpected HMMWV tire compression or vertical force");
             }
+            testRig.step(0.0005);
+            if (!(bench.state(axle.tube).angularVelocity[0] > 0)) throw Error("axle did not roll");
             const cylinder = await createHydraulic(source);
             const motion = cylinder.step(cylinder.initial(), 0.6, 0.0001, { mass: 150 });
             if (!(motion.spool > 0 && motion.speed < 0)) throw Error("invalid hydraulic step");

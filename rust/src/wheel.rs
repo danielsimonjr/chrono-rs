@@ -148,7 +148,13 @@ impl WheelState {
         let forward = forward.normalized();
         let lateral = normal.cross(forward);
         let v = self.velocity;
-        let velocity = Vec3::new(v.dot(forward), v.dot(lateral), v.dot(normal));
+        let mut velocity = Vec3::new(v.dot(forward), v.dot(lateral), v.dot(normal));
+        // A stationary pivot can retain a tiny residual speed. Dividing by
+        // it would turn solver noise into saturated longitudinal and lateral
+        // slip. Use the stationary Fiala branch within the joint tolerance.
+        if velocity.x.abs() <= crate::joints::VELOCITY_TOLERANCE {
+            velocity.x = 0.;
+        }
         let [fx, fy, fz, my, mz] =
             tire.contact_validated(depth, velocity, self.omega, patch.friction)?;
         self.depth = depth;

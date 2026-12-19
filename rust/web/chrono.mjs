@@ -1873,6 +1873,23 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [input, output, ...housing] = sample(wasm.gearbox_read, 5, index(id, 2 ** 31));
             return { input, output, housing };
         },
+        addRigidAxle(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
+            index(chassis, counts.bodies);
+            const point = vector(location);
+            check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
+            writeText(wasm, json);
+            const size = wasm.rigid_axle_add(chassis, ...point, spin[0], spin[1]);
+            check(size === 11);
+            const data = Array.from(geometryResult(wasm, size));
+            const [tube, pin, track] = data.slice(8);
+            counts.bodies += tube < 0 ? 2 : 3;
+            refreshTrain();
+            return {
+                spindles: data.slice(0, 2), hubs: data.slice(2, 4),
+                shafts: data.slice(4, 6), couplings: data.slice(6, 8),
+                tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track,
+            };
+        },
         addShaftPowertrain(chassis, drive, engineJSON, transmissionJSON) {
             index(chassis, counts.bodies);
             index(drive, counts.shafts);

@@ -9,19 +9,21 @@ const wasm = await WebAssembly.compile(await readFile(
 assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 
 const root = "data/vehicle";
-const engines = [], transmissions = [], brakes = [], wheels = [], tires = [];
+const engines = [], transmissions = [], brakes = [], wheels = [], tires = [], suspensions = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (!file.endsWith(".json")) continue;
     const text = await readFile(join(root, file), "utf8");
     // Use just the template for discovery. Some files contain line comments.
     const template = text.match(/"Template"\s*:\s*"([^"]+)"/)?.[1];
     const part = { file, text, template };
+    if (["RigidSuspension", "RigidPinnedAxle"].includes(template)) suspensions.push(part);
     if (template === "Wheel") wheels.push(part);
     if (template === "FialaTire") tires.push(part);
     if (template === "EngineShafts") engines.push(part);
     if (["AutomaticTransmissionShafts", "ManualTransmissionShafts"].includes(template)) transmissions.push(part);
     if (/^(Track)?Brake(Simple|Shafts)$/.test(template)) brakes.push(part);
 }
+assert.ok(suspensions.length >= 4);
 assert.ok(wheels.length >= 19 && tires.length >= 3);
 assert.ok(engines.length >= 9 && transmissions.length >= 10 && brakes.length >= 45);
 
@@ -65,6 +67,18 @@ for (const { file, text, template } of brakes) {
     }
 }
 
+for (const { file, text, template } of suspensions) {
+    const system = await createShaftCoupledSystem(wasm);
+    const base = system.world.addBody({ fixed: true });
+    const axle = system.addRigidAxle(base, text, [0.2, 0, 0], [10, 12]);
+    assert.equal(axle.tube !== null, template === "RigidPinnedAxle", file);
+    const [left, right] = axle.spindles.map(id => system.world.state(id));
+    assert.equal(left.position[1] - right.position[1], axle.track, file);
+    system.train.setTorque(axle.shafts[0], -20);
+    system.step(0.001);
+    assert.ok(system.world.state(axle.spindles[0]).angularVelocity[1] > 10, file);
+}
+
 for (const tire of tires) {
     const radius = Number(tire.text.match(/"Unloaded Radius"\s*:\s*([.\d]+)/)?.[1]);
     for (const rim of wheels) {
@@ -78,4 +92,4 @@ for (const tire of tires) {
     }
 }
 console.log("Checked", engines.length * transmissions.length, "shaft powertrain combinations,",
-    brakes.length, "brakes and", wheels.length * tires.length, "wheel and tire combinations");
+    brakes.length, "brakes,", suspensions.length, "rigid suspensions and", wheels.length * tires.length, "wheel and tire combinations");

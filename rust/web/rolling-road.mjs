@@ -16,28 +16,21 @@ world.setInertia(chassis, [600, 2000, 2500]);
 world.setVelocity(chassis, [speed, 0, 0]);
 world.addPrismatic(ground, chassis, [0, 0, height], [1, 0, 0]);
 
-// The HMMWV shaft convention is negative for forward travel.
-const axles = Array.from({ length: 4 }, () => train.addShaft({ inertia: 0.4, speed: -spin }));
-const line = system.addHmmwv4WD(chassis, axles);
+// Both generic rigid axles use 0.4 kg·m² shafts. Each shaft follows
+// spindle-local −Y, so its initial speed is negative for forward travel.
+const suspension = await readFile(new URL("RigidSuspension.json", import.meta.url), "utf8");
+const axles = [1.6, -1.6].map(x => system.addRigidAxle(chassis, suspension, [x, 0, 0], [spin, spin]));
+const shafts = axles.flatMap(axle => axle.shafts);
+const line = system.addHmmwv4WD(chassis, shafts);
 const power = system.addShaftPowertrain(chassis, line.drive,
     await part("EngineShafts"), await part("AutomaticTransmissionShafts"));
-const brakes = [];
-const wheels = axles.map((shaft, i) => {
-    const position = [i < 2 ? 1.6 : -1.6, i % 2 ? -0.8 : 0.8, height];
-    const spindle = world.addBody({ mass: 11, position });
-    world.setInertia(spindle, [0.4, 0.5, 0.4]);
-    world.setVelocity(spindle, [speed, 0, 0]);
-    world.setAngularVelocity(spindle, [0, spin, 0]);
-    const hub = world.addRevolute(chassis, spindle, position, [0, 1, 0]);
-    system.coupleRotation(shaft, spindle, [0, -1, 0]);
-    brakes.push(world.addSimpleBrake(hub, pads));
-    return world.addWheel(spindle, rim, tire);
-});
+const brakes = axles.flatMap(axle => axle.hubs.map(hub => world.addSimpleBrake(hub, pads)));
+const wheels = axles.flatMap(axle => axle.spindles.map(spindle => world.addWheel(spindle, rim, tire)));
 
 // Only the front axle reaches a low-friction strip during braking.
 world.addWheelPatch([5.2, 0, 0], 0.5, 3, 0.22);
 system.controlShaftPowertrain(power, 1, "auto");
-const dt = 0.0005, mass = 1670 + 4 * (11 + 18.8 + 37.6);
+const dt = 0.0005, mass = 1670 + 4 * (1.103 + 18.8 + 37.6);
 let replay, crossedStrip = false;
 console.log("time_s,distance_m,speed_m_s,gear,braking,driveshaft_rad_s,front_left_rad_s,front_mu,total_fx_N,total_fz_N");
 for (let i = 0; i <= 1800; i++) {
@@ -52,7 +45,7 @@ for (let i = 0; i <= 1800; i++) {
     const fz = states.reduce((sum, state) => sum + state.force[2], 0);
     for (const [j, state] of states.entries()) {
         assert.ok(Math.abs(state.force[2] - 3477) < 1e-5);
-        assert.ok(Math.abs(state.omega + train.state(axles[j]).speed) < 1e-7);
+        assert.ok(Math.abs(state.omega + train.state(shafts[j]).speed) < 1e-7);
     }
     const [x, y] = states[0].position;
     const { friction } = world.wheelTerrain(x, y);

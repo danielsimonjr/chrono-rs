@@ -1,10 +1,10 @@
 //! Active-set correction after a projected solve stalls on a small shaft assembly.
-//! Rows already at an impulse bound stay there. The remaining multipliers
-//! enforce equality, including the compliance term on the Schur diagonal.
+//! Start with the projected impulses and update which rows are at a bound.
+//! Free rows enforce equality, including compliance on the Schur diagonal.
 use super::{initialize, Constraint};
 use crate::dense::{Cholesky, MAX_DOF};
 
-/// Attempt one active-set solve, leaving every impulse untouched on failure.
+/// Correct the active set, leaving every impulse untouched on failure.
 /// Only independent scalar bounds are supported, never Coulomb triples.
 pub(crate) fn refine(
     inverse: &[f64],
@@ -16,65 +16,131 @@ pub(crate) fn refine(
         return None;
     }
     let initial = initialize(inverse, free, constraints, true).ok()?;
-    let mut unknown = Vec::new();
-    let mut impulse = Vec::with_capacity(constraints.len());
-    for (i, (c, &(diagonal, lambda))) in constraints.iter().zip(&initial.rows).enumerate() {
-        if lambda != c.lower && lambda != c.upper {
-            unknown.push((i, diagonal.sqrt()));
-        }
-        impulse.push(lambda);
-    }
-    let n = unknown.len();
-    if n != 0 {
-        // Scale to a unit diagonal before factoring. Bodies and shafts
-        // can have very different inertias, especially across reductions.
-        let mut matrix = vec![0.; n * n];
-        let mut rhs = Vec::with_capacity(n);
-        let mut delta = vec![0.; free.len()];
-        for (i, &(id, scale)) in unknown.iter().enumerate() {
-            let c = &constraints[id];
-            rhs.push(-c.residual(&initial.velocity, impulse[id]).ok()? / scale);
-            matrix[i * n + i] = 1.;
-            c.increment(&mut delta, inverse, 1. / scale).ok()?;
-            for (j, &(other, weight)) in unknown[..i].iter().enumerate() {
-                let dot: f64 = constraints[other]
-                    .jacobian
-                    .iter()
-                    .map(|&(k, x)| x * delta[k])
-                    .sum();
-                matrix[i * n + j] = dot / weight;
-                matrix[j * n + i] = dot / weight;
+    let mut impulse: Vec<_> = initial.rows.iter().map(|&(_, lambda)| lambda).collect();
+    let mut velocity = initial.velocity;
+    let mut active: Vec<_> = constraints
+        .iter()
+        .zip(&impulse)
+        .map(|(c, &lambda)| lambda == c.lower || lambda == c.upper)
+        .collect();
+    let bounded = constraints
+        .iter()
+        .filter(|c| c.lower < c.upper && (c.lower.is_finite() || c.upper.is_finite()))
+        .count();
+
+    // A sliding brake can stick, or a sticking clutch can start sliding.
+    // Cap the number of factorizations even for degenerate, cycling sets.
+    for _ in 0..(2 * bounded + 2).min(32) {
+        let unknown: Vec<_> = initial
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !active[*i])
+            .map(|(i, &(diagonal, _))| (i, diagonal.sqrt()))
+            .collect();
+        if !unknown.is_empty() {
+            let values = free_step(inverse, constraints, &unknown, &velocity, &impulse)?;
+            // Stop at the first bound on the path to the free minimizer.
+            // Stepping all the way then clamping individual impulses would
+            // leave the other rows unsatisfied.
+            let mut fraction = 1.;
+            let mut hit = None;
+            for (&(id, scale), &value) in unknown.iter().zip(&values) {
+                let c = &constraints[id];
+                let delta = value / scale;
+                let target = impulse[id] + delta;
+                if !target.is_finite() {
+                    return None;
+                }
+                let bound = c.project(target);
+                if target != bound {
+                    let step = (bound - impulse[id]) / delta;
+                    if step <= fraction {
+                        fraction = step;
+                        hit = Some((id, bound));
+                    }
+                }
             }
-            for &(k, _) in &c.jacobian {
-                delta[k] = 0.;
+            for (&(id, scale), value) in unknown.iter().zip(values) {
+                impulse[id] = constraints[id].project(impulse[id] + fraction * (value / scale));
+            }
+            if let Some((id, bound)) = hit {
+                active[id] = true;
+                impulse[id] = bound;
+            }
+            velocity.copy_from_slice(free);
+            for (c, &lambda) in constraints.iter().zip(&impulse) {
+                c.increment(&mut velocity, inverse, lambda).ok()?;
+            }
+            if hit.is_some() {
+                continue;
             }
         }
-        let values = correction(&matrix, &rhs)?;
-        for (&(id, scale), value) in unknown.iter().zip(values) {
-            let c = &constraints[id];
-            let lambda = impulse[id] + value / scale;
-            if !lambda.is_finite() || lambda < c.lower || lambda > c.upper {
-                return None;
+
+        // Release a bound whose residual points into the feasible interval.
+        // Check every row in original units before committing any impulses.
+        let mut release = None;
+        let mut worst = tolerance;
+        let mut accurate = true;
+        for (i, c) in constraints.iter().enumerate() {
+            let lambda = impulse[i];
+            let residual = c.residual(&velocity, lambda).ok()?;
+            let violation = c.violation(residual, initial.rows[i].0, lambda);
+            if violation > tolerance {
+                accurate = false;
+                if active[i] && violation > worst {
+                    worst = violation;
+                    release = Some(i);
+                }
             }
-            impulse[id] = lambda;
         }
-    }
-    let mut velocity = free.to_vec();
-    for (c, &lambda) in constraints.iter().zip(&impulse) {
-        c.increment(&mut velocity, inverse, lambda).ok()?;
-    }
-    // A wrong guess about a sticking clutch must fail even when every
-    // free row is satisfied. Check all projected residuals in original units.
-    for ((c, &(diagonal, _)), &lambda) in constraints.iter().zip(&initial.rows).zip(&impulse) {
-        let residual = c.residual(&velocity, lambda).ok()?;
-        if c.violation(residual, diagonal, lambda) > tolerance {
+        if accurate {
+            for (c, lambda) in constraints.iter_mut().zip(impulse) {
+                c.lambda = lambda;
+            }
+            return Some(velocity);
+        }
+        if let Some(i) = release {
+            active[i] = false;
+        } else {
             return None;
         }
     }
-    for (c, lambda) in constraints.iter_mut().zip(impulse) {
-        c.lambda = lambda;
+    None
+}
+
+fn free_step(
+    inverse: &[f64],
+    constraints: &[Constraint],
+    unknown: &[(usize, f64)],
+    velocity: &[f64],
+    impulse: &[f64],
+) -> Option<Vec<f64>> {
+    let n = unknown.len();
+    // Scale to a unit diagonal before factoring. Bodies and shafts
+    // can have very different inertias, especially across reductions.
+    let mut matrix = vec![0.; n * n];
+    let mut rhs = Vec::with_capacity(n);
+    let mut delta = vec![0.; velocity.len()];
+    for (i, &(id, scale)) in unknown.iter().enumerate() {
+        let c = &constraints[id];
+        rhs.push(-c.residual(velocity, impulse[id]).ok()? / scale);
+        matrix[i * n + i] = 1.;
+        c.increment(&mut delta, inverse, 1. / scale).ok()?;
+        for (j, &(other, weight)) in unknown[..i].iter().enumerate() {
+            let dot: f64 = constraints[other]
+                .jacobian
+                .iter()
+                .map(|&(k, x)| x * delta[k])
+                .sum();
+            matrix[i * n + j] = dot / weight;
+            matrix[j * n + i] = dot / weight;
+        }
+        for &(k, _) in &c.jacobian {
+            delta[k] = 0.;
+        }
     }
-    Some(velocity)
+    correction(&matrix, &rhs)
 }
 
 fn correction(matrix: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
@@ -137,18 +203,28 @@ mod tests {
     }
 
     #[test]
-    fn incorrect_active_set_or_exceeded_bounds_leave_impulses_intact() {
-        let mut row = Constraint::bounded(vec![(0, 1.)], 0., -1., 1.);
-        row.lambda = 1.;
-        let mut rows = [row.clone()];
-        assert!(refine(&[1.], &[3.], &mut rows, 1e-10).is_none());
-        assert_eq!(rows[0].lambda, 1.);
-        rows[0].lambda = 0.5;
-        assert!(refine(&[1.], &[3.], &mut rows, 1e-10).is_none());
-        assert_eq!(rows[0].lambda, 0.5);
-        row.lambda = 0.;
-        let mut redundant = [row.clone(), row];
-        assert!(refine(&[1.], &[3.], &mut redundant, 1e-10).is_none());
-        assert!(redundant.iter().all(|c| c.lambda == 0.));
+    fn release_and_reapply_bounds_when_clutches_switch_state() {
+        for sign in [-1., 1.] {
+            for start in [-1., 0.5, 1.] {
+                let mut row = Constraint::bounded(vec![(0, 1.)], 0., -1., 1.);
+                row.lambda = start;
+                let mut rows = [row];
+                let v = refine(&[1.], &[sign * 3.], &mut rows, 1e-10).unwrap();
+                assert_eq!(rows[0].lambda, -sign);
+                assert_eq!(v, [sign * 2.]);
+                let v = refine(&[1.], &[sign * 0.5], &mut rows, 1e-10).unwrap();
+                assert_eq!(rows[0].lambda, -sign * 0.5);
+                assert_eq!(v, [0.]);
+            }
+        }
+    }
+
+    #[test]
+    fn dependent_bounded_rows_share_the_impulse_up_to_capacity() {
+        let row = Constraint::bounded(vec![(0, 1.)], 0., -1., 1.);
+        let mut rows = [row.clone(), row];
+        let v = refine(&[1.], &[3.], &mut rows, 1e-10).unwrap();
+        assert_eq!(rows.map(|c| c.lambda), [-1., -1.]);
+        assert_eq!(v, [1.]);
     }
 }

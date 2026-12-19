@@ -710,6 +710,84 @@ async function vehiclePartFile(vehicle, folder, file) {
 }
 
 {
+    const rigid = await vehiclePartFile("generic", "suspension", "RigidSuspension.json");
+    const pinned = await vehiclePartFile("generic", "suspension", "RigidPinnedAxle.json");
+    // A fixed rig has no longitudinal motion. Joint residuals must not
+    // turn a spinning tire into a saturated slip load at each step.
+    const pads = await vehiclePartFile("generic", "brake", "BrakeShafts.json");
+    const tire = await vehiclePartFile("hmmwv", "tire", "HMMWV_FialaTire.json");
+    const rimFile = await vehiclePartFile("hmmwv", "wheel", "HMMWV_Wheel.json");
+    for (const mode of ["psor", "bb"]) {
+        const rig = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+        const { world, train } = rig;
+        world.setJointSolver(mode);
+        const mount = world.addBody({ fixed: true, position: [0, 0, 0.45] });
+        const axle = rig.addRigidAxle(mount, pinned, [0, 0, 0], [6, 6]);
+        const wheels = axle.spindles.map(id => world.addWheel(id, rimFile, tire));
+        for (const shaft of axle.shafts) {
+            const brake = rig.addBrake(axle.tube, shaft, pads);
+            train.setModulation(brake.clutch, 0.15);
+        }
+        for (let i = 0; i < 100; i++) rig.step(0.0005);
+        for (const wheel of wheels) {
+            const { omega, force } = world.wheelState(wheel);
+            near(omega, 6 - 0.05 * 600 / (0.4 + 0.000496 + 7.3143));
+            near(force[0], 0);
+            near(force[1], 0);
+        }
+        for (let i = 100; i < 180; i++) rig.step(0.0005);
+        for (const wheel of wheels) near(world.wheelState(wheel).omega, 0);
+    }
+
+    const moving = await createShaftCoupledSystem(module);
+    const frame = moving.world.addBody({});
+    moving.world.setVelocity(frame, [3, 0, 0]);
+    moving.world.setAngularVelocity(frame, [0, 0, 2]);
+    const axle = moving.addRigidAxle(frame, rigid, [1, 0, 0], [4, -5]);
+    axle.spindles.forEach((id, i) => {
+        const hub = moving.world.state(id);
+        const y = i === 0 ? 1.1 : -1.1;
+        near(hub.position[1], y);
+        near(hub.velocity[0], 3 - 2 * y);
+        near(hub.velocity[1], 2);
+        near(hub.angularVelocity[1], [4, -5][i]);
+        near(hub.angularVelocity[2], 2);
+        near(moving.train.state(axle.shafts[i]).speed, -hub.angularVelocity[1]);
+    });
+
+    const sim = await createShaftCoupledSystem(module);
+    const chassis = sim.world.addBody({ fixed: true });
+    const front = sim.addRigidAxle(chassis, rigid);
+    assert.deepEqual(front, { spindles: [1, 2], hubs: [0, 1], shafts: [0, 1], couplings: [0, 1],
+        tube: null, pin: null, track: 2.2 });
+    const before = sim.checkpoint();
+    for (const args of [[99, rigid], [chassis, "{}"], [chassis, pinned, [NaN, 0, 0]],
+                        [chassis, rigid, [0, 0, 0], [1, Infinity]]]) {
+        assert.throws(() => sim.addRigidAxle(...args), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+    }
+    const rear = sim.addRigidAxle(chassis, pinned, [-2, 0, 0]);
+    near(rear.track, 2.2);
+    near(sim.world.state(rear.tube).position[0], -2);
+    assert.deepEqual([...rear.hubs, rear.pin].sort(), [2, 3, 4]);
+    assert.deepEqual([...rear.spindles, rear.tube].sort(), [3, 4, 5]);
+    assert.deepEqual(rear.shafts, [2, 3]);
+    assert.deepEqual(rear.couplings, [2, 3]);
+    const wheel = await vehiclePartFile("hmmwv", "wheel", "HMMWV_Wheel.json");
+    const rim = sim.world.addWheel(rear.spindles[0], wheel);
+    sim.train.setTorque(rear.shafts[0], -10);
+    sim.step(0.001);
+    const omega = sim.world.wheelState(rim).omega;
+    assert.ok(omega > 0);
+    near(sim.train.state(rear.shafts[0]).speed, -omega);
+    assert.ok(Number.isFinite(sim.reaction(rear.couplings[0])));
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    for (const system of [sim, replay]) system.step(0.001);
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+}
+
+{
     const wheel = await vehiclePartFile("hmmwv", "wheel", "HMMWV_Wheel.json");
     const tire = await vehiclePartFile("hmmwv", "tire", "HMMWV_FialaTire.json");
     const world = await createSystem(module);

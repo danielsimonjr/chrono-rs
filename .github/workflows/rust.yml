@@ -77,6 +77,8 @@ jobs:
           (cd .. && cargo run --locked --example track -- track.bin track.csv)
           node wheel.mjs chrono_rs.wasm ../wheel.bin > ../wheel.csv
           (cd .. && cargo run --locked --example wheel -- wheel.bin wheel.csv)
+          node articulation.mjs chrono_rs.wasm ../articulation.bin > ../articulation.csv
+          (cd .. && cargo run --locked --example articulation -- articulation.bin articulation.csv)
           node rolling-road.mjs > ../rolling-road.csv
           node simple-brake.mjs chrono_rs.wasm ../simple-brake.bin > ../simple-brake.csv
           (cd .. && cargo run --locked --example simple_brake -- simple-brake.bin simple-brake.csv)

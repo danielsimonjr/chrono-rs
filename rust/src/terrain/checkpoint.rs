@@ -40,7 +40,7 @@ impl Terrain {
                     w.f64(grid.width)?;
                     w.usize(grid.cols)?;
                     w.usize(grid.heights.len())?;
-                    for &height in &grid.heights {
+                    for &height in grid.heights.iter() {
                         w.f64(height)?;
                     }
                 }

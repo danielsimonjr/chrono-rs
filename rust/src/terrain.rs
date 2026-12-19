@@ -3,6 +3,7 @@
 //! Dimensions and elevations are in meters.
 
 use crate::math::{Frame, Vec3};
+use std::sync::Arc;
 
 mod checkpoint;
 
@@ -21,7 +22,9 @@ struct Heightfield {
     length: f64,
     width: f64,
     cols: usize,
-    heights: Vec<f64>,
+    // Coupled steps clone the rigid world for rollback. Share the immutable
+    // grid so the cost per step is independent of the number of vertices.
+    heights: Arc<Vec<f64>>,
 }
 
 impl Heightfield {
@@ -206,7 +209,7 @@ impl Terrain {
                 length,
                 width,
                 cols,
-                heights,
+                heights: Arc::new(heights),
             }),
             friction,
         ));
