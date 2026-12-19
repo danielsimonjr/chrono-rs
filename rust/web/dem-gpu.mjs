@@ -3,7 +3,19 @@
 import { shader } from "./dem-shader.mjs";
 
 // Match Particle and Parameters in dem-shader.mjs, in float32 elements.
-const stride = 20, planeOffset = 32, planeStride = 8, maxPlanes = 64, maxSteps = 4096;
+const stride = 20, boundaryOffset = 36, boundaryStride = 8, maxBoundaries = 64, maxSteps = 4096;
+
+const finite32 = x => Number.isFinite(x) && Number.isFinite(Math.fround(x));
+function motion(origin, velocity) {
+    if (![origin, velocity].every(v => v?.length === 3 && Array.from(v).every(finite32))) {
+        throw new RangeError("Invalid DEM boundary motion");
+    }
+    return { position: [...origin], velocity: [...velocity] };
+}
+
+function validClip(lo, hi) {
+    return finite32(lo) && finite32(hi) && Math.fround(lo) < Math.fround(hi);
+}
 
 export async function gpuSolver(options, initial, providedDevice) {
     const { radius, mass, stiffness, damping, gravity, min, max } = options;
@@ -13,18 +25,33 @@ export async function gpuSolver(options, initial, providedDevice) {
         (fixed !== undefined && (!(fixed instanceof Uint8Array) || fixed.length !== count || fixed.some(x => x > 1)))) {
         throw new RangeError("Invalid DEM integrator or fixed particle flags");
     }
-    const { planes = [] } = options;
-    if (!Array.isArray(planes) || planes.length > maxPlanes) throw new RangeError("Invalid DEM plane count");
+    const { planes = [], cylinders = [], cones = [] } = options;
+    if (![planes, cylinders, cones].every(Array.isArray) ||
+        planes.length + cylinders.length + cones.length > maxBoundaries) {
+        throw new RangeError("Invalid DEM boundary count");
+    }
+    const planeCount = planes.length, cylinderCount = cylinders.length, coneCount = cones.length;
     // Wasm supplies normalized normals. Keep a private double-precision copy
     // of the prescribed motion and stage one batch at a time in float32.
     const boundaries = Array.from(planes, p => {
-        if (![p?.position, p?.normal, p?.velocity].every(v => v?.length === 3 && Array.from(v).every(Number.isFinite))
-            || !Array.from(p.position).every(x => Number.isFinite(Math.fround(x)))
-            || Math.abs(Math.hypot(...p.normal) - 1) > 1e-6 || !Number.isFinite(p.spin)) {
+        if (p?.normal?.length !== 3 || !Array.from(p.normal).every(finite32)
+            || Math.abs(Math.hypot(...p.normal) - 1) > 1e-6 || !finite32(p.spin)) {
             throw new RangeError("Invalid DEM plane");
         }
-        return { position: [...p.position], normal: [...p.normal], velocity: [...p.velocity], spin: p.spin };
+        return { ...motion(p.position, p.velocity), normal: [...p.normal], spin: p.spin };
     });
+    for (const c of cylinders) {
+        if (!finite32(c?.radius) || Math.fround(c.radius) <= 0 || !finite32(c.spin) || typeof c.outward !== "boolean") {
+            throw new RangeError("Invalid DEM cylinder");
+        }
+        boundaries.push({ ...motion(c.center, c.velocity), radius: c.radius, spin: c.spin, outward: c.outward });
+    }
+    for (const c of cones) {
+        if (!finite32(c?.slope) || Math.fround(c.slope) === 0 || !validClip(c.hmin, c.hmax) || typeof c.outward !== "boolean") {
+            throw new RangeError("Invalid DEM cone");
+        }
+        boundaries.push({ ...motion(c.tip, c.velocity), slope: c.slope, hmin: c.hmin, hmax: c.hmax, outward: c.outward });
+    }
     // Each reaction occupies one vec4 per particle. The six box faces come first.
     const wallCount = 6 + boundaries.length, reactionStride = 4 * wallCount;
     const material = options.materialParameters;
@@ -53,13 +80,24 @@ export async function gpuSolver(options, initial, providedDevice) {
     const cohesion = cohesionRatio === 0 ? 0 : cohesionRatio * weight;
     const adhesion = adhesionRatio === 0 ? 0 : adhesionRatio * weight;
     const [pairE, pairG, pairBeta, wallE, wallG, wallBeta] = material ?? [0, 0, 0, 0, 0, 0];
-    const params = new Float32Array(planeOffset + maxPlanes * planeStride);
+    const params = new Float32Array(boundaryOffset + maxBoundaries * boundaryStride);
     params.set([radius, mass, stiffness, damping, ...gravity, 0, ...min, pair, ...max, wall,
         coefficient, kt, gamma, Number(multi),
         pairE, pairG, pairBeta, radius / 2, wallE, wallG, wallBeta, radius,
-        cohesion, adhesion, integrator, boundaries.length]);
-    boundaries.forEach(({ normal, velocity, spin }, i) => {
-        params.set([...normal, spin, ...velocity, 0], planeOffset + i * planeStride);
+        cohesion, adhesion, integrator, planeCount, cylinderCount, coneCount]);
+    boundaries.forEach((b, i) => {
+        let shape;
+        if (b.normal) {
+            shape = [...b.normal, b.spin];
+        } else if (b.radius) {
+            shape = [b.radius, b.outward ? 1 : -1, 0, b.spin];
+        } else {
+            // Radial/vertical components of the unit cone normal. The cone's
+            // orientation flag reverses only the spring, never the damping.
+            const length = Math.hypot(1, b.slope);
+            shape = [-b.slope / length, 1 / length, b.outward ? -1 : 1, b.slope];
+        }
+        params.set([...shape, ...b.velocity, 0], boundaryOffset + i * boundaryStride);
     });
     // Each particle owns one row of ordered pair and wall displacements.
     // Bound both GPU copies together to 64 MiB. Single-step uses a dummy vec4.
@@ -102,9 +140,10 @@ export async function gpuSolver(options, initial, providedDevice) {
     try {
         const size = committed.byteLength;
         const reactionBytes = count * reactionStride * Float32Array.BYTES_PER_ELEMENT;
-        // Follow the reaction rows with a read-only table of plane origins.
-        // At most 64 planes x 4096 dispatches x 16 bytes, absent for box-only jobs.
-        const samples = new Float32Array(4 * boundaries.length * maxSteps);
+        // Each dispatch has one vec4 per origin followed by one per cone for
+        // its world-Z clip bounds. At most 8 MiB, absent for box-only jobs.
+        const sampleStride = 4 * (boundaries.length + coneCount);
+        const samples = new Float32Array(sampleStride * maxSteps);
         const wallBytes = reactionBytes + samples.byteLength;
         const groups = Math.ceil(count / 64);
         const limits = device.limits;
@@ -133,23 +172,33 @@ export async function gpuSolver(options, initial, providedDevice) {
         function stageMotion(dt, steps) {
             // Match Rust's repeated f64 additions. Narrow each pre-step origin
             // only when storing the sample so grouping steps cannot change a gap.
-            const endpoints = boundaries.map(({ position, velocity }, plane) => {
-                const next = position.slice();
-                const delta = velocity.map(v => dt * v);
+            const endpoints = boundaries.map((b, i) => {
+                const next = { ...b, position: b.position.slice() };
+                const delta = b.velocity.map(v => dt * v);
                 for (let step = 0; step < steps; step++) {
-                    const k = 4 * (step * boundaries.length + plane);
+                    const k = step * sampleStride + 4 * i;
                     for (let j = 0; j < 3; j++) {
-                        samples[k + j] = next[j];
-                        next[j] += delta[j];
+                        samples[k + j] = next.position[j];
+                        next.position[j] += delta[j];
+                    }
+                    if (b.slope !== undefined) {
+                        // Cones are last, so their clip records follow their
+                        // tip records by exactly the number of cones.
+                        const clip = k + 4 * coneCount;
+                        samples[clip] = next.hmin;
+                        samples[clip + 1] = next.hmax;
+                        next.hmin += delta[2];
+                        next.hmax += delta[2];
+                        if (!validClip(next.hmin, next.hmax)) throw new RangeError("Invalid float32 cone bounds");
                     }
                 }
                 // Each component moves monotonically from a valid start.
-                if (!next.every(x => Number.isFinite(Math.fround(x)))) {
-                    throw new RangeError("DEM plane motion exceeds float32 limits");
+                if (!next.position.every(finite32)) {
+                    throw new RangeError("DEM boundary motion exceeds float32 limits");
                 }
                 return next;
             });
-            device.queue.writeBuffer(walls, reactionBytes, samples, 0, 4 * boundaries.length * steps);
+            device.queue.writeBuffer(walls, reactionBytes, samples, 0, sampleStride * steps);
             return endpoints;
         }
         let trial = 0;
@@ -157,7 +206,7 @@ export async function gpuSolver(options, initial, providedDevice) {
             params[7] = dt;
             if (!Number.isFinite(params[7]) || params[7] <= 0) throw new RangeError("Invalid float32 step");
             if (!Number.isInteger(steps) || steps < 1 || steps > maxSteps) throw new RangeError("Invalid DEM step count");
-            const nextPositions = boundaries.length ? stageMotion(dt, steps) : null;
+            const nextBoundaries = boundaries.length ? stageMotion(dt, steps) : null;
             device.queue.writeBuffer(uniform, 0, params);
             device.queue.writeBuffer(states[0], 0, committed);
             const encoder = device.createCommandEncoder();
@@ -199,10 +248,10 @@ export async function gpuSolver(options, initial, providedDevice) {
                     throw new RangeError("Nonfinite DEM result");
                 }
                 committed.set(result);
-                if (nextPositions) {
+                if (nextBoundaries) {
                     // acceleration.w counts dispatches since the batch started.
                     for (let k = 15; k < committed.length; k += stride) committed[k] = 0;
-                    nextPositions.forEach((position, i) => { boundaries[i].position = position; });
+                    nextBoundaries.forEach((b, i) => { boundaries[i] = b; });
                 }
                 reactions.set(totals);
                 if (multi) trial = 1 - trial;
@@ -217,14 +266,20 @@ export async function gpuSolver(options, initial, providedDevice) {
             if (committed[k+7] && spins) return Array.from(spins.subarray(3 * id, 3 * id + 3));
             return Array.from(committed.subarray(k + 8, k + 11));
         }
-        function plane(id) {
-            if (!Number.isInteger(id) || id < 0 || id >= boundaries.length) throw new RangeError("Invalid DEM plane ID");
-            const { position, normal, velocity, spin } = boundaries[id];
-            const k = 3 * (6 + id);
-            return { position: position.slice(), normal: normal.slice(), velocity: velocity.slice(), spin,
-                force: Array.from(reactions.subarray(k, k + 3)) };
+        function boundary(id, start, length) {
+            if (!Number.isInteger(id) || id < 0 || id >= length) throw new RangeError("Invalid DEM boundary ID");
+            const { position, normal, velocity, ...shape } = boundaries[start + id];
+            const k = 3 * (6 + start + id);
+            const state = { ...shape, velocity: velocity.slice(), force: Array.from(reactions.subarray(k, k + 3)) };
+            if (normal) return { ...state, position: position.slice(), normal: normal.slice() };
+            if (shape.radius) return { ...state, center: position.slice() };
+            return { ...state, tip: position.slice() };
         }
-        return { run, dispose, angularVelocity, plane, wallForces: () => reactions.slice(0, 18) };
+        return { run, dispose, angularVelocity, wallForces: () => reactions.slice(0, 18),
+            plane: id => boundary(id, 0, planeCount),
+            cylinder: id => boundary(id, planeCount, cylinderCount),
+            cone: id => boundary(id, planeCount + cylinderCount, coneCount),
+        };
     } catch (error) {
         dispose();
         throw error;

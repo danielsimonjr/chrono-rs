@@ -10,8 +10,10 @@ struct Particle {
     angularAcceleration: vec4<f32>,
 }
 
-struct Plane {
-    normal: vec4<f32>,   // w is spin about the unit normal in rad/s
+struct Boundary {
+    // Plane: unit normal and spin. Cylinder: radius, normal sign, 0, spin.
+    // Cone: radial and vertical normal components, spring sign, slope.
+    shape: vec4<f32>,
     velocity: vec4<f32>,
 }
 
@@ -34,14 +36,16 @@ struct Parameters {
     attraction: vec2<f32>, // pair cohesion and wall adhesion in newtons
     integrator: f32, // 0 centered difference, 1 forward Euler, 2 extended Taylor, 3 Chung
     planeCount: f32,
-    planes: array<Plane, 64>,
+    cylinderCount: f32,
+    coneCount: f32,
+    boundaries: array<Boundary, 64>,
 }
 
 @group(0) @binding(0) var<storage, read> particles: array<Particle>;
 @group(0) @binding(1) var<storage, read_write> outputParticles: array<Particle>;
 @group(0) @binding(2) var<uniform> params: Parameters;
 @group(0) @binding(3) var<storage, read_write> displacements: array<vec4<f32>>;
-// Particle-major reaction rows, then read-only plane origins by dispatch.
+// Particle-major reaction rows, then read-only origins and clips by dispatch.
 @group(0) @binding(4) var<storage, read_write> wallData: array<vec4<f32>>;
 
 fn clearContact(slot: u32) {
@@ -71,8 +75,9 @@ struct Contact {
 
 // Hertz normal load plus a tangential spring and damper.
 fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
-           effectiveMass: f32, armLength: f32, spin: vec3<f32>, otherSpin: vec3<f32>,
-           surfaceRotation: vec3<f32>, rolling: f32, material: vec4<f32>, attraction: f32, slot: u32) -> Contact {
+           effectiveMass: f32, armLength: f32, slidingSpin: vec3<f32>, relativeSpin: vec3<f32>,
+           surfaceRotation: vec3<f32>, rolling: f32, material: vec4<f32>, attraction: f32,
+           slot: u32, coneSign: f32) -> Contact {
     var result: Contact;
     if (overlap <= 0.0) {
         clearContact(slot);
@@ -81,6 +86,7 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
     // Only translation changes the gap. Projecting a spinning plane's surface
     // velocity here would leak float32 cancellation error into normal damping.
     let speed = dot(relativeVelocity, normal);
+    let springSign = select(1.0, coneSign, coneSign != 0.0);
     var scale = 1.0;
     var load: f32;
     var kt = params.friction.y;
@@ -92,7 +98,7 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
         let sn = 2.0 * material.x * q;
         let beta = material.z;
         let massFactor = (5.0 / 6.0) * effectiveMass;
-        load = (2.0 / 3.0) * sn * overlap + 2.0 * beta * sqrt(massFactor * sn) * speed;
+        load = springSign * (2.0 / 3.0) * sn * overlap + 2.0 * beta * sqrt(massFactor * sn) * speed;
         kt = 8.0 * material.y * q;
         damping = -2.0 * beta * sqrt(massFactor * kt);
         if (!finite(vec3<f32>(load, kt, damping)) || kt <= 0.0) {
@@ -104,15 +110,18 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
         let damper = params.damping * effectiveMass * speed;
         scale = sqrt(overlap / params.radius);
         // Retain signed damping during separation, as on the CPU.
-        load = scale * (spring - damper);
+        load = scale * (springSign * spring - damper);
     }
     // ChDemSMC.cuh applies cohesion independently of the Hertz load used for
     // sliding, tangential history and rolling. Extend the same rule to walls.
     result.force = normal * (load - attraction);
+    // ChDemSMC.cuh uses the frictionless cone law in all modes.
+    if (coneSign != 0.0) {
+        return result;
+    }
     let arm = -normal * armLength;
     if (params.friction.x > 0.0) {
-        // Opposite contact arms make the spins add for sliding.
-        let slip = relativeVelocity - speed * normal + cross(spin + otherSpin, arm) - surfaceRotation;
+        let slip = relativeVelocity - speed * normal + cross(slidingSpin, arm) - surfaceRotation;
         let slipSpeed = length(slip);
         // An overflowing norm would otherwise give a zero Coulomb scale.
         if (!finite(vec3<f32>(slipSpeed))) {
@@ -152,7 +161,7 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
     // ChDemHelpers.cuh Schwartz rolling resistance uses relative spin,
     // independent of sliding. The cutoff is a contact speed in m/s.
     if (rolling > 0.0) {
-        let rotational = cross(otherSpin - spin, arm);
+        let rotational = cross(relativeSpin, arm);
         let speedAtContact = length(rotational);
         if (!finite(vec3<f32>(speedAtContact))) {
             result.invalid = true;
@@ -190,11 +199,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // Each invocation exclusively owns its ordered contacts in this row.
     let planeCount = u32(params.planeCount);
-    let wallCount = 6u + planeCount;
+    let cylinderEnd = planeCount + u32(params.cylinderCount);
+    let coneCount = u32(params.coneCount);
+    let boundaryCount = cylinderEnd + coneCount;
+    let wallCount = 6u + boundaryCount;
     let row = i * (count + wallCount);
     let reactionRow = i * wallCount;
     let batchStep = particles[i].acceleration.w;
-    let nextStep = select(0.0, batchStep + 1.0, planeCount > 0u);
+    let nextStep = select(0.0, batchStep + 1.0, boundaryCount > 0u);
     var force = vec3<f32>(0.0);
     var torque = vec3<f32>(0.0);
     for (var j = 0u; j < count; j++) {
@@ -212,10 +224,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         if (distanceToCenter > 0.0) {
             normal = separation / distanceToCenter;
         }
+        // Opposite contact arms make the spins add for sliding.
+        let otherSpin = particles[j].spin.xyz;
         let pair = contact(normal, diameter - distanceToCenter,
                            v - particles[j].velocity.xyz, 0.5 * params.mass,
-                           0.5 * distanceToCenter, spin, particles[j].spin.xyz,
-                           vec3<f32>(0.0), params.pairRolling, params.pairMaterial, params.attraction.x, row + j);
+                           0.5 * distanceToCenter, spin + otherSpin, otherSpin - spin,
+                           vec3<f32>(0.0), params.pairRolling, params.pairMaterial, params.attraction.x, row + j, 0.0);
         if (pair.invalid) {
             reject(i);
             return;
@@ -232,11 +246,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let highGap = params.upper[axis] - x[axis];
         let wall = row + count + axis * 2u;
         let low = contact(inward, params.radius - lowGap, v, params.mass, lowGap,
-                          spin, vec3<f32>(0.0), vec3<f32>(0.0),
-                          params.wallRolling, params.wallMaterial, params.attraction.y, wall);
+                          spin, -spin, vec3<f32>(0.0),
+                          params.wallRolling, params.wallMaterial, params.attraction.y, wall, 0.0);
         let high = contact(-inward, params.radius - highGap, v, params.mass, highGap,
-                           spin, vec3<f32>(0.0), vec3<f32>(0.0),
-                           params.wallRolling, params.wallMaterial, params.attraction.y, wall + 1u);
+                           spin, -spin, vec3<f32>(0.0),
+                           params.wallRolling, params.wallMaterial, params.attraction.y, wall + 1u, 0.0);
         if (low.invalid || high.invalid) {
             reject(i);
             return;
@@ -252,37 +266,94 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         torque += high.torque;
     }
 
-    // Each prescribed plane translates independently. Spin about its normal
-    // changes the local surface velocity but leaves the plane orientation fixed.
+    // Origins and cone clip heights are sampled before each translation.
+    let origins = count * wallCount + u32(batchStep) * (boundaryCount + coneCount);
     for (var side = 6u; side < wallCount; side++) {
         let index = side - 6u;
-        let plane = params.planes[index];
-        let originIndex = count * wallCount + u32(batchStep) * planeCount + index;
-        let offset = x - wallData[originIndex].xyz;
-        let normal = plane.normal.xyz;
-        let gap = dot(offset, normal);
-        if (!finite(offset) || !finite(vec3<f32>(gap))) {
+        let boundary = params.boundaries[index];
+        let shape = boundary.shape;
+        let origin = origins + index;
+        let slot = row + count + side;
+        wallData[reactionRow + side] = vec4<f32>(0.0);
+        if (index >= cylinderEnd) {
+            let clip = wallData[origin + coneCount].xy;
+            if (x.z <= clip.x || x.z >= clip.y) {
+                continue;
+            }
+        }
+        let offset = x - wallData[origin].xyz;
+        let cylinder = index >= planeCount && index < cylinderEnd;
+        if (!finite(offset) && !(cylinder && finite(vec3<f32>(offset.xy, 0.0)))) {
             reject(i);
             return;
         }
-        let slot = row + count + side;
+        var normal: vec3<f32>;
+        var gap: f32;
+        var armLength: f32;
+        var coneSign = 0.0;
+        var radial = vec3<f32>(1.0, 0.0, 0.0);
+        if (index < planeCount) {
+            normal = shape.xyz;
+            gap = dot(offset, normal);
+            armLength = gap;
+        } else {
+            // Use +X on the axis. Scale the planar distance to avoid
+            // overflow in the squared length of a large radial offset.
+            let largest = max(abs(offset.x), abs(offset.y));
+            var rho = 0.0;
+            if (largest > 0.0) {
+                let xy = offset.xy / largest;
+                let norm = length(xy);
+                radial = vec3<f32>(xy / norm, 0.0);
+                rho = largest * norm;
+            }
+            if (cylinder) {
+                let delta = rho - shape.x;
+                gap = abs(delta);
+                normal = shape.y * radial;
+                // -normal * armLength always reaches the projected surface.
+                armLength = shape.y * delta;
+            } else {
+                // Separate rounding of the two normal components can
+                // invert the force exactly on the cone's generator.
+                let height = rho * shape.w;
+                let difference = offset.z - height;
+                var signedGap = offset.z * shape.y + rho * shape.x;
+                if (finite(vec3<f32>(difference))) {
+                    signedGap = difference * shape.y;
+                }
+                let up = vec3<f32>(shape.x * radial.xy, shape.y);
+                gap = abs(signedGap);
+                normal = select(up, -up, signedGap < 0.0);
+                coneSign = shape.z;
+            }
+        }
+        if (!finite(vec3<f32>(gap))) {
+            reject(i);
+            return;
+        }
         if (gap >= params.radius) {
             clearContact(slot);
-            wallData[reactionRow + side] = vec4<f32>(0.0);
             continue;
         }
-        let relative = v - plane.velocity.xyz;
+        let relative = v - boundary.velocity.xyz;
+        var relativeSpin = -spin;
         var surfaceRotation = vec3<f32>(0.0);
-        if (params.friction.x > 0.0 && plane.normal.w != 0.0) {
-            surfaceRotation = plane.normal.w * cross(normal, offset);
+        if (cylinder) {
+            relativeSpin.z += shape.w;
+            if (params.friction.x > 0.0) {
+                surfaceRotation = vec3<f32>(-radial.y, radial.x, 0.0) * (shape.x * shape.w);
+            }
+        } else if (index < planeCount && params.friction.x > 0.0 && shape.w != 0.0) {
+            surfaceRotation = shape.w * cross(normal, offset);
         }
         if (!finite(relative) || !finite(surfaceRotation)) {
             reject(i);
             return;
         }
-        let hit = contact(normal, params.radius - gap, relative, params.mass, gap,
-                          spin, vec3<f32>(0.0), surfaceRotation,
-                          params.wallRolling, params.wallMaterial, params.attraction.y, slot);
+        let hit = contact(normal, params.radius - gap, relative, params.mass, armLength,
+                          spin, relativeSpin, surfaceRotation,
+                          params.wallRolling, params.wallMaterial, params.attraction.y, slot, coneSign);
         if (hit.invalid) {
             reject(i);
             return;

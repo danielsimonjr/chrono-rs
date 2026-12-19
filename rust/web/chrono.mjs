@@ -2942,15 +2942,54 @@ function demPlane(wasm, id) {
         spin: data[9], force: data.slice(10) };
 }
 
+function demCylinder(wasm, id) {
+    check(wasm.dem_cylinder?.(id) === 12);
+    const data = Array.from(geometryResult(wasm, 12));
+    return { center: data.slice(0, 3), radius: data[3], outward: data[4] === 1,
+        velocity: data.slice(5, 8), spin: data[8], force: data.slice(9) };
+}
+
+function demCone(wasm, id) {
+    check(wasm.dem_cone?.(id) === 13);
+    const data = Array.from(geometryResult(wasm, 13));
+    return { tip: data.slice(0, 3), slope: data[3], hmin: data[4], hmax: data[5],
+        outward: data[6] === 1, velocity: data.slice(7, 10), force: data.slice(10) };
+}
+
+function addDemBoundaries(wasm, planes, cylinders, cones) {
+    for (const [id, plane] of planes.entries()) {
+        check(plane && typeof plane === "object" && !Array.isArray(plane));
+        const { position, normal, velocity = [0, 0, 0], spin = 0 } = plane;
+        check(Number.isFinite(spin));
+        check(wasm.dem_add_plane?.(...vector(position), ...vector(normal), ...vector(velocity), spin) === id);
+    }
+    for (const [id, cylinder] of cylinders.entries()) {
+        check(cylinder && typeof cylinder === "object" && !Array.isArray(cylinder));
+        const { center, radius, outward = false, velocity = [0, 0, 0], spin = 0 } = cylinder;
+        check(Number.isFinite(radius) && radius > 0 && typeof outward === "boolean" && Number.isFinite(spin));
+        check(wasm.dem_add_cylinder?.(...vector(center), radius, outward, ...vector(velocity), spin) === id);
+    }
+    for (const [id, cone] of cones.entries()) {
+        check(cone && typeof cone === "object" && !Array.isArray(cone));
+        const { tip, slope, hmin, hmax, outward = false, velocity = [0, 0, 0] } = cone;
+        check([slope, hmin, hmax].every(Number.isFinite) && slope !== 0 && hmin < hmax && typeof outward === "boolean");
+        check(wasm.dem_add_cone?.(...vector(tip), slope, hmin, hmax, outward, ...vector(velocity)) === id);
+    }
+    check((wasm.dem_plane_count?.() ?? 0) === planes.length);
+    check((wasm.dem_cylinder_count?.() ?? 0) === cylinders.length);
+    check((wasm.dem_cone_count?.() ?? 0) === cones.length);
+}
+
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
 export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
-    min, max, particles, planes = [], material, wallMaterial = material, friction, rollingResistance,
+    min, max, particles, planes = [], cylinders = [], cones = [],
+    material, wallMaterial = material, friction, rollingResistance,
     cohesionRatio = 0, adhesionRatio = 0, integrator = "centeredDifference", backend = "wasm", device }) {
     const wasm = await instantiate(source);
     const method = demIntegrators.indexOf(integrator);
     check(method >= 0 && ["wasm", "webgpu"].includes(backend) && particles?.length > 0);
-    check(Array.isArray(planes) && planes.length <= 64);
+    check([planes, cylinders, cones].every(Array.isArray) && planes.length + cylinders.length + cones.length <= 64);
     check([cohesionRatio, adhesionRatio].every(x => Number.isFinite(x) && x >= 0));
     if (material !== undefined) {
         // dem_init requires a positive stiffness until dem_material replaces the contact law.
@@ -2998,19 +3037,7 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
     if (cohesionRatio || adhesionRatio) {
         check(typeof wasm.dem_attraction === "function" && wasm.dem_attraction(cohesionRatio, adhesionRatio));
     }
-    const gpuPlanes = [];
-    for (const [id, plane] of planes.entries()) {
-        check(plane && typeof plane === "object" && !Array.isArray(plane));
-        const { position, normal, velocity = [0, 0, 0], spin = 0 } = plane;
-        check(Number.isFinite(spin));
-        check(wasm.dem_add_plane?.(...vector(position), ...vector(normal), ...vector(velocity), spin) === id);
-        if (backend === "webgpu") {
-            // Use Rust's normalized direction and validated surface motion.
-            const p = demPlane(wasm, id);
-            gpuPlanes.push({ position: p.position, normal: p.normal, velocity: p.velocity, spin: p.spin });
-        }
-    }
-    check((wasm.dem_plane_count?.() ?? 0) === planes.length);
+    addDemBoundaries(wasm, planes, cylinders, cones);
     const data = new Float64Array(particles.length * 6);
     const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;
     const fixed = backend === "webgpu" ? new Uint8Array(particles.length) : null;
@@ -3032,10 +3059,18 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         }
         data.set([...p, ...v], i * 6);
     }
-    const gpu = backend === "webgpu" ? await (await import("./dem-gpu.mjs")).gpuSolver(
-        { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance,
-            cohesionRatio, adhesionRatio, materialParameters, integrator: method, fixed, planes: gpuPlanes },
-        data, device) : null;
+    let gpu = null;
+    if (backend === "webgpu") {
+        // Snapshot Rust's validated geometry and normalized plane directions before awaiting the GPU.
+        const shapes = (list, read) => list.map((_, id) => {
+            const { force, ...shape } = read(wasm, id);
+            return shape;
+        });
+        const options = { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance,
+            cohesionRatio, adhesionRatio, materialParameters, integrator: method, fixed,
+            planes: shapes(planes, demPlane), cylinders: shapes(cylinders, demCylinder), cones: shapes(cones, demCone) };
+        gpu = await (await import("./dem-gpu.mjs")).gpuSolver(options, data, device);
+    }
     return demApi(wasm, gpu, data);
 }
 
@@ -3051,6 +3086,8 @@ function demApi(wasm, gpu, data) {
     const integrator = demIntegrators[wasm.dem_integrator?.() ?? 0];
     check(integrator !== undefined);
     const planeCount = wasm.dem_plane_count?.() ?? 0;
+    const cylinderCount = wasm.dem_cylinder_count?.() ?? 0;
+    const coneCount = wasm.dem_cone_count?.() ?? 0;
     let time = wasm.dem_time(), busy = false, disposed = false;
     return {
         backend,
@@ -3059,6 +3096,16 @@ function demApi(wasm, gpu, data) {
         plane(id) {
             index(id, planeCount);
             return gpu ? gpu.plane(id) : demPlane(wasm, id);
+        },
+        get cylinderCount() { return cylinderCount; },
+        cylinder(id) {
+            index(id, cylinderCount);
+            return gpu ? gpu.cylinder(id) : demCylinder(wasm, id);
+        },
+        get coneCount() { return coneCount; },
+        cone(id) {
+            index(id, coneCount);
+            return gpu ? gpu.cone(id) : demCone(wasm, id);
         },
         get time() { return time; },
         isFixed(id) {

@@ -1,6 +1,6 @@
 use super::geometry::DATA;
 use crate::{
-    dem::{Dem, Friction, Integrator, Material, Plane},
+    dem::{Cone, Cylinder, Dem, Friction, Integrator, Material, Plane},
     math::Vec3,
 };
 use std::cell::RefCell;
@@ -117,6 +117,26 @@ pub extern "C" fn dem_plane_count() -> usize {
     SYSTEM.with_borrow(|slot| slot.as_ref().map_or(0, |sim| sim.planes().len()))
 }
 
+// All extra boundaries report their moving origin, geometry, translational
+// velocity, optional axial spin and the reaction from the last accepted step.
+fn boundary<const N: usize>(
+    origin: Vec3,
+    geometry: [f64; N],
+    velocity: Vec3,
+    spin: Option<f64>,
+    force: Vec3,
+) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([origin.x, origin.y, origin.z]);
+        out.extend(geometry);
+        out.extend([velocity.x, velocity.y, velocity.z]);
+        out.extend(spin);
+        out.extend([force.x, force.y, force.z]);
+        out.len()
+    })
+}
+
 /// Position, unit inward normal, velocity, spin and last accepted reaction.
 #[no_mangle]
 pub extern "C" fn dem_plane(id: usize) -> usize {
@@ -125,15 +145,118 @@ pub extern "C" fn dem_plane(id: usize) -> usize {
         let Some(plane) = sim.planes().get(id) else {
             return 0;
         };
-        let force = sim.plane_forces()[id];
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            for v in [plane.position, plane.normal, plane.velocity] {
-                out.extend([v.x, v.y, v.z]);
-            }
-            out.extend([plane.spin, force.x, force.y, force.z]);
-            out.len()
-        })
+        let n = plane.normal;
+        boundary(
+            plane.position,
+            [n.x, n.y, n.z],
+            plane.velocity,
+            Some(plane.spin),
+            sim.plane_forces()[id],
+        )
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_add_cylinder(
+    x: f64,
+    y: f64,
+    z: f64,
+    radius: f64,
+    outward: u32,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    spin: f64,
+) -> i32 {
+    if outward > 1 {
+        return -1;
+    }
+    let cylinder = Cylinder {
+        center: Vec3::new(x, y, z),
+        radius,
+        outward: outward == 1,
+        velocity: Vec3::new(vx, vy, vz),
+        spin,
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|sim| sim.add_cylinder(cylinder))
+            .map_or(-1, |id| id as i32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_cylinder_count() -> usize {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(0, |sim| sim.cylinders().len()))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_cylinder(id: usize) -> usize {
+    SYSTEM.with_borrow(|slot| {
+        let Some(sim) = slot else { return 0 };
+        let Some(c) = sim.cylinders().get(id) else {
+            return 0;
+        };
+        boundary(
+            c.center,
+            [c.radius, f64::from(c.outward)],
+            c.velocity,
+            Some(c.spin),
+            sim.cylinder_forces()[id],
+        )
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_add_cone(
+    x: f64,
+    y: f64,
+    z: f64,
+    slope: f64,
+    hmin: f64,
+    hmax: f64,
+    outward: u32,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+) -> i32 {
+    if outward > 1 {
+        return -1;
+    }
+    let cone = Cone {
+        tip: Vec3::new(x, y, z),
+        slope,
+        hmin,
+        hmax,
+        outward: outward == 1,
+        velocity: Vec3::new(vx, vy, vz),
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|sim| sim.add_cone(cone))
+            .map_or(-1, |id| id as i32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_cone_count() -> usize {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(0, |sim| sim.cones().len()))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_cone(id: usize) -> usize {
+    SYSTEM.with_borrow(|slot| {
+        let Some(sim) = slot else { return 0 };
+        let Some(c) = sim.cones().get(id) else {
+            return 0;
+        };
+        boundary(
+            c.tip,
+            [c.slope, c.hmin, c.hmax, f64::from(c.outward)],
+            c.velocity,
+            None,
+            sim.cone_forces()[id],
+        )
     })
 }
 

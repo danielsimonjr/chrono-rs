@@ -1,15 +1,22 @@
 //! Restart the DEM solver from the last published state. The spatial grid,
 //! force accumulators and trial particles are rebuilt on the next step.
 
-use super::{Acceleration, Contact, Dem, Friction, Integrator, Material, Plane, MAX_PLANES};
+use super::{
+    Acceleration, Cone, Contact, Cylinder, Dem, Friction, Integrator, Material, Plane,
+    MAX_BOUNDARIES,
+};
 use crate::archive::{Reader, Writer};
 use crate::math::Vec3;
 
 const TAG: [u8; 4] = *b"DEMS";
-// Optional extensions in wire order. Plane IDs must be known before DF01
+// Optional extensions in wire order. Boundary IDs must be known before DF01
 // decodes contact history. Legacy records end immediately after the particles.
 const PLANE_TAG: [u8; 4] = *b"DP01";
 const PLANE_BYTES: usize = 13 * size_of::<f64>();
+const CYLINDER_TAG: [u8; 4] = *b"DY01";
+const CYLINDER_BYTES: usize = 11 * size_of::<f64>() + 1;
+const CONE_TAG: [u8; 4] = *b"DC01";
+const CONE_BYTES: usize = 12 * size_of::<f64>() + 1;
 const FRICTION_TAG: [u8; 4] = *b"DF01";
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
@@ -37,8 +44,8 @@ impl Dem {
     /// Material mode stores sphere and wall properties independently.
     /// Chung integration stores each particle's previous linear and angular
     /// acceleration. Fixed particles are listed in ascending order by ID.
-    /// Prescribed planes store position, unit normal, velocity, spin and last
-    /// reaction in plane ID order. Omitting planes, fixed particles and
+    /// Prescribed planes, cylinders and cones each store geometry, motion
+    /// and last reaction in ID order. Omitting boundaries, fixed particles and
     /// nondefault integrators preserves earlier formats.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -58,7 +65,7 @@ impl Dem {
             w.vec3(p.position)?;
             w.vec3(p.velocity)?;
         }
-        self.write_planes(&mut w)?;
+        self.write_boundaries(&mut w)?;
         if !self.valid_motion_history()
             || self.spins.len() != self.particles.len()
             || (self.multi_step && self.friction.is_none() && self.materials.is_none())
@@ -123,6 +130,7 @@ impl Dem {
                     let (kind, a, b) = match contact {
                         Contact::Pair(i, j) => (0, *i, *j),
                         Contact::Wall(i, wall) => (1, *i, *wall),
+                        Contact::Cylinder(i, id) => (2, *i, *id),
                     };
                     w.u8(kind)?;
                     w.usize(a)?;
@@ -190,6 +198,14 @@ impl Dem {
         let mut tag = next_tag(&mut r)?;
         if tag == Some(PLANE_TAG) {
             dem.read_planes(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(CYLINDER_TAG) {
+            dem.read_cylinders(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(CONE_TAG) {
+            dem.read_cones(&mut r)?;
             tag = next_tag(&mut r)?;
         }
         if let Some(tag) = tag {
@@ -281,33 +297,77 @@ impl Dem {
         r.done().then_some(dem)
     }
 
-    fn valid_plane_state(&self, normal: Vec3, force: Vec3) -> bool {
-        // Reader and Writer also require every scalar to be finite. A
-        // frictionless reaction summed on an oblique plane may round off
-        // differently in each component, so avoid exact parallelism tests.
-        (normal.norm() - 1.).abs() <= 1e-12
-            && (force == Vec3::ZERO || (self.time > 0. && !self.particles.is_empty()))
+    fn valid_reaction(&self, force: Vec3) -> bool {
+        // Reader and Writer require every scalar to be finite. A summed
+        // reaction on an oblique plane can round differently per component.
+        force == Vec3::ZERO || (self.time > 0. && !self.particles.is_empty())
     }
 
-    fn write_planes(&self, w: &mut Writer) -> Option<()> {
-        if self.planes.len() != self.plane_forces.len() || self.planes.len() > MAX_PLANES {
+    fn write_boundaries(&self, w: &mut Writer) -> Option<()> {
+        if self.boundary_count() > MAX_BOUNDARIES {
             return None;
         }
-        if self.planes.is_empty() {
-            return Some(());
-        }
-        for byte in PLANE_TAG {
-            w.u8(byte)?;
-        }
-        w.usize(self.planes.len())?;
-        for (plane, &force) in self.planes.iter().zip(&self.plane_forces) {
-            if !self.valid_plane_state(plane.normal, force) {
+        self.write_section(w, PLANE_TAG, &self.planes, &self.plane_forces, |w, p| {
+            if (p.normal.norm() - 1.).abs() > 1e-12 {
                 return None;
             }
-            w.vec3(plane.position)?;
-            w.vec3(plane.normal)?;
-            w.vec3(plane.velocity)?;
-            w.f64(plane.spin)?;
+            w.vec3(p.position)?;
+            w.vec3(p.normal)?;
+            w.vec3(p.velocity)?;
+            w.f64(p.spin)
+        })?;
+        self.write_section(
+            w,
+            CYLINDER_TAG,
+            &self.cylinders,
+            &self.cylinder_forces,
+            |w, c| {
+                if c.radius <= 0. {
+                    return None;
+                }
+                w.vec3(c.center)?;
+                w.f64(c.radius)?;
+                w.bool(c.outward)?;
+                w.vec3(c.velocity)?;
+                w.f64(c.spin)
+            },
+        )?;
+        self.write_section(w, CONE_TAG, &self.cones, &self.cone_forces, |w, c| {
+            if c.slope == 0. || c.hmin >= c.hmax {
+                return None;
+            }
+            w.vec3(c.tip)?;
+            w.f64(c.slope)?;
+            w.f64(c.hmin)?;
+            w.f64(c.hmax)?;
+            w.bool(c.outward)?;
+            w.vec3(c.velocity)
+        })
+    }
+
+    fn write_section<T>(
+        &self,
+        w: &mut Writer,
+        tag: [u8; 4],
+        shapes: &[T],
+        forces: &[Vec3],
+        write: impl Fn(&mut Writer, &T) -> Option<()>,
+    ) -> Option<()> {
+        if shapes.len() != forces.len() {
+            return None;
+        }
+        if shapes.is_empty() {
+            return Some(());
+        }
+        for byte in tag {
+            w.u8(byte)?;
+        }
+        w.usize(shapes.len())?;
+        for (shape, &force) in shapes.iter().zip(forces) {
+            if !self.valid_reaction(force) {
+                return None;
+            }
+            write(w, shape)?;
             w.vec3(force)?;
         }
         Some(())
@@ -315,7 +375,7 @@ impl Dem {
 
     fn read_planes(&mut self, r: &mut Reader<'_>) -> Option<()> {
         let count = r.count(PLANE_BYTES)?;
-        if !(1..=MAX_PLANES).contains(&count) {
+        if !(1..=MAX_BOUNDARIES).contains(&count) {
             return None;
         }
         for _ in 0..count {
@@ -326,12 +386,58 @@ impl Dem {
                 spin: r.f64()?,
             };
             let force = r.vec3()?;
-            if !self.valid_plane_state(plane.normal, force) {
+            if (plane.normal.norm() - 1.).abs() > 1e-12 || !self.valid_reaction(force) {
                 return None;
             }
             // Re-normalizing would perturb an exact restart.
             self.planes.push(plane);
             self.plane_forces.push(force);
+        }
+        Some(())
+    }
+
+    fn read_cylinders(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let count = r.count(CYLINDER_BYTES)?;
+        if !(1..=MAX_BOUNDARIES - self.planes.len()).contains(&count) {
+            return None;
+        }
+        for _ in 0..count {
+            let id = self.add_cylinder(Cylinder {
+                center: r.vec3()?,
+                radius: r.f64()?,
+                outward: r.bool()?,
+                velocity: r.vec3()?,
+                spin: r.f64()?,
+            })?;
+            let force = r.vec3()?;
+            if !self.valid_reaction(force) {
+                return None;
+            }
+            self.cylinder_forces[id] = force;
+        }
+        Some(())
+    }
+
+    fn read_cones(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let count = r.count(CONE_BYTES)?;
+        let remaining = MAX_BOUNDARIES - self.planes.len() - self.cylinders.len();
+        if !(1..=remaining).contains(&count) {
+            return None;
+        }
+        for _ in 0..count {
+            let id = self.add_cone(Cone {
+                tip: r.vec3()?,
+                slope: r.f64()?,
+                hmin: r.f64()?,
+                hmax: r.f64()?,
+                outward: r.bool()?,
+                velocity: r.vec3()?,
+            })?;
+            let force = r.vec3()?;
+            if !self.valid_reaction(force) {
+                return None;
+            }
+            self.cone_forces[id] = force;
         }
         Some(())
     }
@@ -348,6 +454,7 @@ impl Dem {
                     if a < b && b < self.fixed.len() && !(self.fixed[a] && self.fixed[b]) => {}
                 Contact::Wall(i, w)
                     if i < self.fixed.len() && w < self.wall_forces.len() + self.planes.len() => {}
+                Contact::Cylinder(i, id) if i < self.fixed.len() && id < self.cylinders.len() => {}
                 _ => return false,
             }
         }
@@ -403,11 +510,12 @@ impl Dem {
     fn read_history(&mut self, r: &mut Reader<'_>) -> Option<()> {
         let count = r.count(CONTACT_BYTES)?;
         let n = self.particles.len();
-        // Each grain can contact the six box faces and each prescribed plane.
+        // Cylinders have separate shear slots. Cones store no shear history.
         let walls = self.wall_forces.len() + self.planes.len();
         // Archive counts are u32. Widen before multiplying on wasm32.
         let particles = n as u64;
-        let limit = particles * particles.saturating_sub(1) / 2 + walls as u64 * particles;
+        let limit = particles * particles.saturating_sub(1) / 2
+            + (walls + self.cylinders.len()) as u64 * particles;
         if count as u64 > limit || (self.time == 0. && count != 0) {
             return None;
         }
@@ -418,6 +526,7 @@ impl Dem {
             let contact = match kind {
                 0 if a < b && b < n => Contact::Pair(a, b),
                 1 if a < n && b < walls => Contact::Wall(a, b),
+                2 if a < n && b < self.cylinders.len() => Contact::Cylinder(a, b),
                 _ => return None,
             };
             // Require the writer's strict BTreeMap order, including across
@@ -784,7 +893,7 @@ mod tests {
         // Within normalization tolerance. Normalizing again changes the bytes.
         let normal = Vec3::new(0.6, 0.8, 0.) * (1. + 2e-13);
         let force = Vec3::new(-1.2, -1.6000000000000003, 0.);
-        for count in [1, MAX_PLANES] {
+        for count in [1, MAX_BOUNDARIES] {
             let bytes = plane_record(1, 1., count, normal, force).finish();
             let dem = Dem::from_checkpoint(&bytes).unwrap();
             assert_eq!(dem.planes.len(), count);
@@ -828,7 +937,7 @@ mod tests {
     fn rejects_malformed_plane_records_and_out_of_range_history() {
         for w in [
             plane_record(1, 1., 0, Vec3::Z, Vec3::ZERO),
-            plane_record(1, 1., MAX_PLANES + 1, Vec3::Z, Vec3::ZERO),
+            plane_record(1, 1., MAX_BOUNDARIES + 1, Vec3::Z, Vec3::ZERO),
             plane_record(1, 1., 1, Vec3::ZERO, Vec3::ZERO),
             plane_record(1, 1., 1, Vec3::Z * (1. + 2e-12), Vec3::ZERO),
             plane_record(0, 1., 1, Vec3::Z, Vec3::Z),
@@ -869,6 +978,137 @@ mod tests {
             } else {
                 assert!(copy.is_none());
             }
+        }
+    }
+
+    fn boundary_header(w: &mut Writer, tag: [u8; 4], count: usize) {
+        for byte in tag {
+            w.u8(byte).unwrap();
+        }
+        w.usize(count).unwrap();
+    }
+
+    fn cylinder_record(w: &mut Writer, radius: f64, outward: u8, force: Vec3) {
+        boundary_header(w, CYLINDER_TAG, 1);
+        w.vec3(Vec3::ZERO).unwrap();
+        w.f64(radius).unwrap();
+        w.u8(outward).unwrap();
+        w.vec3(Vec3::Y).unwrap();
+        w.f64(-0.75).unwrap();
+        w.vec3(force).unwrap();
+    }
+
+    fn cone_record(w: &mut Writer, slope: f64, heights: [f64; 2], force: Vec3) {
+        boundary_header(w, CONE_TAG, 1);
+        w.vec3(-Vec3::Z).unwrap();
+        w.f64(slope).unwrap();
+        w.f64(heights[0]).unwrap();
+        w.f64(heights[1]).unwrap();
+        w.bool(true).unwrap();
+        w.vec3(Vec3::X).unwrap();
+        w.vec3(force).unwrap();
+    }
+
+    #[test]
+    fn mixed_boundaries_preserve_exact_shapes_forces_and_cylinder_history() {
+        for slope in [-2., 2.] {
+            let mut w = plane_record(1, 1., 1, Vec3::Z, Vec3::ZERO);
+            cylinder_record(&mut w, 1.75, 0, Vec3::Y);
+            cone_record(&mut w, slope, [0., 3.], Vec3::Z);
+            let bytes = w.finish();
+            let mut dem = Dem::from_checkpoint(&bytes).unwrap();
+            assert_eq!(dem.checkpoint().unwrap(), bytes);
+            assert_eq!(dem.cylinder_forces, [Vec3::Y]);
+            assert_eq!(dem.cone_forces, [Vec3::Z]);
+            assert_eq!(dem.cones[0].slope, slope);
+            assert_eq!(dem.cylinders[0].spin, -0.75);
+            assert!(dem.set_multi_step_friction(CONTACT));
+            // The grain at x=1 overlaps the inside of the cylinder by 0.25.
+            dem.step(0.001).unwrap();
+            assert!(dem.history.contains_key(&Contact::Cylinder(0, 0)));
+            let saved = dem.checkpoint().unwrap();
+            let mut copy = Dem::from_checkpoint(&saved).unwrap();
+            assert_eq!(copy.history, dem.history);
+            assert_eq!(copy.checkpoint().unwrap(), saved);
+            dem.step(0.001).unwrap();
+            copy.step(0.001).unwrap();
+            assert_eq!(copy.checkpoint().unwrap(), dem.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_curved_boundaries_and_noncanonical_sections() {
+        for tag in [CYLINDER_TAG, CONE_TAG] {
+            for count in [0, 1] {
+                let mut w = legacy_particle();
+                boundary_header(&mut w, tag, count);
+                assert!(Dem::from_checkpoint(&w.finish()).is_none());
+            }
+        }
+        for (radius, outward, force) in [
+            (0., 1, Vec3::ZERO),
+            (-1., 0, Vec3::ZERO),
+            (2., 2, Vec3::ZERO),
+            (2., 1, Vec3::X),
+        ] {
+            let mut w = legacy_particle();
+            cylinder_record(&mut w, radius, outward, force);
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+        for (slope, heights, force) in [
+            (0., [0., 1.], Vec3::ZERO),
+            (1., [2., 1.], Vec3::ZERO),
+            (1., [1., 1.], Vec3::ZERO),
+            (1., [0., 1.], Vec3::Y),
+        ] {
+            let mut w = legacy(0, 1.);
+            cone_record(&mut w, slope, heights, force);
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+        for planes in [MAX_BOUNDARIES - 2, MAX_BOUNDARIES - 1, MAX_BOUNDARIES] {
+            let mut w = plane_record(1, 1., planes, Vec3::Z, Vec3::ZERO);
+            cylinder_record(&mut w, 2., 1, Vec3::ZERO);
+            cone_record(&mut w, 1., [0., 1.], Vec3::ZERO);
+            let bytes = w.finish();
+            assert_eq!(
+                Dem::from_checkpoint(&bytes).is_some(),
+                planes == MAX_BOUNDARIES - 2
+            );
+        }
+        for duplicate in [false, true] {
+            let mut w = legacy_particle();
+            if duplicate {
+                cylinder_record(&mut w, 1., 1, Vec3::ZERO);
+            } else {
+                cone_record(&mut w, 1., [0., 1.], Vec3::ZERO);
+            }
+            cylinder_record(&mut w, 1., 1, Vec3::ZERO);
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    #[test]
+    fn cylinder_history_ids_are_independent_of_wall_and_cone_ids() {
+        for (kind, id, valid) in [(2, 0, true), (2, 1, false), (1, 6, false), (3, 0, false)] {
+            let mut w = legacy(1, 1.);
+            cylinder_record(&mut w, 2., 0, Vec3::ZERO);
+            cone_record(&mut w, 1., [0., 1.], Vec3::ZERO);
+            for byte in FRICTION_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.u8(FRICTION | HISTORY).unwrap();
+            for value in [0.5, 1., 1.] {
+                w.f64(value).unwrap();
+            }
+            // Six box faces plus the cylinder saturate the history bound.
+            w.usize(7).unwrap();
+            for (k, b) in (0..6).map(|wall| (1, wall)).chain([(kind, id)]) {
+                w.u8(k).unwrap();
+                w.usize(0).unwrap();
+                w.usize(b).unwrap();
+                w.vec3(Vec3::Y).unwrap();
+            }
+            assert_eq!(Dem::from_checkpoint(&w.finish()).is_some(), valid);
         }
     }
 

@@ -1,7 +1,4 @@
-use super::{Dem, Vec3};
-
-// Also the capacity of the plane array in the WebGPU uniform buffer.
-pub(super) const MAX_PLANES: usize = 64;
+use super::{Dem, Vec3, MAX_BOUNDARIES};
 
 /// An infinite, one-sided boundary with prescribed motion. The allowed
 /// half-space lies in the direction of the inward normal.
@@ -19,10 +16,10 @@ pub struct Plane {
 
 impl Dem {
     /// Add a plane independent of the six box faces. Returns its stable
-    /// index, or None for invalid geometry, motion or more than 64 planes.
+    /// index, or None for invalid geometry, motion or more than 64 total boundaries.
     pub fn add_plane(&mut self, mut plane: Plane) -> Option<usize> {
         let id = self.planes.len();
-        if id >= MAX_PLANES
+        if self.boundary_count() >= MAX_BOUNDARIES
             || !plane.position.is_finite()
             || !plane.normal.is_finite()
             || plane.normal.norm() < f64::MIN_POSITIVE

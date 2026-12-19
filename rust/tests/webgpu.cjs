@@ -475,6 +475,124 @@ const assert = require("node:assert/strict");
                 spinDamping.dispose();
             }
 
+            // With slope 3, independently rounded normal components put
+            // a point on the generator slightly below the surface in f32.
+            for (const backend of ["wasm", "webgpu"]) {
+                const tie = await createDem(source, {
+                    ...impact, backend, device, particles: [{ position: [0.5, 0, 1.5], fixed: true }],
+                    cones: [3, -3].map(slope => ({
+                        tip: [0, 0, 1.5 - slope / 2], slope, hmin: 0, hmax: 3,
+                    })),
+                });
+                try {
+                    await tie.step(dt);
+                    const f = impact.stiffness * impact.radius / Math.sqrt(10);
+                    checkValues("Positive generator tie", tie.cone(0).force, [3 * f, 0, -f], 0.0001);
+                    checkValues("Negative generator tie", tie.cone(1).force, [-3 * f, 0, -f], 0.0001);
+                } finally {
+                    tie.dispose();
+                }
+            }
+
+            // Independent moving surfaces share the box and contact history
+            // storage. Only the first fixed grain touches the plane and cylinder.
+            const curvedOptions = {
+                ...planeOptions, damping: 8,
+                particles: [
+                    { position: [1 - wallArm, 0, 1], fixed: true },
+                    { position: [0, 0.75, 2], fixed: true },
+                    { position: [0, -1.5, 2.75], velocity: [0, 0, 1] },
+                ],
+                planes: [{ position: [0, 0, 1 - wallArm], normal: [0, 0, 1], velocity: [0, 0, 0.125] }],
+                cylinders: [{ center: [0, 0, 1], radius: 1, spin: 0.5, velocity: [-0.125, 0, 0.125] }],
+                cones: [
+                    { tip: [0, 0, 1.3203125], slope: 0.75, hmin: 1.5, hmax: 2.25, velocity: [0, 0, 0.125] },
+                    // At t=0 the second grain is exactly on this excluded limit.
+                    { tip: [0, 0, 2.6796875], slope: -0.75, hmin: 2, hmax: 2.5,
+                        velocity: [0, 0, -0.125], outward: true },
+                ],
+            };
+            const curvedCpu = await createDem(source, curvedOptions);
+            const curvedGpu = await createDem(source, { ...curvedOptions, backend: "webgpu", device });
+            function curvedState(sim) {
+                const p = sim.plane(0), c = sim.cylinder(0);
+                const cones = [0, 1].flatMap(id => {
+                    const k = sim.cone(id);
+                    return [...k.tip, k.hmin, k.hmax, ...k.force];
+                });
+                return [...p.position, ...p.force, ...c.center, ...c.force, ...cones];
+            }
+            try {
+                for (const sim of [curvedCpu, curvedGpu]) {
+                    if (sim.planeCount !== 1 || sim.cylinderCount !== 1 || sim.coneCount !== 2) {
+                        throw new Error("Incorrect mixed boundary counts");
+                    }
+                }
+                let steps = 0;
+                for (const n of [1, 2, 4]) {
+                    await Promise.all([curvedCpu.step(dt, n), curvedGpu.step(dt, n)]);
+                    steps += n;
+                    const travel = steps * dt * 0.125, previous = (steps - 1) * dt * 0.125;
+                    const load = (depth, approach) => (2048 * depth + 8 * options.mass * approach)
+                        * Math.sqrt(depth / options.radius);
+                    const depth = overlap + previous;
+                    const radialLoad = load(depth, 0.125);
+                    // Surface speed at radius 1 is 0.5 along Y, plus axial
+                    // translation. Neither component reaches the Coulomb cap.
+                    const spring = 128 * steps * dt * Math.sqrt(depth / options.radius);
+                    // Both cones approach at 0.1 m/s along their normals.
+                    // Outward reverses only the spring, so the damping
+                    // subtracts from the second reaction's magnitude.
+                    const coneLoad = load(overlap + 0.8 * previous, 0.1);
+                    const otherLoad = steps === 1 ? 0 : load(overlap + 0.8 * previous, -0.1);
+                    const expected = [
+                        0, 0, 1 - wallArm + travel, 0, 0, -radialLoad,
+                        -travel, 0, 1 + travel, radialLoad, -0.5 * spring, -0.125 * spring,
+                        0, 0, 1.3203125 + travel, 1.5 + travel, 2.25 + travel, 0, 0.6 * coneLoad, -0.8 * coneLoad,
+                        0, 0, 2.6796875 - travel, 2 - travel, 2.5 - travel, 0, -0.6 * otherLoad, -0.8 * otherLoad,
+                    ];
+                    for (const sim of [curvedCpu, curvedGpu]) {
+                        checkValues("Combined translating surfaces", curvedState(sim), expected, 0.0005);
+                        checkWalls(sim, zeroWalls);
+                    }
+                    checkValues("Curved surface trajectories", state(curvedGpu), state(curvedCpu));
+                    if (n === 2) {
+                        const before = curvedState(curvedGpu);
+                        const rejected = await curvedGpu.step(1e12, 2).then(() => false, () => true);
+                        if (!rejected || curvedGpu.time !== steps * dt) throw new Error("Curved surface rollback failed");
+                        checkValues("Curved surface rollback", curvedState(curvedGpu), before, 0);
+                    }
+                }
+            } finally {
+                curvedCpu.dispose();
+                curvedGpu.dispose();
+            }
+
+            // The exterior grain receives a 0.5 N shear at a negative X
+            // lever, opposed by rolling resistance from the rotating wall.
+            // The second grain lies exactly on the smaller cylinder's axis.
+            const exterior = {
+                ...impact, friction: curvedOptions.friction, rollingResistance: { wall: 1 / 32 },
+                particles: [{ position: [1 + wallArm, 0, 1] }, { position: [0, 0, 2] }],
+                cylinders: [
+                    { center: [0, 0, 0], radius: 1, outward: true, spin: 1 },
+                    { center: [0, 0, 0], radius: wallArm },
+                ],
+            };
+            for (const backend of ["wasm", "webgpu"]) {
+                const sim = await createDem(source, { ...exterior, backend, device });
+                try {
+                    await sim.step(dt);
+                    checkValues("Exterior reaction", sim.cylinder(0).force, [-32, -0.5, 0]);
+                    checkValues("Axial fallback reaction", sim.cylinder(1).force, [32, 0, 0]);
+                    checkValues("Exterior velocity", sim.particle(0).velocity, [64 * dt, dt, 0]);
+                    const torque = wallArm * (32 / 32 - 0.5);
+                    checkValues("Cylinder spin and rolling", sim.angularVelocity(0), [0, 0, torque * dt / inertia]);
+                } finally {
+                    sim.dispose();
+                }
+            }
+
             let historyError = 0;
             try {
                 for (const n of [1, 3, 4, 2]) {

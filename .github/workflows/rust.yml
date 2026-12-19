@@ -40,6 +40,7 @@ jobs:
       - run: node rust/tests/particles.mjs
       - run: node rust/tests/dem_integration.mjs
       - run: node rust/tests/dem_planes.mjs
+      - run: node rust/tests/dem_curved.mjs
       - run: node rust/tests/vehicle_files.mjs
       - name: Verify native and WebAssembly checkpoint exchange
         run: |
@@ -57,6 +58,8 @@ jobs:
           (cd .. && cargo run --locked --example integrators -- integrators.bin integrators.csv)
           node platen.mjs chrono_rs.wasm ../platen.bin > ../platen.csv
           (cd .. && cargo run --locked --example platen -- platen.bin platen.csv)
+          node chamber.mjs chrono_rs.wasm ../chamber.bin > ../chamber.csv
+          (cd .. && cargo run --locked --example chamber -- chamber.bin chamber.csv)
           node fluid.mjs chrono_rs.wasm > ../fluid.csv
           (cd .. && cargo run --locked --example fluid -- fluid.csv)
           node scm.mjs chrono_rs.wasm ../scm.bin > ../scm.csv

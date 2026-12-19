@@ -108,5 +108,17 @@ assert.equal(lift.isFixed(0), true);
 assert.equal(lift.plane(0).force[2], -27);
 assert.equal(lift.plane(0).position[2], 0.005);
 lift.dispose();
+const chamber = await createDem(wasm, {
+    radius: 1, mass: 2, stiffness: 200, damping: 4, gravity: [0, 0, 0],
+    min: [-10, -10, -10], max: [10, 10, 10],
+    friction: { mode: "multi", coefficient: 1, stiffness: 200, damping: 0 },
+    cylinders: [{ center: [0, 0, 0], radius: 4, spin: 2 }],
+    cones: [{ tip: [0, 0, 0], slope: 0.75, hmin: 1, hmax: 5 }],
+    particles: [{ position: [3.25, 0, 3.375] }],
+});
+await chamber.step(0.01);
+assert.deepEqual(chamber.cylinder(0).force, [25, -8, 0]);
+assert.deepEqual(chamber.cone(0).force, [15, 0, -20]);
+chamber.dispose();
 console.log("Offline native and Wasm builds passed, with no Cargo dependencies or Wasm imports.");
 JS
