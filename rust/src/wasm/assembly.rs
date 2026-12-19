@@ -3,7 +3,8 @@ use super::{geometry::DATA, Joint, Vec3, WORLD};
 use crate::{
     drive::Drive,
     physics::{
-        ContactResistance, HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
+        ContactCompliance, ContactResistance, HertzMaterial, Smc, SmcAdhesion, SmcMaterial,
+        SmcModel, Spring, System,
     },
 };
 
@@ -504,6 +505,47 @@ pub extern "C" fn contact_resistance(id: usize) -> usize {
         DATA.with_borrow_mut(|out| {
             out.clear();
             out.extend([r.rolling, r.spinning]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_contact_compliance(
+    id: usize,
+    normal: f64,
+    tangential: f64,
+    rolling: f64,
+    spinning: f64,
+    damping: f64,
+) -> bool {
+    let compliance = ContactCompliance {
+        normal,
+        tangential,
+        rolling,
+        spinning,
+        damping,
+    };
+    if !compliance.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.compliance = compliance;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn contact_compliance(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let c = body.compliance;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([c.normal, c.tangential, c.rolling, c.spinning, c.damping]);
             out.len()
         })
     })

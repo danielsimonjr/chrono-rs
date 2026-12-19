@@ -154,10 +154,16 @@ In a 100-step sticking test, oblique gravity and an external torque simultaneous
 
 A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. Both implementations exhausted the iteration budget on 94 steps. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
 
-Open work includes implicit stiff contact, NSC compliance and adhesion, and broader full-system comparisons.
+Open work includes implicit stiff contact, NSC cohesion and broader full-system comparisons.
 
 ### Rebound and penetration recovery
 
 Run `bash src/tests/rust/nsc-recovery.sh build out/recovery dist-runtime`. For the coupled solver, use `recovery: 1` to apply Chrono's full correction. The test uses a fixed box or unequal mobile spheres along each coordinate axis, both body orders, threshold equality, gravity and submicrometre penetration. It compares against C++ and a separate momentum calculation.
 
 The 252 trials include 84 rebounds, 120 uncapped corrections, 36 capped corrections and 12 departures. Maximum differences were below 3.06 × 10⁻¹² N s in impulse, 1.53 × 10⁻¹² m/s in velocity and 1.20 × 10⁻¹⁴ m in position. The test uses binary fractions for the depth comparisons. A 2⁻¹³ m overlap produced a single-precision rounding difference in Bullet in one body order. The strict comparison uses 2⁻¹² m and also covers 2⁻²² m.
+
+### NSC compliance
+
+Run `bash src/tests/rust/nsc-compliance.sh build out/compliance dist-runtime`. This compares 410 steps across 12 cases, including settlement, sliding, angular compliance, rigid normal contact and bounce. The reference checks the actual C++ constraint coefficients. In both implementations a 20 N load compressed a surface pair with combined compliance 1/16384 m/N by 1.220703125 mm. The native `compliance.rs` regression also compares 500 steps of both solvers with an independent implicit spring and damper calculation.
+
+With unmodified Bullet witnesses, peak settlement differences were below 1.23 × 10⁻⁸ m and 0.000814 N. With a diagnostic callback supplying precise sphere contact points the differences fell below 1.68 × 10⁻¹⁶ m and 1.11 × 10⁻¹¹ N. Both implementations converged in the reference cases. The sliding case required two iterations in C++ and five in Wasm. A separate sliding trial at velocity (0.5, −0.375, 0) m/s narrowly exceeded the C++ relative tolerance after 300 iterations despite close force agreement.

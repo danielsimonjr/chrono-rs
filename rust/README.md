@@ -141,6 +141,27 @@ world.setNsc({
 - In `"bb-contact"` the threshold applies to rebound speed (approach speed times restitution). A qualifying rebound replaces penetration recovery. Otherwise recovery uses the full overlap, with the configured fraction and speed limit. Set `recovery: 1` for Chrono's full correction or `recovery: 0` to disable correction.
 - **Check convergence after each coupled step.** As in Chrono, `"bb-contact"` retains the best iterate even if all 300 iterations run without reaching the relative tolerance of 1e-11. Simultaneous rolling and spinning near their friction limits can leave a large residual. Inspect `world.contactSolveStats()` for `iterations`, `relativeResidual` and `converged`. Native Rust exposes `System::contact_solve_stats()` with `relative_residual`. The result is absent before stepping, after restoring a checkpoint or when the last successful step did not use coupled contact. A failed step preserves previous diagnostics.
 
+#### Non-smooth contact compliance
+
+To model a flexible surface, set compliance on either or both bodies. The default is zero. This example gives a 20 N resting load a total displacement of about 1.22 mm.
+
+```js
+world.setNsc({ friction: 0.5, recovery: 1 });
+for (const id of [floor, ball]) {
+    world.setContactCompliance(id, { normal: 1 / 32768, damping: 1 / 64 });
+}
+```
+
+Read the coefficients with `world.contactCompliance(id)`. In Rust use `Body::compliance` and `chrono_rs::physics::ContactCompliance`. Each setter call replaces all five values. Omitted fields become zero. Values must be nonnegative and finite in single precision. Positive inputs must remain positive after conversion. The original double-precision inputs persist in checkpoints, even when NSC is off.
+
+| Setting | Units | Pair rule |
+| --- | --- | --- |
+| `normal`, `tangential` | m/N | Add the two surfaces |
+| `rolling`, `spinning` | rad/(N m) | Add the two surfaces |
+| `damping` | s | Use the smaller time constant |
+
+Both NSC solvers combine coefficients in single precision as Chrono does. For timestep h and damping time α, an active compliance C contributes C / [h(h + α)] to its constraint diagonal. Positive normal compliance replaces fractional penetration recovery with overlap / (h + α), capped at `maxRecoverySpeed`. Tangential compliance also requires positive normal compliance. A rebound above the speed threshold disables both linear terms for that step. Angular compliance requires angular resistance rows and remains active during rebound.
+
 Run `node incline.mjs > incline.csv` to compare 15° and 35° inclines with friction coefficient 0.5. The first block should stick. The second should accelerate downhill at about 1.609 m/s². The example starts with a 10 µm overlap and disables recovery to isolate friction.
 
 ### Surface materials and collision filters

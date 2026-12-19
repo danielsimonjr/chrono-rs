@@ -28,6 +28,50 @@ impl ContactResistance {
     }
 }
 
+/// Non-smooth surface compliance. The two surfaces act in series.
+/// Chrono stores and combines these values in single precision.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ContactCompliance {
+    /// Normal displacement per unit force in m/N.
+    pub normal: f64,
+    /// Tangential displacement per unit force in m/N, active with normal compliance.
+    pub tangential: f64,
+    /// Rolling angle per unit torque in rad/(N m).
+    pub rolling: f64,
+    /// Spinning angle per unit torque in rad/(N m).
+    pub spinning: f64,
+    /// Time constant in seconds. The smaller of the two surfaces applies.
+    pub damping: f64,
+}
+
+impl ContactCompliance {
+    /// Reject negative values, overflow and positive values that would
+    /// silently select a rigid contact after conversion to float.
+    pub fn valid(self) -> bool {
+        [
+            self.normal,
+            self.tangential,
+            self.rolling,
+            self.spinning,
+            self.damping,
+        ]
+        .into_iter()
+        .all(|x| nonnegative(x) && (x as f32).is_finite() && (x == 0. || x as f32 > 0.))
+    }
+
+    pub(crate) fn combine(self, other: Self) -> Option<Self> {
+        let sum = |a: f64, b: f64| f64::from(a as f32 + b as f32);
+        let pair = Self {
+            normal: sum(self.normal, other.normal),
+            tangential: sum(self.tangential, other.tangential),
+            rolling: sum(self.rolling, other.rolling),
+            spinning: sum(self.spinning, other.spinning),
+            damping: f64::from(self.damping.min(other.damping) as f32),
+        };
+        pair.valid().then_some(pair)
+    }
+}
+
 /// Optional body contact coefficients. Each omitted field inherits the
 /// corresponding system value before the two surfaces are combined.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]

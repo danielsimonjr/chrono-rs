@@ -529,6 +529,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [rolling, spinning] = geometryResult(wasm, 2);
             return { rolling, spinning };
         },
+        setContactCompliance(body, options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { normal = 0, tangential = 0, rolling = 0, spinning = 0, damping = 0, ...unknown } = options;
+            const values = [normal, tangential, rolling, spinning, damping];
+            check(Object.keys(unknown).length === 0 && values.every(Number.isFinite));
+            check(wasm.set_contact_compliance?.(id(body), ...values));
+        },
+        contactCompliance(body) {
+            check(wasm.contact_compliance?.(id(body)) === 5);
+            const [normal, tangential, rolling, spinning, damping] = geometryResult(wasm, 5);
+            return { normal, tangential, rolling, spinning, damping };
+        },
         setCollisionFilter(body, family = 0, mask = 0xffff) {
             check(Number.isInteger(family) && family >= 0 && family < 16);
             check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);

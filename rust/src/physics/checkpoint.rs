@@ -4,8 +4,8 @@
 mod hydraulic;
 
 use super::{
-    nonnegative, Body, Cuboid, HertzMaterial, Material, Nsc, Smc, SmcAdhesion, SmcMaterial,
-    SmcModel, Spring, System,
+    nonnegative, Body, ContactCompliance, Cuboid, HertzMaterial, Material, Nsc, Smc, SmcAdhesion,
+    SmcMaterial, SmcModel, Spring, System,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -247,6 +247,7 @@ impl Body {
             || self.material != Material::default()
             || self.resistance.rolling != 0.
             || self.resistance.spinning != 0.
+            || self.compliance != ContactCompliance::default()
     }
 
     fn write_contact(&self, w: &mut Writer) -> Option<()> {
@@ -257,7 +258,7 @@ impl Body {
         let m = self.material;
         // The low four BM01 flags retain their original meaning. Only
         // positive rolling and spinning lengths need an extra field.
-        if !self.resistance.valid() {
+        if !self.resistance.valid() || !self.compliance.valid() {
             return None;
         }
         let fields = [
@@ -272,9 +273,23 @@ impl Body {
         for (bit, field) in fields.iter().enumerate() {
             flags |= u8::from(field.is_some()) << bit;
         }
-        w.u8(flags)?;
+        // BM01 bit 6 appends a second mask only for nonzero compliance.
+        // Older records (including resistance) retain their exact layout.
+        let c = self.compliance;
+        let values = [c.normal, c.tangential, c.rolling, c.spinning, c.damping];
+        let mut mask = 0;
+        for (bit, &value) in values.iter().enumerate() {
+            mask |= u8::from(value != 0.) << bit;
+        }
+        w.u8(flags | (u8::from(mask != 0) << 6))?;
         for value in fields.into_iter().flatten() {
             w.f64(value)?;
+        }
+        if mask != 0 {
+            w.u8(mask)?;
+            for value in values.into_iter().filter(|&v| v != 0.) {
+                w.f64(value)?;
+            }
         }
         Some(())
     }
@@ -283,7 +298,7 @@ impl Body {
         self.family = r.u8()?;
         self.mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
         let flags = r.u8()?;
-        if flags > 0x3f {
+        if flags > 0x7f {
             return None;
         }
         let m = &mut self.material;
@@ -306,6 +321,28 @@ impl Body {
                 *field = r.f64()?;
                 if *field <= 0. {
                     return None;
+                }
+            }
+        }
+        if flags & 0x40 != 0 {
+            let mask = r.u8()?;
+            if !(1..=0x1f).contains(&mask) {
+                return None;
+            }
+            let c = &mut self.compliance;
+            let fields = [
+                &mut c.normal,
+                &mut c.tangential,
+                &mut c.rolling,
+                &mut c.spinning,
+                &mut c.damping,
+            ];
+            for (bit, field) in fields.into_iter().enumerate() {
+                if mask & (1 << bit) != 0 {
+                    *field = r.f64()?;
+                    if *field <= 0. {
+                        return None;
+                    }
                 }
             }
         }
@@ -1340,6 +1377,96 @@ mod tests {
     }
 
     #[test]
+    fn compliant_contacts_replay_and_failed_steps_preserve_the_checkpoint() {
+        let mut world = System::new(-Vec3::Z);
+        assert!(world.set_nsc(Some(MATERIAL)));
+        for (i, z) in [0., 0.99].into_iter().enumerate() {
+            let mut body = Body::new(1., Vec3::Z * z).unwrap();
+            body.fixed = i == 0;
+            body.radius = 0.5;
+            body.resistance.rolling = 0.02;
+            body.resistance.spinning = 0.01;
+            body.material.friction = Some(0.4);
+            world.add_body(body);
+        }
+        let before = world.checkpoint().unwrap();
+        world.bodies[0].compliance.normal = 1e-6;
+        world.bodies[1].compliance = ContactCompliance {
+            normal: 2e-6,
+            tangential: 3e-6,
+            rolling: 4e-6,
+            spinning: 5e-6,
+            damping: 0.001,
+        };
+        let saved = world.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        assert_eq!(replay.bodies[1].compliance, world.bodies[1].compliance);
+        for b in &mut replay.bodies {
+            b.compliance = ContactCompliance::default();
+        }
+        assert_eq!(replay.checkpoint().unwrap(), before);
+        replay = System::from_checkpoint(&saved).unwrap();
+        replay.body_mut(1).unwrap().apply_force(Vec3::X * f64::MAX);
+        let pending = replay.checkpoint().unwrap();
+        assert!(replay.step(2.).is_err());
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        replay.body_mut(1).unwrap().clear_loads();
+        for _ in 0..3 {
+            world.step(0.001).unwrap();
+            replay.step(0.001).unwrap();
+            assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+            assert_eq!(world.contact_load(1), replay.contact_load(1));
+        }
+    }
+
+    #[test]
+    fn compliance_mask_is_sparse_and_canonical() {
+        let archive = |mask: u8, values: &[f64]| {
+            let mut w = legacy_bodies(1);
+            for byte in BODY_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.usize(0).unwrap();
+            for byte in [0, 0xff, 0xff, 0x40, mask] {
+                w.u8(byte).unwrap();
+            }
+            for &v in values {
+                for byte in v.to_le_bytes() {
+                    w.u8(byte).unwrap();
+                }
+            }
+            w.finish()
+        };
+        let bytes = archive(0x12, &[0.01, 0.002]);
+        let mut world = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(
+            world.bodies[0].compliance,
+            ContactCompliance {
+                tangential: 0.01,
+                damping: 0.002,
+                ..ContactCompliance::default()
+            }
+        );
+        assert_eq!(world.checkpoint().unwrap(), bytes);
+        world.bodies[0].compliance.normal = -1.;
+        assert!(world.checkpoint().is_none());
+        for bytes in [
+            archive(0, &[]),
+            archive(0x20, &[1.]),
+            archive(0x11, &[1.]),
+            archive(1, &[0.]),
+            archive(2, &[-0.]),
+            archive(4, &[-0.1]),
+            archive(8, &[f64::NAN]),
+            archive(16, &[f64::INFINITY]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
     fn rejects_noncanonical_or_invalid_body_settings() {
         let archive = |ids: &[usize], family, flags, values: &[f64]| {
             let mut w = legacy_bodies(2);
@@ -1383,7 +1510,8 @@ mod tests {
             archive(&[0], 1, 0x20, &[-0.]),
             archive(&[0], 1, 0x20, &[-0.1]),
             archive(&[0], 1, 0x30, &[0.1]),
-            archive(&[0], 1, 0x40, &[0.1]),
+            archive(&[0], 1, 0x40, &[]),
+            archive(&[0], 1, 0x80, &[]),
             archive(&[0], 1, 1, &[]),
             archive(&[0], 1, 1, &[-0.1]),
             archive(&[0], 1, 2, &[1.1]),
