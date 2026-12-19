@@ -374,30 +374,41 @@ bash src/tests/rust/mesh-flight.sh build out/seam dist-runtime --seam
 python3 src/tests/rust/mesh-flight.py out/seam --seam
 ```
 
-### Friction on two simultaneous supports — partial
+### Friction on two simultaneous supports
 
-The same shared-edge drops at two friction settings reproduce all 4,828 ordered contacts when restarting from each C++ state. The maximum difference in a point, depth or normal component was below 3.34e-16. At step 28 of the positive-envelope box impact, both targets also matched both horizontal velocities and the combined vertical impulse within 1e-9 in both insertion orders.
+Across 16 uninterrupted shared-edge drops, native Rust and Wasm matched the
+C++ positions, linear velocities and world angular velocities exactly at
+every step. Both targets matched all 4,828 ordered contacts and every active
+BB iteration count. The maximum absolute component differences were below
+4.23e-15 for public quaternions and 2.23e-16 for contact geometry.
 
-**Continuous motion still diverges.** The table counts steps with different numbers of contacts from C++ across eight free trajectories per coefficient. The final column counts steps reaching 300 BB iterations in C++ and in the two independent restarts. Hitting the limit is a diagnostic and does not by itself establish the cause of the drift.
-
-| Coefficient | C++ contacts | Free count differences, native / Wasm | Peak free position component error (m) | Steps at limit, C++ / native / Wasm |
+| Coefficient | Steps | Contacts | Active solves | Calls reaching 300 iterations |
 |---|---:|---:|---:|---:|
-| 1/32 | 2,350 | 0 / 0 | < 3.16e-10 | 66 / 70 / 70 |
-| 0.5 | 2,478 | 66 / 66 | < 1.52e-4 | 198 / 192 / 192 |
+| 1/32 | 2,048 | 2,350 | 1,282 | 66 |
+| 0.5 | 2,048 | 2,478 | 1,414 | 198 |
 
-At 1/32, the restarts meet the dynamics tolerance. The only free-running witness differences above 1e-12 occur on the last step of the positive-envelope cylinder in both insertion orders. At 0.5, the largest restarted angular velocity component error is about 3.40e-7 rad/s on both targets. The C++ fixture checks each contact's friction cone independently. The port replays check combined impulses against momentum.
+At revision `9e527d2`, the high-friction box had 66 mismatched contact counts.
+Reconstructing the quaternion derivative from public spin each step changed
+the local angular velocity by a few bits. The coupled sliding path now keeps
+the raw rotation and derivative for the next step, including torque-free
+flight between impacts. The public orientation stays normalized. A checkpoint
+taken immediately after the first impact reproduces the remaining 226 steps
+byte for byte. Direct edits to orientation or spin invalidate the saved pair.
 
 For the zero-envelope box at step 29 with friction 0.5, the reference solver hits its 300-iteration limit. It selects iteration 208 (zero-based) with a relative projected residual of about 1.10944e-7. Both targets now reproduce this residual and the resulting velocity. The regression checks that the solver still reports nonconvergence. Matching this impact required constructing the tangent axes from the global Y direction, forming both moment arms and contact directions in local coordinates, and matching the different summation orders Eigen uses for a six-component rigid-body row and a dynamic solver vector.
 
-Compared with `0523046`, the maximum angular speed component error when restarting against the uninterrupted C++ run fell from 1.56e-6 to 3.40e-7 rad/s at friction 0.5. The largest free position component error fell from about 1.60e-4 to 1.51e-4 m, while free contact count mismatches increased from 50 to 66. All count differences occurred on the zero-envelope box in the two insertion orders.
-
-Run the geometry check after building the native replay above. Omit `--geometry-only` to run the full comparison, which currently exits unsuccessfully for both settings. It reports all scenes before exiting.
+Run the continuous comparison with the original iteration trace. The
+`--continuous-reference` check reads counts from the trace. The simulated
+world receives only the initial state of each trajectory. The C++ fixture
+checks each contact's friction cone independently, and the port replays
+check combined impulses against momentum.
 
 ```sh
+bash src/tests/rust/mesh-bb.sh build out/bb
 for mode in seam-slide seam-friction; do
     bash src/tests/rust/mesh-flight.sh build "out/$mode" dist-runtime "--$mode"
     (cd "out/$mode" && ../flight/native flight.csv "--$mode")
-    python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --geometry-only
+    python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --continuous-reference out/bb/bb.csv
     python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --cross-exact
 done
 ```
@@ -408,7 +419,12 @@ A fresh C++ world can produce a different result from continuing the original
 C++ world. The trajectory exports a quaternion and world spin. Restarting
 normalizes the quaternion and reconstructs its derivative from spin. At step
 213 of the zero-envelope box with friction 0.5, the uninterrupted run took
-276 iterations and the C++ restart took 240. Both ports match the restart.
+276 iterations and the C++ restart took 240. Both ports match each run
+when initialized the same way. The default comparison also checks fresh
+restarts against the uninterrupted trace. This deliberately different
+initialization still exceeds 1e-9 at friction 0.5, with a peak angular
+velocity difference of about 3.40e-7 rad/s. Use the two separate reference
+checks to compare equivalent initial states.
 
 The coupled solver now forms local angular velocity via the quaternion
 derivative and Chrono's Gl matrix. It preserves already unit-length inputs
@@ -457,7 +473,7 @@ impulses and all 16,176 velocity components with exact numeric equality.
 This includes the zero-envelope box at step 213 with friction 0.5, where
 both targets took 276 iterations and matched all six multipliers. This
 replay bypasses pose reconstruction, collision detection and constraint
-assembly. The comparison against the uninterrupted trajectory remains open.
+assembly. The continuous comparison above also checks the resulting body motion.
 
 With the debug Rust library, runtime and shared Chrono build from above, run
 

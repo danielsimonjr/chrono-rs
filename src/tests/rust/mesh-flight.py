@@ -92,15 +92,18 @@ def compare(ref, data, label, driven):
 def compare_restarts(folder, reference, mu):
     ref = read(reference / "flight.csv", mu, True)
 
-    def iterations(path):
+    def iterations(path, port=False):
         with path.open(newline="") as stream:
             rows = csv.reader(stream)
-            assert next(rows) == ["scene", "step", "count", "iterations"]
+            header = ["scene", "step", "count", "iterations"]
+            if port:
+                header.append("continuous_iterations")
+            assert next(rows) == header
             data = [list(map(int, row)) for row in rows]
         assert len(data) == len(ref)
         for i, row in enumerate(data):
             assert row[:3] == [*divmod(i, 256), ref[i][30]], (path, i)
-            assert len(row) == 4 and 0 <= row[3] <= 300
+            assert len(row) == len(header) and 0 <= row[3] <= 300
         # Chrono still invokes BB without contacts. Rust skips that solve.
         return [row[3] for row in data if row[2]]
 
@@ -115,12 +118,38 @@ def compare_restarts(folder, reference, mu):
             error = max(delta(a[14:17], b[14:17]), *errors(a, b))
             assert error <= 1e-14, (target, i, error)
             peak = max(peak, error)
-        assert iterations(folder / f"{target}-iterations.csv") == expected, target
+        assert iterations(folder / f"{target}-iterations.csv", True) == expected, target
         print(target, len(data), "restarts, peak error", peak,
               len(expected), "matching iteration counts")
 
 
-def main(folder, mu, seam, geometry_only, cross_exact, restart_reference=None):
+def compare_continuous(folder, reference, mu, ref):
+    expected = {}
+    with reference.open(newline="") as stream:
+        for row in csv.reader(stream):
+            if float(row[0]) != mu:
+                continue
+            scene, step, count, iterations = map(int, row[1:5])
+            assert (scene, step) not in expected and 1 <= iterations <= 300
+            expected[scene, step] = (count, iterations)
+    assert len(expected) == (1414 if mu == 0.5 else 1282)
+    for target in ("native", "wasm"):
+        data = read(folder / f"{target}-free.csv", mu, True)
+        failures = compare(ref, data, f"{target}-free", False)
+        assert not failures, failures
+        with (folder / f"{target}-iterations.csv").open(newline="") as stream:
+            rows = csv.DictReader(stream)
+            for i, (r, a, stats) in enumerate(zip(ref, data, rows, strict=True)):
+                key = divmod(i, 256)
+                assert (int(stats["scene"]), int(stats["step"])) == key
+                assert (a[30], int(stats["continuous_iterations"])) == expected.get(key, (0, 0)), key
+                # The public quaternion is normalized. Positions, linear
+                # velocities and world spin must match the raw C++ trace.
+                assert r[17:20] == a[17:20] and r[24:30] == a[24:30], (target, key)
+        print(target, len(data), "continuous steps,", len(expected), "matching active solves")
+
+
+def main(folder, mu, seam, geometry_only, cross_exact, restart_reference=None, continuous_reference=None):
     ref = read(folder / "flight.csv", mu, seam)
     counts = {
         0: [34, 232, 47, 232, 110, 232, 136, 232],
@@ -139,6 +168,9 @@ def main(folder, mu, seam, geometry_only, cross_exact, restart_reference=None):
         scene = ref[256 * start:256 * (start + 1)]
         assert sum(r[30] for r in scene) == count
         assert all(a[17:30] == b[4:17] for a, b in zip(scene, scene[1:]))
+    if continuous_reference:
+        assert seam and mu, "use --seam-slide or --seam-friction"
+        return compare_continuous(folder, continuous_reference, mu, ref)
     if restart_reference:
         assert seam and mu, "use --seam-slide or --seam-friction"
         return compare_restarts(folder, restart_reference, mu)
@@ -183,6 +215,8 @@ if __name__ == "__main__":
                        help="compare native and Wasm state and geometry exactly, independently of C++ dynamics")
     check.add_argument("--geometry-only", action="store_true",
                         help="check ordered witnesses at C++ poses without asserting solver parity")
+    check.add_argument("--continuous-reference", type=Path,
+                       help="check continuous motion and BB iteration counts against mesh-bb.sh bb.csv")
     check.add_argument("--restart-reference", type=Path,
                        help="compare fresh worlds against mesh-restart.sh friction or slide directory")
     mode = parser.add_mutually_exclusive_group()
@@ -192,4 +226,4 @@ if __name__ == "__main__":
     ]:
         mode.add_argument(flag, dest="scene", action="store_const", const=(friction, shared))
     args = parser.parse_args()
-    main(args.folder, *(args.scene or (0, False)), args.geometry_only, args.cross_exact, args.restart_reference)
+    main(args.folder, *(args.scene or (0, False)), args.geometry_only, args.cross_exact, args.restart_reference, args.continuous_reference)

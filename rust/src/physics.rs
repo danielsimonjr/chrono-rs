@@ -62,6 +62,9 @@ pub struct Body {
     /// Use a unit rotation. Identity makes REF and COM coincide.
     pub reference_to_com: Frame,
     pub angular_velocity: Vec3,
+    // Unrounded ChFrameMoving state after a sliding contact. Public body
+    // fields remain authoritative if the caller changes either value.
+    pub(crate) rotation_state: Option<(Quat, Quat)>,
     /// Center acceleration in world axes (m/s²), updated on each accepted step.
     pub acceleration: Vec3,
     /// Angular acceleration in world axes (rad/s²) at the updated pose.
@@ -136,6 +139,7 @@ impl Body {
             orientation: Quat::IDENTITY,
             reference_to_com: Frame::IDENTITY,
             angular_velocity: Vec3::ZERO,
+            rotation_state: None,
             acceleration: Vec3::ZERO,
             angular_acceleration: Vec3::ZERO,
             limit_speed: false,
@@ -1082,6 +1086,7 @@ impl System {
         self.next.clone_from(&self.bodies);
         for body in &mut self.next {
             body.validate()?;
+            body.rotation_state = None;
             body.orientation = body.orientation.normalized();
             if body.fixed {
                 body.velocity = Vec3::ZERO;
@@ -1170,6 +1175,20 @@ impl System {
                 }
                 reactions
             } else {
+                // A separating body can spend many unconstrained steps in
+                // flight before the next impact. Preserve qdot on that path.
+                if self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact
+                    && self.nsc.is_some()
+                {
+                    for (body, old) in self.next.iter_mut().zip(&self.bodies) {
+                        if old.rotation_state.is_some()
+                            && body.angular_velocity == old.angular_velocity
+                        {
+                            old.continue_rotation(body, dt);
+                            body.validate()?;
+                        }
+                    }
+                }
                 (Vec::new(), None)
             };
         // ChBody::IntStateScatter updates the pose before ClampSpeed.

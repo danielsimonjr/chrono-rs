@@ -166,6 +166,10 @@ world.setNsc({
 - In `"bb-contact"` the threshold applies to rebound speed (approach speed times restitution). A qualifying rebound replaces penetration recovery. Otherwise recovery uses the full overlap, with the configured fraction and speed limit. Set `recovery: 1` for Chrono's full correction or `recovery: 0` to disable correction.
 - **Check convergence after each coupled step.** As in Chrono, `"bb-contact"` retains the best iterate even if all 300 iterations run without reaching the relative tolerance of 1e-11. Simultaneous rolling and spinning near their friction limits can leave a large residual. Inspect `world.contactSolveStats()` for `iterations`, `relativeResidual` and `converged`. Native Rust exposes `System::contact_solve_stats()` with `relative_residual`. The result is absent before stepping, after restoring a checkpoint or when the last successful step did not use coupled contact. A failed step preserves previous diagnostics.
 
+After a coupled sliding contact, the solver retains the unnormalized quaternion and its derivative to preserve the angular state through separation and subsequent impacts. The public orientation remains normalized. Changing orientation or angular velocity invalidates the retained pair. To resume a trajectory, use a checkpoint. Recreating a body from the public pose and world spin can round the solver inputs differently.
+
+Checkpoints with retained angular state include the optional `QD01` section and require a reader that understands it. Checkpoints without this section remain readable. See the [comparison with fresh C++ worlds](PARITY.md#restarting-both-implementations-from-the-same-state).
+
 ### Solve contact rows independently
 
 Use `world.solveContactRows(inverseMass, freeVelocity, rows, friction, options)` to test a coupled Barzilai–Borwein solve without advancing the world or replacing its diagnostics. For example, this unit mass approaches a surface at 1 m/s and slides tangentially at 3 m/s.

@@ -165,7 +165,7 @@ fn main() -> std::io::Result<()> {
     let mut step = BufWriter::new(File::create("native-step.csv")?);
     let mut iterations = if seam && friction > 0. {
         let mut out = BufWriter::new(File::create("native-iterations.csv")?);
-        writeln!(out, "scene,step,count,iterations")?;
+        writeln!(out, "scene,step,count,iterations,continuous_iterations")?;
         Some(out)
     } else {
         None
@@ -185,7 +185,8 @@ fn main() -> std::io::Result<()> {
             if let Some(out) = &mut iterations {
                 let count = prediction[30] as usize;
                 let n = fresh.contact_solve_stats().map_or(0, |s| s.iterations);
-                writeln!(out, "{index},{i},{count},{n}")?;
+                let continuous = world.contact_solve_stats().map_or(0, |s| s.iterations);
+                writeln!(out, "{index},{i},{count},{n},{continuous}")?;
             }
             write_row(&mut step, prediction)?;
             if seam && friction > 0. {

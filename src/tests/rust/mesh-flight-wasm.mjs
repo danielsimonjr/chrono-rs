@@ -107,7 +107,7 @@ const [header, ...rows] = input.trim().split(/\r?\n/);
 assert.equal(header.split(",").length, columns);
 assert.equal(rows.length, 8 * 256);
 const trajectory = [header], steps = [header];
-const iterations = ["scene,step,count,iterations"];
+const iterations = ["scene,step,count,iterations,continuous_iterations"];
 let moving;
 let freeLimit = 0, stepLimit = 0;
 for (const [i, line] of rows.entries()) {
@@ -122,9 +122,10 @@ for (const [i, line] of rows.entries()) {
     const step = prediction(single, setup(single, row), key);
     steps.push(step.join(","));
     if (seam && friction) {
-        if (free.contactSolveStats()?.iterations === 300) freeLimit++;
+        const continuous = free.contactSolveStats()?.iterations ?? 0;
+        if (continuous === 300) freeLimit++;
         const n = single.contactSolveStats()?.iterations ?? 0;
-        iterations.push([scene, key[3], step[30], n].join(","));
+        iterations.push([scene, key[3], step[30], n, continuous].join(","));
         if (n === 300) stepLimit++;
         if (key[3] === 255) {
             console.error(`Wasm scene ${scene} steps at iteration limit: free=${freeLimit} restarted=${stepLimit}`);

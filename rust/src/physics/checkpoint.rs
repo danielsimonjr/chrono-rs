@@ -39,6 +39,7 @@ const MOTION_TAG: [u8; 4] = *b"MO01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
+const ROTATION_STATE_TAG: [u8; 4] = *b"QD01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -505,6 +506,7 @@ impl System {
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
     /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode,
     /// rigid terrain, spring force laws, speed limits and gyroscopic torque settings are preserved.
+    /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -796,6 +798,25 @@ impl System {
                 w.quat(body.reference_to_com.rotation)?;
             }
         }
+        // Reconstructing qdot from angular velocity can change the last bits
+        // of slip velocity. Skip cached pairs invalidated by direct body edits.
+        let rotations = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(id, body)| Some((id, body.rotation_state()?)));
+        let count = rotations.clone().count();
+        if count != 0 {
+            for byte in ROTATION_STATE_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, (q, qdot)) in rotations {
+                w.usize(id)?;
+                w.quat(q)?;
+                w.quat(qdot)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -878,6 +899,7 @@ impl System {
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
             REFERENCE_TAG,
+            ROTATION_STATE_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1104,6 +1126,13 @@ impl System {
                             return None;
                         }
                         body.validate().ok()
+                    })?;
+                }
+                ROTATION_STATE_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 8 * 8, |r, body| {
+                        body.rotation_state = Some((r.quat()?, r.quat()?));
+                        body.rotation_state()?;
+                        Some(())
                     })?;
                 }
                 WHEEL_TAG => {
@@ -1551,6 +1580,71 @@ mod tests {
                 w.usize(id).unwrap();
                 w.vec3(Vec3::ZERO).unwrap();
                 w.quat(rotation).unwrap();
+            }
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    #[test]
+    fn quaternion_derivatives_replay_exactly_and_stale_entries_are_omitted() {
+        use crate::math::Quat;
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        world.bodies[1].reference_to_com = Frame::new(Vec3::Y, Quat::IDENTITY);
+        let before = world.checkpoint().unwrap();
+        // Keep a one-ulp difference between the raw quaternion and the
+        // public orientation. World spin is 2 * vector(qdot * conjugate(q)).
+        let q = Quat::new(0., 1. + f64::EPSILON, 0., 0.);
+        let qdot = Quat::new(0., 0., 1., 0.);
+        for id in [0, 2] {
+            let body = &mut world.bodies[id];
+            body.orientation = q.normalized();
+            body.angular_velocity = (2. * q.x) * Vec3::Z;
+            body.rotation_state = Some((q, qdot));
+        }
+        let bytes = world.checkpoint().unwrap();
+        assert_eq!(bytes.len(), before.len() + 8 + 2 * (4 + 8 * 8));
+        let mut copy = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), bytes);
+        assert_eq!(copy.bodies[0].rotation_state(), Some((q, qdot)));
+        assert_eq!(copy.bodies[1].rotation_state(), None);
+        assert_eq!(copy.bodies[2].rotation_state(), Some((q, qdot)));
+
+        copy.bodies[0].orientation = Quat::IDENTITY;
+        copy.bodies[2].angular_velocity = Vec3::ZERO;
+        let edited = copy.checkpoint().unwrap();
+        assert_eq!(edited.len(), before.len());
+        copy.bodies[0].rotation_state = None;
+        copy.bodies[2].rotation_state = None;
+        assert_eq!(copy.checkpoint().unwrap(), edited);
+    }
+
+    #[test]
+    fn malformed_or_inconsistent_quaternion_derivatives_are_rejected() {
+        use crate::math::Quat;
+        let zero = Quat::new(0., 0., 0., 0.);
+        let x = Quat::new(0., 1., 0., 0.);
+        for (ids, q, qdot) in [
+            (&[][..], Quat::IDENTITY, zero),
+            (&[0], zero, zero),
+            (&[0], Quat::new(2., 0., 0., 0.), zero),
+            (&[0], x, zero),                        // different orientation
+            (&[0], Quat::IDENTITY, x),              // different angular velocity
+            (&[0], Quat::IDENTITY, Quat::IDENTITY), // non-tangent derivative
+            (&[2], Quat::IDENTITY, zero),
+            (&[1, 1], Quat::IDENTITY, zero),
+            (&[1, 0], Quat::IDENTITY, zero),
+        ] {
+            let mut w = legacy_bodies(2);
+            for byte in ROTATION_STATE_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                w.quat(q).unwrap();
+                w.quat(qdot).unwrap();
             }
             assert!(System::from_checkpoint(&w.finish()).is_none());
         }

@@ -325,3 +325,45 @@ for (const reverse of [false, true]) {
     assert.ok(Math.abs(velocity[2] + 0.0073487111162700005) < 1e-14);
     assert.ok(Math.abs(angularVelocity[0] - 0.28848597949615035) < 1e-14);
 }
+
+// Restart immediately after the seam impact. QD01 retains the angular
+// state until the caller changes either orientation or world spin.
+{
+    const probe = { box: [0.5, 0.25, 0.375], position: [1, 1, 0.28125] };
+    const { world, id } = await flight(false, 0.5, probe, true);
+    world.setCollisionEnvelope(id, 0);
+    const retained = bytes => Buffer.from(bytes).includes("QD01");
+    assert.equal(retained(world.checkpoint()), false);
+    for (let i = 0; i < 30; i++) world.step(1 / 256);
+    const saved = world.checkpoint();
+    assert.ok(retained(saved));
+    const resumed = await createSystem(module);
+    resumed.restore(saved);
+    assert.deepEqual(resumed.checkpoint(), saved);
+    for (let step = 31; step <= 256; step++) {
+        world.step(1 / 256);
+        resumed.step(1 / 256);
+        assert.deepEqual(resumed.checkpoint(), world.checkpoint(), `seam restart step ${step}`);
+        assert.deepEqual(resumed.contactSolveStats(), world.contactSolveStats());
+    }
+
+    // Uninterrupted Chrono run, scene 0, after the final step.
+    const result = resumed.state(id);
+    assert.equal(result.position[2], 0.21877735402409815);
+    assert.equal(result.velocity[2], -0.011942663620680303);
+    assert.equal(result.angularVelocity[0], 0.32314424863369606);
+
+    for (const edit of [
+        () => world.setOrientation(id, [1, 0, 0, 0]),
+        () => world.setAngularVelocity(id, [-0.5, 0.75, 0.125]),
+    ]) {
+        world.restore(saved);
+        edit();
+        const fresh = world.checkpoint();
+        assert.equal(retained(fresh), false);
+        resumed.restore(fresh);
+        world.step(1 / 256);
+        resumed.step(1 / 256);
+        assert.deepEqual(world.checkpoint(), resumed.checkpoint());
+    }
+}

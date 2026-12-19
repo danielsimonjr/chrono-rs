@@ -11,6 +11,9 @@ use crate::{
 // Preserve a unit quaternion supplied by the caller. Normalizing it
 // twice can change the contact rows even at an identical restart pose.
 pub(super) fn rotation(body: &Body) -> Quat {
+    if let Some((q, _)) = body.rotation_state() {
+        return q;
+    }
     let q = body.orientation;
     if (q.norm() - 1.).abs() <= f64::EPSILON {
         q
@@ -22,13 +25,30 @@ pub(super) fn rotation(body: &Body) -> Quat {
 // ChFrameMoving::SetAngVelParent forms the quaternion derivative before
 // GetAngVelLocal applies Gl. Keep the order of ChQuaternion::Cross and
 // the sequential Gl reduction, since BB can change iterates on a one-ulp shift.
-pub(super) fn local_spin(q: Quat, spin: Vec3) -> Vec3 {
+pub(super) fn local_spin(body: &Body, spin: Vec3) -> Vec3 {
+    if spin == body.angular_velocity {
+        if let Some((q, derivative)) = body.rotation_state() {
+            return local_rate(q, derivative);
+        }
+    }
+    let q = rotation(body);
     let Quat { w, x, y, z } = q;
     let Vec3 { x: a, y: b, z: c } = spin;
     let dw = 0.5 * (-a * x - b * y - c * z);
     let dx = 0.5 * (a * w - c * y + b * z);
     let dy = 0.5 * (b * w + c * x - a * z);
     let dz = 0.5 * (c * w - b * x + a * y);
+    local_rate(q, Quat::new(dw, dx, dy, dz))
+}
+
+fn local_rate(q: Quat, derivative: Quat) -> Vec3 {
+    let Quat { w, x, y, z } = q;
+    let Quat {
+        w: dw,
+        x: dx,
+        y: dy,
+        z: dz,
+    } = derivative;
     2. * Vec3::new(
         -x * dw + w * dx + z * dy - y * dz,
         -y * dw - z * dx + w * dy + x * dz,
@@ -39,7 +59,7 @@ pub(super) fn local_spin(q: Quat, spin: Vec3) -> Vec3 {
 // IntStateIncrement then IntStateScatter. Form the rotation increment
 // from a local rotation vector. Scatter angular velocity at the updated
 // attitude via SetAngVelLocal and GetAngVelParent.
-pub(super) fn scatter(q: Quat, omega: Vec3, dt: f64) -> (Quat, Vec3) {
+pub(super) fn scatter(body: &mut Body, q: Quat, omega: Vec3, dt: f64) {
     let v = omega * dt;
     let theta2 = v.norm_squared();
     let (r, k) = if theta2 > 1e-30 {
@@ -67,13 +87,46 @@ pub(super) fn scatter(q: Quat, omega: Vec3, dt: f64) -> (Quat, Vec3) {
     let dx = 0.5 * (w * a - z * b + y * c);
     let dy = 0.5 * (w * b + z * a - x * c);
     let dz = 0.5 * (w * c - y * a + x * b);
-    let spin = 2.
-        * Vec3::new(
-            -x * dw + w * dx - z * dy + y * dz,
-            -y * dw + z * dx + w * dy - x * dz,
-            -z * dw - y * dx + x * dy + w * dz,
-        );
-    (next.normalized(), spin)
+    let derivative = Quat::new(dw, dx, dy, dz);
+    body.orientation = next.normalized();
+    body.angular_velocity = parent_rate(next, derivative);
+    body.rotation_state = Some((next, derivative));
+}
+
+fn parent_rate(q: Quat, derivative: Quat) -> Vec3 {
+    let Quat { w, x, y, z } = q;
+    let Quat {
+        w: dw,
+        x: dx,
+        y: dy,
+        z: dz,
+    } = derivative;
+    2. * Vec3::new(
+        -x * dw + w * dx - z * dy + y * dz,
+        -y * dw + z * dx + w * dy - x * dz,
+        -z * dw - y * dx + x * dy + w * dz,
+    )
+}
+
+impl Body {
+    pub(crate) fn rotation_state(&self) -> Option<(Quat, Quat)> {
+        let (q, d) = self.rotation_state?;
+        let norm = d.norm();
+        let dot = q.w * d.w + q.vector().dot(d.vector());
+        (!self.fixed
+            && (q.norm() - 1.).abs() <= 1e-12
+            && norm.is_finite()
+            && dot.abs() <= 1e-12 * norm
+            && self.orientation == q.normalized()
+            && self.angular_velocity == parent_rate(q, d))
+        .then_some((q, d))
+    }
+
+    pub(crate) fn continue_rotation(&self, next: &mut Body, dt: f64) {
+        if let Some((q, d)) = self.rotation_state() {
+            scatter(next, q, local_rate(q, d), dt);
+        }
+    }
 }
 
 // Six-row contacts also use the tangents for direct rolling torques.

@@ -543,3 +543,56 @@ fn coupled_box_restarts_from_exported_world_spin() {
         assert!((probe.angular_velocity.x - 0.28848597949615035).abs() < 1e-14);
     }
 }
+
+// Preserve the solver's angular state through a restart immediately after
+// impact. Public pose/spin edits must instead take effect on the next step.
+#[test]
+fn sliding_seam_resumes_retained_spin_until_public_edit() {
+    const DT: f64 = 1. / 256.;
+    let mut body =
+        Body::cuboid(2., Vec3::new(1., 1., 0.28125), Vec3::new(0.5, 0.25, 0.375)).unwrap();
+    body.inertia = Vec3::new(1., 1., 1.);
+    body.velocity = Vec3::new(0.25, -0.25, 0.);
+    let (mut world, id) = scalar_drop(&seam_floor(), &body, false, 0.5);
+    let retained = |bytes: &[u8]| bytes.windows(4).any(|tag| tag == b"QD01");
+    assert!(!retained(&world.checkpoint().unwrap()));
+    for _ in 0..30 {
+        world.step(DT).unwrap();
+    }
+    let saved = world.checkpoint().unwrap();
+    assert!(retained(&saved));
+    let mut resumed = System::from_checkpoint(&saved).unwrap();
+    assert_eq!(resumed.checkpoint().unwrap(), saved);
+    for step in 31..=256 {
+        world.step(DT).unwrap();
+        resumed.step(DT).unwrap();
+        assert_eq!(
+            world.checkpoint().unwrap(),
+            resumed.checkpoint().unwrap(),
+            "step {step}"
+        );
+        assert_eq!(world.contact_solve_stats(), resumed.contact_solve_stats());
+    }
+
+    // Uninterrupted Chrono run, scene 0, after the final step.
+    let result = resumed.body(id).unwrap();
+    assert_eq!(result.position.z, 0.21877735402409815);
+    assert_eq!(result.velocity.z, -0.011942663620680303);
+    assert_eq!(result.angular_velocity.x, 0.32314424863369606);
+
+    for edit_spin in [false, true] {
+        let mut edited = System::from_checkpoint(&saved).unwrap();
+        let probe = edited.body_mut(id).unwrap();
+        if edit_spin {
+            probe.angular_velocity = Vec3::new(-0.5, 0.75, 0.125);
+        } else {
+            probe.orientation = Quat::IDENTITY;
+        }
+        let fresh = edited.checkpoint().unwrap();
+        assert!(!retained(&fresh));
+        let mut clean = System::from_checkpoint(&fresh).unwrap();
+        edited.step(DT).unwrap();
+        clean.step(DT).unwrap();
+        assert_eq!(edited.checkpoint().unwrap(), clean.checkpoint().unwrap());
+    }
+}

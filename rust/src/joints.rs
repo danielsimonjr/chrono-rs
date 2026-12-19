@@ -391,7 +391,7 @@ pub(crate) fn project(
         } else {
             let v = body.velocity;
             let w = if coupled {
-                contact::local_spin(contact::rotation(old), body.angular_velocity)
+                contact::local_spin(old, body.angular_velocity)
             } else {
                 old.frame()
                     .rotation
@@ -669,7 +669,8 @@ pub(crate) fn project(
         .zip(velocity.as_chunks::<6>().0)
         .enumerate()
     {
-        let sliding = sliding_bodies.get(id).copied().unwrap_or(false);
+        let sliding = sliding_bodies.get(id).copied().unwrap_or(false)
+            || (coupled && old.rotation_state().is_some());
         if !body.fixed {
             let velocity = Vec3::new(v[0], v[1], v[2]);
             body.position = old.position + velocity * dt;
@@ -684,7 +685,7 @@ pub(crate) fn project(
                 return Err(());
             }
             if sliding {
-                (body.orientation, body.angular_velocity) = contact::scatter(q, omega, dt);
+                contact::scatter(body, q, omega, dt);
             } else {
                 body.angular_velocity = q.rotate(omega);
                 body.orientation = (q * Quat::from_axis_angle(omega, angle)).normalized();
