@@ -2,6 +2,8 @@
 //! sphere, capsule, cylinder, cuboid and triangle mesh contacts with optional
 //! sliding friction. Quantities are in world coordinates unless noted.
 
+mod accumulator;
+pub use accumulator::BodyAccumulator;
 mod contact;
 mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
@@ -109,6 +111,7 @@ pub struct Body {
     pub family: u8,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
     pub mask: u16,
+    accumulators: Vec<BodyAccumulator>,
     force: Vec3,
     torque: Vec3,
 }
@@ -148,6 +151,7 @@ impl Body {
             smc_material: SmcMaterial::default(),
             family: 0,
             mask: u16::MAX,
+            accumulators: Vec::new(),
             force: Vec3::ZERO,
             torque: Vec3::ZERO,
         })
@@ -226,6 +230,7 @@ impl Body {
         self.apply_torque((world_point - self.position).cross(force));
     }
 
+    /// Clear one-step loads. Indexed accumulators persist until emptied.
     pub fn clear_loads(&mut self) {
         self.force = Vec3::ZERO;
         self.torque = Vec3::ZERO;
@@ -327,15 +332,21 @@ impl Body {
 
     fn advance(&mut self, gravity: Vec3, dt: f64) -> Result<(), Error> {
         if !self.fixed {
-            self.velocity += (gravity + self.force / self.mass) * dt;
+            // ChBody::IntLoadResidual_F sums world forces and local torques.
+            let q = self.orientation;
+            let mut force = self.force;
+            let mut torque = q.conjugate().rotate(self.torque);
+            for slot in &self.accumulators {
+                force += slot.force;
+                torque += slot.torque;
+            }
+            self.velocity += (gravity + force / self.mass) * dt;
             self.position += self.velocity * dt;
 
             // ChBody::ComputeGyro and IntLoadResidual_F evaluate Euler's equation
             // in the body frame, where the inertia tensor stays constant.
-            let q = self.orientation;
             let w = q.conjugate().rotate(self.angular_velocity);
             let i = self.inertia;
-            let mut torque = q.conjugate().rotate(self.torque);
             if self.use_gyro_torque {
                 let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
                 torque -= w.cross(momentum);

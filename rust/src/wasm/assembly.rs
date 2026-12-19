@@ -713,6 +713,97 @@ pub extern "C" fn surface_settings(id: usize) -> usize {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn add_accumulator(id: usize) -> i32 {
+    WORLD.with_borrow_mut(|world| {
+        world
+            .body_mut(id)
+            .and_then(|b| b.add_accumulator())
+            .map_or(-1, |slot| slot as i32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn accumulator_count(id: usize) -> i32 {
+    WORLD.with_borrow(|world| world.body(id).map_or(-1, |b| b.accumulator_count() as i32))
+}
+
+#[no_mangle]
+pub extern "C" fn empty_accumulator(id: usize, slot: usize) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world
+            .body_mut(id)
+            .is_some_and(|b| b.empty_accumulator(slot))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn accumulate_force(
+    id: usize,
+    slot: usize,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+    local: u32,
+) -> bool {
+    if local > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        world.body_mut(id).is_some_and(|b| {
+            b.accumulate_force(
+                slot,
+                Vec3::new(fx, fy, fz),
+                Vec3::new(px, py, pz),
+                local != 0,
+            )
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn accumulate_torque(
+    id: usize,
+    slot: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    local: u32,
+) -> bool {
+    if local > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        world
+            .body_mut(id)
+            .is_some_and(|b| b.accumulate_torque(slot, Vec3::new(x, y, z), local != 0))
+    })
+}
+
+fn write_force_torque(force: Vec3, torque: Vec3) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        for v in [force, torque] {
+            out.extend([v.x, v.y, v.z]);
+        }
+        out.len()
+    })
+}
+
+/// Persistent force in world axes and torque in body axes.
+#[no_mangle]
+pub extern "C" fn accumulator(id: usize, slot: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(load) = world.body(id).and_then(|b| b.accumulator(slot)) else {
+            return 0;
+        };
+        write_force_torque(load.force, load.torque)
+    })
+}
+
 /// Net contact force and torque about the body center, both in world space.
 #[no_mangle]
 pub extern "C" fn body_contact_load(id: usize) -> usize {
@@ -720,13 +811,7 @@ pub extern "C" fn body_contact_load(id: usize) -> usize {
         let Some(load) = world.contact_load(id) else {
             return 0;
         };
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            for v in [load.force, load.torque] {
-                out.extend([v.x, v.y, v.z]);
-            }
-            out.len()
-        })
+        write_force_torque(load.force, load.torque)
     })
 }
 

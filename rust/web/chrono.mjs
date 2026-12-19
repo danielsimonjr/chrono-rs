@@ -253,8 +253,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     };
     const query = (i, kind, v = [0, 0, 0]) =>
         Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
-    function bodyLoad(read, body) {
-        check(typeof read === "function" && read(id(body)) === 6);
+    function bodyLoad(read, body, ...args) {
+        check(typeof read === "function" && read(id(body), ...args) === 6);
         const data = Array.from(geometryResult(wasm, 6));
         return { force: data.slice(0, 3), torque: data.slice(3) };
     }
@@ -472,6 +472,31 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         applyTorque: (i, v) => set(i, 3, v),
         setInertia: (i, v) => set(i, 4, v),
         clearLoads: (i) => set(i, 5, [0, 0, 0]),
+        // Accumulators persist until emptied. Entry indices belong to one body.
+        addAccumulator(body) {
+            const slot = wasm.add_accumulator?.(id(body));
+            check(slot >= 0);
+            return slot;
+        },
+        accumulatorCount(body) {
+            const count = wasm.accumulator_count?.(id(body));
+            check(count >= 0);
+            return count;
+        },
+        emptyAccumulator(body, slot) {
+            check(wasm.empty_accumulator?.(id(body), index(slot, 2 ** 32)));
+        },
+        // A local force and its point are both expressed in the body frame.
+        accumulateForce(body, slot, force, point, local = false) {
+            check(typeof local === "boolean");
+            check(wasm.accumulate_force?.(id(body), index(slot, 2 ** 32), ...vector(force), ...vector(point), local));
+        },
+        accumulateTorque(body, slot, torque, local = false) {
+            check(typeof local === "boolean");
+            check(wasm.accumulate_torque?.(id(body), index(slot, 2 ** 32), ...vector(torque), local));
+        },
+        // Chrono stores the force in world axes and the torque in body axes.
+        accumulator: (body, slot) => bodyLoad(wasm.accumulator, body, index(slot, 2 ** 32)),
         addSpring(a, b, length, stiffness, damping) {
             check([length, stiffness, damping].every(Number.isFinite));
             const handle = wasm.spring_count();

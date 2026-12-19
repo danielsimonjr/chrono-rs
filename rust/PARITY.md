@@ -251,3 +251,10 @@ Across 1,856 samples the maximum component errors against C++ were below 2.78 ×
 ## Stiff smooth contact status
 
 In this checkout, `ChContactSMC::CreateJacobians`, `CalculateJacobians` and `ContKRMmatricesLoad` in `src/chrono/physics/ChContactSMC.cpp` have their implementations commented out. The C++ stiffness flag therefore supplies no active contact Jacobian reference here. The Rust solver does not expose this flag or assemble implicit contact stiffness blocks.
+
+## Persistent body loads
+
+Run `bash src/tests/rust/body-accumulator.sh build out/body-accumulator dist-runtime` against the shared Chrono_core build. The comparison uses a spinning asymmetric body and two independent ChBodyFrame accumulators. Seven events add forces at local and world points, apply pure torques and selectively clear the slots. The stored force stays in world coordinates and the stored moment stays in body coordinates.
+
+- Over 401 samples, native Rust and Wasm differed from C++ by less than 6 × 10⁻¹⁴ N in force, 3.4 × 10⁻¹⁴ N m in torque and 1.3 × 10⁻¹³ rad/s in angular velocity per component. Native and Wasm forces agreed within 3.12 × 10⁻¹⁵ N.
+- Restarts at steps 200 and 220 exercise both populated and empty slots. Native replay reproduced the uninterrupted checkpoints byte for byte. The Rust archive preserves slot indices and contents. The C++ ChBodyFrame archive in this checkout omits the accumulators. This test compares trajectories and does not exchange archive formats.

@@ -74,6 +74,27 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
 
+### Persistent force and torque accumulators
+
+Give each load source its own slot on the body. For example, apply a 10 N force along local X at a point 0.2 m along local Y. This adds −2 N m about local Z. The second slot adds 1 N m about local Z independently.
+
+```js
+const world = await createSystem(source);
+const body = world.addBody({ mass: 2 });
+const thrust = world.addAccumulator(body);
+const motor = world.addAccumulator(body);
+world.accumulateForce(body, thrust, [10, 0, 0], [0, 0.2, 0], true);
+world.accumulateTorque(body, motor, [0, 0, 1], true);
+world.step(0.001);
+world.emptyAccumulator(body, thrust);
+world.step(0.001); // The motor torque remains active.
+```
+
+- The last argument selects body coordinates for both force and application point, or for a pure torque. Omit it or pass `false` for world coordinates. A local point is relative to the center of mass.
+- `world.accumulator(body, slot)` returns `{ force, torque }`. As in ChBodyFrame, the force is stored in world axes and the moment about the center of mass in body axes. Conversion happens when the load is added. If the body rotates, the stored force keeps its world direction and the stored moment rotates with the body. For a thrust that follows the body, empty and refill the slot each step.
+- Steps and `clearLoads(body)` leave the slots intact. `emptyAccumulator` zeros a slot for reuse. `accumulatorCount(body)` includes empty slots. Each body supports 65,536 slots with zero-based indices. Rust and Wasm checkpoints preserve all slots and indices.
+- Rust callers use `Body::add_accumulator`, `accumulate_force`, `accumulate_torque`, `accumulator`, `empty_accumulator` and `accumulator_count`. Invalid additions leave the slot unchanged.
+
 ### Hertz smooth contact
 
 Use `setHertz(true)` to calculate the elastic response from material properties and effective radius. Two spheres with radii 0.5 m, equal elastic constants and 1 cm overlap have a reduced radius of 0.25 m. With no initial motion and Poisson's ratio zero, these settings give a 100 N reaction on each sphere.

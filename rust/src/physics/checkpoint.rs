@@ -4,8 +4,8 @@
 mod hydraulic;
 
 use super::{
-    nonnegative, Body, ContactCompliance, Cuboid, HertzMaterial, Material, MeshContactMode, Nsc,
-    Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
+    nonnegative, Body, BodyAccumulator, ContactCompliance, Cuboid, HertzMaterial, Material,
+    MeshContactMode, Nsc, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -35,6 +35,7 @@ const HERTZ_TAG: [u8; 4] = *b"HZ01";
 const SMC_TAG: [u8; 4] = *b"SM01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
+const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -496,7 +497,7 @@ impl Body {
 }
 
 impl System {
-    /// Capture the committed system, including pending loads, winding history
+    /// Capture the committed system, including pending loads, accumulator slots, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
     /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode,
@@ -725,6 +726,31 @@ impl System {
                 }
             }
         }
+        // Omit bodies without slots. Within a body, zero loads still occupy
+        // a slot so existing accumulator indices remain valid after restore.
+        let populated = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, body)| !body.accumulators.is_empty());
+        let count = populated.clone().count();
+        if count != 0 {
+            for byte in ACCUMULATOR_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, body) in populated {
+                if body.accumulators.len() > Body::MAX_ACCUMULATORS {
+                    return None;
+                }
+                w.usize(id)?;
+                w.usize(body.accumulators.len())?;
+                for slot in &body.accumulators {
+                    w.vec3(slot.force)?;
+                    w.vec3(slot.torque)?;
+                }
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -804,6 +830,7 @@ impl System {
             SMC_TAG,
             MESH_MODE_TAG,
             MOTION_TAG,
+            ACCUMULATOR_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -967,6 +994,30 @@ impl System {
                 }
                 MOTION_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 1, Body::read_motion)?;
+                }
+                ACCUMULATOR_TAG => {
+                    // Each body has a slot count and at least one force/torque pair.
+                    const SLOT_BYTES: usize = 6 * 8;
+                    read_body_overrides(
+                        &mut r,
+                        &mut system.bodies,
+                        false,
+                        4 + SLOT_BYTES,
+                        |r, body| {
+                            let count = r.count(SLOT_BYTES)?;
+                            if !(1..=Body::MAX_ACCUMULATORS).contains(&count) {
+                                return None;
+                            }
+                            body.accumulators.try_reserve_exact(count).ok()?;
+                            for _ in 0..count {
+                                body.accumulators.push(BodyAccumulator {
+                                    force: r.vec3()?,
+                                    torque: r.vec3()?,
+                                });
+                            }
+                            Some(())
+                        },
+                    )?;
                 }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -1361,6 +1412,87 @@ mod tests {
         let bytes = w.finish();
         let mut r = Reader::new(&bytes, TAG).unwrap();
         assert!(read_response(&mut r).is_none());
+    }
+
+    #[test]
+    fn accumulator_slots_preserve_indices_and_legacy_layout() {
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        world.bodies[2].limit_speed = true;
+        let before = world.checkpoint().unwrap();
+        let empty = || BodyAccumulator {
+            force: Vec3::ZERO,
+            torque: Vec3::ZERO,
+        };
+        world.bodies[0].accumulators.push(empty());
+        world.bodies[2].accumulators = vec![
+            empty(),
+            BodyAccumulator {
+                force: Vec3::X,
+                torque: -Vec3::Y,
+            },
+            empty(),
+        ];
+        let saved = world.checkpoint().unwrap();
+        // AC01 header, two id/count records and four force/torque pairs.
+        assert_eq!(saved.len(), before.len() + 8 + 2 * 8 + 4 * 48);
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.bodies[0].accumulators.len(), 1);
+        assert!(restored.bodies[1].accumulators.is_empty());
+        let slots = &restored.bodies[2].accumulators;
+        assert_eq!(slots.len(), 3);
+        assert_eq!(slots[0].force, Vec3::ZERO);
+        assert_eq!(slots[1].force, Vec3::X);
+        assert_eq!(slots[1].torque, -Vec3::Y);
+        assert_eq!(slots[2].torque, Vec3::ZERO);
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        for body in &mut restored.bodies {
+            body.accumulators.clear();
+        }
+        assert_eq!(restored.checkpoint().unwrap(), before);
+    }
+
+    #[test]
+    fn accumulator_records_require_valid_counts_ids_and_finite_loads() {
+        let record = |ids: &[usize], count: usize, value: f64| {
+            let mut w = legacy_bodies(2);
+            for byte in ACCUMULATOR_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                w.usize(count).unwrap();
+                w.vec3(Vec3::ZERO).unwrap();
+                for byte in value.to_le_bytes() {
+                    w.u8(byte).unwrap();
+                }
+                w.f64(0.).unwrap();
+                w.f64(0.).unwrap();
+            }
+            w.finish()
+        };
+        for ids in [&[][..], &[2], &[0, 0], &[1, 0]] {
+            assert!(System::from_checkpoint(&record(ids, 1, 0.)).is_none());
+        }
+        for count in [0, 2, Body::MAX_ACCUMULATORS + 1, u32::MAX as usize] {
+            assert!(System::from_checkpoint(&record(&[0], count, 0.)).is_none());
+        }
+        let mut world = System::from_checkpoint(&record(&[0], 1, 0.)).unwrap();
+        for bad in [f64::INFINITY, f64::NAN] {
+            assert!(System::from_checkpoint(&record(&[0], 1, bad)).is_none());
+            world.bodies[0].accumulators[0].force.x = bad;
+            assert!(world.checkpoint().is_none());
+        }
+        world.bodies[0]
+            .accumulators
+            .resize_with(Body::MAX_ACCUMULATORS + 1, || BodyAccumulator {
+                force: Vec3::ZERO,
+                torque: Vec3::ZERO,
+            });
+        world.bodies[0].accumulators[0].force = Vec3::ZERO;
+        assert!(world.checkpoint().is_none());
     }
 
     #[test]
