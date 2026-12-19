@@ -986,3 +986,81 @@ fn frictionless_fan_crossing_restores_witness_order() {
         assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
     }
 }
+
+// mesh-drop.sh --plate-crossing. Restart before step 209 and check which
+// compound witnesses are reported first after the plate clears the center.
+#[test]
+fn frictionless_plate_crossing_restores_compound_witness_order() {
+    let mut plate = moving_square();
+    plate.position.x = 0.5;
+    plate.velocity = Vec3::X;
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&fan_floor(), &plate, reverse, 0.);
+        for _ in 0..209 {
+            world.step(1. / 256.).unwrap();
+        }
+        let saved = world.checkpoint().unwrap();
+        let mut resumed = System::from_checkpoint(&saved).unwrap();
+        let (left, left_gap, right_gap) = if reverse {
+            (
+                1.0742133855819702,
+                -1.2129545211791992e-5,
+                -1.862645149230957e-9,
+            )
+        } else {
+            (1.0742149353027344, -3.048032522201538e-5, 0.)
+        };
+        let right = left + 0.5;
+        let mut points = [
+            (left, 0.875, left_gap),
+            (right, 0.875, right_gap),
+            (right, 1.125, right_gap),
+            (left, 1.125, left_gap),
+        ];
+        if reverse {
+            points.swap(2, 3);
+        }
+        let (position, velocity, spin, qy) = if reverse {
+            (
+                Vec3::new(1.4999915105521662, 1., 0.06250000131471173),
+                Vec3::new(0.999982145030602, 0., 0.03832054138183609),
+                0.,
+                1.5319200302618144e-9,
+            )
+        } else {
+            (
+                Vec3::new(1.4999937660848546, 1., 0.06235700401217193),
+                Vec3::new(0.9999864891519814, 0., -0.03746330462823862),
+                0.003424216122908646,
+                1.337721258621174e-5,
+            )
+        };
+        for sim in [&mut world, &mut resumed] {
+            for _ in 209..211 {
+                sim.step(1. / 256.).unwrap();
+            }
+            let hits = sim.contacts().unwrap();
+            assert_eq!(hits.len(), points.len());
+            for (hit, (x, y, gap)) in hits.iter().zip(points) {
+                let c = hit.contact;
+                let (floor, moving) = if hit.b == id {
+                    (c.point_a, c.point_b)
+                } else {
+                    (c.point_b, c.point_a)
+                };
+                assert_eq!(floor, Vec3::new(x, y, 1. / 32.));
+                assert_eq!(moving, Vec3::new(x, y, 1. / 32. + gap));
+                assert_eq!(c.depth, gap);
+            }
+            for _ in 211..256 {
+                sim.step(1. / 256.).unwrap();
+            }
+            let body = sim.body(id).unwrap();
+            assert!((body.position - position).norm() < 1e-9);
+            assert!((body.velocity - velocity).norm() < 1e-9);
+            assert!((body.angular_velocity - Vec3::Y * spin).norm() < 1e-9);
+            assert!((body.orientation.y - qy).abs() < 1e-9);
+        }
+        assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
+    }
+}

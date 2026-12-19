@@ -46,6 +46,7 @@ const ROTATION_STATE_TAG: [u8; 4] = *b"QD01";
 const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
 const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
 const SINGLE_CHILD_TAG: [u8; 4] = *b"CS01";
+const MULTIPLE_CHILD_TAG: [u8; 4] = *b"CC01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -266,10 +267,17 @@ fn two_face_meshes(bodies: &[Body], pair: (usize, usize)) -> bool {
     })
 }
 
-fn compound_face_count(bodies: &[Body], (a, b): (usize, usize)) -> Option<usize> {
+// CS01 stores only the compound's index, regardless of body order. CC01
+// stores both face indices in body order. The 2x2 case belongs to CP01.
+fn dispatch_bounds(
+    bodies: &[Body],
+    (a, b): (usize, usize),
+    tag: [u8; 4],
+) -> Option<(usize, usize)> {
     let faces = |id: usize| Some(bodies.get(id)?.mesh.as_ref()?.faces().len());
-    match (faces(a)?, faces(b)?) {
-        (1, n) | (n, 1) if n > 1 => Some(n),
+    match (tag, faces(a)?, faces(b)?) {
+        (SINGLE_CHILD_TAG, 1, n) | (SINGLE_CHILD_TAG, n, 1) if n > 1 => Some((n, 1)),
+        (MULTIPLE_CHILD_TAG, m, n) if m > 1 && n > 1 && (m, n) != (2, 2) => Some((m, n)),
         _ => None,
     }
 }
@@ -385,64 +393,89 @@ fn read_child_manifolds(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
     Some(())
 }
 
-// Compound versus single triangle. Dispatch order includes children with no
-// contacts, so write each face ID beside its possibly empty manifold.
-fn write_single_history(w: &mut Writer, system: &System) -> Option<()> {
+// Dispatch order includes children with no contacts, so write each slot
+// beside its possibly empty manifold. Omit stale pairs after mesh changes.
+fn write_dispatch_history(w: &mut Writer, system: &System, tag: [u8; 4]) -> Option<()> {
+    let multiple = tag == MULTIPLE_CHILD_TAG;
     let pairs = system.child_pairs.iter().filter(|&(&pair, h)| {
-        !h.single.is_empty()
-            && compound_face_count(&system.bodies, pair)
-                .is_some_and(|n| h.single.iter().all(|(id, _)| *id < n))
+        let Some((m, n)) = dispatch_bounds(&system.bodies, pair, tag) else {
+            return false;
+        };
+        if multiple {
+            !h.multiple.is_empty() && h.multiple.iter().all(|((a, b), _)| *a < m && *b < n)
+        } else {
+            !h.single.is_empty() && h.single.iter().all(|(id, _)| *id < m)
+        }
     });
     let count = pairs.clone().count();
     if count != 0 {
-        for byte in SINGLE_CHILD_TAG {
+        for byte in tag {
             w.u8(byte)?;
         }
         w.usize(count)?;
         for (&(a, b), history) in pairs {
             w.usize(a)?;
             w.usize(b)?;
-            w.usize(history.single.len())?;
-            for (id, manifold) in &history.single {
-                w.usize(*id)?;
-                write_manifold(w, manifold.points())?;
+            if multiple {
+                if history.multiple.len() > CollisionMesh::MAX_ELEMENTS {
+                    return None;
+                }
+                w.usize(history.multiple.len())?;
+                for ((i, j), manifold) in &history.multiple {
+                    w.usize(*i)?;
+                    w.usize(*j)?;
+                    write_manifold(w, manifold.points())?;
+                }
+            } else {
+                w.usize(history.single.len())?;
+                for (id, manifold) in &history.single {
+                    w.usize(*id)?;
+                    write_manifold(w, manifold.points())?;
+                }
             }
         }
     }
     Some(())
 }
 
-fn read_single_history(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
-    // Two body IDs, a child count, at least one face ID and its point count.
-    let count = r.count(5 * 4)?;
+fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Option<()> {
+    let multiple = tag == MULTIPLE_CHILD_TAG;
+    // Each slot has one or two face IDs followed by its point count.
+    let slot_bytes = if multiple { 3 * 4 } else { 2 * 4 };
+    let count = r.count(3 * 4 + slot_bytes)?;
     if count == 0 {
         return None;
     }
     let mut previous = None;
     for _ in 0..count {
         let key = (r.usize()?, r.usize()?);
-        let faces = compound_face_count(&system.bodies, key)?;
-        let n = r.count(2 * 4)?;
-        if key.0 >= key.1 || previous.is_some_and(|p| key <= p) || !(1..=faces).contains(&n) {
+        let (m, n) = dispatch_bounds(&system.bodies, key, tag)?;
+        let limit = m.saturating_mul(n).min(CollisionMesh::MAX_ELEMENTS);
+        let slots = r.count(slot_bytes)?;
+        if key.0 >= key.1 || previous.is_some_and(|p| key <= p) || !(1..=limit).contains(&slots) {
             return None;
         }
-        let mut single = Vec::new();
-        single.try_reserve_exact(n).ok()?;
+        let mut history = ChildHistory::default();
+        if multiple {
+            history.multiple.try_reserve_exact(slots).ok()?;
+        } else {
+            history.single.try_reserve_exact(slots).ok()?;
+        }
         let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..n {
-            let id = r.usize()?;
-            if id >= faces || !seen.insert(id) {
+        for _ in 0..slots {
+            let i = r.usize()?;
+            let j = if multiple { r.usize()? } else { 0 };
+            if i >= m || j >= n || !seen.insert((i, j)) {
                 return None;
             }
-            single.push((id, read_manifold(r)?));
+            let manifold = read_manifold(r)?;
+            if multiple {
+                history.multiple.push(((i, j), manifold));
+            } else {
+                history.single.push((i, manifold));
+            }
         }
-        system.child_pairs.insert(
-            key,
-            ChildHistory {
-                single,
-                ..ChildHistory::default()
-            },
-        );
+        system.child_pairs.insert(key, history);
         previous = Some(key);
     }
     Some(())
@@ -1015,7 +1048,8 @@ impl System {
             }
         }
         write_child_history(&mut w, self)?;
-        write_single_history(&mut w, self)?;
+        write_dispatch_history(&mut w, self, SINGLE_CHILD_TAG)?;
+        write_dispatch_history(&mut w, self, MULTIPLE_CHILD_TAG)?;
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1102,6 +1136,7 @@ impl System {
             CHILD_PAIRS_TAG,
             CHILD_MANIFOLDS_TAG,
             SINGLE_CHILD_TAG,
+            MULTIPLE_CHILD_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1369,7 +1404,9 @@ impl System {
                     }
                 }
                 CHILD_MANIFOLDS_TAG => read_child_manifolds(&mut r, &mut system)?,
-                SINGLE_CHILD_TAG => read_single_history(&mut r, &mut system)?,
+                SINGLE_CHILD_TAG | MULTIPLE_CHILD_TAG => {
+                    read_dispatch_history(&mut r, &mut system, tag)?
+                }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -2312,16 +2349,20 @@ mod tests {
         }
     }
 
+    fn fan_mesh(count: usize) -> CollisionMesh {
+        let mut vertices = vec![Vec3::Y];
+        vertices.extend((0..=count).map(|i| i as f64 * Vec3::X));
+        let faces = (1..=count).map(|i| [0, i, i + 1]).collect();
+        CollisionMesh::new(TriangleMesh::new(vertices, faces).unwrap()).unwrap()
+    }
+
     #[test]
     fn single_child_history_preserves_dispatch_order_and_skips_stale_meshes() {
         let mut world = child_pair_scene();
         // Body 3 is a single face. Add a compound after it, with IDs wider
         // than the one-byte indices in the two-by-two trailer.
-        let mut vertices = vec![Vec3::Y];
-        vertices.extend((0..=257).map(|i| f64::from(i) * Vec3::X));
-        let faces = (1..=257).map(|i| [0, i, i + 1]).collect();
         let mut compound = world.body(0).unwrap().clone();
-        compound.mesh = CollisionMesh::new(TriangleMesh::new(vertices, faces).unwrap());
+        compound.mesh = Some(fan_mesh(257));
         let id = world.add_body(compound);
         let cache = ContactManifold::from_points(&[CachedContact {
             point: ManifoldPoint {
@@ -2411,6 +2452,110 @@ mod tests {
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
         }
+    }
+
+    #[test]
+    fn multiple_child_history_preserves_order_and_drops_stale_pairs() {
+        let mut world = child_pair_scene();
+        let plate = world.body(0).unwrap().clone();
+        let mut compound = plate.clone();
+        compound.mesh = Some(fan_mesh(257));
+        let a = world.add_body(compound);
+        let b = world.add_body(plate);
+        let empty = ContactManifold::default();
+        let cache = ContactManifold::from_points(&[CachedContact {
+            point: ManifoldPoint {
+                local_a: Vec3::Y,
+                local_b: Vec3::X,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -0.125,
+        }])
+        .unwrap();
+        world.child_pairs.entry((0, 3)).or_default().single = vec![(1, cache.clone())];
+        let old = world.checkpoint().unwrap();
+        world.child_pairs.entry((0, a)).or_default().multiple = vec![
+            ((1, 256), cache),
+            ((1, 0), empty.clone()),
+            ((0, 0), empty.clone()),
+        ];
+        world.child_pairs.entry((a, b)).or_default().multiple = vec![((2, 1), empty)];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(saved.len(), old.len() + 8 + 2 * 12 + 4 * 12 + 80);
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        // Face 256 no longer exists, but (2, 1) remains in range.
+        world.body_mut(a).unwrap().mesh = Some(fan_mesh(3));
+        let saved = world.checkpoint().unwrap();
+        world.child_pairs.remove(&(0, a));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+        world.body_mut(a).unwrap().mesh = Some(fan_mesh(2));
+        let saved = world.checkpoint().unwrap();
+        world.child_pairs.remove(&(a, b));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+    }
+
+    #[test]
+    fn multiple_child_trailer_checks_both_indices_and_slot_limit() {
+        let mut world = child_pair_scene();
+        let mut fan = world.body(0).unwrap().clone();
+        fan.mesh = Some(fan_mesh(257));
+        let a = world.add_body(fan.clone());
+        let b = world.add_body(fan);
+        let base = world.checkpoint().unwrap();
+        let record = |pairs: &[(usize, usize)], slots: &[(usize, usize)], distance: Option<f64>| {
+            let mut w = append_to_checkpoint(&base);
+            for byte in MULTIPLE_CHILD_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(pairs.len()).unwrap();
+            for &(i, j) in pairs {
+                w.usize(i).unwrap();
+                w.usize(j).unwrap();
+                w.usize(slots.len()).unwrap();
+                for &(m, n) in slots {
+                    w.usize(m).unwrap();
+                    w.usize(n).unwrap();
+                    w.usize(usize::from(distance.is_some())).unwrap();
+                    if let Some(depth) = distance {
+                        w.vec3(Vec3::X).unwrap();
+                        w.vec3(Vec3::Y).unwrap();
+                        w.vec3(Vec3::Z).unwrap();
+                        w.f64(depth).unwrap();
+                    }
+                }
+            }
+            w.finish()
+        };
+        let key = (0, a);
+        let valid = record(&[key], &[(1, 256), (0, 1)], Some(-0.5));
+        let replay = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), valid);
+        for bytes in [
+            record(&[], &[(0, 0)], None),
+            record(&[key], &[], None),
+            record(&[key], &[(2, 0)], None),
+            record(&[key], &[(0, 257)], None),
+            record(&[key], &[(1, 1), (1, 1)], None),
+            record(&[(0, 1)], &[(0, 0)], None),
+            record(&[(3, a)], &[(0, 0)], None),
+            record(&[(4, a)], &[(0, 0)], None),
+            record(&[(a, 0)], &[(0, 0)], None),
+            record(&[key, key], &[(0, 0)], None),
+            record(&[(1, a), key], &[(0, 0)], None),
+            record(&[key], &[(0, 0)], Some(0.1)),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+        // All face pairs are unique and in range, but their count is too high.
+        let slots: Vec<_> = (0..=CollisionMesh::MAX_ELEMENTS)
+            .map(|i| (i / 257, i % 257))
+            .collect();
+        let oversized = record(&[(a, b)], &slots, None);
+        assert!(System::from_checkpoint(&oversized).is_none());
     }
 
     #[test]

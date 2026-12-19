@@ -3,7 +3,7 @@ use super::{child_bounds, Aabb, CollisionMesh, Frame, Transform, V};
 
 // cbtTransformAabb(min, max, 0, transform, ...). The center and
 // half-extents must be rounded separately, even for axis-aligned boxes.
-fn transformed(bounds: Aabb, transform: &Transform) -> Option<Aabb> {
+pub(super) fn transformed(bounds: Aabb, transform: &Transform) -> Option<Aabb> {
     let min = V::narrow(bounds.min);
     let max = V::narrow(bounds.max);
     let half = (max - min) * 0.5;

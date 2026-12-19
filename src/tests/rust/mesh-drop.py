@@ -28,7 +28,10 @@ def square_order(rows, step):
 
 
 def compare(folder, mode):
-    if mode == "crossing":
+    if mode == "plate-crossing":
+        max_hits = 32
+        expected = [(161, 516, 2), (159, 561, 0), (160, 452, 28), (159, 442, 29)]
+    elif mode == "crossing":
         max_hits = 16
         expected = [(161, 378, 1), (161, 378, 1), (164, 351, 46), (164, 351, 46)]
     elif mode == "offset-fan":
@@ -65,7 +68,24 @@ def compare(folder, mode):
         active = [r for r in rows if r[16]]
         counts = len(active), sum(int(r[16]) for r in active), sum(r[17] == 300 for r in active)
         assert counts == target and active[0][2] == (24 if mode == "tilt" else 29), (scene, counts)
-        if mode == "crossing":
+        if mode == "plate-crossing":
+            assert square_order(rows, 29) == [3, 0, 1, 2], (scene, "impact order")
+            if scene < 2:
+                # The shared floor vertex is the first or last of five hits.
+                points = list(zip(rows[64][19::10], rows[64][20::10]))
+                center = 0 if scene == 0 else 4
+                assert len(points) == 5 and points[center] == (1, 1), (scene, "center contact")
+                # Both pairs with floor face 3 leave the cache at step 209.
+                # The two insertion orders then report the upper corners differently.
+                assert square_order(rows, 207) == [3, 1, 2, 0], (scene, "before release")
+                order = [0, 3, 2, 1] if scene == 0 else [0, 3, 1, 2]
+                assert square_order(rows, 211) == order, (scene, "after release")
+            else:
+                assert max(r[3] for r in rows) < 0.625, (scene, "stopping distance")
+                if scene == 3:
+                    # Three pairs survive the separation and the other three return.
+                    assert rows[233][16] == 0 and square_order(rows, 234) == [3, 0, 1, 2], (scene, "return")
+        elif mode == "crossing":
             x = rows[28][3]
             assert rows[29][19::10] == [x - 0.25, x, x + 0.25], (scene, "initial face")
             if scene < 2:
@@ -132,6 +152,7 @@ if __name__ == "__main__":
         ("fan", "check four floor faces sharing a center vertex"),
         ("offset-fan", "check a reordered floor fan with its shared vertex shifted 1/64 m along X"),
         ("crossing", "check a triangle moving across the centered fan at 1 m/s"),
+        ("plate-crossing", "check a two-triangle plate moving across the centered fan at 1 m/s"),
     ]:
         mode.add_argument("--" + name, dest="mode", action="store_const", const=name, help=help_text)
     args = parser.parse_args()

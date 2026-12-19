@@ -1,4 +1,4 @@
-// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--crossing|--square|--tilt]
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--crossing|--plate-crossing|--square|--tilt]
 // Write wasm.csv with one post-step state and all pre-step contacts per row.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -6,12 +6,13 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const tilt = process.argv[3] === "--tilt";
-const square = tilt || process.argv[3] === "--square";
+const plateCrossing = process.argv[3] === "--plate-crossing";
+const square = plateCrossing || tilt || process.argv[3] === "--square";
 const offsetFan = process.argv[3] === "--offset-fan";
-const crossing = process.argv[3] === "--crossing";
+const crossing = plateCrossing || process.argv[3] === "--crossing";
 const fan = crossing || offsetFan || process.argv[3] === "--fan";
 const seam = fan || square || process.argv[3] === "--seam";
-assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --crossing, --square or --tilt");
+assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --crossing, --plate-crossing, --square or --tilt");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));

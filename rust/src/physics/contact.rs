@@ -156,10 +156,7 @@ pub(super) fn detect(
                 let swap = scalar && (mesh.faces().len() == 1 || other.faces().len() > 1);
                 let margins_a = [ea as f32, first.mesh_sweep_radius as f32];
                 let margins_b = [eb as f32, second.mesh_sweep_radius as f32];
-                let persistent = matches!(
-                    (mesh.faces().len(), other.faces().len()),
-                    (2, 2) | (1, 2..) | (2.., 1)
-                );
+                let persistent = mesh.faces().len() > 1 || other.faces().len() > 1;
                 let mut history = (scalar && persistent)
                     .then(|| previous.get(&(b, a)).cloned().unwrap_or_default());
                 let contacts = if swap {
@@ -182,9 +179,11 @@ pub(super) fn detect(
                     )
                 }
                 .ok_or(Error::InvalidBody)?;
-                if let Some(state) =
-                    history.filter(|state| !state.order.is_empty() || !state.single.is_empty())
-                {
+                if let Some(state) = history.filter(|state| {
+                    !state.order.is_empty()
+                        || !state.single.is_empty()
+                        || !state.multiple.is_empty()
+                }) {
                     active.insert((b, a), state);
                 }
                 hits.extend(contacts.into_iter().map(|mut contact| {

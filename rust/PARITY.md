@@ -234,11 +234,33 @@ The two ports match C++ on 1,458 ordered contacts, 650 active iteration
 counts and 1,024 steps of position, velocity and spin across the four
 crossing runs. Quaternion components differ by less than 2.3e-15.
 
-The single-triangle path rebuilds the spatial tree on each query while
-preserving the order and witnesses of overlapping children across accepted
-steps. Skewed trees can exhaust the mesh work budget. Larger compound
-against compound trees, ordering across multiple body pairs, general edge
-impacts and zero-sweep trajectories remain unverified. The direct
+The `--plate-crossing` variant replaces the single triangle with a two-face
+plate moving across the same four-face floor. The solver traverses both
+trees in the first body's frame and checks the leaf bounds again in world
+space. It records only overlapping face pairs, including pairs with no
+reported points. Newly dispatched pairs take slots before the solver
+removes separated pairs in the previous slot order.
+
+| Friction | First body added | Active steps | Contacts | Steps at 300 iterations |
+|---|---|---:|---:|---:|
+| 0 | Floor | 161 | 516 | 2 |
+| 0 | Plate | 159 | 561 | 0 |
+| 0.5 | Floor | 160 | 452 | 28 |
+| 0.5 | Plate | 159 | 442 | 29 |
+
+In the frictionless runs, two pairs separate together on step 209.
+Step 211 reports plate corners 0, 3, 2, 1 with the floor added first and
+0, 3, 1, 2 with the plate added first. At friction 0.5 with the plate added
+first, step 233 retains three pairs without a reported contact. The next
+step adds three more. The replay checks all 1,971 ordered contacts, 639
+active iteration counts and 1,024 steps of motion.
+
+The scalar path rebuilds the spatial trees on each query while preserving
+the order and witnesses of overlapping children across accepted steps.
+Skewed trees can exhaust the mesh work budget. The general compound path
+limits dispatched and retained pairs to 65,536 each per body pair.
+Ordering across multiple body pairs, general edge impacts and zero-sweep
+trajectories remain unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
 With a shared Chrono_core build using single-precision Bullet, run
@@ -259,7 +281,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in fan offset-fan crossing; do
+for mode in fan offset-fan crossing plate-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

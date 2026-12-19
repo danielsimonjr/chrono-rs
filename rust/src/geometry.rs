@@ -17,6 +17,8 @@ mod manifold;
 pub(crate) struct ChildHistory {
     /// Compound against a single face, in dispatcher order.
     pub(crate) single: Vec<(usize, ContactManifold)>,
+    /// Larger compound pairs use sparse face IDs in dispatcher order.
+    pub(crate) multiple: Vec<((usize, usize), ContactManifold)>,
     /// Two two-leaf trees use twice the first face ID plus the second.
     pub(crate) order: Vec<u8>,
     pub(crate) manifolds: [ContactManifold; 4],

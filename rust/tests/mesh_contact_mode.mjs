@@ -369,9 +369,9 @@ for (const reverse of [false, true]) {
 }
 
 async function meshDrop(reverse, mode = "single") {
-    const crossing = mode === "crossing";
+    const crossing = mode === "crossing" || mode === "plate-crossing";
     const seam = mode !== "single";
-    const square = mode === "square";
+    const square = mode === "square" || mode === "plate-crossing";
     const world = await createSystem(module, [0, 0, -9.81]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
@@ -553,6 +553,43 @@ for (const reverse of [false, true]) {
         [0.9999915519450885, 4.4082015082977215e-6, 0.03496821713758898].forEach((v, i) => near(end.velocity[i], v));
         [-0.004218419381120417, 9.536743181657229e-7, -2.844462158099138e-7]
             .forEach((w, i) => near(end.angularVelocity[i], w));
+    }
+    assert.deepEqual(resumed.checkpoint(), world.checkpoint());
+}
+
+// mesh-drop.sh --plate-crossing. The witness order at step 211 depends on
+// which compound body entered the system first. Restart before step 209.
+for (const reverse of [false, true]) {
+    const { world, id } = await meshDrop(reverse, "plate-crossing");
+    for (let step = 0; step < 209; step++) world.step(1 / 256);
+    const resumed = await createSystem(module);
+    resumed.restore(world.checkpoint());
+    const left = reverse ? 1.0742133855819702 : 1.0742149353027344;
+    const right = left + 0.5;
+    const points = reverse
+        ? [[left, 0.875], [right, 0.875], [left, 1.125], [right, 1.125]]
+        : [[left, 0.875], [right, 0.875], [right, 1.125], [left, 1.125]];
+    const position = reverse ? [1.4999915105521662, 1, 0.06250000131471173] : [1.4999937660848546, 1, 0.06235700401217193];
+    const velocity = reverse ? [0.999982145030602, 0, 0.03832054138183609] : [0.9999864891519814, 0, -0.03746330462823862];
+    for (const sim of [world, resumed]) {
+        for (let step = 209; step < 211; step++) sim.step(1 / 256);
+        const hits = sim.contacts();
+        assert.equal(hits.length, points.length);
+        for (const [i, hit] of hits.entries()) {
+            const [x, y] = points[i];
+            const gap = reverse ? (x === left ? -1.2129545211791992e-5 : -1.862645149230957e-9)
+                : (x === left ? -3.048032522201538e-5 : 0);
+            const [floor, moving] = hit.b === id ? [hit.pointA, hit.pointB] : [hit.pointB, hit.pointA];
+            assert.deepEqual(floor, [x, y, 1 / 32]);
+            assert.deepEqual(moving, [x, y, 1 / 32 + gap]);
+            assert.ok(hit.depth === gap);
+        }
+        for (let step = 211; step < 256; step++) sim.step(1 / 256);
+        const end = sim.state(id);
+        position.forEach((x, i) => near(end.position[i], x));
+        velocity.forEach((v, i) => near(end.velocity[i], v));
+        [0, reverse ? 0 : 0.003424216122908646, 0].forEach((w, i) => near(end.angularVelocity[i], w));
+        near(end.orientation[2], reverse ? 1.5319200302618144e-9 : 1.337721258621174e-5);
     }
     assert.deepEqual(resumed.checkpoint(), world.checkpoint());
 }

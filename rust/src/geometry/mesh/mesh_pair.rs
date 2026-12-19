@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 mod compound;
+mod dispatcher;
 mod local;
 
 const EDGE_TOL: f64 = 1e-3;
@@ -650,39 +651,52 @@ impl CollisionMesh {
             }
             return Some(hits);
         }
-        let margin = Vec3::new(reach, reach, reach);
-        if let Some(offsets) = scalar_margins.filter(|_| first.len() > 1 && second.len() == 1) {
-            let previous = history.as_ref().map_or(&[][..], |h| h.single.as_slice());
-            let slots = compound::slots(
-                self,
-                other,
-                [frame, other_frame],
-                offsets,
-                previous,
-                remaining,
-            )?;
+        if let Some(offsets) = scalar_margins.filter(|_| first.len() > 1) {
+            let frames = [frame, other_frame];
+            let single = second.len() == 1;
             let mut next = ChildHistory::default();
             let mut hits = Vec::new();
-            for (id, old) in slots {
+            let slots = if single {
+                let old = history.as_ref().map_or(&[][..], |h| h.single.as_slice());
+                compound::slots(self, other, frames, offsets, old, remaining)?
+                    .into_iter()
+                    .map(|(id, old)| ((id, 0), old))
+                    .collect()
+            } else {
+                let old = history.as_ref().map_or(&[][..], |h| h.multiple.as_slice());
+                dispatcher::slots(self, other, frames, offsets, old, remaining)?
+            };
+            for ((a, b), old) in slots {
                 if let Some(index) = old {
+                    let previous = history.as_ref()?;
                     let scalar = pair.scalar.as_mut()?;
-                    scalar.manifold = previous[index].1.clone();
+                    scalar.manifold = if single {
+                        &previous.single[index].1
+                    } else {
+                        &previous.multiple[index].1
+                    }
+                    .clone();
                     scalar.report(&mut hits)?;
                     if hits.len() > Self::MAX_ELEMENTS {
                         *remaining = 0;
                         return None;
                     }
                 } else {
-                    pair.process(&first[id], &second[0], frame, remaining, &mut hits)?;
+                    pair.process(&first[a], &second[b], frame, remaining, &mut hits)?;
                 }
-                next.single
-                    .push((id, std::mem::take(&mut pair.scalar.as_mut()?.manifold)));
+                let manifold = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
+                if single {
+                    next.single.push((a, manifold));
+                } else {
+                    next.multiple.push(((a, b), manifold));
+                }
             }
             if let Some(history) = history {
                 *history = next;
             }
             return Some(hits);
         }
+        let margin = Vec3::new(reach, reach, reach);
         // Direct scanning costs less for small inputs. Keep the tree on B
         // for large queries so we never transpose Bullet's local-A cache.
         let tree = if first.len() <= 8 || second.len() <= 8 {
