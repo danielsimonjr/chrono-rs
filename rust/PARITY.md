@@ -492,9 +492,20 @@ one on the left. Inserting a zero-mask copy of the right triangle first
 reverses that order. Both ports verify the two contacts and the saved
 `MP01` order. Native tests also restore fully masked trees with a pending
 append. Older readers reject tree records containing a zero-mask body.
-These checks cover filters assigned before binding. Changing filters on
-an existing Bullet object removes and reinserts it, and the resulting
-order is still unverified in the ports.
+Changing a bound filter removes and reinserts the Bullet object. In
+`mesh-proxies.sh`, a moving triangle at z = 1/16 m starts tangent to
+supports 0 and 1. Disabling support 1 then restoring its mask changes
+the support order from 1, 0 to 0, 1. Lowering the mover to 3/64 m
+then reports three points per support. Both ports reproduce that order
+after saving and restoring each pending edit. The optional `MF01` record
+stores the previous family and mask only for changed leaves. Older
+readers cannot load a checkpoint containing it.
+
+The ports observe net filter edits at collision time, in ascending body ID
+order before pending additions. Multiple edits between steps can differ
+from Bullet's immediate call order. The probe covers one support edit
+per pass. Compound rebind order and simultaneous pose changes still
+need C++ comparison.
 
 On initial insertion, each mesh proxy queries the tree before the next
 leaf enters it. For three identical triangle bounds at heights 0, 1/64

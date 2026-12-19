@@ -946,3 +946,42 @@ for (const masked of [false, true]) {
     world.step(1 / 256);
     checkProxyOrder(world, "MP01", pairs);
 }
+
+// Rebinding support 1 changes the overlap cache even at exact tangency.
+// Save each pending mask edit before the next broadphase pass consumes it.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    const mesh = {
+        vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
+    };
+    for (let i = 0; i < 3; i++) {
+        const id = world.addBody({ mesh, position: [0, 0, i === 2 ? 1 / 16 : 0], fixed: i < 2 });
+        world.setCollisionEnvelope(id, 0);
+    }
+    function checkTangent(pairs) {
+        world.step(1 / 256);
+        assert.equal(world.contacts().length, 0);
+        checkProxyOrder(world, "MP01", pairs);
+        assert.ok(!Buffer.from(world.checkpoint()).includes("MF01"));
+    }
+    checkTangent([[2, 1], [2, 0]]);
+    for (const mask of [0, 0xffff]) {
+        world.setCollisionFilter(1, 0, mask);
+        const pending = world.checkpoint();
+        assert.ok(Buffer.from(pending).includes("MF01"));
+        world.restore(pending);
+        assert.deepEqual(world.checkpoint(), pending);
+        assert.equal(world.surfaceSettings(1).mask, mask);
+        checkTangent(mask === 0 ? [[2, 0]] : [[2, 0], [2, 1]]);
+    }
+    // Once penetrating, each support contributes three witnesses in proxy order.
+    world.setReferenceToWorld(2, { position: [0, 0, 3 / 64] });
+    const contacts = world.contacts();
+    assert.deepEqual(contacts.map(hit => [hit.a, hit.b]),
+        [[2, 0], [2, 0], [2, 0], [2, 1], [2, 1], [2, 1]]);
+    assert.ok(contacts.every(hit => hit.depth === -1 / 64));
+}

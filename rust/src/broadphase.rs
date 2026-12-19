@@ -22,19 +22,20 @@ struct Interval {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sweep {
     intervals: Vec<Interval>,
-    pairs: Vec<(usize, usize)>,
+    pub(crate) pairs: Vec<(usize, usize)>,
     pub(crate) mesh_order: Vec<(usize, usize)>,
     pub(crate) dispatch_order: Vec<(usize, usize)>,
     pub(crate) manifold_order: Vec<((usize, usize), u64)>,
     trial_manifolds: Vec<((usize, usize), u64)>,
     trial_dispatch: Vec<(usize, usize)>,
     trial_order: Vec<(usize, usize)>,
+    trial_removed: Vec<(usize, usize)>,
     pub(crate) mesh_tree: Option<MeshTree>,
     trial_tree: Option<MeshTree>,
 }
 
 impl Sweep {
-    /// Return (higher ID, lower ID) independently of the chosen sweep axis.
+    /// Collect pairs as (higher ID, lower ID) independently of the chosen sweep axis.
     /// Single-triangle scalar mesh contacts retain broadphase pair order.
     pub(crate) fn try_candidates(
         &mut self,
@@ -43,10 +44,11 @@ impl Sweep {
         bullet: bool,
         per_triangle: bool,
         scalar: bool,
-    ) -> Option<&[(usize, usize)]> {
+    ) -> Option<&Self> {
         self.intervals.clear();
         self.pairs.clear();
         self.trial_order.clear();
+        self.trial_removed.clear();
         self.trial_dispatch.clear();
         self.trial_manifolds.clear();
         self.trial_tree = None;
@@ -122,7 +124,7 @@ impl Sweep {
             });
         }
         if self.intervals.len() < 2 && !use_tree {
-            return Some(&self.pairs);
+            return Some(self);
         }
         let triangle = |id: usize| {
             bodies[id]
@@ -238,6 +240,7 @@ impl Sweep {
                 bodies,
                 &self.mesh_order,
                 &mut self.trial_order,
+                &mut self.trial_removed,
             )?);
             let ranks: std::collections::BTreeMap<_, _> = self
                 .trial_order
@@ -253,7 +256,7 @@ impl Sweep {
         } else if !proxies.is_empty() {
             self.order_mesh_pairs(&mut proxies)?;
         }
-        Some(&self.pairs)
+        Some(self)
     }
 
     // Keep surviving proxies ahead of new ones, including those that
@@ -346,14 +349,28 @@ impl Sweep {
         // container suppresses their hits. Merge them in proxy order.
         let order = || tree.retained_pairs(bodies, &self.trial_order);
         let proxies: BTreeSet<_> = order().collect();
-        let dispatch = self.dispatch_order.iter().map(key);
+        let removed: BTreeSet<_> = self.trial_removed.iter().copied().collect();
+        let dispatch = self
+            .dispatch_order
+            .iter()
+            .map(key)
+            .filter(|p| !removed.contains(p));
         let legacy = dispatch
             .clone()
             .filter(|p| self.manifold_order.is_empty() && proxies.contains(p));
         let retired = dispatch.filter(|p| !proxies.contains(p));
         // Finish releasing each pair before dispatching the next one.
-        for pair @ (a, b) in retired.chain(legacy).chain(order()) {
-            if proxies.contains(&pair) {
+        // A rebound pair may be rediscovered immediately. Release its
+        // previous children before allocating any replacement slots.
+        let releases = self
+            .trial_removed
+            .iter()
+            .copied()
+            .chain(retired)
+            .map(|p| (p, false));
+        let allocations = legacy.chain(order()).map(|p| (p, true));
+        for (pair @ (a, b), allocate_pair) in releases.chain(allocations) {
+            if allocate_pair {
                 let mut allocate = |id| {
                     let slot = (pair, id);
                     stale.remove(&slot);
@@ -388,7 +405,8 @@ impl Sweep {
                     }
                 }
             }
-            for &slot in stale.range((pair, 0)..=(pair, u64::MAX)) {
+            while let Some(&slot) = stale.range((pair, 0)..=(pair, u64::MAX)).next() {
+                stale.remove(&slot);
                 release(slot);
             }
         }
@@ -432,8 +450,10 @@ impl Sweep {
 
     #[cfg(test)]
     fn candidates(&mut self, bodies: &[Body]) -> &[(usize, usize)] {
-        self.try_candidates(bodies, false, false, false, false)
+        &self
+            .try_candidates(bodies, false, false, false, false)
             .unwrap()
+            .pairs
     }
 }
 

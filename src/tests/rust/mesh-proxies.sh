@@ -175,6 +175,54 @@ void maskProbe(bool masked) {
     std::cout << "\n";
 }
 
+void changeMask() {
+    MeshScene scene;
+    scene.add(true);
+    auto support = scene.add(true)->GetCollisionModel();
+    auto mover = scene.add(false);
+    mover->SetPos({0, 0, 1. / 16});
+    const short original = support->GetFamilyMask();
+    scene.sys.ComputeCollisions();
+    auto bullet = std::static_pointer_cast<ChCollisionSystemBullet>(scene.sys.GetCollisionSystem());
+    auto world = bullet->GetBulletCollisionWorld();
+    // Changing a bound mask removes and reinserts the Bullet object. Its
+    // proxy UID and array index can change, so keep the original object IDs.
+    auto& objects = world->getCollisionObjectArray();
+    const cbtCollisionObject* initial[] = {objects.at(0), objects.at(1), objects.at(2)};
+    auto id = [&](const void* object) {
+        for (int i = 0; i < 3; ++i)
+            if (object == initial[i])
+                return i;
+        throw std::runtime_error("Unrecognized mask probe body");
+    };
+    auto reportState = [&](const char* label) {
+        auto& pairs = world->getBroadphase()->getOverlappingPairCache()->getOverlappingPairArray();
+        std::cout << label;
+        for (int i = 0; i < pairs.size(); ++i)
+            std::cout << " " << id(pairs[i].m_pProxy0->m_clientObject) << ","
+                      << id(pairs[i].m_pProxy1->m_clientObject);
+        std::cout << " hits";
+        auto dispatcher = world->getDispatcher();
+        for (int i = 0; i < dispatcher->getNumManifolds(); ++i) {
+            auto m = dispatcher->getManifoldByIndexInternal(i);
+            const int a = id(m->getBody0()), b = id(m->getBody1());
+            if (a == 2 || b == 2)
+                std::cout << " " << (a == 2 ? b : a) << ":" << m->getNumContacts();
+        }
+        std::cout << " NSC " << scene.sys.GetNumContacts() << "\n";
+    };
+    reportState("mask-start");
+    support->SetFamilyMask(0);
+    scene.sys.ComputeCollisions();
+    reportState("mask-off");
+    support->SetFamilyMask(original);
+    scene.sys.ComputeCollisions();
+    reportState("mask-on");
+    mover->SetPos({0, 0, 3. / 64});
+    scene.sys.ComputeCollisions();
+    reportState("mask-penetrating");
+}
+
 void releaseSquares() {
     MeshScene scene;
     auto first = scene.add(true, true);
@@ -247,6 +295,7 @@ int main() {
     releaseFixed();
     maskProbe(false);
     maskProbe(true);
+    changeMask();
     releaseSquares();
 }
 CPP
@@ -278,6 +327,10 @@ without-masked 0,1 1,2 0,2
 baseline-hits 1:1 0:1
 with-masked 1,2 1,3 2,3
 masked-hits 1:1 2:1
+mask-start 0,1 1,2 0,2 hits 1:0 0:0 NSC 0
+mask-off 0,2 hits 0:0 NSC 0
+mask-on 0,2 2,1 0,1 hits 0:0 1:0 NSC 0
+mask-penetrating 0,2 2,1 0,1 hits 0:3 1:3 NSC 6
 squares-fixed 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 squares-released-2 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 squares-released-2-0 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3

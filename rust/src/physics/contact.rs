@@ -116,7 +116,7 @@ pub(super) fn detect(
     hits.clear();
     // Limit narrow-phase mesh work even if many bodies share one surface.
     let mut remaining = 1usize << 24;
-    for &(i, j) in sweep
+    let candidates = sweep
         .try_candidates(
             bodies,
             nsc,
@@ -124,8 +124,16 @@ pub(super) fn detect(
             per_triangle,
             mesh_mode == MeshContactMode::Scalar,
         )
-        .ok_or(Error::InvalidBody)?
-    {
+        .ok_or(Error::InvalidBody)?;
+    // A filter edit destroys the old collision algorithm even when
+    // both masks admit the same pair after rebinding.
+    let rebound = |id| {
+        candidates
+            .mesh_tree
+            .as_ref()
+            .is_some_and(|tree| tree.filter_changed(id, &bodies[id]))
+    };
+    for &(i, j) in &candidates.pairs {
         let envelope = |id: usize| bodies[id].active_envelope(nsc);
         let total = envelope(i) + envelope(j);
         if !total.is_finite() {
@@ -159,8 +167,13 @@ pub(super) fn detect(
                 let margins_a = [ea as f32, first.mesh_sweep_radius as f32];
                 let margins_b = [eb as f32, second.mesh_sweep_radius as f32];
                 let persistent = mesh.faces().len() > 1 || other.faces().len() > 1;
-                let mut history = (scalar && persistent)
-                    .then(|| previous.get(&(b, a)).cloned().unwrap_or_default());
+                let mut history = (scalar && persistent).then(|| {
+                    previous
+                        .get(&(b, a))
+                        .filter(|_| !rebound(a) && !rebound(b))
+                        .cloned()
+                        .unwrap_or_default()
+                });
                 counts.clear();
                 let contacts = if swap {
                     other.mesh_pair_query(
