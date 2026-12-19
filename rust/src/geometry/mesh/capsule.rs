@@ -164,8 +164,18 @@ impl Query<'_> {
         let mut candidates = Vec::new();
         let mut points = Vec::new();
         let mut closest = f64::INFINITY;
+        let mut tie_tol = self.tol;
         for &id in ids {
             let face = self.mesh.faces()[id];
+            // Endpoint and edge projections on a large triangle subtract
+            // coordinates on the scale of its vertices. Allow that roundoff
+            // when comparing supports, without expanding the capsule or
+            // changing the strict penetration test.
+            for i in face {
+                let v = self.vertices[i];
+                let scale = v.x.abs().max(v.y.abs()).max(v.z.abs());
+                tie_tol = tie_tol.max(16. * f64::EPSILON * scale);
+            }
             samples(
                 self.vertices,
                 face,
@@ -203,7 +213,7 @@ impl Query<'_> {
             fallback = -plane;
         }
         for p in candidates {
-            if p.distance() > closest + self.tol {
+            if p.distance() > closest + tie_tol {
                 continue;
             }
             // At a piercing, equivalent exits on opposite sides are

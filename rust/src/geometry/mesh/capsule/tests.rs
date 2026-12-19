@@ -72,6 +72,49 @@ fn parallel_end_contacts_persist_across_rotated_seams() {
 }
 
 #[test]
+fn small_roller_keeps_both_supports_on_large_triangles() {
+    let capsule = Capsule::new(0.02, 0.05).unwrap();
+    let center = Vec3::new(0.004, 0., 0.015);
+    for side in [5., 50.] {
+        let sheet = mesh(
+            vec![
+                Vec3::new(-side, -side, 0.),
+                Vec3::new(side, -side, 0.),
+                Vec3::new(side, side, 0.),
+                Vec3::new(-side, side, 0.),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+        );
+        for i in 0..128 {
+            let yaw = Quat::from_axis_angle(Vec3::Z, i as f64 * 0.05);
+            let spin = Quat::from_axis_angle(Vec3::Z, i as f64 * 0.021);
+            let roller = Frame::new(
+                center,
+                yaw * Quat::from_axis_angle(Vec3::Y, FRAC_PI_2) * spin,
+            );
+            let hits = sheet
+                .capsule_contacts(Frame::IDENTITY, roller, capsule)
+                .unwrap();
+            assert_eq!(hits.len(), 2, "side={side} angle index={i} {hits:?}");
+            for (hit, end) in hits.iter().zip([-0.025, 0.025]) {
+                near(
+                    hit.point_a,
+                    roller.transform_point(end * Vec3::Z) - Vec3::Z * center.z,
+                );
+                near(hit.normal, Vec3::Z);
+                assert!((hit.depth + 0.005).abs() < 1e-13);
+            }
+        }
+        // A small, resolved tilt still has just one deepest endpoint.
+        let tilted = pose(center, FRAC_PI_2 - 1e-8);
+        let hits = sheet
+            .capsule_contacts(Frame::IDENTITY, tilted, capsule)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+    }
+}
+
+#[test]
 fn tilted_cap_and_deep_crossings_have_surface_witnesses() {
     let m = floor(&[(-3., 0.), (0., 3.)]);
     for (angle, z, depth) in [
