@@ -523,7 +523,15 @@ and releasing body 1. They report the six XY positions from
 `mesh-proxies.sh` in order. The optional `MB01` checkpoint section
 stores the relative proxy creation ranks when they differ from body ID
 order. Older readers reject this section. Without it, the reader assumes
-body ID order. Larger compound pairs still need a C++ rebinding probe.
+body ID order.
+
+The same probe pairs the two-face square with a four-face fan, swapping
+which body carries the fan. Rebinding body 0 moves it behind body 1.
+The eight `MD03` slots still encode face IDs by ascending body ID.
+Both ports verify the reordered slots and eight contacts when body 1
+is released. The square below the fan gives three empty slots. The
+opposite arrangement gives two. Saving after rebinding and restoring
+before release preserves the contact sequence.
 
 On initial insertion, each mesh proxy queries the tree before the next
 leaf enters it. For three identical triangle bounds at heights 0, 1/64
@@ -1176,7 +1184,30 @@ done
 
 The frictionless drop starts over the diagonal of a two-triangle square and moves along it at (0.25, −0.25, 0) m/s. The eight runs cover both insertion orders, two envelopes and both shapes. Across 2,048 steps, Chrono reported 744 steps without contact, 252 with one contact and 1,052 with two. The comparator checks both witnesses in reporting order, the magnitude and vertical component of the combined impulse, and all three components reconstructed from momentum.
 
-With a 0.015625 m envelope both faces first report on step 25 and load on step 28. The compound checks each child's bounds in local and world coordinates before invoking the convex solver. The two-leaf tree visits the last child first. Larger tree traversal orders remain unverified.
+With a 0.015625 m envelope both faces first report on step 25 and load on step 28. The compound checks each child's bounds in local and world coordinates before invoking the convex solver. The two-leaf tree visits the last child first.
+
+### Scalar boxes and cylinders on a four-face fan
+
+For a unit square divided around its center, Bullet visits triangles
+3, 2, 1, 0. Moving only the shared vertex to (17/32, 1/2, 0) changes
+the order to 1, 3, 2, 0. The scalar box and cylinder paths query the
+same local tree as a single triangle against a compound mesh. Tree
+construction and traversal draw from the shared mesh work budget.
+
+Both insertion orders and both fan layouts are covered for each shape.
+Native Rust and Wasm compare all 32 ordered contacts in
+`rust/tests/mesh-primitive-order.csv` with absolute error below 1e−14
+for both witness positions, the unit normal and signed gap. These are
+first-pass checks. Persistent primitive manifolds are still unverified.
+Regenerate the reference with a shared Chrono build and compare it with
+the checked-in data.
+
+```sh
+bash src/tests/rust/mesh-primitive-order.sh build out/fan-order
+diff -u rust/tests/mesh-primitive-order.csv out/fan-order/order.csv
+```
+
+### Sliding along a shared edge
 
 The frictionless BB solver now sums squared gradient differences in the order used by Eigen on the reference SSE2 build. With sequential summation the cylinder's support changed at step 190 despite agreement on independent restarts. Native Rust and Wasm now match all 2,356 ordered contacts on both the free trajectories and the restarts. Peak free-running errors were below 4e-15 m in position, 9e-13 rad/s in angular velocity and 5e-13 N·s per net impulse component.
 

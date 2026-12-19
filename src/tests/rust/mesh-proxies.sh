@@ -32,6 +32,7 @@ cat > "$out/mesh-proxies.cpp" <<'CPP'
 #include "chrono/physics/ChSystemNSC.h"
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -66,18 +67,25 @@ void probe(bool reposition) {
 
 using namespace chrono;
 
+enum class Surface { Triangle, Square, Fan };
+
 struct MeshScene {
     ChSystemNSC sys;
     std::shared_ptr<ChContactMaterialNSC> material = std::make_shared<ChContactMaterialNSC>();
 
     MeshScene() { sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET); }
 
-    std::shared_ptr<ChBody> add(bool fixed, bool square = false) {
+    std::shared_ptr<ChBody> add(bool fixed, Surface surface = Surface::Triangle) {
         auto body = std::make_shared<ChBody>();
         auto mesh = std::make_shared<ChTriangleMeshConnected>();
-        if (square) {
+        if (surface != Surface::Triangle) {
             mesh->GetCoordsVertices() = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}};
-            mesh->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+            if (surface == Surface::Fan) {
+                mesh->GetCoordsVertices().push_back({0.5, 0.5, 0});
+                mesh->GetIndicesVertices() = {{0, 1, 4}, {1, 3, 4}, {3, 2, 4}, {2, 0, 4}};
+            } else {
+                mesh->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+            }
         } else {
             mesh->AddTriangle({0, 0, 0}, {1, 0, 0}, {0, 1, 0});
         }
@@ -243,11 +251,11 @@ void changeMask(MaskEdit edit, const char* result) {
     reportState(result);
 }
 
-void releaseSquares(bool rebind) {
+void releaseSquares(bool rebind, Surface lower = Surface::Square, Surface upper = Surface::Square) {
     MeshScene scene;
-    auto first = scene.add(true, true);
-    auto middle = scene.add(true, true);
-    auto last = rebind ? nullptr : scene.add(true, true);
+    auto first = scene.add(true, lower);
+    auto middle = scene.add(true, upper);
+    auto last = rebind ? nullptr : scene.add(true, Surface::Square);
     middle->SetPos({0, 0, 1. / 64});
     if (last)
         last->SetPos({0, 0, 2. / 64});
@@ -266,14 +274,14 @@ void releaseSquares(bool rebind) {
     std::vector<const cbtPersistentManifold*> slots;
     auto face = [](const cbtCollisionObject* body, const cbtCollisionShape* child) {
         if (!body->getCollisionShape()->isCompound())
-            throw std::runtime_error("Expected a two-face mesh");
+            throw std::runtime_error("Expected a compound mesh");
         auto mesh = static_cast<const cbtCompoundShape*>(body->getCollisionShape());
         for (int i = 0; i < mesh->getNumChildShapes(); ++i)
             if (mesh->getChildShape(i) == child)
                 return i;
         throw std::runtime_error("Unknown child shape");
     };
-    auto sample = [&](const char* label, bool allocate = false) {
+    auto sample = [&](const std::string& label, bool allocate = false) {
         auto previous = gCompoundCompoundChildShapePairCallback;
         if (allocate) {
             visits.clear();
@@ -320,11 +328,13 @@ void releaseSquares(bool rebind) {
         std::cout << "\n";
     };
     if (rebind) {
-        sample("squares-before-mask", true);
+        const std::string label = lower == Surface::Fan ? "fan-square" :
+                                  upper == Surface::Fan ? "square-fan" : "squares";
+        sample(label + "-before-mask", true);
         first->GetCollisionModel()->SetFamilyMask(1);
-        sample("squares-after-mask", true);
+        sample(label + "-after-mask", true);
         middle->SetFixed(false);
-        sample("squares-after-release");
+        sample(label + "-after-release");
         return;
     }
     sample("squares-fixed", true);
@@ -353,6 +363,8 @@ int main() {
     changeMask(MaskEdit::Toggle, "mask-toggle");
     releaseSquares(false);
     releaseSquares(true);
+    releaseSquares(true, Surface::Square, Surface::Fan);
+    releaseSquares(true, Surface::Fan, Surface::Square);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -isystem "$eigen" \
@@ -397,4 +409,10 @@ squares-released-all 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/
 squares-before-mask 01/11:1(1,1) 01/01:0 01/10:2(1,0)(0,1) 01/00:3(0,0)(1,0)(0,1) NSC 0
 squares-after-mask 10/11:1(1,1) 10/01:2(1,0)(0,1) 10/10:0 10/00:3(0,0)(1,0)(0,1) NSC 0
 squares-after-release 10/11:1(1,1) 10/01:2(1,0)(0,1) 10/10:0 10/00:3(0,0)(1,0)(0,1) NSC 6
+square-fan-before-mask 01/13:0 01/12:1(0,1) 01/11:1(1,1) 01/03:0 01/02:1(0,1) 01/01:0 01/10:2(1,0)(0.5,0.5) 01/00:3(0,0)(1,0)(0.5,0.5) NSC 0
+square-fan-after-mask 10/31:0 10/21:1(0,1) 10/11:1(1,1) 10/01:2(1,0)(0.5,0.5) 10/30:0 10/20:1(0,1) 10/10:0 10/00:3(0,0)(1,0)(0.5,0.5) NSC 0
+square-fan-after-release 10/31:0 10/21:1(0,1) 10/11:1(1,1) 10/01:2(1,0)(0.5,0.5) 10/30:0 10/20:1(0,1) 10/10:0 10/00:3(0,0)(1,0)(0.5,0.5) NSC 8
+fan-square-before-mask 01/31:0 01/21:1(1,1) 01/11:1(1,1) 01/01:0 01/30:2(0,0)(0,1) 01/20:1(0,1) 01/10:1(1,0) 01/00:2(0,0)(1,0) NSC 0
+fan-square-after-mask 10/13:0 10/12:1(1,1) 10/11:1(1,1) 10/03:2(0,0)(0,1) 10/02:1(0,1) 10/01:1(1,0) 10/10:0 10/00:2(0,0)(1,0) NSC 0
+fan-square-after-release 10/13:0 10/12:1(1,1) 10/11:1(1,1) 10/03:2(0,0)(0,1) 10/02:1(0,1) 10/01:1(1,0) 10/10:0 10/00:2(0,0)(1,0) NSC 8
 EXPECTED

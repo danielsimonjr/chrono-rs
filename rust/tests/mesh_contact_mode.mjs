@@ -1032,3 +1032,80 @@ for (const masked of [false, true]) {
         checkConsumed(pairs);
     }
 }
+
+// Unequal compounds use wide MD03 slots. Rebinding body 0 reverses the
+// traversal, while the two packed face indices still follow body ID order.
+for (const fan of [0, 1]) {
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    for (let i = 0; i < 2; i++) {
+        const vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]];
+        if (i === fan) vertices.push([0.5, 0.5, 0]);
+        const triangles = i === fan ? [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]] : [[0, 1, 2], [1, 3, 2]];
+        const mesh = { vertices, triangles, sweepRadius: 1 / 32 };
+        const id = world.addBody({ mesh, position: [0, 0, i / 64], fixed: true });
+        world.setCollisionEnvelope(id, 0);
+    }
+    // C++ dispatcher slots as [fan face, square face], including empty slots.
+    const fanFirst = [[3, 1], [2, 1], [1, 1], [0, 1], [3, 0], [2, 0], [1, 0], [0, 0]];
+    const squareFirst = [[3, 1], [2, 1], [1, 1], [3, 0], [2, 0], [1, 0], [0, 1], [0, 0]];
+    function checkSlots(pair, faces) {
+        checkProxyOrder(world, "MD01", [pair]);
+        const bytes = Buffer.from(world.checkpoint());
+        const at = bytes.indexOf("MD03");
+        assert.ok(at >= 0);
+        assert.equal(bytes.readUInt32LE(at + 4), faces.length);
+        for (const [i, ids] of faces.entries()) {
+            const start = at + 8 + 16 * i;
+            const slot = [0, 4, 12, 8].map(offset => bytes.readUInt32LE(start + offset));
+            assert.deepEqual(slot, [...pair, ids[fan], ids[1 - fan]]);
+        }
+    }
+    world.step(1 / 256);
+    checkSlots([0, 1], fan === 0 ? fanFirst : squareFirst);
+    world.setCollisionFilter(0, 0, 1);
+    world.step(1 / 256);
+    assert.equal(world.contacts().length, 0);
+    const rebound = fan === 0 ? squareFirst : fanFirst;
+    checkSlots([0, 1], rebound);
+    world.setFixed(1, false);
+    const hits = world.contacts();
+    assert.ok(hits.every(h => h.a === 1 && h.b === 0 && h.depth === -3 / 64));
+    assert.deepEqual(hits.map(h => h.pointA.slice(0, 2)), fan === 0
+        ? [[1, 1], [1, 1], [0, 0], [0, 1], [0, 1], [1, 0], [0, 0], [1, 0]]
+        : [[0, 1], [1, 1], [1, 0], [0.5, 0.5], [0, 1], [0, 0], [1, 0], [0.5, 0.5]]);
+    world.step(1 / 256);
+    checkSlots([1, 0], rebound);
+}
+
+// Same ordered C++ witnesses as scalar_fan_witnesses_follow_bullet_tree_order.
+{
+    const csv = await readFile(new URL("./mesh-primitive-order.csv", import.meta.url), "utf8");
+    const rows = csv.trim().split("\n").slice(1).map(row => row.split(","));
+    assert.equal(rows.length, 32);
+    for (let start = 0; start < rows.length; start += 4) {
+        const [kind, offset, reverse] = rows[start];
+        const mesh = {
+            vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0.5 + Number(offset) / 32, 0.5, 0]],
+            triangles: [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]], sweepRadius: 1 / 32,
+        };
+        const shape = kind === "box" ? { box: [0.5, 0.25, 0.375] } : { cylinder: [0.1875, 0.5] };
+        const half = kind === "box" ? 0.1875 : 0.25;
+        const bodies = [{ fixed: true, mesh }, { ...shape, mass: 2, position: [0.5, 0.5, half + 1 / 32 - 1 / 512] }];
+        const world = await createSystem(module, [0, 0, 0]);
+        world.setMeshContactMode("scalar");
+        world.setJointSolver("bb-contact");
+        world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+        for (const body of reverse === "1" ? bodies.reverse() : bodies) world.addBody(body);
+        const hits = world.contacts();
+        assert.equal(hits.length, 4);
+        for (const [i, h] of hits.entries()) {
+            const expected = rows[start + i].slice(8).map(Number);
+            const observed = [h.depth, ...h.pointA, ...h.pointB, ...h.normal];
+            observed.forEach((v, j) => assert.ok(Math.abs(v - expected[j]) < 1e-14,
+                `row ${start+i}, component ${j}: ${v} vs ${expected[j]}`));
+        }
+    }
+}

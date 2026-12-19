@@ -1,5 +1,5 @@
 //! Single-step scalar Bullet contact generation for box and cylinder children.
-use super::CollisionMesh;
+use super::{mesh_pair, Aabb, CollisionMesh};
 use crate::geometry::scalar::{Transform, V};
 use crate::geometry::{Contact, ManifoldPoint, MeshContactOptions, TrianglePair};
 use crate::math::{Frame, Vec3};
@@ -19,6 +19,13 @@ impl Bounds {
         Self {
             min: frame.origin - extent,
             max: frame.origin + extent,
+        }
+    }
+
+    fn aabb(&self) -> Aabb {
+        Aabb {
+            min: self.min.widened(),
+            max: self.max.widened(),
         }
     }
 
@@ -42,7 +49,11 @@ impl CollisionMesh {
         half: Vec3,
         cylinder: bool,
         options: MeshContactOptions,
+        remaining: &mut usize,
     ) -> Option<Vec<Contact>> {
+        if self.faces().is_empty() {
+            return Some(Vec::new());
+        }
         // Bullet dispatches compounds with their triangle children first.
         let mesh_first = self.faces().len() > 1 || options.mesh_first?;
         let (a, b) = if mesh_first {
@@ -79,22 +90,48 @@ impl CollisionMesh {
         } else {
             None
         };
-        let mut contacts = Vec::new();
-        for face in self.faces() {
-            let pair = TrianglePair {
-                triangle: face.map(|i| self.vertices()[i]),
-                mesh_frame,
-                primitive_frame,
-                half,
-                cylinder,
-                mesh_first,
-                mesh_margin: mesh_margin.into(),
-                primitive_margin: primitive_margin.into(),
-            };
-            if !pair.valid(threshold) {
-                return None;
+        let pair_for = |face: [usize; 3]| TrianglePair {
+            triangle: face.map(|i| self.vertices()[i]),
+            mesh_frame,
+            primitive_frame,
+            half,
+            cylinder,
+            mesh_first,
+            mesh_margin: mesh_margin.into(),
+            primitive_margin: primitive_margin.into(),
+        };
+        // Keep rejecting invalid scalar triangles even if the tree would
+        // prune their entire branch before reaching narrow phase.
+        if !self
+            .faces()
+            .iter()
+            .all(|&face| pair_for(face).valid(threshold))
+        {
+            return None;
+        }
+        let ids;
+        let order: &[usize] = match &compound {
+            None => &[0],
+            // A two-leaf DBVT visits the second child first (LIFO).
+            Some(_) if self.faces().len() == 2 => &[1, 0],
+            Some((mesh, local, world)) => {
+                ids = mesh_pair::query_bounds(
+                    self,
+                    [em, sweep],
+                    mesh,
+                    local.aabb(),
+                    world.aabb(),
+                    remaining,
+                )?;
+                &ids
             }
-            if let Some((mesh, local, world)) = &compound {
+        };
+        let mut contacts = Vec::new();
+        for &id in order {
+            let pair = pair_for(self.faces()[id]);
+            if let Some((mesh, local, world)) =
+                compound.as_ref().filter(|_| self.faces().len() == 2)
+            {
                 let triangle = pair.triangle.map(V::narrow);
                 if !local.overlaps_triangle(triangle, em, sweep)
                     || !world.overlaps_triangle(triangle.map(|v| mesh.apply(v)), em, sweep)
@@ -128,10 +165,6 @@ impl CollisionMesh {
                 effective_radius: 0.1,
             });
         }
-        // A two-leaf Bullet DBVT visits the second child first (LIFO).
-        if self.faces().len() == 2 {
-            contacts.reverse();
-        }
         Some(contacts)
     }
 }
@@ -140,6 +173,48 @@ impl CollisionMesh {
 mod tests {
     use super::*;
     use crate::math::Quat;
+
+    #[test]
+    fn scalar_box_follows_square_fan_tree_order() {
+        use crate::surface::TriangleMesh;
+        let center = Vec3::new(0.5, 0.5, 0.);
+        let query = |mesh: &CollisionMesh, remaining: &mut usize| {
+            mesh.scalar_query(
+                Frame::IDENTITY,
+                Frame::new(
+                    center + (0.1875 + 1. / 32. - 1. / 512.) * Vec3::Z,
+                    Quat::IDENTITY,
+                ),
+                Vec3::new(0.25, 0.125, 0.1875),
+                false,
+                MeshContactOptions {
+                    sweep: 0.03125,
+                    mesh_first: Some(false),
+                    ..Default::default()
+                },
+                remaining,
+            )
+        };
+        let (x, y) = (Vec3::X, Vec3::Y);
+        let directions = [-y, x, y, -x];
+        // Moving the fan center slightly changes which branch owns face 1.
+        for (offset, order) in [(0., [3, 2, 1, 0]), (1. / 32., [1, 3, 2, 0])] {
+            let vertices = vec![Vec3::ZERO, x, y, x + y, center + offset * x];
+            let faces = vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
+            let mut mesh = CollisionMesh::new(TriangleMesh::new(vertices, faces).unwrap()).unwrap();
+            let hits = query(&mesh, &mut 100).unwrap();
+            assert_eq!(hits.len(), 4);
+            for (hit, id) in hits.iter().zip(order) {
+                assert!((hit.point_a - center).dot(directions[id]) > 0.);
+            }
+            let mut budget = 1;
+            assert!(query(&mesh, &mut budget).is_none());
+            assert_eq!(budget, 0);
+            // Exercise the defensive guard even though surface import rejects empty meshes.
+            std::sync::Arc::get_mut(&mut mesh.0).unwrap().faces.clear();
+            assert!(query(&mesh, &mut budget).unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn rotated_child_needs_both_local_and_world_bounds() {

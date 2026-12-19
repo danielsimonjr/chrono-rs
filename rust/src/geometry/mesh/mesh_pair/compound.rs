@@ -126,6 +126,19 @@ pub(super) fn candidates(
     let b = Transform::new(frames[1])?;
     let local = face_bounds(other, 0, &a.inverse_product(&b), mb)?;
     let world = face_bounds(other, 0, &b, mb)?;
+    query_bounds(mesh, ma, &a, local, world, remaining)
+}
+
+// Both convex primitives and a single triangle query the same local
+// child tree, then check the tight world-space bounds of each leaf.
+pub(in crate::geometry::mesh) fn query_bounds(
+    mesh: &CollisionMesh,
+    ma: [f32; 2],
+    a: &Transform,
+    local: Aabb,
+    world: Aabb,
+    remaining: &mut usize,
+) -> Option<Vec<usize>> {
     let tree = build(mesh, ma, remaining)?;
     let mut stack = vec![0];
     let mut ids = Vec::new();
@@ -138,7 +151,7 @@ pub(super) fn candidates(
         match node.kind {
             Kind::Branch(left) => stack.extend([left, left + 1]),
             Kind::Face(id) => {
-                if intersects(world, face_bounds(mesh, id, &a, ma)?) {
+                if intersects(world, face_bounds(mesh, id, a, ma)?) {
                     ids.push(id);
                 }
             }

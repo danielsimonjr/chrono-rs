@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 mod compound;
+pub(super) use compound::query_bounds;
 mod dispatcher;
 mod local;
 

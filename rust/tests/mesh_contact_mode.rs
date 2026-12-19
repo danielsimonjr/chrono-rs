@@ -2060,3 +2060,68 @@ fn appended_spinning_mesh_keeps_its_rate_during_a_floor_solve() {
     assert_eq!(replay.body(1).unwrap().position.z, 0.06249239402095847);
     assert_eq!(replay.body(2).unwrap().position.z, 0.14009237926796142);
 }
+
+// Rebuild the shared reference with src/tests/rust/mesh-primitive-order.sh.
+#[test]
+fn scalar_fan_witnesses_follow_bullet_tree_order() {
+    let rows: Vec<_> = include_str!("mesh-primitive-order.csv")
+        .lines()
+        .skip(1)
+        .map(|row| row.split(',').collect::<Vec<_>>())
+        .collect();
+    assert_eq!(rows.len(), 32);
+    for group in rows.as_chunks::<4>().0 {
+        let cylinder = group[0][0] == "cylinder";
+        let offset = group[0][1] == "1";
+        let reverse = group[0][2] == "1";
+        let center = Vec3::new(if offset { 17. / 32. } else { 0.5 }, 0.5, 0.);
+        let surface = TriangleMesh::new(
+            vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y, center],
+            vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]],
+        )
+        .unwrap();
+        let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+        floor.fixed = true;
+        floor.mesh = Some(CollisionMesh::new(surface).unwrap());
+        floor.mesh_sweep_radius = 1. / 32.;
+        let half = if cylinder { 0.25 } else { 0.1875 };
+        let pos = Vec3::new(0.5, 0.5, half + 1. / 32. - 1. / 512.);
+        let shape = if cylinder {
+            Body::cylinder(2., pos, 0.1875, 0.5)
+        } else {
+            Body::cuboid(2., pos, Vec3::new(0.5, 0.25, 0.375))
+        }
+        .unwrap();
+        let mut world = System::new(Vec3::ZERO);
+        world.mesh_contact_mode = Scalar;
+        world.joint_solver = Solver::BarzilaiBorweinContact;
+        assert!(world.set_nsc(Some(Nsc::default())));
+        for body in if reverse {
+            [shape, floor]
+        } else {
+            [floor, shape]
+        } {
+            world.add_body(body);
+        }
+        let hits = world.contacts().unwrap();
+        assert_eq!(hits.len(), 4);
+        let order = if offset { [1, 3, 2, 0] } else { [3, 2, 1, 0] };
+        for (i, (row, h)) in group.iter().zip(hits).enumerate() {
+            assert_eq!(&row[..3], &group[0][..3]);
+            assert_eq!(row[3].parse::<usize>().unwrap(), i);
+            for stage in &row[4..7] {
+                assert_eq!(stage.parse::<usize>().unwrap(), order[i]);
+            }
+            let c = h.contact;
+            let [a, b, n] = [c.point_a, c.point_b, c.normal];
+            let observed = [c.depth, a.x, a.y, a.z, b.x, b.y, b.z, n.x, n.y, n.z];
+            assert_eq!(row.len(), 8 + observed.len());
+            for (value, expected) in observed.into_iter().zip(&row[8..]) {
+                assert!(
+                    (value - expected.parse::<f64>().unwrap()).abs() < 1e-14,
+                    "{row:?}: {value} vs {expected}"
+                );
+            }
+        }
+    }
+}

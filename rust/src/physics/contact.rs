@@ -294,7 +294,14 @@ pub(super) fn detect(
                 Primitive::Cuboid(c) => {
                     let settings = options(bodies[b].mesh_box_margin);
                     if mesh_mode == MeshContactMode::Scalar {
-                        mesh.scalar_query(frame, other, c.lengths() * 0.5, false, settings)
+                        mesh.scalar_query(
+                            frame,
+                            other,
+                            c.lengths() * 0.5,
+                            false,
+                            settings,
+                            &mut remaining,
+                        )
                     } else {
                         mesh.box_query(frame, other, c, settings)
                     }
@@ -303,7 +310,7 @@ pub(super) fn detect(
                     let settings = options(bodies[b].mesh_cylinder_margin);
                     if mesh_mode == MeshContactMode::Scalar {
                         let half = Vec3::new(c.radius(), c.radius(), 0.5 * c.height());
-                        mesh.scalar_query(frame, other, half, true, settings)
+                        mesh.scalar_query(frame, other, half, true, settings, &mut remaining)
                     } else {
                         mesh.cylinder_query(frame, other, c, settings)
                     }
@@ -371,7 +378,7 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
 
-    fn fixed_squares(count: usize) -> crate::physics::System {
+    fn fixed_squares(count: usize, fan: Option<usize>) -> crate::physics::System {
         use crate::{
             geometry::CollisionMesh,
             joints::Solver,
@@ -385,18 +392,18 @@ mod tests {
             ..System::default()
         };
         assert!(world.set_nsc(Some(Nsc::default())));
-        let mesh = CollisionMesh::new(
-            TriangleMesh::new(
-                vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y],
-                vec![[0, 1, 2], [1, 3, 2]],
-            )
-            .unwrap(),
-        )
-        .unwrap();
         for i in 0..count {
+            let mut vertices = vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y];
+            let faces = if fan == Some(i) {
+                vertices.push((Vec3::X + Vec3::Y) * 0.5);
+                vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]]
+            } else {
+                vec![[0, 1, 2], [1, 3, 2]]
+            };
             let mut body = Body::new(1., Vec3::Z * (i as f64 / 64.)).unwrap();
             body.fixed = true;
-            body.mesh = Some(mesh.clone());
+            body.mesh =
+                Some(CollisionMesh::new(TriangleMesh::new(vertices, faces).unwrap()).unwrap());
             body.mesh_sweep_radius = 1. / 32.;
             world.add_body(body);
         }
@@ -408,7 +415,7 @@ mod tests {
     #[test]
     fn rebound_compounds_keep_canonical_child_indices() {
         use crate::physics::System;
-        let mut world = fixed_squares(2);
+        let mut world = fixed_squares(2, None);
         assert_eq!(world.child_pairs[&(0, 1)].order, [3, 1, 2, 0]);
         assert!(world.set_collision_filter(0, 0, 1));
         world.step(1. / 256.).unwrap();
@@ -442,9 +449,90 @@ mod tests {
     }
 
     #[test]
+    fn unequal_rebound_compounds_preserve_sparse_face_slots() {
+        use crate::physics::System;
+        // mesh-proxies.sh reports the rebound pair in body order 1,0.
+        // Each entry here is (face on body 0, face on body 1, point count).
+        for (fan, expected, xy) in [
+            (
+                1,
+                [
+                    (1, 3, 0),
+                    (1, 2, 1),
+                    (1, 1, 1),
+                    (1, 0, 2),
+                    (0, 3, 0),
+                    (0, 2, 1),
+                    (0, 1, 0),
+                    (0, 0, 3),
+                ],
+                [
+                    (0., 1.),
+                    (1., 1.),
+                    (1., 0.),
+                    (0.5, 0.5),
+                    (0., 1.),
+                    (0., 0.),
+                    (1., 0.),
+                    (0.5, 0.5),
+                ],
+            ),
+            (
+                0,
+                [
+                    (3, 1, 0),
+                    (2, 1, 1),
+                    (1, 1, 1),
+                    (3, 0, 2),
+                    (2, 0, 1),
+                    (1, 0, 1),
+                    (0, 1, 0),
+                    (0, 0, 2),
+                ],
+                [
+                    (1., 1.),
+                    (1., 1.),
+                    (0., 0.),
+                    (0., 1.),
+                    (0., 1.),
+                    (1., 0.),
+                    (0., 0.),
+                    (1., 0.),
+                ],
+            ),
+        ] {
+            let mut world = fixed_squares(2, Some(fan));
+            assert!(world.set_collision_filter(0, 0, 1));
+            world.step(1. / 256.).unwrap();
+            assert!(world.contacts().unwrap().is_empty());
+            let slots: Vec<_> = world.child_pairs[&(0, 1)]
+                .multiple
+                .iter()
+                .map(|&((a, b), ref m)| (a, b, m.points().len()))
+                .collect();
+            assert_eq!(slots, expected);
+            let saved = world.checkpoint().unwrap();
+            let mut restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            for scene in [&mut world, &mut restored] {
+                scene.body_mut(1).unwrap().fixed = false;
+                let hits = scene.contacts().unwrap();
+                assert_eq!(hits.len(), xy.len());
+                for (h, (x, y)) in hits.iter().zip(xy) {
+                    for p in [h.contact.point_a, h.contact.point_b] {
+                        assert_eq!((p.x, p.y), (x, y));
+                    }
+                }
+                scene.step(1. / 256.).unwrap();
+            }
+            assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
     fn fixed_compounds_retain_children_without_solver_hits() {
         use crate::physics::System;
-        let mut world = fixed_squares(3);
+        let mut world = fixed_squares(3, None);
         assert_eq!(world.child_pairs.len(), 3);
         assert_eq!(world.sweep.dispatch_order, [(0, 1), (1, 2), (0, 2)]);
         assert_eq!(world.sweep.manifold_order.len(), 12);
