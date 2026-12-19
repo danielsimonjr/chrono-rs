@@ -107,6 +107,15 @@ for (const file of manifests) {
     const articulated = !!spec["Rear Chassis"];
     if (articulated) {
         const before = sim.checkpoint();
+        // Defaults use each suspension's own coordinates, even on a rear chassis.
+        const defaults = structuredClone(spec);
+        delete defaults.Wheelbase;
+        delete defaults.Axles[0]["Chassis Index"];
+        for (const axle of defaults.Axles) axle["Steering Index"] = -1;
+        const temporary = await createShaftCoupledSystem(wasm);
+        const car = temporary.addWheeledVehicle(JSON.stringify(defaults), parts);
+        assert.equal(car.wheelbase, 1);
+        assert.equal(car.steering.link, car.rearChassis.body);
         const connector = spec["Rear Chassis"][0]["Connector Input File"];
         const bad = structuredClone(spec);
         bad.Axles[1]["Chassis Index"] = 1;

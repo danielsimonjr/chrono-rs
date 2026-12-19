@@ -25,7 +25,9 @@ fn resolve<'a>(part: &Object, key: &str, parts: &BTreeMap<&str, &'a str>) -> Opt
 }
 
 fn steering(part: &Object, parts: &BTreeMap<&str, &str>) -> Option<(SteeringSpec, Frame)> {
-    if !part.only_keys(&["Input File", "Location", "Orientation"]) {
+    if !part.only_keys(&["Input File", "Location", "Orientation", "Chassis Index"])
+        || part.number_or("Chassis Index", -1.)? != -1.
+    {
         return None;
     }
     let &[w, x, y, z] = part.numbers("Orientation")? else {
@@ -98,9 +100,11 @@ fn axle<B>(
     articulated: bool,
     brake: fn(&str) -> Option<B>,
 ) -> Option<AxleSpec<B>> {
-    let steered = front && !articulated;
+    let steering_index = if front && !articulated { 0. } else { -1. };
+    let chassis_index = if !front && articulated { 0. } else { -1. };
     if !part.only_keys(&[
         "Chassis Index",
+        "Subchassis Index",
         "Suspension Input File",
         "Suspension Location",
         "Antirollbar Input File",
@@ -110,10 +114,9 @@ fn axle<B>(
         "Right Wheel Input File",
         "Left Brake Input File",
         "Right Brake Input File",
-    ]) || part.contains("Steering Index") != steered
-        || (steered && part.number("Steering Index")? != 0.)
-        || part.contains("Chassis Index") != articulated
-        || (articulated && part.number("Chassis Index")? != if front { -1. } else { 0. })
+    ]) || part.number_or("Steering Index", -1.)? != steering_index
+        || part.number_or("Chassis Index", -1.)? != chassis_index
+        || part.number_or("Subchassis Index", -1.)? != -1.
     {
         return None;
     }
@@ -251,7 +254,7 @@ impl<D, B> VehicleDefinition<D, B> {
             return None;
         }
         let articulated = root.contains("Rear Chassis");
-        let allow_spacing_fallback = matches!(kind, LineKind::Simple);
+        let simple = matches!(kind, LineKind::Simple);
         if root.number_or("Minimum Turning Radius", 1.)? <= 0. {
             return None;
         }
@@ -266,9 +269,7 @@ impl<D, B> VehicleDefinition<D, B> {
         chassis.driver?;
         let (steering, mount) = if articulated {
             // The connector, not a steering subsystem, defines the yaw limit.
-            if matches!(kind, LineKind::Simple)
-                || root.number_or("Maximum Steering Angle (deg)", 0.)? != 0.
-            {
+            if simple || root.number_or("Maximum Steering Angle (deg)", 0.)? != 0. {
                 return None;
             }
             (articulation(&root, parts, omit_contact)?, Frame::IDENTITY)
@@ -294,20 +295,24 @@ impl<D, B> VehicleDefinition<D, B> {
             _ => 0.,
         };
         let spacing = axles[0].location.x - (rear_origin + axles[1].location.x);
-        // Polaris defines both suspension origins at X=0. Its hardpoints
-        // separate the wheels, while Chrono reports a zero fallback wheelbase.
-        if !spacing.is_finite() || spacing < 0. || (spacing == 0. && !allow_spacing_fallback) {
+        if !spacing.is_finite() || spacing < 0. || (spacing == 0. && !simple) {
             return None;
         }
-        let wheelbase = if allow_spacing_fallback && !root.contains("Wheelbase") {
-            spacing
-        } else {
-            // Declared wheelbase can differ from suspension origin spacing.
+        // Chrono's fallback compares local suspension coordinates even when
+        // the mounts lie on different chassis sections. ACV reports 1 m
+        // despite 3 m between axles. Both Polaris mounts have local X=0.
+        let wheelbase = if root.contains("Wheelbase") {
             let declared = root.number("Wheelbase")?;
             if declared <= 0. {
                 return None;
             }
             declared
+        } else {
+            let local = axles[0].location.x - axles[1].location.x;
+            if !local.is_finite() || local < 0. || (local == 0. && !simple) {
+                return None;
+            }
+            local
         };
         let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
         let driven = match (wheels, drive.numbers("Suspension Indexes")?) {
@@ -513,6 +518,43 @@ mod tests {
             include_str!("../../../data/vehicle/hmmwv/driveline/HMMWV_DrivelineSimple.json"),
         );
         assert!(SimpleVehicleSpec::from_json(&all, &files).is_none());
+    }
+
+    #[test]
+    fn local_wheelbase_and_default_attachment_indices() {
+        let files = articulated_parts();
+        let acv = ACV
+            .replace(r#""Wheelbase": 1.0,"#, "")
+            .replace(r#""Chassis Index": -1,"#, "")
+            .replace(
+                r#""Suspension Input File":"#,
+                r#""Steering Index":-1,"Suspension Input File":"#,
+            );
+        assert!(!acv.contains("Wheelbase"));
+        assert_eq!(VehicleSpec::from_json(&acv, &files).unwrap().wheelbase, 1.);
+        let fmi = VEHICLE
+            .replace(r#""Wheelbase": 3.378,"#, "")
+            .replace(
+                r#""Input File": "PitmanArm.json""#,
+                r#""Chassis Index":-1,"Input File":"PitmanArm.json""#,
+            )
+            .replace(
+                r#""Suspension Location":"#,
+                r#""Chassis Index":-1,"Subchassis Index":-1,"Suspension Location":"#,
+            );
+        let files = parts();
+        assert_eq!(
+            VehicleSpec::from_json(&fmi, &files).unwrap().wheelbase,
+            2. * 1.688965
+        );
+        for bad in [
+            fmi.replace(r#""Chassis Index":-1"#, r#""Chassis Index":0"#),
+            fmi.replace(r#""Subchassis Index":-1"#, r#""Subchassis Index":0"#),
+            fmi.replace(r#""Chassis Index":-1"#, r#""Chassis Index":"-1""#),
+        ] {
+            assert_ne!(bad, fmi);
+            assert!(VehicleSpec::from_json(&bad, &files).is_none());
+        }
     }
 
     #[test]

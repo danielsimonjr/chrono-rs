@@ -92,7 +92,7 @@ pub struct VehicleDefinition<D, B> {
     pub driven: Vec<usize>,
     /// Optional tire model for all four wheels. Defaults to bare rims.
     pub tire: Option<FialaTire>,
-    /// Wheelbase in metres. Simple models may use the suspension origin spacing.
+    /// Declared wheelbase in metres or the difference in local suspension X positions.
     pub wheelbase: f64,
 }
 

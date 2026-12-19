@@ -691,7 +691,7 @@ system.step(0.00025);
 ```
 
 - Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to all four wheels.
-- The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. `wheelbase` is the declared distance in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
+- The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. When the manifest omits `Wheelbase`, `wheelbase` defaults to the difference in the local suspension X coordinates in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
 - Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, double wishbones in front, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full wishbones. The rear can also use a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
 - For a chassis file with a collision mesh, explicitly pass `omitContact: true` to ignore the chassis geometry, as in the VW bus fixture. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
 - Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::VehicleSpec::from_json(manifest, &parts)`. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
@@ -700,7 +700,7 @@ Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the 
 
 ### Articulated vehicles with two rigid axles
 
-The same `addWheeledVehicle` loader can attach a single rear chassis to the main chassis. In the ACV manifest the front axle belongs to chassis index -1 and the rear axle to index 0. Each suspension origin is relative to its own section. The declared `wheelbase` is 1 m. The two chassis origins are 2 m apart, so the spindle centers on the same side are 3 m apart at zero yaw.
+The same `addWheeledVehicle` loader can attach a single rear chassis to the main chassis. In the ACV manifest the front axle belongs to chassis index -1 and the rear axle to index 0. Each suspension origin is relative to its own section. An omitted axle chassis, steering or subchassis index defaults to -1, meaning main chassis, no steering linkage or no subchassis respectively. The declared `wheelbase` is 1 m. The two chassis origins are 2 m apart, so the spindle centers on the same side are 3 m apart at zero yaw.
 
 ```js
 const system = await createShaftCoupledSystem(source);
