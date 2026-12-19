@@ -30,6 +30,8 @@ pub(crate) struct MeshTree {
     pub(crate) cleanup: usize,
     // Filters at the last committed collision pass, indexed by body ID.
     pub(crate) filters: Vec<(u8, u16)>,
+    // Relative Bullet proxy IDs by body. Empty denotes insertion order.
+    pub(crate) binding_ranks: Vec<usize>,
     // Ordered setter calls made after binding, including repeated IDs.
     pub(crate) filter_edits: Vec<(usize, u8, u16)>,
     // Fixed pairs participate in cleanup and dispatch but not the solver.
@@ -83,6 +85,36 @@ impl MeshTree {
             && bodies
                 .iter()
                 .all(|b| b.family < 16 && b.mesh.as_ref().is_some_and(|m| !m.faces().is_empty()))
+    }
+
+    pub(super) fn binding_rank(&self, id: usize) -> usize {
+        self.binding_ranks.get(id).copied().unwrap_or(id)
+    }
+
+    // A new Bullet proxy ID follows every surviving proxy. Compact IDs
+    // after the pass to keep the checkpoint independent of elapsed time.
+    fn update_ranks(&mut self, existing: usize, rebound: &[usize], changes: usize) {
+        if changes != 0 {
+            let mut order = vec![NONE; existing + changes];
+            for (id, &edit) in rebound.iter().enumerate() {
+                let rank = if edit == 0 {
+                    self.binding_rank(id)
+                } else {
+                    existing + edit - 1
+                };
+                order[rank] = id;
+            }
+            self.binding_ranks.resize(existing, 0);
+            for (rank, id) in order.into_iter().filter(|&id| id != NONE).enumerate() {
+                self.binding_ranks[id] = rank;
+            }
+            if self.binding_ranks.iter().copied().eq(0..existing) {
+                self.binding_ranks.clear();
+            }
+        }
+        if !self.binding_ranks.is_empty() {
+            self.binding_ranks.extend(existing..self.leaf_count());
+        }
     }
 
     pub(crate) fn filter_changed(&self, id: usize, body: &Body) -> bool {
@@ -266,6 +298,7 @@ impl MeshTree {
             root: 0,
             path: 0,
             cleanup: 0,
+            binding_ranks: Vec::new(),
             filters: Vec::new(),
             filter_edits: Vec::new(),
             fixed_slots: Vec::new(),
@@ -288,7 +321,8 @@ impl MeshTree {
                 .iter()
                 .map(|b| (b.family, b.mask)),
         );
-        let mut rebound = vec![false; existing];
+        let mut rebound = vec![0; existing];
+        let mut changes = 0;
         enum Update {
             Set(u8, u16),
             Reconcile,
@@ -305,15 +339,16 @@ impl MeshTree {
                 Update::Set(f, m) => Some((f, m)),
                 Update::Reconcile if tree.filter_changed(id, b) => Some((b.family, b.mask)),
                 Update::Reconcile => continue,
-                Update::Pose if id < existing && rebound[id] => continue,
+                Update::Pose if id < existing && rebound[id] != 0 => continue,
                 Update::Pose => None,
             };
             let rebind = filter.is_some();
             if let Some(filter) = filter {
-                if rebound[id] {
+                if rebound[id] != 0 {
                     budget = budget.checked_sub(b.mesh.as_ref()?.faces().len())?;
                 }
-                rebound[id] = true;
+                changes += 1;
+                rebound[id] = changes;
                 tree.filters[id] = filter;
             }
             let added = id >= existing || rebind;
@@ -425,6 +460,7 @@ impl MeshTree {
             index += 1;
             !fixed
         });
+        tree.update_ranks(existing, &rebound, changes);
         tree.optimize(&mut budget)?;
         Some(tree)
     }
@@ -491,6 +527,7 @@ impl MeshTree {
             root: stack[0],
             path,
             cleanup: 0,
+            binding_ranks: Vec::new(),
             filters: Vec::new(),
             filter_edits: Vec::new(),
             fixed_slots: Vec::new(),
@@ -512,6 +549,28 @@ mod tests {
             body.mesh_sweep_radius = 1. / 32.;
             body
         })
+    }
+
+    #[test]
+    fn last_rebinding_precedes_new_leaves_and_can_restore_id_order() {
+        let mut bodies = triangles([0.; 3]).to_vec();
+        let mut previous = Vec::new();
+        let mut tree =
+            MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        bodies.push(bodies[0].clone());
+        for (edits, expected) in [
+            (&[0, 1, 0][..], &[2, 1, 0, 3][..]),
+            (&[][..], &[2, 1, 0, 3][..]),
+            (&[0, 1, 2, 3][..], &[][..]),
+        ] {
+            tree.filter_edits
+                .extend(edits.iter().map(|&id| (id, 0, u16::MAX)));
+            let mut order = Vec::new();
+            tree = MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new())
+                .unwrap();
+            assert_eq!(tree.binding_ranks, expected);
+            previous = order;
+        }
     }
 
     #[test]

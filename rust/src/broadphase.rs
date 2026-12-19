@@ -35,6 +35,12 @@ pub(crate) struct Sweep {
 }
 
 impl Sweep {
+    pub(crate) fn proxy_precedes(&self, a: usize, b: usize) -> bool {
+        self.trial_tree
+            .as_ref()
+            .map_or(a < b, |tree| tree.binding_rank(a) < tree.binding_rank(b))
+    }
+
     /// Collect pairs as (higher ID, lower ID) independently of the chosen sweep axis.
     /// Single-triangle scalar mesh contacts retain broadphase pair order.
     pub(crate) fn try_candidates(

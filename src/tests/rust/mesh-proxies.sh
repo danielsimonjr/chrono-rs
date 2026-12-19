@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Read the original Bullet pair cache before any solver can reorder contacts.
-# The squares probe prints dispatcher slots as bodyIDs/faceIDs:pointCount.
+# The squares probe prints dispatcher slots as bodyIDs/faceIDs:pointCount
+# and, for the mask change, the shared world (x,y) of each witness pair.
 # The mask probe prints mover contacts as supportID:pointCount.
 # Usage: bash src/tests/rust/mesh-proxies.sh BUILD OUT
 set -euo pipefail
@@ -242,18 +243,26 @@ void changeMask(MaskEdit edit, const char* result) {
     reportState(result);
 }
 
-void releaseSquares() {
+void releaseSquares(bool rebind) {
     MeshScene scene;
     auto first = scene.add(true, true);
     auto middle = scene.add(true, true);
-    auto last = scene.add(true, true);
+    auto last = rebind ? nullptr : scene.add(true, true);
     middle->SetPos({0, 0, 1. / 64});
-    last->SetPos({0, 0, 2. / 64});
+    if (last)
+        last->SetPos({0, 0, 2. / 64});
     auto bullet = std::static_pointer_cast<ChCollisionSystemBullet>(scene.sys.GetCollisionSystem());
+    auto world = bullet->GetBulletCollisionWorld();
+    std::vector<const cbtCollisionObject*> initial;
+    auto id = [&](const cbtCollisionObject* body) {
+        for (size_t i = 0; i < initial.size(); ++i)
+            if (initial[i] == body)
+                return i;
+        throw std::runtime_error("Unrecognized square");
+    };
     // All child AABBs overlap. The first pass allocates one manifold per
     // visit, including empty slots which have no point to identify a face.
     static std::vector<std::pair<const cbtCollisionShape*, const cbtCollisionShape*>> visits;
-    visits.clear();
     std::vector<const cbtPersistentManifold*> slots;
     auto face = [](const cbtCollisionObject* body, const cbtCollisionShape* child) {
         if (!body->getCollisionShape()->isCompound())
@@ -264,9 +273,22 @@ void releaseSquares() {
                 return i;
         throw std::runtime_error("Unknown child shape");
     };
-    auto sample = [&](const char* label) {
+    auto sample = [&](const char* label, bool allocate = false) {
+        auto previous = gCompoundCompoundChildShapePairCallback;
+        if (allocate) {
+            visits.clear();
+            slots.clear();
+            gCompoundCompoundChildShapePairCallback = [](const cbtCollisionShape* a, const cbtCollisionShape* b) {
+                visits.emplace_back(a, b);
+                return true;
+            };
+        }
         scene.sys.ComputeCollisions();
-        auto dispatcher = bullet->GetBulletCollisionWorld()->getDispatcher();
+        gCompoundCompoundChildShapePairCallback = previous;
+        if (initial.empty())
+            for (int i = 0; i < world->getNumCollisionObjects(); ++i)
+                initial.push_back(world->getCollisionObjectArray().at(i));
+        auto dispatcher = world->getDispatcher();
         if (dispatcher->getNumManifolds() != int(visits.size()))
             throw std::runtime_error("Unexpected manifold count");
         std::cout << label;
@@ -278,23 +300,34 @@ void releaseSquares() {
                 throw std::runtime_error("Dispatcher slot changed during release");
             const int a = face(m->getBody0(), visits[i].first);
             const int b = face(m->getBody1(), visits[i].second);
+            std::cout << " " << id(m->getBody0()) << id(m->getBody1()) << "/" << a << b
+                      << ":" << m->getNumContacts();
             for (int j = 0; j < m->getNumContacts(); ++j) {
                 const auto& pt = m->getContactPoint(j);
                 if (pt.m_index0 != a || pt.m_index1 != b)
                     throw std::runtime_error("Point belongs to a different triangle pair");
+                if (rebind) {
+                    const auto& p = pt.getPositionWorldOnA();
+                    const auto& q = pt.getPositionWorldOnB();
+                    if (p.x() != q.x() || p.y() != q.y())
+                        throw std::runtime_error("Expected vertically aligned witnesses");
+                    std::cout << "(" << p.x() << "," << p.y() << ")";
+                }
             }
-            std::cout << " " << m->getBody0()->getWorldArrayIndex() << m->getBody1()->getWorldArrayIndex()
-                      << "/" << a << b << ":" << m->getNumContacts();
         }
+        if (rebind)
+            std::cout << " NSC " << scene.sys.GetNumContacts();
         std::cout << "\n";
     };
-    auto previous = gCompoundCompoundChildShapePairCallback;
-    gCompoundCompoundChildShapePairCallback = [](const cbtCollisionShape* a, const cbtCollisionShape* b) {
-        visits.emplace_back(a, b);
-        return true;
-    };
-    sample("squares-fixed");
-    gCompoundCompoundChildShapePairCallback = previous;
+    if (rebind) {
+        sample("squares-before-mask", true);
+        first->GetCollisionModel()->SetFamilyMask(1);
+        sample("squares-after-mask", true);
+        middle->SetFixed(false);
+        sample("squares-after-release");
+        return;
+    }
+    sample("squares-fixed", true);
     last->SetFixed(false);
     sample("squares-released-2");
     first->SetFixed(false);
@@ -318,7 +351,8 @@ int main() {
     changeMask(MaskEdit::FirstThenSecond, "mask-edit-01");
     changeMask(MaskEdit::SecondThenFirst, "mask-edit-10");
     changeMask(MaskEdit::Toggle, "mask-toggle");
-    releaseSquares();
+    releaseSquares(false);
+    releaseSquares(true);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -isystem "$eigen" \
@@ -360,4 +394,7 @@ squares-fixed 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02
 squares-released-2 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 squares-released-2-0 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 squares-released-all 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
+squares-before-mask 01/11:1(1,1) 01/01:0 01/10:2(1,0)(0,1) 01/00:3(0,0)(1,0)(0,1) NSC 0
+squares-after-mask 10/11:1(1,1) 10/01:2(1,0)(0,1) 10/10:0 10/00:3(0,0)(1,0)(0,1) NSC 0
+squares-after-release 10/11:1(1,1) 10/01:2(1,0)(0,1) 10/10:0 10/00:3(0,0)(1,0)(0,1) NSC 6
 EXPECTED

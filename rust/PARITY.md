@@ -511,8 +511,19 @@ Wasm check all three C++ sequences, including a checkpoint between
 calls. The optional `MF02` section records each setter invocation on a
 bound proxy. Direct Rust field edits only provide final values and are
 reconciled by body ID after the recorded setters. Rebinding uses the pose
-at query time. Compound rebind order and changes to the edited proxy’s
-pose between calls still need C++ comparison.
+at query time. Changing a proxy’s pose
+between calls still needs C++ comparison.
+
+For two fixed unit squares at z = 0 and 1/64 m, setting body 0’s mask
+to 1 makes body 1 the older proxy. Bullet dispatches it first. In
+ascending body ID coordinates the face order changes from 11, 01, 10,
+00 to 11, 10, 01, 00. The corresponding point counts change from
+1, 0, 2, 3 to 1, 2, 0, 3. Both ports retain this order after restoring
+and releasing body 1. They report the six XY positions from
+`mesh-proxies.sh` in order. The optional `MB01` checkpoint section
+stores the relative proxy creation ranks when they differ from body ID
+order. Older readers reject this section. Without it, the reader assumes
+body ID order. Larger compound pairs still need a C++ rebinding probe.
 
 On initial insertion, each mesh proxy queries the tree before the next
 leaf enters it. For three identical triangle bounds at heights 0, 1/64

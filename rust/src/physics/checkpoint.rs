@@ -60,6 +60,7 @@ const FIXED_MESH_TREE_TAG: [u8; 4] = *b"MT02";
 const PARTIAL_MESH_TREE_TAG: [u8; 4] = *b"MT03";
 const MESH_FILTER_TAG: [u8; 4] = *b"MF01";
 const MESH_FILTER_EDITS_TAG: [u8; 4] = *b"MF02";
+const MESH_BINDING_TAG: [u8; 4] = *b"MB01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -896,7 +897,46 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
             write_filter(w, entry)?;
         }
     }
+    // Binding ranks describe the committed tree, before any queued edits
+    // or newly appended bodies are processed. Omission means body ID order.
+    if !tree.binding_ranks.is_empty() {
+        validate_binding_ranks(tree)?;
+        for byte in MESH_BINDING_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(tree.binding_ranks.len())?;
+        for &rank in &tree.binding_ranks {
+            w.usize(rank)?;
+        }
+    }
     Some(())
+}
+
+fn validate_binding_ranks(tree: &MeshTree) -> Option<()> {
+    let count = tree.leaf_count();
+    if tree.binding_ranks.len() != count || tree.binding_ranks.iter().copied().eq(0..count) {
+        return None;
+    }
+    let mut seen = vec![false; count];
+    for &rank in &tree.binding_ranks {
+        if std::mem::replace(seen.get_mut(rank)?, true) {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn read_mesh_bindings(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let tree = system.sweep.mesh_tree.as_mut()?;
+    let count = r.count(4)?;
+    if count != tree.leaf_count() {
+        return None;
+    }
+    tree.binding_ranks.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        tree.binding_ranks.push(r.usize()?);
+    }
+    validate_binding_ranks(tree)
 }
 
 fn write_filter(w: &mut Writer, (id, family, mask): (usize, u8, u16)) -> Option<()> {
@@ -1739,6 +1779,7 @@ impl System {
             PARTIAL_MESH_TREE_TAG,
             MESH_FILTER_TAG,
             MESH_FILTER_EDITS_TAG,
+            MESH_BINDING_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -2023,6 +2064,7 @@ impl System {
                 }
                 MESH_FILTER_TAG => read_mesh_filters(&mut r, &mut system)?,
                 MESH_FILTER_EDITS_TAG => read_mesh_filter_edits(&mut r, &mut system)?,
+                MESH_BINDING_TAG => read_mesh_bindings(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -4065,6 +4107,86 @@ mod tests {
             append(&partial, &vec![same; MeshTree::MAX_FILTER_EDITS + 1]),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    fn append_binding_ranks(base: &[u8], count: usize, ranks: &[usize]) -> Vec<u8> {
+        let mut w = append_to_checkpoint(base);
+        for byte in MESH_BINDING_TAG {
+            w.u8(byte).unwrap();
+        }
+        w.usize(count).unwrap();
+        for &rank in ranks {
+            w.usize(rank).unwrap();
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn binding_ranks_follow_filter_edits_and_ignore_pending_appends() {
+        for partial in [false, true] {
+            let mut world = fixed_proxy_scene();
+            if partial {
+                world.add_body(world.body(0).unwrap().clone());
+            }
+            let edits = vec![(2, 0, 0), (2, 0, u16::MAX)];
+            world.sweep.mesh_tree.as_mut().unwrap().filter_edits = edits.clone();
+            let base = world.checkpoint().unwrap();
+            let ranks = vec![2, 0, 3, 1];
+            world.sweep.mesh_tree.as_mut().unwrap().binding_ranks = ranks.clone();
+            let saved = world.checkpoint().unwrap();
+            assert_eq!(saved, append_binding_ranks(&base, 4, &ranks));
+            let mut restored = System::from_checkpoint(&saved).unwrap();
+            let tree = restored.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(tree.binding_ranks, ranks);
+            assert_eq!(tree.filter_edits, edits);
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            restored
+                .sweep
+                .mesh_tree
+                .as_mut()
+                .unwrap()
+                .binding_ranks
+                .clear();
+            assert_eq!(restored.checkpoint().unwrap(), base);
+        }
+    }
+
+    #[test]
+    fn binding_ranks_require_nonidentity_permutation_of_bound_leaves() {
+        for partial in [false, true] {
+            let mut world = fixed_proxy_scene();
+            if partial {
+                world.add_body(world.body(0).unwrap().clone());
+            }
+            let base = world.checkpoint().unwrap();
+            let valid = [1, 0, 2, 3];
+            let saved = append_binding_ranks(&base, 4, &valid);
+            assert!(System::from_checkpoint(&saved).is_some());
+            for ranks in [
+                vec![0, 1, 2, 3],
+                vec![1, 0, 2],
+                vec![1, 0, 2, 3, 4],
+                vec![1, 0, 2, 1],
+                vec![1, 0, 2, 4],
+            ] {
+                let bytes = append_binding_ranks(&base, ranks.len(), &ranks);
+                assert!(System::from_checkpoint(&bytes).is_none());
+                world.sweep.mesh_tree.as_mut().unwrap().binding_ranks = ranks;
+                assert!(world.checkpoint().is_none());
+            }
+            world.sweep.mesh_tree = None;
+            let missing = world.checkpoint().unwrap();
+            for bytes in [
+                append_binding_ranks(&missing, 4, &valid),
+                append_binding_ranks(&saved, 4, &valid),
+                append_binding_ranks(&base, 0, &[]),
+                append_binding_ranks(&base, 4, &valid[..3]),
+                append_binding_ranks(&base, u32::MAX as usize, &valid),
+                append_filters(&saved, MESH_FILTER_EDITS_TAG, &[(0, 0, 0)]),
+            ] {
+                assert!(System::from_checkpoint(&bytes).is_none());
+            }
         }
     }
 

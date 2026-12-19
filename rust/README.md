@@ -174,6 +174,7 @@ For scalar mesh contacts with `bb-contact`, checkpoints also preserve the order 
 
 | Section | What it preserves |
 | --- | --- |
+| `MB01` | Relative proxy creation order after a collision filter change. Omitted when body IDs already give that order. Older readers reject this optional section. |
 | `MF02` | Ordered filter setter calls for bound mesh proxies, including repeated body IDs. Older readers reject this optional section. |
 | `MF01` | Previous family and mask for bound mesh proxies whose filter has changed since the last accepted step. Older readers reject this optional section. |
 | `MT03` | The previous tree and fixed slots when mesh bodies have been added since the last collision pass. The next pass inserts the pending bodies in ID order. |

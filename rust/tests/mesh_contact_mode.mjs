@@ -868,7 +868,7 @@ for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {
 
 // Fixed compounds keep dispatcher slots even while neither body can move.
 // Child IDs encode the two face indices in ascending body ID order.
-{
+for (const count of [2, 3]) {
     const world = await createSystem(module, [0, 0, 0]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
@@ -877,16 +877,16 @@ for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {
         vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
         triangles: [[0, 1, 2], [1, 3, 2]], sweepRadius: 1 / 32,
     };
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < count; i++) {
         const id = world.addBody({ mesh, position: [0, 0, i / 64], fixed: true });
         world.setCollisionEnvelope(id, 0);
     }
-    function checkCompoundOrder(pairs) {
+    function checkCompoundOrder(pairs, children = [3, 1, 2, 0]) {
         checkProxyOrder(world, "MD01", pairs);
         const bytes = Buffer.from(world.checkpoint());
         const at = bytes.indexOf("MD02");
         assert.ok(at >= 0);
-        const expected = pairs.flatMap(([a, b]) => [3, 1, 2, 0].map(child => [a, b, child]));
+        const expected = pairs.flatMap(([a, b]) => children.map(child => [a, b, child]));
         assert.equal(bytes.readUInt32LE(at + 4), expected.length);
         const slots = expected.map((_, i) => {
             const start = at + 8 + 9 * i;
@@ -896,6 +896,22 @@ for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {
     }
     world.step(1 / 256);
     assert.equal(world.contacts().length, 0);
+    if (count === 2) {
+        checkCompoundOrder([[0, 1]]);
+        world.setCollisionFilter(0, 0, 1);
+        world.step(1 / 256);
+        assert.equal(world.contacts().length, 0);
+        assert.ok(Buffer.from(world.checkpoint()).includes("MB01"));
+        // Bullet now dispatches body 1 first. Stored face IDs stay
+        // relative to the original body IDs across checkpoint restores.
+        checkCompoundOrder([[0, 1]], [3, 2, 1, 0]);
+        world.setFixed(1, false);
+        const xy = world.contacts().map(hit => hit.pointA.slice(0, 2));
+        assert.deepEqual(xy, [[1, 1], [1, 0], [0, 1], [0, 0], [1, 0], [0, 1]]);
+        world.step(1 / 256);
+        checkCompoundOrder([[1, 0]], [3, 2, 1, 0]);
+        continue;
+    }
     checkCompoundOrder([[0, 1], [1, 2], [0, 2]]);
     world.setFixed(2, false);
     const released = [[0, 1], [2, 1], [2, 0]];

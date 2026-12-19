@@ -169,7 +169,16 @@ pub(super) fn detect(
                 };
                 let ra = first.mesh_sweep_radius + ea;
                 let rb = second.mesh_sweep_radius + eb;
-                let swap = scalar && (mesh.faces().len() == 1 || other.faces().len() > 1);
+                // Equal shape classes dispatch in proxy creation order.
+                // Rebinding can make the higher body ID the older proxy.
+                let compounds = (mesh.faces().len() > 1, other.faces().len() > 1);
+                let swap = scalar
+                    && match compounds {
+                        (false, true) => true,
+                        (true, false) => false,
+                        _ => candidates.proxy_precedes(b, a),
+                    };
+                let reverse_history = scalar && compounds == (true, true) && !swap;
                 let margins_a = [ea as f32, first.mesh_sweep_radius as f32];
                 let margins_b = [eb as f32, second.mesh_sweep_radius as f32];
                 let persistent = mesh.faces().len() > 1 || other.faces().len() > 1;
@@ -180,6 +189,13 @@ pub(super) fn detect(
                         .cloned()
                         .unwrap_or_default()
                 });
+                // Cache and checkpoint child IDs always use ascending
+                // body order, regardless of the narrow-phase orientation.
+                if reverse_history {
+                    if let Some(state) = &mut history {
+                        state.transpose_compounds();
+                    }
+                }
                 counts.clear();
                 let contacts = if swap {
                     other.mesh_pair_query(
@@ -201,6 +217,11 @@ pub(super) fn detect(
                     )
                 }
                 .ok_or(Error::InvalidBody)?;
+                if reverse_history {
+                    if let Some(state) = &mut history {
+                        state.transpose_compounds();
+                    }
+                }
                 if let Some(state) = history.filter(|state| {
                     !state.order.is_empty()
                         || !state.single.is_empty()
@@ -350,8 +371,7 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
 
-    #[test]
-    fn fixed_compounds_retain_children_without_solver_hits() {
+    fn fixed_squares(count: usize) -> crate::physics::System {
         use crate::{
             geometry::CollisionMesh,
             joints::Solver,
@@ -373,7 +393,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        for i in 0..3 {
+        for i in 0..count {
             let mut body = Body::new(1., Vec3::Z * (i as f64 / 64.)).unwrap();
             body.fixed = true;
             body.mesh = Some(mesh.clone());
@@ -382,6 +402,49 @@ mod tests {
         }
         world.step(1. / 256.).unwrap();
         assert!(world.contacts().unwrap().is_empty());
+        world
+    }
+
+    #[test]
+    fn rebound_compounds_keep_canonical_child_indices() {
+        use crate::physics::System;
+        let mut world = fixed_squares(2);
+        assert_eq!(world.child_pairs[&(0, 1)].order, [3, 1, 2, 0]);
+        assert!(world.set_collision_filter(0, 0, 1));
+        world.step(1. / 256.).unwrap();
+        assert!(world.contacts().unwrap().is_empty());
+        let state = &world.child_pairs[&(0, 1)];
+        assert_eq!(state.order, [3, 2, 1, 0]);
+        let counts: Vec<_> = state
+            .order
+            .iter()
+            .map(|&id| state.manifolds[id as usize].points().len())
+            .collect();
+        assert_eq!(counts, [1, 2, 0, 3]);
+        let saved = world.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        for scene in [&mut world, &mut replay] {
+            scene.body_mut(1).unwrap().fixed = false;
+            let hits = scene.contacts().unwrap();
+            let xy: Vec<_> = hits
+                .iter()
+                .map(|h| (h.contact.point_a.x, h.contact.point_a.y))
+                .collect();
+            assert_eq!(
+                xy,
+                [(1., 1.), (1., 0.), (0., 1.), (0., 0.), (1., 0.), (0., 1.)]
+            );
+            scene.step(1. / 256.).unwrap();
+            assert_eq!(scene.child_pairs[&(0, 1)].order, [3, 2, 1, 0]);
+        }
+        assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn fixed_compounds_retain_children_without_solver_hits() {
+        use crate::physics::System;
+        let mut world = fixed_squares(3);
         assert_eq!(world.child_pairs.len(), 3);
         assert_eq!(world.sweep.dispatch_order, [(0, 1), (1, 2), (0, 2)]);
         assert_eq!(world.sweep.manifold_order.len(), 12);

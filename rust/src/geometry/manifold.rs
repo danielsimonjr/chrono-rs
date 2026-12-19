@@ -139,6 +139,16 @@ pub struct ContactManifold {
 }
 
 impl ContactManifold {
+    /// Change which collider owns each local frame without refreshing the
+    /// stored separations or disturbing the order of the contact points.
+    pub(super) fn reverse_pair(&mut self) {
+        for contact in &mut self.points {
+            let point = &mut contact.point;
+            std::mem::swap(&mut point.local_a, &mut point.local_b);
+            point.normal_on_b = -point.normal_on_b;
+        }
+    }
+
     /// Restore up to four contacts, rounding each component to scalar precision.
     pub fn from_points(points: &[CachedContact]) -> Option<Self> {
         if points.len() > 4 {
