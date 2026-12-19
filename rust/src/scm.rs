@@ -1,7 +1,8 @@
 //! Rigid bodies on a finite, Z-up Soil Contact Model grid.
 //! Combines the SCM ray and force kernels with the four-connected contact
 //! patches of SCMLoader. Each selected body uses its collision primitive or
-//! a local triangle mesh. Soil properties are uniform. No bulldozing.
+//! a local triangle mesh. Use [SoilMap] for position-dependent parameters.
+//! Bulldozing is not modeled.
 //!
 //! Configure a flat [Grid] or use [Grid::from_heights], [Grid::from_height_map]
 //! or [Grid::from_mesh] for uneven ground. Call [Grid::add_body] for each participant, then
@@ -26,6 +27,38 @@ use std::{collections::BTreeMap, ops::Range};
 
 const MAX_NODES: usize = 1 << 18;
 const MAX_TESTS: usize = 1 << 24;
+
+/// Soil parameters sampled on the SCM lattice. Each index selects a full
+/// parameter record, starting with zero. Store indices in rows from low to
+/// high Y, with X increasing fastest. Multiple soils can share a contact patch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoilMap {
+    soils: Vec<Soil>,
+    indices: Vec<usize>,
+}
+
+impl SoilMap {
+    /// Accept up to 262,144 soils and 262,144 node indices. Every soil
+    /// must be valid, including records which are currently unused.
+    pub fn new(soils: Vec<Soil>, indices: Vec<usize>) -> Option<Self> {
+        if !(1..=MAX_NODES).contains(&soils.len())
+            || !(1..=MAX_NODES).contains(&indices.len())
+            || !soils.iter().all(Soil::valid)
+            || indices.iter().any(|&i| i >= soils.len())
+        {
+            return None;
+        }
+        Some(Self { soils, indices })
+    }
+
+    pub fn soils(&self) -> &[Soil] {
+        &self.soils
+    }
+
+    pub fn indices(&self) -> &[usize] {
+        &self.indices
+    }
+}
 
 /// Optional contactable material. Blend the material and soil shear stresses
 /// in proportion to the fraction of the nominal patch covered by the material.
@@ -122,6 +155,7 @@ pub struct Grid {
     rows: usize,
     spacing: f64,
     soil: Soil,
+    soil_map: Option<SoilMap>,
     // World-space starting levels. None preserves Chrono's flat-patch
     // behavior, which always returns +Z even after a rut has formed.
     initial: Option<Vec<f64>>,
@@ -174,6 +208,7 @@ impl Grid {
             rows,
             spacing,
             soil,
+            soil_map: None,
             initial: None,
             colliders: BTreeMap::new(),
             vertices: 0,
@@ -183,6 +218,38 @@ impl Grid {
                 ..State::default()
             },
         })
+    }
+
+    /// Set the soil for subsequent steps, retaining all node history and
+    /// last-step diagnostics. A map needs exactly one index per node.
+    /// Pass None to return to the original uniform soil.
+    pub fn set_soil_map(&mut self, map: Option<SoilMap>) -> bool {
+        if map
+            .as_ref()
+            .is_some_and(|m| m.indices.len() != self.state.cells.len())
+        {
+            return false;
+        }
+        self.soil_map = map;
+        true
+    }
+
+    pub fn soil_map(&self) -> Option<&SoilMap> {
+        self.soil_map.as_ref()
+    }
+
+    fn node_soil(&self, i: usize) -> &Soil {
+        match &self.soil_map {
+            Some(map) => &map.soils[map.indices[i]],
+            None => &self.soil,
+        }
+    }
+
+    /// Configured parameters before the contact law floors elastic
+    /// stiffness at the Bekker frictional modulus.
+    pub fn soil_at(&self, column: usize, row: usize) -> Option<Soil> {
+        (column < self.columns && row < self.rows)
+            .then(|| *self.node_soil(row * self.columns + column))
     }
 
     /// Select a body once. A mesh replaces its primitive for SCM only.
@@ -352,7 +419,9 @@ impl Grid {
                 patch_area: patch.area,
                 patch_perimeter: patch.perimeter,
             };
-            let mut stress = cell.history.step(&self.soil, contact, dt).ok()?;
+            // SCMLoader selects the soil after grouping connected hits.
+            // Neighbors across a soil boundary still share the patch width.
+            let mut stress = cell.history.step(self.node_soil(i), contact, dt).ok()?;
             if let Some(m) = self.colliders[&hit.body].material {
                 stress.shear = m.blend(stress, cell.history.shear_displacement);
                 if !stress.shear.is_finite() {

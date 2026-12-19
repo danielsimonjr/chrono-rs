@@ -3,7 +3,7 @@
 //! in src/chrono_vehicle/terrain/SCMTerrain.cpp. The caller supplies the
 //! contact patch geometry and kinematics. See [crate::scm] for rigid body contact on a grid.
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq)]
 pub struct Soil {
     /// Bekker frictional modulus.
     pub k_phi: f64,

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     math::Vec3,
-    scm::{Grid, HeightMap, Material, Mesh, Surface},
+    scm::{Grid, HeightMap, Material, Mesh, SoilMap, Surface},
     soil::Soil,
     surface::TriangleMesh,
 };
@@ -19,6 +19,45 @@ fn take<const N: usize>(data: &mut &[f64]) -> Option<[f64; N]> {
     let (values, rest) = data.split_first_chunk()?;
     *data = rest;
     Some(*values)
+}
+
+fn read_soil(data: &mut &[f64]) -> Option<Soil> {
+    let [k_phi, k_c, n, cohesion, friction_deg, janosi, elastic, damping] = take(data)?;
+    Some(Soil {
+        k_phi,
+        k_c,
+        n,
+        cohesion,
+        friction_deg,
+        janosi,
+        elastic,
+        damping,
+    })
+}
+
+// Number of soils, eight coefficients per soil, then one palette index
+// per node. The grid checks the exact number of nodes after projection.
+fn read_soil_map(mut data: &[f64]) -> Option<SoilMap> {
+    let [count] = take(&mut data)?;
+    let count = index(count)?;
+    if !(1..=262_144).contains(&count) {
+        return None;
+    }
+    let nodes = data.len().checked_sub(count * 8)?;
+    if !(1..=262_144).contains(&nodes) {
+        return None;
+    }
+    let mut soils = Vec::new();
+    soils.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        soils.push(read_soil(&mut data)?);
+    }
+    let mut indices = Vec::new();
+    indices.try_reserve_exact(nodes).ok()?;
+    for &id in data {
+        indices.push(index(id)?);
+    }
+    SoilMap::new(soils, indices)
 }
 
 struct Geometry {
@@ -60,23 +99,14 @@ enum Elevation<'a> {
 // Optional terrain geometry precedes all bodies. Each body supplies its ID,
 // mesh sizes, margin and material flag, then the optional four material
 // parameters followed by local vertices and triangle indices.
-// Explicit heights follow all body records. Image pixels use INPUT bytes.
+// The optional soil map follows all bodies. Explicit heights come last.
+// Image pixels use INPUT bytes.
 fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid> {
     let [x, y, z, spacing] = take(&mut data)?;
-    let [k_phi, k_c, n, cohesion, friction_deg, janosi, elastic, damping] = take(&mut data)?;
+    let soil = read_soil(&mut data)?;
     if count == 0 || data.len() / 5 < count || !data.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let soil = Soil {
-        k_phi,
-        k_c,
-        n,
-        cohesion,
-        friction_deg,
-        janosi,
-        elastic,
-        damping,
-    };
     let origin = Vec3::new(x, y, z);
     let mut grid = match elevation {
         Elevation::Flat(columns, rows) => Grid::new(origin, columns, rows, spacing, soil)?,
@@ -119,7 +149,10 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
         };
         grid.add_body(index(id)?, shape, material)?;
     }
-    data.is_empty().then_some(grid)
+    if !data.is_empty() && !grid.set_soil_map(Some(read_soil_map(data)?)) {
+        return None;
+    }
+    Some(grid)
 }
 
 fn set_grid(count: usize, elevation: Elevation<'_>) -> bool {
@@ -179,6 +212,42 @@ pub extern "C" fn scm_set_terrain_mesh(
 #[no_mangle]
 pub extern "C" fn scm_clear() -> bool {
     WORLD.with_borrow_mut(|world| world.set_scm(None))
+}
+
+#[no_mangle]
+pub extern "C" fn scm_set_soil_map(present: bool) -> bool {
+    let map = if present {
+        let Some(map) = DATA.with_borrow(|data| read_soil_map(data)) else {
+            return false;
+        };
+        Some(map)
+    } else {
+        None
+    };
+    WORLD.with_borrow_mut(|world| world.set_scm_soil_map(map))
+}
+
+#[no_mangle]
+pub extern "C" fn scm_soil(column: usize, row: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(soil) = world.scm().and_then(|grid| grid.soil_at(column, row)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                soil.k_phi,
+                soil.k_c,
+                soil.n,
+                soil.cohesion,
+                soil.friction_deg,
+                soil.janosi,
+                soil.elastic,
+                soil.damping,
+            ]);
+            out.len()
+        })
+    })
 }
 
 #[no_mangle]

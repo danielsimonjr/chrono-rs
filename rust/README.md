@@ -20,6 +20,7 @@ node rust/tests/image.mjs
 node rust/tests/scm.mjs
 node rust/tests/scm_heights.mjs
 node rust/tests/scm_terrain.mjs
+node rust/tests/scm_soil_map.mjs
 node rust/tests/particles.mjs
 node rust/tests/fluid_options.mjs
 node rust/tests/fluid_shifting.mjs
@@ -2549,13 +2550,49 @@ After 0.2 s the skid has moved about 0.295 m. The probe at (0.02, −0.02) m has
 - `scmStats()` counts hit nodes, patches and nodes passing the unilateral contact test. `scmNode(column, row)` returns `level`, `plasticSinkage`, `yieldPressure`, `shearDisplacement`, `pressure`, blended `shear`, `elasticSinkage`, `plasticFlow` and the active `body` or `null`. The solver uses the previous surface height for contact speed and torque. Zero tangential speed gives zero tangential force even with accumulated shear.
 - `scmLoad(id)` returns force in N and torque about the body centre in N·m, both in world axes. Fixed supports report loads too. These loads are separate from `contactLoad`. Rigid collision masks do not change SCM participation. Other loads, including Fiala tire forces, still apply independently. Avoid supporting a wheel twice.
 - A failed step preserves the previous state and loads. Checkpoints include geometry and node history. The next successful step recomputes stresses, contact IDs, loads and counts. `setScm(null)` removes the grid. Installing a new grid starts with fresh history.
-- Limits per grid are 262,144 nodes, 262,144 bodies, 262,144 mesh vertices, 262,144 triangles and 16,777,216 projected node tests per step. Exceeding the work limit rejects the step. This model uses a uniform soil and a stationary lattice. Moving domains, bulldozing and deformable contacting bodies remain outside its scope.
+- Limits per grid are 262,144 nodes, 262,144 bodies, 262,144 mesh vertices, 262,144 triangles and 16,777,216 projected node tests per step. Exceeding the work limit rejects the step. The stationary grid uses a uniform soil by default. Moving domains, bulldozing and deformable contacting bodies remain outside its scope.
 
 In Rust, construct `scm::Grid::new(origin, columns, rows, spacing, soil)`, call `add_body(id, mesh, material)` with optional `scm::Mesh` and `scm::Material`, then `world.set_scm(Some(grid))`. Use `world.scm()` and `world.scm_load(id)` to read committed results. Run the skid example and continue its midpoint checkpoint in native Rust from the repository root with a release Wasm build and unused output filenames.
 
 ```sh
 node rust/web/scm.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm scm.bin > scm.csv
 cargo run --locked --example scm -- scm.bin scm.csv
+```
+
+#### Soil properties by location
+
+A single patch can span several soil types. In this example the lower two rows each support 12 N and the upper row supports 3 N. All nine nodes belong to one patch. The unequal pressures produce a total force of [0, 0, 27] N and a torque of [−1.125, 0, 0] N·m about the plate center.
+
+```js
+const dirt = await createSystem(source);
+const soilPlate = dirt.addBody({ fixed: true, box: [0.375, 0.375, 0.125] });
+dirt.setScm({
+    origin: [-0.125, -0.125, 0], columns: 3, rows: 3, spacing: 0.125,
+    bodies: [soilPlate],
+    soilMap: {
+        soils: [{ kPhi: 4096, n: 1 }, { kPhi: 1024, n: 1 }],
+        indices: [0, 0, 0, 0, 0, 0, 1, 1, 1],
+    },
+});
+dirt.step(0.001);
+const soilLoad = dirt.scmLoad(soilPlate);
+const softSoil = dirt.scmSoil(1, 2);
+const soilPatches = dirt.scmStats().patches;
+```
+
+Use `soilMap` on a flat, height-array, image or triangle-mesh grid. Supply a table of 1 to 262,144 `soils` and one zero-based index per node. The first row is at the lowest Y, and X increases fastest. Each record uses the same fields and defaults as `soil`. Omitted fields use the library defaults independently of the grid's base soil. The solver uses the entire connected patch to compute its width, then applies each node's soil law and any body material blend. As on a uniform grid, the elastic stiffness used by the solver is at least `kPhi`.
+
+- Read the configured coefficients with `scmSoil(column, row)`. For a grid derived from a mesh, use `scmGrid()` to get the actual dimensions before assigning a map.
+- Call `setScmSoilMap({ soils, indices })` between steps to change the map. Pass `null` to restore the base `soil`. These calls retain deformation, yield pressure, shear history and the last step's loads. Invalid maps leave the grid untouched. Installing a new grid with `setScm` resets the history.
+- Maps sample the terrain nodes. Chrono's general callback can also depend on the exact contact point and simulation state. Update the table between steps for changing conditions. The Rust and Wasm solvers make no host callback during a step.
+- In Rust, pass the result of `scm::SoilMap::new(soils, indices)` after checking for invalid input. Use `grid.set_soil_map(Some(map))` before installation or `world.set_scm_soil_map(Some(map))` afterward. Read `grid.soil_at(column, row)`. Pass `None` to clear the map.
+- Checkpoints include the table, indices and base soil. Older binaries reject checkpoints that contain a soil map. Uniform grids retain their existing format.
+
+The split-soil example uses both parameter sets from Chrono's rigid-tire demo. A prismatic guide holds a 500 kg skid at 2 mm penetration as it moves toward negative Y. Halfway through the run, the contact patch straddles the boundary. The vertical reaction is about 2,246 N and the moment about X is −122.63 N·m. Use fresh output names to compare the Wasm run and its midpoint checkpoint against native Rust.
+
+```sh
+node rust/web/split-soil.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm split-soil.bin > split-soil.csv
+cargo run --locked --example split_soil -- split-soil.bin split-soil.csv
 ```
 
 #### Triangle meshes as terrain
@@ -2683,7 +2720,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, terrain meshes, height maps and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, spatial soil maps, terrain meshes, height maps and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 

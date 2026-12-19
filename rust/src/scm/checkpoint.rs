@@ -1,7 +1,12 @@
 //! SCM section of a rigid system checkpoint. Save persistent soil history
 //! in grid order. The next contact evaluation rebuilds stress and hit data.
+//!
+//! An optional spatial soil map follows the grid parameters. Two zero u32s
+//! (an invalid empty height map in older archives) introduce a counted table
+//! of eight-f64 soils and a counted array of u32 indices in grid order.
+//! The original optional height map and collider records follow unchanged.
 
-use super::{Cell, Grid, Material, Mesh, MAX_NODES};
+use super::{Cell, Grid, Material, Mesh, SoilMap, MAX_NODES};
 use crate::{
     archive::{Reader, Writer},
     soil::{Node, Soil},
@@ -21,6 +26,51 @@ fn valid(cell: &Cell, initial: f64) -> bool {
     cell.level <= initial
         && cell.history.yield_pressure >= 0.
         && cell.history.shear_displacement >= 0.
+}
+
+fn write_soil(w: &mut Writer, soil: &Soil) -> Option<()> {
+    w.f64(soil.k_phi)?;
+    w.f64(soil.k_c)?;
+    w.f64(soil.n)?;
+    w.f64(soil.cohesion)?;
+    w.f64(soil.friction_deg)?;
+    w.f64(soil.janosi)?;
+    w.f64(soil.elastic)?;
+    w.f64(soil.damping)
+}
+
+fn read_soil(r: &mut Reader<'_>) -> Option<Soil> {
+    Some(Soil {
+        k_phi: r.f64()?,
+        k_c: r.f64()?,
+        n: r.f64()?,
+        cohesion: r.f64()?,
+        friction_deg: r.f64()?,
+        janosi: r.f64()?,
+        elastic: r.f64()?,
+        damping: r.f64()?,
+    })
+}
+
+fn read_soil_map(r: &mut Reader<'_>, nodes: usize) -> Option<SoilMap> {
+    let count = r.count(8 * 8)?;
+    if !(1..=MAX_NODES).contains(&count) {
+        return None;
+    }
+    let mut soils = Vec::new();
+    soils.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        soils.push(read_soil(r)?);
+    }
+    if r.count(4)? != nodes {
+        return None;
+    }
+    let mut indices = Vec::new();
+    indices.try_reserve_exact(nodes).ok()?;
+    for _ in 0..nodes {
+        indices.push(r.usize()?);
+    }
+    SoilMap::new(soils, indices)
 }
 
 fn read_mesh(r: &mut Reader<'_>) -> Option<Mesh> {
@@ -52,14 +102,7 @@ impl Grid {
         w.usize(self.columns)?;
         w.usize(self.rows)?;
         w.f64(self.spacing)?;
-        w.f64(self.soil.k_phi)?;
-        w.f64(self.soil.k_c)?;
-        w.f64(self.soil.n)?;
-        w.f64(self.soil.cohesion)?;
-        w.f64(self.soil.friction_deg)?;
-        w.f64(self.soil.janosi)?;
-        w.f64(self.soil.elastic)?;
-        w.f64(self.soil.damping)
+        write_soil(w, &self.soil)
     }
 
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
@@ -69,6 +112,21 @@ impl Grid {
             return None;
         }
         self.write_parameters(w)?;
+        if let Some(map) = &self.soil_map {
+            if map.indices.len() != self.state.cells.len() {
+                return None;
+            }
+            w.usize(0)?;
+            w.usize(0)?;
+            w.usize(map.soils.len())?;
+            for soil in &map.soils {
+                write_soil(w, soil)?;
+            }
+            w.usize(map.indices.len())?;
+            for &index in &map.indices {
+                w.usize(index)?;
+            }
+        }
         // A flat grid always starts with a positive collider count. A zero
         // introduces a single dense map, followed by the usual count. Save
         // world levels directly to avoid rounding through origin-relative Z.
@@ -132,22 +190,33 @@ impl Grid {
         let columns = r.usize()?;
         let rows = r.usize()?;
         let spacing = r.f64()?;
-        let soil = Soil {
-            k_phi: r.f64()?,
-            k_c: r.f64()?,
-            n: r.f64()?,
-            cohesion: r.f64()?,
-            friction_deg: r.f64()?,
-            janosi: r.f64()?,
-            elastic: r.f64()?,
-            damping: r.f64()?,
-        };
-        // The smallest collider stores its body ID and two presence flags.
-        let mut count = r.count(4 + 2)?;
+        let soil = read_soil(r)?;
+        let nodes = columns.checked_mul(rows)?;
+        if !(1..=MAX_NODES).contains(&nodes) {
+            return None;
+        }
+        let mut soil_map = None;
         let mut levels = None;
-        if count == 0 {
+        // Only a single soil table followed by a single height map is legal.
+        // Either or both may be omitted. Each collider requires at least an
+        // ID and two presence flags.
+        let count = loop {
+            let count = r.count(4 + 2)?;
+            if count != 0 {
+                break count;
+            }
+            if levels.is_some() {
+                return None;
+            }
             let n = r.count(8)?;
-            if !(1..=MAX_NODES).contains(&n) || n != columns.checked_mul(rows)? {
+            if n == 0 {
+                if soil_map.is_some() {
+                    return None;
+                }
+                soil_map = Some(read_soil_map(r, nodes)?);
+                continue;
+            }
+            if n != nodes {
                 return None;
             }
             let mut map = Vec::new();
@@ -156,14 +225,16 @@ impl Grid {
                 map.push(r.f64()?);
             }
             levels = Some(map);
-            count = r.count(4 + 2)?;
-        }
-        if !(1..=MAX_NODES).contains(&count) {
+        };
+        if count > MAX_NODES {
             return None;
         }
         let mut grid = Self::new(origin, columns, rows, spacing, soil)?;
         if let Some(levels) = levels {
             grid = grid.with_initial_levels(levels)?;
+        }
+        if !grid.set_soil_map(soil_map) {
+            return None;
         }
         let mut previous = None;
         for _ in 0..count {
@@ -308,6 +379,83 @@ mod tests {
     }
 
     #[test]
+    fn soil_table_preserves_order_unused_entries_and_default_soil() {
+        let mut g = grid();
+        g.add_body(4, None, None).unwrap();
+        let old = save(&g).unwrap();
+        let soft = Soil {
+            k_phi: 345.,
+            k_c: 6.,
+            n: 1.2,
+            cohesion: 42.,
+            friction_deg: 23.,
+            janosi: 0.095,
+            elastic: 7900.,
+            damping: 9.,
+        };
+        let map = SoilMap::new(
+            vec![soft, Soil::default(), soft],
+            vec![1, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0],
+        )
+        .unwrap();
+        assert!(g.set_soil_map(Some(map)));
+        let bytes = save(&g).unwrap();
+        assert_eq!(bytes.len(), old.len() + 4 * 4 + 3 * 64 + 12 * 4);
+        let mut restored = load(&bytes).unwrap();
+        assert_eq!(restored.soil_at(0, 1).unwrap().k_phi, Soil::default().k_phi);
+        assert_eq!(restored.soil_at(1, 0).unwrap().k_phi, soft.k_phi);
+        assert_eq!(restored.soil_at(1, 0).unwrap().damping, soft.damping);
+        assert_eq!(save(&restored).unwrap(), bytes);
+        assert!(restored.set_soil_map(None));
+        assert_eq!(save(&restored).unwrap(), old);
+    }
+
+    #[test]
+    fn reject_malformed_soil_tables_before_committing_history() {
+        // Use the archive writer to retain valid checksums on malformed data.
+        let fixture = |count: usize, n: usize, indices: &[usize], janosi: f64, copies: usize| {
+            let mut w = Writer::new(*b"GRID");
+            grid().write_parameters(&mut w)?;
+            for _ in 0..copies {
+                w.usize(0)?;
+                w.usize(0)?;
+                w.usize(count)?;
+                for v in [345., 6., 1.2, 42., 23., janosi, 7900., 9.] {
+                    for byte in v.to_le_bytes() {
+                        w.u8(byte)?;
+                    }
+                }
+                w.usize(n)?;
+                for &i in indices {
+                    w.usize(i)?;
+                }
+            }
+            w.usize(1)?;
+            w.usize(4)?;
+            w.bool(false)?;
+            w.bool(false)?;
+            w.usize(0)?;
+            load(&w.finish())
+        };
+        let good = [0; 12];
+        assert!(fixture(1, 12, &good, 0.1, 1).is_some());
+        assert!(fixture(1, 12, &good, 0.1, 2).is_none());
+        for count in [0, 2, MAX_NODES + 1, u32::MAX as usize] {
+            assert!(fixture(count, 12, &good, 0.1, 1).is_none());
+        }
+        for n in [0, 11, 13, u32::MAX as usize] {
+            assert!(fixture(1, n, &good, 0.1, 1).is_none());
+        }
+        assert!(fixture(1, 12, &good[..3], 0.1, 1).is_none());
+        let mut invalid = good;
+        invalid[11] = 1;
+        assert!(fixture(1, 12, &invalid, 0.1, 1).is_none());
+        for janosi in [0., -1., f64::NAN, f64::INFINITY] {
+            assert!(fixture(1, 12, &good, janosi, 1).is_none());
+        }
+    }
+
+    #[test]
     fn mapped_system_replays_after_a_failed_trial() {
         use crate::physics::{Body, System};
         let mut system = System::default();
@@ -322,6 +470,13 @@ mod tests {
             &[0., 0.002, 0.004, 0., 0.002, 0.004, 0., 0.002, 0.004],
         )
         .unwrap();
+        let soft = Soil {
+            k_phi: 1e5,
+            ..Soil::default()
+        };
+        let map =
+            SoilMap::new(vec![soft, Soil::default()], vec![0, 1, 0, 0, 1, 0, 1, 1, 1]).unwrap();
+        assert!(grid.set_soil_map(Some(map)));
         grid.add_body(id, None, None).unwrap();
         assert!(system.set_scm(Some(grid)));
         system.step(1e-5).unwrap();
@@ -329,6 +484,10 @@ mod tests {
         let saved = system.checkpoint().unwrap();
         let mut replay = System::from_checkpoint(&saved).unwrap();
         assert_eq!(replay.checkpoint().unwrap(), saved);
+        assert_eq!(
+            replay.scm().unwrap().soil_at(0, 0).unwrap().k_phi,
+            soft.k_phi
+        );
         replay.body_mut(id).unwrap().apply_force(Vec3::Z * f64::MAX);
         let pending = replay.checkpoint().unwrap();
         assert!(replay.step(10.).is_err());

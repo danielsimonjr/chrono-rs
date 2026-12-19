@@ -77,6 +77,25 @@ world.step(0.001);
 assert.equal(world.scmLoad(body).force[2], 8);
 assert.equal(world.scmNode(0, 0).level, 0.5);
 
+const dirt = await createSystem(wasm);
+const soilPlate = dirt.addBody({ fixed: true, box: [0.375, 0.375, 0.125] });
+dirt.setScm({
+    origin: [-0.125, -0.125, 0], columns: 3, rows: 3, spacing: 0.125,
+    bodies: [soilPlate],
+    soilMap: {
+        soils: [{ kPhi: 4096, n: 1 }, { kPhi: 1024, n: 1 }],
+        indices: [0, 0, 0, 0, 0, 0, 1, 1, 1],
+    },
+});
+dirt.step(0.001);
+const soilLoad = dirt.scmLoad(soilPlate);
+const softSoil = dirt.scmSoil(1, 2);
+const soilPatches = dirt.scmStats().patches;
+assert.deepEqual(soilLoad.force, [0, 0, 27]);
+assert.deepEqual(soilLoad.torque, [-1.125, 0, 0]);
+assert.equal(softSoil.kPhi, 1024);
+assert.equal(soilPatches, 1);
+
 const track = await parseObj(wasm, `
 v 0 0 0
 v 1 0 0.25

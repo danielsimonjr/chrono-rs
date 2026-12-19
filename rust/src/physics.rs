@@ -763,6 +763,13 @@ impl System {
         self.scm.as_ref()
     }
 
+    /// Replace the installed grid's soil parameters between steps while
+    /// preserving deformation. Pass None to restore the original uniform soil.
+    /// Returns false if there is no grid or the number of nodes differs.
+    pub fn set_scm_soil_map(&mut self, map: Option<crate::scm::SoilMap>) -> bool {
+        self.scm.as_mut().is_some_and(|grid| grid.set_soil_map(map))
+    }
+
     /// Soil force and torque during the last accepted step, separate from
     /// [Self::contact_load]. Returns zero for bodies outside the grid or
     /// immediately after restore, and `None` for a missing grid or body.

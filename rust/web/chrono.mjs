@@ -465,6 +465,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
         // The SCM grid acts only on its explicitly selected rigid bodies.
         setScm: options => setScm(wasm, id, options),
+        // Replace only the soil coefficients. Passing null restores the base soil.
+        setScmSoilMap(map) {
+            check(typeof wasm.scm_set_soil_map === "function");
+            if (map !== null) writeVectors(wasm, wasm.mesh_values, scmSoilMapData(map));
+            check(wasm.scm_set_soil_map(map !== null));
+        },
+        scmSoil(column, row) {
+            check(wasm.scm_soil?.(index(column, 2 ** 32), index(row, 2 ** 32)) === 8);
+            const [kPhi, kC, n, cohesion, frictionDegrees, janosi, elastic, damping] = geometryResult(wasm, 8);
+            return { kPhi, kC, n, cohesion, frictionDegrees, janosi, elastic, damping };
+        },
         scmLoad: body => bodyLoad(wasm.scm_load, body),
         scmGrid() {
             check(wasm.scm_grid?.() === 6);
@@ -3000,6 +3011,23 @@ function soilProperties({ kPhi = 2e6, kC = 0, n = 1.1, cohesion = 50,
     return properties;
 }
 
+function scmSoilMapData(map) {
+    check(map && typeof map === "object" && !Array.isArray(map));
+    const { soils, indices } = map;
+    check(Array.isArray(soils) && soils.length > 0 && soils.length <= 2 ** 18);
+    check((Array.isArray(indices) || ArrayBuffer.isView(indices)) && indices.length > 0 && indices.length <= 2 ** 18);
+    const start = 1 + 8 * soils.length;
+    const data = new Float64Array(start + indices.length);
+    data[0] = soils.length;
+    for (let i = 0; i < soils.length; i++) {
+        const soil = soils[i];
+        check(soil && typeof soil === "object" && !Array.isArray(soil) && !ArrayBuffer.isView(soil));
+        data.set(soilProperties(soil), 1 + 8 * i);
+    }
+    for (let i = 0; i < indices.length; i++) data[start + i] = index(indices[i], soils.length);
+    return data;
+}
+
 function scmSurfaceResult(wasm, count) {
     check(count === 10);
     const [column, row, initialLevel, level, ...normals] = geometryResult(wasm, count);
@@ -3039,7 +3067,7 @@ function setScm(wasm, id, options) {
         return;
     }
     check(typeof wasm.scm_set === "function" && options && typeof options === "object");
-    const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, bodies, heights, heightMap, terrainMesh } = options;
+    const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, soilMap, bodies, heights, heightMap, terrainMesh } = options;
     const limit = 2 ** 18;
     check(Number.isFinite(spacing) && spacing > 0 && soil && typeof soil === "object" && !Array.isArray(soil));
     check(Array.isArray(bodies) && bodies.length > 0 && bodies.length <= limit);
@@ -3053,6 +3081,8 @@ function setScm(wasm, id, options) {
         check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= limit);
     }
     const header = [...vector(terrain ? terrain.center : origin), spacing, ...soilProperties(soil)];
+    check(soilMap === undefined || typeof wasm.scm_set_soil_map === "function");
+    const map = soilMap === undefined ? [] : scmSoilMapData(soilMap);
     const values = [];
     let vertexCount = 0, triangleCount = 0;
     for (const item of bodies) {
@@ -3076,12 +3106,12 @@ function setScm(wasm, id, options) {
     // Heights are relative to origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.
     if (terrain) {
-        writeVectors(wasm, wasm.mesh_values, header, ...terrain.data, values);
+        writeVectors(wasm, wasm.mesh_values, header, ...terrain.data, values, map);
         check(wasm.scm_set_terrain_mesh(bodies.length, terrain.nv, terrain.nt, terrain.baseHeight));
     } else if (heights !== undefined) {
         check(heightMap === undefined && typeof wasm.scm_set_heights === "function");
         check((Array.isArray(heights) || ArrayBuffer.isView(heights)) && heights.length === columns * rows);
-        writeVectors(wasm, wasm.mesh_values, header, values, heights);
+        writeVectors(wasm, wasm.mesh_values, header, values, map, heights);
         check(wasm.scm_set_heights(columns, rows, bodies.length));
     } else if (heightMap !== undefined) {
         check(typeof wasm.scm_set_height_map === "function" && columns >= 2 && rows >= 2);
@@ -3095,10 +3125,10 @@ function setScm(wasm, id, options) {
             for (let i = 0; i < pixels.length; i++) index(pixels[i], 256);
         }
         writeBytes(wasm, pixels);
-        writeVectors(wasm, wasm.mesh_values, header, values);
+        writeVectors(wasm, wasm.mesh_values, header, values, map);
         check(wasm.scm_set_height_map(columns, rows, bodies.length, width, height, min, max));
     } else {
-        writeVectors(wasm, wasm.mesh_values, header, values);
+        writeVectors(wasm, wasm.mesh_values, header, values, map);
         check(wasm.scm_set(columns, rows, bodies.length));
     }
 }
