@@ -149,7 +149,30 @@ at step 30 has exactly zero gap. Both ports match C++ on all 1,290 ordered
 contacts, 520 active iteration counts and 1,024 steps of position and
 velocity. Quaternion components differ by less than 5e-16.
 
-Larger compound trees, compound against compound, general edge impacts
+The `--square` variant splits the moving plate into two triangles as well.
+The first impact reports moving vertices 3, 2, 0, 1. In the floor-first
+run at friction 0.5, step 153 has no contacts but two child pairs still
+overlap. Bullet removes the other two pairs by moving the last slot into
+each vacancy. This changes the vertex order to 0, 1, 2, 3 on steps 154
+and 155. After full separation at step 156, step 157 returns to the
+initial order. The scalar solver keeps these slots per body pair across
+accepted steps and checkpoints. Contact points are regenerated each step.
+
+| Friction | First body added | Active steps | Contacts | Steps at 300 iterations |
+|---|---|---:|---:|---:|
+| 0 | Floor | 97 | 388 | 0 |
+| 0 | Moving | 97 | 388 | 0 |
+| 0.5 | Floor | 165 | 440 | 37 |
+| 0.5 | Moving | 152 | 422 | 38 |
+
+Across these 1,024 steps both ports match all 1,638 ordered contacts,
+511 active iteration counts, positions and velocities exactly. Quaternion
+components differ from C++ by less than 1.2e-15. Restarting after step
+153 yields byte-identical final checkpoints in both frictional runs.
+
+The two-face implementation checks world-space child bounds. Additional
+local tree pruning for rotated meshes, larger compound trees, ordering
+across multiple body pairs, general edge impacts
 and zero-sweep trajectories remain unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
@@ -165,6 +188,9 @@ python3 src/tests/rust/mesh-drop.py out/drop
 bash src/tests/rust/mesh-drop.sh build out/seam --seam
 (cd out/seam && ../drop/native --seam && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --seam)
 python3 src/tests/rust/mesh-drop.py out/seam --seam
+bash src/tests/rust/mesh-drop.sh build out/square --square
+(cd out/square && ../drop/native --square && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --square)
+python3 src/tests/rust/mesh-drop.py out/square --square
 ```
 
 ### Large mesh pairs

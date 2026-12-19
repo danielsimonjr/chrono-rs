@@ -40,6 +40,7 @@ const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
 const ROTATION_STATE_TAG: [u8; 4] = *b"QD01";
+const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -249,6 +250,15 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<CollisionMesh> {
     let mesh = CollisionMesh::new(TriangleMesh::new(vertices, faces).ok()?)?;
     // A canonical record cannot require welding or face removal on load.
     (mesh.vertices().len() == nv && mesh.faces().len() == nf).then_some(mesh)
+}
+
+fn two_face_meshes(bodies: &[Body], pair: (usize, usize)) -> bool {
+    [pair.0, pair.1].into_iter().all(|id| {
+        bodies
+            .get(id)
+            .and_then(|body| body.mesh.as_ref())
+            .is_some_and(|mesh| mesh.faces().len() == 2)
+    })
 }
 
 impl Body {
@@ -504,7 +514,7 @@ impl System {
     /// Capture the committed system, including pending loads, accumulator slots, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
-    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode,
+    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode, child pair order,
     /// rigid terrain, spring force laws, speed limits and gyroscopic torque settings are preserved.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// Returns None for an invalid state.
@@ -817,6 +827,24 @@ impl System {
                 w.quat(qdot)?;
             }
         }
+        // Body edits can replace a mesh between steps. Keep only applicable
+        // pairs, preserving dispatcher order within each sorted body pair.
+        let pairs = self
+            .child_pairs
+            .iter()
+            .filter(|&(&pair, _)| two_face_meshes(&self.bodies, pair));
+        let count = pairs.clone().count();
+        if count != 0 {
+            for byte in CHILD_PAIRS_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (&(a, b), order) in pairs {
+                w.usize(a)?;
+                w.usize(b)?;
+                w.bytes(order)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -900,6 +928,7 @@ impl System {
             ACCELERATION_TAG,
             REFERENCE_TAG,
             ROTATION_STATE_TAG,
+            CHILD_PAIRS_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1134,6 +1163,31 @@ impl System {
                         body.rotation_state()?;
                         Some(())
                     })?;
+                }
+                CHILD_PAIRS_TAG => {
+                    // Two u32 body IDs, a u32 length and at least one child ID.
+                    let count = r.count(4 + 4 + 4 + 1)?;
+                    if count == 0 {
+                        return None;
+                    }
+                    let mut previous = None;
+                    for _ in 0..count {
+                        let key = (r.usize()?, r.usize()?);
+                        let order = r.bytes()?;
+                        if key.0 >= key.1
+                            || previous.is_some_and(|p| key <= p)
+                            || !two_face_meshes(&system.bodies, key)
+                            || !(1..=4).contains(&order.len())
+                            || order
+                                .iter()
+                                .enumerate()
+                                .any(|(i, &id)| id > 3 || order[..i].contains(&id))
+                        {
+                            return None;
+                        }
+                        system.child_pairs.insert(key, order.to_vec());
+                        previous = Some(key);
+                    }
                 }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -1894,6 +1948,103 @@ mod tests {
                 w.u8(byte).unwrap();
             }
             assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    fn child_pair_scene() -> System {
+        let mut world = System {
+            mesh_contact_mode: MeshContactMode::Scalar,
+            ..System::default()
+        };
+        let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+        let mesh = TriangleMesh::new(
+            vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        plate.mesh = Some(CollisionMesh::new(mesh).unwrap());
+        plate.mesh_sweep_radius = 0.01;
+        for _ in 0..3 {
+            world.add_body(plate.clone());
+        }
+        let single =
+            TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap();
+        plate.mesh = Some(CollisionMesh::new(single).unwrap());
+        world.add_body(plate);
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        world
+    }
+
+    #[test]
+    fn child_pairs_retain_slot_order_and_skip_replaced_meshes() {
+        let mut world = child_pair_scene();
+        let legacy = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&legacy)
+            .unwrap()
+            .child_pairs
+            .is_empty());
+        world.child_pairs.insert((1, 2), vec![2]);
+        world.child_pairs.insert((0, 2), vec![3, 0, 2, 1]);
+        world.child_pairs.insert((0, 1), vec![1, 0]);
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved.len(), legacy.len() + 8 + 3 * 12 + 7);
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        replay.child_pairs.clear();
+        assert_eq!(replay.checkpoint().unwrap(), legacy);
+
+        // Change one collider to a single face, then remove another.
+        let single = world.body(3).unwrap().mesh.clone();
+        world.body_mut(0).unwrap().mesh = single;
+        let partial = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        assert_eq!(partial.child_pairs.len(), 1);
+        assert_eq!(partial.child_pairs[&(1, 2)], [2]);
+        let body = world.body_mut(1).unwrap();
+        body.mesh = None;
+        body.mesh_sweep_radius = 0.;
+        let stale = world.checkpoint().unwrap();
+        world.child_pairs.clear();
+        assert_eq!(world.checkpoint().unwrap(), stale);
+    }
+
+    #[test]
+    fn invalid_child_pair_trailers_are_rejected() {
+        // Recompute the checksum so each case exercises the trailer reader.
+        let base = child_pair_scene().checkpoint().unwrap();
+        let record = |pairs: &[(usize, usize, &[u8])]| {
+            let mut r = Reader::new(&base, TAG).unwrap();
+            let mut w = Writer::new(TAG);
+            while !r.done() {
+                w.u8(r.u8().unwrap()).unwrap();
+            }
+            for byte in CHILD_PAIRS_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(pairs.len()).unwrap();
+            for &(a, b, order) in pairs {
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+                w.bytes(order).unwrap();
+            }
+            w.finish()
+        };
+        assert!(System::from_checkpoint(&record(&[(0, 1, &[3, 0])])).is_some());
+        for bytes in [
+            record(&[]),
+            record(&[(0, 1, &[])]),
+            record(&[(0, 1, &[4])]),
+            record(&[(0, 1, &[3, 0, 3])]),
+            record(&[(0, 1, &[0, 1, 2, 3, 0])]),
+            record(&[(1, 1, &[0])]),
+            record(&[(2, 0, &[0])]),
+            record(&[(0, 3, &[0])]),
+            record(&[(0, 4, &[0])]),
+            record(&[(0, 5, &[0])]),
+            record(&[(0, 1, &[0]), (0, 1, &[1])]),
+            record(&[(1, 2, &[0]), (0, 2, &[1])]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
         }
     }
 

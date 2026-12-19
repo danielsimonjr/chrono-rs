@@ -538,6 +538,8 @@ pub struct ContactSolveStats {
 
 #[derive(Clone, Debug)]
 pub struct System {
+    // Only accepted steps advance Bullet's compound child allocation order.
+    child_pairs: contact::ChildPairs,
     contact_stats: Option<ContactSolveStats>,
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
@@ -586,6 +588,7 @@ impl System {
             joint_solver: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
+            child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
             contact_stiffness: 1e4,
             contact_damping: 10.0,
@@ -933,6 +936,7 @@ impl System {
             &mut self.hits,
             self.nsc.as_ref().map(|_| self.joint_solver),
             self.mesh_contact_mode,
+            &self.child_pairs,
         )?;
         Ok(&self.hits)
     }
@@ -1131,12 +1135,13 @@ impl System {
             .as_ref()
             .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
             .transpose()?;
-        contact::detect(
+        let child_pairs = contact::detect(
             &mut self.sweep,
             &self.next,
             &mut self.hits,
             self.nsc.as_ref().map(|_| self.joint_solver),
             self.mesh_contact_mode,
+            &self.child_pairs,
         )?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
@@ -1234,6 +1239,7 @@ impl System {
         }
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         self.reactions = reactions;
+        self.child_pairs = child_pairs;
         self.contact_stats = contact_stats;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {

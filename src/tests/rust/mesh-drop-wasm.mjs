@@ -1,12 +1,13 @@
-// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam]
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--square]
 // Write wasm.csv with one post-step state and all pre-step contacts per row.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const seam = process.argv[3] === "--seam";
-assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam");
+const square = process.argv[3] === "--square";
+const seam = square || process.argv[3] === "--seam";
+assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam or --square");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
@@ -22,7 +23,10 @@ const floor = {
 };
 const moving = {
     mass: 2, position: seam ? [0.875, 1, 0.125] : [0.75, 0.75, 0.125],
-    mesh: mesh([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
+    mesh: square
+        ? mesh([[-0.25, -0.125, 0], [-0.25, 0.125, 0], [0.25, 0.125, 0], [0.25, -0.125, 0]],
+            [[0, 1, 2], [0, 2, 3]])
+        : mesh([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
 };
 
 const rows = [];
@@ -62,7 +66,7 @@ for (const friction of [0, 0.5]) {
             assert.ok(row.every(Number.isFinite));
             rows.push(row.join(","));
         }
-        assert.ok(touched, "moving triangle never reached the floor");
+        assert.ok(touched, "moving mesh never reached the floor");
     }
 }
 await writeFile("wasm.csv", rows.join("\n") + "\n");

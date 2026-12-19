@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Drop one connected mesh on another with a single-precision Bullet build.
-#   bash src/tests/rust/mesh-drop.sh BUILD OUT [--seam]
+#   bash src/tests/rust/mesh-drop.sh BUILD OUT [--seam|--square]
 # --seam starts the moving triangle across the shared edge of two floor faces.
+# --square drops a two-face plate on the same split floor.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -9,8 +10,8 @@
 # Each group is the pre-step signed gap, floor point (3), moving point (3)
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && $3 != --seam ]]; then
-    echo "Usage: bash mesh-drop.sh BUILD OUT [--seam]" >&2
+if (( $# > 3 )) || [[ $# == 3 && $3 != --seam && $3 != --square ]]; then
+    echo "Usage: bash mesh-drop.sh BUILD OUT [--seam|--square]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
@@ -65,7 +66,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     size_t max_hits;
     std::vector<Hit> hits;
 
-    Report(ChBody* body, double mu, bool seam) : moving(body), friction(mu), max_hits(seam ? 8 : 4) {}
+    Report(ChBody* body, double mu, size_t limit) : moving(body), friction(mu), max_hits(limit) {}
 
     bool OnReportContact(const V& p, const V& q, const ChMatrix33<>& plane,
                          double d, double, const V& reaction, const V&,
@@ -98,7 +99,7 @@ void xyz(const V& v) {
     std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
 }
 
-void run(double friction, bool reverse, bool seam) {
+void run(double friction, bool reverse, bool seam, bool square) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -121,7 +122,13 @@ void run(double friction, bool reverse, bool seam) {
         ground->AddTriangle({0, 0, 0}, {4, 0, 0}, {0, 4, 0});
     }
     auto plate = std::make_shared<ChTriangleMeshConnected>();
-    plate->AddTriangle({-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
+    if (square) {
+        plate->GetCoordsVertices() = {{-0.25, -0.125, 0}, {-0.25, 0.125, 0}, {0.25, 0.125, 0}, {0.25, -0.125, 0}};
+        plate->GetIndicesVertices() = {{0, 1, 2}, {0, 2, 3}};
+    } else {
+        plate->AddTriangle({-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
+    }
+    const auto max_hits = 4 * ground->GetIndicesVertices().size() * plate->GetIndicesVertices().size();
     auto floor = mesh_body(material, true, ground);
     auto body = mesh_body(material, false, plate);
     body->SetMass(2.);
@@ -136,7 +143,7 @@ void run(double friction, bool reverse, bool seam) {
         const V velocity = body->GetPosDt();
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Integration failed");
-        auto report = std::make_shared<Report>(body.get(), friction, seam);
+        auto report = std::make_shared<Report>(body.get(), friction, max_hits);
         sys.GetContactContainer()->ReportAllContacts(report);
         const V impulse = dt * body->GetContactForce();
         const V momentum = body->GetMass() * (body->GetPosDt() - velocity - dt * gravity);
@@ -168,13 +175,14 @@ void run(double friction, bool reverse, bool seam) {
 }
 
 int main(int argc, char** argv) {
-    const bool seam = argc == 2 && std::string_view(argv[1]) == "--seam";
+    const bool square = argc == 2 && std::string_view(argv[1]) == "--square";
+    const bool seam = square || (argc == 2 && std::string_view(argv[1]) == "--seam");
     if (argc != 1 && !seam)
-        throw std::runtime_error("Expected optional --seam");
+        throw std::runtime_error("Expected optional --seam or --square");
     std::cout << std::setprecision(17);
     for (double friction : {0., 0.5})
         for (bool reverse : {false, true})
-            run(friction, reverse, seam);
+            run(friction, reverse, seam, square);
 }
 CPP
 

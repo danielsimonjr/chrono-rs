@@ -368,7 +368,7 @@ for (const reverse of [false, true]) {
     }
 }
 
-async function triangleDrop(reverse, seam) {
+async function meshDrop(reverse, seam, square = false) {
     const world = await createSystem(module, [0, 0, -9.81]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
@@ -381,7 +381,10 @@ async function triangleDrop(reverse, seam) {
     if (!reverse) world.addBody(floor);
     const id = world.addBody({
         mass: 2, position: seam ? [0.875, 1, 0.125] : [0.75, 0.75, 0.125],
-        mesh: triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
+        mesh: square ? {
+            vertices: [[-0.25, -0.125, 0], [-0.25, 0.125, 0], [0.25, 0.125, 0], [0.25, -0.125, 0]],
+            triangles: [[0, 1, 2], [0, 2, 3]], sweepRadius: 1 / 32,
+        } : triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
     });
     if (reverse) world.addBody(floor);
     world.setInertia(id, [1, 1, 1]);
@@ -399,7 +402,7 @@ for (const [reverse, gaps, position, velocity] of [
         [0.7783218425145908, 0.7500010211802205, 0.06250814017221518],
         [-0.0003559785747299318, -0.0005473059424293159, 0.026710654824094026]],
 ]) {
-    const { world, id } = await triangleDrop(reverse, false);
+    const { world, id } = await meshDrop(reverse, false);
     for (let step = 0; step < 256; step++) {
         if (step === 29 || step === 69) {
             const depths = world.contacts().map(hit => hit.depth).sort((a, b) => a - b);
@@ -416,7 +419,7 @@ for (const [reverse, gaps, position, velocity] of [
 
 // mesh-drop.sh --seam. Keep the three witnesses in compound traversal order.
 for (const reverse of [false, true]) {
-    const { world, id } = await triangleDrop(reverse, true);
+    const { world, id } = await meshDrop(reverse, true);
     for (let step = 0; step < 29; step++) world.step(1 / 256);
     const hits = world.contacts();
     assert.deepEqual(hits.map(hit => hit.b === id ? hit.pointA : hit.pointB), [
@@ -428,4 +431,39 @@ for (const reverse of [false, true]) {
     [0.9033205999452101, 0.9999998028879219, 0.06249848051814648].forEach((x, i) => near(end.position[i], x));
     [0.0002900636078528589, 9.617467673565848e-5, 0.0007688570630840566].forEach((v, i) => near(end.velocity[i], v));
     [-0.003075218980651935, 0.009280089826936702, 1.8507699957009516e-7].forEach((w, i) => near(end.angularVelocity[i], w));
+}
+
+// mesh-drop.sh --square. Check the compound pair order before step 154,
+// then compare the uninterrupted and restored trajectories with Chrono.
+for (const [reverse, points, position, velocity, spin] of [
+    [false, [
+        [0.6533216238021851, 0.875, 0.03124999813735485],
+        [0.6533216238021851, 1.125, 0.03125],
+        [1.153321623802185, 1.125, 0.03125],
+        [1.153321623802185, 0.875, 0.03124999813735485],
+    ],
+        [0.9033203149218672, 1.0000006450131962, 0.06250255519584634],
+        [1.883632544539522e-15, 0.000163602453740855, 0.0006544098067373144],
+        [-0.005235278703416333, 6.31755605997247e-16, 1.3097432567730241e-14]],
+    [true, [
+        [0.6533183455467224, 0.875, 0.03125],
+        [0.6533183455467224, 1.125, 0.03125],
+    ],
+        [0.9033191079834184, 1.0000000040680863, 0.062490416782596016],
+        [-0.0006033515740507078, -2.8769842753333597e-10, -0.004824427761297207],
+        [9.203768218817245e-09, -0.019301527274091537, -1.8430978448826278e-14]],
+]) {
+    const { world, id } = await meshDrop(reverse, true, true);
+    for (let step = 0; step < 154; step++) world.step(1 / 256);
+    const resumed = await createSystem(module);
+    resumed.restore(world.checkpoint());
+    for (const sim of [world, resumed]) {
+        assert.deepEqual(sim.contacts().map(hit => hit.b === id ? hit.pointA : hit.pointB), points);
+        for (let step = 154; step < 256; step++) sim.step(1 / 256);
+        const end = sim.state(id);
+        position.forEach((x, i) => near(end.position[i], x));
+        velocity.forEach((v, i) => near(end.velocity[i], v));
+        spin.forEach((w, i) => near(end.angularVelocity[i], w));
+    }
+    assert.deepEqual(resumed.checkpoint(), world.checkpoint());
 }

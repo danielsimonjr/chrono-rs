@@ -88,6 +88,10 @@ fn physical(mut c: Contact, a: f64, b: f64) -> Contact {
     c
 }
 
+// Ascending body IDs map to active child pairs in dispatcher order.
+// Pairs can survive a frame without contributing any contact points.
+pub(super) type ChildPairs = std::collections::BTreeMap<(usize, usize), Vec<u8>>;
+
 /// Preserve sweep order between pairs and narrow-phase order within a manifold.
 pub(super) fn detect(
     sweep: &mut Sweep,
@@ -95,7 +99,10 @@ pub(super) fn detect(
     hits: &mut Vec<Hit>,
     solver: Option<crate::joints::Solver>,
     mesh_mode: MeshContactMode,
-) -> Result<(), Error> {
+    previous: &ChildPairs,
+) -> Result<ChildPairs, Error> {
+    // Rebuild from candidates so separated bodies lose their child slots.
+    let mut active = ChildPairs::new();
     let nsc = solver.is_some();
     let bullet = solver == Some(crate::joints::Solver::BarzilaiBorweinContact);
     let per_triangle = match mesh_mode {
@@ -146,28 +153,33 @@ pub(super) fn detect(
                 let ra = first.mesh_sweep_radius + ea;
                 let rb = second.mesh_sweep_radius + eb;
                 let swap = scalar && (mesh.faces().len() == 1 || other.faces().len() > 1);
-                let margin = scalar.then(|| {
-                    f64::from(first.mesh_sweep_radius as f32)
-                        + f64::from(second.mesh_sweep_radius as f32)
-                });
+                let margins_a = [ea as f32, first.mesh_sweep_radius as f32];
+                let margins_b = [eb as f32, second.mesh_sweep_radius as f32];
+                let mut order = (scalar && mesh.faces().len() == 2 && other.faces().len() == 2)
+                    .then(|| previous.get(&(b, a)).cloned().unwrap_or_default());
                 let contacts = if swap {
                     other.mesh_pair_query(
                         mesh,
                         [second.collision_frame(), first.collision_frame()],
                         [rb, ra],
-                        margin,
+                        Some([margins_b, margins_a]),
                         &mut remaining,
+                        order.as_mut(),
                     )
                 } else {
                     mesh.mesh_pair_query(
                         other,
                         [first.collision_frame(), second.collision_frame()],
                         [ra, rb],
-                        margin,
+                        scalar.then_some([margins_a, margins_b]),
                         &mut remaining,
+                        order.as_mut(),
                     )
                 }
                 .ok_or(Error::InvalidBody)?;
+                if let Some(ids) = order.filter(|ids| !ids.is_empty()) {
+                    active.insert((b, a), ids);
+                }
                 hits.extend(contacts.into_iter().map(|mut contact| {
                     if swap {
                         std::mem::swap(&mut contact.point_a, &mut contact.point_b);
@@ -287,7 +299,7 @@ pub(super) fn detect(
     {
         return Err(Error::InvalidBody);
     }
-    Ok(())
+    Ok(active)
 }
 
 #[cfg(test)]
@@ -346,7 +358,15 @@ mod tests {
             [cylinder(Vec3::ZERO), capsule(offset)],
         ] {
             for bodies in [[a.clone(), b.clone()], [b, a]] {
-                detect(&mut sweep, &bodies, &mut hits, None, MeshContactMode::Auto).unwrap();
+                detect(
+                    &mut sweep,
+                    &bodies,
+                    &mut hits,
+                    None,
+                    MeshContactMode::Auto,
+                    &ChildPairs::new(),
+                )
+                .unwrap();
                 assert!(!hits.is_empty());
                 for hit in &hits {
                     assert_eq!(bodies[hit.a].position, Vec3::ZERO);
@@ -358,7 +378,15 @@ mod tests {
                 }
             }
         }
-        detect(&mut sweep, &[], &mut hits, None, MeshContactMode::Auto).unwrap();
+        detect(
+            &mut sweep,
+            &[],
+            &mut hits,
+            None,
+            MeshContactMode::Auto,
+            &ChildPairs::new(),
+        )
+        .unwrap();
         assert!(hits.is_empty());
     }
 
@@ -380,6 +408,7 @@ mod tests {
             &mut hits,
             None,
             MeshContactMode::Auto,
+            &ChildPairs::new(),
         )
         .unwrap();
         let ids: Vec<_> = hits.iter().map(|h| (h.a, h.b)).collect();

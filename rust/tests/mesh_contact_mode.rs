@@ -718,3 +718,94 @@ fn moving_triangle_on_seam_preserves_child_order_and_friction_response() {
         assert!((body.angular_velocity - spin).norm() < 1e-9);
     }
 }
+
+// mesh-drop.sh --square. A checkpoint must preserve the active child pair
+// order before step 154, including when the moving mesh was inserted first.
+#[test]
+fn square_drop_resumes_with_ordered_compound_contacts() {
+    let surface = TriangleMesh::new(
+        vec![
+            Vec3::new(-0.25, -0.125, 0.),
+            Vec3::new(-0.25, 0.125, 0.),
+            Vec3::new(0.25, 0.125, 0.),
+            Vec3::new(0.25, -0.125, 0.),
+        ],
+        vec![[0, 1, 2], [0, 2, 3]],
+    )
+    .unwrap();
+    let mut moving = Body::new(2., Vec3::new(0.875, 1., 0.125)).unwrap();
+    moving.mesh = Some(CollisionMesh::new(surface).unwrap());
+    moving.mesh_sweep_radius = 1. / 32.;
+    moving.inertia = Vec3::new(1., 1., 1.);
+    moving.velocity = 0.25 * Vec3::X;
+    for (reverse, points, position, velocity, spin) in [
+        (
+            false,
+            vec![
+                Vec3::new(0.6533216238021851, 0.875, 0.03124999813735485),
+                Vec3::new(0.6533216238021851, 1.125, 0.03125),
+                Vec3::new(1.153321623802185, 1.125, 0.03125),
+                Vec3::new(1.153321623802185, 0.875, 0.03124999813735485),
+            ],
+            Vec3::new(0.9033203149218672, 1.0000006450131962, 0.06250255519584634),
+            Vec3::new(
+                1.883632544539522e-15,
+                0.000163602453740855,
+                0.0006544098067373144,
+            ),
+            Vec3::new(
+                -0.005235278703416333,
+                6.31755605997247e-16,
+                1.3097432567730241e-14,
+            ),
+        ),
+        (
+            true,
+            vec![
+                Vec3::new(0.6533183455467224, 0.875, 0.03125),
+                Vec3::new(0.6533183455467224, 1.125, 0.03125),
+            ],
+            Vec3::new(0.9033191079834184, 1.0000000040680863, 0.062490416782596016),
+            Vec3::new(
+                -0.0006033515740507078,
+                -2.8769842753333597e-10,
+                -0.004824427761297207,
+            ),
+            Vec3::new(
+                9.203768218817245e-09,
+                -0.019301527274091537,
+                -1.8430978448826278e-14,
+            ),
+        ),
+    ] {
+        let (mut world, id) = scalar_drop(&seam_floor(), &moving, reverse, 0.5);
+        for _ in 0..154 {
+            world.step(1. / 256.).unwrap();
+        }
+        let saved = world.checkpoint().unwrap();
+        let mut resumed = System::from_checkpoint(&saved).unwrap();
+        for sim in [&mut world, &mut resumed] {
+            let floor_points: Vec<_> = sim
+                .contacts()
+                .unwrap()
+                .iter()
+                .map(|hit| {
+                    if hit.b == id {
+                        hit.contact.point_a
+                    } else {
+                        hit.contact.point_b
+                    }
+                })
+                .collect();
+            assert_eq!(floor_points, points);
+            for _ in 154..256 {
+                sim.step(1. / 256.).unwrap();
+            }
+            let body = sim.body(id).unwrap();
+            assert!((body.position - position).norm() < 1e-9);
+            assert!((body.velocity - velocity).norm() < 1e-9);
+            assert!((body.angular_velocity - spin).norm() < 1e-9);
+        }
+        assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
+    }
+}
