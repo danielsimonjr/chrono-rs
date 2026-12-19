@@ -1,6 +1,7 @@
 //! One isolated system per WebAssembly instance. Only numbers cross the ABI.
 use crate::{
     functions,
+    geometry::CollisionMesh,
     joints::{Joint, Mode},
     math::Vec3,
     physics::{Body, System},
@@ -226,6 +227,43 @@ pub extern "C" fn add_cylinder(
         return -1;
     };
     body.fixed = fixed;
+    WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
+
+/// Body-local vertex positions followed by zero-based triangle indices in DATA.
+/// Arbitrary open surfaces require independent principal moments of inertia.
+#[no_mangle]
+pub extern "C" fn add_mesh_body(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    ix: f64,
+    iy: f64,
+    iz: f64,
+    nv: usize,
+    nt: usize,
+) -> i32 {
+    let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
+        return -1;
+    };
+    let Some(mesh) = geometry::DATA.with_borrow(|values| {
+        let mut data = values.as_slice();
+        let surface = geometry::read_surface(&mut data, nv, nt, CollisionMesh::MAX_ELEMENTS)?;
+        if !data.is_empty() {
+            return None;
+        }
+        CollisionMesh::new(surface)
+    }) else {
+        return -1;
+    };
+    body.mesh = Some(mesh);
+    body.fixed = fixed;
+    body.inertia = Vec3::new(ix, iy, iz);
+    if body.validate().is_err() {
+        return -1;
+    }
     WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
 }
 

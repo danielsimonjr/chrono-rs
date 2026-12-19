@@ -77,6 +77,23 @@ world.step(0.001);
 assert.equal(world.scmLoad(body).force[2], 8);
 assert.equal(world.scmNode(0, 0).level, 0.5);
 
+const shellWorld = await createSystem(wasm, [0, 0, 0]);
+const floorMesh = shellWorld.addBody({
+    fixed: true,
+    mesh: {
+        vertices: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+        triangles: [[0, 1, 2], [0, 2, 3]],
+    },
+});
+const testBall = shellWorld.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.375] });
+const meshHits = shellWorld.contacts();
+shellWorld.step(0.001);
+const meshReaction = shellWorld.contactLoad(testBall).force[2];
+assert.equal(meshHits.length, 1);
+assert.equal(meshHits[0].a, floorMesh);
+assert.ok(Math.abs(meshHits[0].depth + 0.125) < 1e-14);
+assert.ok(Math.abs(meshReaction - 1250) < 1e-10);
+
 const dirt = await createSystem(wasm);
 const soilPlate = dirt.addBody({ fixed: true, box: [0.375, 0.375, 0.125] });
 dirt.setScm({

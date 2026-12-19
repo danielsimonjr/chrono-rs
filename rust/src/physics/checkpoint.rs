@@ -6,11 +6,12 @@ mod hydraulic;
 use super::{nonnegative, Body, Cuboid, Material, Nsc, Spring, System};
 use crate::{
     archive::{Reader, Writer},
-    geometry::{Capsule, Cylinder},
+    geometry::{Capsule, CollisionMesh, Cylinder},
     hydraulic::Mount,
     joints::{Joint, Solver},
     links::Link,
     loads::{BodyLoad, Bushing},
+    surface::TriangleMesh,
     terrain::Terrain,
     tsda::{ForceLaw, Response},
     wheel::Wheel,
@@ -124,6 +125,46 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
     }
 }
 
+// Store only the welded local geometry. Derived collision data is rebuilt
+// on restore. Validate both counts against the input before each allocation.
+fn write_mesh(w: &mut Writer, mesh: &CollisionMesh) -> Option<()> {
+    w.usize(mesh.vertices().len())?;
+    for &vertex in mesh.vertices() {
+        w.vec3(vertex)?;
+    }
+    w.usize(mesh.faces().len())?;
+    for face in mesh.faces() {
+        for &id in face {
+            w.usize(id)?;
+        }
+    }
+    Some(())
+}
+
+fn read_mesh(r: &mut Reader<'_>) -> Option<CollisionMesh> {
+    let nv = r.count(3 * 8)?;
+    if !(3..=CollisionMesh::MAX_ELEMENTS).contains(&nv) {
+        return None;
+    }
+    let mut vertices = Vec::new();
+    vertices.try_reserve_exact(nv).ok()?;
+    for _ in 0..nv {
+        vertices.push(r.vec3()?);
+    }
+    let nf = r.count(3 * 4)?;
+    if !(1..=CollisionMesh::MAX_ELEMENTS).contains(&nf) {
+        return None;
+    }
+    let mut faces = Vec::new();
+    faces.try_reserve_exact(nf).ok()?;
+    for _ in 0..nf {
+        faces.push([r.usize()?, r.usize()?, r.usize()?]);
+    }
+    let mesh = CollisionMesh::new(TriangleMesh::new(vertices, faces).ok()?)?;
+    // A canonical record cannot require welding or face removal on load.
+    (mesh.vertices().len() == nv && mesh.faces().len() == nf).then_some(mesh)
+}
+
 impl Body {
     fn has_contact_overrides(&self) -> bool {
         self.family != 0 || self.mask != u16::MAX || self.material != Material::default()
@@ -180,21 +221,25 @@ impl Body {
         w.bool(self.fixed)?;
         w.f64(self.radius)?;
         // Tags 0 and 1 retain the original one-byte cuboid flag.
-        match (&self.cuboid, &self.capsule, &self.cylinder) {
-            (None, None, None) => w.u8(0)?,
-            (Some(shape), None, None) if self.radius == 0.0 => {
+        match (&self.cuboid, &self.capsule, &self.cylinder, &self.mesh) {
+            (None, None, None, None) => w.u8(0)?,
+            (Some(shape), None, None, None) if self.radius == 0.0 => {
                 w.u8(1)?;
                 w.vec3(shape.lengths())?;
             }
-            (None, Some(shape), None) if self.radius == 0.0 => {
+            (None, Some(shape), None, None) if self.radius == 0.0 => {
                 w.u8(2)?;
                 w.f64(shape.radius())?;
                 w.f64(shape.height())?;
             }
-            (None, None, Some(shape)) if self.radius == 0.0 => {
+            (None, None, Some(shape), None) if self.radius == 0.0 => {
                 w.u8(3)?;
                 w.f64(shape.radius())?;
                 w.f64(shape.height())?;
+            }
+            (None, None, None, Some(mesh)) if self.radius == 0.0 => {
+                w.u8(4)?;
+                write_mesh(w, mesh)?;
             }
             _ => return None,
         }
@@ -215,6 +260,7 @@ impl Body {
             1 if body.radius == 0.0 => body.cuboid = Some(Cuboid::new(r.vec3()?)?),
             2 if body.radius == 0.0 => body.capsule = Some(Capsule::new(r.f64()?, r.f64()?)?),
             3 if body.radius == 0.0 => body.cylinder = Some(Cylinder::new(r.f64()?, r.f64()?)?),
+            4 if body.radius == 0.0 => body.mesh = Some(read_mesh(r)?),
             _ => return None,
         }
         body.force = r.vec3()?;
@@ -228,7 +274,7 @@ impl System {
     /// Capture the committed system, including pending loads, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC settings, body materials, collision filters and hydraulic
-    /// mounts, wheel mounts, tire curves, rigid terrain and spring force laws
+    /// mounts, wheel mounts, tire curves, collision meshes, rigid terrain and spring force laws
     /// are preserved.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
@@ -1148,7 +1194,7 @@ mod tests {
 
     // Construct body records independently of Body::write so an encoding
     // change cannot make both sides of a compatibility check pass.
-    fn shape_record(radius: f64, tag: u8, dimensions: &[f64]) -> Vec<u8> {
+    fn shape_prefix(radius: f64, tag: u8) -> Writer {
         let mut w = Writer::new(TAG);
         w.f64(1.).unwrap();
         w.vec3(Vec3::X).unwrap();
@@ -1159,6 +1205,11 @@ mod tests {
         w.bool(false).unwrap();
         w.f64(radius).unwrap();
         w.u8(tag).unwrap();
+        w
+    }
+
+    fn shape_record(radius: f64, tag: u8, dimensions: &[f64]) -> Vec<u8> {
+        let mut w = shape_prefix(radius, tag);
         for &x in dimensions {
             w.f64(x).unwrap();
         }
@@ -1180,6 +1231,7 @@ mod tests {
             let body = Body::read(&mut r).unwrap();
             assert!(r.done());
             assert!(body.cylinder.is_none());
+            assert!(body.mesh.is_none());
             let mut w = Writer::new(TAG);
             body.write(&mut w).unwrap();
             assert_eq!(w.finish(), bytes);
@@ -1243,6 +1295,116 @@ mod tests {
     }
 
     #[test]
+    fn welded_mesh_replays_contacts_and_rolls_back_failed_steps() {
+        let mut system = System::new(-Vec3::Z);
+        let mut floor = Body::new(1., Vec3::Z).unwrap();
+        floor.fixed = true;
+        floor.family = 3;
+        floor.material.friction = Some(0.4);
+        let corner = Vec3::X + Vec3::Y;
+        let vertices = vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X, corner, Vec3::Y];
+        let surface = TriangleMesh::new(vertices, vec![[0, 1, 2], [3, 4, 5]]).unwrap();
+        floor.mesh = Some(CollisionMesh::new(surface).unwrap());
+        system.add_body(floor);
+        let mut ball = Body::new(1., Vec3::new(0.25, 0.25, 1.125)).unwrap();
+        ball.radius = 0.15;
+        ball.apply_force_at(Vec3::Y, ball.position + Vec3::X);
+        system.add_body(ball);
+        let saved = system.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        let mesh = replay.body(0).unwrap().mesh.as_ref().unwrap();
+        assert_eq!(mesh.vertices(), &[Vec3::ZERO, Vec3::X, Vec3::Y, corner]);
+        assert_eq!(mesh.faces(), &[[0, 1, 2], [1, 3, 2]]);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        assert!(!replay.contacts().unwrap().is_empty());
+        for _ in 0..4 {
+            system.step(0.0001).unwrap();
+            replay.step(0.0001).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), system.checkpoint().unwrap());
+        }
+        replay.body_mut(1).unwrap().apply_force(Vec3::X * f64::MAX);
+        let pending = replay.checkpoint().unwrap();
+        assert!(replay.step(2.).is_err());
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        assert!(System::from_checkpoint(&pending[..pending.len() - 1]).is_none());
+    }
+
+    #[test]
+    fn mesh_body_rejects_invalid_geometry_counts_and_truncation() {
+        let vertices = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let record = |radius, points: &[Vec3], triangles: &[[usize; 3]]| {
+            let mut w = shape_prefix(radius, 4);
+            w.usize(points.len()).unwrap();
+            for p in points {
+                // Include invalid floating-point encodings with a valid checksum.
+                for value in [p.x, p.y, p.z] {
+                    for byte in value.to_le_bytes() {
+                        w.u8(byte).unwrap();
+                    }
+                }
+            }
+            w.usize(triangles.len()).unwrap();
+            for face in triangles {
+                for &id in face {
+                    w.usize(id).unwrap();
+                }
+            }
+            w.vec3(Vec3::Y).unwrap();
+            w.vec3(Vec3::Z).unwrap();
+            w.finish()
+        };
+        let decode = |bytes: &[u8]| {
+            let mut r = Reader::new(bytes, TAG).unwrap();
+            let body = Body::read(&mut r)?;
+            r.done().then_some(body)
+        };
+        let face = [[0, 1, 2]];
+        let bytes = record(0., &vertices, &face);
+        let mut body = decode(&bytes).unwrap();
+        let mut w = Writer::new(TAG);
+        body.write(&mut w).unwrap();
+        assert_eq!(w.finish(), bytes);
+        body.radius = 1.;
+        assert!(body.write(&mut Writer::new(TAG)).is_none());
+        body.radius = 0.;
+        body.cylinder = Cylinder::new(1., 1.);
+        assert!(body.write(&mut Writer::new(TAG)).is_none());
+        for bytes in [
+            record(1., &vertices, &face),
+            record(0., &vertices, &[]),
+            record(0., &vertices, &[[0, 1, 3]]),
+            record(0., &vertices, &[[0, 1, 1]]),
+            record(0., &[Vec3::ZERO, Vec3::X, 2. * Vec3::X], &face),
+            record(0., &[Vec3::ZERO, Vec3::X, Vec3::Y * f64::INFINITY], &face),
+            record(0., &[Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X], &face),
+        ] {
+            assert!(decode(&bytes).is_none());
+        }
+        // Recompute the envelope checksum at every cut through the shape
+        // payload, so the reader must detect partial triples and missing loads.
+        let prefix = shape_prefix(0., 4).finish().len() - 4;
+        for end in prefix..bytes.len() - 4 {
+            let mut w = shape_prefix(0., 4);
+            for &byte in &bytes[prefix..end] {
+                w.u8(byte).unwrap();
+            }
+            assert!(decode(&w.finish()).is_none());
+        }
+        for count in [0, CollisionMesh::MAX_ELEMENTS + 1, u32::MAX as usize] {
+            let mut w = shape_prefix(0., 4);
+            w.usize(count).unwrap();
+            assert!(decode(&w.finish()).is_none());
+            let mut w = shape_prefix(0., 4);
+            w.usize(vertices.len()).unwrap();
+            for vertex in vertices {
+                w.vec3(vertex).unwrap();
+            }
+            w.usize(count).unwrap();
+            assert!(decode(&w.finish()).is_none());
+        }
+    }
+
+    #[test]
     fn rejects_conflicting_and_invalid_shapes() {
         let mut system = System::default();
         system.add_body(Body::capsule(1., Vec3::ZERO, 0.5, 1.).unwrap());
@@ -1263,6 +1425,7 @@ mod tests {
             shape_record(0., 3, &[0.5, -1.]),
             shape_record(0.5, 3, &[0.5, 1.]),
             shape_record(0., 4, &[0.5, 1.]),
+            shape_record(0., 5, &[0.5, 1.]),
         ] {
             let mut r = Reader::new(&bytes, TAG).unwrap();
             assert!(Body::read(&mut r).is_none());

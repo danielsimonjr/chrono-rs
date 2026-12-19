@@ -1,5 +1,5 @@
 //! Rigid bodies with principal-axis inertia, translational spring dampers and
-//! sphere, capsule, cylinder and cuboid contacts with optional sliding friction. Quantities are
+//! sphere, capsule, cylinder, cuboid and triangle mesh contacts with optional sliding friction. Quantities are
 //! in world coordinates unless noted.
 
 mod contact;
@@ -7,7 +7,7 @@ mod material;
 pub use material::Material;
 
 use crate::broadphase::Sweep;
-use crate::geometry::{Capsule, Cuboid, Cylinder};
+use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
 use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
@@ -62,6 +62,9 @@ pub struct Body {
     pub capsule: Option<Capsule>,
     /// Centered flat-ended cylinder along local Z. Exclusive with other shapes.
     pub cylinder: Option<Cylinder>,
+    /// Two-sided surface in the local principal frame. Supports rigid
+    /// contact with spheres and cuboids. Exclusive with other shapes.
+    pub mesh: Option<CollisionMesh>,
     /// Per-surface overrides of the world's contact parameters.
     pub material: Material,
     /// Collision family in 0..=15.
@@ -90,6 +93,7 @@ impl Body {
             cuboid: None,
             capsule: None,
             cylinder: None,
+            mesh: None,
             material: Material::default(),
             family: 0,
             mask: u16::MAX,
@@ -196,6 +200,7 @@ impl Body {
                 + u8::from(self.cuboid.is_some())
                 + u8::from(self.capsule.is_some())
                 + u8::from(self.cylinder.is_some())
+                + u8::from(self.mesh.is_some())
                 <= 1
         {
             Ok(())
@@ -733,7 +738,7 @@ impl System {
         for body in &self.bodies {
             body.validate()?;
         }
-        contact::detect(&mut self.sweep, &self.bodies, &mut self.hits);
+        contact::detect(&mut self.sweep, &self.bodies, &mut self.hits)?;
         Ok(&self.hits)
     }
 
@@ -908,7 +913,7 @@ impl System {
             .as_ref()
             .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
             .transpose()?;
-        contact::detect(&mut self.sweep, &self.next, &mut self.hits);
+        contact::detect(&mut self.sweep, &self.next, &mut self.hits)?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();

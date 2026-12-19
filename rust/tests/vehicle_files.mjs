@@ -122,6 +122,34 @@ async function vehicleParts(file) {
     }
     return { text, spec, parts };
 }
+// Both chassis use a single OBJ in reference-frame coordinates. Requiring
+// an exact part key also keeps untrusted JSON from initiating file reads.
+async function loadCollisionPart(sim, add, text, spec, parts) {
+    const chassis = JSON.parse(parts[spec.Chassis["Input File"]].replace(/\/\/.*$/gm, ""));
+    const key = chassis.Contact.Shapes[0].Filename;
+    const before = sim.checkpoint();
+    assert.throws(() => add(text, parts), RangeError);
+    assert.throws(() => add(text, parts, { omitContact: 1 }), RangeError);
+    assert.throws(() => add(text, { ...parts, [key]: "f 1 2 3" }), RangeError);
+    assert.deepEqual(sim.checkpoint(), before);
+    const omitted = await createShaftCoupledSystem(wasm);
+    const method = spec.Axles.length === 2 ? "addWheeledVehicle" : "addXwdVehicle";
+    omitted[method](text, parts, { omitContact: true });
+    parts[key] = await readFile(join("data", key), "utf8");
+}
+
+async function probeChassis(sim, id, point, recess) {
+    const restored = await createShaftCoupledSystem(wasm);
+    restored.restore(sim.checkpoint());
+    assert.deepEqual(restored.checkpoint(), sim.checkpoint());
+    const { world } = restored;
+    const gap = world.addBody({ radius: 0.01, position: recess });
+    const probe = world.addBody({ radius: 0.01, position: point });
+    const hits = world.contacts();
+    assert.ok(hits.some(h => h.a === id && h.b === probe && h.depth < -0.00999));
+    assert.ok(!hits.some(h => h.a === id && h.b === gap));
+}
+
 for (const file of manifests) {
     const { text, spec, parts } = await vehicleParts(file);
     const part = name => JSON.parse(parts[name].replace(/\/\/.*$/gm, ""));
@@ -167,13 +195,8 @@ for (const file of manifests) {
         assert.deepEqual(sim.checkpoint(), before);
         options.position = [2, 3, 0.4];
     }
-    if (file.startsWith("VW_microbus/")) {
-        const before = sim.checkpoint();
-        assert.throws(() => sim.addWheeledVehicle(text, parts), RangeError);
-        assert.throws(() => sim.addWheeledVehicle(text, parts, { omitContact: 1 }), RangeError);
-        assert.deepEqual(sim.checkpoint(), before);
-        options.omitContact = true;
-    }
+    const van = file.startsWith("VW_microbus/");
+    if (van) await loadCollisionPart(sim, sim.addWheeledVehicle, text, spec, parts);
     if (file === manifests[0]) {
         const before = sim.checkpoint();
         const missing = { ...parts };
@@ -204,6 +227,7 @@ for (const file of manifests) {
     const model = sim.addWheeledVehicle(text, parts, options);
     const { chassis, steering, front, rear, wheels, brakes, line, wheelbase, driven } = model;
     assert.equal(chassis.body, 1, file);
+    if (van) await probeChassis(sim, chassis.body, [0.228544, -0.788628, 1.672509], [-1.1, 0.975, 1.4]);
     assert.deepEqual(model.bars.map(Boolean), spec.Axles.map(a => !!a["Antirollbar Input File"]), file);
     for (const bar of model.bars.filter(Boolean)) {
         assert.equal(new Set([...bar.hinges, ...bar.droplinks]).size, 4, file);
@@ -263,7 +287,7 @@ for (const file of manifests) {
         assert.deepEqual(model.outerWheels, [null, null]);
     }
     if (file.includes("ThreeLinkIRS")) assert.equal(rear.balls.flat().length, 6, file);
-    if (file.includes("SemiTrailingArm") || options.omitContact) assert.equal(rear.hinges.length, 2, file);
+    if (file.includes("SemiTrailingArm") || van) assert.equal(rear.hinges.length, 2, file);
     assert.ok(Math.abs(world.state(chassis.body).velocity[1] - (options.speed ?? 0)) < 1e-9, file);
     assert.deepEqual(driven, spec.Driveline["Suspension Indexes"], file);
     assert.equal(wheelbase, spec.Wheelbase, file);
@@ -359,7 +383,7 @@ for (const file of [...multiManifests, ...xwdManifests]) {
     const { world, train } = sim;
     const xwd = xwdManifests.includes(file);
     const add = xwd ? sim.addXwdVehicle : sim.addMultiAxleVehicle;
-    const omitContact = file === truck;
+    if (file === truck) await loadCollisionPart(sim, add, text, spec, parts);
     world.setJointSolver("bb");
     world.addBody({ fixed: true });
     train.addShaft({ inertia: 1 });
@@ -369,15 +393,15 @@ for (const file of [...multiManifests, ...xwdManifests]) {
     const badDrive = structuredClone(spec);
     badDrive.Driveline["Suspension Indexes"][0] = spec.Axles.length;
     const spin = Array.from({ length: 2 * spec.Axles.length }, (_, i) => i + 1);
-    if (omitContact) assert.throws(() => add(text, parts), RangeError, file);
-    if (xwd) assert.throws(() => sim.addMultiAxleVehicle(text, parts, { omitContact }), RangeError, file);
+    if (xwd) assert.throws(() => sim.addMultiAxleVehicle(text, parts), RangeError, file);
     for (const [input, options] of [[JSON.stringify(badSteering), {}], [JSON.stringify(badDrive), {}],
         [text, { spin: spin.slice(0, 4) }], [text, { spin: spin.with(-1, NaN) }]]) {
-        assert.throws(() => add(input, parts, { omitContact, ...options }), RangeError, file);
+        assert.throws(() => add(input, parts, options), RangeError, file);
         assert.deepEqual(sim.checkpoint(), before, file);
     }
 
-    const car = add(text, parts, { spin, omitContact });
+    const car = add(text, parts, { spin });
+    if (file === truck) await probeChassis(sim, car.chassis.body, [-0.789406, -1.663773, 3.336045], [-0.4, 0, 3.7]);
     const { axles, steering, driven, wheels, brakes, line } = car;
     assert.equal(car.chassis.body, 1, file);
     assert.equal(car.wheelbase, spec.Wheelbase, file);

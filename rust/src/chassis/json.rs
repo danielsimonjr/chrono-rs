@@ -1,11 +1,94 @@
 //! Mass properties and chassis reference points from RigidChassis.cpp.
-use super::ChassisSpec;
+use super::{ChassisContact, ChassisSpec};
 use crate::{
     composite::{with_voids, MassProperties},
+    geometry::CollisionMesh,
     math::{Frame, Quat, Vec3},
-    physics::Body,
+    physics::{Body, Material},
+    surface::TriangleMesh,
     vehicle_json::Object,
 };
+use std::collections::BTreeMap;
+
+// ReadMaterialInfoJSON in ChUtilsJSON.cpp. The current rigid solvers
+// use Coulomb friction, restitution and normal penalty coefficients.
+fn material(input: &Object) -> Option<Material> {
+    if !input.only_keys(&[
+        "Coefficient of Friction",
+        "Coefficient of Restitution",
+        "Properties",
+        "Coefficients",
+    ]) {
+        return None;
+    }
+    if input.contains("Properties") {
+        let p = input.object("Properties")?;
+        let poisson = p.number("Poisson Ratio")?;
+        if !p.only_keys(&["Young Modulus", "Poisson Ratio"])
+            || p.number("Young Modulus")? <= 0.
+            || poisson <= -1.
+            || poisson >= 0.5
+        {
+            return None;
+        }
+    }
+    let (stiffness, damping) = if input.contains("Coefficients") {
+        let c = input.object("Coefficients")?;
+        if !c.only_keys(&[
+            "Normal Stiffness",
+            "Normal Damping",
+            "Tangential Stiffness",
+            "Tangential Damping",
+        ]) || c.number("Tangential Stiffness")? < 0.
+            || c.number("Tangential Damping")? < 0.
+        {
+            return None;
+        }
+        (c.number("Normal Stiffness")?, c.number("Normal Damping")?)
+    } else {
+        // ChContactMaterialData defaults.
+        (2e5, 40.)
+    };
+    let result = Material {
+        friction: Some(input.number("Coefficient of Friction")?),
+        restitution: Some(input.number("Coefficient of Restitution")?),
+        stiffness: Some(stiffness),
+        damping: Some(damping),
+    };
+    result.valid().then_some(result)
+}
+
+fn contact(input: &Object, parts: &BTreeMap<&str, &str>) -> Option<ChassisContact> {
+    let [mat] = input.objects("Materials")? else {
+        return None;
+    };
+    let [shape] = input.objects("Shapes")? else {
+        return None;
+    };
+    if !input.only_keys(&["Materials", "Shapes"])
+        || !shape.only_keys(&[
+            "Type",
+            "Filename",
+            "Location",
+            "Contact Radius",
+            "Material Index",
+        ])
+        || shape.string("Type")? != "MESH"
+        || shape.number("Contact Radius")? != 0.
+        || shape.number("Material Index")? != 0.
+    {
+        return None;
+    }
+    let name = shape.string("Filename")?;
+    if name.is_empty() || name.contains('\0') {
+        return None;
+    }
+    Some(ChassisContact {
+        material: material(mat)?,
+        location: shape.vector("Location")?,
+        mesh: CollisionMesh::new(TriangleMesh::from_obj(parts.get(name)?).ok()?)?,
+    })
+}
 
 fn frame(object: &Object) -> Option<Frame> {
     let position = object.vector("Location")?;
@@ -40,6 +123,24 @@ impl ChassisSpec {
     /// A Contact object sets the presence flag only. Visualization is ignored.
     pub fn from_json(text: &str) -> Option<Self> {
         let root = Object::parse_vehicle(text)?;
+        Self::from_object(&root)
+    }
+
+    /// Resolve a single MESH and material using the exact collision Filename
+    /// as an OBJ text key, including its data-relative directory prefix.
+    /// Unsupported layouts, nonzero contact radii or missing assets fail.
+    /// Elastic properties and tangential coefficients are validated but
+    /// the rigid solvers use only the fields represented by [Material].
+    pub fn from_json_with_parts(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        let root = Object::parse_vehicle(text)?;
+        let mut spec = Self::from_object(&root)?;
+        if spec.has_contact {
+            spec.contact = Some(contact(root.object("Contact")?, parts)?);
+        }
+        Some(spec)
+    }
+
+    fn from_object(root: &Object) -> Option<Self> {
         let (driver, front) = match root.part()? {
             ("Chassis", "RigidChassis") => (Some(frame(root.object("Driver Position")?)?), None),
             ("ChassisRear", "RigidChassisRear") => {
@@ -76,6 +177,7 @@ impl ChassisSpec {
             front,
             rear,
             has_contact,
+            contact: None,
         })
     }
 }
@@ -83,6 +185,7 @@ impl ChassisSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::physics::System;
 
     const HMMWV: &str = include_str!("../../../data/vehicle/hmmwv/chassis/HMMWV_Chassis.json");
     const REAR: &str = include_str!("../../../data/vehicle/mtv/chassis/MTV_RearChassis.json");
@@ -130,6 +233,119 @@ mod tests {
                 assert!((actual - target).abs() < 1e-11, "{actual} vs {target}");
             }
         }
+    }
+
+    #[test]
+    fn authored_collision_meshes_preserve_recesses_and_materials() {
+        let pose = Frame::new(
+            Vec3::new(1., 2., 3.),
+            Quat::from_axis_angle(Vec3::new(3., 4., 5.), 1.2),
+        );
+        for (text, name, obj, nv, nf, recess) in [
+            (
+                include_str!("../../../data/vehicle/VW_microbus/json/van_Chassis.json"),
+                "vehicle/VW_microbus/van_chassis_col.obj",
+                include_str!("../../../data/vehicle/VW_microbus/van_chassis_col.obj"),
+                62,
+                120,
+                Vec3::new(-1.1, 0.975, 1.4),
+            ),
+            (
+                include_str!("../../../data/vehicle/truck/json/truck_Chassis.json"),
+                "vehicle/truck/truck_chassis_col.obj",
+                include_str!("../../../data/vehicle/truck/truck_chassis_col.obj"),
+                100,
+                196,
+                Vec3::new(-0.4, 0., 3.7),
+            ),
+        ] {
+            let parts = BTreeMap::from([(name, obj)]);
+            let mut world = System::default();
+            let unresolved = ChassisSpec::from_json(text).unwrap();
+            assert!(unresolved.install(&mut world, pose, 0., false).is_none());
+            assert!(world.bodies().is_empty());
+            let spec = ChassisSpec::from_json_with_parts(text, &parts).unwrap();
+            let installed = spec.install(&mut world, pose, 0., false).unwrap();
+            let body = world.body(installed.body).unwrap();
+            assert_eq!(
+                body.material,
+                Material {
+                    friction: Some(0.7),
+                    restitution: Some(0.1),
+                    stiffness: Some(2e5),
+                    damping: Some(40.),
+                }
+            );
+            let mesh = body.mesh.as_ref().unwrap();
+            assert_eq!((mesh.vertices().len(), mesh.faces().len()), (nv, nf));
+            let original = TriangleMesh::from_obj(obj).unwrap();
+            assert_eq!(mesh.faces(), original.faces());
+            for (&actual, &source) in mesh.vertices().iter().zip(original.vertices()) {
+                assert!(
+                    (body.point_to_world(actual) - pose.transform_point(source)).norm() < 1e-11
+                );
+            }
+            // Each probe lies inside the convex hull, outside the actual shell.
+            assert!(mesh
+                .sphere_contacts(body.frame(), pose.transform_point(recess), 0.01)
+                .unwrap()
+                .is_empty());
+            let bare = spec
+                .install_without_contact(&mut world, pose, 0., false)
+                .unwrap();
+            assert!(world.body(bare.body).unwrap().mesh.is_none());
+        }
+    }
+
+    #[test]
+    fn rotated_principal_axes_and_offset_are_applied_before_insertion() {
+        let shape = r#""Contact":{"Materials":[{"Coefficient of Friction":0.3,"Coefficient of Restitution":0}],
+            "Shapes":[{"Type":"MESH","Filename":"vehicle/example.obj","Location":[1,2,3],
+            "Material Index":0,"Contact Radius":0}]},"#;
+        let text = MIXED.replacen('{', &format!("{{{shape}"), 1);
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3";
+        let files = BTreeMap::from([("vehicle/example.obj", obj)]);
+        let mut spec = ChassisSpec::from_json_with_parts(&text, &files).unwrap();
+        let mut world = System::default();
+        let chassis = spec
+            .install(&mut world, Frame::IDENTITY, 0., false)
+            .unwrap();
+        assert_ne!(chassis.reference.rotation, Quat::IDENTITY);
+        let body = world.body(chassis.body).unwrap();
+        let surface = body.mesh.as_ref().unwrap();
+        let hits = surface
+            .sphere_contacts(body.frame(), Vec3::new(1.25, 2.25, 3.1), 0.2)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].point_a - Vec3::new(1.25, 2.25, 3.)).norm() < 1e-12);
+        assert!((hits[0].normal - Vec3::Z).norm() < 1e-12);
+        assert_eq!(body.material.stiffness, Some(2e5));
+        let saved = world.checkpoint().unwrap();
+        spec.contact.as_mut().unwrap().location.x = f64::NAN;
+        assert!(spec
+            .install(&mut world, Frame::IDENTITY, 0., false)
+            .is_none());
+        assert_eq!(world.checkpoint().unwrap(), saved);
+        for bad in [
+            text.replace("vehicle/example.obj", "example.obj"),
+            text.replace("MESH", "HULL"),
+            text.replace("\"Material Index\":0", "\"Material Index\":1"),
+            text.replace("\"Contact Radius\":0", "\"Contact Radius\":0.01"),
+            text.replace("\"Location\":[1,2,3]", "\"Location\":[0,0,0],\"Scale\":2"),
+            text.replace("\"Shapes\":[", "\"Shapes\":[{},"),
+            text.replace("\"Materials\":[", "\"Materials\":[{},"),
+            text.replace(
+                "\"Coefficient of Restitution\":0",
+                "\"Coefficient of Restitution\":2",
+            ),
+        ] {
+            assert!(
+                ChassisSpec::from_json_with_parts(&bad, &files).is_none(),
+                "{bad}"
+            );
+        }
+        let bad = BTreeMap::from([("vehicle/example.obj", "v 0 0 0\nf 1 2 3")]);
+        assert!(ChassisSpec::from_json_with_parts(&text, &bad).is_none());
     }
 
     #[test]

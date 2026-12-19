@@ -9,6 +9,55 @@ thread_local! {
     static PATH:RefCell<Option<BezierCurve>>=const {RefCell::new(None)};
 }
 
+pub(super) fn index(value: f64) -> Option<usize> {
+    let i = value as u32;
+    (f64::from(i) == value).then_some(i as usize)
+}
+
+// Rigid collision and SCM each have their own geometry size limit.
+pub(super) struct Geometry {
+    pub(super) vertices: Vec<Vec3>,
+    pub(super) triangles: Vec<[usize; 3]>,
+}
+
+pub(super) fn read_geometry(
+    data: &mut &[f64],
+    nv: usize,
+    nt: usize,
+    limit: usize,
+) -> Option<Geometry> {
+    if !(3..=limit).contains(&nv) || !(1..=limit).contains(&nt) {
+        return None;
+    }
+    let (xyz, rest) = data.split_at_checked(nv.checked_mul(3)?)?;
+    let (indices, rest) = rest.split_at_checked(nt.checked_mul(3)?)?;
+    let mut vertices = Vec::new();
+    vertices.try_reserve_exact(nv).ok()?;
+    for &[x, y, z] in xyz.as_chunks::<3>().0 {
+        vertices.push(Vec3::new(x, y, z));
+    }
+    let mut triangles = Vec::new();
+    triangles.try_reserve_exact(nt).ok()?;
+    for &[a, b, c] in indices.as_chunks::<3>().0 {
+        triangles.push([index(a)?, index(b)?, index(c)?]);
+    }
+    *data = rest;
+    Some(Geometry {
+        vertices,
+        triangles,
+    })
+}
+
+pub(super) fn read_surface(
+    data: &mut &[f64],
+    nv: usize,
+    nt: usize,
+    limit: usize,
+) -> Option<TriangleMesh> {
+    let geometry = read_geometry(data, nv, nt, limit)?;
+    TriangleMesh::new(geometry.vertices, geometry.triangles).ok()
+}
+
 #[no_mangle]
 pub extern "C" fn input_buffer(len: usize) -> *mut u8 {
     INPUT.with_borrow_mut(|bytes| {

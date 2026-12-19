@@ -12,5 +12,6 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/fea/electrostatics.INP 'data/fea/*.mesh' 'data/colormaps/*.csv' \
     data/models/cube.obj 'data/vehicle/*.json' 'data/vehicle/paths/*.txt' \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp \
+    data/vehicle/VW_microbus/van_chassis_col.obj data/vehicle/truck/truck_chassis_col.obj \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj \
     data/vehicle/generic/driver/Sample_Maneuver.txt

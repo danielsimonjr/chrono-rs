@@ -53,90 +53,112 @@ impl Mesh {
         frame: Frame,
         grid: &Grid,
         remaining: &mut usize,
-        mut emit: impl FnMut(usize, f64, f64),
+        emit: impl FnMut(usize, f64, f64),
     ) -> Option<()> {
-        if !frame.position.is_finite()
-            || !frame.rotation.is_finite()
-            || frame.rotation.norm() < f64::MIN_POSITIVE
-        {
+        rasterize_surface(
+            self.vertices(),
+            self.triangles(),
+            self.margin,
+            frame,
+            grid,
+            remaining,
+            emit,
+        )
+    }
+}
+
+// The body's rigid collision surface and an optional SCM-specific override
+// use the same projection. The rigid surface has zero collision margin.
+pub(super) fn rasterize_surface(
+    vertices: &[Vec3],
+    triangles: &[[usize; 3]],
+    margin: f64,
+    frame: Frame,
+    grid: &Grid,
+    remaining: &mut usize,
+    mut emit: impl FnMut(usize, f64, f64),
+) -> Option<()> {
+    if !frame.position.is_finite()
+        || !frame.rotation.is_finite()
+        || frame.rotation.norm() < f64::MIN_POSITIVE
+    {
+        return None;
+    }
+    let frame = Frame::new(frame.position, frame.rotation);
+    let mut world = Vec::new();
+    world.try_reserve_exact(vertices.len()).ok()?;
+    for &v in vertices {
+        let p = frame.transform_point(v);
+        if !p.is_finite() {
             return None;
         }
-        let frame = Frame::new(frame.position, frame.rotation);
-        let mut world = Vec::new();
-        world.try_reserve_exact(self.vertices().len()).ok()?;
-        for &v in self.vertices() {
-            let p = frame.transform_point(v);
-            if !p.is_finite() {
-                return None;
-            }
-            world.push(p);
-        }
-
-        // Reserve all projected boxes against the shared grid budget before
-        // any triangle emits a hit. Leave the budget intact on rejection.
-        let ranges = |face: [usize; 3]| {
-            let mut bounds = Aabb::default();
-            for id in face {
-                bounds.include(world[id]);
-            }
-            grid.range(bounds.min, bounds.max)
-        };
-        let mut available = *remaining;
-        for &face in self.triangles() {
-            let [xs, ys] = ranges(face)?;
-            available = available.checked_sub(xs.len().checked_mul(ys.len())?)?;
-        }
-        if available == *remaining {
-            return Some(());
-        }
-        *remaining = available;
-
-        for &face in self.triangles() {
-            let [xs, ys] = ranges(face)?;
-            if xs.is_empty() || ys.is_empty() {
-                continue;
-            }
-            let [a, b, c] = face.map(|id| world[id]);
-            let (ab, ac) = (b - a, c - a);
-            let normal = ab.cross(ac);
-            if !normal.is_finite() {
-                return None;
-            }
-            // Möller–Trumbore with unit +Z direction. Both barycentric
-            // numerators and the determinant use the same XY winding.
-            if normal.z.abs() < 1e-9 {
-                continue;
-            }
-            let inverse = 1. / normal.z;
-            // The kernel orients the normal toward the ray origin below the
-            // mesh, then adds the margin along that normal for either winding.
-            let correction = self.margin * normal.normalized().z.abs();
-            for y in ys {
-                let row = y.checked_mul(grid.columns)?;
-                for x in xs.clone() {
-                    let index = row.checked_add(x)?;
-                    let p = grid.point(index) - a;
-                    let u = (p.x * ac.y - p.y * ac.x) * inverse;
-                    let v = (ab.x * p.y - ab.y * p.x) * inverse;
-                    if !u.is_finite() || !v.is_finite() {
-                        return None;
-                    }
-                    // Keep shared edges covered after rotation and projection.
-                    const EPS: f64 = 32. * f64::EPSILON;
-                    if u < -EPS || v < -EPS || u + v > 1. + EPS {
-                        continue;
-                    }
-                    let z = a.z + u * ab.z + v * ac.z;
-                    let corrected = z - correction;
-                    if !z.is_finite() || !corrected.is_finite() {
-                        return None;
-                    }
-                    emit(index, z, corrected);
-                }
-            }
-        }
-        Some(())
+        world.push(p);
     }
+
+    // Reserve all projected boxes against the shared grid budget before
+    // any triangle emits a hit. Leave the budget intact on rejection.
+    let ranges = |face: [usize; 3]| {
+        let mut bounds = Aabb::default();
+        for id in face {
+            bounds.include(world[id]);
+        }
+        grid.range(bounds.min, bounds.max)
+    };
+    let mut available = *remaining;
+    for &face in triangles {
+        let [xs, ys] = ranges(face)?;
+        available = available.checked_sub(xs.len().checked_mul(ys.len())?)?;
+    }
+    if available == *remaining {
+        return Some(());
+    }
+    *remaining = available;
+
+    for &face in triangles {
+        let [xs, ys] = ranges(face)?;
+        if xs.is_empty() || ys.is_empty() {
+            continue;
+        }
+        let [a, b, c] = face.map(|id| world[id]);
+        let (ab, ac) = (b - a, c - a);
+        let normal = ab.cross(ac);
+        if !normal.is_finite() {
+            return None;
+        }
+        // Möller–Trumbore with unit +Z direction. Both barycentric
+        // numerators and the determinant use the same XY winding.
+        if normal.z.abs() < 1e-9 {
+            continue;
+        }
+        let inverse = 1. / normal.z;
+        // The kernel orients the normal toward the ray origin below the
+        // mesh, then adds the margin along that normal for either winding.
+        let correction = margin * normal.normalized().z.abs();
+        for y in ys {
+            let row = y.checked_mul(grid.columns)?;
+            for x in xs.clone() {
+                let index = row.checked_add(x)?;
+                let p = grid.point(index) - a;
+                let u = (p.x * ac.y - p.y * ac.x) * inverse;
+                let v = (ab.x * p.y - ab.y * p.x) * inverse;
+                if !u.is_finite() || !v.is_finite() {
+                    return None;
+                }
+                // Keep shared edges covered after rotation and projection.
+                const EPS: f64 = 32. * f64::EPSILON;
+                if u < -EPS || v < -EPS || u + v > 1. + EPS {
+                    continue;
+                }
+                let z = a.z + u * ab.z + v * ac.z;
+                let corrected = z - correction;
+                if !z.is_finite() || !corrected.is_finite() {
+                    return None;
+                }
+                emit(index, z, corrected);
+            }
+        }
+    }
+    Some(())
 }
 
 #[cfg(test)]

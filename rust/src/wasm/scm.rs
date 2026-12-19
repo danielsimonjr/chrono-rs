@@ -1,19 +1,13 @@
 //! SCM grid configuration and diagnostics for the current rigid-body world.
 use super::{
-    geometry::{DATA, INPUT},
+    geometry::{index, read_geometry, read_surface, DATA, INPUT},
     WORLD,
 };
 use crate::{
     math::Vec3,
     scm::{Grid, HeightMap, Material, Mesh, SoilMap, Surface},
     soil::Soil,
-    surface::TriangleMesh,
 };
-
-fn index(value: f64) -> Option<usize> {
-    let i = value as u32;
-    (f64::from(i) == value).then_some(i as usize)
-}
 
 fn take<const N: usize>(data: &mut &[f64]) -> Option<[f64; N]> {
     let (values, rest) = data.split_first_chunk()?;
@@ -60,34 +54,6 @@ fn read_soil_map(mut data: &[f64]) -> Option<SoilMap> {
     SoilMap::new(soils, indices)
 }
 
-struct Geometry {
-    vertices: Vec<Vec3>,
-    triangles: Vec<[usize; 3]>,
-}
-
-fn geometry(data: &mut &[f64], nv: usize, nt: usize) -> Option<Geometry> {
-    if !(3..=262_144).contains(&nv) || !(1..=262_144).contains(&nt) {
-        return None;
-    }
-    let (xyz, rest) = data.split_at_checked(nv.checked_mul(3)?)?;
-    let (indices, rest) = rest.split_at_checked(nt.checked_mul(3)?)?;
-    let mut vertices = Vec::new();
-    vertices.try_reserve_exact(nv).ok()?;
-    for &[x, y, z] in xyz.as_chunks::<3>().0 {
-        vertices.push(Vec3::new(x, y, z));
-    }
-    let mut triangles = Vec::new();
-    triangles.try_reserve_exact(nt).ok()?;
-    for &[a, b, c] in indices.as_chunks::<3>().0 {
-        triangles.push([index(a)?, index(b)?, index(c)?]);
-    }
-    *data = rest;
-    Some(Geometry {
-        vertices,
-        triangles,
-    })
-}
-
 enum Elevation<'a> {
     Flat(usize, usize),
     Heights(usize, usize),
@@ -120,8 +86,7 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
             Grid::from_height_map(origin, columns, rows, spacing, soil, map)?
         }
         Elevation::TerrainMesh(nv, nt, base_height) => {
-            let terrain = geometry(&mut data, nv, nt)?;
-            let surface = TriangleMesh::new(terrain.vertices, terrain.triangles).ok()?;
+            let surface = read_surface(&mut data, nv, nt, 262_144)?;
             Grid::from_mesh(origin, spacing, soil, &surface, base_height)?
         }
     };
@@ -143,7 +108,7 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
         let shape = match (index(nv)?, index(nt)?) {
             (0, 0) if margin == 0. => None,
             (nv, nt) => {
-                let shape = geometry(&mut data, nv, nt)?;
+                let shape = read_geometry(&mut data, nv, nt, 262_144)?;
                 Some(Mesh::new(shape.vertices, shape.triangles, margin)?)
             }
         };

@@ -7,10 +7,15 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::System,
 };
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::{
+    collections::{btree_map::Entry, BTreeMap},
+    f64::consts::{FRAC_PI_2, TAU},
+    sync::Arc,
+};
 
 mod beam;
 mod cloud;
+mod mesh;
 mod noise;
 pub use cloud::{point_cloud, Cloud, Point};
 pub use noise::Noise;
@@ -172,9 +177,12 @@ impl Scene {
         let rotation = pose.rotation.normalized();
         // Precompute the origin in each shape's local frame once per scan.
         let mut shapes = Vec::new();
+        let mut meshes = BTreeMap::new();
         for (id, body) in system.bodies().iter().enumerate() {
-            let oriented =
-                body.cuboid.is_some() || body.capsule.is_some() || body.cylinder.is_some();
+            let oriented = body.cuboid.is_some()
+                || body.capsule.is_some()
+                || body.cylinder.is_some()
+                || body.mesh.is_some();
             if Some(id) == ignore || (body.radius == 0. && !oriented) {
                 continue;
             }
@@ -194,30 +202,45 @@ impl Scene {
                 if !origin.is_finite() {
                     return None;
                 }
-                match (body.cuboid, body.capsule, body.cylinder) {
-                    (Some(cuboid), None, None) => Shape::Box {
+                match (body.cuboid, body.capsule, body.cylinder, &body.mesh) {
+                    (Some(cuboid), None, None, None) => Shape::Box {
                         origin,
                         inverse,
                         half: cuboid.lengths() * 0.5,
                     },
-                    (None, Some(capsule), None) if capsule.height() == 0. => Shape::Sphere {
+                    (None, Some(capsule), None, None) if capsule.height() == 0. => Shape::Sphere {
                         center,
                         radius: capsule.radius(),
                     },
-                    (None, Some(capsule), None) => Shape::Cylinder {
+                    (None, Some(capsule), None, None) => Shape::Cylinder {
                         origin,
                         inverse,
                         half_height: capsule.height() * 0.5,
                         radius: capsule.radius(),
                         ends: Endcaps::Hemispheres,
                     },
-                    (None, None, Some(cylinder)) => Shape::Cylinder {
+                    (None, None, Some(cylinder), None) => Shape::Cylinder {
                         origin,
                         inverse,
                         half_height: cylinder.height() * 0.5,
                         radius: cylinder.radius(),
                         ends: Endcaps::Disks,
                     },
+                    (None, None, None, Some(surface)) => {
+                        // CollisionMesh clones share immutable data. The source
+                        // buffers stay alive for the lifetime of the scene.
+                        let tree = match meshes.entry(surface.vertices().as_ptr()) {
+                            Entry::Occupied(entry) => Arc::clone(entry.get()),
+                            Entry::Vacant(entry) => {
+                                Arc::clone(entry.insert(Arc::new(mesh::Tree::new(surface)?)))
+                            }
+                        };
+                        Shape::Mesh {
+                            origin,
+                            inverse,
+                            tree,
+                        }
+                    }
                     _ => return None,
                 }
             } else {
@@ -234,26 +257,26 @@ impl Scene {
 
     /// Trace a sensor-local unit direction between exclusive clipping planes.
     pub(crate) fn trace(&self, local: Vec3, near: f64, far: f64) -> Return {
-        self.nearest(local, near, far).0
+        self.nearest::<false>(local, near, far).0
     }
 
     /// Pair the closest hit with its outward world-space unit normal.
+    /// Two-sided meshes retain face winding, even when seen from behind.
     /// A miss has no surface and returns the zero vector.
     pub(crate) fn trace_surface(&self, local: Vec3, near: f64, far: f64) -> (Return, Vec3) {
-        let (hit, shape, direction) = self.nearest(local, near, far);
-        let normal = shape.map_or(Vec3::ZERO, |s| s.normal(direction, near));
-        (hit, normal)
+        self.nearest::<true>(local, near, far)
     }
 
     #[inline]
-    fn nearest(&self, local: Vec3, near: f64, mut far: f64) -> (Return, Option<&Shape>, Vec3) {
+    fn nearest<const SURFACE: bool>(&self, local: Vec3, near: f64, mut far: f64) -> (Return, Vec3) {
         let direction = self.rotation.rotate(local).normalized();
         let mut hit = Return::default();
-        let mut closest = None;
+        let mut normal = Vec3::ZERO;
         for (id, shape) in &self.shapes {
-            if let Some((range, intensity)) = shape.trace(direction, near, far) {
+            if let Some((range, intensity, surface)) = shape.trace::<SURFACE>(direction, near, far)
+            {
                 far = range;
-                closest = Some(shape);
+                normal = surface;
                 hit = Return {
                     range,
                     intensity: intensity.min(1.),
@@ -262,12 +285,16 @@ impl Scene {
                 };
             }
         }
-        (hit, closest, direction)
+        (hit, normal)
     }
 }
 
-#[derive(Clone, Copy)]
 enum Shape {
+    Mesh {
+        origin: Vec3,
+        inverse: Quat,
+        tree: Arc<mesh::Tree>,
+    },
     Sphere {
         center: Vec3,
         radius: f64,
@@ -451,51 +478,48 @@ pub(crate) fn line_entry(
 }
 
 impl Shape {
-    // Compute normals only on demand and only for the winning shape.
-    fn normal(&self, direction: Vec3, near: f64) -> Vec3 {
-        match *self {
-            Self::Sphere { center, radius } => {
-                let (along, half) = chord(center, radius, direction).unwrap();
-                let offset = if along - half > near { -half } else { half };
-                radial_normal(direction, center, offset)
-            }
-            Self::Cylinder {
-                origin,
-                inverse,
-                half_height,
-                radius,
-                ends,
-            } => {
-                let d = inverse.rotate(direction).normalized();
-                let (_, _, normal) =
-                    cylinder_hit::<true>(origin, d, half_height, radius, ends, near, f64::INFINITY)
-                        .unwrap();
+    // Carry the normal along with the winning range. A colour or normal
+    // capture visits a mesh index only once per pixel.
+    fn trace<const SURFACE: bool>(
+        &self,
+        direction: Vec3,
+        near: f64,
+        far: f64,
+    ) -> Option<(f64, f64, Vec3)> {
+        let world = |inverse: Quat, normal: Vec3| {
+            if SURFACE {
                 inverse.conjugate().rotate(normal).normalized()
+            } else {
+                Vec3::ZERO
             }
-            Self::Box {
+        };
+        match *self {
+            Self::Mesh {
                 origin,
                 inverse,
-                half,
+                ref tree,
             } => {
-                let (_, component, axis) =
-                    box_hit(origin, inverse.rotate(direction), half, near).unwrap();
-                let face = [Vec3::X, Vec3::Y, Vec3::Z][axis] * component.signum();
-                inverse.conjugate().rotate(face).normalized()
+                let d = inverse.rotate(direction);
+                let (range, normal) = tree.trace(origin, d, near, far)?;
+                Some((range, d.dot(normal).abs(), world(inverse, normal)))
             }
-        }
-    }
-
-    fn trace(self, direction: Vec3, near: f64, far: f64) -> Option<(f64, f64)> {
-        match self {
             Self::Sphere { center, radius } => {
                 let (projection, chord) = chord(center, radius, direction)?;
-                let entry = projection - chord;
-                let range = if entry > near {
-                    entry
+                let offset = if projection - chord > near {
+                    -chord
                 } else {
-                    projection + chord
+                    chord
                 };
-                (range > near && range < far).then_some((range, chord / radius))
+                let range = projection + offset;
+                if !(range > near && range < far) {
+                    return None;
+                }
+                let normal = if SURFACE {
+                    radial_normal(direction, center, offset)
+                } else {
+                    Vec3::ZERO
+                };
+                Some((range, chord / radius, normal))
             }
             Self::Cylinder {
                 origin,
@@ -505,8 +529,9 @@ impl Shape {
                 ends,
             } => {
                 let d = inverse.rotate(direction).normalized();
-                cylinder_hit::<false>(origin, d, half_height, radius, ends, near, far)
-                    .map(|(r, i, _)| (r, i))
+                let (range, intensity, normal) =
+                    cylinder_hit::<SURFACE>(origin, d, half_height, radius, ends, near, far)?;
+                Some((range, intensity, world(inverse, normal)))
             }
             Self::Box {
                 origin,
@@ -514,8 +539,12 @@ impl Shape {
                 half,
             } => {
                 let d = inverse.rotate(direction);
-                let (range, component, _) = box_hit(origin, d, half, near)?;
-                (range > near && range < far).then_some((range, component.abs()))
+                let (range, component, axis) = box_hit(origin, d, half, near)?;
+                if !(range > near && range < far) {
+                    return None;
+                }
+                let face = [Vec3::X, Vec3::Y, Vec3::Z][axis] * component.signum();
+                Some((range, component.abs(), world(inverse, face)))
             }
         }
     }

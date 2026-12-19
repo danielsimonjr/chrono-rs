@@ -189,12 +189,12 @@ fn bad_connectors_and_invalid_attachments_leave_world_unchanged() {
         (
             ChassisSpec {
                 has_contact: true,
-                ..valid
+                ..valid.clone()
             },
             parent,
         ),
         (
-            valid,
+            valid.clone(),
             Chassis {
                 body: usize::MAX,
                 ..parent

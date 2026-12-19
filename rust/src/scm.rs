@@ -252,7 +252,7 @@ impl Grid {
             .then(|| *self.node_soil(row * self.columns + column))
     }
 
-    /// Select a body once. A mesh replaces its primitive for SCM only.
+    /// Select a body once. An explicit mesh replaces the body shape for SCM only.
     /// Rigid collision masks do not affect this selection. Meshes together
     /// may contain up to 262,144 vertices and 262,144 triangles per grid.
     pub fn add_body(
@@ -281,11 +281,27 @@ impl Grid {
     }
 
     pub(crate) fn valid_for(&self, bodies: &[Body]) -> bool {
+        // The body surface can change after the grid is installed. Include
+        // implicit surfaces in the same aggregate limits as mesh overrides.
+        let (mut vertices, mut triangles) = (self.vertices, self.triangles);
         !self.colliders.is_empty()
             && self.colliders.iter().all(|(&id, collider)| {
-                bodies.get(id).is_some_and(|b| {
-                    b.validate().is_ok() && (collider.mesh.is_some() || b.primitive().is_some())
-                })
+                let Some(body) = bodies.get(id) else {
+                    return false;
+                };
+                if body.validate().is_err() {
+                    return false;
+                }
+                if collider.mesh.is_some() {
+                    return true;
+                }
+                if let Some(mesh) = &body.mesh {
+                    vertices += mesh.vertices().len();
+                    triangles += mesh.faces().len();
+                    vertices <= MAX_NODES && triangles <= MAX_NODES
+                } else {
+                    body.primitive().is_some()
+                }
             })
     }
 
@@ -373,6 +389,16 @@ impl Grid {
             };
             if let Some(mesh) = &collider.mesh {
                 mesh.rasterize(body.frame(), self, &mut remaining, consider)?;
+            } else if let Some(mesh) = &body.mesh {
+                mesh::rasterize_surface(
+                    mesh.vertices(),
+                    mesh.faces(),
+                    0.,
+                    body.frame(),
+                    self,
+                    &mut remaining,
+                    consider,
+                )?;
             } else {
                 primitive::rasterize(body, self, &mut remaining, |i, z| consider(i, z, z))?;
             }
@@ -381,6 +407,9 @@ impl Grid {
     }
 
     pub(crate) fn trial(&self, bodies: &mut [Body], dt: f64) -> Option<Trial> {
+        if !self.valid_for(bodies) {
+            return None;
+        }
         let mut hits = self.hits(bodies)?;
         let patches = patch::cluster(&mut hits, self.columns, self.spacing)?;
         let mut stats = Stats {

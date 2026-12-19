@@ -172,6 +172,8 @@ cp data/vehicle/hmmwv/powertrain/HMMWV_EngineShafts.json \
     data/vehicle/MAN/vehicle/MAN_7t_Vehicle_6WD.json \
     data/vehicle/MAN/wheel/MAN_5t_Wheel.json \
     data/vehicle/truck/json/truck_BrakeSimple.json \
+    data/vehicle/VW_microbus/json/van_Chassis.json \
+    data/vehicle/VW_microbus/van_chassis_col.obj data/vehicle/truck/truck_chassis_col.obj \
     data/vehicle/truck/json/truck_Chassis.json \
     data/vehicle/truck/json/truck_FrontSolidThreeLinkAxle.json \
     data/vehicle/truck/json/truck_RearSolidThreeLinkAxle.json \

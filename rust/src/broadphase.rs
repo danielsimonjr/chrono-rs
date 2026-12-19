@@ -24,10 +24,11 @@ pub(crate) struct Sweep {
 impl Sweep {
     /// Return (higher ID, lower ID) in the original nested-loop order to
     /// preserve floating-point force accumulation even if the axis changes.
-    pub(crate) fn candidates(&mut self, bodies: &[Body]) -> &[(usize, usize)] {
+    pub(crate) fn try_candidates(&mut self, bodies: &[Body]) -> Option<&[(usize, usize)]> {
         self.intervals.clear();
         self.pairs.clear();
         let mut bounds = Aabb::default();
+        let mut vertices_left = 1usize << 24;
         for (id, body) in bodies.iter().enumerate() {
             let Some(family_bit) = 1u16.checked_shl(u32::from(body.family)) else {
                 continue;
@@ -35,10 +36,14 @@ impl Sweep {
             if body.mask == 0 {
                 continue;
             }
-            let Some((shape, frame)) = body.primitive() else {
+            let aabb = if let Some(mesh) = &body.mesh {
+                vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
+                mesh.bounds(body.frame())?
+            } else if let Some((shape, frame)) = body.primitive() {
+                shape.bounds(frame)
+            } else {
                 continue;
             };
-            let aabb = shape.bounds(frame);
             bounds.include(body.position);
             self.intervals.push(Interval {
                 id,
@@ -49,7 +54,7 @@ impl Sweep {
             });
         }
         if self.intervals.len() < 2 {
-            return &self.pairs;
+            return Some(&self.pairs);
         }
         let span = bounds.size();
         let project: fn(Vec3) -> f64 = if span.x >= span.y && span.x >= span.z {
@@ -80,14 +85,33 @@ impl Sweep {
                 {
                     continue;
                 }
-                if first.bounds.overlaps(second.bounds) {
+                // A half-open bound drops two coincident zero-thickness
+                // sheets. Reject this unsupported pair just like any other
+                // overlapping mesh pair, in either insertion order.
+                let overlap = if a.mesh.is_some() && b.mesh.is_some() {
+                    let (p, q) = (first.bounds, second.bounds);
+                    p.min.x <= q.max.x
+                        && q.min.x <= p.max.x
+                        && p.min.y <= q.max.y
+                        && q.min.y <= p.max.y
+                        && p.min.z <= q.max.z
+                        && q.min.z <= p.max.z
+                } else {
+                    first.bounds.overlaps(second.bounds)
+                };
+                if overlap {
                     self.pairs
                         .push((first.id.max(second.id), first.id.min(second.id)));
                 }
             }
         }
         self.pairs.sort_unstable();
-        &self.pairs
+        Some(&self.pairs)
+    }
+
+    #[cfg(test)]
+    fn candidates(&mut self, bodies: &[Body]) -> &[(usize, usize)] {
+        self.try_candidates(bodies).unwrap()
     }
 }
 

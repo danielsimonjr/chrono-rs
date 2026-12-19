@@ -274,16 +274,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         get time() { return wasm.time(); },
         // The supplied pose places the chassis reference frame. Returned
         // frames and connector points are local to the body's principal axes.
+        // Supply OBJ text in parts under the exact collision Filename.
         addChassis(json, options = {}) {
             check(options && typeof options === "object" && !Array.isArray(options));
             const { position = [0, 0, 0], rotation = [1, 0, 0, 0], speed = 0,
-                fixed = false, omitContact = false } = options;
+                fixed = false, omitContact = false, parts } = options;
             const p = vector(position);
             const q = vehicleRotation(rotation);
             check(Number.isFinite(speed) && typeof fixed === "boolean" && typeof omitContact === "boolean");
             check(!fixed || speed === 0);
-            writeText(wasm, json);
-            const size = wasm.chassis_add(...p, ...q, speed, fixed, omitContact);
+            const add = parts === undefined ? wasm.chassis_add : wasm.chassis_add_with_parts;
+            check(typeof add === "function");
+            if (parts === undefined) writeText(wasm, json);
+            else writePartCatalog(wasm, json, parts);
+            const size = add(...p, ...q, speed, fixed, omitContact);
             check(size === 23);
             counts.bodies++;
             return chassisHandles(Array.from(geometryResult(wasm, size)));
@@ -306,11 +310,21 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Local Z is the axis. Height spans the flat faces of a cylinder
         // or the centers of the two hemispheres of a capsule.
-        addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box, capsule, cylinder } = {}) {
+        // Mesh vertices are local to the body. A mesh uses the supplied
+        // principal moments or unit moments, independently of its surface.
+        addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0,
+            box, capsule, cylinder, mesh, inertia = [1, 1, 1] } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
             const p = vector(position);
             let i;
-            if (capsule !== undefined || cylinder !== undefined) {
+            if (mesh !== undefined) {
+                check(typeof wasm.add_mesh_body === "function");
+                check(radius === 0 && box === undefined && capsule === undefined && cylinder === undefined);
+                const moments = vector(inertia);
+                const { nv, nt, data } = indexedMesh(mesh, 2 ** 16);
+                writeVectors(wasm, wasm.mesh_values, ...data);
+                i = wasm.add_mesh_body(mass, ...p, fixed, ...moments, nv, nt);
+            } else if (capsule !== undefined || cylinder !== undefined) {
                 check(radius === 0 && box === undefined && (capsule === undefined || cylinder === undefined));
                 const dimensions = cylinder === undefined ? capsule : cylinder;
                 const add = cylinder === undefined ? wasm.add_capsule : wasm.add_cylinder;
@@ -2400,7 +2414,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         refreshTrain();
         return driveline;
     }
-    // Resolve each manifest filename against the supplied JSON texts, without any file I/O.
+    // Resolve each manifest filename against the supplied texts, without any file I/O.
     function installVehicle(manifestJson, parts, options, mode) {
         const xwd = mode === "xwd";
         const walking = mode === "walking";
@@ -2415,10 +2429,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         }[mode];
         check(typeof add === "function");
         const motion = multi ? vehiclePose(options) : vehicleMotion(options);
-        const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
-        check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
-        const { tire, omitContact = false } = options;
-        check(typeof omitContact === "boolean" && (tire === undefined || validText(tire)));
+        const { omitContact = false } = options;
+        check(typeof omitContact === "boolean");
         if (walking) {
             check(!omitContact);
             const inertia = options.rearSpindleInertia;
@@ -2427,12 +2439,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         } else {
             motion.push(Number(omitContact));
         }
-        const fields = [manifestJson, tire ?? ""];
-        for (const [name, text] of Object.entries(parts)) {
-            check(validText(name) && validText(text));
-            fields.push(name, text);
-        }
-        writeText(wasm, fields.join("\0"));
+        writePartCatalog(wasm, manifestJson, parts, options);
         if (multi) {
             // Rust checks the exact length against the decoded axle count.
             const { spin } = options;
@@ -2765,6 +2772,23 @@ function writeText(wasm, text) {
     writeBytes(wasm, new TextEncoder().encode(text));
 }
 
+// Complete vehicle manifests reserve a second field for the optional tire.
+function writePartCatalog(wasm, json, parts, vehicleOptions) {
+    const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+    check(validText(json) && parts && typeof parts === "object" && !Array.isArray(parts));
+    const fields = [json];
+    if (vehicleOptions !== undefined) {
+        const { tire } = vehicleOptions;
+        check(tire === undefined || validText(tire));
+        fields.push(tire ?? "");
+    }
+    for (const [name, text] of Object.entries(parts)) {
+        check(validText(name) && validText(text));
+        fields.push(name, text);
+    }
+    writeText(wasm, fields.join("\0"));
+}
+
 function writeBytes(wasm, bytes, suffix) {
     const size = bytes.length + (suffix?.length ?? 0);
     check(size <= 0xffffffff);
@@ -3034,7 +3058,7 @@ function scmSurfaceResult(wasm, count) {
     return { column, row, initialLevel, level, initialNormal: normals.slice(0, 3), normal: normals.slice(3) };
 }
 
-function appendScmTriangles(values, vertices, triangles) {
+function appendTriangles(values, vertices, triangles) {
     for (const v of vertices) values.push(...vector(v));
     for (const face of triangles) {
         check(face?.length === 3);
@@ -3042,23 +3066,22 @@ function appendScmTriangles(values, vertices, triangles) {
     }
 }
 
-function scmTerrainMesh(mesh, limit) {
+function indexedMesh(mesh, limit) {
     check(mesh && typeof mesh === "object" && !Array.isArray(mesh));
-    const { positions, indices, vertices, triangles, center = [0, 0, 0], baseHeight = -1000 } = mesh;
-    check(Number.isFinite(baseHeight));
+    const { positions, indices, vertices, triangles } = mesh;
     if (positions !== undefined || indices !== undefined) {
         // Parsed OBJ/STL surfaces already have flat position and index arrays.
         check(vertices === undefined && triangles === undefined);
         check([positions, indices].every(v => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length % 3 === 0));
         const nv = positions.length / 3, nt = indices.length / 3;
         check(nv >= 3 && nv <= limit && nt >= 1 && nt <= limit);
-        return { center, baseHeight, nv, nt, data: [positions, indices] };
+        return { nv, nt, data: [positions, indices] };
     }
     check(Array.isArray(vertices) && vertices.length >= 3 && vertices.length <= limit);
     check(Array.isArray(triangles) && triangles.length > 0 && triangles.length <= limit);
     const triples = [];
-    appendScmTriangles(triples, vertices, triangles);
-    return { center, baseHeight, nv: vertices.length, nt: triangles.length, data: [triples] };
+    appendTriangles(triples, vertices, triangles);
+    return { nv: vertices.length, nt: triangles.length, data: [triples] };
 }
 
 function setScm(wasm, id, options) {
@@ -3076,7 +3099,10 @@ function setScm(wasm, id, options) {
         check(typeof wasm.scm_set_terrain_mesh === "function");
         check(options.origin === undefined && columns === undefined && rows === undefined);
         check(heights === undefined && heightMap === undefined);
-        terrain = scmTerrainMesh(terrainMesh, limit);
+        const geometry = indexedMesh(terrainMesh, limit);
+        const { center = [0, 0, 0], baseHeight = -1000 } = terrainMesh;
+        check(Number.isFinite(baseHeight));
+        terrain = { ...geometry, center, baseHeight };
     } else {
         check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= limit);
     }
@@ -3101,7 +3127,7 @@ function setScm(wasm, id, options) {
             check(material && typeof material === "object" && !Array.isArray(material));
             values.push(material.cohesion, material.frictionDegrees, material.janosi, material.areaRatio);
         }
-        appendScmTriangles(values, vertices, triangles);
+        appendTriangles(values, vertices, triangles);
     }
     // Heights are relative to origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.

@@ -1,6 +1,6 @@
 //! Shared collision detection for the rigid-body contact models.
 
-use super::Body;
+use super::{Body, Error};
 use crate::broadphase::Sweep;
 use crate::geometry::{Contact, Primitive, Sphere};
 use crate::math::{Frame, Vec3};
@@ -51,9 +51,34 @@ impl Body {
 }
 
 /// Preserve sweep order between pairs and narrow-phase order within a manifold.
-pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) {
+pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) -> Result<(), Error> {
     hits.clear();
-    for &(i, j) in sweep.candidates(bodies) {
+    // Limit narrow-phase mesh work even if many bodies share one surface.
+    let mut remaining = 1usize << 24;
+    for &(i, j) in sweep.try_candidates(bodies).ok_or(Error::InvalidBody)? {
+        if bodies[i].mesh.is_some() || bodies[j].mesh.is_some() {
+            let (a, b) = if bodies[i].mesh.is_some() {
+                (i, j)
+            } else {
+                (j, i)
+            };
+            let mesh = bodies[a].mesh.as_ref().ok_or(Error::InvalidBody)?;
+            remaining = remaining
+                .checked_sub(mesh.faces().len() + mesh.vertices().len())
+                .ok_or(Error::InvalidBody)?;
+            let other = &bodies[b];
+            let contacts = if let Some(cuboid) = other.cuboid {
+                mesh.box_contacts(bodies[a].frame(), other.frame(), cuboid)
+            } else if other.radius > 0. {
+                mesh.sphere_contacts(bodies[a].frame(), other.position, other.radius)
+            } else {
+                // An unsupported overlapping pair must not pass through silently.
+                return Err(Error::InvalidBody);
+            }
+            .ok_or(Error::InvalidBody)?;
+            hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));
+            continue;
+        }
         // Cylinder, box, capsule, sphere. For two cylinders or two boxes,
         // use the lower ID first. Preserve the historic sweep order otherwise.
         let (i, j) = if bodies[j].cylinder.is_some()
@@ -76,6 +101,7 @@ pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) {
             });
         });
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -134,7 +160,7 @@ mod tests {
             [cylinder(Vec3::ZERO), capsule(offset)],
         ] {
             for bodies in [[a.clone(), b.clone()], [b, a]] {
-                detect(&mut sweep, &bodies, &mut hits);
+                detect(&mut sweep, &bodies, &mut hits).unwrap();
                 assert!(!hits.is_empty());
                 for hit in &hits {
                     assert_eq!(bodies[hit.a].position, Vec3::ZERO);
@@ -146,7 +172,7 @@ mod tests {
                 }
             }
         }
-        detect(&mut sweep, &[], &mut hits);
+        detect(&mut sweep, &[], &mut hits).unwrap();
         assert!(hits.is_empty());
     }
 
@@ -162,7 +188,7 @@ mod tests {
             capsule(Vec3::Z * 15.5),
         ];
         let mut hits = Vec::new();
-        detect(&mut Sweep::default(), &bodies, &mut hits);
+        detect(&mut Sweep::default(), &bodies, &mut hits).unwrap();
         let ids: Vec<_> = hits.iter().map(|h| (h.a, h.b)).collect();
         assert_eq!(
             ids,

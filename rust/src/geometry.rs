@@ -9,9 +9,11 @@ mod capsule_box;
 mod capsule_pair;
 mod convex;
 mod cylinder;
+mod mesh;
 mod pair;
 pub use capsule::Capsule;
 pub use cylinder::Cylinder;
+pub use mesh::CollisionMesh;
 pub(crate) use pair::Primitive;
 
 /// Axis-aligned bounds. The default inverted box accumulates points via `include`.

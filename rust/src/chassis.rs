@@ -5,16 +5,41 @@
 //! principal frame. Keep the relative frames with the body ID.
 use crate::{
     composite::MassProperties,
+    geometry::CollisionMesh,
     math::{Frame, Vec3},
-    physics::System,
+    physics::{Material, System},
+    surface::TriangleMesh,
 };
 
 mod connector;
 pub use connector::{ConnectedChassis, ConnectorSpec};
 mod json;
 
-/// Mass properties and mounts in the chassis reference frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One resolved, zero-margin MESH in the chassis reference frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChassisContact {
+    /// OBJ coordinates before applying the shape location.
+    pub mesh: CollisionMesh,
+    pub location: Vec3,
+    pub material: Material,
+}
+
+impl ChassisContact {
+    fn in_principal_frame(&self, reference: Frame) -> Option<CollisionMesh> {
+        let vertices = self
+            .mesh
+            .vertices()
+            .iter()
+            .map(|&point| reference.transform_point(self.location + point))
+            .collect();
+        let surface = TriangleMesh::new(vertices, self.mesh.faces().to_vec()).ok()?;
+        CollisionMesh::new(surface)
+    }
+}
+
+/// Mass properties and mounts in the chassis reference frame. Clone a
+/// specification to share its resolved mesh without copying the vertices.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChassisSpec {
     pub properties: MassProperties,
     /// Driver for a primary chassis.
@@ -26,6 +51,9 @@ pub struct ChassisSpec {
     /// The part describes contact geometry. Installing just its inertial
     /// properties requires [Self::install_without_contact] in this case.
     pub has_contact: bool,
+    /// Set by [Self::from_json_with_parts] for a supported contact shape.
+    /// [Self::from_json] leaves the geometry unresolved.
+    pub contact: Option<ChassisContact>,
 }
 
 /// Fixed transforms in the body's local principal axes at its center of mass.
@@ -53,8 +81,8 @@ fn valid(frame: Frame) -> bool {
 
 impl ChassisSpec {
     /// Place the reference frame in world coordinates. Speed is along its
-    /// X axis in m/s and must be zero for a fixed chassis. Reject contact
-    /// geometry to avoid silently dropping collision shapes.
+    /// X axis in m/s and must be zero for a fixed chassis. Any requested
+    /// contact shape must be resolved before installation.
     pub fn install(
         &self,
         world: &mut System,
@@ -62,10 +90,10 @@ impl ChassisSpec {
         speed: f64,
         fixed: bool,
     ) -> Option<Chassis> {
-        if self.has_contact {
+        if self.has_contact != self.contact.is_some() {
             return None;
         }
-        self.install_without_contact(world, frame, speed, fixed)
+        self.install_body(world, frame, speed, fixed, self.contact.as_ref())
     }
 
     /// Add the inertial body and mounts, explicitly omitting any collision
@@ -76,6 +104,17 @@ impl ChassisSpec {
         frame: Frame,
         speed: f64,
         fixed: bool,
+    ) -> Option<Chassis> {
+        self.install_body(world, frame, speed, fixed, None)
+    }
+
+    fn install_body(
+        &self,
+        world: &mut System,
+        frame: Frame,
+        speed: f64,
+        fixed: bool,
+        contact: Option<&ChassisContact>,
     ) -> Option<Chassis> {
         if !valid(frame)
             || !speed.is_finite()
@@ -106,6 +145,10 @@ impl ChassisSpec {
         body.orientation = pose.rotation;
         body.velocity = frame.rotation.rotate(speed * Vec3::X);
         body.fixed = fixed;
+        if let Some(contact) = contact {
+            body.mesh = Some(contact.in_principal_frame(reference)?);
+            body.material = contact.material;
+        }
         body.validate().ok()?;
         Some(Chassis {
             body: world.add_body(body),

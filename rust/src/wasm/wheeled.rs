@@ -5,7 +5,7 @@ use super::{
         write_generic, write_guided, write_leaf, write_reduced, write_rigid, write_sae,
         write_solid, write_truck, SAE_SIZE,
     },
-    chassis::write_chassis,
+    chassis::{read_parts, write_chassis},
     coupled::COUPLINGS,
     double::write_double,
     driveline::save_ids,
@@ -35,7 +35,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-// NUL-separated UTF-8 fields: manifest, optional tire, then filename/JSON pairs.
+// NUL-separated UTF-8 fields: manifest, optional tire, then filename/asset pairs.
 fn parse<S>(
     use_alternate: u32,
     from_json: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<S>,
@@ -48,13 +48,7 @@ fn parse<S>(
         let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
         let manifest = fields.next()?;
         let tire = fields.next()?;
-        let mut parts = BTreeMap::new();
-        while let Some(key) = fields.next() {
-            let text = fields.next()?;
-            if key.is_empty() || text.is_empty() || parts.insert(key, text).is_some() {
-                return None;
-            }
-        }
+        let parts = read_parts(fields)?;
         let spec = if use_alternate == 1 {
             alternate(manifest, &parts)?
         } else {

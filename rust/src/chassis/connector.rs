@@ -63,7 +63,7 @@ impl ConnectorSpec {
 impl ChassisSpec {
     /// Install a rear chassis with coincident connectors, parallel reference
     /// frames and zero initial relative motion. The rear body is dynamic even
-    /// on a fixed parent. Contact geometry on the rear chassis is unsupported.
+    /// on a fixed parent. Any rear contact geometry must be resolved first.
     /// The world is unchanged on failure.
     pub fn attach(
         &self,

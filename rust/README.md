@@ -21,6 +21,7 @@ node rust/tests/scm.mjs
 node rust/tests/scm_heights.mjs
 node rust/tests/scm_terrain.mjs
 node rust/tests/scm_soil_map.mjs
+node rust/tests/mesh_contact.mjs
 node rust/tests/particles.mjs
 node rust/tests/fluid_options.mjs
 node rust/tests/fluid_shifting.mjs
@@ -154,6 +155,33 @@ Use `world.addBody({ mass: 0.5, capsule: [0.1, 0.4] })` to create a solid with a
 Capsules interact with spheres, oriented boxes, flat-ended cylinders and other capsules. Parallel contact can produce two contact points, each receiving a separate force or impulse. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
 
 Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
+
+### Triangle mesh collisions
+
+In a rigid system, a fixed or moving mesh can contact spheres and oriented boxes. This square gives one contact on its shared diagonal. With the default penalty law, 0.125 m of penetration produces 1,250 N on the ball during the first step.
+
+```js
+const shellWorld = await createSystem(source, [0, 0, 0]);
+const floorMesh = shellWorld.addBody({
+    fixed: true,
+    mesh: {
+        vertices: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+        triangles: [[0, 1, 2], [0, 2, 3]],
+    },
+});
+const testBall = shellWorld.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.375] });
+const meshHits = shellWorld.contacts();
+shellWorld.step(0.001);
+const meshReaction = shellWorld.contactLoad(testBall).force[2];
+```
+
+- Supply body-local XYZ vertices and zero-based triangles as above, flat `positions` and `indices`, or the result of `await parseObj(source, text)`. The limit is 65,536 input vertices and 65,536 faces per mesh. Vertices at exactly equal coordinates are welded. For a moving mesh, set `mass` and `inertia` in its principal frame. The defaults are 1 kg and three unit moments in kg·m². The triangles do not determine mass.
+- Both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. A box can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. Contact points stay on the intersecting triangles.
+- An enabled mesh pair with overlapping bounds and a capsule, cylinder or another mesh causes `contacts()` and `step()` to throw a `RangeError`. Fixed pairs and collision masks are respected. Each detection pass allows 2²⁴ mesh vertices for bounds and 2²⁴ combined vertices and faces across candidate pairs. Highly connected box patches also have a 2²² adjacency work limit.
+- LiDAR, radar and cameras see the same surface from either side. Triangle winding determines shading normals. Soil contact uses the surface unless you supply a separate SCM mesh. The granular DEM solver has its own prescribed mesh API.
+- Rust callers construct `geometry::CollisionMesh::new(surface)` from a `surface::TriangleMesh` and assign it to `Body.mesh` with no primitive shape. `Body::new` initializes `mesh` to `None`. Clones share the immutable geometry. Checkpoints store welded meshes in a new body record (tag 4). Older readers reject this record. Primitive records retain their original format.
+
+Run `node mesh-contact.mjs chrono_rs.wasm mesh-contact.bin > mesh-contact.csv` in the example package to roll a sphere along a six-panel channel. Compare all 41 samples and the restart from the source tree with `cargo run --locked --example mesh_contact -- path/to/mesh-contact.bin path/to/mesh-contact.csv`.
 
 ### Flat-ended cylinders
 
@@ -491,7 +519,8 @@ Use `world.addChassis(json, options)` on a rigid system or the `world` of a shaf
 
 - `position` and `rotation` place the vehicle reference frame, defaulting to the origin and an identity scalar-first quaternion. Initial `speed` in m/s is along reference X and defaults to zero. A fixed chassis requires zero speed.
 - The result contains a `body` ID and body-local mounts. The `reference` and `driver` frames each have `position` and `rotation`. The `front` and `rear` connectors are points. A primary chassis has no front connector and a rear chassis has no driver. Missing fields of these two kinds return `null`. A missing rear connector defaults to the reference origin.
-- Visualization assets are ignored. A part with a `Contact` object is rejected unless you set `omitContact: true` to load only its inertial properties and mounts. No collision shapes are added.
+- For a single `MESH` contact shape, supply OBJ text under the exact collision filename, for example `world.addChassis(json, { parts: { "vehicle/VW_microbus/van_chassis_col.obj": objText } })`. The loader applies `Location` in the reference frame. It supports one material at index 0, zero contact radius and no separate shape rotation. Visualization files are ignored. Missing geometry and unsupported collision layouts fail unless you set `omitContact: true` to load just inertia and mounts.
+- The rigid solvers use friction and restitution, with normal stiffness and damping for penalty contact (defaults 200,000 N/m and 40 N·s/m). The loader validates optional elastic properties and tangential coefficients. These values do not enter the current force law.
 - `world.addRearChassis(parent, rearJSON, connectorJSON)` places a dynamic rear section with aligned reference axes, coincident hitch points and zero initial relative motion. Supply the parent chassis result. The rear part must omit contact geometry. Keep the returned `chassis`, `joint` and optional `actuator` with your checkpoint.
 
 | Connector template | Relative motion |
@@ -517,7 +546,7 @@ const angle = world.steeringState(actuator).displacement; // radians
 const hitch = world.pointToWorld(rear.body, rear.front);
 ```
 
-Rust callers use `chassis::ChassisSpec::from_json` and `spec.install(&mut world, frame, speed, fixed)`. Use `install_without_contact` to explicitly omit shapes. Query the vehicle pose with `chassis.reference_frame(&world)`. Pass a parsed `chassis::ConnectorSpec` to `rear_spec.attach(&mut world, &front, connector)` for a rear section.
+Rust callers use `chassis::ChassisSpec::from_json_with_parts(text, &parts)` with a `BTreeMap<&str, &str>` to resolve collision geometry. The original `from_json` reads the inertial description only. Existing literals need `contact: None` and callers that copied specs by value must now clone them. Use `spec.install(&mut world, frame, speed, fixed)`. Use `install_without_contact` to explicitly omit shapes. Query the vehicle pose with `chassis.reference_frame(&world)`. Pass a parsed `chassis::ConnectorSpec` to `rear_spec.attach(&mut world, &front, connector)` for a rear section.
 
 Run `node articulated.mjs chrono_rs.wasm articulated.bin > articulated.csv` with a new checkpoint filename. The sweep checks hitch alignment and conservation of the overall center of mass. From the repository root run `cargo run --locked --example articulated -- path/to/articulated.bin path/to/articulated.csv` to replay the last 61 samples.
 
@@ -799,7 +828,7 @@ system.step(0.00025);
 - Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to every wheel, including both rims on a shared spindle.
 - The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. When the manifest omits `Wheelbase`, `wheelbase` defaults to the difference in the local suspension X coordinates in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
 - Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack, rotary or Pitman steering subsystem, one or two rims and a hub or shaft brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept single wishbones, reduced or full double wishbones, MacPherson struts, multi-link suspensions, bell-crank solid axles and solid axles with a toe bar. The rear can also use an unsteered leaf-spring, push-pipe, Panhard or De Dion axle, a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
-- For a chassis file with a collision mesh, explicitly pass `omitContact: true` to ignore the chassis geometry, as in the VW bus fixture. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
+- Put the chassis collision OBJ text in the same parts catalog as the JSON. For the VW bus use `parts["vehicle/VW_microbus/van_chassis_col.obj"] = objText`. To exclude the chassis shape, pass `omitContact: true`. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
 - Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::ShaftVehicleSpec::from_json(manifest, &parts)` for either brake type. The original `wheeled::VehicleSpec` returns integer brake handles and accepts only hub brakes. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
 
 Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
@@ -867,7 +896,7 @@ console.log(speed, torques);
 ```
 
 - The initial drive speed is −3 rad/s because the shaft and wheel axes point in opposite directions. Each axle receives 600 N·m. The initial spindle torques from front to back are `[400, 200, 200, 400, 300, 300, 300, 300]` N·m. Reapply the command before each step to account for changing shaft speeds. `releaseXwdDrive` clears the loads only on driven shafts.
-- The MAN 7t file is labeled 6×4, but its `Suspension Indexes` select all three axles. The generic `truck_Vehicle.json` selects only axles 1 and 2. Set `omitContact: true` for that truck to explicitly exclude its chassis collision mesh. The three MAN files load with default options.
+- The MAN 7t file is labeled 6×4, but its `Suspension Indexes` select all three axles. The generic `truck_Vehicle.json` selects only axles 1 and 2. Supply `parts["vehicle/truck/truck_chassis_col.obj"]` for that truck to load its collision surface. The three MAN files load with default options.
 - Use `addTruckAxle(chassis, json, location, spin, steeringLink)` for a standalone `SolidThreeLinkAxle` or `SolidBellcrankThreeLinkAxle`. A triangular guide and two longitudinal links locate the axle tube. Omit the steering link on the plain axle. The bell-crank model returns its steering joints and bodies in `steering`. The standalone loader rejects the invalid spindle inertias in the two MTV rear axle files.
 - Rust callers can use `axle::TruckSpec`, `wheeled::XwdVehicleSpec` and `wheeled::XwdDrive`. The multi-axle interfaces share their assembly code. The `line` field of the XWD specification holds the maximum differential bias. Keep the installed drive handle with the checkpoint to continue applying commands after a restore.
 
@@ -2378,7 +2407,7 @@ Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(
 
 ### Range and motion sensors
 
-- `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres, boxes, capsules and cylinders. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
+- `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres, boxes, capsules, cylinders and triangle meshes. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
 - `car.addObstacle({ position, radius })` or `car.addObstacle({ position, box })` adds a fixed LiDAR or camera target. These objects are sensor geometry only. Use `car.scan(options)` with a car-local offset and rotation, and `car.gps(reference)` for the vehicle center.
 - Use `scan.hit(column, row)` for a return or null. The flat `scan.data` array contains range, intensity, body ID (−1 for misses or mixed-body means) and three local coordinates per pixel. Rows start at minimum elevation and columns at minimum azimuth. Intensity is the absolute incidence cosine with unit reflectivity.
 - `system.rpm(id)` reports local rotation in rpm about each axis. For timed readings, use `await createSampler(source, { rate, lag, model, seed })` and call `update(time, vector)` in timestamp order. It returns the newest delivered reading with acquisition time, or null. Rate is in Hz, lag in seconds. The first call starts the sample clock.
@@ -2511,7 +2540,7 @@ console.log(frame.label(160, 120));  // [5, 42]
 
 - `surfaceCamera` traces one ray per pixel and returns a row-major `Float64Array` in `frame.data` with six values per pixel in the order `[depth, nx, ny, nz, classId, instanceId]`. Normals are outward unit vectors in world coordinates, including on exit surfaces. A miss has a zero normal.
 - For individual outputs, use `depthCamera(camera)`, `normalCamera(camera)` or `segmentationCamera({ ...camera, labels })`. They expose the matching pixel accessor and store only the requested channels. The vehicle API supports all four methods.
-- These calls take a snapshot of spheres, boxes, capsules and cylinders at the current time. Use the same `position`, scalar-first `rotation` and optional `mount` as LiDAR. The mounting body is hidden. Vehicle methods use offsets in the car frame. The camera faces +X with +Y to its left and +Z above it.
+- These calls take a snapshot of spheres, boxes, capsules, cylinders and triangle meshes at the current time. Use the same `position`, scalar-first `rotation` and optional `mount` as LiDAR. The mounting body is hidden. Vehicle methods use offsets in the car frame. The camera faces +X with +Y to its left and +Z above it.
 - Pixels sample their centres. Row zero is the bottom row, and column zero is on the left. Each image supports up to 2,097,152 pixels. The horizontal field of view `fov` is in radians between zero and π, excluding the endpoints. The default is π/2.
 - Depth is distance along a unit ray in metres. The nearest surface strictly between `near` (default 0) and `maxDepth` (default 100) wins. Misses return `maxDepth`. Segmentation uses the same clipping distances. Pass one unsigned 16-bit `[classId, instanceId]` pair per body in insertion order, including hidden bodies. Background pixels read `[0, 0]`. Each image's `data` contains row-major values, with label pairs interleaved.
 - The default `lens` is `"pinhole"`. Select `"radial"` and pass `radial: [k1, k2, k3]` for Chrono's nine-term inverse radial series. Use mild distortion and check calibration at the image edges. Nonpositive scale factors fail the capture. The `"fov"` lens applies the same distortion on both sides of the optical axis, correcting the asymmetric centre-row condition in Chrono's OptiX shader. If the tangent argument reaches π/2, reduce the field of view.
@@ -2545,7 +2574,7 @@ After 0.2 s the skid has moved about 0.295 m. The probe at (0.02, −0.02) m has
 
 - `origin` defaults to zero and gives the XY position of node (0, 0) and the reference elevation for the grid. Columns increase along +X and rows along +Y. Both counts must be positive. Use metres and seconds.
 - Soil defaults are `{ kPhi: 2e6, kC: 0, n: 1.1, cohesion: 50, frictionDegrees: 20, janosi: 0.01, elastic: 5e7, damping: 0 }`. These are the Bekker moduli and exponent, cohesion in Pa, friction angle, Janosi length in m, elastic stiffness in Pa/m and damping in Pa·s/m. Damping can give signed pressure during unloading.
-- Supply unique body IDs or `{ body, mesh, material }` entries. A primitive uses the current sphere, box, capsule or flat-ended cylinder. An optional `mesh` replaces it for soil contact only. Give local `vertices` as XYZ triples, zero-based `triangles` as index triples and an optional nonnegative `margin` in metres. An optional `material` requires all four fields `{ cohesion, frictionDegrees, janosi, areaRatio }`. The area fraction from 0 to 1 blends soil shear with contactable shear.
+- Supply unique body IDs or `{ body, mesh, material }` entries. By default SCM uses the current sphere, box, capsule, flat-ended cylinder or rigid triangle mesh. An optional `mesh` replaces it for soil contact only. Give local `vertices` as XYZ triples, zero-based `triangles` as index triples and an optional nonnegative `margin` in metres. An optional `material` requires all four fields `{ cohesion, frictionDegrees, janosi, areaRatio }`. The area fraction from 0 to 1 blends soil shear with contactable shear.
 - Each node searches from 0.4 m below its previous level to 0.1 m above it. The lowest raw hit wins, with ties going to the lowest body ID. Mesh margins shift this hit down by the absolute vertical component of the normal times the margin. Primitive tests use the lower surface and may omit tangencies. All ray hits contribute to four-connected patches, including hits above the soil. The convex hull of each patch supplies the area and perimeter for the pressure calculation.
 - `scmStats()` counts hit nodes, patches and nodes passing the unilateral contact test. `scmNode(column, row)` returns `level`, `plasticSinkage`, `yieldPressure`, `shearDisplacement`, `pressure`, blended `shear`, `elasticSinkage`, `plasticFlow` and the active `body` or `null`. The solver uses the previous surface height for contact speed and torque. Zero tangential speed gives zero tangential force even with accumulated shear.
 - `scmLoad(id)` returns force in N and torque about the body centre in N·m, both in world axes. Fixed supports report loads too. These loads are separate from `contactLoad`. Rigid collision masks do not change SCM participation. Other loads, including Fiala tire forces, still apply independently. Avoid supporting a wheel twice.
@@ -2709,7 +2738,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Sphere, cuboid, capsule and cylinder properties, bounds and queries | Linear penalty or non-smooth impulses with Coulomb friction. Dense overlaps may require quadratic storage. |
+| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against spheres and boxes | Linear penalty or non-smooth impulses with Coulomb friction. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |

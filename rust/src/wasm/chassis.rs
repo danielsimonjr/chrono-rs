@@ -8,6 +8,21 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::System,
 };
+use std::collections::BTreeMap;
+
+// An exact filename followed by its UTF-8 contents for each supplied asset.
+pub(super) fn read_parts<'a>(
+    mut fields: impl Iterator<Item = &'a str>,
+) -> Option<BTreeMap<&'a str, &'a str>> {
+    let mut parts = BTreeMap::new();
+    while let Some(key) = fields.next() {
+        let text = fields.next()?;
+        if key.is_empty() || text.is_empty() || parts.insert(key, text).is_some() {
+            return None;
+        }
+    }
+    Some(parts)
+}
 
 fn frame_values(frame: Frame) -> [f64; 7] {
     let p = frame.position;
@@ -62,14 +77,66 @@ pub extern "C" fn chassis_add(
     fixed: u32,
     omit_contact: u32,
 ) -> usize {
+    add_chassis(
+        Vec3::new(x, y, z),
+        Quat::new(qw, qx, qy, qz),
+        speed,
+        fixed,
+        omit_contact,
+        false,
+    )
+}
+
+/// Like chassis_add, with NUL-separated chassis JSON and filename/asset pairs.
+#[no_mangle]
+pub extern "C" fn chassis_add_with_parts(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    fixed: u32,
+    omit_contact: u32,
+) -> usize {
+    add_chassis(
+        Vec3::new(x, y, z),
+        Quat::new(qw, qx, qy, qz),
+        speed,
+        fixed,
+        omit_contact,
+        true,
+    )
+}
+
+fn add_chassis(
+    position: Vec3,
+    rotation: Quat,
+    speed: f64,
+    fixed: u32,
+    omit_contact: u32,
+    with_parts: bool,
+) -> usize {
     if fixed > 1 || omit_contact > 1 {
         return 0;
     }
-    let frame = Frame {
-        position: Vec3::new(x, y, z),
-        rotation: Quat::new(qw, qx, qy, qz),
-    };
-    let spec = INPUT.with_borrow(|bytes| ChassisSpec::from_json(std::str::from_utf8(bytes).ok()?));
+    let frame = Frame { position, rotation };
+    let spec = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        if !with_parts {
+            return ChassisSpec::from_json(text);
+        }
+        let mut fields = text.split('\0');
+        let json = fields.next()?;
+        let parts = read_parts(fields)?;
+        if omit_contact == 1 {
+            ChassisSpec::from_json(json)
+        } else {
+            ChassisSpec::from_json_with_parts(json, &parts)
+        }
+    });
     let Some(spec) = spec else {
         return 0;
     };

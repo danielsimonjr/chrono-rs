@@ -54,11 +54,13 @@ fn steering(part: &Object, parts: &BTreeMap<&str, &str>) -> Option<(SteeringSpec
 }
 
 fn chassis(part: &Object, parts: &BTreeMap<&str, &str>, omit_contact: bool) -> Option<ChassisSpec> {
-    let mut spec = ChassisSpec::from_json(resolve(part, "Input File", parts)?)?;
-    if omit_contact {
-        spec.has_contact = false;
+    let text = resolve(part, "Input File", parts)?;
+    if !omit_contact {
+        return ChassisSpec::from_json_with_parts(text, parts);
     }
-    (!spec.has_contact).then_some(spec)
+    let mut spec = ChassisSpec::from_json(text)?;
+    spec.has_contact = false;
+    Some(spec)
 }
 
 fn articulation(
