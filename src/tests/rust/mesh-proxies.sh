@@ -175,13 +175,15 @@ void maskProbe(bool masked) {
     std::cout << "\n";
 }
 
-void changeMask() {
+enum class MaskEdit { SeparatePasses, FirstThenSecond, SecondThenFirst, Toggle };
+
+void changeMask(MaskEdit edit, const char* result) {
     MeshScene scene;
-    scene.add(true);
-    auto support = scene.add(true)->GetCollisionModel();
+    auto first = scene.add(true)->GetCollisionModel();
+    auto second = scene.add(true)->GetCollisionModel();
     auto mover = scene.add(false);
     mover->SetPos({0, 0, 1. / 16});
-    const short original = support->GetFamilyMask();
+    const short original = second->GetFamilyMask();
     scene.sys.ComputeCollisions();
     auto bullet = std::static_pointer_cast<ChCollisionSystemBullet>(scene.sys.GetCollisionSystem());
     auto world = bullet->GetBulletCollisionWorld();
@@ -211,16 +213,33 @@ void changeMask() {
         }
         std::cout << " NSC " << scene.sys.GetNumContacts() << "\n";
     };
-    reportState("mask-start");
-    support->SetFamilyMask(0);
-    scene.sys.ComputeCollisions();
-    reportState("mask-off");
-    support->SetFamilyMask(original);
-    scene.sys.ComputeCollisions();
-    reportState("mask-on");
+    // Mask 1 still admits family 0. Only the order of the two edits changes.
+    switch (edit) {
+        case MaskEdit::SeparatePasses:
+            reportState("mask-start");
+            second->SetFamilyMask(0);
+            scene.sys.ComputeCollisions();
+            reportState("mask-off");
+            second->SetFamilyMask(original);
+            scene.sys.ComputeCollisions();
+            reportState("mask-on");
+            break;
+        case MaskEdit::FirstThenSecond:
+            first->SetFamilyMask(1);
+            second->SetFamilyMask(1);
+            break;
+        case MaskEdit::SecondThenFirst:
+            second->SetFamilyMask(1);
+            first->SetFamilyMask(1);
+            break;
+        case MaskEdit::Toggle:
+            second->SetFamilyMask(0);
+            second->SetFamilyMask(original);
+            break;
+    }
     mover->SetPos({0, 0, 3. / 64});
     scene.sys.ComputeCollisions();
-    reportState("mask-penetrating");
+    reportState(result);
 }
 
 void releaseSquares() {
@@ -295,7 +314,10 @@ int main() {
     releaseFixed();
     maskProbe(false);
     maskProbe(true);
-    changeMask();
+    changeMask(MaskEdit::SeparatePasses, "mask-penetrating");
+    changeMask(MaskEdit::FirstThenSecond, "mask-edit-01");
+    changeMask(MaskEdit::SecondThenFirst, "mask-edit-10");
+    changeMask(MaskEdit::Toggle, "mask-toggle");
     releaseSquares();
 }
 CPP
@@ -331,6 +353,9 @@ mask-start 0,1 1,2 0,2 hits 1:0 0:0 NSC 0
 mask-off 0,2 hits 0:0 NSC 0
 mask-on 0,2 2,1 0,1 hits 0:0 1:0 NSC 0
 mask-penetrating 0,2 2,1 0,1 hits 0:3 1:3 NSC 6
+mask-edit-01 2,0 2,1 0,1 hits 0:3 1:3 NSC 6
+mask-edit-10 2,1 2,0 1,0 hits 1:3 0:3 NSC 6
+mask-toggle 0,2 2,1 0,1 hits 0:3 1:3 NSC 6
 squares-fixed 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 squares-released-2 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 squares-released-2-0 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3

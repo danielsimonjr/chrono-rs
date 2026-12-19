@@ -30,6 +30,8 @@ pub(crate) struct MeshTree {
     pub(crate) cleanup: usize,
     // Filters at the last committed collision pass, indexed by body ID.
     pub(crate) filters: Vec<(u8, u16)>,
+    // Ordered setter calls made after binding, including repeated IDs.
+    pub(crate) filter_edits: Vec<(usize, u8, u16)>,
     // Fixed pairs participate in cleanup and dispatch but not the solver.
     pub(crate) fixed_slots: Vec<(usize, usize, usize)>,
 }
@@ -196,9 +198,13 @@ impl MeshTree {
         self.reinsert(i, budget)
     }
 
-    fn allowed(a: &Body, b: &Body) -> bool {
-        a.mask & (1 << b.family) != 0 && b.mask & (1 << a.family) != 0
+    fn allowed(&self, a: usize, b: usize) -> bool {
+        let (fa, ma) = self.filters[a];
+        let (fb, mb) = self.filters[b];
+        ma & (1 << fb) != 0 && mb & (1 << fa) != 0
     }
+
+    pub(crate) const MAX_FILTER_EDITS: usize = 1 << 16;
 
     pub(crate) const MAX_FIXED_SLOTS: usize = 1 << 20;
 
@@ -261,6 +267,7 @@ impl MeshTree {
             path: 0,
             cleanup: 0,
             filters: Vec::new(),
+            filter_edits: Vec::new(),
             fixed_slots: Vec::new(),
         });
         tree.grow(n)?;
@@ -272,16 +279,43 @@ impl MeshTree {
         // existing pairs once instead of scanning every slot per mover.
         let mut cached: std::collections::BTreeSet<_> = order.iter().copied().collect();
         let mut changed = false;
-        // Chrono removes and re-adds bound proxies on family changes.
-        // Apply observed edits in ID order before inserting new leaves.
-        let edited = |&id: &usize| prior.is_some_and(|old| old.filter_changed(id, &bodies[id]));
-        for id in (0..existing)
-            .filter(edited)
-            .chain(existing..n)
-            .chain((0..existing).filter(|id| !edited(id)))
-        {
+        // Replay setters with the filter values in effect at each call.
+        // Direct field edits have no recorded order, so reconcile remaining
+        // differences by ID before appending leaves and updating poses.
+        let edits = std::mem::take(&mut tree.filter_edits);
+        tree.filters.extend(
+            bodies[tree.filters.len()..]
+                .iter()
+                .map(|b| (b.family, b.mask)),
+        );
+        let mut rebound = vec![false; existing];
+        enum Update {
+            Set(u8, u16),
+            Reconcile,
+            Pose,
+        }
+        let setters = edits.into_iter().map(|(id, f, m)| (id, Update::Set(f, m)));
+        let reconcile = (0..existing).map(|id| (id, Update::Reconcile));
+        let poses = (existing..n)
+            .chain(0..existing)
+            .map(|id| (id, Update::Pose));
+        for (id, update) in setters.chain(reconcile).chain(poses) {
             let b = &bodies[id];
-            let rebind = edited(&id);
+            let filter = match update {
+                Update::Set(f, m) => Some((f, m)),
+                Update::Reconcile if tree.filter_changed(id, b) => Some((b.family, b.mask)),
+                Update::Reconcile => continue,
+                Update::Pose if id < existing && rebound[id] => continue,
+                Update::Pose => None,
+            };
+            let rebind = filter.is_some();
+            if let Some(filter) = filter {
+                if rebound[id] {
+                    budget = budget.checked_sub(b.mesh.as_ref()?.faces().len())?;
+                }
+                rebound[id] = true;
+                tree.filters[id] = filter;
+            }
             let added = id >= existing || rebind;
             let new = Self::bounds(b)?;
             // createProxy queries the tree immediately after insertion.
@@ -339,7 +373,7 @@ impl MeshTree {
                     stack.extend(node.children);
                 } else if i != id {
                     callbacks += usize::from(moved || added);
-                    if Self::allowed(b, &bodies[i]) {
+                    if tree.allowed(id, i) {
                         let pair = Self::pair_key(bodies, id, i);
                         if cached.insert(pair) {
                             if bodies[pair.0].fixed {
@@ -355,8 +389,7 @@ impl MeshTree {
             }
         }
         let present = |(m, f): (usize, usize)| {
-            intersects(tree.nodes[m].bounds, tree.nodes[f].bounds)
-                && Self::allowed(&bodies[m], &bodies[f])
+            intersects(tree.nodes[m].bounds, tree.nodes[f].bounds) && tree.allowed(m, f)
         };
         if changed {
             // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
@@ -392,9 +425,6 @@ impl MeshTree {
             index += 1;
             !fixed
         });
-        tree.filters.clear();
-        tree.filters
-            .extend(bodies.iter().map(|b| (b.family, b.mask)));
         tree.optimize(&mut budget)?;
         Some(tree)
     }
@@ -462,6 +492,7 @@ impl MeshTree {
             path,
             cleanup: 0,
             filters: Vec::new(),
+            filter_edits: Vec::new(),
             fixed_slots: Vec::new(),
         })
     }

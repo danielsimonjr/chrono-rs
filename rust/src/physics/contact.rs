@@ -127,11 +127,17 @@ pub(super) fn detect(
         .ok_or(Error::InvalidBody)?;
     // A filter edit destroys the old collision algorithm even when
     // both masks admit the same pair after rebinding.
+    let edited: std::collections::BTreeSet<_> = candidates
+        .mesh_tree
+        .iter()
+        .flat_map(|tree| tree.filter_edits.iter().map(|e| e.0))
+        .collect();
     let rebound = |id| {
-        candidates
-            .mesh_tree
-            .as_ref()
-            .is_some_and(|tree| tree.filter_changed(id, &bodies[id]))
+        edited.contains(&id)
+            || candidates
+                .mesh_tree
+                .as_ref()
+                .is_some_and(|tree| tree.filter_changed(id, &bodies[id]))
     };
     for &(i, j) in &candidates.pairs {
         let envelope = |id: usize| bodies[id].active_envelope(nsc);

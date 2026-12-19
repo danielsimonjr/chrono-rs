@@ -962,26 +962,57 @@ for (const masked of [false, true]) {
         const id = world.addBody({ mesh, position: [0, 0, i === 2 ? 1 / 16 : 0], fixed: i < 2 });
         world.setCollisionEnvelope(id, 0);
     }
+    function checkPending(tag) {
+        const pending = world.checkpoint();
+        assert.ok(Buffer.from(pending).includes(tag));
+        world.restore(pending);
+        assert.deepEqual(world.checkpoint(), pending);
+    }
+    function checkConsumed(pairs) {
+        checkProxyOrder(world, "MP01", pairs);
+        const saved = Buffer.from(world.checkpoint());
+        for (const tag of ["MF01", "MF02"]) assert.ok(!saved.includes(tag));
+    }
     function checkTangent(pairs) {
         world.step(1 / 256);
         assert.equal(world.contacts().length, 0);
-        checkProxyOrder(world, "MP01", pairs);
-        assert.ok(!Buffer.from(world.checkpoint()).includes("MF01"));
+        checkConsumed(pairs);
     }
-    checkTangent([[2, 1], [2, 0]]);
-    for (const mask of [0, 0xffff]) {
+    function checkPenetrating(pairs) {
+        // Each support contributes three witnesses in proxy order.
+        world.setReferenceToWorld(2, { position: [0, 0, 3 / 64] });
+        const contacts = world.contacts();
+        assert.deepEqual(contacts.map(hit => [hit.a, hit.b]), pairs.flatMap(pair => Array(3).fill(pair)));
+        assert.ok(contacts.every(hit => hit.depth === -1 / 64));
+    }
+    const original = [[2, 1], [2, 0]];
+    const rebound = [[2, 0], [2, 1]];
+    checkTangent(original);
+    const initial = world.checkpoint();
+    const fullMask = world.surfaceSettings(1).mask;
+    for (const mask of [0, fullMask]) {
         world.setCollisionFilter(1, 0, mask);
-        const pending = world.checkpoint();
-        assert.ok(Buffer.from(pending).includes("MF01"));
-        world.restore(pending);
-        assert.deepEqual(world.checkpoint(), pending);
+        checkPending("MF01");
         assert.equal(world.surfaceSettings(1).mask, mask);
-        checkTangent(mask === 0 ? [[2, 0]] : [[2, 0], [2, 1]]);
+        checkTangent(mask === 0 ? [[2, 0]] : rebound);
     }
-    // Once penetrating, each support contributes three witnesses in proxy order.
-    world.setReferenceToWorld(2, { position: [0, 0, 3 / 64] });
-    const contacts = world.contacts();
-    assert.deepEqual(contacts.map(hit => [hit.a, hit.b]),
-        [[2, 0], [2, 0], [2, 0], [2, 1], [2, 1], [2, 1]]);
-    assert.ok(contacts.every(hit => hit.depth === -1 / 64));
+    checkPenetrating(rebound);
+
+    // mesh-proxies.sh mask-edit-01, mask-edit-10 and mask-toggle. Final
+    // filters alone cannot reconstruct the order of proxy reinsertions.
+    for (const [edits, pairs] of [
+        [[[0, 1], [1, 1]], rebound],
+        [[[1, 1], [0, 1]], original],
+        [[[1, 0], [1, fullMask]], rebound],
+    ]) {
+        world.restore(initial);
+        for (const [id, mask] of edits) {
+            world.setCollisionFilter(id, 0, mask);
+            checkPending("MF02");
+        }
+        for (const [id, mask] of new Map(edits)) assert.equal(world.surfaceSettings(id).mask, mask);
+        checkPenetrating(pairs);
+        world.step(1 / 256);
+        checkConsumed(pairs);
+    }
 }

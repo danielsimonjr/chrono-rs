@@ -874,14 +874,7 @@ pub extern "C" fn collision_filter(id: usize, family: u32, mask: u32) -> bool {
     if family >= 16 || mask > u16::MAX as u32 {
         return false;
     }
-    WORLD.with_borrow_mut(|world| {
-        let Some(body) = world.body_mut(id) else {
-            return false;
-        };
-        body.family = family as u8;
-        body.mask = mask as u16;
-        true
-    })
+    WORLD.with_borrow_mut(|world| world.set_collision_filter(id, family as u8, mask as u16))
 }
 
 #[no_mangle]

@@ -59,6 +59,7 @@ const MESH_TREE_TAG: [u8; 4] = *b"MT01";
 const FIXED_MESH_TREE_TAG: [u8; 4] = *b"MT02";
 const PARTIAL_MESH_TREE_TAG: [u8; 4] = *b"MT03";
 const MESH_FILTER_TAG: [u8; 4] = *b"MF01";
+const MESH_FILTER_EDITS_TAG: [u8; 4] = *b"MF02";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -867,10 +868,7 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
         .iter()
         .copied()
         .enumerate()
-        .filter(|&(id, old)| {
-            let body = &system.bodies[id];
-            old != (body.family, body.mask)
-        });
+        .filter(|&(id, _)| tree.filter_changed(id, &system.bodies[id]));
     let count = pending.clone().count();
     if count != 0 {
         for byte in MESH_FILTER_TAG {
@@ -878,15 +876,56 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
         }
         w.usize(count)?;
         for (id, (family, mask)) in pending {
-            if family >= 16 {
+            write_filter(w, (id, family, mask))?;
+        }
+    }
+    if tree.filter_edits.len() > MeshTree::MAX_FILTER_EDITS {
+        return None;
+    }
+    // Preserve even one setter. A second call after restore must
+    // follow it, including when it undoes the first change.
+    if !tree.filter_edits.is_empty() {
+        for byte in MESH_FILTER_EDITS_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(tree.filter_edits.len())?;
+        for &entry in &tree.filter_edits {
+            if entry.0 >= tree.leaf_count() {
                 return None;
             }
-            w.usize(id)?;
-            w.u8(family)?;
-            for byte in mask.to_le_bytes() {
-                w.u8(byte)?;
-            }
+            write_filter(w, entry)?;
         }
+    }
+    Some(())
+}
+
+fn write_filter(w: &mut Writer, (id, family, mask): (usize, u8, u16)) -> Option<()> {
+    if family >= 16 {
+        return None;
+    }
+    w.usize(id)?;
+    w.u8(family)?;
+    for byte in mask.to_le_bytes() {
+        w.u8(byte)?;
+    }
+    Some(())
+}
+
+fn read_mesh_filter_edits(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let tree = system.sweep.mesh_tree.as_mut()?;
+    let count = r.count(4 + 1 + 2)?;
+    if !(1..=MeshTree::MAX_FILTER_EDITS).contains(&count) {
+        return None;
+    }
+    tree.filter_edits.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let id = r.usize()?;
+        let family = r.u8()?;
+        let mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
+        if id >= tree.leaf_count() || family >= 16 {
+            return None;
+        }
+        tree.filter_edits.push((id, family, mask));
     }
     Some(())
 }
@@ -1699,6 +1738,7 @@ impl System {
             FIXED_MESH_TREE_TAG,
             PARTIAL_MESH_TREE_TAG,
             MESH_FILTER_TAG,
+            MESH_FILTER_EDITS_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -1982,6 +2022,7 @@ impl System {
                     read_mesh_tree(&mut r, &mut system, tag)?
                 }
                 MESH_FILTER_TAG => read_mesh_filters(&mut r, &mut system)?,
+                MESH_FILTER_EDITS_TAG => read_mesh_filter_edits(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -3599,8 +3640,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn mask_rebind_reorders_supports_even_after_pending_restore() {
+    fn tangent_supports() -> System {
         let mut world = mesh_tree_scene();
         world.gravity = Vec3::ZERO;
         let mesh = CollisionMesh::new(
@@ -3616,6 +3656,51 @@ mod tests {
         let dt = 1. / 256.;
         world.step(dt).unwrap();
         assert_eq!(world.sweep.mesh_order, [(2, 1), (2, 0)]);
+        world
+    }
+
+    #[test]
+    fn ordered_filter_setters_survive_restore_between_calls() {
+        for (edits, expected) in [
+            ([(0, 1), (1, 1)], [0, 0, 0, 1, 1, 1]),
+            ([(1, 1), (0, 1)], [1, 1, 1, 0, 0, 0]),
+            ([(1, 0), (1, u16::MAX)], [0, 0, 0, 1, 1, 1]),
+        ] {
+            let mut world = tangent_supports();
+            let initial = world.checkpoint().unwrap();
+            assert!(!world.set_collision_filter(3, 0, 1));
+            assert!(!world.set_collision_filter(0, 16, 1));
+            assert_eq!(world.checkpoint().unwrap(), initial);
+            let mut replay = System::from_checkpoint(&initial).unwrap();
+            for (id, mask) in edits {
+                assert!(world.set_collision_filter(id, 0, mask));
+                assert!(replay.set_collision_filter(id, 0, mask));
+                replay = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
+                assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+            }
+            for scene in [&mut world, &mut replay] {
+                scene.bodies[2].position.z = 3. / 64.;
+                let pending = scene.checkpoint().unwrap();
+                let hits = scene.contacts().unwrap();
+                assert_eq!(hits.iter().map(|h| h.b).collect::<Vec<_>>(), expected);
+                assert_eq!(scene.checkpoint().unwrap(), pending);
+                scene.step(1. / 256.).unwrap();
+                assert!(scene
+                    .sweep
+                    .mesh_tree
+                    .as_ref()
+                    .unwrap()
+                    .filter_edits
+                    .is_empty());
+            }
+            assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn mask_rebind_reorders_supports_even_after_pending_restore() {
+        let mut world = tangent_supports();
+        let dt = 1. / 256.;
         for (mask, expected) in [(0, &[(2, 0)][..]), (u16::MAX, &[(2, 0), (2, 1)])] {
             world.bodies[1].mask = mask;
             let pending = world.checkpoint().unwrap();
@@ -3900,22 +3985,93 @@ mod tests {
         }
     }
 
+    fn append_filters(base: &[u8], tag: [u8; 4], entries: &[(usize, u8, u16)]) -> Vec<u8> {
+        let mut w = append_to_checkpoint(base);
+        for byte in tag {
+            w.u8(byte).unwrap();
+        }
+        w.usize(entries.len()).unwrap();
+        for &(id, family, mask) in entries {
+            w.usize(id).unwrap();
+            w.u8(family).unwrap();
+            for byte in mask.to_le_bytes() {
+                w.u8(byte).unwrap();
+            }
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn ordered_filter_edits_preserve_each_call() {
+        let original = fixed_proxy_scene().checkpoint().unwrap();
+        let mut world = System::from_checkpoint(&original).unwrap();
+        let same = (2, 0, u16::MAX);
+        let changed = (2, 0, 0);
+        let other = (0, 15, 0x0123);
+        for (mask, edits) in [
+            (u16::MAX, vec![same]),
+            (u16::MAX, vec![changed, same]),
+            (0, vec![same]),
+            (0, vec![changed, other, changed]),
+        ] {
+            world.bodies[2].mask = mask;
+            world.sweep.mesh_tree.as_mut().unwrap().filter_edits.clear();
+            let base = world.checkpoint().unwrap();
+            world.sweep.mesh_tree.as_mut().unwrap().filter_edits = edits.clone();
+            let saved = world.checkpoint().unwrap();
+            assert_eq!(saved, append_filters(&base, MESH_FILTER_EDITS_TAG, &edits));
+            let restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(
+                restored.sweep.mesh_tree.as_ref().unwrap().filter_edits,
+                edits
+            );
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+        }
+        world.sweep.mesh_tree.as_mut().unwrap().filter_edits.clear();
+        let delta_only = world.checkpoint().unwrap();
+        world.sweep.mesh_tree.as_mut().unwrap().filter_edits = vec![changed];
+        assert_ne!(world.checkpoint().unwrap(), delta_only);
+
+        // A direct edit on an earlier leaf must not run before the setter.
+        world.bodies[0].family = 1;
+        let saved = world.checkpoint().unwrap();
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(
+            replay.sweep.mesh_tree.as_ref().unwrap().filter_edits,
+            [changed]
+        );
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+    }
+
+    #[test]
+    fn ordered_filter_edits_require_bound_leaves_and_canonical_records() {
+        let append = |base: &[u8], entries: &[(usize, u8, u16)]| {
+            append_filters(base, MESH_FILTER_EDITS_TAG, entries)
+        };
+        let mut world = fixed_proxy_scene();
+        world.add_body(world.body(0).unwrap().clone());
+        let partial = world.checkpoint().unwrap();
+        let same = (0, 0, u16::MAX);
+        let valid = append(&partial, &[same]);
+        assert!(System::from_checkpoint(&valid).is_some());
+        world.sweep.mesh_tree = None;
+        let missing = world.checkpoint().unwrap();
+        for bytes in [
+            append(&missing, &[same]),
+            append(&valid, &[same]),
+            append(&partial, &[]),
+            append(&partial, &[(4, 1, 0)]),
+            append(&partial, &[same, (0, 16, 1)]),
+            append(&partial, &vec![same; MeshTree::MAX_FILTER_EDITS + 1]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
     #[test]
     fn pending_mesh_filters_require_unique_changed_leaves() {
         let append = |base: &[u8], entries: &[(usize, u8, u16)]| {
-            let mut w = append_to_checkpoint(base);
-            for byte in MESH_FILTER_TAG {
-                w.u8(byte).unwrap();
-            }
-            w.usize(entries.len()).unwrap();
-            for &(id, family, mask) in entries {
-                w.usize(id).unwrap();
-                w.u8(family).unwrap();
-                for byte in mask.to_le_bytes() {
-                    w.u8(byte).unwrap();
-                }
-            }
-            w.finish()
+            append_filters(base, MESH_FILTER_TAG, entries)
         };
         let mut world = fixed_proxy_scene();
         world.add_body(world.body(0).unwrap().clone());

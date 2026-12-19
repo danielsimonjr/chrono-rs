@@ -501,11 +501,18 @@ after saving and restoring each pending edit. The optional `MF01` record
 stores the previous family and mask only for changed leaves. Older
 readers cannot load a checkpoint containing it.
 
-The ports observe net filter edits at collision time, in ascending body ID
-order before pending additions. Multiple edits between steps can differ
-from Bullet's immediate call order. The probe covers one support edit
-per pass. Compound rebind order and simultaneous pose changes still
-need C++ comparison.
+For multiple edits, `System::set_collision_filter` and
+`world.setCollisionFilter` replay bound proxy changes in call order.
+Setting both support masks to 1 before lowering the mover produces six
+contacts. Editing 0 then 1 reports supports 0, 0, 0, 1, 1, 1. Reversing
+the calls reports 1, 1, 1, 0, 0, 0. Disabling and restoring support 1
+without an intervening step also puts support 0 first. Native Rust and
+Wasm check all three C++ sequences, including a checkpoint between
+calls. The optional `MF02` section records each setter invocation on a
+bound proxy. Direct Rust field edits only provide final values and are
+reconciled by body ID after the recorded setters. Rebinding uses the pose
+at query time. Compound rebind order and changes to the edited proxy’s
+pose between calls still need C++ comparison.
 
 On initial insertion, each mesh proxy queries the tree before the next
 leaf enters it. For three identical triangle bounds at heights 0, 1/64
