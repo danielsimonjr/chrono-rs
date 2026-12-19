@@ -1,8 +1,11 @@
 //! Two-sided triangle sheets against an oriented box. All clipping is in
-//! box space. Only triangles actually crossing the box can supply witnesses.
+//! box space. The box faces remain at their physical positions.
 use super::patch::{clip, group, local_vertices, reduce, to_world};
 use super::{checked_frame, CollisionMesh, Contact, Cuboid, Frame, Vec3};
-use crate::geometry::EDGE_RADIUS;
+use crate::geometry::{MeshBoxContact, EDGE_RADIUS};
+
+mod epa;
+mod gjk;
 
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
@@ -98,6 +101,7 @@ fn witnesses(
     normal: Vec3,
     h: Vec3,
     tol: f64,
+    limit: f64,
     out: &mut Vec<Contact>,
 ) -> Option<()> {
     for axis in AXES {
@@ -106,7 +110,7 @@ fn witnesses(
             continue;
         }
         let offset = |p: Vec3| axis.dot(h) + axis.dot(p) * axis.dot(normal).signum();
-        let mut region = clip(triangle, |p| -offset(p))?;
+        let mut region = clip(triangle, |p| -offset(p) - limit * rate)?;
         for other in AXES {
             if other != axis {
                 for side in [other, -other] {
@@ -121,7 +125,7 @@ fn witnesses(
             if !depth.is_finite() {
                 return None;
             }
-            if depth < -tol {
+            if depth < limit - tol {
                 let point_b = point_a + normal * depth;
                 // At nearly parallel faces the intersection can be poorly
                 // conditioned. Keep only witnesses on the finite box.
@@ -142,6 +146,103 @@ fn witnesses(
     Some(())
 }
 
+// For disjoint cores a minimum either lies on a triangle edge or
+// projects a box corner onto the triangle. Both points are in box space.
+// This also covers degenerate search directions at a touching feature.
+fn closest_features(triangle: [Vec3; 3], h: Vec3, tol: f64) -> Option<(Vec3, Vec3)> {
+    use crate::geometry::capsule_box::{closest, snap};
+    let [a, b, c] = triangle;
+    let plane = (b - a).cross(c - a).normalized();
+    let mut best = f64::INFINITY;
+    let mut result = None;
+    let mut consider = |p: Vec3, q: Vec3| {
+        let distance = (q - p).norm();
+        if distance < best {
+            best = distance;
+            result = Some((p, q));
+        }
+    };
+    for (start, end) in [(a, b), (b, c), (c, a)] {
+        let delta = end - start;
+        let (lo, hi) = closest(start, delta, h, tol);
+        let p = start + delta * (0.5 * (lo + hi));
+        consider(p, snap(p, h));
+    }
+    for x in [-h.x, h.x] {
+        for y in [-h.y, h.y] {
+            for z in [-h.z, h.z] {
+                let q = Vec3::new(x, y, z);
+                let (feature, delta) = super::sphere::projection(&triangle, [0, 1, 2], q, plane)?;
+                if feature.is_none() {
+                    consider(q - delta, q);
+                }
+            }
+        }
+    }
+    result
+}
+
+// The deepest points form a convex support feature on this triangle.
+// EPA chooses a representative when the support is not unique. Keep the
+// SAT depth and project the single-precision choice onto the exact feature.
+fn deepest(
+    contacts: &[Contact],
+    triangle: &[Vec3; 3],
+    h: Vec3,
+    tol: f64,
+    preferred: impl FnOnce() -> Option<Vec3>,
+) -> Option<Contact> {
+    let mut hit = *contacts.iter().min_by(|a, b| a.depth.total_cmp(&b.depth))?;
+    let depth = hit.depth;
+    let mut ties = contacts.iter().filter(|c| c.depth <= depth + tol);
+    if !ties.any(|c| (c.point_a - hit.point_a).norm() > tol) {
+        return Some(hit);
+    }
+    let tied = || contacts.iter().filter(|c| c.depth <= depth + tol);
+    let mut center = hit.point_a;
+    for (i, c) in tied().enumerate() {
+        center += (c.point_a - center) / (i + 1) as f64;
+    }
+    let mut point = center;
+    if let Some(p) = preferred().filter(|p| p.is_finite()) {
+        let n = hit.normal;
+        let projected = p - n * n.dot(p - hit.point_a);
+        let q = projected + n * depth;
+        let [a, b, c] = *triangle;
+        let plane = (b - a).cross(c - a).normalized();
+        if AXES
+            .iter()
+            .all(|axis| axis.dot(q).abs() <= axis.dot(h) + tol)
+            && super::sphere::projection(triangle, [0, 1, 2], projected, plane)
+                .is_some_and(|(_, delta)| delta.norm() <= tol)
+        {
+            point = projected;
+        } else {
+            // On an edge or at a corner the nearest point lies on a
+            // segment between two tied vertices of the clipped polygon.
+            let mut best = f64::INFINITY;
+            for (i, x) in tied().enumerate() {
+                for y in tied().skip(i + 1) {
+                    let edge = y.point_a - x.point_a;
+                    if edge.norm() <= tol {
+                        continue;
+                    }
+                    let t = ((p - x.point_a).dot(edge) / edge.norm_squared()).clamp(0., 1.);
+                    let candidate = x.point_a + t * edge;
+                    let distance = (candidate - p).norm_squared();
+                    if distance < best {
+                        best = distance;
+                        point = candidate;
+                    }
+                }
+            }
+        }
+    }
+    hit.point_a = point;
+    hit.point_b = point + hit.normal * depth;
+    Some(hit)
+}
+
 impl CollisionMesh {
     /// Contacts with a solid box from either side of the triangle surface.
     /// Adjacent coplanar hits share a translation axis and up to four
@@ -153,29 +254,150 @@ impl CollisionMesh {
         box_frame: Frame,
         cuboid: Cuboid,
     ) -> Option<Vec<Contact>> {
+        self.box_query(frame, box_frame, cuboid, MeshBoxContact::default())
+    }
+
+    pub(crate) fn box_query(
+        &self,
+        frame: Frame,
+        box_frame: Frame,
+        cuboid: Cuboid,
+        options: MeshBoxContact,
+    ) -> Option<Vec<Contact>> {
         let frame = checked_frame(frame)?;
         let box_frame = checked_frame(box_frame)?;
-        let h = cuboid.lengths() * 0.5;
+        let MeshBoxContact {
+            sweep,
+            rounding,
+            mesh_envelope,
+            box_envelope,
+            mesh_first,
+        } = options;
+        let h = cuboid.lengths() * 0.5 - Vec3::new(rounding, rounding, rounding);
         let tol = h.norm() * 128. * f64::EPSILON;
-        if !tol.is_normal() {
+        let mesh_radius = sweep + mesh_envelope;
+        let box_radius = rounding + box_envelope;
+        let limit = mesh_radius + box_radius;
+        if !tol.is_normal() || !limit.is_finite() {
             return None;
         }
         let vertices = local_vertices(self, frame, box_frame)?;
-        let hits = self
-            .faces()
-            .iter()
-            .map(|face| intersect(face.map(|i| vertices[i]), h, tol))
-            .collect::<Option<_>>()?;
         let mut out = Vec::new();
+        let mut hits = vec![None; self.faces().len()];
+        let mut nearest = std::collections::BTreeMap::new();
+        let emit = |mut c: Contact| {
+            c.depth -= sweep + rounding;
+            c.point_b -= c.normal * rounding;
+            c.point_a += c.normal * sweep;
+            to_world(c, box_frame)
+        };
+        for (id, face) in self.faces().iter().enumerate() {
+            let triangle = face.map(|i| vertices[i]);
+            let penetration = intersect(triangle, h, tol)?;
+            let plane = if let Some(n) = penetration {
+                n
+            } else {
+                if limit == 0.
+                    || AXES.iter().any(|&axis| {
+                        let bound = axis.dot(h) + limit + tol;
+                        triangle.iter().all(|p| axis.dot(*p) > bound)
+                            || triangle.iter().all(|p| axis.dot(*p) < -bound)
+                    })
+                {
+                    continue;
+                }
+                // For disjoint cores the closest features need not be
+                // faces. Offsetting box half lengths would also enlarge
+                // tangential extents and admit false corner contacts.
+                let pair = mesh_first.and_then(|first| {
+                    // Center the query before rotating, retaining the
+                    // world Y search direction even for a moving mesh.
+                    let delta = frame.position - box_frame.position;
+                    let tri = face.map(|i| frame.rotation.rotate(self.vertices()[i]) + delta);
+                    let centered = Frame {
+                        position: Vec3::ZERO,
+                        ..box_frame
+                    };
+                    gjk::closest(tri, centered, h, first || self.faces().len() > 1).map(|(a, b)| {
+                        (
+                            centered.inverse_transform_point(a),
+                            centered.inverse_transform_point(b),
+                        )
+                    })
+                });
+                let (a, b) = pair.or_else(|| closest_features(triangle, h, tol))?;
+                let distance = (b - a).norm();
+                if !distance.is_finite() {
+                    return None;
+                }
+                if distance > limit + tol || (mesh_first.is_none() && distance >= limit - tol) {
+                    continue;
+                }
+                if distance > tol {
+                    let c = Contact {
+                        normal: (b - a) / distance,
+                        point_a: a,
+                        point_b: b,
+                        depth: distance,
+                        effective_radius: EDGE_RADIUS,
+                    };
+                    if mesh_first.is_some() {
+                        out.push(emit(c)?);
+                        continue;
+                    }
+                    nearest.insert(id, c);
+                }
+                let [a, b, c] = triangle;
+                (b - a).cross(c - a).normalized()
+            };
+            if let Some(first) = mesh_first {
+                // One convex child per triangle. If the cores overlap,
+                // use the nearest exit on the unexpanded box.
+                let normal = separating_normal(&triangle, plane, h, tol)?;
+                let mut candidates = Vec::new();
+                witnesses(&triangle, normal, h, tol, limit, &mut candidates)?;
+                if let Some(hit) = deepest(&candidates, &triangle, h, tol, || {
+                    // Narrow to Bullet precision only after removing the
+                    // mesh transform. A common translation must not change
+                    // the initial direction or erase small dimensions.
+                    let relative = Frame::new(
+                        frame.inverse_transform_point(box_frame.position),
+                        frame.rotation.conjugate() * box_frame.rotation,
+                    );
+                    let (a, _) = epa::witness(
+                        face.map(|i| self.vertices()[i]),
+                        relative,
+                        h,
+                        first || self.faces().len() > 1,
+                        mesh_radius,
+                        box_radius,
+                    )?;
+                    Some(relative.inverse_transform_point(a))
+                }) {
+                    out.push(emit(hit)?);
+                }
+            } else {
+                hits[id] = Some(plane);
+            }
+        }
+        if mesh_first.is_some() {
+            return Some(out);
+        }
         group(self, &vertices, hits, |patch, boundary, plane| {
             let normal = separating_normal(boundary, plane, h, tol)?;
             let mut candidates = Vec::new();
             for &index in patch {
                 let triangle = self.faces()[index].map(|i| vertices[i]);
-                witnesses(&triangle, normal, h, tol, &mut candidates)?;
+                let before = candidates.len();
+                witnesses(&triangle, normal, h, tol, limit, &mut candidates)?;
+                if before == candidates.len() {
+                    if let Some(c) = nearest.get(&index) {
+                        candidates.push(*c);
+                    }
+                }
             }
             for c in reduce(&candidates, tol) {
-                out.push(to_world(c, box_frame)?);
+                out.push(emit(c)?);
             }
             Some(())
         })?;

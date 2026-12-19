@@ -559,6 +559,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
+        // Rounding radius in metres for box contacts with triangle meshes.
+        setMeshBoxMargin(body, metres) {
+            check(Number.isFinite(metres) && wasm.set_mesh_box_margin?.(id(body), metres));
+        },
+        meshBoxMargin(body) {
+            const value = wasm.mesh_box_margin?.(id(body));
+            check(Number.isFinite(value));
+            return value;
+        },
         setCollisionFilter(body, family = 0, mask = 0xffff) {
             check(Number.isInteger(family) && family >= 0 && family < 16);
             check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);

@@ -4,7 +4,7 @@
 use super::{Capsule, Contact, Cuboid, EDGE_RADIUS};
 use crate::math::{Frame, Vec3};
 
-fn snap(p: Vec3, h: Vec3) -> Vec3 {
+pub(super) fn snap(p: Vec3, h: Vec3) -> Vec3 {
     Vec3::new(
         p.x.clamp(-h.x, h.x),
         p.y.clamp(-h.y, h.y),
@@ -15,7 +15,7 @@ fn snap(p: Vec3, h: Vec3) -> Vec3 {
 // Partition [0,1] at all six face planes. Between crossings, squared
 // distance to the box is a quadratic in t with a fixed set of clamped
 // coordinates. A flat minimum yields two extremal witnesses.
-fn closest(start: Vec3, delta: Vec3, h: Vec3, tol: f64) -> (f64, f64) {
+pub(super) fn closest(start: Vec3, delta: Vec3, h: Vec3, tol: f64) -> (f64, f64) {
     let mut cuts = [0.0; 8];
     cuts[1] = 1.0;
     let mut count = 2;

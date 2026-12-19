@@ -16,6 +16,17 @@ pub use cylinder::Cylinder;
 pub use mesh::CollisionMesh;
 pub(crate) use pair::Primitive;
 
+/// Offsets for triangle–box queries. Only the envelope is nonphysical.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct MeshBoxContact {
+    pub sweep: f64,
+    pub rounding: f64,
+    pub mesh_envelope: f64,
+    pub box_envelope: f64,
+    /// Coupled NSC dispatch order, absent for reduced support patches.
+    pub mesh_first: Option<bool>,
+}
+
 /// Axis-aligned bounds. The default inverted box accumulates points via `include`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aabb {

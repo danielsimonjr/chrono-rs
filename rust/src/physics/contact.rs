@@ -2,7 +2,7 @@
 
 use super::{Body, Error};
 use crate::broadphase::Sweep;
-use crate::geometry::{Contact, Primitive, Sphere};
+use crate::geometry::{Contact, MeshBoxContact, Primitive, Sphere};
 use crate::math::{Frame, Vec3};
 
 /// Resultant rigid contact load in world axes over one accepted step.
@@ -145,7 +145,19 @@ pub(super) fn detect(
                     total,
                     threshold(c.radius()).map(|extra| (extra, a < b)),
                 ),
-                _ => mesh
+                Primitive::Cuboid(c) => mesh.box_query(
+                    frame,
+                    other,
+                    c,
+                    MeshBoxContact {
+                        sweep,
+                        rounding: bodies[b].mesh_box_margin,
+                        mesh_envelope: envelope(a),
+                        box_envelope: envelope(b),
+                        mesh_first: bullet.then_some(a < b),
+                    },
+                ),
+                Primitive::Cylinder(_) => mesh
                     .primitive_contacts(
                         frame,
                         shape.expanded(total).ok_or(Error::InvalidBody)?,

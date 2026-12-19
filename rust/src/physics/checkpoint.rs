@@ -250,6 +250,7 @@ impl Body {
             || self.compliance != ContactCompliance::default()
             || self.cohesion_impulse != 0.
             || self.collision_envelope != 0.
+            || self.mesh_box_margin != 0.
     }
 
     fn write_contact(&self, w: &mut Writer) -> Option<()> {
@@ -263,6 +264,7 @@ impl Body {
         if !self.resistance.valid()
             || !self.compliance.valid()
             || !nonnegative(self.collision_envelope)
+            || !self.valid_mesh_box_margin(self.mesh_box_margin)
         {
             return None;
         }
@@ -278,7 +280,7 @@ impl Body {
         for (bit, field) in fields.iter().enumerate() {
             flags |= u8::from(field.is_some()) << bit;
         }
-        // BM01 bit 6 appends a mask for compliance and collision envelope.
+        // BM01 bit 6 appends a mask for compliance, envelope and box rounding.
         // Older records (including resistance) retain their exact layout.
         let c = self.compliance;
         let values = [
@@ -288,6 +290,7 @@ impl Body {
             c.spinning,
             c.damping,
             self.collision_envelope,
+            self.mesh_box_margin,
         ];
         let mut mask = 0;
         for (bit, &value) in values.iter().enumerate() {
@@ -341,7 +344,7 @@ impl Body {
         }
         if flags & 0x40 != 0 {
             let mask = r.u8()?;
-            if !(1..=0x3f).contains(&mask) {
+            if !(1..=0x7f).contains(&mask) {
                 return None;
             }
             let c = &mut self.compliance;
@@ -352,6 +355,7 @@ impl Body {
                 &mut c.spinning,
                 &mut c.damping,
                 &mut self.collision_envelope,
+                &mut self.mesh_box_margin,
             ];
             for (bit, field) in fields.into_iter().enumerate() {
                 if mask & (1 << bit) != 0 {
@@ -1489,7 +1493,8 @@ mod tests {
         }
         for bytes in [
             archive(0, &[]),
-            archive(0x40, &[1.]),
+            archive(0x40, &[1.]), // Box rounding on a non-box.
+            archive(0x80, &[1.]),
             archive(0x20, &[]),
             archive(0x21, &[1.]),
             archive(0x11, &[1.]),
@@ -1500,6 +1505,66 @@ mod tests {
             archive(16, &[f64::INFINITY]),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn mesh_box_margin_is_sparse_and_preserves_other_contact_settings() {
+        let mut world = System::default();
+        world.add_body(Body::cuboid(1., Vec3::ZERO, Vec3::new(3., 1., 2.)).unwrap());
+        let legacy = world.checkpoint().unwrap();
+        assert_eq!(
+            System::from_checkpoint(&legacy).unwrap().bodies[0].mesh_box_margin,
+            0.
+        );
+        for mixed in [false, true] {
+            if mixed {
+                world.bodies[0].compliance.normal = 0.001;
+                world.bodies[0].collision_envelope = 0.02;
+                world.bodies[0].cohesion_impulse = 0.125;
+            }
+            let before = world.checkpoint().unwrap();
+            world.bodies[0].mesh_box_margin = 0.25;
+            let saved = world.checkpoint().unwrap();
+            // Only a new override adds a BM01 header, count, body ID,
+            // family, mask, flags and extension mask before the double.
+            assert_eq!(saved.len(), before.len() + if mixed { 8 } else { 25 });
+            let mut replay = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(replay.bodies[0].mesh_box_margin, 0.25);
+            assert_eq!(replay.checkpoint().unwrap(), saved);
+            replay.bodies[0].mesh_box_margin = 0.;
+            assert_eq!(replay.checkpoint().unwrap(), before);
+            world = replay;
+        }
+    }
+
+    #[test]
+    fn mesh_box_margin_rejects_non_boxes_and_invalid_or_collapsed_cores() {
+        let mut world = System::default();
+        world.add_body(Body::cuboid(1., Vec3::ZERO, Vec3::new(3., 1., 2.)).unwrap());
+        for margin in [-0.1, 0.5, 0.75, f64::NAN, f64::INFINITY] {
+            world.bodies[0].mesh_box_margin = margin;
+            assert!(world.bodies[0].validate().is_err());
+            assert!(world.checkpoint().is_none());
+        }
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        body.radius = 1.;
+        body.mesh_box_margin = 0.01;
+        assert!(body.validate().is_err());
+        world.bodies[0] = body;
+        assert!(world.checkpoint().is_none());
+
+        // Exercise malformed BM01 extensions independently of the writer.
+        for margin in [0., -0.1, 0.5, 0.75] {
+            let mut w = Writer::new(TAG);
+            for byte in [0, 0xff, 0xff, 0x40, 0x40] {
+                w.u8(byte).unwrap();
+            }
+            w.f64(margin).unwrap();
+            let bytes = w.finish();
+            let mut r = Reader::new(&bytes, TAG).unwrap();
+            let mut b = Body::cuboid(1., Vec3::ZERO, Vec3::new(3., 1., 2.)).unwrap();
+            assert!(b.read_contact(&mut r).is_none());
         }
     }
 

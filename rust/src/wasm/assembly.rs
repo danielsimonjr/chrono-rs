@@ -597,6 +597,30 @@ pub extern "C" fn collision_envelope(id: usize) -> f64 {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn set_mesh_box_margin(id: usize, metres: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        if body.cuboid.is_none() || !body.valid_mesh_box_margin(metres) {
+            return false;
+        }
+        body.mesh_box_margin = metres;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_box_margin(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        world
+            .body(id)
+            .filter(|body| body.cuboid.is_some())
+            .map_or(f64::NAN, |body| body.mesh_box_margin)
+    })
+}
+
 // Each unset coefficient inherits the current global setting, including
 // after switching between the smooth and non-smooth contact laws.
 #[no_mangle]

@@ -248,7 +248,7 @@ pub extern "C" fn add_mesh_body(
     add_mesh_body_with_sweep(mass, x, y, z, fixed, ix, iy, iz, nv, nt, 0.)
 }
 
-/// The sweep radius applies to contacts with spheres, capsules and other triangle meshes.
+/// The sweep radius applies to contacts with spheres, boxes, capsules and other triangle meshes.
 /// Keep the original entry point for clients that supply no radius.
 #[no_mangle]
 pub extern "C" fn add_mesh_body_with_sweep(

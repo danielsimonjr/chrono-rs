@@ -84,8 +84,8 @@ impl Robot {
     /// Meshes need attached triangle data. An explicit pair of meshes
     /// requires a positive sweep radius on at least one link. Two zero
     /// radii are an error here. The rigid-body system skips such pairs.
-    /// Sphere contacts include the mesh link's sweep on either side of
-    /// the triangle surface. Boxes and cylinders use the original surface.
+    /// Sphere and box contacts include the mesh link's sweep on either side
+    /// of the triangle surface. Cylinders use the original surface.
     /// Each query allows 2^24 units of mesh work. Mesh-primitive pairs
     /// charge vertices and faces. Mesh pairs charge both vertex lists
     /// for bounds, then preparation and traversal for overlapping bounds.
