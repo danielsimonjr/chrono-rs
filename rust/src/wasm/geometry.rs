@@ -2,7 +2,7 @@
 //! each array before any further Wasm operation can grow linear memory.
 use crate::{
     curve::BezierCurve,
-    geometry::{ManifoldPoint, TrianglePair},
+    geometry::{ManifoldPoint, ScalarContact, TrianglePair},
     math::{Frame, Quat, Vec3},
     surface::TriangleMesh,
 };
@@ -94,18 +94,46 @@ fn contact_input(data: &[f64]) -> Option<(Frame, Frame, [Vec3; 3])> {
     Some((frame(9), frame(16), [xyz(0), xyz(3), xyz(6)]))
 }
 
+// Both queries have the same ABI. Keep the original separated-only export.
+macro_rules! triangle_contact_export {
+    ($name:ident, $method:ident) => {
+        #[no_mangle]
+        pub extern "C" fn $name(
+            hx: f64,
+            hy: f64,
+            hz: f64,
+            cylinder: u32,
+            mesh_first: u32,
+            mesh_margin: f64,
+            primitive_margin: f64,
+            threshold: f64,
+        ) -> i32 {
+            triangle_contact(
+                Vec3::new(hx, hy, hz),
+                cylinder,
+                mesh_first,
+                mesh_margin,
+                primitive_margin,
+                threshold,
+                TrianglePair::$method,
+            )
+        }
+    };
+}
+
+triangle_contact_export!(separated_triangle_contact, separated_contact);
+triangle_contact_export!(scalar_triangle_contact, scalar_contact);
+
 /// Query one triangle and a box or cylinder. Invalid input is distinct
-/// from a valid query without a separated-core contact.
-#[no_mangle]
-pub extern "C" fn separated_triangle_contact(
-    hx: f64,
-    hy: f64,
-    hz: f64,
+/// from a valid query without a contact.
+fn triangle_contact(
+    half: Vec3,
     cylinder: u32,
     mesh_first: u32,
     mesh_margin: f64,
     primitive_margin: f64,
     threshold: f64,
+    query: fn(&TrianglePair, f64) -> Option<ScalarContact>,
 ) -> i32 {
     if cylinder > 1 || mesh_first > 1 {
         return -1;
@@ -118,7 +146,7 @@ pub extern "C" fn separated_triangle_contact(
             triangle,
             mesh_frame,
             primitive_frame,
-            half: Vec3::new(hx, hy, hz),
+            half,
             cylinder: cylinder != 0,
             mesh_first: mesh_first != 0,
             mesh_margin,
@@ -127,7 +155,7 @@ pub extern "C" fn separated_triangle_contact(
         if !pair.valid(threshold) {
             return -1;
         }
-        let Some(hit) = pair.separated_contact(threshold) else {
+        let Some(hit) = query(&pair, threshold) else {
             return 0;
         };
         data.clear();

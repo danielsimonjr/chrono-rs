@@ -1,11 +1,16 @@
 // Run beside box/ and cylinder/ from mesh-refresh.sh.
-// node mesh-separated-wasm.mjs /path/to/wasm-runtime
+// node mesh-separated-wasm.mjs /path/to/wasm-runtime [--all] [--verbose]
+// Default: separated cores. --all runs the full scalar query on all 5760 placements.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
+const args = process.argv.slice(2);
+const all = args.includes("--all"), verbose = args.includes("--verbose");
+const paths = args.filter(arg => arg !== "--all" && arg !== "--verbose");
+assert.equal(paths.length, 1, "expected a runtime directory and optional --all, --verbose");
+const runtime = pathToFileURL(resolve(paths[0]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const world = await createSystem(await readFile(new URL("chrono_rs.wasm", runtime)));
 const rows = async path => (await readFile(path, "utf8")).trim().split(/\r?\n/).slice(1);
@@ -45,6 +50,7 @@ const floor = [
     [[0, 0, 0], [2, 0, 0], [0, 2, 0]],
     [[2, 0, 0], [2, 2, 0], [0, 2, 0]],
 ];
+let passed = true;
 for (const shape of ["box", "cylinder"]) {
     const cylinder = shape === "cylinder";
     const input = await rows(shape + "/raw.csv");
@@ -65,7 +71,7 @@ for (const shape of ["box", "cylinder"]) {
         const [reverse, sweep, em, ep, bare, seam, safe] = r;
         // Only for these discrete placements, this selects the separated
         // core cases that use Bullet method 1.
-        if (bare + f(safe) <= 0) continue;
+        if (!all && bare + f(safe) <= 0) continue;
         const primitiveFrame = {position: xyz(r, 7), orientation: r.slice(13, 17)};
         const meshFirst = !reverse || Boolean(seam);
         const [a, b] = meshFirst ? [{}, primitiveFrame] : [primitiveFrame, {}];
@@ -76,16 +82,18 @@ for (const shape of ["box", "cylinder"]) {
         const reportMargin = f(sweep) + f(safe);
         const trial = events[index], label = shape + " trial " + (index + 1);
         let count = 0;
-        for (const triangle of floor.slice(0, seam ? 2 : 1)) {
-            const hit = world.separatedTriangleContact({
+        for (const [child, triangle] of floor.slice(0, seam ? 2 : 1).entries()) {
+            const options = {
                 triangle, primitiveFrame, half, cylinder, meshFirst, meshMargin, primitiveMargin, threshold,
-            });
+            };
+            const hit = all ? world.scalarTriangleContact(options) : world.separatedTriangleContact(options);
             if (!hit) continue;
             // Children of a compound floor may be visited in either order.
             const i = trial.findIndex(t => hit.distance === t[3] && matches(hit.normalOnB, t, 15)
                 && matches(hit.pointA, t, 18) && matches(hit.pointB, t, 21));
             if (i < 0) {
                 // This pair query runs without the world's broad phase.
+                if (verbose) console.error(label + " child " + child + " extra", JSON.stringify(hit));
                 extra++;
                 continue;
             }
@@ -105,12 +113,16 @@ for (const shape of ["box", "cylinder"]) {
             if (result.reported) count++;
         }
         if (!trial.length) assert.equal(count, r[22], label);
-        else if (missing < 3) console.error(label + " missed " + trial.length + " traced contacts");
+        else if (verbose) {
+            for (const t of trial) console.error(label + " ordinal " + t[1] + " missing", JSON.stringify({
+                distance: t[3], normalOnB: xyz(t, 15), pointA: xyz(t, 18), pointB: xyz(t, 21), input: r.slice(0, 17),
+            }));
+        } else if (missing < 3) console.error(label + " missed " + trial.length + " traced contacts");
         missing += trial.length;
         reported += count;
     }
     console.log({shape, matched, retained, reported, missing, extra});
-    assert.equal(matched, cylinder ? 1306 : 1349);
-    assert.equal(missing, 0);
-    assert.equal(extra, 0);
+    const expected = all ? (cylinder ? 2175 : 2208) : (cylinder ? 1306 : 1349);
+    if (matched !== expected || missing || extra) passed = false;
 }
+assert.ok(passed, "contact trace mismatch");

@@ -23,9 +23,13 @@ misrepresented as being the original software.
 GJK-EPA collision solver by Nathanael Presson, 2008
 */
 //! Altered Rust implementation of cbtGjkEpa2.cpp for a single triangle and
-//! box or Z cylinder with optional support radii. Only used to choose a witness on an existing SAT manifold.
+//! box or Z cylinder with optional support radii. Provides raw scalar witnesses and
+//! a separate tie-break for the geometric SAT manifold.
 //! The final EPA face (and therefore the torque arm) depends on rounding,
 //! support ties and traversal order. Retain Bullet's single precision here.
+
+mod raw;
+pub(in crate::geometry) use raw::penetration;
 
 use super::super::scalar::{Core, V};
 use crate::math::{Frame, Vec3};
@@ -37,11 +41,12 @@ const PLANE_EPS: f32 = 1e-5;
 struct Sample {
     p: V,
     a: V,
+    b: V,
 }
 struct Pair {
     tri: [V; 3],
     core: Core,
-    center: V,
+    shift: V,
     r: [V; 3],
     primitive_first: bool,
     mesh_radius: f32,
@@ -58,11 +63,19 @@ impl Pair {
         x * v.0 + y * v.1 + z * v.2
     }
     fn support(&self, d: V) -> Sample {
+        self.sample(d, true)
+    }
+    fn sample(&self, d: V, margins: bool) -> Sample {
         let d = d.unit();
         let (t, b) = if self.primitive_first {
-            (self.rot(-d).unit(), d.unit())
+            (self.rot(-d), d)
         } else {
-            (d.unit(), self.inv(-d).unit())
+            (d, self.inv(-d))
+        };
+        let (t, b) = if margins {
+            (t.unit(), b.unit())
+        } else {
+            (t, b)
         };
         // cbtChTriangleShape chooses the last tied vertex.
         let mut p = self.tri[0];
@@ -71,19 +84,17 @@ impl Pair {
                 p = q
             }
         }
-        let p = p + t * self.mesh_radius;
-        let q = self.core.support(b) + b * self.primitive_margin;
-        if self.primitive_first {
-            Sample {
-                p: q - (self.inv(p) + self.inv(-self.center)),
-                a: q,
-            }
-        } else {
-            Sample {
-                p: p - (self.rot(q) + self.center),
-                a: p,
-            }
+        let mut q = self.core.support(b);
+        if margins {
+            p = p + t * self.mesh_radius;
+            q = q + b * self.primitive_margin;
         }
+        let (a, b) = if self.primitive_first {
+            (q, self.inv(p) + self.shift)
+        } else {
+            (p, self.rot(q) + self.shift)
+        };
+        Sample { p: a - b, a, b }
     }
 }
 // Barycentric weights for the closest point to zero on a simplex face.
@@ -116,11 +127,11 @@ fn triangle([a, b, c]: [V; 3]) -> [f32; 3] {
 }
 // cbtGjkEpaSolver2 starts a fresh simplex in the first shape's frame,
 // with a world-space guess along the difference between frame origins.
-fn gjk(pair: &Pair) -> Option<[Sample; 4]> {
+fn gjk(pair: &Pair, center: V) -> Option<[Sample; 4]> {
     let first = pair.support(if pair.primitive_first {
-        -pair.center.unit()
+        -center.unit()
     } else {
-        pair.center.unit()
+        center.unit()
     });
     let mut samples = vec![first];
     let mut ray = first.p;
@@ -240,19 +251,23 @@ fn face(v: &[Sample], ids: [usize; 3]) -> Option<Face> {
     })
 }
 
-fn epa(pair: &Pair) -> Option<(V, V, f32)> {
-    let mut v = gjk(pair)?.to_vec();
+fn epa(pair: &Pair, seed: [Sample; 4], raw: bool) -> Option<(V, V, f32)> {
+    let mut v = seed.to_vec();
     let mut faces = vec![];
     for ids in [[0, 1, 2], [1, 0, 3], [2, 1, 3], [0, 2, 3]] {
         faces.push(face(&v, ids)?)
     }
+    let rank = |d: f32| if raw { d * d } else { d.abs() };
     // Cap work for curved offsets. Bare boxes have only 24 support pairs.
-    for _ in 0..64 {
+    for iteration in 0..=128 {
+        if !raw && iteration == 64 {
+            return None;
+        }
         // Most recently added face wins ties.
         let f = *faces
             .iter()
             .rev()
-            .min_by(|a, b| a.d.abs().total_cmp(&b.d.abs()))?;
+            .min_by(|a, b| rank(a.d).total_cmp(&rank(b.d)))?;
         let s = pair.support(f.n);
         // Recover the two witnesses from the barycentric combination of
         // supports for the first shape and the Minkowski projection.
@@ -263,13 +278,9 @@ fn epa(pair: &Pair) -> Option<(V, V, f32)> {
             let (l, m, n) = (y.cross(z).len(), z.cross(x).len(), x.cross(y).len());
             let sum = l + m + n;
             let q = a.a * (l / sum) + b.a * (m / sum) + c.a * (n / sum);
-            if pair.primitive_first {
-                (pair.rot(q - proj) + pair.center, -pair.rot(f.n), f.d)
-            } else {
-                (q, f.n, f.d)
-            }
+            (q, f.n, f.d)
         };
-        if s.p.dot(f.n) - f.d <= ACCURACY {
+        if iteration == 128 || s.p.dot(f.n) - f.d <= ACCURACY {
             return Some(result());
         }
         // Walk the connected horizon in winding order. An unordered scan
@@ -304,8 +315,8 @@ fn epa(pair: &Pair) -> Option<(V, V, f32)> {
         faces.retain(|_| remove.next() == Some(false));
         let k = v.len();
 
-        if edges.len() < 3 {
-            return None;
+        if edges.len() < 3 || (raw && faces.len() + edges.len() > 256) {
+            return raw.then(result);
         }
         for (a, b) in edges {
             let Some(t) = face(&[v[a], v[b], s], [0, 1, 2]) else {
@@ -321,7 +332,7 @@ fn epa(pair: &Pair) -> Option<(V, V, f32)> {
         }
         v.push(s);
 
-        if faces.len() > 132 {
+        if !raw && faces.len() > 132 {
             return None;
         }
     }
@@ -412,16 +423,24 @@ fn core_witness(
     let qt = q.conjugate();
     let r = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| V::narrow(qt.rotate(axis)));
 
-    let pair = Pair {
+    let mut pair = Pair {
         tri,
-        center,
+        shift: center,
         core,
         r,
         primitive_first: !mesh_first,
         mesh_radius,
         primitive_margin,
     };
-    let (a, n, d) = epa(&pair)?;
+    if !mesh_first {
+        pair.shift = pair.inv(-center);
+    }
+    let (a, n, d) = epa(&pair, gjk(&pair, center)?, false)?;
+    let (a, n) = if mesh_first {
+        (a, n)
+    } else {
+        (pair.rot(a - n * d) + center, -pair.rot(n))
+    };
     // Margins affect which EPA face is selected. Remove their offsets
     // before the caller projects onto the exact core support manifold.
     let (a, b) = (

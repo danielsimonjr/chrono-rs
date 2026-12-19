@@ -109,7 +109,7 @@ impl Core {
 
 pub(super) struct Transform {
     pub(super) origin: V,
-    rows: [V; 3],
+    pub(super) rows: [V; 3],
 }
 
 impl Transform {

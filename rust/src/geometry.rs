@@ -9,6 +9,7 @@ mod capsule_box;
 mod capsule_pair;
 mod convex;
 mod cylinder;
+mod intersection;
 mod manifold;
 mod mesh;
 mod pair;

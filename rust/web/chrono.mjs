@@ -295,6 +295,21 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         writeVectors(wasm, wasm.mesh_values, vector(first), vector(second), vector(third),
             ...manifoldPose(a), ...manifoldPose(b));
     }
+    function triangleContact(query, options) {
+        check(typeof query === "function" && Object.prototype.toString.call(options) === "[object Object]");
+        const { triangle, meshFrame = {}, primitiveFrame = {}, half, cylinder = false, meshFirst = true,
+            meshMargin = 0, primitiveMargin = 0, threshold = 0, ...unknown } = options;
+        check(Object.keys(unknown).length === 0 && Array.isArray(triangle) && triangle.length === 3 &&
+            typeof cylinder === "boolean" && typeof meshFirst === "boolean" &&
+            [meshMargin, primitiveMargin, threshold].every(Number.isFinite));
+        const dimensions = vector(half);
+        contactInput(triangle[0], triangle[1], triangle[2], meshFrame, primitiveFrame);
+        const size = query(...dimensions, cylinder, meshFirst, meshMargin, primitiveMargin, threshold);
+        if (size === 0) return null;
+        check(size === 10);
+        const data = Array.from(geometryResult(wasm, size));
+        return { pointA: data.slice(0, 3), pointB: data.slice(3, 6), normalOnB: data.slice(6, 9), distance: data[9] };
+    }
     function transformFrame(body, kind, frame) {
         check(typeof wasm.moving_frame === "function");
         const { p, q, rest } = poseFields(frame);
@@ -780,23 +795,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Mesh-local triangle against a box or local-Z cylinder. Half sizes
         // describe the core before either margin is applied.
-        separatedTriangleContact(options) {
-            check(typeof wasm.separated_triangle_contact === "function" &&
-                Object.prototype.toString.call(options) === "[object Object]");
-            const { triangle, meshFrame = {}, primitiveFrame = {}, half, cylinder = false, meshFirst = true,
-                meshMargin = 0, primitiveMargin = 0, threshold = 0, ...unknown } = options;
-            check(Object.keys(unknown).length === 0 && Array.isArray(triangle) && triangle.length === 3 &&
-                typeof cylinder === "boolean" && typeof meshFirst === "boolean" &&
-                [meshMargin, primitiveMargin, threshold].every(Number.isFinite));
-            const dimensions = vector(half);
-            contactInput(triangle[0], triangle[1], triangle[2], meshFrame, primitiveFrame);
-            const size = wasm.separated_triangle_contact(...dimensions, cylinder, meshFirst,
-                meshMargin, primitiveMargin, threshold);
-            if (size === 0) return null;
-            check(size === 10);
-            const data = Array.from(geometryResult(wasm, size));
-            return { pointA: data.slice(0, 3), pointB: data.slice(3, 6), normalOnB: data.slice(6, 9), distance: data[9] };
-        },
+        separatedTriangleContact: options => triangleContact(wasm.separated_triangle_contact, options),
+        scalarTriangleContact: options => triangleContact(wasm.scalar_triangle_contact, options),
         // A cached point has two body-local anchors and a world-space normal
         // pointing from B toward A. Neither query changes the simulation.
         manifoldPointFromWorld(pointA, pointB, normalOnB, a, b) {

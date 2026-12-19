@@ -294,13 +294,13 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 
 Run `node mesh-contact.mjs chrono_rs.wasm mesh-contact.bin > mesh-contact.csv` in the example package to roll a sphere along a six-panel channel. Compare all 41 samples and the restart from the source tree with `cargo run --locked --example mesh_contact -- path/to/mesh-contact.bin path/to/mesh-contact.csv`.
 
-### Generating a contact between separated cores
+### Generating a triangle contact
 
-Use `geometry::TrianglePair::separated_contact` or `world.separatedTriangleContact` to reproduce the scalar Bullet GJK distance path for one triangle against a box or Z cylinder. The bare shapes must be separated. Their outer margin layers may overlap.
+Use `geometry::TrianglePair::scalar_contact` or `world.scalarTriangleContact` for one triangle against a box or Z cylinder. This query follows the scalar Bullet distance and penetration tests, including exact core tangency. For the distance test alone, `separated_contact` and `world.separatedTriangleContact` take the same inputs and require separated cores.
 
 ```js
 const primitiveFrame = { position: [0.5, 0.5, 0.203125] };
-const hit = world.separatedTriangleContact({
+const hit = world.scalarTriangleContact({
     triangle: [[0, 0, 0], [2, 0, 0], [0, 2, 0]],
     primitiveFrame, half: [0.25, 0.125, 0.1875], meshMargin: 0.03125
 });
@@ -309,7 +309,7 @@ if (hit) console.log(hit.pointA, hit.pointB, hit.normalOnB, hit.distance);
 
 - Supply three mesh-local vertices and the bare core half dimensions in metres. For a cylinder set `cylinder: true` and use `[radius, radius, halfHeight]`. The two world poses `meshFrame` and `primitiveFrame` default to identity. Use unit quaternions.
 - Set `meshMargin` and `primitiveMargin` to the respective outer layers including the collision envelopes. Both margins and the breaking `threshold` default to zero. Set `meshFirst: false` for a manifold with the primitive as A. Dispatch order affects rounding and the point selected on a flat feature.
-- The returned points are in world coordinates before refresh. The normal points from B toward A. A negative distance indicates overlapping margins. A null result can also mean that the core distance is too small for the scalar distance path or a penetration query is needed. This query does not apply broad-phase culling or change the system's contact solver.
+- The returned points are in world coordinates before refresh. The normal points from B toward A. A negative distance indicates penetration including margins. A null result means no contact was found in range. The distance-only query can also return null for touching or intersecting cores. Neither query applies broad-phase culling or changes the system's contact solver.
 
 ### Refreshing a cached contact
 

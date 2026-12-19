@@ -1,4 +1,4 @@
-// Single-precision contact witnesses for separated triangle and primitive cores.
+// Single-precision contact witnesses for triangle and primitive cores.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem, createShaftCoupledSystem } from "../web/chrono.mjs";
@@ -37,11 +37,50 @@ for (const [half, meshFirst, pointA, pointB, normalOnB, distance] of [
     const options = { ...scene(half), cylinder: half === cylinder, meshFirst };
     const hit = world.separatedTriangleContact(options);
     assert.deepEqual(hit, { pointA, pointB, normalOnB, distance });
+    assert.deepEqual(world.scalarTriangleContact(options), hit);
     const [a, b] = meshFirst ? [{}, options.primitiveFrame] : [options.primitiveFrame, {}];
     const point = world.manifoldPointFromWorld(hit.pointA, hit.pointB, hit.normalOnB, a, b);
     const refreshed = world.refreshManifoldPoint(point, a, b, 0, options.meshMargin);
     assert.equal(refreshed.distance, -gap);
     assert.equal(refreshed.reported, true);
+}
+
+// Oblique penetrating cores from C++ mesh refresh trials 1921 and 2081.
+// Changing the dispatch order also changes which witness survives refresh
+// at zero threshold, even though both signed distances are negative.
+for (const [half, meshFirst, pointA, pointB, normalOnB, distance, refreshedDistance, transverseSquared] of [
+    [box, true,
+        [0.6513392329216003, 0.4777163863182068, 0],
+        [0.6513392329216003, 0.4777163863182068, -0.03906252980232239],
+        [0, 0, -1], -0.03906252980232239, -0.03906252980232239, 2 ** -50],
+    [box, false,
+        [0.6513392329216003, 0.4777164161205292, -0.03906252980232239],
+        [0.6513392329216003, 0.4777164161205292, -(2 ** -25)],
+        [0, 0, 1], -0.0390625, -0.0390625, 0],
+    [cylinder, true,
+        [0.5366976857185364, 0.4851447641849518, 0],
+        [0.5366976857185364, 0.48514479398727417, -0.03906182944774628],
+        [0, 7.629525384800218e-7, -1], -0.03906182944774628, -0.03906181454658508, 0],
+    [cylinder, false,
+        [0.5366921424865723, 0.4851313829421997, -0.03906187415122986],
+        [0.5366920828819275, 0.4851313829421997, -(2 ** -25)],
+        [-7.629522542629275e-7, -3.8147612713146373e-7, 1], -0.03906184434890747, -0.03906184434890747, 2 ** -48],
+]) {
+    const primitiveFrame = {
+        position: [0.5, 0.5, half === box ? 0.2607393060535722 : 0.2709196986639234],
+        orientation: [0.961845118048074, 0.12189438920792808, 0.22440840626909309, 0.09816615487263644],
+    };
+    const options = { triangle, half, cylinder: half === cylinder, meshFirst, primitiveFrame };
+    assert.equal(world.separatedTriangleContact(options), null);
+    const hit = world.scalarTriangleContact(options);
+    assert.deepEqual(hit, { pointA, pointB, normalOnB, distance });
+    const [a, b] = meshFirst ? [{}, primitiveFrame] : [primitiveFrame, {}];
+    const point = world.manifoldPointFromWorld(hit.pointA, hit.pointB, hit.normalOnB, a, b);
+    const refreshed = world.refreshManifoldPoint(point, a, b, 0, 0);
+    assert.equal(refreshed.distance, refreshedDistance);
+    assert.equal(refreshed.transverseSquared, transverseSquared);
+    assert.equal(refreshed.retained, transverseSquared === 0);
+    assert.equal(refreshed.reported, transverseSquared === 0);
 }
 
 {
@@ -72,7 +111,9 @@ for (const half of [box, cylinder]) {
         meshFrame: { position: [3, -2, 1], rotation: q }, primitiveFrame: w.state(id), primitiveMargin: gap / 2,
     };
     assert.equal(w.separatedTriangleContact(options), null);
+    assert.equal(w.scalarTriangleContact(options), null);
     const hit = w.separatedTriangleContact({ ...options, threshold: gap * 2 });
+    assert.deepEqual(w.scalarTriangleContact({ ...options, threshold: gap * 2 }), hit);
     near(hit.distance, gap / 2);
     near(hit.pointA[0], 3);
     near(hit.pointB[0], 3 + gap / 2);
@@ -80,10 +121,10 @@ for (const half of [box, cylinder]) {
     assert.deepEqual(saved, sim.checkpoint());
 }
 
-{
+for (const query of [world.separatedTriangleContact, world.scalarTriangleContact]) {
     const valid = scene(box);
     for (const bad of [null, undefined, "box", [], {}, { ...valid, extra: true }]) {
-        assert.throws(() => world.separatedTriangleContact(bad), RangeError);
+        assert.throws(() => query(bad), RangeError);
     }
     for (const bad of [
         { triangle: null }, { triangle: triangle.slice(1) }, { triangle: [triangle[0], triangle[1], [0, 1, NaN]] },
@@ -92,23 +133,23 @@ for (const half of [box, cylinder]) {
         { meshFirst: 1 }, { cylinder: null }, { cylinder: true }, { half: [-1, 1, 1] }, { half: [1, 0, 1] },
         { half: [1, 2] }, { half: [1, 2, "3"] }, { half: [1, 1, Infinity] },
     ]) {
-        assert.throws(() => world.separatedTriangleContact({ ...valid, ...bad }), RangeError);
+        assert.throws(() => query({ ...valid, ...bad }), RangeError);
     }
     for (const field of ["meshMargin", "primitiveMargin", "threshold"]) {
         for (const value of [-1, null, NaN, Infinity, false, "1", 1e30]) {
-            assert.throws(() => world.separatedTriangleContact({ ...valid, [field]: value }), RangeError);
+            assert.throws(() => query({ ...valid, [field]: value }), RangeError);
         }
     }
     // Each square is finite in f32 individually. The combined range is not.
-    assert.throws(() => world.separatedTriangleContact({
+    assert.throws(() => query({
         ...valid, meshMargin: 1e19, primitiveMargin: 1e19,
     }), RangeError);
 }
 
-{
-    // The raw ABI distinguishes invalid inputs (-1) from a valid miss (0).
-    const { exports: wasm } = await WebAssembly.instantiate(module);
-    const query = (cylinder, first) => wasm.separated_triangle_contact(...box, cylinder, first, 0, 0, 0);
+// The raw ABI distinguishes invalid inputs (-1) from a valid miss (0).
+const { exports: wasm } = await WebAssembly.instantiate(module);
+for (const call of [wasm.separated_triangle_contact, wasm.scalar_triangle_contact]) {
+    const query = (cylinder, first) => call(...box, cylinder, first, 0, 0, 0);
     const pose = [0, 0, 0, 1, 0, 0, 0];
     const values = [...triangle.flat(), ...pose, 0, 0, 10, 1, 0, 0, 0];
     const start = wasm.mesh_values(values.length) >>> 0;

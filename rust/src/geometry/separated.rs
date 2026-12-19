@@ -12,8 +12,7 @@ subject to the following restrictions:
 2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 */
-//! Altered Rust implementation of cbtGjkPairDetector's scalar distance path.
-//! This stage handles separated cores, including overlapping margin layers.
+//! Altered Rust implementation of cbtGjkPairDetector's scalar contact path.
 use super::{
     scalar::{Core, Transform, V},
     simplex::Simplex,
@@ -71,6 +70,17 @@ impl TrianglePair {
     /// detection range, invalid input, or a case requiring a penetration
     /// query. No broad-phase bounds or manifold refresh are applied.
     pub fn separated_contact(&self, threshold: f64) -> Option<ScalarContact> {
+        self.detect(threshold, false)
+    }
+
+    /// Generate one initial world-space contact, including touching and
+    /// penetrating cores. No broad-phase bounds or refresh are applied.
+    /// Returns None for invalid inputs or when no contact is found in range.
+    pub fn scalar_contact(&self, threshold: f64) -> Option<ScalarContact> {
+        self.detect(threshold, true)
+    }
+
+    fn detect(&self, threshold: f64, include_penetration: bool) -> Option<ScalarContact> {
         if !self.valid(threshold) {
             return None;
         }
@@ -137,10 +147,19 @@ impl TrianglePair {
                 break;
             };
             let previous = squared;
-            squared = next.sq();
-            if !squared.is_finite() || squared < 1e-6 {
+            if !next.sq().is_finite() {
                 return None;
             }
+            if next.sq() < 1e-6 {
+                if !include_penetration {
+                    return None;
+                }
+                // The scalar detector retains the previous denominator
+                // for the margin shift, including when EPA ties GJK.
+                axis = next;
+                break;
+            }
+            squared = next.sq();
             // Bullet keeps the old axis but the newly computed simplex
             // witnesses and squared distance when progress stalls.
             if previous - squared <= f32::EPSILON * previous {
@@ -148,18 +167,80 @@ impl TrianglePair {
             }
             axis = next;
         }
-        let (_, b) = simplex.witnesses()?;
-        let inverse = axis.len().recip();
-        let normal = axis * inverse;
-        let distance = inverse.recip() - margin;
-        if distance > threshold as f32 || (distance >= 0. && distance * distance >= max_sq) {
+        let projection = |n: V| {
+            let (p, q) = support(n);
+            n.dot(p - q)
+        };
+        if !include_penetration && projection(axis) <= 0. {
             return None;
         }
-        let (p, q) = support(axis);
-        if axis.dot(p - q) <= 0. {
+        const MIN_SQ: f32 = f32::EPSILON * f32::EPSILON;
+        let mut candidate = simplex
+            .witnesses()
+            .filter(|_| axis.sq() > MIN_SQ)
+            .map(|(_, b)| {
+                let inverse = axis.len().recip();
+                (
+                    b + axis * (margin_b / squared.sqrt()),
+                    axis * inverse,
+                    inverse.recip() - margin,
+                )
+            });
+        let original = candidate.map(|(_, n, _)| n);
+        if include_penetration
+            && (candidate.is_none_or(|(_, _, d)| d + margin < 0.001)
+                || super::intersection::intersects(support))
+        {
+            let fallback = super::mesh::epa::penetration(
+                tri,
+                &mesh,
+                &shape,
+                core,
+                self.mesh_first,
+                self.mesh_margin as f32,
+                self.primitive_margin as f32,
+            )
+            .and_then(|(a, b, cached, penetrating)| {
+                if cached.sq() == 0. {
+                    return None;
+                }
+                if !penetrating {
+                    return Some((b + cached * margin_b, cached.unit(), (a - b).len() - margin));
+                }
+                let delta = b - a;
+                let n = if delta.sq() <= MIN_SQ { cached } else { delta };
+                (n.sq() > MIN_SQ).then(|| (b, n.unit(), -delta.len()))
+            });
+            if let Some(hit) = fallback {
+                if candidate.is_none_or(|old| hit.2 < old.2) {
+                    candidate = Some(hit);
+                }
+            }
+        }
+        let (b, mut normal, mut distance) = candidate?;
+        if distance >= 0. && distance * distance >= max_sq {
             return None;
         }
-        let point_b = (b + axis * (margin_b / squared.sqrt())) + offset;
+        if include_penetration {
+            // Compare both orientations before restoring a better GJK plane.
+            // The chosen witness on B stays fixed even when the axis flips.
+            let forward = projection(normal) - margin;
+            let reverse = projection(-normal) - margin;
+            if reverse > forward {
+                normal = -normal;
+            }
+            if let Some(n) = original {
+                let gap = projection(n) - margin;
+                if gap > forward && gap > reverse && gap > distance {
+                    normal = n;
+                    distance = gap;
+                }
+            }
+        }
+        if distance > threshold as f32 {
+            return None;
+        }
+        let point_b = b + offset;
         let point_a = point_b + normal * distance;
         let hit = ScalarContact {
             point_a: point_a.widened(),
@@ -188,6 +269,60 @@ mod tests {
             mesh_margin: 0.03125,
             primitive_margin: 0.,
         }
+    }
+
+    #[test]
+    fn intersecting_box_uses_the_penetration_witness() {
+        // Scalar C++ mesh-box trial 1.
+        let mut p = pair();
+        p.mesh_margin = 0.;
+        p.primitive_frame.position.z = 0.1484375;
+        assert!(p.separated_contact(0.).is_none());
+        let c = p.scalar_contact(0.).unwrap();
+        assert_eq!(c.distance, -0.0390625);
+        assert_eq!(c.normal_on_b, -Vec3::Z);
+        assert_eq!(
+            c.point_b,
+            Vec3::new(0.4888888895511627, 0.5555555820465088, c.distance)
+        );
+        assert_eq!(c.point_a, c.point_b - c.distance * Vec3::Z);
+    }
+
+    #[test]
+    fn tangent_cylinder_preserves_the_deeper_gjk_result() {
+        // Scalar C++ cylinder trial 493, with the cylinder first.
+        let mut p = pair();
+        p.mesh_first = false;
+        p.mesh_margin = 0.015625;
+        p.cylinder = true;
+        p.half = Vec3::new(0.1875, 0.1875, 0.25);
+        p.primitive_frame.position.z = -0.25;
+        let c = p.scalar_contact(0.).unwrap();
+        assert_eq!(c.distance, -0.015_624_877_065_420_15);
+        assert_eq!(
+            c.normal_on_b,
+            Vec3::new(0.24253563582897186, -0.9701425433158875, 0.)
+        );
+        assert_eq!(
+            c.point_b,
+            Vec3::new(0.5489969849586487, 0.5527111887931824, 0.)
+        );
+    }
+
+    #[test]
+    fn tangent_cylinder_flips_the_normal_without_moving_b() {
+        // Scalar C++ cylinder trial 963.
+        let mut p = pair();
+        p.mesh_margin = 0.;
+        p.cylinder = true;
+        p.half = Vec3::new(0.1875, 0.1875, 0.25);
+        p.primitive_frame.position.z = 0.1875;
+        p.primitive_frame.rotation = Quat::new(0.5, 0.5, 0.5, 0.5);
+        let c = p.scalar_contact(0.).unwrap();
+        assert_eq!(c.normal_on_b, -Vec3::Z);
+        assert_eq!(c.distance, -3.203749656677246e-7);
+        assert_eq!(c.point_b.z, -c.distance);
+        assert_eq!(c.point_a.z, -2. * c.distance);
     }
 
     #[test]

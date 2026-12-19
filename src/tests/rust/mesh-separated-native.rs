@@ -1,5 +1,7 @@
 // Run beside box/ and cylinder/ from mesh-refresh.sh. Generate witnesses from
 // the raw shape poses and dimensions, without using Bullet's cached points.
+// Default: separated cores. --all runs the full scalar query on all 5760
+// placements. --verbose prints unmatched witnesses in both modes.
 use chrono_rs::{
     geometry::{ManifoldPoint, TrianglePair},
     math::{Frame, Quat, Vec3},
@@ -36,7 +38,7 @@ fn core(cylinder: bool, envelope: f32, full: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-fn check(dir: &str, cylinder: bool) {
+fn check(dir: &str, cylinder: bool, all: bool, verbose: bool) -> bool {
     let input = read_to_string(format!("{dir}/raw.csv")).unwrap();
     let trace = read_to_string(format!("{dir}/trace.csv")).unwrap();
     let mut rows = vec![Vec::new(); input.lines().skip(1).count()];
@@ -73,7 +75,7 @@ fn check(dir: &str, cylinder: bool) {
         );
         // For these discrete fixture gaps alone this selects the separated
         // core cases (method 1). Other fixtures need a separate dispatch test.
-        if bare + f64::from(safe) <= 0. {
+        if !all && bare + f64::from(safe) <= 0. {
             continue;
         }
         let pose = Frame {
@@ -92,7 +94,7 @@ fn check(dir: &str, cylinder: bool) {
         let report_margin = f64::from(sweep) + f64::from(safe);
         let events = &mut rows[index];
         let mut count = 0;
-        for &triangle in &floor[..if seam { 2 } else { 1 }] {
+        for (child, &triangle) in floor[..if seam { 2 } else { 1 }].iter().enumerate() {
             let pair = TrianglePair {
                 triangle,
                 mesh_frame: Frame::IDENTITY,
@@ -103,7 +105,12 @@ fn check(dir: &str, cylinder: bool) {
                 mesh_margin: f64::from(mesh_margin),
                 primitive_margin: f64::from(primitive_margin),
             };
-            let Some(c) = pair.separated_contact(threshold) else {
+            let candidate = if all {
+                pair.scalar_contact(threshold)
+            } else {
+                pair.separated_contact(threshold)
+            };
+            let Some(c) = candidate else {
                 continue;
             };
             // Match an unordered set since a compound can visit either child first.
@@ -114,6 +121,16 @@ fn check(dir: &str, cylinder: bool) {
                     && c.point_b == xyz(t, 21)
             }) else {
                 // The pair query does not run the world's broad phase.
+                if verbose {
+                    eprintln!(
+                        "{dir} trial {} child {child} extra d={} n={:?} A={:?} B={:?}",
+                        index + 1,
+                        c.distance,
+                        c.normal_on_b,
+                        c.point_a,
+                        c.point_b
+                    );
+                }
                 extra += 1;
                 continue;
             };
@@ -138,7 +155,20 @@ fn check(dir: &str, cylinder: bool) {
         if events.is_empty() {
             assert_eq!(count, r[22] as usize, "{dir} trial {}", index + 1);
         }
-        if !events.is_empty() && missing < 3 {
+        if verbose {
+            for t in events.iter() {
+                eprintln!(
+                    "{dir} trial {} ordinal {} missing d={} n={:?} A={:?} B={:?} input={:?}",
+                    index + 1,
+                    t[1],
+                    t[3],
+                    xyz(t, 15),
+                    xyz(t, 18),
+                    xyz(t, 21),
+                    &r[..17]
+                );
+            }
+        } else if !events.is_empty() && missing < 3 {
             eprintln!(
                 "{dir} trial {} missed {} traced contacts",
                 index + 1,
@@ -149,13 +179,26 @@ fn check(dir: &str, cylinder: bool) {
         reported += count;
     }
     println!("{dir}: {started} matched, {retained} retained, {reported} reported, {missing} missing, {extra} extra");
-    assert_eq!(
-        (started, missing, extra),
-        (if cylinder { 1306 } else { 1349 }, 0, 0)
-    );
+    let expected = match (all, cylinder) {
+        (true, false) => 2208,
+        (true, true) => 2175,
+        (false, false) => 1349,
+        (false, true) => 1306,
+    };
+    (started, missing, extra) == (expected, 0, 0)
 }
 
 fn main() {
-    check("box", false);
-    check("cylinder", true);
+    let (mut all, mut verbose) = (false, false);
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--all" => all = true,
+            "--verbose" => verbose = true,
+            _ => panic!("expected --all or --verbose, got {arg}"),
+        }
+    }
+    // Always print both summaries when diagnosing mismatched pairs.
+    let boxes = check("box", false, all, verbose);
+    let cylinders = check("cylinder", true, all, verbose);
+    assert!(boxes && cylinders, "contact trace mismatch");
 }
