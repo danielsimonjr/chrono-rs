@@ -132,7 +132,7 @@ impl Body {
 // Six-row contacts also use the tangents for direct rolling torques.
 // Preserve their existing basis and the disk solver's common-point rows.
 pub(super) fn sliding_frame(coupled: bool, friction: [f64; 3]) -> bool {
-    coupled && friction[0] > 0. && !has_resistance(friction)
+    coupled && !has_resistance(friction)
 }
 
 // ChContact sets the contact plane from the normal and global Y.

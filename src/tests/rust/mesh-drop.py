@@ -27,8 +27,11 @@ def square_order(rows, step):
     return [vertex[x > cx, y > cy] for x, y in zip(rows[step][22::10], rows[step][23::10])]
 
 
-def compare(folder, seam, square):
-    if square:
+def compare(folder, seam, square, tilt=False):
+    if tilt:
+        max_hits = 16
+        expected = [(129, 270, 0), (136, 334, 0), (68, 142, 0), (73, 152, 0)]
+    elif square:
         max_hits = 16
         expected = [(97, 388, 0), (97, 388, 0), (165, 440, 37), (152, 422, 38)]
     elif seam:
@@ -52,8 +55,18 @@ def compare(folder, seam, square):
         rows = reference[256 * scene:256 * (scene + 1)]
         active = [r for r in rows if r[16]]
         counts = len(active), sum(int(r[16]) for r in active), sum(r[17] == 300 for r in active)
-        assert counts == target and active[0][2] == 29, (scene, counts)
-        if square:
+        assert counts == target and active[0][2] == (24 if tilt else 29), (scene, counts)
+        if tilt:
+            # The right edge touches first. The next impact loads just the
+            # left edge without friction, or all four corners with friction.
+            assert square_order(rows, 24) == [3, 2], (scene, "tilted impact")
+            step, order = (55, [0, 1]) if scene < 2 else (56, [3, 2, 0, 1])
+            assert active[1][2] == step and square_order(rows, step) == order, (scene, "second impact")
+            if scene == 1:
+                # The floor witnesses remain fixed as the plate moves across them.
+                assert rows[198][16] == 4 and rows[197][19::10] == rows[198][19::10]
+                assert rows[197][22::10] != rows[198][22::10]
+        elif square:
             assert square_order(rows, 29) == [3, 2, 0, 1], (scene, "impact order")
             if scene == 2:
                 # At step 153 only two child pairs keep their manifolds,
@@ -81,5 +94,6 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--seam", action="store_true", help="check the indexed two-triangle floor")
     mode.add_argument("--square", action="store_true", help="check a two-triangle plate on the split floor")
+    mode.add_argument("--tilt", action="store_true", help="check a two-triangle plate tilted 0.08 radians around Y")
     args = parser.parse_args()
-    compare(args.folder, args.seam, args.square)
+    compare(args.folder, args.seam, args.square, args.tilt)

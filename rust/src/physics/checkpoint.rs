@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     archive::{Reader, Writer},
-    geometry::{Capsule, CollisionMesh, Cylinder},
+    geometry::{
+        CachedContact, Capsule, ChildHistory, CollisionMesh, ContactManifold, Cylinder,
+        ManifoldPoint,
+    },
     hydraulic::Mount,
     joints::{Joint, Solver},
     links::Link,
@@ -41,6 +44,7 @@ const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
 const ROTATION_STATE_TAG: [u8; 4] = *b"QD01";
 const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
+const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -259,6 +263,106 @@ fn two_face_meshes(bodies: &[Body], pair: (usize, usize)) -> bool {
             .and_then(|body| body.mesh.as_ref())
             .is_some_and(|mesh| mesh.faces().len() == 2)
     })
+}
+
+fn write_child_history(w: &mut Writer, system: &System) -> Option<()> {
+    // Body edits can replace a mesh between steps. Apply the same filter to
+    // both sections so no persisted manifold can outlive its body pair.
+    let pairs = system
+        .child_pairs
+        .iter()
+        .filter(|&(&pair, _)| two_face_meshes(&system.bodies, pair));
+    let count = pairs.clone().count();
+    if count == 0 {
+        return Some(());
+    }
+    for byte in CHILD_PAIRS_TAG {
+        w.u8(byte)?;
+    }
+    w.usize(count)?;
+    for (&(a, b), history) in pairs.clone() {
+        w.usize(a)?;
+        w.usize(b)?;
+        w.bytes(&history.order)?;
+    }
+
+    // CP01 preserves dispatcher order. CM01 keys by child ID, independent
+    // of slot order, and only records manifolds with retained contacts.
+    let manifolds = pairs.flat_map(|(&(a, b), history)| {
+        history
+            .manifolds
+            .iter()
+            .enumerate()
+            .filter_map(move |(id, cache)| {
+                let points = cache.points();
+                (!points.is_empty()).then_some((a, b, id, points))
+            })
+    });
+    let count = manifolds.clone().count();
+    if count != 0 {
+        for byte in CHILD_MANIFOLDS_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(count)?;
+        for (a, b, id, points) in manifolds {
+            w.usize(a)?;
+            w.usize(b)?;
+            w.u8(id as u8)?;
+            w.usize(points.len())?;
+            for cached in points {
+                w.vec3(cached.point.local_a)?;
+                w.vec3(cached.point.local_b)?;
+                w.vec3(cached.point.normal_on_b)?;
+                w.f64(cached.distance)?;
+            }
+        }
+    }
+    Some(())
+}
+
+fn read_child_manifolds(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    const POINT_BYTES: usize = 10 * 8;
+    let count = r.count(4 + 4 + 1 + 4 + POINT_BYTES)?;
+    if count == 0 || count > system.child_pairs.len().saturating_mul(4) {
+        return None;
+    }
+    let mut previous = None;
+    for _ in 0..count {
+        let pair = (r.usize()?, r.usize()?);
+        let id = r.u8()?;
+        let history = system.child_pairs.get_mut(&pair)?;
+        let n = r.count(POINT_BYTES)?;
+        if previous.is_some_and(|key| (pair, id) <= key)
+            || !history.order.contains(&id)
+            || !(1..=4).contains(&n)
+        {
+            return None;
+        }
+        let mut points = Vec::with_capacity(n);
+        for _ in 0..n {
+            let point = ManifoldPoint {
+                local_a: r.vec3()?,
+                local_b: r.vec3()?,
+                normal_on_b: r.vec3()?,
+            };
+            if point.normal_on_b == Vec3::ZERO {
+                return None;
+            }
+            points.push(CachedContact {
+                point,
+                distance: r.f64()?,
+            });
+        }
+        let manifold = ContactManifold::from_points(&points)?;
+        // The archive stores f64, but the scalar cache contains exact f32
+        // values. Reject records that would silently change during restore.
+        if manifold.points() != points {
+            return None;
+        }
+        history.manifolds[usize::from(id)] = manifold;
+        previous = Some((pair, id));
+    }
+    Some(())
 }
 
 impl Body {
@@ -514,7 +618,7 @@ impl System {
     /// Capture the committed system, including pending loads, accumulator slots, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
-    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode, child pair order,
+    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode, child pair order and manifolds,
     /// rigid terrain, spring force laws, speed limits and gyroscopic torque settings are preserved.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// Returns None for an invalid state.
@@ -827,24 +931,7 @@ impl System {
                 w.quat(qdot)?;
             }
         }
-        // Body edits can replace a mesh between steps. Keep only applicable
-        // pairs, preserving dispatcher order within each sorted body pair.
-        let pairs = self
-            .child_pairs
-            .iter()
-            .filter(|&(&pair, _)| two_face_meshes(&self.bodies, pair));
-        let count = pairs.clone().count();
-        if count != 0 {
-            for byte in CHILD_PAIRS_TAG {
-                w.u8(byte)?;
-            }
-            w.usize(count)?;
-            for (&(a, b), order) in pairs {
-                w.usize(a)?;
-                w.usize(b)?;
-                w.bytes(order)?;
-            }
-        }
+        write_child_history(&mut w, self)?;
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -929,6 +1016,7 @@ impl System {
             REFERENCE_TAG,
             ROTATION_STATE_TAG,
             CHILD_PAIRS_TAG,
+            CHILD_MANIFOLDS_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1185,10 +1273,17 @@ impl System {
                         {
                             return None;
                         }
-                        system.child_pairs.insert(key, order.to_vec());
+                        system.child_pairs.insert(
+                            key,
+                            ChildHistory {
+                                order: order.to_vec(),
+                                ..ChildHistory::default()
+                            },
+                        );
                         previous = Some(key);
                     }
                 }
+                CHILD_MANIFOLDS_TAG => read_child_manifolds(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -1983,9 +2078,9 @@ mod tests {
             .unwrap()
             .child_pairs
             .is_empty());
-        world.child_pairs.insert((1, 2), vec![2]);
-        world.child_pairs.insert((0, 2), vec![3, 0, 2, 1]);
-        world.child_pairs.insert((0, 1), vec![1, 0]);
+        world.child_pairs.entry((1, 2)).or_default().order = vec![2];
+        world.child_pairs.entry((0, 2)).or_default().order = vec![3, 0, 2, 1];
+        world.child_pairs.entry((0, 1)).or_default().order = vec![1, 0];
         let saved = world.checkpoint().unwrap();
         assert_eq!(saved.len(), legacy.len() + 8 + 3 * 12 + 7);
         let mut replay = System::from_checkpoint(&saved).unwrap();
@@ -1994,12 +2089,33 @@ mod tests {
         replay.child_pairs.clear();
         assert_eq!(replay.checkpoint().unwrap(), legacy);
 
+        // A partial set of populated slots must follow child IDs, not the
+        // dispatch order. Retain the previous depth even when poses changed.
+        let point = |x: f64| CachedContact {
+            point: ManifoldPoint {
+                local_a: x * Vec3::X,
+                local_b: x * Vec3::Y,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -x / 8.,
+        };
+        let full = [point(3.), point(1.), point(-2.), point(0.)];
+        let pair = world.child_pairs.get_mut(&(0, 2)).unwrap();
+        pair.manifolds[3] = ContactManifold::from_points(&full).unwrap();
+        pair.manifolds[0] = ContactManifold::from_points(&full[1..2]).unwrap();
+        let cached = world.checkpoint().unwrap();
+        assert_eq!(cached[..saved.len() - 4], saved[..saved.len() - 4]);
+        assert_eq!(cached.len(), saved.len() + 8 + 2 * 13 + 5 * 80);
+        let replay = System::from_checkpoint(&cached).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), cached);
+
         // Change one collider to a single face, then remove another.
         let single = world.body(3).unwrap().mesh.clone();
         world.body_mut(0).unwrap().mesh = single;
         let partial = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
         assert_eq!(partial.child_pairs.len(), 1);
-        assert_eq!(partial.child_pairs[&(1, 2)], [2]);
+        assert_eq!(partial.child_pairs[&(1, 2)].order, [2]);
         let body = world.body_mut(1).unwrap();
         body.mesh = None;
         body.mesh_sweep_radius = 0.;
@@ -2008,16 +2124,21 @@ mod tests {
         assert_eq!(world.checkpoint().unwrap(), stale);
     }
 
+    // Recompute the checksum so each case exercises the trailer reader.
+    fn append_to_checkpoint(base: &[u8]) -> Writer {
+        let mut r = Reader::new(base, TAG).unwrap();
+        let mut w = Writer::new(TAG);
+        while !r.done() {
+            w.u8(r.u8().unwrap()).unwrap();
+        }
+        w
+    }
+
     #[test]
     fn invalid_child_pair_trailers_are_rejected() {
-        // Recompute the checksum so each case exercises the trailer reader.
         let base = child_pair_scene().checkpoint().unwrap();
         let record = |pairs: &[(usize, usize, &[u8])]| {
-            let mut r = Reader::new(&base, TAG).unwrap();
-            let mut w = Writer::new(TAG);
-            while !r.done() {
-                w.u8(r.u8().unwrap()).unwrap();
-            }
+            let mut w = append_to_checkpoint(&base);
             for byte in CHILD_PAIRS_TAG {
                 w.u8(byte).unwrap();
             }
@@ -2045,6 +2166,63 @@ mod tests {
             record(&[(1, 2, &[0]), (0, 2, &[1])]),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn child_manifolds_require_ordered_active_ids_and_canonical_scalar_points() {
+        let mut world = child_pair_scene();
+        let no_pairs = world.checkpoint().unwrap();
+        world.child_pairs.entry((0, 1)).or_default().order = vec![2, 0];
+        let base = world.checkpoint().unwrap();
+        let point = [0., 0., 0., 0.5, 0., 0., 0., 0., 1., -0.25];
+        let record = |prefix: &[u8], entries: &[(usize, usize, u8)], points: &[[f64; 10]]| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in CHILD_MANIFOLDS_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(entries.len()).unwrap();
+            for &(a, b, id) in entries {
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+                w.u8(id).unwrap();
+                w.usize(points.len()).unwrap();
+                for &value in points.iter().flatten() {
+                    for byte in value.to_le_bytes() {
+                        w.u8(byte).unwrap();
+                    }
+                }
+            }
+            w.finish()
+        };
+        let key = (0, 1, 0);
+        let valid = record(&base, &[key], &[point]);
+        let restored = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), valid);
+        for bytes in [
+            record(&base, &[], &[point]),
+            record(&no_pairs, &[key], &[point]),
+            record(&base, &[(0, 2, 0)], &[point]),
+            record(&base, &[(0, 1, 1)], &[point]),
+            record(&base, &[(0, 1, 4)], &[point]),
+            record(&base, &[key, key], &[point]),
+            record(&base, &[(0, 1, 2), key], &[point]),
+            record(&base, &[key], &[]),
+            record(&base, &[key], &[point; 5]),
+            record(&valid, &[key], &[point]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+        for (i, value) in [
+            (0, f64::NAN),
+            (3, f64::MAX),
+            (8, 0.),
+            (9, f64::INFINITY),
+            (9, 0.1),
+        ] {
+            let mut bad = point;
+            bad[i] = value;
+            assert!(System::from_checkpoint(&record(&base, &[key], &[bad])).is_none());
         }
     }
 

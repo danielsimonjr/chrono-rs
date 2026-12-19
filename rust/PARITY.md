@@ -113,7 +113,7 @@ In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contact
 
 The scalar rigid path uses Bullet's rounded collision transforms with
 double-precision mesh vertices. It builds the second witness first, then
-reconstructs the first from the scalar normal and signed distance. A fresh
+reconstructs the first from the scalar normal and signed distance. A
 four-slot manifold per triangle pair handles merging, replacement, refresh
 and the strict reporting margin. The public witnesses follow the solver's
 body order.
@@ -156,7 +156,7 @@ overlap. Bullet removes the other two pairs by moving the last slot into
 each vacancy. This changes the vertex order to 0, 1, 2, 3 on steps 154
 and 155. After full separation at step 156, step 157 returns to the
 initial order. The scalar solver keeps these slots per body pair across
-accepted steps and checkpoints. Contact points are regenerated each step.
+accepted steps and checkpoints. Each dispatched triangle pair rebuilds its contact points.
 
 | Friction | First body added | Active steps | Contacts | Steps at 300 iterations |
 |---|---|---:|---:|---:|
@@ -170,9 +170,29 @@ Across these 1,024 steps both ports match all 1,638 ordered contacts,
 components differ from C++ by less than 1.2e-15. Restarting after step
 153 yields byte-identical final checkpoints in both frictional runs.
 
-The two-face implementation checks world-space child bounds. Additional
-local tree pruning for rotated meshes, larger compound trees, ordering
-across multiple body pairs, general edge impacts
+The `--tilt` run starts the same plate rotated 0.08 radians around Y.
+Two vertices hit on step 24. The coupled three-row solver updates rotation
+through the local angular velocity and quaternion derivative even at zero
+friction. This keeps the subsequent flight consistent with Chrono.
+
+| Friction | First body added | Active steps | Contacts |
+|---|---|---:|---:|
+| 0 | Floor | 129 | 270 |
+| 0 | Moving | 136 | 334 |
+| 0.5 | Floor | 68 | 142 |
+| 0.5 | Moving | 73 | 152 |
+
+On step 198 in the frictionless moving-first run, the local tree test
+skips both meshes' children while their world bounds still overlap.
+Bullet refreshes four previous contacts. Recomputing the collision from
+scratch gives different points. The two-face scalar path stores the local
+witnesses and normal so a checkpoint before that step can reproduce the
+same contact order and relative displacement. Both ports match C++ on
+all 898 ordered contacts, 406 active iteration counts and 1,024 steps of
+position, velocity and spin. The largest quaternion component difference
+is below 3.5e-15. No tilted run reaches the solver iteration limit.
+
+Larger compound trees, ordering across multiple body pairs, general edge impacts
 and zero-sweep trajectories remain unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
@@ -191,6 +211,9 @@ python3 src/tests/rust/mesh-drop.py out/seam --seam
 bash src/tests/rust/mesh-drop.sh build out/square --square
 (cd out/square && ../drop/native --square && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --square)
 python3 src/tests/rust/mesh-drop.py out/square --square
+bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
+(cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
+python3 src/tests/rust/mesh-drop.py out/tilt --tilt
 ```
 
 ### Large mesh pairs

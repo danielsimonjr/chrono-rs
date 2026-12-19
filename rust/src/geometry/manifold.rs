@@ -211,9 +211,12 @@ impl ContactManifold {
         Some(slots)
     }
 
-    // Connected triangles clear their manifold after each face pair. Drain
-    // the slots without allocating a new buffer for the next pair.
-    pub(super) fn drain_pair(
+    pub(super) fn clear(&mut self) {
+        self.points.clear();
+    }
+
+    // Retain refreshed slots even when the reporting margin excludes them.
+    pub(super) fn report_pair(
         &mut self,
         a: Frame,
         b: Frame,
@@ -223,7 +226,7 @@ impl ContactManifold {
         let slots = self.refresh_slots(a, b, threshold, margin)?;
         Some(
             self.points
-                .drain(..)
+                .iter()
                 .zip(slots.into_iter().flatten())
                 .filter(|(_, hit)| hit.reported)
                 .map(|(entry, hit)| (entry.point.normal_on_b, hit)),
@@ -300,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn draining_a_triangle_pair_preserves_swapped_slots_and_filters_margin() {
+    fn reporting_a_triangle_pair_preserves_swapped_slots_and_filters_margin() {
         let mut points = [entry(Vec3::ZERO, 0.); 4];
         for (i, p) in points.iter_mut().enumerate() {
             p.point.local_a = Vec3::X * i as f64;
@@ -313,11 +316,13 @@ mod tests {
         points[3].point.normal_on_b = Vec3::Y;
         let mut m = ContactManifold::from_points(&points).unwrap();
         let hits: Vec<_> = m
-            .drain_pair(Frame::IDENTITY, Frame::IDENTITY, 0.25, 0.125)
+            .report_pair(Frame::IDENTITY, Frame::IDENTITY, 0.25, 0.125)
             .unwrap()
             .map(|(n, p)| (n, p.point_a))
             .collect();
         assert_eq!(hits, [(Vec3::Y, 3. * Vec3::X), (Vec3::Z, Vec3::X)]);
+        assert_eq!(m.points().len(), 3);
+        m.clear();
         assert!(m.points().is_empty());
     }
 

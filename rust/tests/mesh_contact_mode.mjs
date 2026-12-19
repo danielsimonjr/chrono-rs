@@ -467,3 +467,33 @@ for (const [reverse, points, position, velocity, spin] of [
     }
     assert.deepEqual(resumed.checkpoint(), world.checkpoint());
 }
+
+// mesh-drop.sh --tilt, moving body first. The retained floor anchors
+// and plate witnesses have different x coordinates at step 198.
+{
+    const { world, id } = await meshDrop(true, true, true);
+    world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);
+    for (let step = 0; step < 198; step++) world.step(1 / 256);
+    const resumed = await createSystem(module);
+    resumed.restore(world.checkpoint());
+    for (const sim of [world, resumed]) {
+        const hits = sim.contacts();
+        assert.equal(hits.length, 4);
+        for (const [i, hit] of hits.entries()) {
+            const [floor, moving] = hit.b === id ? [hit.pointA, hit.pointB] : [hit.pointB, hit.pointA];
+            const y = i % 2 === 0 ? 0.875 : 1.125;
+            const [x, gap] = i < 2 ? [1.3173828125, 0] : [0.8173828125, -3.725290298461914e-9];
+            assert.deepEqual(floor, [x, y, 1 / 32]);
+            assert.deepEqual(moving, [x + 0.0009751319885253906, y, 1 / 32 + gap]);
+            assert.ok(hit.depth === gap);
+        }
+        for (let step = 198; step < 256; step++) sim.step(1 / 256);
+        const end = sim.state(id);
+        [1.125, 1, 0.06235993715031174].forEach((x, i) => near(end.position[i], x));
+        [0.25, 0, -0.03708835178223821].forEach((v, i) => near(end.velocity[i], v));
+        [0, -0.004927842871062849, 0].forEach((w, i) => near(end.angularVelocity[i], w));
+        near(end.orientation[2], -1.9249495025650057e-5);
+    }
+    assert.deepEqual(resumed.checkpoint(), world.checkpoint());
+}

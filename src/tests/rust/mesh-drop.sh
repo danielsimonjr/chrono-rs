@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Drop one connected mesh on another with a single-precision Bullet build.
-#   bash src/tests/rust/mesh-drop.sh BUILD OUT [--seam|--square]
+#   bash src/tests/rust/mesh-drop.sh BUILD OUT [--seam|--square|--tilt]
 # --seam starts the moving triangle across the shared edge of two floor faces.
 # --square drops a two-face plate on the same split floor.
+# --tilt rotates the two-face plate 0.08 radians around Y before release.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -10,8 +11,8 @@
 # Each group is the pre-step signed gap, floor point (3), moving point (3)
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && $3 != --seam && $3 != --square ]]; then
-    echo "Usage: bash mesh-drop.sh BUILD OUT [--seam|--square]" >&2
+if (( $# > 3 )) || [[ $# == 3 && $3 != --seam && $3 != --square && $3 != --tilt ]]; then
+    echo "Usage: bash mesh-drop.sh BUILD OUT [--seam|--square|--tilt]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
@@ -37,6 +38,7 @@ if [[ ! -r "$eigen/Eigen/Core" ]]; then
 fi
 cat > "$out/mesh-drop.cpp" <<'CPP'
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
+#include "chrono/core/ChRotation.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChContactContainer.h"
@@ -99,7 +101,9 @@ void xyz(const V& v) {
     std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
 }
 
-void run(double friction, bool reverse, bool seam, bool square) {
+void run(double friction, bool reverse, std::string_view mode) {
+    const bool square = mode == "--square" || mode == "--tilt";
+    const bool seam = square || mode == "--seam";
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -134,6 +138,8 @@ void run(double friction, bool reverse, bool seam, bool square) {
     body->SetMass(2.);
     body->SetInertiaXX({1, 1, 1});
     body->SetPos(seam ? V(0.875, 1, 0.125) : V(0.75, 0.75, 0.125));
+    if (mode == "--tilt")
+        body->SetRot(QuatFromAngleY(0.08));
     body->SetPosDt({0.25, 0, 0});
     sys.AddBody(reverse ? body : floor);
     sys.AddBody(reverse ? floor : body);
@@ -175,14 +181,13 @@ void run(double friction, bool reverse, bool seam, bool square) {
 }
 
 int main(int argc, char** argv) {
-    const bool square = argc == 2 && std::string_view(argv[1]) == "--square";
-    const bool seam = square || (argc == 2 && std::string_view(argv[1]) == "--seam");
-    if (argc != 1 && !seam)
-        throw std::runtime_error("Expected optional --seam or --square");
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (argc != 1 && mode != "--seam" && mode != "--square" && mode != "--tilt")
+        throw std::runtime_error("Expected optional --seam, --square or --tilt");
     std::cout << std::setprecision(17);
     for (double friction : {0., 0.5})
         for (bool reverse : {false, true})
-            run(friction, reverse, seam, square);
+            run(friction, reverse, mode);
 }
 CPP
 

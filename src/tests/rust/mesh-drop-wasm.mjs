@@ -1,13 +1,14 @@
-// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--square]
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--square|--tilt]
 // Write wasm.csv with one post-step state and all pre-step contacts per row.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const square = process.argv[3] === "--square";
+const tilt = process.argv[3] === "--tilt";
+const square = tilt || process.argv[3] === "--square";
 const seam = square || process.argv[3] === "--seam";
-assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam or --square");
+assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --square or --tilt");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
@@ -42,6 +43,7 @@ for (const friction of [0, 0.5]) {
         world.setCollisionEnvelope(id, 0);
         world.setCollisionEnvelope(1 - id, 0);
         world.setInertia(id, [1, 1, 1]);
+        if (tilt) world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);
         world.setVelocity(id, [0.25, 0, 0]);
         let touched = false;
         for (let step = 0; step < 256; step++) {

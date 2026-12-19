@@ -719,10 +719,7 @@ fn moving_triangle_on_seam_preserves_child_order_and_friction_response() {
     }
 }
 
-// mesh-drop.sh --square. A checkpoint must preserve the active child pair
-// order before step 154, including when the moving mesh was inserted first.
-#[test]
-fn square_drop_resumes_with_ordered_compound_contacts() {
+fn moving_square() -> Body {
     let surface = TriangleMesh::new(
         vec![
             Vec3::new(-0.25, -0.125, 0.),
@@ -738,6 +735,14 @@ fn square_drop_resumes_with_ordered_compound_contacts() {
     moving.mesh_sweep_radius = 1. / 32.;
     moving.inertia = Vec3::new(1., 1., 1.);
     moving.velocity = 0.25 * Vec3::X;
+    moving
+}
+
+// mesh-drop.sh --square. A checkpoint must preserve the active child pair
+// order before step 154, including when the moving mesh was inserted first.
+#[test]
+fn square_drop_resumes_with_ordered_compound_contacts() {
+    let moving = moving_square();
     for (reverse, points, position, velocity, spin) in [
         (
             false,
@@ -808,4 +813,50 @@ fn square_drop_resumes_with_ordered_compound_contacts() {
         }
         assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
     }
+}
+
+// mesh-drop.sh --tilt, moving body first. At step 198 the floor anchors
+// stay put while the four plate witnesses move tangentially.
+#[test]
+fn tilted_plate_restores_displaced_witnesses() {
+    let mut plate = moving_square();
+    plate.orientation = Quat::from_axis_angle(Vec3::Y, 0.08);
+    let (mut world, id) = scalar_drop(&seam_floor(), &plate, true, 0.);
+    for _ in 0..198 {
+        world.step(1. / 256.).unwrap();
+    }
+    let saved = world.checkpoint().unwrap();
+    let mut resumed = System::from_checkpoint(&saved).unwrap();
+    for sim in [&mut world, &mut resumed] {
+        let hits = sim.contacts().unwrap();
+        assert_eq!(hits.len(), 4);
+        for (i, hit) in hits.iter().enumerate() {
+            let (floor, moving) = if hit.b == id {
+                (hit.contact.point_a, hit.contact.point_b)
+            } else {
+                (hit.contact.point_b, hit.contact.point_a)
+            };
+            let y = if i % 2 == 0 { 0.875 } else { 1.125 };
+            let (x, gap) = if i < 2 {
+                (1.3173828125, 0.)
+            } else {
+                (0.8173828125, -3.725290298461914e-9)
+            };
+            assert_eq!(floor, Vec3::new(x, y, 1. / 32.));
+            assert_eq!(
+                moving,
+                Vec3::new(x + 0.0009751319885253906, y, 1. / 32. + gap)
+            );
+            assert_eq!(hit.contact.depth, gap);
+        }
+        for _ in 198..256 {
+            sim.step(1. / 256.).unwrap();
+        }
+        let body = sim.body(id).unwrap();
+        assert!((body.position - Vec3::new(1.125, 1., 0.06235993715031174)).norm() < 1e-9);
+        assert!((body.velocity - Vec3::new(0.25, 0., -0.03708835178223821)).norm() < 1e-9);
+        assert!((body.angular_velocity - Vec3::Y * -0.004927842871062849).norm() < 1e-9);
+        assert!((body.orientation.y + 1.9249495025650057e-5).abs() < 1e-9);
+    }
+    assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
 }

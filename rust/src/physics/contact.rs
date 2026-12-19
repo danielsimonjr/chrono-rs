@@ -90,7 +90,8 @@ fn physical(mut c: Contact, a: f64, b: f64) -> Contact {
 
 // Ascending body IDs map to active child pairs in dispatcher order.
 // Pairs can survive a frame without contributing any contact points.
-pub(super) type ChildPairs = std::collections::BTreeMap<(usize, usize), Vec<u8>>;
+pub(super) type ChildPairs =
+    std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>;
 
 /// Preserve sweep order between pairs and narrow-phase order within a manifold.
 pub(super) fn detect(
@@ -155,7 +156,7 @@ pub(super) fn detect(
                 let swap = scalar && (mesh.faces().len() == 1 || other.faces().len() > 1);
                 let margins_a = [ea as f32, first.mesh_sweep_radius as f32];
                 let margins_b = [eb as f32, second.mesh_sweep_radius as f32];
-                let mut order = (scalar && mesh.faces().len() == 2 && other.faces().len() == 2)
+                let mut history = (scalar && mesh.faces().len() == 2 && other.faces().len() == 2)
                     .then(|| previous.get(&(b, a)).cloned().unwrap_or_default());
                 let contacts = if swap {
                     other.mesh_pair_query(
@@ -164,7 +165,7 @@ pub(super) fn detect(
                         [rb, ra],
                         Some([margins_b, margins_a]),
                         &mut remaining,
-                        order.as_mut(),
+                        history.as_mut(),
                     )
                 } else {
                     mesh.mesh_pair_query(
@@ -173,12 +174,12 @@ pub(super) fn detect(
                         [ra, rb],
                         scalar.then_some([margins_a, margins_b]),
                         &mut remaining,
-                        order.as_mut(),
+                        history.as_mut(),
                     )
                 }
                 .ok_or(Error::InvalidBody)?;
-                if let Some(ids) = order.filter(|ids| !ids.is_empty()) {
-                    active.insert((b, a), ids);
+                if let Some(state) = history.filter(|state| !state.order.is_empty()) {
+                    active.insert((b, a), state);
                 }
                 hits.extend(contacts.into_iter().map(|mut contact| {
                     if swap {

@@ -4,10 +4,12 @@
 use super::{checked_frame, patch, Aabb, CollisionMesh, Contact, Frame, Vec3};
 use crate::geometry::{
     scalar::{Transform, V},
-    CachedContact, ContactManifold, ManifoldPoint,
+    CachedContact, ChildHistory, ContactManifold, ManifoldPoint,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
+
+mod local;
 
 const EDGE_TOL: f64 = 1e-3;
 
@@ -171,10 +173,10 @@ impl ScalarPair {
         )
     }
 
-    fn drain(&mut self, hits: &mut Vec<Contact>) -> Option<()> {
+    fn report(&mut self, hits: &mut Vec<Contact>) -> Option<()> {
         let [a, b] = self.frames;
         let threshold = self.threshold.into();
-        for (normal_on_b, hit) in self.manifold.drain_pair(a, b, threshold, self.margin)? {
+        for (normal_on_b, hit) in self.manifold.report_pair(a, b, threshold, self.margin)? {
             let n = -normal_on_b;
             hits.push(Contact {
                 point_a: hit.point_a,
@@ -204,13 +206,15 @@ impl Contacts {
         remaining: &mut usize,
         hits: &mut Vec<Contact>,
     ) -> Option<()> {
+        if let Some(scalar) = &mut self.scalar {
+            scalar.manifold.clear();
+        }
         self.vertex_face(a, b, false)?;
         self.vertex_face(b, a, true)?;
         self.edge_edge(a, b)?;
-        // Bullet clears the manifold for each triangle pair.
         // Separate pairs may contribute identical seam contacts.
         if let Some(scalar) = &mut self.scalar {
-            scalar.drain(hits)?;
+            scalar.report(hits)?;
         }
         if hits.len() + self.cache.len() > CollisionMesh::MAX_ELEMENTS {
             *remaining = 0;
@@ -472,7 +476,7 @@ fn child_bounds(mesh: &CollisionMesh, frame: Frame, [e, r]: [f32; 2]) -> Option<
 // For two leaves per tree, MycollideTT's stack pops 11, 01, 10, 00.
 // Bullet allocates a manifold even for an empty narrow-phase result.
 // It adds new pairs first, then releases stale slots in prior cache order.
-fn child_order(old: &[u8], a: [Aabb; 2], b: [Aabb; 2]) -> Option<Vec<u8>> {
+fn child_order(old: &[u8], a: [Aabb; 2], b: [Aabb; 2], visited: [bool; 4]) -> Option<Vec<u8>> {
     if old.len() > 4
         || old
             .iter()
@@ -495,7 +499,7 @@ fn child_order(old: &[u8], a: [Aabb; 2], b: [Aabb; 2]) -> Option<Vec<u8>> {
             && y.min.z <= x.max.z
     };
     for id in [3, 1, 2, 0] {
-        if overlaps(id) && !order.contains(&id) {
+        if visited[usize::from(id)] && overlaps(id) && !order.contains(&id) {
             order.push(id);
         }
     }
@@ -558,7 +562,7 @@ impl CollisionMesh {
         [radius, other_radius]: [f64; 2],
         scalar_margins: Option<[[f32; 2]; 2]>,
         remaining: &mut usize,
-        order: Option<&mut Vec<u8>>,
+        history: Option<&mut ChildHistory>,
     ) -> Option<Vec<Contact>> {
         let [frame, other_frame] = frames;
         let frame = checked_frame(frame)?;
@@ -600,20 +604,38 @@ impl CollisionMesh {
         if two_by_two {
             charge(remaining, 4)?;
             let [ma, mb] = scalar_margins?;
-            let slots = child_order(
-                order.as_deref().map_or(&[], Vec::as_slice),
-                child_bounds(self, frame, ma)?,
-                child_bounds(other, other_frame, mb)?,
-            )?;
+            // The local tree controls dispatch. World bounds independently
+            // control eviction, so an unvisited pair may still report points.
+            let visited = local::overlaps(self, other, [frame, other_frame], [ma, mb])?;
+            let mut next = ChildHistory {
+                order: child_order(
+                    history.as_ref().map_or(&[], |h| h.order.as_slice()),
+                    child_bounds(self, frame, ma)?,
+                    child_bounds(other, other_frame, mb)?,
+                    visited,
+                )?,
+                ..ChildHistory::default()
+            };
             let mut hits = Vec::new();
-            for &id in &slots {
-                let a = &first[usize::from(id / 2)];
-                let b = &second[usize::from(id % 2)];
-                pair.process(a, b, frame, remaining, &mut hits)?;
+            for &id in &next.order {
+                let index = usize::from(id);
+                if visited[index] {
+                    pair.process(
+                        &first[index / 2],
+                        &second[index % 2],
+                        frame,
+                        remaining,
+                        &mut hits,
+                    )?;
+                } else {
+                    let scalar = pair.scalar.as_mut()?;
+                    scalar.manifold = history.as_ref()?.manifolds[index].clone();
+                    scalar.report(&mut hits)?;
+                }
+                next.manifolds[index] = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
             }
-            if let Some(order) = order {
-                order.clear();
-                order.extend(slots);
+            if let Some(history) = history {
+                *history = next;
             }
             return Some(hits);
         }
@@ -860,8 +882,8 @@ mod tests {
             point().vertices(),
             [-Vec3::X * 0.5, Vec3::X * 0.5].into_iter(),
         );
-        let mut order = Vec::new();
-        let query = |z, order: &mut Vec<u8>, remaining: &mut usize| {
+        let mut order = ChildHistory::default();
+        let query = |z, order: &mut ChildHistory, remaining: &mut usize| {
             floor.mesh_pair_query(
                 &probes,
                 [I, Frame::new(Vec3::Z * z, Quat::IDENTITY)],
@@ -872,23 +894,23 @@ mod tests {
             )
         };
         let hits = query(D, &mut order, &mut 100).unwrap();
-        assert_eq!(order, [3, 1, 2, 0]);
+        assert_eq!(order.order, [3, 1, 2, 0]);
         assert_eq!(hits.len(), 4);
-        for (hit, &id) in hits.iter().zip(&order) {
+        for (hit, &id) in hits.iter().zip(&order.order) {
             assert_eq!(hit.point_a.x, f64::from(id % 2) - 0.5);
             assert_eq!(hit.point_a.z, D + f64::from(id / 2) * D / 4.);
         }
         assert!(query(D * 2.25, &mut order, &mut 100).unwrap().is_empty());
-        assert_eq!(order, [3, 2]);
+        assert_eq!(order.order, [3, 2]);
         let mut budget = 19;
         assert!(query(D, &mut order, &mut budget).is_none());
         assert_eq!(budget, 0);
-        assert_eq!(order, [3, 2]);
+        assert_eq!(order.order, [3, 2]);
         let hits = query(D, &mut order, &mut 100).unwrap();
-        assert_eq!(order, [3, 2, 1, 0]);
+        assert_eq!(order.order, [3, 2, 1, 0]);
         assert_eq!(hits[1].point_a.x, -0.5);
         assert!(query(2., &mut order, &mut 100).unwrap().is_empty());
-        assert!(order.is_empty());
+        assert!(order.order.is_empty());
     }
 
     #[test]
@@ -901,9 +923,12 @@ mod tests {
             min: Vec3::X * 2.,
             max: Vec3::X * 3.,
         };
-        assert_eq!(child_order(&[3, 0], [x, y], [y, x]).unwrap(), [2, 1]);
-        assert!(child_order(&[3, 3], [x, y], [y, x]).is_none());
-        assert!(child_order(&[4], [x, y], [y, x]).is_none());
+        assert_eq!(
+            child_order(&[3, 0], [x, y], [y, x], [true; 4]).unwrap(),
+            [2, 1]
+        );
+        assert!(child_order(&[3, 3], [x, y], [y, x], [true; 4]).is_none());
+        assert!(child_order(&[4], [x, y], [y, x], [true; 4]).is_none());
     }
 
     #[test]

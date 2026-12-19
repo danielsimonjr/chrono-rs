@@ -11,6 +11,14 @@ mod convex;
 mod cylinder;
 mod intersection;
 mod manifold;
+
+/// Slots allocated by a pair of two-leaf compound trees.
+/// The manifold index is twice the first face ID plus the second.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ChildHistory {
+    pub(crate) order: Vec<u8>,
+    pub(crate) manifolds: [ContactManifold; 4],
+}
 mod mesh;
 mod pair;
 mod scalar;
