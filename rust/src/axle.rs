@@ -11,7 +11,12 @@ use crate::{
 
 mod double;
 pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element, PivotSpec, Tierod, TierodSpec};
+mod guided;
 mod json;
+pub use guided::{
+    AxleGuidance, DeDion, DeDionSpec, GuidanceSpec, GuidedAxle, GuidedSpec, Panhard, PanhardBar,
+    PanhardSpec, PanhardSupport,
+};
 mod leaf;
 pub use leaf::{LeafAxle, LeafElement, LeafSpec, ToeBar, ToeBarSpec};
 mod multi;

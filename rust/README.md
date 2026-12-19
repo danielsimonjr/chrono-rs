@@ -722,7 +722,7 @@ system.step(0.00025);
 
 - Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to every wheel, including both rims on a shared spindle.
 - The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. When the manifest omits `Wheelbase`, `wheelbase` defaults to the difference in the local suspension X coordinates in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
-- Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack, rotary or Pitman steering subsystem, one or two rims and a hub or shaft brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept single wishbones, reduced or full double wishbones, MacPherson struts, multi-link suspensions or leaf springs with a steering linkage. The rear can also use a plain leaf-spring axle, a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
+- Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack, rotary or Pitman steering subsystem, one or two rims and a hub or shaft brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept single wishbones, reduced or full double wishbones, MacPherson struts, multi-link suspensions and solid axles with a toe bar. The rear can also use an unsteered leaf-spring, push-pipe, Panhard or De Dion axle, a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
 - For a chassis file with a collision mesh, explicitly pass `omitContact: true` to ignore the chassis geometry, as in the VW bus fixture. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
 - Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::ShaftVehicleSpec::from_json(manifest, &parts)` for either brake type. The original `wheeled::VehicleSpec` returns integer brake handles and accepts only hub brakes. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
 
@@ -763,6 +763,41 @@ const spring = system.world.springState(bus.front.springs[0]);
 - Some leaf spring files specify a minimum length above the maximum. Chrono applies bump and rebound forces independently where the ranges overlap. At the UAZ bus's initial length of 0.20 m, these forces cancel. The standalone force-law JSON parser still requires increasing limits.
 
 Run `node uaz.mjs chrono_rs.wasm uaz.bin > uaz.csv` in the package to apply a 9 kN upward pulse to the left front spindle while steering. From a Rust checkout, `cargo run --locked --example uaz -- path/to/uaz.bin path/to/uaz.csv` compares steering, spring travel and forces across 41 samples and resumes the checkpoint at step 64.
+
+### Panhard rods and Watt linkages
+
+The package includes three more two-axle vehicles. Each uses a rotary steering arm and a toe bar at the front. Their rear axles use the same guidance mechanisms without steering.
+
+| Manifest | Lateral guidance | Other connections |
+| --- | --- | --- |
+| `UAZBUS_VehicleT.json` | Panhard rod with a ball at each end | A push pipe pivots on the chassis. |
+| `G500_Vehicle.json` | Panhard rod with a ball at each end | A planar guide allows roll and motion in the transverse plane. Two anti-roll arms connect through a torsional spring and damper. |
+| `duro_vehicle.json` | Watt linkage with two side links and a central rocker | A De Dion tube pivots on the chassis. Both ends of the front drag link use spherical joints. |
+
+To test a single axle, fix the chassis and apply an upward force to the left spindle. In this example `height` is the difference in height between the G500 rear spindles, in metres.
+
+```js
+const system = await createShaftCoupledSystem(source);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const response = await fetch("./G500_RearAxle.json");
+if (!response.ok) throw new Error("G500 rear axle unavailable");
+const axle = system.addGuidedAxle(chassis, await response.text());
+const [left, right] = axle.spindles;
+for (let i = 1; i <= 128; ++i) {
+    if (i > 32) world.applyForce(left, [0, 0, 9000]);
+    system.step(0.0001);
+}
+const height = world.state(left).position[2] - world.state(right).position[2];
+const armIds = axle.guidance.bar.arms;
+```
+
+- `system.addGuidedAxle(chassis, json, location, spin, steeringLink)` uses the same mount, spin and optional link conventions as `addLeafspringAxle`. For a Panhard rod, `guidance` holds `rod`, `balls` and an optional `bar`. The G500's built-in bar belongs to the axle. Separate anti-roll bars stay in the vehicle's `bars` array.
+- A De Dion axle exposes `center`, `sides`, `pivot`, `centerBalls` and `chassisBalls` in `guidance`. Its steering record uses `draglinkKnuckleBall` in place of `draglinkUniversal`. Like the C++ templates, the model uses a world-X rocker hinge and an off-center pivot for the rear axle. The optional stabilizer point does not attach another linkage.
+- Rust callers use `axle::GuidedSpec::from_json` and `install`. The result groups common handles in `base` and linkage IDs in `guidance`. The Rust toe-bar joint ID is now `draglink_knuckle` (formerly `draglink_universal`) to cover both joint types.
+
+Run `node guided.mjs chrono_rs.wasm guided.bin > guided.csv` in the package. This compares the three rear suspensions under the same 9 kN pulse. In a Rust checkout, `cargo run --locked --example guided -- path/to/guided.bin path/to/guided.csv` checks all 41 samples and resumes the checkpoint after step 64.
 
 ### Single wishbones and shaft brakes
 
@@ -1964,7 +1999,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Single and articulated two-axle vehicles from manifests, shaft and simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Single and articulated two-axle vehicles from manifests, shaft and simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

@@ -1,4 +1,4 @@
-//! Rigid, leaf-spring and reduced axle installation in the coupled rigid-body and shaft system.
+//! Rigid, leaf-spring, guided and reduced axle installation in the coupled rigid-body and shaft system.
 use super::{
     coupled::COUPLINGS,
     geometry::{DATA, INPUT},
@@ -6,7 +6,10 @@ use super::{
     WORLD,
 };
 use crate::{
-    axle::{LeafAxle, LeafSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec},
+    axle::{
+        AxleGuidance, GuidedAxle, GuidedSpec, LeafAxle, LeafSpec, ReducedAxle, ReducedSpec,
+        RigidAxle, RigidAxleSpec,
+    },
     joints::{Joint, Mode},
     math::Vec3,
 };
@@ -119,7 +122,7 @@ pub(super) fn write_leaf(data: &mut Vec<f64>, axle: LeafAxle) {
                 toe.tierod_ball,
                 toe.tierod_universal,
                 toe.draglink_ball,
-                toe.draglink_universal,
+                toe.draglink_knuckle,
                 toe.actuated,
             ]
             .map(|id| id as f64),
@@ -128,6 +131,62 @@ pub(super) fn write_leaf(data: &mut Vec<f64>, axle: LeafAxle) {
         data.extend([-1.; 11]);
     }
     data.push(axle.track);
+}
+
+/// Install a push-pipe, rigid Panhard or De Dion suspension from INPUT JSON.
+#[no_mangle]
+pub extern "C" fn guided_axle_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> usize {
+    super::independent::install(
+        36,
+        steering,
+        GuidedSpec::from_json,
+        |spec, world, train, couplings, link| {
+            spec.install(
+                world,
+                train,
+                couplings,
+                chassis,
+                Vec3::new(x, y, z),
+                [left, right],
+                link,
+            )
+        },
+        write_guided,
+    )
+}
+
+/// The common 26-value axle record followed by a tag and nine linkage slots.
+pub(super) fn write_guided(data: &mut Vec<f64>, axle: GuidedAxle) {
+    write_leaf(data, axle.base);
+    match axle.guidance {
+        AxleGuidance::Panhard(link) => {
+            data.extend([0., link.rod as f64]);
+            data.extend(link.balls.map(|id| id as f64));
+            if let Some(bar) = link.bar {
+                for pair in [bar.arms, bar.hinges, bar.slides] {
+                    data.extend(pair.map(|id| id as f64));
+                }
+            } else {
+                data.extend([-1.; 6]);
+            }
+        }
+        AxleGuidance::DeDion(link) => {
+            data.extend([1., link.center as f64]);
+            data.extend(link.sides.map(|id| id as f64));
+            data.push(link.pivot as f64);
+            data.extend(link.center_balls.map(|id| id as f64));
+            data.extend(link.chassis_balls.map(|id| id as f64));
+            data.push(-1.);
+        }
+    }
 }
 
 /// Install a reduced suspension. A steering body of -1 attaches the tie rods

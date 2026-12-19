@@ -72,7 +72,8 @@ pub struct ToeBar {
     pub tierod_ball: usize,
     pub tierod_universal: usize,
     pub draglink_ball: usize,
-    pub draglink_universal: usize,
+    /// Spherical on De Dion axles, universal on other toe-bar axles.
+    pub draglink_knuckle: usize,
     /// Index of the knuckle actuated by the drag link, 0 left or 1 right.
     pub actuated: usize,
 }
@@ -85,6 +86,7 @@ impl ToeBarSpec {
         support: usize,
         tube: usize,
         alignment: [Quat; 2],
+        spherical_draglink: bool,
     ) -> Option<ToeBar> {
         let point = |p| mount.base.point_to_world(mount.location + p);
         let k = self.knuckle;
@@ -150,10 +152,13 @@ impl ToeBarSpec {
         body.orientation = Quat::from_axes(x, y, z);
         let draglink = trial.add_body(body);
         let ball = Joint::spherical(draglink, support, inboard, trial.bodies())?;
-        let universal =
-            Joint::universal(draglink, knuckles[actuated], outboard, x, y, trial.bodies())?;
+        let knuckle = if spherical_draglink {
+            Joint::spherical(draglink, knuckles[actuated], outboard, trial.bodies())?
+        } else {
+            Joint::universal(draglink, knuckles[actuated], outboard, x, y, trial.bodies())?
+        };
         let draglink_ball = trial.joints.len();
-        trial.joints.extend([ball, universal]);
+        trial.joints.extend([ball, knuckle]);
         Some(ToeBar {
             knuckles,
             kingpins: [left_pin, right_pin],
@@ -162,7 +167,7 @@ impl ToeBarSpec {
             tierod_ball,
             tierod_universal: tierod_ball + 1,
             draglink_ball,
-            draglink_universal: draglink_ball + 1,
+            draglink_knuckle: draglink_ball + 1,
             actuated,
         })
     }
@@ -191,6 +196,45 @@ impl LeafSpec {
         spin: [f64; 2],
         steering: Option<usize>,
     ) -> Option<LeafAxle> {
+        self.install_with(
+            (world, train, couplings),
+            chassis,
+            location,
+            spin,
+            steering,
+            false,
+            |mount, trial, tube| {
+                // ChLinkLock expresses translation in marker 2 (the axle tube).
+                // The guide rotates with the tube, so combined roll and heave
+                // displace the axle center laterally in the chassis frame.
+                let joint = Joint::revolute_prismatic(
+                    tube,
+                    chassis,
+                    trial.body(tube)?.position,
+                    mount.base.direction_to_world(-Vec3::Z),
+                    mount.base.direction_to_world(Vec3::X),
+                    trial.bodies(),
+                )?;
+                let guide = trial.joints.len();
+                trial.joints.push(joint);
+
+                Some((guide, ()))
+            },
+        )
+        .map(|(axle, ())| axle)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn install_with<G>(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        chassis: usize,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+        spherical_draglink: bool,
+        add_guide: impl FnOnce(&Mount<'_>, &mut System, usize) -> Option<(usize, G)>,
+    ) -> Option<(LeafAxle, G)> {
         if !self.valid()
             || !location.is_finite()
             || !spin.into_iter().all(f64::is_finite)
@@ -211,22 +255,8 @@ impl LeafSpec {
         let mut trial = world.clone();
         let t = self.tube;
         let body = mount.component(t.mass, t.inertia, t.com)?;
-        let center = body.position;
         let tube = trial.add_body(body);
-        // ChLinkLock expresses translation in marker 2 (the axle tube).
-        // The guide rotates with the tube, so combined roll and heave
-        // displace the axle center laterally in the chassis frame.
-        let joint = Joint::revolute_prismatic(
-            tube,
-            chassis,
-            center,
-            base.direction_to_world(-Vec3::Z),
-            base.direction_to_world(Vec3::X),
-            trial.bodies(),
-        )?;
-        let guide = trial.joints.len();
-        trial.joints.push(joint);
-
+        let (guide, linkage) = add_guide(&mount, &mut trial, tube)?;
         let rotation = base.frame().rotation;
         let alignment = [1., -1.].map(|side| {
             rotation
@@ -234,7 +264,14 @@ impl LeafSpec {
                 * Quat::from_axis_angle(Vec3::X, -side * self.camber)
         });
         let steering = match &self.steering {
-            Some(spec) => Some(spec.install(&mount, &mut trial, support, tube, alignment)?),
+            Some(spec) => Some(spec.install(
+                &mount,
+                &mut trial,
+                support,
+                tube,
+                alignment,
+                spherical_draglink,
+            )?),
             None => None,
         };
         let mut add_side = |i: usize, side: f64| {
@@ -271,17 +308,20 @@ impl LeafSpec {
         let hubs = sides.map(|s| s.hub);
         *world = trial;
         let (shafts, couplings) = connect(hubs, train, couplings);
-        Some(LeafAxle {
-            spindles: hubs.map(|h| h.spindle),
-            hubs: hubs.map(|h| h.joint),
-            shafts,
-            couplings,
-            tube,
-            guide,
-            steering,
-            springs: sides.map(|s| s.spring),
-            shocks: sides.map(|s| s.shock),
-            track: 2. * self.spindle.com.y,
-        })
+        Some((
+            LeafAxle {
+                spindles: hubs.map(|h| h.spindle),
+                hubs: hubs.map(|h| h.joint),
+                shafts,
+                couplings,
+                tube,
+                guide,
+                steering,
+                springs: sides.map(|s| s.spring),
+                shocks: sides.map(|s| s.shock),
+                track: 2. * self.spindle.com.y,
+            },
+            linkage,
+        ))
     }
 }

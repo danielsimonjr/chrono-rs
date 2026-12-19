@@ -5,6 +5,12 @@ use crate::{
     physics::{Spring, System},
 };
 
+/// Refresh JavaScript body handles after installing a variable-size assembly.
+#[no_mangle]
+pub extern "C" fn body_count() -> usize {
+    WORLD.with_borrow(|world| world.bodies().len())
+}
+
 #[no_mangle]
 pub extern "C" fn anchored_joint(
     kind: u32,

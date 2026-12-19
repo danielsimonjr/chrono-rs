@@ -6,8 +6,8 @@ use super::{
 use crate::{
     antiroll::AntirollBarSpec,
     axle::{
-        DoubleSpec, LeafSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec, SingleSpec,
-        StrutSpec, ThreeLinkSpec,
+        DoubleSpec, GuidedSpec, LeafSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec,
+        SingleSpec, StrutSpec, ThreeLinkSpec,
     },
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::{ChassisSpec, ConnectorSpec},
@@ -130,7 +130,7 @@ impl SuspensionSpec {
             ("Suspension", "RigidSuspension" | "RigidPinnedAxle") => {
                 Self::Rigid(RigidAxleSpec::from_object(&part)?)
             }
-            _ => return None,
+            _ => Self::Guided(Box::new(GuidedSpec::from_object(&part)?)),
         })
     }
 }
@@ -177,6 +177,7 @@ fn axle<B>(
         && match &suspension {
             SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_) => true,
             SuspensionSpec::Leaf(spec) => spec.steering.is_none(),
+            SuspensionSpec::Guided(spec) => spec.base.steering.is_none(),
             _ => false,
         }
     {
@@ -186,7 +187,7 @@ fn axle<B>(
     let bar = if part.contains("Antirollbar Input File") || part.contains("Antirollbar Location") {
         if matches!(
             suspension,
-            SuspensionSpec::Rigid(_) | SuspensionSpec::Leaf(_)
+            SuspensionSpec::Rigid(_) | SuspensionSpec::Leaf(_) | SuspensionSpec::Guided(_)
         ) {
             return None;
         }

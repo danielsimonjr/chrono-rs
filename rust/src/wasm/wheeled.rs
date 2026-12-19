@@ -1,7 +1,7 @@
 //! Assemble a wheeled vehicle from a manifest and an in-memory part catalog.
 use super::{
     antiroll::write_bar,
-    axle::{write_leaf, write_reduced, write_rigid},
+    axle::{write_guided, write_leaf, write_reduced, write_rigid},
     chassis::write_chassis,
     coupled::COUPLINGS,
     double::write_double,
@@ -68,6 +68,7 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
     match axle {
         Axle::Double(axle) => write_double(data, *axle),
         Axle::Reduced(axle) => write_reduced(data, *axle),
+        Axle::Guided(axle) => write_guided(data, *axle),
         Axle::Leaf(axle) => write_leaf(data, *axle),
         Axle::Rigid(axle) => write_rigid(data, axle),
         Axle::Semi(axle) => write_semi(data, *axle),
@@ -86,7 +87,8 @@ fn write_steering(data: &mut Vec<f64>, ids: &[usize]) {
 
 // Body count, wheelbase, chassis, prefixed steering and axle records,
 // four wheels, two optional bars, up to two driven axle indices and
-// optional outer wheel handles for both axles.
+// optional outer wheel handles for both axles. The largest axle record
+// is a double wishbone (39 values), followed by a guided axle (36).
 const COMMON: usize = 2 + 23 + (1 + 25) + 2 * (1 + 39) + 4 + 2 * 6 + 2 + 4;
 
 fn install<L, B>(

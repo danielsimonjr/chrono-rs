@@ -119,6 +119,26 @@ fn valid_body(mass: f64, com: Vec3, inertia: Vec3, radius: f64) -> bool {
     com.is_finite() && positive(&[mass, radius, inertia.x, inertia.y, inertia.z])
 }
 
+impl TierodSpec {
+    pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
+        Some(Self {
+            mass: part.number("Mass")?,
+            inertia: part.vector("Inertia")?,
+            radius: part.number("Radius")?,
+        })
+    }
+
+    pub(in crate::axle) fn valid(self) -> bool {
+        positive(&[
+            self.mass,
+            self.radius,
+            self.inertia.x,
+            self.inertia.y,
+            self.inertia.z,
+        ])
+    }
+}
+
 impl Upright {
     pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
         if part.contains("Bushing Data") {
@@ -196,11 +216,7 @@ impl DoubleSpec {
             .iter()
             .any(|k| tierod.contains(k))
         {
-            Some(TierodSpec {
-                mass: tierod.number("Mass")?,
-                inertia: tierod.vector("Inertia")?,
-                radius: tierod.number("Radius")?,
-            })
+            Some(TierodSpec::from_object(tierod)?)
         } else {
             None
         };
@@ -226,9 +242,7 @@ impl DoubleSpec {
     pub fn valid(&self) -> bool {
         self.spindle.valid()
             && self.upright.valid()
-            && self.tierod_body.is_none_or(|t| {
-                positive(&[t.mass, t.radius, t.inertia.x, t.inertia.y, t.inertia.z])
-            })
+            && self.tierod_body.is_none_or(TierodSpec::valid)
             && self.upper.valid()
             && self.lower.valid()
             && self.spring.valid()

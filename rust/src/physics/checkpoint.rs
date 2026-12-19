@@ -340,7 +340,8 @@ impl System {
             }
             w.usize(count)?;
             for (id, law) in laws {
-                if law.rest_length != self.springs[id].geometry.rest_length || !law.valid_for_leaf()
+                if law.rest_length != self.springs[id].geometry.rest_length
+                    || !law.valid_with_overlap()
                 {
                     return None;
                 }
@@ -530,7 +531,7 @@ impl System {
                             },
                             preload: r.f64()?,
                         };
-                        if !law.valid_for_leaf() {
+                        if !law.valid_with_overlap() {
                             return None;
                         }
                         link.law = Some(law);

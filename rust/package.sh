@@ -44,6 +44,26 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneRear.json \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json \
+    data/vehicle/duro/brakes/duro_brake_shafts.json \
+    data/vehicle/duro/chassis/duro_chassis.json \
+    data/vehicle/duro/drivelines/duro_driveline_4x4.json \
+    data/vehicle/duro/steering/duro_steering.json \
+    data/vehicle/duro/suspension/duro_dedion_axle.json \
+    data/vehicle/duro/suspension/duro_toebar_dedion.json \
+    data/vehicle/duro/vehicle/duro_vehicle.json \
+    data/vehicle/duro/wheels/duro_wheel.json \
+    data/vehicle/gclass/brake/G500_BrakeShafts_Front.json \
+    data/vehicle/gclass/brake/G500_BrakeShafts_Rear.json \
+    data/vehicle/gclass/chassis/G500_Chassis.json \
+    data/vehicle/gclass/driveline/G500_Driveline4WD.json \
+    data/vehicle/gclass/steering/G500_RotaryArm.json \
+    data/vehicle/gclass/suspension/G500_FrontAxle.json \
+    data/vehicle/gclass/suspension/G500_RearAxle.json \
+    data/vehicle/gclass/vehicle/G500_Vehicle.json \
+    data/vehicle/gclass/wheel/G500_Wheel.json \
+    data/vehicle/uaz/suspension/UAZBUS_FrontPushPipeAxle.json \
+    data/vehicle/uaz/suspension/UAZBUS_RearPushPipeAxle.json \
+    data/vehicle/uaz/vehicle/UAZBUS_VehicleT.json \
     data/vehicle/citybus/brake/CityBus_BrakeSimple.json \
     data/vehicle/citybus/chassis/CityBus_Chassis.json \
     data/vehicle/citybus/driveline/CityBus_Driveline2WD.json \

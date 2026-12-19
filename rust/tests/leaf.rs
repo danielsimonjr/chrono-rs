@@ -226,7 +226,7 @@ fn uaz_rotary_arm_steers_both_wheels_through_either_knuckle() {
             local_b,
             rotation: Rotation::Universal { .. },
             ..
-        } = world.joints[bar.draglink_universal]
+        } = world.joints[bar.draglink_knuckle]
         else {
             panic!()
         };

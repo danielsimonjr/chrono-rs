@@ -9,14 +9,6 @@ use crate::{
     vehicle_json::Object,
 };
 
-fn rod(part: &Object) -> Option<TierodSpec> {
-    Some(TierodSpec {
-        mass: part.number("Mass")?,
-        inertia: part.vector("Inertia")?,
-        radius: part.number("Radius")?,
-    })
-}
-
 impl ToeBarSpec {
     fn from_object(part: &Object) -> Option<Self> {
         let knuckle = part.object("Knuckle")?;
@@ -34,8 +26,8 @@ impl ToeBarSpec {
             drag_knuckle: knuckle.vector("Location Draglink")?,
             drag_chassis: draglink.vector("Location Chassis")?,
             tierod_knuckle: tierod.vector("Location Knuckle")?,
-            tierod: rod(tierod)?,
-            draglink: rod(draglink)?,
+            tierod: TierodSpec::from_object(tierod)?,
+            draglink: TierodSpec::from_object(draglink)?,
         })
     }
 
@@ -47,10 +39,8 @@ impl ToeBarSpec {
             && (self.upper - self.lower).norm().is_normal()
             && normal.norm().is_normal()
             && (self.drag_knuckle - self.drag_chassis).norm().is_normal()
-            && [self.tierod, self.draglink].iter().all(|rod| {
-                let i = rod.inertia;
-                positive(&[rod.mass, rod.radius, i.x, i.y, i.z])
-            })
+            && self.tierod.valid()
+            && self.draglink.valid()
     }
 }
 
@@ -59,12 +49,12 @@ impl LeafElement {
         Some(Self {
             chassis: part.vector("Location Chassis")?,
             axle: part.vector("Location Axle")?,
-            law: ForceLaw::from_leaf_object(part)?,
+            law: ForceLaw::from_object_allowing_overlap(part)?,
         })
     }
 
     fn valid(&self) -> bool {
-        (self.chassis - self.axle).norm().is_normal() && self.law.valid_for_leaf()
+        (self.chassis - self.axle).norm().is_normal() && self.law.valid_with_overlap()
     }
 }
 
@@ -77,16 +67,29 @@ impl LeafSpec {
     }
 
     pub(crate) fn from_object(part: &Object) -> Option<Self> {
-        let steering = match part.part()? {
-            ("Suspension", "ToeBarLeafspringAxle") => Some(ToeBarSpec::from_object(part)?),
-            ("Suspension", "LeafspringAxle")
-                if !["Knuckle", "Tierod", "Draglink"]
-                    .iter()
-                    .any(|key| part.contains(key)) =>
-            {
-                None
-            }
-            _ => return None,
+        if ["Panhard Rod", "Watt Mechanism", "Anti Roll Bar"]
+            .iter()
+            .any(|k| part.contains(k))
+        {
+            return None;
+        }
+        match part.part()? {
+            ("Suspension", "ToeBarLeafspringAxle") => Self::read_tube(part, true),
+            ("Suspension", "LeafspringAxle") => Self::read_tube(part, false),
+            _ => None,
+        }
+    }
+
+    pub(in crate::axle) fn read_tube(part: &Object, steered: bool) -> Option<Self> {
+        let steering = if steered {
+            Some(ToeBarSpec::from_object(part)?)
+        } else if ["Knuckle", "Tierod", "Draglink"]
+            .iter()
+            .any(|key| part.contains(key))
+        {
+            return None;
+        } else {
+            None
         };
         let spindle = part.object("Spindle")?;
         if spindle.contains("Bushing Data")

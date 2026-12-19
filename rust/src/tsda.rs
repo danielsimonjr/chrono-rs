@@ -149,15 +149,15 @@ const STOP: [[f64; 2]; 11] = [
 impl ForceLaw {
     /// Ordinary spring-damper connections require ordered stop lengths.
     pub fn valid(&self) -> bool {
-        !self.stops_overlap() && self.valid_for_leaf()
+        !self.stops_overlap() && self.valid_with_overlap()
     }
 
     pub(crate) fn stops_overlap(&self) -> bool {
         self.stops.is_some_and(|[min, max]| min > max)
     }
 
-    /// Only leaf spring assemblies may opt into independent, overlapping stops.
-    pub(crate) fn valid_for_leaf(&self) -> bool {
+    /// Axle assemblies can opt into independent, overlapping stops.
+    pub(crate) fn valid_with_overlap(&self) -> bool {
         self.rest_length.is_finite()
             && self.rest_length >= 0.
             && self.preload.is_finite()
@@ -201,13 +201,13 @@ impl ForceLaw {
     }
 
     pub(crate) fn from_object(part: &Object) -> Option<Self> {
-        let law = Self::from_leaf_object(part)?;
+        let law = Self::from_object_allowing_overlap(part)?;
         (!law.stops_overlap()).then_some(law)
     }
 
     /// Preserve the original overlapping stops in Chrono's UAZ, Ultra-Tow
     /// and CityBus leaf spring definitions. Do not sort the two lengths.
-    pub(crate) fn from_leaf_object(part: &Object) -> Option<Self> {
+    pub(crate) fn from_object_allowing_overlap(part: &Object) -> Option<Self> {
         const K: &str = "Spring Coefficient";
         const C: &str = "Damping Coefficient";
         const SPRING: &str = "Spring Curve Data";
@@ -281,7 +281,7 @@ impl ForceLaw {
             stops,
             preload: part.number_or("Preload", 0.)?,
         };
-        law.valid_for_leaf().then_some(law)
+        law.valid_with_overlap().then_some(law)
     }
 }
 

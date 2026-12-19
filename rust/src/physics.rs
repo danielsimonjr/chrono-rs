@@ -638,7 +638,7 @@ impl System {
             || !nonnegative(link.rest_length)
             || !nonnegative(link.stiffness)
             || !nonnegative(link.damping)
-            || law.as_ref().is_some_and(|law| !law.valid_for_leaf())
+            || law.as_ref().is_some_and(|law| !law.valid_with_overlap())
         {
             return Err(Error::InvalidSpring);
         }

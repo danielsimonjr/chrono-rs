@@ -5,9 +5,9 @@
 use crate::{
     antiroll::{AntirollBar, AntirollBarSpec},
     axle::{
-        DoubleAxle, DoubleSpec, LeafAxle, LeafSpec, MultiLinkAxle, MultiLinkSpec, ReducedAxle,
-        ReducedSpec, RigidAxle, RigidAxleSpec, SemiAxle, SemiSpec, SingleAxle, SingleSpec,
-        StrutAxle, StrutSpec, ThreeLinkAxle, ThreeLinkSpec,
+        DoubleAxle, DoubleSpec, GuidedAxle, GuidedSpec, LeafAxle, LeafSpec, MultiLinkAxle,
+        MultiLinkSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec, SemiAxle, SemiSpec,
+        SingleAxle, SingleSpec, StrutAxle, StrutSpec, ThreeLinkAxle, ThreeLinkSpec,
     },
     brake::{BrakeSpec, ShaftBrake, SimpleBrakeSpec},
     chassis::{Chassis, ChassisSpec, ConnectorSpec},
@@ -68,6 +68,7 @@ pub enum SteeringSpec {
 pub enum SuspensionSpec {
     Rigid(RigidAxleSpec),
     Leaf(Box<LeafSpec>),
+    Guided(Box<GuidedSpec>),
     Reduced(Box<ReducedSpec>),
     Double(Box<DoubleSpec>),
     Strut(Box<StrutSpec>),
@@ -155,6 +156,7 @@ impl Steering {
 pub enum Axle {
     Rigid(RigidAxle),
     Leaf(Box<LeafAxle>),
+    Guided(Box<GuidedAxle>),
     Reduced(Box<ReducedAxle>),
     Double(Box<DoubleAxle>),
     Strut(Box<StrutAxle>),
@@ -168,7 +170,7 @@ impl Axle {
     /// Left and right bodies used by ChSuspension::GetAntirollBody.
     pub fn antiroll_supports(&self) -> Option<[usize; 2]> {
         match self {
-            Self::Rigid(_) | Self::Leaf(_) => None,
+            Self::Rigid(_) | Self::Leaf(_) | Self::Guided(_) => None,
             Self::Reduced(a) => Some(a.uprights),
             Self::Double(a) => Some(a.lower),
             Self::Strut(a) => Some(a.lower),
@@ -183,6 +185,7 @@ impl Axle {
         match self {
             Self::Rigid(a) => a.spindles,
             Self::Leaf(a) => a.spindles,
+            Self::Guided(a) => a.base.spindles,
             Self::Reduced(a) => a.spindles,
             Self::Double(a) => a.spindles,
             Self::Strut(a) => a.spindles,
@@ -197,6 +200,7 @@ impl Axle {
         match self {
             Self::Rigid(a) => a.hubs,
             Self::Leaf(a) => a.hubs,
+            Self::Guided(a) => a.base.hubs,
             Self::Reduced(a) => a.hubs,
             Self::Double(a) => a.hubs,
             Self::Strut(a) => a.hubs,
@@ -211,6 +215,7 @@ impl Axle {
         match self {
             Self::Rigid(a) => a.shafts,
             Self::Leaf(a) => a.shafts,
+            Self::Guided(a) => a.base.shafts,
             Self::Reduced(a) => a.shafts,
             Self::Double(a) => a.shafts,
             Self::Strut(a) => a.shafts,
@@ -554,6 +559,15 @@ impl<D, B> VehicleDefinition<D, B> {
                     link,
                 )?)),
                 SuspensionSpec::Leaf(s) => Axle::Leaf(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                    link,
+                )?)),
+                SuspensionSpec::Guided(s) => Axle::Guided(Box::new(s.install(
                     &mut scene,
                     &mut shafts,
                     &mut links,
