@@ -482,7 +482,20 @@ C++ norm drift separately at 1.25e−14.
 
 The global tree runs in scalar `bb-contact` scenes with at least two
 bodies, even if all are fixed. Every body must have a nonempty
-collision mesh and a nonzero collision mask. Face counts can differ.
+collision mesh. Face counts can differ. A zero collision mask excludes
+the mesh from contact generation while retaining its tree leaf.
+
+In `mesh-proxies.sh`, two fixed unit triangles sit at x = 0 and 1/8 m,
+and the mover starts at x = 1/16 m and z = 1/64 m. With 1/32 m sweeps
+and zero envelope, Bullet reports one contact on the right followed by
+one on the left. Inserting a zero-mask copy of the right triangle first
+reverses that order. Both ports verify the two contacts and the saved
+`MP01` order. Native tests also restore fully masked trees with a pending
+append. Older readers reject tree records containing a zero-mask body.
+These checks cover filters assigned before binding. Changing filters on
+an existing Bullet object removes and reinserts it, and the resulting
+order is still unverified in the ports.
+
 On initial insertion, each mesh proxy queries the tree before the next
 leaf enters it. For three identical triangle bounds at heights 0, 1/64
 and 2/64 m with a 1/32 m sweep, Chrono’s single-precision

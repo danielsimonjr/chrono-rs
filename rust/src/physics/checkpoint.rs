@@ -3511,6 +3511,84 @@ mod tests {
     }
 
     #[test]
+    fn zero_mask_mesh_changes_tree_order_without_generating_hits() {
+        use crate::geometry::CollisionMesh;
+        use crate::surface::TriangleMesh;
+        let mesh = CollisionMesh::new(
+            TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap(),
+        )
+        .unwrap();
+        for masked in [false, true] {
+            let mut world = mesh_tree_scene();
+            world.bodies.clear();
+            world.gravity = Vec3::ZERO;
+            let offset = usize::from(masked);
+            // mesh-proxies.sh inserts an optional masked copy of the
+            // right support first. The two real supports then trade ranks.
+            let right = Vec3::X / 8.;
+            for (id, pos) in [right, Vec3::ZERO, right, right * 0.5 + Vec3::Z / 64.]
+                .into_iter()
+                .enumerate()
+                .skip(1 - offset)
+            {
+                let mut body = Body::new(1., pos).unwrap();
+                body.fixed = id != 3;
+                body.mesh = Some(mesh.clone());
+                body.mesh_sweep_radius = 1. / 32.;
+                if id == 0 {
+                    body.mask = 0;
+                }
+                world.add_body(body);
+            }
+            let expected = if masked {
+                [(3, 1), (3, 2)]
+            } else {
+                [(2, 1), (2, 0)]
+            };
+            let hits = world.contacts().unwrap();
+            assert_eq!(
+                hits.iter().map(|h| (h.a, h.b)).collect::<Vec<_>>(),
+                expected
+            );
+            world.step(1. / 256.).unwrap();
+            assert_eq!(world.sweep.mesh_order, expected);
+            let saved = world.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), saved);
+            assert_eq!(
+                replay.sweep.mesh_tree.as_ref().unwrap().leaf_count(),
+                3 + offset
+            );
+            world.step(1. / 256.).unwrap();
+            replay.step(1. / 256.).unwrap();
+            assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn masked_mesh_tree_survives_empty_sweeps_and_pending_appends() {
+        let mut world = mesh_tree_scene();
+        world.gravity = Vec3::ZERO;
+        let mover = world.bodies.remove(1);
+        for body in &mut world.bodies {
+            body.mask = 0;
+        }
+        world.step(1. / 256.).unwrap();
+        assert!(world.sweep.mesh_order.is_empty());
+        let saved = world.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 2);
+        replay.add_body(mover);
+        let pending = replay.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), pending);
+        restored.step(1. / 256.).unwrap();
+        assert_eq!(restored.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 3);
+        assert!(restored.sweep.mesh_order.is_empty());
+        assert!(restored.contacts().unwrap().is_empty());
+    }
+
+    #[test]
     fn fixed_only_tree_keeps_its_slot_before_appending_the_first_mover() {
         let mut world = mesh_tree_scene();
         let mover = world.bodies.swap_remove(1);

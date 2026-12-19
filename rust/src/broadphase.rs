@@ -50,18 +50,24 @@ impl Sweep {
         self.trial_dispatch.clear();
         self.trial_manifolds.clear();
         self.trial_tree = None;
+        let use_tree = scalar && bullet && MeshTree::supports(bodies);
         let mut bounds = Aabb::default();
         let mut vertices_left = 1usize << 24;
         for (id, body) in bodies.iter().enumerate() {
             let Some(family_bit) = 1u16.checked_shl(u32::from(body.family)) else {
                 continue;
             };
-            if body.mask == 0 {
+            if body.mask == 0 && !use_tree {
                 continue;
             }
             let envelope = body.active_envelope(nsc);
             let (aabb, center) = if let Some(mesh) = &body.mesh {
                 vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
+                // The tree still computes this proxy's bounds. Charge it
+                // without adding an interval that cannot produce hits.
+                if body.mask == 0 {
+                    continue;
+                }
                 let frame = body.collision_frame();
                 let mut bounds = mesh.bounds(frame)?;
                 // Keep a conservative world-space envelope for rotated
@@ -115,7 +121,7 @@ impl Sweep {
                 max: 0.0,
             });
         }
-        if self.intervals.len() < 2 {
+        if self.intervals.len() < 2 && !use_tree {
             return Some(&self.pairs);
         }
         let triangle = |id: usize| {
@@ -132,8 +138,6 @@ impl Sweep {
                 .filter(|i| bodies[i.id].fixed && triangle(i.id))
                 .nth(1)
                 .is_some();
-        let use_tree =
-            scalar && bullet && self.intervals.len() == bodies.len() && MeshTree::supports(bodies);
         // Bullet's default contact threshold plus the dynamic tree proxy
         // margin. This expands the order cache only, never the physical hits.
         const PROXY_PAD: f64 = 0.004 + 0.05;

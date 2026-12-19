@@ -79,7 +79,7 @@ impl MeshTree {
         bodies.len() >= 2
             && bodies
                 .iter()
-                .all(|b| b.mask != 0 && b.mesh.as_ref().is_some_and(|m| !m.faces().is_empty()))
+                .all(|b| b.family < 16 && b.mesh.as_ref().is_some_and(|m| !m.faces().is_empty()))
     }
 
     fn bounds(b: &Body) -> Option<Aabb> {

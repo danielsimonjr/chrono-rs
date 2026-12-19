@@ -915,3 +915,34 @@ for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {
     world.step(1 / 256);
     checkCompoundOrder(released);
 }
+
+// mesh-proxies.sh maskProbe. A zero-mask leaf still shapes the tree before
+// the first collision, changing which support the moving triangle sees first.
+for (const masked of [false, true]) {
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    const mesh = {
+        vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
+    };
+    function triangle(x, z = 0) {
+        const id = world.addBody({ mesh, position: [x, 0, z], fixed: z === 0 });
+        world.setCollisionEnvelope(id, 0);
+        return id;
+    }
+    if (masked) world.setCollisionFilter(triangle(1 / 8), 0, 0);
+    const a = triangle(0);
+    const b = triangle(1 / 8);
+    const c = triangle(1 / 16, 1 / 64);
+    const pairs = masked ? [[c, a], [c, b]] : [[c, b], [c, a]];
+    const initial = world.checkpoint();
+    const contacts = world.contacts();
+    assert.deepEqual(contacts.map(hit => [hit.a, hit.b]), pairs);
+    assert.ok(contacts.every(hit => hit.depth < 0));
+    world.restore(initial);
+    assert.deepEqual(world.contacts(), contacts);
+    world.step(1 / 256);
+    checkProxyOrder(world, "MP01", pairs);
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Read the original Bullet pair cache before any solver can reorder contacts.
 # The squares probe prints dispatcher slots as bodyIDs/faceIDs:pointCount.
+# The mask probe prints mover contacts as supportID:pointCount.
 # Usage: bash src/tests/rust/mesh-proxies.sh BUILD OUT
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build directory}")
@@ -141,6 +142,39 @@ void releaseFixed() {
     scene.sample("released-all");
 }
 
+void maskProbe(bool masked) {
+    MeshScene scene;
+    // Insert a silent proxy at the second support's position. It still
+    // shapes the tree, reversing which support the mover encounters first.
+    if (masked) {
+        auto extra = scene.add(true);
+        extra->SetPos({1. / 8, 0, 0});
+        extra->GetCollisionModel()->SetFamilyMask(0);
+    }
+    scene.add(true);
+    scene.add(true)->SetPos({1. / 8, 0, 0});
+    scene.add(false)->SetPos({1. / 16, 0, 1. / 64});
+    scene.sample(masked ? "with-masked" : "without-masked");
+    auto bullet = std::static_pointer_cast<ChCollisionSystemBullet>(scene.sys.GetCollisionSystem());
+    auto world = bullet->GetBulletCollisionWorld();
+    if (masked) {
+        auto& objects = world->getCollisionObjectArray();
+        if (objects.size() != 4 || !objects[0]->getBroadphaseHandle() ||
+            objects[0]->getBroadphaseHandle()->m_collisionFilterMask != 0)
+            throw std::runtime_error("Expected a bound zero-mask proxy");
+    }
+    auto dispatcher = world->getDispatcher();
+    const int mover = masked ? 3 : 2;
+    std::cout << (masked ? "masked-hits" : "baseline-hits");
+    for (int i = 0; i < dispatcher->getNumManifolds(); ++i) {
+        auto m = dispatcher->getManifoldByIndexInternal(i);
+        const int a = m->getBody0()->getWorldArrayIndex(), b = m->getBody1()->getWorldArrayIndex();
+        if (a == mover || b == mover)
+            std::cout << " " << (a == mover ? b : a) << ":" << m->getNumContacts();
+    }
+    std::cout << "\n";
+}
+
 void releaseSquares() {
     MeshScene scene;
     auto first = scene.add(true, true);
@@ -211,6 +245,8 @@ int main() {
     appendToScene(2, true, "two-fixed", "two-fixed-plus-mover");
     appendToScene(3, true, "three-fixed", "three-fixed-plus-mover");
     releaseFixed();
+    maskProbe(false);
+    maskProbe(true);
     releaseSquares();
 }
 CPP
@@ -238,6 +274,10 @@ before-release 0,1 1,2 0,2
 released-2 0,1 1,2 0,2
 released-2-0 0,1 1,2 0,2
 released-all 0,1 1,2 0,2
+without-masked 0,1 1,2 0,2
+baseline-hits 1:1 0:1
+with-masked 1,2 1,3 2,3
+masked-hits 1:1 2:1
 squares-fixed 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 squares-released-2 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 squares-released-2-0 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
