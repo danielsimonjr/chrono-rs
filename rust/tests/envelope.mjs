@@ -178,13 +178,15 @@ for (const radius of [0, gap]) {
     near(world.contacts()[0].effectiveRadius, 0.5);
 }
 
+const splitSheet = {
+    vertices: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+    triangles: [[0, 1, 2], [0, 2, 3]],
+};
+
 // Each convex triangle child in Bullet owns a separate seam witness.
 {
     const world = await createSystem(module);
-    world.addBody({ fixed: true, mesh: {
-        vertices: [[-1,-1,0], [1,-1,0], [1,1,0], [-1,1,0]],
-        triangles: [[0,1,2], [0,2,3]], sweepRadius: 2 * gap,
-    } });
+    world.addBody({ fixed: true, mesh: { ...splitSheet, sweepRadius: 2 * gap } });
     world.addBody({ radius: 0.5, position: [0, 0, 0.5 + gap] });
     world.setNsc(nsc);
     for (const [solver, count, radius] of [["psor", 1, 0.5], ["bb-contact", 2, 0.1]]) {
@@ -195,6 +197,35 @@ for (const radius of [0, gap]) {
             near(hit.depth, -gap);
             near(hit.pointA[2], 2 * gap);
             near(hit.pointB[2], gap);
+            near(hit.effectiveRadius, radius);
+        }
+    }
+}
+
+// The capsule end cap touches both triangles. The sweep is physical and
+// remains in the witnesses, while the envelope only widens detection.
+for (const depth of [-gap, 0, gap, 2 * gap]) {
+    const world = await createSystem(module);
+    const sweepRadius = 4 * gap;
+    const floor = world.addBody({ fixed: true, mesh: { ...splitSheet, sweepRadius } });
+    const cap = world.addBody({ capsule: [0.25, 0.5], position: [0, 0, 0.5 + sweepRadius + depth] });
+    const envelope = depth > 0 ? 2 * gap : 0;
+    world.setCollisionEnvelope(floor, envelope / 4);
+    world.setCollisionEnvelope(cap, 3 * envelope / 4);
+    for (const [solver, material, count, radius] of [
+        ["bb-contact", nsc, 2, 0.1],
+        ["psor", nsc, Number(depth < envelope), 0.25],
+        ["bb-contact", null, Number(depth < 0), 0.25],
+    ]) {
+        world.setJointSolver(solver);
+        world.setNsc(material);
+        const hits = world.contacts();
+        assert.equal(hits.length, count, `${solver}, NSC=${Boolean(material)}, depth=${depth}`);
+        for (const hit of hits) {
+            near(hit.normal[2], 1);
+            near(hit.depth, depth);
+            near(hit.pointA[2], sweepRadius);
+            near(hit.pointB[2], sweepRadius + depth);
             near(hit.effectiveRadius, radius);
         }
     }

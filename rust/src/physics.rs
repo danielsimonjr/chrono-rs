@@ -71,7 +71,7 @@ pub struct Body {
     /// Two-sided surface in the local principal frame. Supports contact
     /// with every primitive. Exclusive with other shapes.
     pub mesh: Option<CollisionMesh>,
-    /// Sweep radius in metres against spheres and other meshes. A zero sum
+    /// Sweep radius in metres against spheres, capsules and other meshes. A zero sum
     /// leaves two triangle surfaces without a penetrating contact band.
     pub mesh_sweep_radius: f64,
     /// Additional NSC collision detection distance in metres.

@@ -207,6 +207,51 @@ fn swept_mesh_sphere_physical_witnesses_on_both_sides() {
 }
 
 #[test]
+fn swept_mesh_capsule_end_cap_on_a_shared_edge() {
+    let obj = "v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3\nf 1 3 4";
+    let mut sheet = Body::new(2., Vec3::ZERO).unwrap();
+    sheet.mesh = Some(CollisionMesh::new(TriangleMesh::from_obj(obj).unwrap()).unwrap());
+    let sweep = 4. * E;
+    sheet.mesh_sweep_radius = sweep;
+    for sign in [-1., 1.] {
+        // The end cap has radius 1/4 and its center is 1/4 from the midpoint.
+        for gap in [-E, 0., E, 2. * E] {
+            let center = sign * (0.5 + sweep + gap) * Vec3::Z;
+            let capsule = Body::capsule(2., center, 0.25, 0.5).unwrap();
+            let mut world = scene(sheet.clone(), capsule, sign < 0.);
+            let envelope = if gap > 0. {
+                2. * E
+            } else {
+                world.body_mut(0).unwrap().collision_envelope = 0.;
+                world.body_mut(1).unwrap().collision_envelope = 0.;
+                0.
+            };
+            // Coupled NSC retains one witness per triangle, even at tangency.
+            // The other paths merge the seam and require strict overlap.
+            let coupled = Solver::BarzilaiBorweinContact;
+            for (solver, nsc, count, radius) in [
+                (coupled, true, 2, 0.1),
+                (Solver::Psor, true, usize::from(gap < envelope), 0.25),
+                (coupled, false, usize::from(gap < 0.), 0.25),
+            ] {
+                world.joint_solver = solver;
+                assert!(world.set_nsc(nsc.then(Nsc::default)));
+                let hits = world.contacts().unwrap();
+                assert_eq!(hits.len(), count, "{solver:?}, nsc={nsc}, gap={gap}");
+                for hit in hits {
+                    let c = hit.contact;
+                    assert!((c.point_a - sign * sweep * Vec3::Z).norm() < 1e-12);
+                    assert!((c.point_b - sign * (sweep + gap) * Vec3::Z).norm() < 1e-12);
+                    assert!((c.normal - sign * Vec3::Z).norm() < 1e-12);
+                    assert!((c.depth - gap).abs() < 1e-12);
+                    assert_eq!(c.effective_radius, radius);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn mesh_breaking_threshold_requires_overlapping_child_bounds() {
     let mut world = System::new(Vec3::ZERO);
     world.set_nsc(Some(Nsc::default()));
@@ -223,4 +268,43 @@ fn mesh_breaking_threshold_requires_overlapping_child_bounds() {
     assert!((hits[0].contact.depth - E).abs() < 1e-14);
     world.body_mut(id).unwrap().position = edge + (0.5 + 6. * E) * n;
     assert!(world.contacts().unwrap().is_empty());
+}
+
+#[test]
+fn parallel_capsule_uses_bullet_support_order_for_the_moment_arm() {
+    // Single-triangle fixtures from src/tests/rust/mesh-capsule.sh.
+    let obj = "v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3";
+    let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+    floor.fixed = true;
+    floor.mesh = Some(CollisionMesh::new(TriangleMesh::from_obj(obj).unwrap()).unwrap());
+    let mut probe = Body::capsule(2., Vec3::new(0.5, 0.5, 0.25 - 5. * E), 0.25, 0.5).unwrap();
+    probe.orientation = chrono_rs::math::Quat::new(0.5, 0.5, 0.5, 0.5);
+    probe.inertia = Vec3::new(1., 1., 1.);
+    probe.velocity = -2. * Vec3::Z;
+    for (reverse, arm) in [(false, 0.25), (true, 0.1)] {
+        let mut system = System::new(Vec3::ZERO);
+        system.set_nsc(Some(Nsc {
+            friction: 0.,
+            recovery: 1.,
+            max_recovery_speed: 8.,
+            ..Default::default()
+        }));
+        system.joint_solver = Solver::BarzilaiBorweinContact;
+        let mut bodies = [floor.clone(), probe.clone()];
+        if reverse {
+            bodies.reverse();
+        }
+        for b in bodies {
+            system.add_body(b);
+        }
+        let hits = system.contacts().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].contact.point_a.x - (0.5 + arm)).abs() < 1e-12);
+        let dt = 1. / 64.;
+        system.step(dt).unwrap();
+        let id = usize::from(!reverse);
+        let impulse = 4.5 / (0.5 + arm * arm);
+        assert!((system.contact_load(id).unwrap().force.z * dt - impulse).abs() < 1e-9);
+        assert!((system.body(id).unwrap().angular_velocity.y + arm * impulse).abs() < 1e-9);
+    }
 }

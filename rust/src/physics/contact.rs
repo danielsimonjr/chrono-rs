@@ -122,41 +122,46 @@ pub(super) fn detect(
                 .checked_sub(mesh.faces().len() + mesh.vertices().len())
                 .ok_or(Error::InvalidBody)?;
             let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
-            if let Primitive::Sphere(sphere) = shape {
-                // cbtCollisionDispatcher takes the smaller of the two
-                // cbtCollisionShape contact breaking thresholds.
-                let sweep = bodies[a].mesh_sweep_radius;
-                let threshold =
-                    bullet.then(|| 0.3 * (sweep + envelope(a)).min(sphere.radius() + envelope(b)));
-                let contacts = mesh
-                    .sphere_query(
-                        bodies[a].frame(),
-                        other.position,
-                        sphere.radius(),
-                        sweep,
-                        total,
-                        threshold,
-                    )
-                    .ok_or(Error::InvalidBody)?;
-                hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));
-                continue;
-            }
-            let contacts = mesh
-                .primitive_contacts(
-                    bodies[a].frame(),
-                    shape.expanded(total).ok_or(Error::InvalidBody)?,
+            let frame = bodies[a].frame();
+            let sweep = bodies[a].mesh_sweep_radius;
+            // cbtCollisionDispatcher takes the smaller of the two
+            // cbtCollisionShape contact breaking thresholds.
+            let threshold =
+                |radius: f64| bullet.then(|| 0.3 * (sweep + envelope(a)).min(radius + envelope(b)));
+            let contacts = match shape {
+                Primitive::Sphere(s) => mesh.sphere_query(
+                    frame,
+                    other.position,
+                    s.radius(),
+                    sweep,
+                    total,
+                    threshold(s.radius()),
+                ),
+                Primitive::Capsule(c) => mesh.capsule_query(
+                    frame,
                     other,
-                )
-                .ok_or(Error::InvalidBody)?;
-            hits.extend(contacts.into_iter().map(|contact| {
-                let mut contact = physical(contact, 0., total);
-                if total > 0. {
-                    if let Primitive::Capsule(s) = shape {
-                        contact.effective_radius = s.radius();
-                    }
-                }
-                Hit { a, b, contact }
-            }));
+                    c,
+                    sweep,
+                    total,
+                    threshold(c.radius()).map(|extra| (extra, a < b)),
+                ),
+                _ => mesh
+                    .primitive_contacts(
+                        frame,
+                        shape.expanded(total).ok_or(Error::InvalidBody)?,
+                        other,
+                    )
+                    .map(|mut contacts| {
+                        if total > 0. {
+                            for c in &mut contacts {
+                                *c = physical(*c, 0., total);
+                            }
+                        }
+                        contacts
+                    }),
+            }
+            .ok_or(Error::InvalidBody)?;
+            hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));
             continue;
         }
         // Cylinder, box, capsule, sphere. For two cylinders or two boxes,

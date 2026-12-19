@@ -5,6 +5,8 @@ use super::{checked_frame, patch, sphere, CollisionMesh, Contact, Frame, Vec3};
 use crate::geometry::Capsule;
 use std::collections::BTreeMap;
 
+mod axial;
+
 type Feature = [usize; 2];
 
 fn edges([a, b, c]: [usize; 3]) -> [Feature; 3] {
@@ -119,11 +121,21 @@ fn pierces(vertices: &[Vec3], face: [usize; 3], normal: Vec3, h: f64, tol: f64) 
     })
 }
 
+struct TriangleMode {
+    mesh_frame: Frame,
+    capsule_frame: Frame,
+    mesh_first: bool,
+    threshold: f64,
+}
+
 struct Query<'a> {
     mesh: &'a CollisionMesh,
     vertices: &'a [Vec3],
     h: f64,
     r: f64,
+    sweep: f64,
+    limit: f64,
+    triangle: Option<TriangleMode>,
     tol: f64,
 }
 
@@ -132,6 +144,13 @@ struct Query<'a> {
 type Owners = BTreeMap<Feature, (f64, usize)>;
 
 impl Query<'_> {
+    fn outside(&self, distance: f64) -> bool {
+        match &self.triangle {
+            Some(mode) => distance > self.limit + mode.threshold,
+            None => distance >= self.limit - self.tol,
+        }
+    }
+
     fn plane(&self, face: [usize; 3]) -> Option<Vec3> {
         let [a, b, c] = face.map(|id| self.vertices[id]);
         let n = (b - a).cross(c - a);
@@ -190,7 +209,7 @@ impl Query<'_> {
                     if p.side.is_some_and(|e| sides[&e] == 3) {
                         continue;
                     }
-                } else if d >= self.r - self.tol {
+                } else if self.outside(d) {
                     continue;
                 }
                 closest = closest.min(d);
@@ -253,15 +272,15 @@ impl Query<'_> {
             } else {
                 p.delta / d
             };
-            let depth = if inside { -d - self.r } else { d - self.r };
-            let point_a = Vec3::Z * p.z - p.delta;
+            let depth = (if inside { -d } else { d }) - self.r - self.sweep;
+            let point_a = Vec3::Z * p.z - p.delta + normal * self.sweep;
             let point_b = Vec3::Z * p.z - normal * self.r;
             out.push(Contact {
                 normal,
                 point_a,
                 point_b,
                 depth,
-                effective_radius: self.r,
+                effective_radius: if self.triangle.is_some() { 0.1 } else { self.r },
             });
         }
         Some(())
@@ -278,7 +297,7 @@ impl Query<'_> {
             // The nearest end of a crossing axis is at most h away.
             // Include neighbors within that distance for exit selection,
             // even when they do not initially intersect the capsule.
-            let reach = self.h.max(self.r);
+            let reach = self.h.max(self.limit);
             let [a, b, c] = face.map(|i| self.vertices[i]);
             let far = |x: f64, y: f64, z: f64, bound: f64| {
                 x.min(y).min(z) > bound || x.max(y).max(z) < -bound
@@ -291,9 +310,9 @@ impl Query<'_> {
             }
             let plane = self.plane(face)?;
             nearby[id] = Some(plane);
-            if far(a.x, b.x, c.x, self.r)
-                || far(a.y, b.y, c.y, self.r)
-                || far(a.z, b.z, c.z, self.h + self.r)
+            if far(a.x, b.x, c.x, self.limit)
+                || far(a.y, b.y, c.y, self.limit)
+                || far(a.z, b.z, c.z, self.h + self.limit)
             {
                 continue;
             }
@@ -307,7 +326,37 @@ impl Query<'_> {
                     .map(|p| p.distance())
                     .fold(f64::INFINITY, f64::min)
             };
-            if d >= self.r - self.tol {
+            if self.outside(d) {
+                continue;
+            }
+            // Bullet treats connected triangles as individual convex
+            // children. A shared feature can contribute to both children.
+            if let Some(mode) = &self.triangle {
+                let start = out.len();
+                self.manifold(&[id], plane, crossing[id], &owners, &mut out)?;
+                // Only the nonunique parallel case needs Bullet's support
+                // search. Use the analytic endpoints to bound its result.
+                if let [first, last] = out[start..] {
+                    let axis = mode.capsule_frame.rotation.rotate(Vec3::Z);
+                    let vertices =
+                        face.map(|i| mode.mesh_frame.transform_point(self.mesh.vertices()[i]));
+                    if let Some(z) = axial::axial_witness(
+                        vertices,
+                        mode.capsule_frame.position,
+                        axis,
+                        self.h,
+                        mode.mesh_first,
+                    ) {
+                        let lo = first.point_b.z + self.r * first.normal.z;
+                        let hi = last.point_b.z + self.r * last.normal.z;
+                        if hi > lo && (first.normal - last.normal).norm() < 1e-9 {
+                            let shift = Vec3::Z * (z.clamp(lo, hi) - lo);
+                            out[start].point_a += shift;
+                            out[start].point_b += shift;
+                            out.pop();
+                        }
+                    }
+                }
                 continue;
             }
             hits[id] = Some(plane);
@@ -319,6 +368,9 @@ impl Query<'_> {
                     }
                 }
             }
+        }
+        if self.triangle.is_some() {
+            return Some(out);
         }
         let mut budget = patch::MAX_WORK;
         if crossing.contains(&true) {
@@ -350,16 +402,36 @@ impl CollisionMesh {
         capsule_frame: Frame,
         capsule: Capsule,
     ) -> Option<Vec<Contact>> {
+        self.capsule_query(frame, capsule_frame, capsule, 0., 0., None)
+    }
+
+    pub(crate) fn capsule_query(
+        &self,
+        frame: Frame,
+        capsule_frame: Frame,
+        capsule: Capsule,
+        sweep: f64,
+        margin: f64,
+        bullet: Option<(f64, bool)>,
+    ) -> Option<Vec<Contact>> {
         let capsule_frame = checked_frame(capsule_frame)?;
         if capsule.height() == 0. {
-            return self.sphere_contacts(frame, capsule_frame.position, capsule.radius());
+            return self.sphere_query(
+                frame,
+                capsule_frame.position,
+                capsule.radius(),
+                sweep,
+                margin,
+                bullet.map(|(threshold, _)| threshold),
+            );
         }
         let frame = checked_frame(frame)?;
         let vertices = patch::local_vertices(self, frame, capsule_frame)?;
         let h = capsule.height() * 0.5;
         let r = capsule.radius();
+        let limit = r + sweep + margin;
         let tol = h.max(r) * 128. * f64::EPSILON;
-        if !tol.is_normal() || tol >= r || !(h + r).is_finite() {
+        if !tol.is_normal() || tol >= r || !(h + limit).is_finite() {
             return None;
         }
         let mut hits = Query {
@@ -367,6 +439,14 @@ impl CollisionMesh {
             vertices: &vertices,
             h,
             r,
+            sweep,
+            limit,
+            triangle: bullet.map(|(threshold, mesh_first)| TriangleMode {
+                mesh_frame: frame,
+                capsule_frame,
+                mesh_first: mesh_first || self.faces().len() > 1,
+                threshold,
+            }),
             tol,
         }
         .run()?;

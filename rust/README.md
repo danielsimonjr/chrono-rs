@@ -280,7 +280,7 @@ pair.addBody({ position: [0, 0, 0.15625], mesh: {
 const contact = pair.contacts()[0]; // depth = -0.03125 m
 ```
 
-In Rust set `Body.mesh_sweep_radius` or call `CollisionMesh::mesh_contacts` with the two frames and radii. The sweep radius applies to mesh pairs and mesh–sphere contacts. Boxes, cylinders, capsules, sensor geometry and soil rays still use the original surface. A positive sweep radius uses checkpoint tag 5. Zero preserves the previous mesh record.
+In Rust set `Body.mesh_sweep_radius` or call `CollisionMesh::mesh_contacts` with the two frames and radii. The sweep radius applies to mesh pairs, spheres and capsules. Boxes, cylinders, sensor geometry and soil rays still use the original surface. A positive sweep radius uses checkpoint tag 5. Zero preserves the previous mesh record.
 
 Run `node mesh-pair.mjs chrono_rs.wasm mesh-pair.bin > mesh-pair.csv` in the viewer directory with fresh filenames. From the source root compare the trace and midpoint restart using `cargo run --locked --example mesh_pair -- path/to/mesh-pair.bin path/to/mesh-pair.csv`.
 
@@ -309,7 +309,8 @@ const loads = [wheelId, pillId].map(id => rollers.contactLoad(id));
 
 Each body has two contacts, one at either end of the straight section. Each contact contributes 625 N at the default stiffness, for 1,250 N total upward force and zero net torque on each body. You can inspect the individual points in `supports` and the resultant forces and torques in `loads`.
 
-- In Rust, use `CollisionMesh::cylinder_contacts(mesh_frame, body_frame, cylinder)` and `CollisionMesh::capsule_contacts(mesh_frame, body_frame, capsule)`. The mesh is body A in both cases. As with boxes, the solver groups coplanar triangles so their shared edges do not add extra supports.
+- In Rust, use `CollisionMesh::cylinder_contacts(mesh_frame, body_frame, cylinder)` and `CollisionMesh::capsule_contacts(mesh_frame, body_frame, capsule)`. The mesh is body A in both cases. These direct geometry queries group coplanar triangles so shared edges do not add extra supports.
+- Rigid capsules include the mesh sweep on both sides of a triangle. The default solver keeps both extremes of a parallel support interval. Coupled NSC (`bb-contact`) handles each triangle separately with an effective radius of 0.1 m and includes exact tangency. For a parallel interval it uses Bullet’s support search to locate a single contact. Insertion order can change this point and the resulting spin on a single triangle. Multi-triangle meshes dispatch each child mesh-first.
 - A capsule with zero straight length behaves like a sphere. For a capsule axis that crosses a triangle, the solver selects one penetration exit. A cylinder has flat circular ends and can rest on an end with up to four contacts on a broad planar patch.
 - Mesh contact uses a length tolerance of 128 times double-precision machine epsilon times the larger of radius and half the straight length. Avoid extreme aspect ratios and relying on exact tangency after a transform. A nonzero-length capsule with radius at or below this tolerance is rejected by the mesh query.
 - Run `node rolling-mesh.mjs chrono_rs.wasm rolling-mesh.bin > rolling-mesh.csv` in the full package to compare two bodies with the same mass, radius and overall length on a slope. The capsule has less inertia about its axis and accelerates faster. From the source tree, run `cargo run --locked --example rolling_mesh -- path/to/rolling-mesh.bin path/to/rolling-mesh.csv` to check the restart and all 41 samples against native Rust.
