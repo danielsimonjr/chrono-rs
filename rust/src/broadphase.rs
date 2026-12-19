@@ -28,6 +28,7 @@ impl Sweep {
         &mut self,
         bodies: &[Body],
         nsc: bool,
+        bullet: bool,
     ) -> Option<&[(usize, usize)]> {
         self.intervals.clear();
         self.pairs.clear();
@@ -104,11 +105,12 @@ impl Sweep {
                 {
                     continue;
                 }
-                // Positive NSC envelopes admit some exact boundary contacts.
+                // Bullet sphere contacts can include the outer boundary.
                 // Leave the public asymmetric overlap convention unchanged.
                 let x = first.bounds;
                 let y = second.bounds;
-                let overlaps = if nsc && (a.collision_envelope > 0.0 || b.collision_envelope > 0.0)
+                let overlaps = if bullet
+                    || nsc && (a.collision_envelope > 0.0 || b.collision_envelope > 0.0)
                 {
                     x.min.x <= y.max.x
                         && y.min.x <= x.max.x
@@ -131,7 +133,7 @@ impl Sweep {
 
     #[cfg(test)]
     fn candidates(&mut self, bodies: &[Body]) -> &[(usize, usize)] {
-        self.try_candidates(bodies, false).unwrap()
+        self.try_candidates(bodies, false, false).unwrap()
     }
 }
 

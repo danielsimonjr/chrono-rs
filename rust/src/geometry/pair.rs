@@ -38,12 +38,14 @@ impl Primitive {
         b: Sphere,
         fb: Frame,
         margin: f64,
+        bullet: bool,
     ) -> Option<Contact> {
-        // The geometry helpers use a strict cutoff. For positive NSC
-        // envelopes Bullet includes the outer boundary on sphere/box
+        // The geometry helpers use a strict cutoff. For sphere pairs
+        // Bullet includes the outer boundary on sphere/box
         // and sphere/sphere. Widen only the preliminary distance check
         // and enforce the exact signed gap on the returned witnesses.
-        let inclusive = margin > 0. && matches!(self, Self::Cuboid(_) | Self::Sphere(_));
+        let inclusive =
+            (bullet || margin > 0.) && matches!(self, Self::Cuboid(_) | Self::Sphere(_));
         let limit = if inclusive {
             margin + b.radius()
         } else {
@@ -87,7 +89,7 @@ impl Primitive {
             (Cuboid(a), Capsule(b)) => a.contact_capsule(fa, b, fb),
             (Capsule(a), Capsule(b)) => a.contact_capsule(fa, b, fb),
             (a, Sphere(b)) => {
-                let contact = a.sphere_with_margin(fa, b, fb, 0.);
+                let contact = a.sphere_with_margin(fa, b, fb, 0., false);
                 if let Some(hit) = contact {
                     emit(hit);
                 }

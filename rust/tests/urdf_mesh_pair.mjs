@@ -75,7 +75,7 @@ const reversed = xml.replace('filename="sheet.obj"', 'filename="sheet.obj" scale
 assert.equal(loads(await parseUrdf(module, reversed, assets, options(1 / 8, 0))).contacts, 0);
 
 // Two instances share the same OBJ. Only the configured link gains a sweep,
-// which never inflates the plate for a primitive or a ground sample.
+// which changes sphere contact while ground sampling stays on the bare mesh.
 {
     const extra = slider("copy", 0.5, '<mesh filename="sheet.obj"/>') +
         slider("sphere", gap, '<sphere radius="0.05"/>');
@@ -88,7 +88,7 @@ assert.equal(loads(await parseUrdf(module, reversed, assets, options(1 / 8, 0)))
     ]);
     const pose = robot.forward();
     const selfContact = { pairs: [["plate", "sphere"]], stiffness: 800 };
-    assert.equal(pose.selfLoads({ selfContact }).contacts, 0);
+    assert.equal(pose.selfLoads({ selfContact }).contacts, 1);
     assert.equal(pose.groundLoads({ ground: { stiffness: 800 } }).contacts, 0);
 }
 

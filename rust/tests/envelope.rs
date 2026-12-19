@@ -103,6 +103,56 @@ fn predictive_gap_limits_closure_without_repelling_stationary_bodies() {
 }
 
 #[test]
+fn zero_envelope_tangency_rebounds_only_in_coupled_nsc() {
+    let coupled = Solver::BarzilaiBorweinContact;
+    let nsc = Nsc {
+        friction: 0.,
+        recovery: 0.,
+        restitution: 0.5,
+        ..Default::default()
+    };
+    let floor = Body::cuboid(2., -0.5 * Vec3::Z, Vec3::new(8., 4., 1.)).unwrap();
+    for mut support in [sphere(-0.5), floor] {
+        support.fixed = true;
+        for reverse in [false, true] {
+            for (solver, material, gap, rebound) in [
+                (coupled, Some(nsc), 0., true),
+                (coupled, Some(nsc), f64::EPSILON, false),
+                (Solver::Psor, Some(nsc), 0., false),
+                (coupled, None, 0., false),
+                (Solver::Psor, None, 0., false),
+            ] {
+                let mut world = System::new(Vec3::ZERO);
+                world.joint_solver = solver;
+                assert!(world.set_nsc(material));
+                let mut ball = sphere(0.5 + gap);
+                ball.velocity = -Vec3::Z;
+                let mut pair = [support.clone(), ball];
+                if reverse {
+                    pair.reverse();
+                }
+                for body in pair {
+                    world.add_body(body);
+                }
+                let id = usize::from(!reverse);
+                let hits = world.contacts().unwrap();
+                assert_eq!(hits.len(), usize::from(rebound));
+                if rebound {
+                    assert_eq!(hits[0].contact.depth, 0.);
+                    assert_eq!(hits[0].contact.point_a, Vec3::ZERO);
+                    assert_eq!(hits[0].contact.point_b, Vec3::ZERO);
+                }
+                world.step(DT).unwrap();
+                let impulse = if rebound { 3. } else { 0. };
+                let load = world.contact_load(id).unwrap();
+                assert!((load.force.z * DT - impulse).abs() < 1e-9);
+                assert!((world.body(id).unwrap().velocity.z - (impulse / 2. - 1.)).abs() < 1e-9);
+            }
+        }
+    }
+}
+
+#[test]
 fn all_primitive_pairs_keep_the_physical_surface_gap() {
     let shapes = |z| {
         let p = z * Vec3::Z;
@@ -125,4 +175,52 @@ fn all_primitive_pairs_keep_the_physical_surface_gap() {
             assert!(world.contacts().unwrap().is_empty());
         }
     }
+}
+
+#[test]
+fn swept_mesh_sphere_physical_witnesses_on_both_sides() {
+    for sign in [-1., 1.] {
+        for reverse in [false, true] {
+            let mut system = scene(
+                triangle(0., true, 4. * E),
+                sphere(sign * (0.5 + 5. * E)),
+                reverse,
+            );
+            for (solver, radius) in [(Solver::Psor, 0.5), (Solver::BarzilaiBorweinContact, 0.1)] {
+                system.joint_solver = solver;
+                let hits = system.contacts().unwrap();
+                assert_eq!(hits.len(), 1);
+                let c = hits[0].contact;
+                assert_eq!(c.point_a, sign * 4. * E * Vec3::Z);
+                assert_eq!(c.point_b, sign * 5. * E * Vec3::Z);
+                assert_eq!(c.normal, sign * Vec3::Z);
+                assert_eq!(c.depth, E);
+                assert_eq!(c.effective_radius, radius);
+            }
+            system.set_nsc(None);
+            assert!(system.contacts().unwrap().is_empty());
+            system.body_mut(usize::from(!reverse)).unwrap().position =
+                sign * (0.5 + 3. * E) * Vec3::Z;
+            assert_eq!(system.contacts().unwrap()[0].contact.depth, -E);
+        }
+    }
+}
+
+#[test]
+fn mesh_breaking_threshold_requires_overlapping_child_bounds() {
+    let mut world = System::new(Vec3::ZERO);
+    world.set_nsc(Some(Nsc::default()));
+    world.joint_solver = Solver::BarzilaiBorweinContact;
+    world.add_body(triangle(0., true, 4. * E));
+    let id = world.add_body(sphere(0.5 + 5. * E));
+    assert!(world.contacts().unwrap().is_empty());
+    // Approach the lower edge obliquely. A gap of E is inside 0.3 * 4E.
+    let edge = Vec3::new(0., -2., 0.);
+    let n = Vec3::new(0., -0.6, 0.8);
+    world.body_mut(id).unwrap().position = edge + (0.5 + 5. * E) * n;
+    let hits = world.contacts().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!((hits[0].contact.depth - E).abs() < 1e-14);
+    world.body_mut(id).unwrap().position = edge + (0.5 + 6. * E) * n;
+    assert!(world.contacts().unwrap().is_empty());
 }

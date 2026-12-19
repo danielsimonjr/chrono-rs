@@ -5,7 +5,9 @@ impl Robot {
     /// Set the sweep radius in metres for all collision meshes on a link.
     /// Scaling applies to the mesh vertices before this radius is used.
     /// The default is zero. A positive radius on either link enables contacts
-    /// between facing triangles. Ground and primitive contacts are unchanged.
+    /// between facing triangles. Against spheres the mesh surface is offset
+    /// by this radius on both sides. Ground samples, box and cylinder
+    /// contacts are unchanged.
     ///
     /// The link must declare a collision mesh. It may be attached later.
     pub fn set_mesh_sweep_radius(&mut self, link: usize, radius: f64) -> Result<()> {

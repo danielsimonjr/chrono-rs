@@ -73,7 +73,30 @@ impl CollisionMesh {
     /// closest on the connected surface. If the center lies exactly on the
     /// surface, use the winding of the first incident triangle.
     pub fn sphere_contacts(&self, frame: Frame, center: Vec3, radius: f64) -> Option<Vec<Contact>> {
-        if !center.is_finite() || !radius.is_finite() || radius <= 0. {
+        self.sphere_query(frame, center, radius, 0., 0., None)
+    }
+
+    /// Connected triangles in Bullet are individual convex children. Its
+    /// manifold can contain multiple witnesses at the same shared feature.
+    pub(crate) fn sphere_query(
+        &self,
+        frame: Frame,
+        center: Vec3,
+        radius: f64,
+        sweep: f64,
+        margin: f64,
+        breaking_threshold: Option<f64>,
+    ) -> Option<Vec<Contact>> {
+        let limit = radius + sweep + margin;
+        let bullet = breaking_threshold.is_some();
+        // Only the narrow phase gets the extra breaking distance. Axial
+        // separation beyond the child bounds must still reject the pair.
+        let outside_bounds = |d: f64| if bullet { d > limit } else { d >= limit };
+        let outside_band = |d: f64| match breaking_threshold {
+            Some(extra) => d > limit + extra,
+            None => d >= limit,
+        };
+        if !center.is_finite() || !limit.is_finite() || radius <= 0. {
             return None;
         }
         let frame = checked_frame(frame)?;
@@ -88,7 +111,7 @@ impl CollisionMesh {
         for &face in self.faces() {
             let [a, b, c] = face.map(|i| vertices[i]);
             let outside = |x: f64, y: f64, z: f64, t: f64| {
-                x.min(y).min(z) - t >= radius || t - x.max(y).max(z) >= radius
+                outside_bounds(x.min(y).min(z) - t) || outside_bounds(t - x.max(y).max(z))
             };
             if outside(a.x, b.x, c.x, p.x)
                 || outside(a.y, b.y, c.y, p.y)
@@ -101,7 +124,7 @@ impl CollisionMesh {
             if !height.is_finite() {
                 return None;
             }
-            if height.abs() >= radius {
+            if outside_band(height.abs()) {
                 continue;
             }
             let (key, delta) = projection(vertices, face, p, n)?;
@@ -113,23 +136,25 @@ impl CollisionMesh {
             if !distance.is_finite() {
                 return None;
             }
-            if distance >= radius {
+            if outside_band(distance) {
                 continue;
             }
-            if let Some(feature) = key {
-                let (_, votes, _) =
-                    shared
-                        .entry(feature)
-                        .or_insert((contacts.len(), 0usize, 0usize));
-                *votes += 1;
-                if *votes > 1 {
-                    continue;
-                }
-            } else {
-                let mut ids = face;
-                ids.sort_unstable();
-                if !interiors.insert(ids) {
-                    continue;
+            if !bullet {
+                if let Some(feature) = key {
+                    let (_, votes, _) =
+                        shared
+                            .entry(feature)
+                            .or_insert((contacts.len(), 0usize, 0usize));
+                    *votes += 1;
+                    if *votes > 1 {
+                        continue;
+                    }
+                } else {
+                    let mut ids = face;
+                    ids.sort_unstable();
+                    if !interiors.insert(ids) {
+                        continue;
+                    }
                 }
             }
             let local = if key.is_none() {
@@ -144,7 +169,7 @@ impl CollisionMesh {
                 delta / distance
             };
             let normal = frame.rotation.rotate(local).normalized();
-            let point_a = center - normal * distance;
+            let point_a = center - normal * (distance - sweep);
             let point_b = center - normal * radius;
             if !normal.is_finite() || !point_a.is_finite() || !point_b.is_finite() {
                 return None;
@@ -153,8 +178,8 @@ impl CollisionMesh {
                 normal,
                 point_a,
                 point_b,
-                depth: distance - radius,
-                effective_radius: radius,
+                depth: distance - radius - sweep,
+                effective_radius: if bullet { 0.1 } else { radius },
             });
         }
         if shared.is_empty() {

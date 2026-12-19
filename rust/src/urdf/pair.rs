@@ -181,8 +181,24 @@ impl<'a> Query<'a> {
             _ => return contacts(a, fa, b, fb),
         };
         let shape = primitive(other)?;
-        let Surface { mesh, bounds, .. } = self.surface(id, frame)?;
+        let surface = self.surface(id, frame)?;
+        let mesh = surface.mesh;
         self.charge(mesh.faces().len())?;
+
+        // The sweep is a physical offset of the mesh, not an enlarged
+        // sphere or a speculative contact margin.
+        let (bounds, sweep) = if let Primitive::Sphere(sphere) = shape {
+            let sweep = self
+                .robot
+                .mesh_sweep_radius(id.0)
+                .ok_or("invalid link index")?;
+            if !(sphere.radius() + sweep).is_finite() {
+                return Err("invalid swept sphere contact distance".into());
+            }
+            (surface.swept_bounds(sweep)?, sweep)
+        } else {
+            (surface.bounds, 0.)
+        };
 
         let other_bounds = shape.bounds(pose);
         if !other_bounds.min.is_finite() || !other_bounds.max.is_finite() {
@@ -191,9 +207,13 @@ impl<'a> Query<'a> {
         if !bounds.overlaps(other_bounds) {
             return Ok(Vec::new());
         }
-        let hits = mesh
-            .primitive_contacts(frame, shape, pose)
-            .ok_or("self-contact mesh query failed")?;
+        let hits = match shape {
+            Primitive::Sphere(sphere) => {
+                mesh.sphere_query(frame, pose.position, sphere.radius(), sweep, 0., None)
+            }
+            _ => mesh.primitive_contacts(frame, shape, pose),
+        }
+        .ok_or("self-contact mesh query failed")?;
         Ok(if reverse { reversed(hits) } else { hits })
     }
 }
@@ -224,6 +244,53 @@ mod tests {
         .unwrap();
         robot.attach_mesh("plate.obj", &mesh).unwrap();
         robot
+    }
+
+    #[test]
+    fn mesh_sweep_offsets_only_mesh_witness_on_both_sides() {
+        let mut robot = fixture();
+        robot.set_mesh_sweep_radius(0, 0.25).unwrap();
+        let mut query = Query::new(&robot);
+        let plate = Frame::IDENTITY;
+        for normal in [Vec3::Z, -Vec3::Z] {
+            let pose = Frame::new(1.125 * normal, Quat::IDENTITY);
+            let hits = query.contacts((0, 0), plate, (1, 0), pose).unwrap();
+            assert_eq!(hits.len(), 1);
+            let hit = hits[0];
+            assert_eq!(hit.normal, normal);
+            assert_eq!(hit.point_a, 0.25 * normal);
+            assert_eq!(hit.point_b, 0.125 * normal);
+            assert_eq!(hit.depth, -0.125);
+            assert_eq!(hit.effective_radius, 1.);
+            let reversed = query.contacts((1, 0), pose, (0, 0), plate).unwrap();
+            assert_eq!(reversed.len(), 1);
+            assert_eq!(reversed[0].normal, -normal);
+            assert_eq!(reversed[0].point_a, hit.point_b);
+            assert_eq!(reversed[0].point_b, hit.point_a);
+            assert_eq!(reversed[0].depth, hit.depth);
+            // Same bounds, but boxes and cylinders use the original surface.
+            for i in [1, 2] {
+                assert!(query
+                    .contacts((0, 0), plate, (1, i), pose)
+                    .unwrap()
+                    .is_empty());
+            }
+            let outside = Frame::new(1.375 * normal, Quat::IDENTITY);
+            assert!(query
+                .contacts((0, 0), plate, (1, 0), outside)
+                .unwrap()
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn invalid_swept_bounds_are_rejected_before_culling() {
+        let mut robot = fixture();
+        robot.set_mesh_sweep_radius(0, f64::MAX).unwrap();
+        let plate = Frame::new(Vec3::Z * (f64::MAX / 2.), Quat::IDENTITY);
+        assert!(Query::new(&robot)
+            .contacts((0, 0), plate, (1, 0), Frame::IDENTITY)
+            .is_err());
     }
 
     #[test]

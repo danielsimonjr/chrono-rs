@@ -86,15 +86,18 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
     assert.deepEqual(system.checkpoint(), copy.checkpoint());
 }
 
-// The sweep applies only between mesh bodies. Even with an expanded
-// broad-phase box, a sphere sees the original triangle surface.
+// A sphere sees the swept surface even though it misses the bare triangle.
 {
     const world = await createSystem(module);
     world.addBody({ fixed: true, mesh: { ...sheet, sweepRadius: 1 / 8 } });
     world.addBody({ mesh: tip, position: [0, 0, 1 / 8] });
     assert.deepEqual(world.contacts(), []);
     world.addBody({ radius: 1 / 16, position: [-0.25, 0, gap] });
-    assert.deepEqual(world.contacts(), []);
+    const contacts = world.contacts();
+    assert.equal(contacts.length, 1);
+    assert.equal(contacts[0].depth, gap - 1 / 16 - 1 / 8);
+    assert.equal(contacts[0].pointA[2], 1 / 8);
+    assert.equal(contacts[0].pointB[2], gap - 1 / 16);
     world.step(dt);
 }
 

@@ -9,8 +9,8 @@
 # fixed box or a moving 4 kg sphere. Binary fractions limit Bullet
 # rounding. The reversed sphere/box path can shift one witness by
 # 2^-25 m on deeper overlaps whose recovery is clamped or replaced.
-# contacts.csv contains the C++ results. comparison.csv labels cutoff
-# differences and checks analytical and (optionally) Wasm results.
+# contacts.csv contains the C++ results. comparison.csv checks each
+# analytical result and optional Wasm result, including exact tangency.
 set -euo pipefail
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
@@ -256,7 +256,7 @@ function run({axis,pair,reverse,dt,threshold,limit,gap,upper,lower,closing,resti
 
 const rows=readFileSync(file,'utf8').trim().split('\n').slice(1);
 assert.equal(rows.length,336);
-const counts={contact:0,separated:0,cutoff:0};
+const counts={contact:0,separated:0};
 const keys=['J','vA','vB','xA','xB'];
 console.log('case,axis,pair,reverse,group,gap,envelopeSum,cpp_contact,rust_contact,cpp_rhs,cpp_J,wasm_J,delta_J,delta_vA,delta_vB,delta_xA,delta_xB');
 for(const row of rows) {
@@ -266,29 +266,27 @@ for(const row of rows) {
     const [axis,pair,reverse,dt,threshold,limit,gap,upper,lower,closing,restitution,cohesion,contacts,reportedGap,rhs,...cpp]=numbers;
     const config={axis,pair,reverse,dt,threshold,limit,gap,upper,lower,closing,restitution,cohesion};
     context=[name,axis,pair,reverse].join('/');
-    // Chrono Bullet accepts exact tangency of the inflated shapes.
-    // Rust includes equality for positive envelopes, but preserves strict
-    // penetration when both settings are zero. Keep that case separate.
+    // Bullet and bb-contact include both exact physical tangency with
+    // zero envelopes and equality at a positive envelope cutoff.
     const sum=upper+lower;
-    const supported=gap<sum || (sum>0 && gap===sum);
-    assert.equal(contacts,Number(gap<=sum),context+' Bullet contacts');
+    const active=gap<=sum;
+    assert.equal(contacts,Number(active),context+' Bullet contacts');
     check('bulletGap',reportedGap,contacts?gap:0,4e-8);
-    const expected=predict(config,contacts);
-    const group=contacts!==Number(supported)?'cutoff':contacts?'contact':'separated';
+    const expected=predict(config,active);
+    const group=active?'contact':'separated';
     counts[group]++;
     check('rhs',rhs,expected.rhs);
-    const wasm=world?run(config,supported):null;
-    const predicted=predict(config,supported).values;
+    const wasm=world?run(config,active):null;
     for(const [i,key] of keys.entries()) {
         check('cpp_'+key,cpp[i],expected.values[i]);
         if(wasm) {
-            check('wasm_'+key,wasm[i],predicted[i]);
-            if(group!=='cutoff') check('shared_'+key,wasm[i],cpp[i]);
+            check('wasm_'+key,wasm[i],expected.values[i]);
+            check('shared_'+key,wasm[i],cpp[i]);
         }
     }
     const errors=wasm?cpp.map((v,i)=>Math.abs(v-wasm[i])):Array(5).fill('');
-    console.log([name,axis,pair,reverse,group,gap,sum,contacts,Number(supported),rhs,cpp[0],wasm?.[0],...errors].join(','));
+    console.log([name,axis,pair,reverse,group,gap,sum,contacts,wasm?Number(active):'',rhs,cpp[0],wasm?.[0],...errors].join(','));
 }
-assert.deepEqual(counts,{contact:288,separated:36,cutoff:12});
+assert.deepEqual(counts,{contact:300,separated:36});
 console.error({total:rows.length,wasm:Boolean(world),counts,maxima});
 JS

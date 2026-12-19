@@ -55,6 +55,32 @@ function checkWitnesses(world, floor, probe, bottom, top) {
     near((hit.a === floor ? hit.pointB : hit.pointA)[2], top);
 }
 
+// No envelopes. A 2 kg ball arriving at 1 m/s rebounds at 0.5 m/s
+// on the first step only for exact tangency with the coupled NSC solver.
+const elastic = { friction: 0, recovery: 0, restitution: 0.5 };
+for (const shape of [{ radius: 0.5 }, { box: [8, 4, 1] }]) {
+    for (const [solver, material, separation, impulse] of [
+        ["bb-contact", elastic, 0, 3],
+        ["bb-contact", elastic, Number.EPSILON, 0],
+        ["psor", elastic, 0, 0],
+        ["bb-contact", null, 0, 0],
+        ["psor", null, 0, 0],
+    ]) {
+        const world = await createSystem(module);
+        world.setJointSolver(solver);
+        world.setNsc(material);
+        world.addBody({ ...shape, fixed: true, position: [0, 0, -0.5] });
+        const ball = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.5 + separation] });
+        world.setVelocity(ball, [0, 0, -1]);
+        const hits = world.contacts();
+        assert.equal(hits.length, impulse ? 1 : 0);
+        if (impulse) near(hits[0].depth, 0);
+        world.step(dt);
+        near(dt * world.contactLoad(ball).force[2], impulse);
+        near(world.state(ball).velocity[2], impulse / 2 - 1);
+    }
+}
+
 // At the exact outer boundary the result must be the same when expanded
 // bounding boxes touch on one axis and when they overlap on all axes.
 for (const position of [[1.25, 0, 0], [0, 1.25, 0], [0.75, 1, 0]]) {
@@ -150,4 +176,26 @@ for (const radius of [0, gap]) {
     world.setNsc(nsc);
     checkWitnesses(world, floor, ball, 0, gap);
     near(world.contacts()[0].effectiveRadius, 0.5);
+}
+
+// Each convex triangle child in Bullet owns a separate seam witness.
+{
+    const world = await createSystem(module);
+    world.addBody({ fixed: true, mesh: {
+        vertices: [[-1,-1,0], [1,-1,0], [1,1,0], [-1,1,0]],
+        triangles: [[0,1,2], [0,2,3]], sweepRadius: 2 * gap,
+    } });
+    world.addBody({ radius: 0.5, position: [0, 0, 0.5 + gap] });
+    world.setNsc(nsc);
+    for (const [solver, count, radius] of [["psor", 1, 0.5], ["bb-contact", 2, 0.1]]) {
+        world.setJointSolver(solver);
+        const hits = world.contacts();
+        assert.equal(hits.length, count);
+        for (const hit of hits) {
+            near(hit.depth, -gap);
+            near(hit.pointA[2], 2 * gap);
+            near(hit.pointB[2], gap);
+            near(hit.effectiveRadius, radius);
+        }
+    }
 }

@@ -71,7 +71,7 @@ pub struct Body {
     /// Two-sided surface in the local principal frame. Supports contact
     /// with every primitive. Exclusive with other shapes.
     pub mesh: Option<CollisionMesh>,
-    /// Sweep radius in metres for mesh-to-mesh contacts. A zero sum
+    /// Sweep radius in metres against spheres and other meshes. A zero sum
     /// leaves two triangle surfaces without a penetrating contact band.
     pub mesh_sweep_radius: f64,
     /// Additional NSC collision detection distance in metres.
@@ -818,7 +818,7 @@ impl System {
             &mut self.sweep,
             &self.bodies,
             &mut self.hits,
-            self.nsc.is_some(),
+            self.nsc.as_ref().map(|_| self.joint_solver),
         )?;
         Ok(&self.hits)
     }
@@ -1010,7 +1010,7 @@ impl System {
             &mut self.sweep,
             &self.next,
             &mut self.hits,
-            self.nsc.is_some(),
+            self.nsc.as_ref().map(|_| self.joint_solver),
         )?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.

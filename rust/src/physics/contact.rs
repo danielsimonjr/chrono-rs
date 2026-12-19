@@ -73,13 +73,15 @@ pub(super) fn detect(
     sweep: &mut Sweep,
     bodies: &[Body],
     hits: &mut Vec<Hit>,
-    nsc: bool,
+    solver: Option<crate::joints::Solver>,
 ) -> Result<(), Error> {
+    let nsc = solver.is_some();
+    let bullet = solver == Some(crate::joints::Solver::BarzilaiBorweinContact);
     hits.clear();
     // Limit narrow-phase mesh work even if many bodies share one surface.
     let mut remaining = 1usize << 24;
     for &(i, j) in sweep
-        .try_candidates(bodies, nsc)
+        .try_candidates(bodies, nsc, bullet)
         .ok_or(Error::InvalidBody)?
     {
         let envelope = |id: usize| bodies[id].active_envelope(nsc);
@@ -120,6 +122,25 @@ pub(super) fn detect(
                 .checked_sub(mesh.faces().len() + mesh.vertices().len())
                 .ok_or(Error::InvalidBody)?;
             let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
+            if let Primitive::Sphere(sphere) = shape {
+                // cbtCollisionDispatcher takes the smaller of the two
+                // cbtCollisionShape contact breaking thresholds.
+                let sweep = bodies[a].mesh_sweep_radius;
+                let threshold =
+                    bullet.then(|| 0.3 * (sweep + envelope(a)).min(sphere.radius() + envelope(b)));
+                let contacts = mesh
+                    .sphere_query(
+                        bodies[a].frame(),
+                        other.position,
+                        sphere.radius(),
+                        sweep,
+                        total,
+                        threshold,
+                    )
+                    .ok_or(Error::InvalidBody)?;
+                hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));
+                continue;
+            }
             let contacts = mesh
                 .primitive_contacts(
                     bodies[a].frame(),
@@ -130,10 +151,8 @@ pub(super) fn detect(
             hits.extend(contacts.into_iter().map(|contact| {
                 let mut contact = physical(contact, 0., total);
                 if total > 0. {
-                    match shape {
-                        Primitive::Sphere(s) => contact.effective_radius = s.radius(),
-                        Primitive::Capsule(s) => contact.effective_radius = s.radius(),
-                        _ => {}
+                    if let Primitive::Capsule(s) = shape {
+                        contact.effective_radius = s.radius();
                     }
                 }
                 Hit { a, b, contact }
@@ -155,7 +174,7 @@ pub(super) fn detect(
             continue;
         };
         if let Primitive::Sphere(sphere) = second {
-            if let Some(contact) = first.sphere_with_margin(fa, sphere, fb, total) {
+            if let Some(contact) = first.sphere_with_margin(fa, sphere, fb, total, bullet) {
                 hits.push(Hit {
                     a: i,
                     b: j,
@@ -241,7 +260,7 @@ mod tests {
             [cylinder(Vec3::ZERO), capsule(offset)],
         ] {
             for bodies in [[a.clone(), b.clone()], [b, a]] {
-                detect(&mut sweep, &bodies, &mut hits, false).unwrap();
+                detect(&mut sweep, &bodies, &mut hits, None).unwrap();
                 assert!(!hits.is_empty());
                 for hit in &hits {
                     assert_eq!(bodies[hit.a].position, Vec3::ZERO);
@@ -253,7 +272,7 @@ mod tests {
                 }
             }
         }
-        detect(&mut sweep, &[], &mut hits, false).unwrap();
+        detect(&mut sweep, &[], &mut hits, None).unwrap();
         assert!(hits.is_empty());
     }
 
@@ -269,7 +288,7 @@ mod tests {
             capsule(Vec3::Z * 15.5),
         ];
         let mut hits = Vec::new();
-        detect(&mut Sweep::default(), &bodies, &mut hits, false).unwrap();
+        detect(&mut Sweep::default(), &bodies, &mut hits, None).unwrap();
         let ids: Vec<_> = hits.iter().map(|h| (h.a, h.b)).collect();
         assert_eq!(
             ids,
