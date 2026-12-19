@@ -5,7 +5,9 @@ use super::{
 };
 use crate::{
     antiroll::AntirollBarSpec,
-    axle::{DoubleSpec, ReducedSpec, RigidAxleSpec, SemiSpec, ThreeLinkSpec},
+    axle::{
+        DoubleSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec, StrutSpec, ThreeLinkSpec,
+    },
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::{ChassisSpec, ConnectorSpec},
     driveline::{ShaftSpec, SimpleDriveline},
@@ -93,6 +95,37 @@ fn brake_part(text: &str) -> Option<BrakePart> {
     (!spec.tracked).then_some(BrakePart::Shaft(spec))
 }
 
+impl SuspensionSpec {
+    /// Read the suspension template once and pass the decoded part to its builder.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let part = Object::parse_suspension(text)?;
+        Some(match part.part()? {
+            ("Suspension", "DoubleWishbone") => {
+                Self::Double(Box::new(DoubleSpec::from_object(&part)?))
+            }
+            ("Suspension", "DoubleWishboneReduced") => {
+                Self::Reduced(Box::new(ReducedSpec::from_object(&part)?))
+            }
+            ("Suspension", "MacPhersonStrut") => {
+                Self::Strut(Box::new(StrutSpec::from_object(&part)?))
+            }
+            ("Suspension", "MultiLink") => {
+                Self::Multi(Box::new(MultiLinkSpec::from_object(&part)?))
+            }
+            ("Suspension", "ThreeLinkIRS") => {
+                Self::Three(Box::new(ThreeLinkSpec::from_object(&part)?))
+            }
+            ("Suspension", "SemiTrailingArm") => {
+                Self::Semi(Box::new(SemiSpec::from_object(&part)?))
+            }
+            ("Suspension", "RigidSuspension" | "RigidPinnedAxle") => {
+                Self::Rigid(RigidAxleSpec::from_object(&part)?)
+            }
+            _ => return None,
+        })
+    }
+}
+
 fn axle<B>(
     part: &Object,
     parts: &BTreeMap<&str, &str>,
@@ -121,23 +154,20 @@ fn axle<B>(
         return None;
     }
     let input = |key| resolve(part, key, parts);
-    let text = input("Suspension Input File")?;
-    let suspension = if articulated {
-        SuspensionSpec::Rigid(RigidAxleSpec::from_json(text)?)
-    } else if let Some(double) = DoubleSpec::from_json(text) {
-        SuspensionSpec::Double(Box::new(double))
-    } else if let Some(reduced) = ReducedSpec::from_json(text) {
-        SuspensionSpec::Reduced(Box::new(reduced))
-    } else if front {
-        // All remaining templates lack a steering connection.
+    let suspension = SuspensionSpec::from_json(input("Suspension Input File")?)?;
+    if articulated {
+        if !matches!(suspension, SuspensionSpec::Rigid(_)) {
+            return None;
+        }
+    } else if front
+        && matches!(
+            suspension,
+            SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_)
+        )
+    {
+        // Front steering requires an inboard tie rod connection.
         return None;
-    } else if let Some(three) = ThreeLinkSpec::from_json(text) {
-        SuspensionSpec::Three(Box::new(three))
-    } else if let Some(semi) = SemiSpec::from_json(text) {
-        SuspensionSpec::Semi(Box::new(semi))
-    } else {
-        SuspensionSpec::Rigid(RigidAxleSpec::from_json(text)?)
-    };
+    }
     let bar = if part.contains("Antirollbar Input File") || part.contains("Antirollbar Location") {
         if matches!(suspension, SuspensionSpec::Rigid(_)) {
             return None;

@@ -152,6 +152,7 @@ mod fluid;
 mod geometry;
 mod hmmwv;
 mod hydraulic;
+mod independent;
 mod linear;
 mod loads;
 mod mesh;

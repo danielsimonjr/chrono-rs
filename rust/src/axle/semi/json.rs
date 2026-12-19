@@ -36,7 +36,10 @@ pub struct SemiArm {
 impl SemiSpec {
     /// Parse a Chrono SemiTrailingArm with rigid chassis pivots.
     pub fn from_json(text: &str) -> Option<Self> {
-        let root = Object::parse_suspension(text)?;
+        Self::from_object(&Object::parse_suspension(text)?)
+    }
+
+    pub(crate) fn from_object(root: &Object) -> Option<Self> {
         if root.part()? != ("Suspension", "SemiTrailingArm") {
             return None;
         }

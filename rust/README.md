@@ -567,6 +567,35 @@ Each row gives extension from free length in metres or extension speed in m/s, f
 - For a degressive damper supply `Damping Coefficient`, `Degressivity Compression` and `Degressivity Expansion`. The force opposes extension speed and is divided by one plus the stroke’s degressivity times the absolute speed.
 - For a shock map, supply `Deformation` as increasing lengths in metres and `Map Data` as rows of increasing velocity in m/s followed by one force in newtons per length. Each axis needs at least two entries. The map uses bilinear interpolation and extrapolates from edge cells. The JSON convention sets the free length to zero, so the map uses the actual length. The force equals `Preload` (default zero) minus the mapped value. Omit free length, stop lengths and other force laws for a map.
 
+### MacPherson struts and multi-link suspensions
+
+Use either suspension on the front or rear axle. Both take the chassis body ID, a JSON string, the chassis-local suspension offset, two initial spindle rates in rad/s, and an optional steering link. If you omit the steering link the tie rods attach to the chassis. Both models use rigid pivots, diagonal inertias and massless tie rods.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const part = async name => (await fetch("./" + name + ".json")).text();
+const mount = world.addBody({ fixed: true });
+const arm = world.addPitmanArm(mount, await part("PitmanArm"),
+    [1.1, 0, -0.4], [0.98699637, 0, 0.16074256, 0]);
+const front = system.addMacPhersonStrut(mount, await part("MacPhersonStrut"),
+    [1.25, 0, -0.21], [0, 0], arm.link);
+const rear = system.addMultiLink(mount, await part("MultiLink"), [-1.25, 0, -0.21]);
+for (let i = 1; i <= 80; ++i) {
+    world.setSteering(arm.actuator, 0.02 * (i / 80) ** 2);
+    system.step(0.0001);
+}
+const springForces = [front, rear].map(axle => world.springState(axle.springs[0]).force);
+```
+
+- The MacPherson strut slides and rotates in a cylindrical guide on the upright. A universal joint anchors its top to the chassis. Read the body IDs in `struts`, the guide IDs in `cylinders` and the lower control arms in `lower`.
+- The multi-link model uses an upper arm and separate lateral and trailing links. Read their IDs in `upper`, `lateral` and `trailing`. Both the spring and damper attach to the trailing link. Their hardpoints may differ.
+- Read `springs`, `shocks`, `tierods` and `spindles` in left and right order. Use `lower` for the strut's anti-roll bar supports and `trailing` for the multi-link axle.
+- Native Rust provides `axle::StrutSpec` and `axle::MultiLinkSpec` with the same `from_json` and `install` arguments as `DoubleSpec`. To select the suspension by the file's template, use `wheeled::SuspensionSpec::from_json`.
+
+Run `node independent.mjs chrono_rs.wasm independent.bin > independent.csv` in the package to compare two front axles under the same steering command and 3,500 N left spindle load. From the repository, run `cargo run --locked --example independent -- path/to/independent.bin path/to/independent.csv` to verify the steering angles, left-right height differences and suspension forces across a checkpoint.
+
 ### Independent rear suspensions and anti-roll bars
 
 Use `system.addThreeLinkIRS(chassis, json, location, spin)` or `system.addSemiTrailingArm(chassis, json, location, spin)` on a shaft-coupled system. The mounting location is relative to the chassis body. Both the location and the pair of initial spindle rates in rad/s default to zero. Each suspension returns left and right `spindles`, `hubs`, `shafts`, `couplings`, `arms`, `springs` and `shocks`, plus the track width in metres.
@@ -692,7 +721,7 @@ system.step(0.00025);
 
 - Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to all four wheels.
 - The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. When the manifest omits `Wheelbase`, `wheelbase` defaults to the difference in the local suspension X coordinates in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
-- Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, double wishbones in front, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full wishbones. The rear can also use a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
+- Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full double wishbones, MacPherson struts or multi-link suspensions. The rear can also use a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
 - For a chassis file with a collision mesh, explicitly pass `omitContact: true` to ignore the chassis geometry, as in the VW bus fixture. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
 - Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::VehicleSpec::from_json(manifest, &parts)`. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
 
@@ -1866,7 +1895,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Single and articulated two-axle vehicles from manifests, shaft and simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Single and articulated two-axle vehicles from manifests, shaft and simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

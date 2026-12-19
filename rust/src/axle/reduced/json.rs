@@ -100,7 +100,10 @@ pub struct ReducedSpec {
 impl ReducedSpec {
     /// Parse a Chrono DoubleWishboneReduced suspension with a linear shock.
     pub fn from_json(text: &str) -> Option<Self> {
-        let part = Object::parse_nested(text)?;
+        Self::from_object(&Object::parse_suspension(text)?)
+    }
+
+    pub(crate) fn from_object(part: &Object) -> Option<Self> {
         if part.part()? != ("Suspension", "DoubleWishboneReduced") {
             return None;
         }
@@ -108,12 +111,7 @@ impl ReducedSpec {
         let tierod = part.object("Tierod")?;
         let spec = Self {
             spindle: Spindle::from_object(part.object("Spindle")?)?,
-            upright: Upright {
-                mass: upright.number("Mass")?,
-                com: upright.vector("COM")?,
-                inertia: upright.vector("Inertia")?,
-                radius: upright.number("Radius")?,
-            },
+            upright: Upright::from_object(upright)?,
             upper: Arm::from_object(part.object("Upper Control Arm")?)?,
             lower: Arm::from_object(part.object("Lower Control Arm")?)?,
             tierod: [
@@ -130,20 +128,14 @@ impl ReducedSpec {
 
     /// Check masses, geometry and linear shock parameters before assembly.
     pub fn valid(&self) -> bool {
-        let u = self.upright;
         let shock = self.shock;
         self.spindle.valid()
-            && u.com.is_finite()
+            && self.upright.valid()
             && self.camber.is_finite()
             && self.toe.is_finite()
             && self.upper.valid()
             && self.lower.valid()
             && positive(&[
-                u.mass,
-                u.radius,
-                u.inertia.x,
-                u.inertia.y,
-                u.inertia.z,
                 self.axle_inertia,
                 (self.upper.upright - self.lower.upright).norm(),
                 (self.tierod[0] - self.tierod[1]).norm(),

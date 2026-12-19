@@ -7,6 +7,7 @@ use super::{
     double::write_double,
     driveline::save_ids,
     geometry::{DATA, INPUT},
+    independent::{write_multi, write_strut},
     semi::write_semi,
     shafts::TRAIN,
     steering::{pitman_ids, rack_ids},
@@ -69,6 +70,8 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
         Axle::Rigid(axle) => write_rigid(data, axle),
         Axle::Semi(axle) => write_semi(data, *axle),
         Axle::Three(axle) => write_three(data, *axle),
+        Axle::Strut(axle) => write_strut(data, *axle),
+        Axle::Multi(axle) => write_multi(data, *axle),
     }
     data[start] = (data.len() - start - 1) as f64;
 }

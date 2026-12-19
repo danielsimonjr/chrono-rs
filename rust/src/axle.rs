@@ -1,4 +1,4 @@
-//! Rigid, pinned, three-link and double wishbone suspension assemblies.
+//! Rigid and independent suspension assemblies for wheeled vehicles.
 //! The suspension frame is aligned with the chassis, X forward, Y left, Z up.
 //! All dynamical state lives in the regular rigid and shaft systems.
 use crate::{
@@ -12,6 +12,10 @@ use crate::{
 mod double;
 pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element, PivotSpec, Tierod, TierodSpec};
 mod json;
+mod multi;
+pub use multi::{MultiLinkAxle, MultiLinkRod, MultiLinkSpec};
+mod strut;
+pub use strut::{StrutAxle, StrutBody, StrutElement, StrutSpec};
 mod semi;
 pub use semi::{SemiArm, SemiAxle, SemiSpec};
 mod three;
@@ -126,12 +130,38 @@ impl Mount<'_> {
         camber: f64,
         speed: f64,
     ) -> Option<(usize, Hub)> {
+        self.upright_with_axis(trial, u, side, [toe, camber], speed, -1.)
+    }
+
+    // ChMacPhersonStrut turns the spindle frame by -pi/2 about local X.
+    // This reverses the hinge axis but leaves the shaft coupling at -Y.
+    fn add_strut_upright(
+        &self,
+        trial: &mut System,
+        u: Upright,
+        side: f64,
+        toe: f64,
+        camber: f64,
+        speed: f64,
+    ) -> Option<(usize, Hub)> {
+        self.upright_with_axis(trial, u, side, [toe, camber], speed, 1.)
+    }
+
+    fn upright_with_axis(
+        &self,
+        trial: &mut System,
+        u: Upright,
+        side: f64,
+        [toe, camber]: [f64; 2],
+        speed: f64,
+        hinge_sign: f64,
+    ) -> Option<(usize, Hub)> {
         let upright = trial.add_body(self.component(u.mass, u.inertia, mirror(u.com, side))?);
         // The upright follows the chassis. Toe and camber apply to the spindle.
         let orientation = self.base.frame().rotation
             * Quat::from_axis_angle(Vec3::Z, -side * toe)
             * Quat::from_axis_angle(Vec3::X, -side * camber);
-        let hub = self.add_hub(trial, upright, side, orientation, speed)?;
+        let hub = self.add_hub(trial, upright, side, orientation, speed, hinge_sign)?;
         Some((upright, hub))
     }
 
@@ -165,6 +195,7 @@ impl Mount<'_> {
         side: f64,
         orientation: Quat,
         spin: f64,
+        hinge_sign: f64,
     ) -> Option<Hub> {
         let s = self.spindle;
         let mut body = self.component(s.mass, s.inertia, mirror(s.com, side))?;
@@ -185,7 +216,7 @@ impl Mount<'_> {
         let point = body.position;
         let spindle = trial.add_body(body);
         let joint = trial.joints.len();
-        let hinge = Joint::revolute(support, spindle, point, -axis, trial.bodies())?;
+        let hinge = Joint::revolute(support, spindle, point, hinge_sign * axis, trial.bodies())?;
         trial.joints.push(hinge);
         Some(Hub {
             spindle,
@@ -273,8 +304,8 @@ impl RigidAxleSpec {
 
         let support = tube.unwrap_or(chassis);
         let hubs = [
-            mount.add_hub(&mut trial, support, 1., rotation, spin[0])?,
-            mount.add_hub(&mut trial, support, -1., rotation, spin[1])?,
+            mount.add_hub(&mut trial, support, 1., rotation, spin[0], -1.)?,
+            mount.add_hub(&mut trial, support, -1., rotation, spin[1], -1.)?,
         ];
         *world = trial;
         let (shafts, couplings) = connect(hubs, train, couplings);

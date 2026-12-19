@@ -73,7 +73,10 @@ impl ThreeLinkSpec {
     /// Parse a Chrono ThreeLinkIRS with rigid joints and separate spring
     /// and damper laws. Compliant link and trailing arm joints are unsupported.
     pub fn from_json(text: &str) -> Option<Self> {
-        let root = Object::parse_suspension(text)?;
+        Self::from_object(&Object::parse_suspension(text)?)
+    }
+
+    pub(crate) fn from_object(root: &Object) -> Option<Self> {
         if root.part()? != ("Suspension", "ThreeLinkIRS") {
             return None;
         }

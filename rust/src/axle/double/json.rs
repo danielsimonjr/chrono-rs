@@ -103,6 +103,12 @@ pub struct Element {
 }
 
 fn diagonal(part: &Object) -> Option<Vec3> {
+    if part.contains("Inertia") {
+        if part.contains("Products of Inertia") || part.contains("Moments of Inertia") {
+            return None;
+        }
+        return part.vector("Inertia");
+    }
     if part.vector("Products of Inertia")? != Vec3::ZERO {
         return None;
     }
@@ -113,8 +119,26 @@ fn valid_body(mass: f64, com: Vec3, inertia: Vec3, radius: f64) -> bool {
     com.is_finite() && positive(&[mass, radius, inertia.x, inertia.y, inertia.z])
 }
 
+impl Upright {
+    pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
+        if part.contains("Bushing Data") {
+            return None;
+        }
+        Some(Self {
+            mass: part.number("Mass")?,
+            com: part.vector("COM")?,
+            inertia: diagonal(part)?,
+            radius: part.number("Radius")?,
+        })
+    }
+
+    pub(in crate::axle) fn valid(self) -> bool {
+        valid_body(self.mass, self.com, self.inertia, self.radius)
+    }
+}
+
 impl ControlArm {
-    fn from_object(part: &Object) -> Option<Self> {
+    pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
         Some(Self {
             mass: part.number("Mass")?,
             com: part.vector("COM")?,
@@ -129,7 +153,7 @@ impl ControlArm {
         })
     }
 
-    fn valid(&self) -> bool {
+    pub(in crate::axle) fn valid(&self) -> bool {
         self.points.valid()
             && self.bushing.is_none_or(PivotSpec::valid)
             && valid_body(self.mass, self.com, self.inertia, self.radius)
@@ -153,7 +177,10 @@ impl Element {
 impl DoubleSpec {
     /// Parse a Chrono DoubleWishbone suspension. Only arm pivots may use bushings.
     pub fn from_json(text: &str) -> Option<Self> {
-        let part = Object::parse_suspension(text)?;
+        Self::from_object(&Object::parse_suspension(text)?)
+    }
+
+    pub(crate) fn from_object(part: &Object) -> Option<Self> {
         if part.part()? != ("Suspension", "DoubleWishbone")
             || (part.contains("Vehicle-Frame Inertia") && part.boolean("Vehicle-Frame Inertia")?)
         {
@@ -162,10 +189,7 @@ impl DoubleSpec {
         let spindle = part.object("Spindle")?;
         let upright = part.object("Upright")?;
         let tierod = part.object("Tierod")?;
-        if [spindle, upright, tierod]
-            .iter()
-            .any(|p| p.contains("Bushing Data"))
-        {
+        if [spindle, tierod].iter().any(|p| p.contains("Bushing Data")) {
             return None;
         }
         let tierod_body = if ["Mass", "Radius", "Inertia"]
@@ -182,12 +206,7 @@ impl DoubleSpec {
         };
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,
-            upright: Upright {
-                mass: upright.number("Mass")?,
-                com: upright.vector("COM")?,
-                inertia: diagonal(upright)?,
-                radius: upright.number("Radius")?,
-            },
+            upright: Upright::from_object(upright)?,
             upper: ControlArm::from_object(part.object("Upper Control Arm")?)?,
             lower: ControlArm::from_object(part.object("Lower Control Arm")?)?,
             tierod_body,
@@ -205,9 +224,8 @@ impl DoubleSpec {
     }
 
     pub fn valid(&self) -> bool {
-        let u = self.upright;
         self.spindle.valid()
-            && valid_body(u.mass, u.com, u.inertia, u.radius)
+            && self.upright.valid()
             && self.tierod_body.is_none_or(|t| {
                 positive(&[t.mass, t.radius, t.inertia.x, t.inertia.y, t.inertia.z])
             })

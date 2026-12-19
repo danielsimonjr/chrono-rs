@@ -4,6 +4,9 @@ use crate::vehicle_json::Object;
 
 impl Spindle {
     pub(super) fn from_object(part: &Object) -> Option<Self> {
+        if part.contains("Products of Inertia") || part.contains("Moments of Inertia") {
+            return None;
+        }
         let spindle = Self {
             mass: part.number("Mass")?,
             com: part.vector("COM")?,
@@ -19,7 +22,10 @@ impl RigidAxleSpec {
     /// Read a Chrono rigid suspension or pinned axle. The spindle COM is
     /// specified on the left side in the suspension frame.
     pub fn from_json(text: &str) -> Option<Self> {
-        let part = Object::parse_nested(text)?;
+        Self::from_object(&Object::parse_suspension(text)?)
+    }
+
+    pub(crate) fn from_object(part: &Object) -> Option<Self> {
         let tube = match part.part()? {
             ("Suspension", "RigidSuspension") => None,
             ("Suspension", "RigidPinnedAxle") => {
@@ -56,6 +62,24 @@ mod tests {
         include_str!("../../../data/vehicle/articulated_chassis/ACV_RigidSuspension.json");
     const GATOR: &str =
         include_str!("../../../data/vehicle/gator/json/Gator_RigidSuspensionRear.json");
+
+    #[test]
+    fn standalone_and_manifest_loaders_accept_line_comments() {
+        use crate::wheeled::SuspensionSpec;
+        let rigid = format!("// chassis-mounted hubs\n{GENERIC}");
+        assert!(
+            matches!(SuspensionSpec::from_json(&rigid), Some(SuspensionSpec::Rigid(s)) if s == RigidAxleSpec::from_json(&rigid).unwrap())
+        );
+        let reduced = format!(
+            "// independent front axle\n{}",
+            include_str!(
+                "../../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json"
+            )
+        );
+        assert!(
+            matches!(SuspensionSpec::from_json(&reduced), Some(SuspensionSpec::Reduced(s)) if *s == crate::axle::ReducedSpec::from_json(&reduced).unwrap())
+        );
+    }
 
     #[test]
     fn rigid_suspensions_use_left_spindle_data() {

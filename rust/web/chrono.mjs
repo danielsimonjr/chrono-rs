@@ -1987,6 +1987,18 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         if (data.length === 23) {
             return { ...axle, rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
         }
+        if (data.length === 30 || data.length === 35) {
+            axle.springs = data.slice(12, 14);
+            axle.hinges = data.slice(14, 16);
+            axle.tierods = data.slice(16, 18);
+            if (data.length === 30) {
+                return { ...axle, lower: data.slice(18, 20), struts: data.slice(20, 22), balls: data.slice(22, 24),
+                    cylinders: data.slice(24, 26), universals: data.slice(26, 28), track: data[29] };
+            }
+            return { ...axle, upper: data.slice(18, 20), lateral: data.slice(20, 22), trailing: data.slice(22, 24),
+                balls: [data.slice(24, 27), data.slice(27, 30)],
+                universals: [data.slice(30, 32), data.slice(32, 34)], track: data[34] };
+        }
         const optionalPair = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
         const link = i => ({ body: data[i], universal: data[i + 1], ball: data[i + 2] });
         return { ...axle, upper: data.slice(12, 14), lower: data.slice(14, 16),
@@ -2039,7 +2051,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         const point = vector(location);
         check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
         const args = [chassis, ...point, spin[0], spin[1]];
-        if (kind === "reduced" || kind === "double") {
+        if (["reduced", "double", "strut", "multi"].includes(kind)) {
             args.push(steering === undefined ? -1 : index(steering, counts.bodies));
         }
         writeText(wasm, json);
@@ -2049,6 +2061,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             semi: [wasm.semi_axle_add, 17, 4],
             reduced: [wasm.reduced_axle_add, 23, 4],
             double: [wasm.double_axle_add, 39, 8],
+            strut: [wasm.strut_axle_add, 30, 8],
+            multi: [wasm.multi_axle_add, 35, 10],
         }[kind];
         check(add(...args) === size);
         const axle = axleHandles(Array.from(geometryResult(wasm, size)));
@@ -2185,6 +2199,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addReducedAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "reduced", steering);
+        },
+        addMacPhersonStrut(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            return installAxle(chassis, json, location, spin, "strut", steering);
+        },
+        addMultiLink(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            return installAxle(chassis, json, location, spin, "multi", steering);
         },
         addDoubleWishbone(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "double", steering);

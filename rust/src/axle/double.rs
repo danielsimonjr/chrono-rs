@@ -49,11 +49,11 @@ pub struct DoubleAxle {
 }
 
 #[derive(Clone, Copy)]
-struct ArmAssembly {
-    body: usize,
-    hinge: Option<usize>,
+pub(super) struct ArmAssembly {
+    pub(super) body: usize,
+    pub(super) hinge: Option<usize>,
     bushing: Option<usize>,
-    ball: usize,
+    pub(super) ball: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -119,7 +119,7 @@ impl TierodSpec {
 }
 
 impl ControlArm {
-    fn install(
+    pub(super) fn install(
         &self,
         mount: &Mount<'_>,
         trial: &mut System,

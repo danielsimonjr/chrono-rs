@@ -85,6 +85,8 @@ jobs:
           (cd .. && cargo run --locked --example double_wishbone -- double-wishbone.bin double-wishbone.csv)
           node three-link.mjs chrono_rs.wasm ../three-link.bin > ../three-link.csv
           (cd .. && cargo run --locked --example three_link -- three-link.bin three-link.csv)
+          node independent.mjs chrono_rs.wasm ../independent.bin > ../independent.csv
+          (cd .. && cargo run --locked --example independent -- independent.bin independent.csv)
           node polaris.mjs chrono_rs.wasm ../polaris.bin > ../polaris.csv
           (cd .. && cargo run --locked --example polaris -- polaris.bin polaris.csv)
           node pivots.mjs > ../pivots.csv

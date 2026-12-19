@@ -5,8 +5,8 @@
 use crate::{
     antiroll::{AntirollBar, AntirollBarSpec},
     axle::{
-        DoubleAxle, DoubleSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec, SemiAxle,
-        SemiSpec, ThreeLinkAxle, ThreeLinkSpec,
+        DoubleAxle, DoubleSpec, MultiLinkAxle, MultiLinkSpec, ReducedAxle, ReducedSpec, RigidAxle,
+        RigidAxleSpec, SemiAxle, SemiSpec, StrutAxle, StrutSpec, ThreeLinkAxle, ThreeLinkSpec,
     },
     brake::{BrakeSpec, ShaftBrake, SimpleBrakeSpec},
     chassis::{Chassis, ChassisSpec, ConnectorSpec},
@@ -63,6 +63,8 @@ pub enum SuspensionSpec {
     Rigid(RigidAxleSpec),
     Reduced(Box<ReducedSpec>),
     Double(Box<DoubleSpec>),
+    Strut(Box<StrutSpec>),
+    Multi(Box<MultiLinkSpec>),
     Three(Box<ThreeLinkSpec>),
     Semi(Box<SemiSpec>),
 }
@@ -132,6 +134,8 @@ pub enum Axle {
     Rigid(RigidAxle),
     Reduced(Box<ReducedAxle>),
     Double(Box<DoubleAxle>),
+    Strut(Box<StrutAxle>),
+    Multi(Box<MultiLinkAxle>),
     Three(Box<ThreeLinkAxle>),
     Semi(Box<SemiAxle>),
 }
@@ -143,6 +147,8 @@ impl Axle {
             Self::Rigid(_) => None,
             Self::Reduced(a) => Some(a.uprights),
             Self::Double(a) => Some(a.lower),
+            Self::Strut(a) => Some(a.lower),
+            Self::Multi(a) => Some(a.trailing),
             Self::Three(a) => Some(a.arms),
             Self::Semi(a) => Some(a.arms),
         }
@@ -153,6 +159,8 @@ impl Axle {
             Self::Rigid(a) => a.spindles,
             Self::Reduced(a) => a.spindles,
             Self::Double(a) => a.spindles,
+            Self::Strut(a) => a.spindles,
+            Self::Multi(a) => a.spindles,
             Self::Three(a) => a.spindles,
             Self::Semi(a) => a.spindles,
         }
@@ -163,6 +171,8 @@ impl Axle {
             Self::Rigid(a) => a.hubs,
             Self::Reduced(a) => a.hubs,
             Self::Double(a) => a.hubs,
+            Self::Strut(a) => a.hubs,
+            Self::Multi(a) => a.hubs,
             Self::Three(a) => a.hubs,
             Self::Semi(a) => a.hubs,
         }
@@ -173,6 +183,8 @@ impl Axle {
             Self::Rigid(a) => a.shafts,
             Self::Reduced(a) => a.shafts,
             Self::Double(a) => a.shafts,
+            Self::Strut(a) => a.shafts,
+            Self::Multi(a) => a.shafts,
             Self::Three(a) => a.shafts,
             Self::Semi(a) => a.shafts,
         }
@@ -426,6 +438,24 @@ impl<D, B> VehicleDefinition<D, B> {
                     link,
                 )?)),
                 SuspensionSpec::Double(s) => Axle::Double(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                    link,
+                )?)),
+                SuspensionSpec::Strut(s) => Axle::Strut(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                    link,
+                )?)),
+                SuspensionSpec::Multi(s) => Axle::Multi(Box::new(s.install(
                     &mut scene,
                     &mut shafts,
                     &mut links,

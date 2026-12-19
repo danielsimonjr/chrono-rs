@@ -94,7 +94,7 @@ impl SemiSpec {
             let spindle_rotation = rotation
                 * Quat::from_axis_angle(Vec3::Z, -side * self.toe)
                 * Quat::from_axis_angle(Vec3::X, -side * self.camber);
-            let hub = mount.add_hub(&mut trial, arm, side, spindle_rotation, speed)?;
+            let hub = mount.add_hub(&mut trial, arm, side, spindle_rotation, speed, -1.)?;
             let center = base.point_to_world(local((a.outer + a.inner) * 0.5));
             let hinge = trial.joints.len();
             let pivot = Joint::revolute(chassis, arm, center, axis, trial.bodies())?;

@@ -106,7 +106,7 @@ impl ThreeLinkSpec {
             let rotation = base.frame().rotation
                 * Quat::from_axis_angle(Vec3::Z, -side * self.toe)
                 * Quat::from_axis_angle(Vec3::X, -side * self.camber);
-            let hub = mount.add_hub(&mut trial, arm, side, rotation, speed)?;
+            let hub = mount.add_hub(&mut trial, arm, side, rotation, speed, -1.)?;
             let mut ball = |support, anchor| {
                 let id = trial.joints.len();
                 let joint = Joint::spherical(support, arm, point(anchor), trial.bodies())?;
