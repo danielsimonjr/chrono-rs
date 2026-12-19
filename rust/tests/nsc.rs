@@ -256,3 +256,38 @@ fn rolling_ball_slows_without_slip() {
     near(body.angular_velocity, speed * Vec3::Y);
     near(body.velocity, arm * speed * Vec3::X);
 }
+
+#[test]
+fn coupled_solver_matches_chrono_angular_projection() {
+    // The last row records Chrono's zero-spin behavior when rolling rows
+    // are active. The default solver instead leaves that spin unchanged.
+    let j = (1. + 0.125 * 3.) / (0.5 + 0.125 * 0.125 / 0.2);
+    for (omega, spinning, impulse, final_speed) in [
+        (3., 0.125, j, 3. - j * 0.125 / 0.2),
+        (0.5, 0.125, 2., 0.),
+        (0.5, 0., 2., 0.),
+    ] {
+        let mut world = system(Vec3::ZERO, 0., 0.);
+        world.joint_solver = chrono_rs::joints::Solver::BarzilaiBorweinContact;
+        let q = incline(&mut world, 0.43);
+        let n = q.rotate(Vec3::Z);
+        let resistance = ContactResistance {
+            rolling: 0.125,
+            spinning,
+        };
+        world.body_mut(0).unwrap().resistance = resistance;
+        let mut ball = sphere(2., n * 0.499);
+        ball.inertia = Vec3::new(0.2, 0.2, 0.2);
+        ball.velocity = -n;
+        ball.angular_velocity = n * omega;
+        ball.resistance = resistance;
+        let id = world.add_body(ball);
+        world.step(0.01).unwrap();
+        let body = world.body(id).unwrap();
+        near(body.velocity, n * (impulse / 2. - 1.));
+        near(body.angular_velocity, n * final_speed);
+        let load = world.contact_load(id).unwrap();
+        near(load.force * 0.01, n * impulse);
+        near(load.torque * 0.01, n * (0.2 * (final_speed - omega)));
+    }
+}

@@ -138,10 +138,12 @@ The rebound check runs five restitution settings with each force law at Bullet's
 
 Run `bash src/tests/rust/nsc-resistance.sh build out/resistance dist-runtime` with the same C++ build. The reference uses ChSystemNSC with Bullet and unpreconditioned Barzilai–Borwein. It reads contact couples via ReportAllContacts. The C++ body torque getter sums force moments only. Rust includes direct couples in contact loads.
 
-The 84 impacts cover three coordinate axes, both body orders, fixed supports and mobile pairs. Each implementation is checked against its own expected result where projection rules differ.
+The 84 impacts cover three coordinate axes, both body orders, fixed supports and mobile pairs. With `setJointSolver("bb-contact")`, all 84 cases agree with C++ to within 3.38 × 10⁻¹² N s in linear impulse, 1.88 × 10⁻¹⁰ N m s in angular impulse and 9.38 × 10⁻¹⁰ rad/s in angular velocity. These impacts have no sliding friction, gravity, restitution or penetration recovery. They do not establish convergence for mixed friction on a stack.
+
+The same script also checks the default fixed-normal projection against its own analytical predictions.
 
 - In 48 control and unsaturated cases, angular velocity differed by less than 9.32 × 10⁻¹⁰ rad/s and angular impulse by less than 1.87 × 10⁻¹⁰ N m s.
 - In 24 saturated cases the C++ coupled projection increased normal impulse to 2.378378 N s and angular impulse magnitude to 0.297297 N m s. Rust projects at a fixed normal impulse of 2 N s and limits angular impulse to 0.25 N m s. Final angular speeds were 1.513514 and 1.75 rad/s respectively.
 - In 12 cases with rolling enabled and the spinning coefficient zero, C++ arrested spin. Rust treats zero as disabled and preserved the initial 0.5 rad/s.
 
-Open work includes the C++ coupled projection, implicit stiff contact, NSC compliance and adhesion, and broader full-system comparisons.
+Open work includes sliding and angular friction together in sustained contacts, implicit stiff contact, NSC compliance and adhesion, and broader full-system comparisons.

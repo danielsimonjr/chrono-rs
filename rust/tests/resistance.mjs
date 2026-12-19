@@ -95,3 +95,30 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         assert.deepEqual(copy.checkpoint(), sim.checkpoint());
     }
 }
+
+// In coupled mode Chrono's torque projection changes the normal impulse.
+// With μ = 1/8, J = (closing_speed + μ ω) / (1/m + μ²/I).
+for (const create of [createSystem, createShaftCoupledSystem]) {
+    const sim = await create(module, [0, 0, 0]);
+    const world = sim.world ?? sim;
+    sim.train?.addShaft({ inertia: 1 });
+    world.setNsc({ friction: 0, recovery: 0 });
+    const a = world.addBody({ fixed: true, radius: 0.5 });
+    const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.999] });
+    world.setInertia(b, [0.2, 0.2, 0.2]);
+    world.setVelocity(b, [0, 0, -1]);
+    world.setAngularVelocity(b, [0, 0, 3]);
+    const mu = 1 / 8;
+    for (const id of [a, b]) world.setContactResistance(id, { spinning: mu, rolling: mu });
+    world.setJointSolver("bb-contact");
+    const copy = await create(module);
+    copy.restore(sim.checkpoint());
+    const J = (1 + mu * 3) / (0.5 + mu * mu / 0.2);
+    for (const instance of [sim, copy]) {
+        instance.step(dt);
+        const body = (instance.world ?? instance).state(b);
+        near3(body.velocity, [0, 0, J / 2 - 1]);
+        near3(body.angularVelocity, [0, 0, 3 - mu * J / 0.2]);
+    }
+    assert.deepEqual(copy.checkpoint(), sim.checkpoint());
+}

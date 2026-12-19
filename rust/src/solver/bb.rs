@@ -36,12 +36,89 @@ impl Bb {
         free_velocity: &[f64],
         constraints: &mut [Constraint],
     ) -> Result<Solution, SolveError> {
+        let count = constraints.len();
+        self.iterate(inverse_mass, free_velocity, constraints, count, &[])
+    }
+
+    /// Use the unscaled impulse metric for coupled friction cones. Scaling
+    /// components separately would change the slope of each cone.
+    pub(crate) fn solve_contacts(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+    ) -> Result<Solution, SolveError> {
+        let mut offset = joint_rows;
+        if offset > constraints.len() {
+            return Err(SolveError::InvalidSettings);
+        }
+        for &[slide, roll, spin] in friction {
+            let size = if roll > 0. || spin > 0. { 6 } else { 3 };
+            if [slide, roll, spin]
+                .iter()
+                .any(|v| !v.is_finite() || *v < 0.)
+                || constraints.len() - offset < size
+            {
+                return Err(SolveError::InvalidSettings);
+            }
+            for (i, c) in constraints[offset..offset + size].iter().enumerate() {
+                let lower = if i == 0 { 0. } else { f64::NEG_INFINITY };
+                if c.lower != lower || c.upper != f64::INFINITY {
+                    return Err(SolveError::InvalidConstraint(offset + i));
+                }
+            }
+            offset += size;
+        }
+        if offset != constraints.len() {
+            return Err(SolveError::InvalidSettings);
+        }
+        let solver = Self {
+            precondition: false,
+            ..*self
+        };
+        solver.iterate(
+            inverse_mass,
+            free_velocity,
+            constraints,
+            joint_rows,
+            friction,
+        )
+    }
+
+    fn iterate(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+    ) -> Result<Solution, SolveError> {
         if self.max_iterations == 0 || !self.tolerance.is_finite() || self.tolerance < 0.0 {
             return Err(SolveError::InvalidSettings);
         }
         let InitialState { mut velocity, rows } =
             initialize(inverse_mass, free_velocity, constraints, self.warm_start)?;
         let (diagonal, mut lambda): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        let project_contacts = |values: &mut [f64]| {
+            if !friction.is_empty() {
+                super::cone::project(&mut values[joint_rows..], friction)?;
+            }
+            Ok::<_, SolveError>(())
+        };
+        if self.warm_start && !friction.is_empty() {
+            // initialize projects scalar bounds. The cone must see the
+            // original normal together with its tangent and torque guesses.
+            for (x, c) in lambda.iter_mut().zip(constraints.iter()).skip(joint_rows) {
+                *x = c.lambda;
+            }
+            project_contacts(&mut lambda)?;
+            velocity.copy_from_slice(free_velocity);
+            for (c, &impulse) in constraints.iter().zip(&lambda) {
+                c.increment(&mut velocity, inverse_mass, impulse)?;
+            }
+        }
         let mut best = lambda.clone();
         let mut max_violation = f64::INFINITY;
         let mut iterations = 0;
@@ -58,7 +135,17 @@ impl Bb {
             let mut violation = 0.0_f64;
             for (i, c) in constraints.iter().enumerate() {
                 gradient[i] = c.residual(&velocity, lambda[i])?;
-                violation = violation.max(c.violation(gradient[i], diagonal[i], lambda[i]));
+                if i < joint_rows {
+                    violation = violation.max(c.violation(gradient[i], diagonal[i], lambda[i]));
+                } else {
+                    direction[i] = finite(lambda[i] - gradient[i])?;
+                }
+            }
+            // Saturated friction can leave nonzero normal and angular
+            // velocities. Measure the coupled fixed point, not each row.
+            project_contacts(&mut direction)?;
+            for i in joint_rows..lambda.len() {
+                violation = violation.max(finite(direction[i] - lambda[i])?.abs());
             }
             if violation < max_violation {
                 max_violation = violation;
@@ -74,7 +161,15 @@ impl Bb {
             let mut d_metric_d = 0.0;
             for (i, c) in constraints.iter().enumerate() {
                 let trial = finite(lambda[i] - alpha * gradient[i] / metric(i))?;
-                let d = c.project(trial) - lambda[i];
+                direction[i] = if i < joint_rows {
+                    c.project(trial)
+                } else {
+                    trial
+                };
+            }
+            project_contacts(&mut direction)?;
+            for (i, c) in constraints.iter().enumerate() {
+                let d = finite(direction[i] - lambda[i])?;
                 direction[i] = d;
                 c.increment(&mut delta_v, inverse_mass, d)?;
                 slope += d * gradient[i];
@@ -110,7 +205,13 @@ impl Bb {
             // accumulating drift when an impulse lands exactly at a bound.
             velocity.copy_from_slice(free_velocity);
             for (i, c) in constraints.iter().enumerate() {
-                lambda[i] = c.project(finite(lambda[i] + step * direction[i])?);
+                let trial = finite(lambda[i] + step * direction[i])?;
+                // Contact endpoints were already projected as a block.
+                lambda[i] = if i < joint_rows {
+                    c.project(trial)
+                } else {
+                    trial
+                };
                 c.increment(&mut velocity, inverse_mass, lambda[i])?;
             }
             alpha = if iterations % 2 == 0 {
@@ -224,5 +325,82 @@ mod tests {
         assert_eq!(result.max_violation, 1.0);
         assert_eq!(result.velocity, [1.0]);
         assert_eq!(rows[0].lambda, 0.0);
+    }
+
+    fn spin_contact() -> Vec<Constraint> {
+        let mut rows = vec![Constraint::unilateral(vec![(0, 1.)], 0.)];
+        rows.extend((1..6).map(|i| Constraint::bilateral(vec![(i, 1.)], 0.)));
+        rows
+    }
+
+    #[test]
+    fn sticking_and_saturated_spin_share_the_normal_impulse() {
+        // Body mass 2 kg, I=0.2 kg m². In saturation S=-mu*N and
+        // stationarity along the cone generator gives
+        // (1/m + mu²/I) N = -v_n + mu*omega.
+        let mu = 0.125;
+        for (omega, normal, spin) in [
+            (0.5, 2., -0.1),
+            (2., 1.25 / 0.578125, -mu * 1.25 / 0.578125),
+        ] {
+            let mut rows = spin_contact();
+            let result = Bb {
+                max_iterations: 200,
+                ..Bb::default()
+            }
+            .solve_contacts(
+                &[0.5, 0.5, 0.5, 5., 5., 5.],
+                &[-1., 0., 0., omega, 0., 0.],
+                &mut rows,
+                0,
+                &[[0., 0., mu]],
+            )
+            .unwrap();
+            assert!(result.converged, "{result:?}");
+            assert!((rows[0].lambda - normal).abs() < 1e-9);
+            assert!((rows[3].lambda - spin).abs() < 1e-9);
+            assert!((result.velocity[0] - (-1. + 0.5 * normal)).abs() < 1e-9);
+            assert!((result.velocity[3] - (omega + 5. * spin)).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn warm_start_projects_only_contacts_and_respects_joint_bounds() {
+        let mut rows = vec![Constraint::bounded(vec![(0, 1.)], 0., -2., 2.)];
+        rows.push(Constraint::unilateral(vec![(1, 1.)], 0.));
+        rows.extend((2..4).map(|i| Constraint::bilateral(vec![(i, 1.)], 0.)));
+        rows[0].lambda = -5.;
+        rows[1].lambda = 1.;
+        rows[2].lambda = -3.;
+        // Projecting the warm guess (1,-3,0) at unit friction gives (2,-2,0).
+        let result = Bb {
+            warm_start: true,
+            ..Bb::default()
+        }
+        .solve_contacts(&[1.; 4], &[3., -1., 3., 0.], &mut rows, 1, &[[1., 0., 0.]])
+        .unwrap();
+        assert_eq!(result.iterations, 0);
+        assert_eq!(result.velocity, [1., 1., 1., 0.]);
+    }
+
+    #[test]
+    fn invalid_contact_layout_and_nonfinite_trials_preserve_multipliers() {
+        let mut rows = spin_contact();
+        rows[2].lambda = 7.;
+        for (joint_rows, mu) in [
+            (7, [0.; 3]),
+            (0, [0.; 3]),
+            (0, [1., -1., 0.]),
+            (0, [0., 0., f64::NAN]),
+        ] {
+            assert!(Bb::default()
+                .solve_contacts(&[1.; 6], &[0.; 6], &mut rows, joint_rows, &[mu])
+                .is_err());
+        }
+        rows[3].bias = f64::MAX;
+        assert!(Bb::default()
+            .solve_contacts(&[1.; 6], &[f64::MAX; 6], &mut rows, 0, &[[0., 0., 1.]])
+            .is_err());
+        assert_eq!(rows[2].lambda, 7.);
     }
 }

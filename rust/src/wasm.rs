@@ -300,6 +300,11 @@ mod wheel;
 mod wheeled;
 
 #[no_mangle]
+pub extern "C" fn set_bb_contact_solver() {
+    WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::BarzilaiBorweinContact);
+}
+
+#[no_mangle]
 pub extern "C" fn set_solver(bb: bool) {
     use crate::joints::Solver;
     WORLD.with_borrow_mut(|s| {

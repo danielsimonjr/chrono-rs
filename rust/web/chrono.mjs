@@ -419,6 +419,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             };
         },
         setJointSolver(name) {
+            if (name === "bb-contact") {
+                check(typeof wasm.set_bb_contact_solver === "function");
+                wasm.set_bb_contact_solver();
+                return;
+            }
             check(["psor", "bb"].includes(name));
             wasm.set_solver(name === "bb");
         },

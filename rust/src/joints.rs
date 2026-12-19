@@ -249,6 +249,8 @@ pub enum Solver {
     #[default]
     Psor,
     BarzilaiBorwein,
+    /// Also solve non-smooth contacts with Chrono's coupled cone projection.
+    BarzilaiBorweinContact,
 }
 
 fn components(base: usize, n: Vec3) -> [(usize, f64); 3] {
@@ -529,15 +531,25 @@ pub(crate) fn project(
                 &mut constraints,
             )?);
         }
-        crate::solver::coulomb::solve_resistance(
-            &inv,
-            &free,
-            &mut constraints,
-            contact_start,
-            &friction,
-            1e-9,
-            4096,
-        )
+        if solver == Solver::BarzilaiBorweinContact {
+            Bb {
+                tolerance: 1e-9,
+                max_iterations: 4096,
+                precondition: false,
+                warm_start: false,
+            }
+            .solve_contacts(&inv, &free, &mut constraints, contact_start, &friction)
+        } else {
+            crate::solver::coulomb::solve_resistance(
+                &inv,
+                &free,
+                &mut constraints,
+                contact_start,
+                &friction,
+                1e-9,
+                4096,
+            )
+        }
     } else if constraints.is_empty() {
         return Ok(reactions);
     } else {
@@ -550,7 +562,7 @@ pub(crate) fn project(
                 ..Psor::default()
             }
             .solve(&inv, &free, &mut constraints),
-            Solver::BarzilaiBorwein => Bb {
+            Solver::BarzilaiBorwein | Solver::BarzilaiBorweinContact => Bb {
                 tolerance: VELOCITY_TOLERANCE,
                 max_iterations: 256,
                 ..Bb::default()

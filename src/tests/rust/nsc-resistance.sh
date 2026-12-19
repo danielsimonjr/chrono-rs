@@ -10,6 +10,8 @@
 # One sphere against a fixed box or two equal spheres in symmetric impact.
 # Contact couples reported via ReportAllContacts, since ChBody::GetContactTorque
 # sums force moments only. Cases use all coordinate axes in both body orders.
+# comparison.csv includes both the default Wasm projection and bb-contact.
+# J and T are the magnitudes of the linear and angular impulses on the sphere.
 set -euo pipefail
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
@@ -154,7 +156,9 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const [file,dir]=process.argv.slice(2);
 const api=dir?await import(pathToFileURL(resolve(dir,'chrono.mjs'))):null;
-const world=api?await api.createSystem(readFileSync(resolve(dir,'chrono_rs.wasm'))):null;
+const module=api?await WebAssembly.compile(readFileSync(resolve(dir,'chrono_rs.wasm'))):null;
+const standard=api?await api.createSystem(module):null;
+const bbContact=api?await api.createSystem(module):null;
 const dt=.01,mass=2,inertia=.2,gap=-1/512;
 const zero=[0,0,0],scale=(a,s)=>a.map(x=>x*s),norm=a=>Math.hypot(...a);
 const add=(a,b)=>a.map((x,i)=>x+b[i]);
@@ -170,21 +174,21 @@ function check(group,a,b) {
 // speeds and inverse masses, leaving the same solution as a static wall.
 // For one saturated angular mode, C++ couples the normal and angular
 // impulses in ChConstraintRollingNormal::Project. The BB solution minimizes
-// J²/(2m) + T²/(2I) - J - |w|T along T = mu*J. Wasm keeps J fixed.
-function predicted(name,normal,w,rolling,spinning,cpp) {
+// J²/(2m) + T²/(2I) - J - |w|T along T = mu*J. The default Wasm solver keeps J fixed.
+function predicted(name,normal,w,rolling,spinning,coupled) {
     const speed=norm(w);
     const limited=name.endsWith('-limit');
     const mu=name==='roll-limit'?rolling:spinning;
-    const j=cpp&&limited?(1+mu*speed)/(1/mass+mu*mu/inertia):mass;
+    const j=coupled&&limited?(1+mu*speed)/(1/mass+mu*mu/inertia):mass;
     // When rolling is enabled but spinning is zero the C++ projection
-    // skips its spin branch, leaving that row unconstrained. Wasm
-    // independently disables spin resistance for a zero coefficient.
-    const disabled=name==='disabled'||(!cpp&&name==='zero-spin');
+    // skips its spin branch, leaving that row unconstrained. bb-contact
+    // preserves this behavior. The default solver disables spin resistance.
+    const disabled=name==='disabled'||(!coupled&&name==='zero-spin');
     const factor=disabled?0:limited?mu*j/speed:inertia;
     const impulse=scale(normal,j),couple=scale(w,-factor);
     return {impulse,couple,v:scale(normal,j/mass-1),omega:add(w,scale(couple,1/inertia))};
 }
-function run(normal,pair,reverse,w,rolling,spinning) {
+function run(world,normal,pair,reverse,w,rolling,spinning) {
     world.reset();
     world.setNsc({friction:0,restitution:0,recovery:0,maxRecoverySpeed:0});
     const ids=[];
@@ -206,6 +210,7 @@ function run(normal,pair,reverse,w,rolling,spinning) {
     const hits=world.contacts();
     assert.equal(hits.length,1);
     assert(Math.abs(hits[0].depth-gap)<1e-12);
+    if (world===bbContact) world.setJointSolver('bb-contact');
     world.step(dt);
     const [a,b]=ids.map(id=>world.state(id));
     const [fa,fb]=ids.map(id=>world.contactLoad(id));
@@ -216,8 +221,8 @@ function run(normal,pair,reverse,w,rolling,spinning) {
 }
 const rows=readFileSync(file,'utf8').trim().split('\n').slice(1);
 assert.equal(rows.length,84);
-console.log('case,axis,pair,reverse,J_cpp,T_cpp,omega_cpp,J_wasm,T_wasm,omega_wasm,delta_J,delta_T,delta_omega');
-let matched=0,limited=0,zeroSpin=0;
+console.log('case,axis,pair,reverse,J_cpp,T_cpp,omega_cpp,J_wasm,T_wasm,omega_wasm,delta_J,delta_T,delta_omega,J_bb,T_bb,omega_bb,bb_delta_J,bb_delta_T,bb_delta_omega');
+let matched=0,limited=0,zeroSpin=0,bbMatched=0;
 for(const row of rows) {
     const [name,...rest]=row.split(',');
     const values=rest.map(Number);
@@ -228,18 +233,23 @@ for(const row of rows) {
     const normal=zero.map((_,i)=>Number(i===axis)),w=vector(5);
     const cpp={impulse:vector(8),couple:vector(11),v:vector(14),omega:vector(17),otherV:vector(20),otherOmega:vector(23)};
     check('cachedBodyTorque',vector(26),zero);
-    const wasm=world?run(normal,pair,reverse,w,rolling,spinning):null;
-    for(const [group,data] of [['cpp',cpp],['wasm',wasm]]) {
+    const simulate=system=>system?run(system,normal,pair,reverse,w,rolling,spinning):null;
+    const wasm=simulate(standard),bb=simulate(bbContact);
+    for(const [group,data] of [['cpp',cpp],['wasm',wasm],['bb',bb]]) {
         if (!data) continue;
-        const target=predicted(name,normal,w,rolling,spinning,group==='cpp');
+        const target=predicted(name,normal,w,rolling,spinning,group!=='wasm');
         for(const key of Object.keys(target)) check(group+'_'+key,data[key],target[key]);
         check(group+'_otherV',data.otherV,scale(target.v,-pair));
         check(group+'_otherOmega',data.otherOmega,scale(target.omega,-pair));
     }
     const record=[name,axis,pair,reverse,norm(cpp.impulse),norm(cpp.couple),norm(cpp.omega)];
     if (wasm) {
-        record.push(norm(wasm.impulse),norm(wasm.couple),norm(wasm.omega),
-                    error(cpp.impulse,wasm.impulse),error(cpp.couple,wasm.couple),error(cpp.omega,wasm.omega));
+        for(const result of [wasm,bb]) {
+            record.push(norm(result.impulse),norm(result.couple),norm(result.omega),
+                        error(cpp.impulse,result.impulse),error(cpp.couple,result.couple),error(cpp.omega,result.omega));
+        }
+        for(const key of Object.keys(cpp)) check('bb_agreement_'+key,cpp[key],bb[key]);
+        bbMatched++;
         if (name.endsWith('-limit')) {
             limited++;
             assert(norm(cpp.impulse)>norm(wasm.impulse));
@@ -251,9 +261,9 @@ for(const row of rows) {
             matched++;
             for(const key of Object.keys(cpp)) check('agreement_'+key,cpp[key],wasm[key]);
         }
-    } else record.push(...Array(6).fill(''));
+    } else record.push(...Array(12).fill(''));
     console.log(record.join(','));
 }
-if(world) assert.deepEqual([matched,limited,zeroSpin],[48,24,12]);
-console.error({checked:rows.length,matched,limited,zeroSpin,maxima});
+if(api) assert.deepEqual([matched,limited,zeroSpin,bbMatched],[48,24,12,84]);
+console.error({checked:rows.length,matched,limited,zeroSpin,bbMatched,maxima});
 JS

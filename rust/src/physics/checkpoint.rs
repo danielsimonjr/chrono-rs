@@ -408,6 +408,7 @@ impl System {
         w.u8(match self.joint_solver {
             Solver::Psor => 0,
             Solver::BarzilaiBorwein => 1,
+            Solver::BarzilaiBorweinContact => 2,
         })?;
         w.usize(self.bodies.len())?;
         for body in &self.bodies {
@@ -609,6 +610,7 @@ impl System {
         system.joint_solver = match r.u8()? {
             0 => Solver::Psor,
             1 => Solver::BarzilaiBorwein,
+            2 => Solver::BarzilaiBorweinContact,
             _ => return None,
         };
 
