@@ -865,3 +865,53 @@ for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {
     assert.equal(wasm.body_set_fixed(1, 0), 0);
     assert.equal(wasm.body_set_fixed(0, 0), 1);
 }
+
+// Fixed compounds keep dispatcher slots even while neither body can move.
+// Child IDs encode the two face indices in ascending body ID order.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    const mesh = {
+        vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+        triangles: [[0, 1, 2], [1, 3, 2]], sweepRadius: 1 / 32,
+    };
+    for (let i = 0; i < 3; i++) {
+        const id = world.addBody({ mesh, position: [0, 0, i / 64], fixed: true });
+        world.setCollisionEnvelope(id, 0);
+    }
+    function checkCompoundOrder(pairs) {
+        checkProxyOrder(world, "MD01", pairs);
+        const bytes = Buffer.from(world.checkpoint());
+        const at = bytes.indexOf("MD02");
+        assert.ok(at >= 0);
+        const expected = pairs.flatMap(([a, b]) => [3, 1, 2, 0].map(child => [a, b, child]));
+        assert.equal(bytes.readUInt32LE(at + 4), expected.length);
+        const slots = expected.map((_, i) => {
+            const start = at + 8 + 9 * i;
+            return [bytes.readUInt32LE(start), bytes.readUInt32LE(start + 4), bytes[start + 8]];
+        });
+        assert.deepEqual(slots, expected);
+    }
+    world.step(1 / 256);
+    assert.equal(world.contacts().length, 0);
+    checkCompoundOrder([[0, 1], [1, 2], [0, 2]]);
+    world.setFixed(2, false);
+    const released = [[0, 1], [2, 1], [2, 0]];
+    checkCompoundOrder(released);
+    const oneMoving = world.checkpoint();
+    const checkHits = pairs => assert.deepEqual(world.contacts().map(h => [h.a, h.b]),
+        pairs.flatMap(pair => Array(6).fill(pair)));
+    checkHits([[2, 1], [2, 0]]);
+    // Keep poses unchanged across the remaining C++ collision passes.
+    world.setFixed(0, false);
+    checkCompoundOrder([[0, 1], [2, 1], [2, 0]]);
+    checkHits([[1, 0], [2, 1], [2, 0]]);
+    world.setFixed(1, false);
+    checkCompoundOrder([[1, 0], [2, 1], [2, 0]]);
+    checkHits([[1, 0], [2, 1], [2, 0]]);
+    world.restore(oneMoving);
+    world.step(1 / 256);
+    checkCompoundOrder(released);
+}

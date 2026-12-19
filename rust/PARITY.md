@@ -599,9 +599,21 @@ with `SetFixed(false)` preserves all three slots. Rust updates the lookup
 keys in place when it splits fixed and moving pairs. After the first
 release the active keys are (2, 1), (2, 0). A fresh tree query would
 reverse them. Native tests checkpoint each transition before stepping,
-and the Wasm test verifies the first release and restore. This probe
-checks proxy order only. Child manifold history for compounds that
-were initially both fixed remains unverified.
+and the Wasm test verifies the first release and restore. The single-face
+probe checks proxy order only.
+
+The compound probe uses three fixed unit squares with two faces each,
+spaced 1/64 m apart with a 1/32 m sweep and no envelope. Bullet retains
+12 child manifolds across all three releases. Each pair holds 1, 0, 2
+and 3 points in face-pair order (1,1), (0,1), (1,0), (0,0). The empty
+slot matters for later dispatch. Native Rust checks the cached point
+counts and both ports check the slots through the first release.
+Wasm also checks all three releases at unchanged poses, reporting
+12 contacts on the first release and 18 on each subsequent release.
+Fixed pairs contribute no solver hits. In scalar BB scenes with compound
+meshes, `MD01` can now reference fixed pairs in `MT02` or `MT03`.
+Readers that require every dispatcher pair in a moving proxy section
+reject those checkpoints.
 
 ### Starting with two mesh bodies
 

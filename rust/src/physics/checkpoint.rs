@@ -551,12 +551,12 @@ fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
     let bodies = &system.bodies;
     let prior = &system.sweep.mesh_order;
     let retained;
-    let source = if let Some(tree) = system
+    let tree = system
         .sweep
         .mesh_tree
         .as_ref()
-        .filter(|t| t.compatible(bodies) || t.can_extend(bodies))
-    {
+        .filter(|t| t.compatible(bodies) || t.can_extend(bodies));
+    let source = if let Some(tree) = tree {
         retained = tree.retained_pairs(bodies, prior).collect::<Vec<_>>();
         &retained
     } else {
@@ -572,7 +572,12 @@ fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
     // MD01 preserves dispatcher slots independently of proxy order. Even
     // direct pairs can change slots in a scene containing a compound.
     if !system.sweep.dispatch_order.is_empty() && system.bodies.iter().any(|b| order_faces(b) > 1) {
-        let live: std::collections::BTreeSet<_> = pairs.collect();
+        // Fixed proxy slots live in the tree section, separate from MP.
+        let live: std::collections::BTreeSet<_> = if tree.is_some() {
+            source.iter().copied().collect()
+        } else {
+            pairs.collect()
+        };
         let slots = system
             .sweep
             .dispatch_order
@@ -641,10 +646,16 @@ fn read_mesh_order(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opt
     (order_tag(&system.bodies, pairs.iter().copied()) == tag).then_some(())
 }
 
-fn read_dispatch_order(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+fn read_dispatch_order(
+    r: &mut Reader<'_>,
+    system: &mut System,
+    pending: &mut std::collections::BTreeSet<(usize, usize)>,
+) -> Option<()> {
     let count = r.count(2 * 4)?;
+    let fixed = system.bodies.iter().filter(|b| b.fixed).count() as u64;
+    let limit = (fixed * fixed.saturating_sub(1) / 2).min(MeshTree::MAX_FIXED_SLOTS as u64);
     if count == 0
-        || count > system.sweep.mesh_order.len()
+        || count > system.sweep.mesh_order.len().checked_add(limit as usize)?
         || !system.bodies.iter().any(|b| order_faces(b) > 1)
     {
         return None;
@@ -655,7 +666,17 @@ fn read_dispatch_order(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
     for _ in 0..count {
         let pair = (r.usize()?, r.usize()?);
         if !available.remove(&pair) {
-            return None;
+            // Fixed proxies follow MD01. Validate IDs before reading any
+            // child slots, then require membership in the restored tree.
+            let (a, b) = pair;
+            if a >= b
+                || !system.bodies.get(a)?.fixed
+                || !system.bodies.get(b)?.fixed
+                || pending.len() >= limit as usize
+                || !pending.insert(pair)
+            {
+                return None;
+            }
         }
         system.sweep.dispatch_order.push(pair);
     }
@@ -1620,6 +1641,7 @@ impl System {
             PARTIAL_MESH_TREE_TAG,
         ]
         .into_iter();
+        let mut pending_fixed = std::collections::BTreeSet::new();
         while !r.done() {
             let tag = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
             // Consume through the matching tag. Sections are optional, but
@@ -1892,7 +1914,7 @@ impl System {
                 | MOVING_MESH_ORDER_TAG
                 | COMPOUND_MESH_ORDER_TAG
                 | LARGE_MESH_ORDER_TAG => read_mesh_order(&mut r, &mut system, tag)?,
-                DISPATCH_ORDER_TAG => read_dispatch_order(&mut r, &mut system)?,
+                DISPATCH_ORDER_TAG => read_dispatch_order(&mut r, &mut system, &mut pending_fixed)?,
                 MANIFOLD_ORDER_TAG | WIDE_MANIFOLD_ORDER_TAG => {
                     read_manifold_order(&mut r, &mut system, tag)?
                 }
@@ -1911,7 +1933,12 @@ impl System {
                 _ => return None,
             }
         }
-        r.done().then_some(system)
+        if !pending_fixed.is_empty() {
+            for &(_, a, b) in &system.sweep.mesh_tree.as_ref()?.fixed_slots {
+                pending_fixed.remove(&(a, b));
+            }
+        }
+        (r.done() && pending_fixed.is_empty()).then_some(system)
     }
 }
 
@@ -3628,6 +3655,62 @@ mod tests {
         tree.cleanup = 5;
         world.sweep.mesh_tree = Some(tree);
         world
+    }
+
+    #[test]
+    fn fixed_dispatch_interleaves_children_and_survives_release() {
+        for faces in [2, 3] {
+            let mut world = fixed_proxy_scene();
+            world.body_mut(0).unwrap().mesh = Some(fan_mesh(faces));
+            world.sweep.mesh_tree.as_mut().unwrap().fixed_slots = vec![(1, 0, 2)];
+            world.child_pairs.entry((0, 2)).or_default().single =
+                vec![(1, Default::default()), (0, Default::default())];
+            world.sweep.dispatch_order = vec![(0, 2), (1, 3)];
+            world.sweep.manifold_order = vec![((0, 2), 1), ((1, 3), 0), ((0, 2), 0)];
+            let saved = world.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(replay.sweep.dispatch_order, world.sweep.dispatch_order);
+            assert_eq!(replay.sweep.manifold_order, world.sweep.manifold_order);
+            assert_eq!(replay.checkpoint().unwrap(), saved);
+
+            // The fixed tree alone can account for every dispatcher slot.
+            replay.body_mut(1).unwrap().fixed = true;
+            replay.add_body(replay.body(0).unwrap().clone());
+            let mut partial = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
+            assert!(partial.sweep.mesh_order.is_empty());
+            assert_eq!(partial.sweep.manifold_order, world.sweep.manifold_order);
+            partial.body_mut(2).unwrap().fixed = false;
+            let released = System::from_checkpoint(&partial.checkpoint().unwrap()).unwrap();
+            assert_eq!(released.sweep.dispatch_order, [(2, 0), (1, 3)]);
+            assert_eq!(
+                released.sweep.manifold_order,
+                [((2, 0), 1), ((1, 3), 0), ((2, 0), 0)]
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_dispatch_requires_unique_canonical_tree_proxies() {
+        let mut world = fixed_proxy_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(2));
+        let tree = world.sweep.mesh_tree.take().unwrap();
+        let base = world.checkpoint().unwrap();
+        world.sweep.mesh_tree = Some(tree);
+        world.sweep.mesh_tree.as_mut().unwrap().fixed_slots = vec![(1, 0, 2)];
+        let section = |pairs: &[(usize, usize)], include_tree| {
+            let mut w = append_to_checkpoint(&base);
+            write_order(&mut w, DISPATCH_ORDER_TAG, pairs.iter().copied()).unwrap();
+            if include_tree {
+                write_mesh_tree(&mut w, &world).unwrap();
+            }
+            System::from_checkpoint(&w.finish())
+        };
+        assert!(section(&[(0, 2)], true).is_some());
+        assert!(section(&[(0, 2)], false).is_none());
+        assert!(section(&[(0, 2), (0, 2)], true).is_none());
+        for pair in [(2, 3), (2, 0), (0, 0), (0, 1), (0, 99)] {
+            assert!(section(&[pair], true).is_none(), "{pair:?}");
+        }
     }
 
     #[test]

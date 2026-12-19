@@ -189,7 +189,7 @@ pub(super) fn detect(
                 }) {
                     // A child may retain points that are outside the reporting
                     // margin. Tag only the witnesses actually emitted.
-                    if bodies.len() >= 3 && bullet {
+                    if bodies.len() >= 3 && bullet && !(first.fixed && second.fixed) {
                         child_hits.resize(hits.len(), 0);
                         for (id, &count) in state.child_ids().zip(&counts) {
                             child_hits.extend(std::iter::repeat_n(id, count));
@@ -197,6 +197,11 @@ pub(super) fn detect(
                         debug_assert_eq!(child_hits.len(), hits.len() + contacts.len());
                     }
                     active.insert((b, a), state);
+                }
+                // Chrono rejects two inactive contactables only after
+                // Bullet updates the child algorithms and their witnesses.
+                if first.fixed && second.fixed {
+                    continue;
                 }
                 hits.extend(contacts.into_iter().map(|mut contact| {
                     if swap {
@@ -325,6 +330,68 @@ pub(super) fn detect(
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    #[test]
+    fn fixed_compounds_retain_children_without_solver_hits() {
+        use crate::{
+            geometry::CollisionMesh,
+            joints::Solver,
+            physics::{Nsc, System},
+            surface::TriangleMesh,
+        };
+        let mut world = System {
+            gravity: Vec3::ZERO,
+            mesh_contact_mode: MeshContactMode::Scalar,
+            joint_solver: Solver::BarzilaiBorweinContact,
+            ..System::default()
+        };
+        assert!(world.set_nsc(Some(Nsc::default())));
+        let mesh = CollisionMesh::new(
+            TriangleMesh::new(
+                vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y],
+                vec![[0, 1, 2], [1, 3, 2]],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        for i in 0..3 {
+            let mut body = Body::new(1., Vec3::Z * (i as f64 / 64.)).unwrap();
+            body.fixed = true;
+            body.mesh = Some(mesh.clone());
+            body.mesh_sweep_radius = 1. / 32.;
+            world.add_body(body);
+        }
+        world.step(1. / 256.).unwrap();
+        assert!(world.contacts().unwrap().is_empty());
+        assert_eq!(world.child_pairs.len(), 3);
+        assert_eq!(world.sweep.dispatch_order, [(0, 1), (1, 2), (0, 2)]);
+        assert_eq!(world.sweep.manifold_order.len(), 12);
+        // mesh-proxies.sh observes one empty child per pair. Its slot
+        // remains between the one-point and two-point manifolds.
+        for history in world.child_pairs.values() {
+            assert_eq!(history.order, [3, 1, 2, 0]);
+            let counts = history
+                .order
+                .iter()
+                .map(|&id| history.manifolds[id as usize].points().len())
+                .collect::<Vec<_>>();
+            assert_eq!(counts, [1, 0, 2, 3]);
+        }
+        let saved = world.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.sweep.manifold_order, world.sweep.manifold_order);
+        assert_eq!(restored.child_pairs, world.child_pairs);
+        for scene in [&mut world, &mut restored] {
+            scene.body_mut(2).unwrap().fixed = false;
+            let hits = scene.contacts().unwrap();
+            assert_eq!(hits.len(), 12);
+            assert!(hits[..6].iter().all(|h| (h.a, h.b) == (2, 1)));
+            assert!(hits[6..].iter().all(|h| (h.a, h.b) == (2, 0)));
+            scene.step(1. / 256.).unwrap();
+            assert_eq!(scene.sweep.dispatch_order, [(0, 1), (2, 1), (2, 0)]);
+        }
+        assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+    }
 
     fn ball(position: Vec3) -> Body {
         let mut b = Body::new(1., position).unwrap();

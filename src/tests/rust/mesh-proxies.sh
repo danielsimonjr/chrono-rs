@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Read the original Bullet pair cache before any solver can reorder contacts.
+# The squares probe prints dispatcher slots as bodyIDs/faceIDs:pointCount.
 # Usage: bash src/tests/rust/mesh-proxies.sh BUILD OUT
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build directory}")
@@ -20,6 +21,7 @@ if [[ ! -r "$eigen/Eigen/Core" ]]; then
 fi
 cat > "$out/mesh-proxies.cpp" <<'CPP'
 #include "BulletCollision/BroadphaseCollision/cbtDbvtBroadphase.h"
+#include "BulletCollision/CollisionDispatch/cbtCompoundCompoundCollisionAlgorithm.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/collision/bullet/ChCollisionSystemBullet.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
@@ -27,6 +29,9 @@ cat > "$out/mesh-proxies.cpp" <<'CPP'
 #include "chrono/physics/ChContactMaterialNSC.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include <iostream>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 void report(cbtBroadphaseInterface& tree, const char* label) {
     auto& pairs = tree.getOverlappingPairCache()->getOverlappingPairArray();
@@ -65,10 +70,15 @@ struct MeshScene {
 
     MeshScene() { sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET); }
 
-    std::shared_ptr<ChBody> add(bool fixed) {
+    std::shared_ptr<ChBody> add(bool fixed, bool square = false) {
         auto body = std::make_shared<ChBody>();
         auto mesh = std::make_shared<ChTriangleMeshConnected>();
-        mesh->AddTriangle({0, 0, 0}, {1, 0, 0}, {0, 1, 0});
+        if (square) {
+            mesh->GetCoordsVertices() = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}};
+            mesh->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+        } else {
+            mesh->AddTriangle({0, 0, 0}, {1, 0, 0}, {0, 1, 0});
+        }
         body->SetFixed(fixed);
         body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, fixed, false, 1. / 32));
         body->GetCollisionModel()->SetEnvelope(0);
@@ -131,6 +141,67 @@ void releaseFixed() {
     scene.sample("released-all");
 }
 
+void releaseSquares() {
+    MeshScene scene;
+    auto first = scene.add(true, true);
+    auto middle = scene.add(true, true);
+    auto last = scene.add(true, true);
+    middle->SetPos({0, 0, 1. / 64});
+    last->SetPos({0, 0, 2. / 64});
+    auto bullet = std::static_pointer_cast<ChCollisionSystemBullet>(scene.sys.GetCollisionSystem());
+    // All child AABBs overlap. The first pass allocates one manifold per
+    // visit, including empty slots which have no point to identify a face.
+    static std::vector<std::pair<const cbtCollisionShape*, const cbtCollisionShape*>> visits;
+    visits.clear();
+    std::vector<const cbtPersistentManifold*> slots;
+    auto face = [](const cbtCollisionObject* body, const cbtCollisionShape* child) {
+        if (!body->getCollisionShape()->isCompound())
+            throw std::runtime_error("Expected a two-face mesh");
+        auto mesh = static_cast<const cbtCompoundShape*>(body->getCollisionShape());
+        for (int i = 0; i < mesh->getNumChildShapes(); ++i)
+            if (mesh->getChildShape(i) == child)
+                return i;
+        throw std::runtime_error("Unknown child shape");
+    };
+    auto sample = [&](const char* label) {
+        scene.sys.ComputeCollisions();
+        auto dispatcher = bullet->GetBulletCollisionWorld()->getDispatcher();
+        if (dispatcher->getNumManifolds() != int(visits.size()))
+            throw std::runtime_error("Unexpected manifold count");
+        std::cout << label;
+        for (int i = 0; i < dispatcher->getNumManifolds(); ++i) {
+            auto m = dispatcher->getManifoldByIndexInternal(i);
+            if (i == int(slots.size()))
+                slots.push_back(m);
+            if (slots[i] != m)
+                throw std::runtime_error("Dispatcher slot changed during release");
+            const int a = face(m->getBody0(), visits[i].first);
+            const int b = face(m->getBody1(), visits[i].second);
+            for (int j = 0; j < m->getNumContacts(); ++j) {
+                const auto& pt = m->getContactPoint(j);
+                if (pt.m_index0 != a || pt.m_index1 != b)
+                    throw std::runtime_error("Point belongs to a different triangle pair");
+            }
+            std::cout << " " << m->getBody0()->getWorldArrayIndex() << m->getBody1()->getWorldArrayIndex()
+                      << "/" << a << b << ":" << m->getNumContacts();
+        }
+        std::cout << "\n";
+    };
+    auto previous = gCompoundCompoundChildShapePairCallback;
+    gCompoundCompoundChildShapePairCallback = [](const cbtCollisionShape* a, const cbtCollisionShape* b) {
+        visits.emplace_back(a, b);
+        return true;
+    };
+    sample("squares-fixed");
+    gCompoundCompoundChildShapePairCallback = previous;
+    last->SetFixed(false);
+    sample("squares-released-2");
+    first->SetFixed(false);
+    sample("squares-released-2-0");
+    middle->SetFixed(false);
+    sample("squares-released-all");
+}
+
 int main() {
     probe(false);
     probe(true);
@@ -140,6 +211,7 @@ int main() {
     appendToScene(2, true, "two-fixed", "two-fixed-plus-mover");
     appendToScene(3, true, "three-fixed", "three-fixed-plus-mover");
     releaseFixed();
+    releaseSquares();
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -isystem "$eigen" \
@@ -166,4 +238,8 @@ before-release 0,1 1,2 0,2
 released-2 0,1 1,2 0,2
 released-2-0 0,1 1,2 0,2
 released-all 0,1 1,2 0,2
+squares-fixed 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
+squares-released-2 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
+squares-released-2-0 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
+squares-released-all 01/11:1 01/01:0 01/10:2 01/00:3 12/11:1 12/01:0 12/10:2 12/00:3 02/11:1 02/01:0 02/10:2 02/00:3
 EXPECTED

@@ -169,7 +169,10 @@ impl Sweep {
                 if a.mask & second.family_bit == 0 || b.mask & first.family_bit == 0 {
                     continue;
                 }
-                if a.fixed && b.fixed {
+                // Compound algorithms own child manifolds before either
+                // body becomes active. Single faces need only a proxy slot.
+                if a.fixed && b.fixed && (!use_tree || (triangle(first.id) && triangle(second.id)))
+                {
                     continue;
                 }
                 // Bullet sphere contacts can include the outer boundary.
@@ -313,7 +316,10 @@ impl Sweep {
                 .as_ref()
                 .is_some_and(|m| m.faces().len() > 1)
         };
-        if self.trial_tree.is_none() || !(0..bodies.len()).any(compound) {
+        let Some(tree) = &self.trial_tree else {
+            return;
+        };
+        if !(0..bodies.len()).any(compound) {
             return;
         }
         let slots = &mut self.trial_manifolds;
@@ -332,17 +338,17 @@ impl Sweep {
         let mut stale: BTreeSet<_> = indices.keys().copied().collect();
         // Older MD01 checkpoints store only body-pair order. Expand
         // surviving pairs in that order before adding newly active pairs.
-        let proxies: BTreeSet<_> = self.trial_order.iter().copied().collect();
+        // Fixed pairs occupy dispatcher slots even though the contact
+        // container suppresses their hits. Merge them in proxy order.
+        let order = || tree.retained_pairs(bodies, &self.trial_order);
+        let proxies: BTreeSet<_> = order().collect();
         let dispatch = self.dispatch_order.iter().map(key);
         let legacy = dispatch
             .clone()
             .filter(|p| self.manifold_order.is_empty() && proxies.contains(p));
         let retired = dispatch.filter(|p| !proxies.contains(p));
         // Finish releasing each pair before dispatching the next one.
-        for pair @ (a, b) in retired
-            .chain(legacy)
-            .chain(self.trial_order.iter().copied())
-        {
+        for pair @ (a, b) in retired.chain(legacy).chain(order()) {
             if proxies.contains(&pair) {
                 let mut allocate = |id| {
                     let slot = (pair, id);
