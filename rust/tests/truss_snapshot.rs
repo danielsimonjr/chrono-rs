@@ -48,7 +48,9 @@ fn moving_mesh_snapshot_preserves_momentum_and_is_independent_of_the_source() {
         let momentum = sim
             .state()
             .velocity
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .enumerate()
             .fold(Vec3::ZERO, |sum, (i, v)| {
                 sum + mesh.node(i).unwrap().mass * Vec3::new(v[0], v[1], v[2])

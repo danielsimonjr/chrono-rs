@@ -343,7 +343,7 @@ fn point_stress(frame: &Frame, id: usize, bary: [f64; 4], dofs: &[f64]) -> Optio
     {
         return None;
     }
-    let mut values = dofs.chunks_exact(3);
+    let mut values = dofs.as_chunks::<3>().0.iter();
     let mut u = Vec::with_capacity(frame.nodes.len());
     for node in &frame.nodes {
         if node.fixed {

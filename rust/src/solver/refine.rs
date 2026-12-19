@@ -100,11 +100,7 @@ pub(crate) fn refine(
             }
             return Some(velocity);
         }
-        if let Some(i) = release {
-            active[i] = false;
-        } else {
-            return None;
-        }
+        active[release?] = false;
     }
     None
 }

@@ -205,7 +205,7 @@ type Table = Vec<[f64; 2]>;
 fn decode_table(bytes: &[u8]) -> Option<Table> {
     let mut rows = Vec::new();
     rows.try_reserve_exact(bytes.len() / 16).ok()?;
-    for row in bytes.chunks_exact(16) {
+    for row in bytes.as_chunks::<16>().0 {
         rows.push([
             f64::from_le_bytes(row[..8].try_into().ok()?),
             f64::from_le_bytes(row[8..].try_into().ok()?),
@@ -351,8 +351,8 @@ pub extern "C" fn shaft_automatic_add(
         }
         let mut ratios = Vec::new();
         ratios.try_reserve_exact(n).ok()?;
-        for value in bytes.chunks_exact(8) {
-            ratios.push(f64::from_le_bytes(value.try_into().ok()?));
+        for value in bytes.as_chunks::<8>().0 {
+            ratios.push(f64::from_le_bytes(*value));
         }
         Some(ratios)
     });

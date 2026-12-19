@@ -49,7 +49,7 @@ pub extern "C" fn peri_fill(
                 {
                     return -1;
                 }
-                points.extend(coords.chunks_exact(3).map(xyz));
+                points.extend(coords.as_chunks::<3>().0.iter().map(|row| xyz(row)));
                 Shape::Points {
                     points: &points,
                     volume: data[7],

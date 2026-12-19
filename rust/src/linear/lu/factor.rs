@@ -116,7 +116,7 @@ mod tests {
         let lu = factor(&a, 8).unwrap();
         assert_eq!(lu.permutation, [1, 2, 0]);
         let f = &lu.factors;
-        for i in 0..3 {
+        for (i, &row) in lu.permutation.iter().enumerate() {
             for j in 0..3 {
                 let product: f64 = (0..=i.min(j))
                     .map(|k| {
@@ -124,7 +124,7 @@ mod tests {
                         lower * f.entry(k, j)
                     })
                     .sum();
-                assert_eq!(product, a.entry(lu.permutation[i], j));
+                assert_eq!(product, a.entry(row, j));
             }
         }
     }

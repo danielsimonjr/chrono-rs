@@ -50,16 +50,12 @@ fn main() {
             .next()
             .unwrap_or_else(|| panic!("missing step {step}"))
             .split(',');
-        for (column, name) in HEADER.split(',').enumerate() {
+        let expected = std::iter::once(step as f64 * DT).chain(profiles.iter().map(|p| p[step]));
+        for (column, (name, expected)) in HEADER.split(',').zip(expected).enumerate() {
             let actual = fields
                 .next()
                 .and_then(|s| s.parse::<f64>().ok())
                 .unwrap_or_else(|| panic!("invalid {name} at step {step}"));
-            let expected = if column == 0 {
-                step as f64 * DT
-            } else {
-                profiles[column - 1][step]
-            };
             let error = (actual - expected).abs();
             assert!(
                 error < 1e-12,

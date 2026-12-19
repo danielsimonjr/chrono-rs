@@ -70,7 +70,10 @@ fn top_pressure_gives_uniform_axial_compression() {
     let load: Vec<_> = forces[9..].iter().flat_map(|p| [p.x, p.y, p.z]).collect();
     let response = harmonic::solve(&k, &m, &load, 0., 0., 0.).unwrap();
     assert!(response.imaginary.iter().all(|&v| v == 0.));
-    for (p, u) in data.points[9..].iter().zip(response.real.chunks_exact(3)) {
+    for (p, u) in data.points[9..]
+        .iter()
+        .zip(response.real.as_chunks::<3>().0)
+    {
         let displacement = Vec3::new(u[0], u[1], u[2]);
         let expected = -Vec3::Z * (p.z * PRESSURE / YOUNG);
         assert!(

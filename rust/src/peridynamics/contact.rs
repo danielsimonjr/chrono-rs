@@ -181,7 +181,7 @@ fn append_hit(
 
 pub(super) fn impacts(pairs: &[Pair], rows: &[Constraint]) -> Vec<Impact> {
     let mut impacts = Vec::new();
-    for (pair, block) in pairs.iter().zip(rows.chunks_exact(3)) {
+    for (pair, block) in pairs.iter().zip(rows.as_chunks::<3>().0) {
         let normal_impulse = block[0].lambda;
         if normal_impulse > 0. {
             let impulse = pair.normal * normal_impulse

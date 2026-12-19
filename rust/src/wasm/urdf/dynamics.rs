@@ -149,7 +149,9 @@ pub extern "C" fn urdf_self(
 ) -> i32 {
     let config = SelfContact {
         pairs: PAIRS.with_borrow(|ids| {
-            ids.chunks_exact(2)
+            ids.as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| (pair[0] as usize, pair[1] as usize))
                 .collect()
         }),

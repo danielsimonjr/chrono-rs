@@ -364,9 +364,9 @@ impl Cuboid {
                 return Vec::new();
             }
         }
-        for i in 0..3 {
-            for j in 0..3 {
-                let axis = a.axes[i].cross(b.axes[j]);
+        for (i, axis_a) in a.axes.iter().enumerate() {
+            for (j, axis_b) in b.axes.iter().enumerate() {
+                let axis = axis_a.cross(*axis_b);
                 let length = axis.norm();
                 if length > 1e-12 && !overlaps(axis / length, Feature::Edges(i, j)) {
                     return Vec::new();

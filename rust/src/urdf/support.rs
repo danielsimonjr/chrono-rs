@@ -127,7 +127,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(samples.len(), 16);
-        for (rim, z) in samples.chunks_exact(8).zip([-3., 3.]) {
+        for (rim, z) in samples.as_chunks::<8>().0.iter().zip([-3., 3.]) {
             let center = pose.position + axis * z;
             let low = center.z - 2. * (1. - axis.z * axis.z).sqrt();
             assert!((rim[0].z - low).abs() < 1e-12);

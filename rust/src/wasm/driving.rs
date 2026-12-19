@@ -279,8 +279,10 @@ pub(super) fn add_grid(
             return false;
         }
         heights.extend(
-            data.chunks_exact(8)
-                .map(|b| f64::from_le_bytes(b.try_into().unwrap())),
+            data.as_chunks::<8>()
+                .0
+                .iter()
+                .map(|b| f64::from_le_bytes(*b)),
         );
         terrain
             .add_heightfield(center, length, width, cols, heights, mu)

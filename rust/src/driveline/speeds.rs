@@ -23,7 +23,7 @@ pub(super) fn initial(
     let count = axle_speeds.len() / 2;
     let mut carriers = [0.; 4];
     let mut branches = [0.; 4];
-    for (i, pair) in axle_speeds.chunks_exact(2).enumerate() {
+    for (i, pair) in axle_speeds.as_chunks::<2>().0.iter().enumerate() {
         let ratio = ratios[i];
         if !ratio.is_finite() || ratio == 0. {
             return None;

@@ -58,7 +58,7 @@ pub extern "C" fn network_new(
         }
         let (masses, rows) = data.split_at(n);
         let mut springs = Vec::with_capacity(ns);
-        for row in rows.chunks_exact(5) {
+        for row in rows.as_chunks::<5>().0 {
             springs.push(Spring {
                 a: index(row[0], n)?,
                 b: if row[1] == -1. {

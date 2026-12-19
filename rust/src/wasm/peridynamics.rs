@@ -145,7 +145,7 @@ fn create(build: impl FnOnce(Vec<Node>) -> Result<System, Error>) -> i32 {
         }
         let mut nodes = Vec::new();
         nodes.try_reserve_exact(data.len() / 8).ok()?;
-        for row in data.chunks_exact(8) {
+        for row in data.as_chunks::<8>().0 {
             nodes.push(Node {
                 position: xyz(row),
                 velocity: xyz(&row[3..]),
@@ -308,7 +308,7 @@ pub extern "C" fn peri_obstacles() -> i32 {
             }
             let count = data.len() / 12;
             let mut obstacles = Vec::with_capacity(count);
-            for row in data.chunks_exact(12) {
+            for row in data.as_chunks::<12>().0 {
                 let position = xyz(&row[1..]);
                 obstacles.push(match row[0] {
                     0. => Obstacle::Sphere {
@@ -425,7 +425,7 @@ pub extern "C" fn peri_step(dt: f64) -> i32 {
             if !data.is_empty() && data.len() != 3 * model.nodes().len() {
                 return -1;
             }
-            let loads: Vec<_> = data.chunks_exact(3).map(xyz).collect();
+            let loads: Vec<_> = data.as_chunks::<3>().0.iter().map(|row| xyz(row)).collect();
             match model.step(dt, &loads) {
                 Ok(count) => count as i32,
                 Err(Error::NonConvergence) => -2,

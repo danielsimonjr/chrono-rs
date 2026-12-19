@@ -563,7 +563,7 @@ pub(crate) fn project(
     for ((body, old), v) in bodies
         .iter_mut()
         .zip(previous)
-        .zip(velocity.chunks_exact(6))
+        .zip(velocity.as_chunks::<6>().0)
     {
         if !body.fixed {
             let velocity = Vec3::new(v[0], v[1], v[2]);

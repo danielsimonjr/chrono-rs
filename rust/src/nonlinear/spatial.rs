@@ -553,7 +553,7 @@ mod tests {
             assert!((force + 2. * Vec3::X).norm() < 1e-12);
         }
         let (force, _) = model.evaluate(&x, &v, &x, 0., 0.).unwrap();
-        for (id, f) in force.chunks_exact(3).enumerate() {
+        for (id, f) in force.as_chunks::<3>().0.iter().enumerate() {
             let expected = if id == 3 { 0. } else { -2. };
             assert!((Vec3::new(f[0], f[1], f[2]) - expected * Vec3::X).norm() < 1e-12);
         }

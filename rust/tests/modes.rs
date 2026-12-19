@@ -104,7 +104,9 @@ fn cantilever_bending_torsion_and_extension() {
 
         // Mass normalization and cross-mode orthogonality, independent of sign.
         let mass_shape: Vec<f64> = m
-            .chunks_exact(ELEMENTS * 6)
+            .as_chunks::<{ ELEMENTS * 6 }>()
+            .0
+            .iter()
             .map(|row| row.iter().zip(&mode.shape).map(|(a, b)| a * b).sum())
             .collect();
         for (j, other) in modes[..=i].iter().enumerate() {

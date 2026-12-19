@@ -108,8 +108,8 @@ fn default_beam_matches_a_single_scan_and_dual_interleaves_by_beam() {
         )
         .unwrap();
     assert_eq!(dual.len(), 6);
-    for (pair, expected) in dual.chunks_exact(2).zip(single) {
-        assert_eq!(pair, [expected; 2]);
+    for (pair, expected) in dual.as_chunks::<2>().0.iter().zip(single) {
+        assert_eq!(*pair, [expected; 2]);
     }
 }
 

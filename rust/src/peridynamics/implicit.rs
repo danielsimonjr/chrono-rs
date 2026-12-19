@@ -93,7 +93,7 @@ pub(super) fn advance(
     }
     let (translations, rigid) = result.velocity.split_at(node_dofs);
     let mut next = model.nodes.clone();
-    for (node, v) in next.iter_mut().zip(translations.chunks_exact(3)) {
+    for (node, v) in next.iter_mut().zip(translations.as_chunks::<3>().0) {
         node.velocity = Vec3::new(v[0], v[1], v[2]);
         node.position += node.velocity * dt;
         if !node.position.is_finite() {
@@ -101,7 +101,7 @@ pub(super) fn advance(
         }
     }
     let mut obstacles = model.obstacles.clone();
-    for (obstacle, v) in obstacles.iter_mut().zip(rigid.chunks_exact(6)) {
+    for (obstacle, v) in obstacles.iter_mut().zip(rigid.as_chunks::<6>().0) {
         if let Obstacle::Sphere {
             position,
             velocity,

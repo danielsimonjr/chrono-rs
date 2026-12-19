@@ -144,8 +144,10 @@ fn solve_with(
             scalar_step(joint, row, inverse_mass, &mut velocity)?;
         }
         for (index, (contact, group)) in contacts
-            .chunks_exact(3)
-            .zip(rows[joint_rows..].chunks_exact_mut(3))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(rows[joint_rows..].as_chunks_mut::<3>().0)
             .enumerate()
         {
             scalar_step(&contact[0], &mut group[0], inverse_mass, &mut velocity)?;
@@ -172,8 +174,10 @@ fn solve_with(
             max_violation = max_violation.max(c.violation(residual, diagonal, lambda));
         }
         for (index, (contact, group)) in contacts
-            .chunks_exact(3)
-            .zip(rows[joint_rows..].chunks_exact(3))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(rows[joint_rows..].as_chunks::<3>().0)
             .enumerate()
         {
             let (_, violation) = tangent_step(contact, group, &velocity, friction(index))?;

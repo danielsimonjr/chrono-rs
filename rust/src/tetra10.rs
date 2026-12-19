@@ -300,10 +300,12 @@ mod tests {
             .flat_map(|(v, _)| [v.x, v.y, v.z])
             .collect();
         let f: Vec<_> = k
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|row| row.iter().zip(&free).map(|(a, b)| a * b).sum::<f64>())
             .collect();
-        let mut triples = f.chunks_exact(3);
+        let mut triples = f.as_chunks::<3>().0.iter();
         let loads = fixed.map(|locked| {
             if locked {
                 Vec3::ZERO

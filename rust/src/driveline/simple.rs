@@ -61,7 +61,7 @@ impl SimpleDriveline {
                 if speeds.is_empty() || !speeds.len().is_multiple_of(2) {
                     return None;
                 }
-                let axles = speeds.chunks_exact(2);
+                let axles = speeds.as_chunks::<2>().0;
                 let fraction = 1. / axles.len() as f64;
                 let mut speed = 0.;
                 let mut torques = Vec::new();

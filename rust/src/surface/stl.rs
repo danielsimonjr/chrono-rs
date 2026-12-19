@@ -13,10 +13,9 @@ impl TriangleMesh {
         if let Some(count) = bytes.get(80..84) {
             let count = u32::from_le_bytes(count.try_into().unwrap()) as usize;
             if count.checked_mul(50) == Some(bytes.len() - 84) {
-                for record in bytes[84..].chunks_exact(50) {
-                    let mut fields = record[..48].chunks_exact(4);
-                    let mut scalar =
-                        || f32::from_le_bytes(fields.next().unwrap().try_into().unwrap()) as f64;
+                for record in bytes[84..].as_chunks::<50>().0 {
+                    let mut fields = record[..48].as_chunks::<4>().0.iter();
+                    let mut scalar = || f32::from_le_bytes(*fields.next().unwrap()) as f64;
                     let mut point = || Vec3::new(scalar(), scalar(), scalar());
                     mesh.facet(point(), [point(), point(), point()])?;
                 }

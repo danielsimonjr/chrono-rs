@@ -196,7 +196,7 @@ fn body_labels(count: usize) -> Option<Vec<Label>> {
         }
         let mut labels = Vec::new();
         labels.try_reserve_exact(count).ok()?;
-        labels.extend(data.chunks_exact(2).map(|pair| Label {
+        labels.extend(data.as_chunks::<2>().0.iter().map(|pair| Label {
             class_id: pair[0] as u16,
             instance_id: pair[1] as u16,
         }));

@@ -143,7 +143,7 @@ impl HarmonicFactor {
         };
         let expand = |v: Vec<f64>| {
             let mut result = vec![Vec3::ZERO; self.nodes];
-            for (&id, xyz) in self.free.iter().zip(v.chunks_exact(3)) {
+            for (&id, xyz) in self.free.iter().zip(v.as_chunks::<3>().0) {
                 result[id] = Vec3::new(xyz[0], xyz[1], xyz[2]);
             }
             result

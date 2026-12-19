@@ -162,7 +162,9 @@ pub extern "C" fn mesh_vtk(displaced: bool, scalar: bool) -> i32 {
                     return Err(Error::new(0, "incorrect field length"));
                 }
                 let vectors: Vec<_> = data[..split]
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .map(|v| Vec3::new(v[0], v[1], v[2]))
                     .collect();
                 let name = if scalar {
@@ -201,7 +203,7 @@ pub extern "C" fn quadratic_static(
             }
             let mut fixed = Vec::with_capacity(n);
             let mut loads = Vec::with_capacity(n);
-            for row in data.chunks_exact(4) {
+            for row in data.as_chunks::<4>().0 {
                 if row[0] != 0. && row[0] != 1. {
                     return -text("invalid clamp flag".into());
                 }
@@ -275,7 +277,7 @@ pub extern "C" fn mesh_harmonic(
             let mut real = Vec::with_capacity(n);
             let mut imaginary = Vec::with_capacity(n);
             let mut free = 0;
-            for row in data.chunks_exact(7) {
+            for row in data.as_chunks::<7>().0 {
                 match row[0] {
                     0. => free += 3,
                     1. => {}

@@ -362,9 +362,16 @@ mod tests {
         ] {
             let components = velocity.map(|v| [v.x, v.y, v.z]);
             let v = components.as_flattened();
-            let mv = |row: &[f64]| row.iter().zip(v).map(|(a, b)| a * b).sum::<f64>();
-            assert!(k.chunks_exact(12).all(|row| mv(row).abs() < 1e-9));
-            let twice_energy: f64 = m.chunks_exact(12).map(mv).zip(v).map(|(a, b)| a * b).sum();
+            let mv = |row: &[f64; 12]| row.iter().zip(v).map(|(a, b)| a * b).sum::<f64>();
+            assert!(k.as_chunks::<12>().0.iter().all(|row| mv(row).abs() < 1e-9));
+            let twice_energy: f64 = m
+                .as_chunks::<12>()
+                .0
+                .iter()
+                .map(mv)
+                .zip(v)
+                .map(|(a, b)| a * b)
+                .sum();
             assert!((twice_energy - expected).abs() < 1e-12);
         }
     }

@@ -229,7 +229,7 @@ impl ShaftDriveline {
             2 | 3 => differential(drive, branches[n - 1], branches[n - 2], p.center_limit),
             4 => {
                 differential(drive, groups[1], groups[0], p.center_limit);
-                for (&group, pair) in groups.iter().zip(branches.chunks_exact(2)) {
+                for (&group, pair) in groups.iter().zip(branches.as_chunks::<2>().0) {
                     differential(group, pair[1], pair[0], p.center_limit);
                 }
             }
@@ -239,7 +239,7 @@ impl ShaftDriveline {
         for (i, ((&a, &b), pair)) in branches
             .iter()
             .zip(&carriers)
-            .zip(axles.chunks_exact(2))
+            .zip(axles.as_chunks::<2>().0)
             .enumerate()
         {
             differential(b, pair[0], pair[1], p.axle_limit);

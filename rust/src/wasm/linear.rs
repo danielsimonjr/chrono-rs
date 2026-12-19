@@ -56,15 +56,19 @@ fn read_entry(bytes: &[u8], rows: usize, columns: usize) -> Result<Triplet, Line
 
 fn read_entries(matrix: &[u8], rows: usize, columns: usize) -> Result<Vec<Triplet>, LinearError> {
     matrix
-        .chunks_exact(24)
+        .as_chunks::<24>()
+        .0
+        .iter()
         .map(|bytes| read_entry(bytes, rows, columns))
         .collect()
 }
 
 fn read_vectors(vectors: &[u8]) -> Result<Vec<f64>, LinearError> {
     let vectors: Vec<_> = vectors
-        .chunks_exact(8)
-        .map(|bytes| f64::from_le_bytes(bytes.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|bytes| f64::from_le_bytes(*bytes))
         .collect();
     if !vectors.iter().all(|v| v.is_finite()) {
         return Err(LinearError::InvalidInput);
@@ -253,7 +257,7 @@ pub extern "C" fn sparse_complex_factor(n: usize, nnz: usize, max_entries: usize
                 return Err(LinearError::InvalidInput);
             }
             let mut entries = Vec::with_capacity(nnz);
-            for bytes in input.chunks_exact(32) {
+            for bytes in input.as_chunks::<32>().0 {
                 let (row, col, real) = read_entry(bytes, n, n)?;
                 let imaginary = f64::from_le_bytes(bytes[24..].try_into().unwrap());
                 if !imaginary.is_finite() {
