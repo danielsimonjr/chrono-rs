@@ -1,7 +1,9 @@
 //! Narrow-phase queries for selected pairs of URDF colliders.
 use super::{Result, Robot, Shape};
 use crate::{
-    geometry::{Aabb, CollisionMesh, Contact, Cuboid, Cylinder, MeshBoxContact, Primitive, Sphere},
+    geometry::{
+        Aabb, CollisionMesh, Contact, Cuboid, Cylinder, MeshContactOptions, Primitive, Sphere,
+    },
     math::{Frame, Vec3},
 };
 use std::collections::{btree_map::Entry, BTreeMap};
@@ -185,15 +187,12 @@ impl<'a> Query<'a> {
         let mesh = surface.mesh;
         self.charge(mesh.faces().len())?;
 
-        // Offset the mesh surface for spheres and boxes. Preserve the
-        // primitive dimensions and use no speculative contact margin.
-        let sweep = match shape {
-            Primitive::Sphere(_) | Primitive::Cuboid(_) => self
-                .robot
-                .mesh_sweep_radius(id.0)
-                .ok_or("invalid link index")?,
-            _ => 0.,
-        };
+        // Offset the mesh surface, preserving the physical primitive
+        // dimensions and using no speculative contact margin.
+        let sweep = self
+            .robot
+            .mesh_sweep_radius(id.0)
+            .ok_or("invalid link index")?;
         if let Primitive::Sphere(sphere) = shape {
             if !(sphere.radius() + sweep).is_finite() {
                 return Err("invalid swept sphere contact distance".into());
@@ -207,20 +206,17 @@ impl<'a> Query<'a> {
         if !bounds.overlaps(other_bounds) {
             return Ok(Vec::new());
         }
+        let options = MeshContactOptions {
+            sweep,
+            ..Default::default()
+        };
         let hits = match shape {
             Primitive::Sphere(sphere) => {
                 mesh.sphere_query(frame, pose.position, sphere.radius(), sweep, 0., None)
             }
-            Primitive::Cuboid(cuboid) => mesh.box_query(
-                frame,
-                pose,
-                cuboid,
-                MeshBoxContact {
-                    sweep,
-                    ..Default::default()
-                },
-            ),
-            _ => mesh.primitive_contacts(frame, shape, pose),
+            Primitive::Cuboid(cuboid) => mesh.box_query(frame, pose, cuboid, options),
+            Primitive::Cylinder(cylinder) => mesh.cylinder_query(frame, pose, cylinder, options),
+            Primitive::Capsule(_) => return Err("unsupported URDF collision primitive".into()),
         }
         .ok_or("self-contact mesh query failed")?;
         Ok(if reverse { reversed(hits) } else { hits })
@@ -277,11 +273,6 @@ mod tests {
             assert_eq!(reversed[0].point_a, hit.point_b);
             assert_eq!(reversed[0].point_b, hit.point_a);
             assert_eq!(reversed[0].depth, hit.depth);
-            // Cylinder contacts still use the original surface.
-            assert!(query
-                .contacts((0, 0), plate, (1, 2), pose)
-                .unwrap()
-                .is_empty());
             let outside = Frame::new(1.375 * normal, Quat::IDENTITY);
             assert!(query
                 .contacts((0, 0), plate, (1, 0), outside)
@@ -326,11 +317,62 @@ mod tests {
     }
 
     #[test]
+    fn cylinder_sweep_preserves_cap_barrel_and_rim_witnesses() {
+        let mut robot = fixture();
+        robot.links[1].collisions[2].shape = Shape::Cylinder {
+            radius: 1.,
+            length: 1.,
+        };
+        let plate = Frame::new(
+            Vec3::new(0.25, -0.5, 1.),
+            Quat::from_axis_angle(Vec3::new(1., -2., 0.5), 0.68),
+        );
+        for side in [1., -1.] {
+            let normal = plate.rotation.rotate(side * Vec3::Z);
+            for (angle, count) in [(0_f64, 4), (std::f64::consts::FRAC_PI_2, 2), (0.45, 1)] {
+                let extent = 0.5 * angle.cos() + angle.sin();
+                let pose = |gap| {
+                    Frame::new(
+                        plate.position + (extent + gap) * normal,
+                        plate.rotation * Quat::from_axis_angle(Vec3::Y, angle),
+                    )
+                };
+                let cylinder = pose(0.125);
+                robot.set_mesh_sweep_radius(0, 0.).unwrap();
+                assert!(Query::new(&robot)
+                    .contacts((0, 0), plate, (1, 2), cylinder)
+                    .unwrap()
+                    .is_empty());
+                robot.set_mesh_sweep_radius(0, 0.25).unwrap();
+                let mut query = Query::new(&robot);
+                let hits = query.contacts((0, 0), plate, (1, 2), cylinder).unwrap();
+                let reverse = query.contacts((1, 2), cylinder, (0, 0), plate).unwrap();
+                assert_eq!(hits.len(), count, "{hits:?}");
+                assert_eq!(reverse.len(), count);
+                for (hit, back) in hits.iter().zip(reverse) {
+                    assert!((hit.normal - normal).norm() < 1e-10);
+                    assert!((hit.depth + 0.125).abs() < 1e-10);
+                    assert!(((hit.point_a - plate.position).dot(normal) - 0.25).abs() < 1e-10);
+                    assert!(((hit.point_b - cylinder.position).dot(normal) + extent).abs() < 1e-10);
+                    assert_eq!(back.point_a, hit.point_b);
+                    assert_eq!(back.point_b, hit.point_a);
+                    assert_eq!(back.normal, -hit.normal);
+                    assert_eq!(back.depth, hit.depth);
+                }
+                assert!(query
+                    .contacts((0, 0), plate, (1, 2), pose(0.25))
+                    .unwrap()
+                    .is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn invalid_swept_bounds_are_rejected_before_culling() {
         let mut robot = fixture();
         robot.set_mesh_sweep_radius(0, f64::MAX).unwrap();
         let plate = Frame::new(Vec3::Z * (f64::MAX / 2.), Quat::IDENTITY);
-        for i in [0, 1] {
+        for i in [0, 1, 2] {
             assert!(Query::new(&robot)
                 .contacts((0, 0), plate, (1, i), Frame::IDENTITY)
                 .is_err());

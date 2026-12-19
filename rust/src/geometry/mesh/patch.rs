@@ -214,3 +214,62 @@ pub(super) fn components(
     }
     Some(())
 }
+
+// The deepest points form a convex support feature on this triangle.
+// EPA chooses a representative when the support is not unique. Keep the
+// SAT depth and project the single-precision choice onto the exact feature.
+pub(super) fn deepest(
+    contacts: &[Contact],
+    triangle: &[Vec3; 3],
+    contains: impl Fn(Vec3) -> bool,
+    tol: f64,
+    preferred: impl FnOnce() -> Option<Vec3>,
+) -> Option<Contact> {
+    let mut hit = *contacts.iter().min_by(|a, b| a.depth.total_cmp(&b.depth))?;
+    let depth = hit.depth;
+    let mut ties = contacts.iter().filter(|c| c.depth <= depth + tol);
+    if !ties.any(|c| (c.point_a - hit.point_a).norm() > tol) {
+        return Some(hit);
+    }
+    let tied = || contacts.iter().filter(|c| c.depth <= depth + tol);
+    let mut center = hit.point_a;
+    for (i, c) in tied().enumerate() {
+        center += (c.point_a - center) / (i + 1) as f64;
+    }
+    let mut point = center;
+    if let Some(p) = preferred().filter(|p| p.is_finite()) {
+        let n = hit.normal;
+        let projected = p - n * n.dot(p - hit.point_a);
+        let q = projected + n * depth;
+        let [a, b, c] = *triangle;
+        let plane = (b - a).cross(c - a).normalized();
+        if contains(q)
+            && super::sphere::projection(triangle, [0, 1, 2], projected, plane)
+                .is_some_and(|(_, delta)| delta.norm() <= tol)
+        {
+            point = projected;
+        } else {
+            // On an edge or at a corner the nearest point lies on a
+            // segment between two tied vertices of the clipped polygon.
+            let mut best = f64::INFINITY;
+            for (i, x) in tied().enumerate() {
+                for y in tied().skip(i + 1) {
+                    let edge = y.point_a - x.point_a;
+                    if edge.norm() <= tol {
+                        continue;
+                    }
+                    let t = ((p - x.point_a).dot(edge) / edge.norm_squared()).clamp(0., 1.);
+                    let candidate = x.point_a + t * edge;
+                    let distance = (candidate - p).norm_squared();
+                    if distance < best {
+                        best = distance;
+                        point = candidate;
+                    }
+                }
+            }
+        }
+    }
+    hit.point_a = point;
+    hit.point_b = point + hit.normal * depth;
+    Some(hit)
+}

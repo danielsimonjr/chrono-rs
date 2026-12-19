@@ -2,10 +2,9 @@
 //! box space. The box faces remain at their physical positions.
 use super::patch::{clip, group, local_vertices, reduce, to_world};
 use super::{checked_frame, CollisionMesh, Contact, Cuboid, Frame, Vec3};
-use crate::geometry::{MeshBoxContact, EDGE_RADIUS};
+use crate::geometry::{MeshContactOptions, EDGE_RADIUS};
 
-mod epa;
-mod gjk;
+use super::{epa, gjk};
 
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
@@ -182,67 +181,6 @@ fn closest_features(triangle: [Vec3; 3], h: Vec3, tol: f64) -> Option<(Vec3, Vec
     result
 }
 
-// The deepest points form a convex support feature on this triangle.
-// EPA chooses a representative when the support is not unique. Keep the
-// SAT depth and project the single-precision choice onto the exact feature.
-fn deepest(
-    contacts: &[Contact],
-    triangle: &[Vec3; 3],
-    h: Vec3,
-    tol: f64,
-    preferred: impl FnOnce() -> Option<Vec3>,
-) -> Option<Contact> {
-    let mut hit = *contacts.iter().min_by(|a, b| a.depth.total_cmp(&b.depth))?;
-    let depth = hit.depth;
-    let mut ties = contacts.iter().filter(|c| c.depth <= depth + tol);
-    if !ties.any(|c| (c.point_a - hit.point_a).norm() > tol) {
-        return Some(hit);
-    }
-    let tied = || contacts.iter().filter(|c| c.depth <= depth + tol);
-    let mut center = hit.point_a;
-    for (i, c) in tied().enumerate() {
-        center += (c.point_a - center) / (i + 1) as f64;
-    }
-    let mut point = center;
-    if let Some(p) = preferred().filter(|p| p.is_finite()) {
-        let n = hit.normal;
-        let projected = p - n * n.dot(p - hit.point_a);
-        let q = projected + n * depth;
-        let [a, b, c] = *triangle;
-        let plane = (b - a).cross(c - a).normalized();
-        if AXES
-            .iter()
-            .all(|axis| axis.dot(q).abs() <= axis.dot(h) + tol)
-            && super::sphere::projection(triangle, [0, 1, 2], projected, plane)
-                .is_some_and(|(_, delta)| delta.norm() <= tol)
-        {
-            point = projected;
-        } else {
-            // On an edge or at a corner the nearest point lies on a
-            // segment between two tied vertices of the clipped polygon.
-            let mut best = f64::INFINITY;
-            for (i, x) in tied().enumerate() {
-                for y in tied().skip(i + 1) {
-                    let edge = y.point_a - x.point_a;
-                    if edge.norm() <= tol {
-                        continue;
-                    }
-                    let t = ((p - x.point_a).dot(edge) / edge.norm_squared()).clamp(0., 1.);
-                    let candidate = x.point_a + t * edge;
-                    let distance = (candidate - p).norm_squared();
-                    if distance < best {
-                        best = distance;
-                        point = candidate;
-                    }
-                }
-            }
-        }
-    }
-    hit.point_a = point;
-    hit.point_b = point + hit.normal * depth;
-    Some(hit)
-}
-
 impl CollisionMesh {
     /// Contacts with a solid box from either side of the triangle surface.
     /// Adjacent coplanar hits share a translation axis and up to four
@@ -254,7 +192,7 @@ impl CollisionMesh {
         box_frame: Frame,
         cuboid: Cuboid,
     ) -> Option<Vec<Contact>> {
-        self.box_query(frame, box_frame, cuboid, MeshBoxContact::default())
+        self.box_query(frame, box_frame, cuboid, MeshContactOptions::default())
     }
 
     pub(crate) fn box_query(
@@ -262,21 +200,21 @@ impl CollisionMesh {
         frame: Frame,
         box_frame: Frame,
         cuboid: Cuboid,
-        options: MeshBoxContact,
+        options: MeshContactOptions,
     ) -> Option<Vec<Contact>> {
         let frame = checked_frame(frame)?;
         let box_frame = checked_frame(box_frame)?;
-        let MeshBoxContact {
+        let MeshContactOptions {
             sweep,
             rounding,
             mesh_envelope,
-            box_envelope,
+            primitive_envelope,
             mesh_first,
         } = options;
         let h = cuboid.lengths() * 0.5 - Vec3::new(rounding, rounding, rounding);
         let tol = h.norm() * 128. * f64::EPSILON;
         let mesh_radius = sweep + mesh_envelope;
-        let box_radius = rounding + box_envelope;
+        let box_radius = rounding + primitive_envelope;
         let limit = mesh_radius + box_radius;
         if !tol.is_normal() || !limit.is_finite() {
             return None;
@@ -356,24 +294,33 @@ impl CollisionMesh {
                 let normal = separating_normal(&triangle, plane, h, tol)?;
                 let mut candidates = Vec::new();
                 witnesses(&triangle, normal, h, tol, limit, &mut candidates)?;
-                if let Some(hit) = deepest(&candidates, &triangle, h, tol, || {
-                    // Narrow to Bullet precision only after removing the
-                    // mesh transform. A common translation must not change
-                    // the initial direction or erase small dimensions.
-                    let relative = Frame::new(
-                        frame.inverse_transform_point(box_frame.position),
-                        frame.rotation.conjugate() * box_frame.rotation,
-                    );
-                    let (a, _) = epa::witness(
-                        face.map(|i| self.vertices()[i]),
-                        relative,
-                        h,
-                        first || self.faces().len() > 1,
-                        mesh_radius,
-                        box_radius,
-                    )?;
-                    Some(relative.inverse_transform_point(a))
-                }) {
+                if let Some(hit) = super::patch::deepest(
+                    &candidates,
+                    &triangle,
+                    |q| {
+                        AXES.iter()
+                            .all(|axis| axis.dot(q).abs() <= axis.dot(h) + tol)
+                    },
+                    tol,
+                    || {
+                        // Narrow to Bullet precision only after removing the
+                        // mesh transform. A common translation must not change
+                        // the initial direction or erase small dimensions.
+                        let relative = Frame::new(
+                            frame.inverse_transform_point(box_frame.position),
+                            frame.rotation.conjugate() * box_frame.rotation,
+                        );
+                        let (a, _) = epa::witness(
+                            face.map(|i| self.vertices()[i]),
+                            relative,
+                            h,
+                            first || self.faces().len() > 1,
+                            mesh_radius,
+                            box_radius,
+                        )?;
+                        Some(relative.inverse_transform_point(a))
+                    },
+                ) {
                     out.push(emit(hit)?);
                 }
             } else {

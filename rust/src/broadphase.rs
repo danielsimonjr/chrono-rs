@@ -45,8 +45,8 @@ impl Sweep {
             let aabb = if let Some(mesh) = &body.mesh {
                 vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
                 let mut bounds = mesh.bounds(body.frame())?;
-                // Mesh-primitive queries transfer the envelope to the
-                // primitive. A rotated box can grow by sqrt(3) times it.
+                // Keep a conservative world-space envelope for rotated
+                // geometry. The narrow phase checks the physical sweep.
                 let r = body.mesh_sweep_radius + 3_f64.sqrt() * envelope;
                 let margin = Vec3::new(r, r, r);
                 bounds.min -= margin;

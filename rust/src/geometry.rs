@@ -16,13 +16,13 @@ pub use cylinder::Cylinder;
 pub use mesh::CollisionMesh;
 pub(crate) use pair::Primitive;
 
-/// Offsets for triangle–box queries. Only the envelope is nonphysical.
+/// Offsets for triangle contacts with boxes and cylinders. Only the envelope is nonphysical.
 #[derive(Default, Clone, Copy)]
-pub(crate) struct MeshBoxContact {
+pub(crate) struct MeshContactOptions {
     pub sweep: f64,
     pub rounding: f64,
     pub mesh_envelope: f64,
-    pub box_envelope: f64,
+    pub primitive_envelope: f64,
     /// Coupled NSC dispatch order, absent for reduced support patches.
     pub mesh_first: Option<bool>,
 }

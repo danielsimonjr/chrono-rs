@@ -2,7 +2,7 @@
 
 use super::{Body, Error};
 use crate::broadphase::Sweep;
-use crate::geometry::{Contact, MeshBoxContact, Primitive, Sphere};
+use crate::geometry::{Contact, MeshContactOptions, Primitive, Sphere};
 use crate::math::{Frame, Vec3};
 
 /// Resultant rigid contact load in world axes over one accepted step.
@@ -149,28 +149,26 @@ pub(super) fn detect(
                     frame,
                     other,
                     c,
-                    MeshBoxContact {
+                    MeshContactOptions {
                         sweep,
                         rounding: bodies[b].mesh_box_margin,
                         mesh_envelope: envelope(a),
-                        box_envelope: envelope(b),
+                        primitive_envelope: envelope(b),
                         mesh_first: bullet.then_some(a < b),
                     },
                 ),
-                Primitive::Cylinder(_) => mesh
-                    .primitive_contacts(
-                        frame,
-                        shape.expanded(total).ok_or(Error::InvalidBody)?,
-                        other,
-                    )
-                    .map(|mut contacts| {
-                        if total > 0. {
-                            for c in &mut contacts {
-                                *c = physical(*c, 0., total);
-                            }
-                        }
-                        contacts
-                    }),
+                Primitive::Cylinder(c) => mesh.cylinder_query(
+                    frame,
+                    other,
+                    c,
+                    MeshContactOptions {
+                        sweep,
+                        rounding: bodies[b].mesh_cylinder_margin,
+                        mesh_envelope: envelope(a),
+                        primitive_envelope: envelope(b),
+                        mesh_first: bullet.then_some(a < b),
+                    },
+                ),
             }
             .ok_or(Error::InvalidBody)?;
             hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));

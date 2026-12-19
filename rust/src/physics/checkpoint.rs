@@ -251,6 +251,7 @@ impl Body {
             || self.cohesion_impulse != 0.
             || self.collision_envelope != 0.
             || self.mesh_box_margin != 0.
+            || self.mesh_cylinder_margin != 0.
     }
 
     fn write_contact(&self, w: &mut Writer) -> Option<()> {
@@ -265,6 +266,7 @@ impl Body {
             || !self.compliance.valid()
             || !nonnegative(self.collision_envelope)
             || !self.valid_mesh_box_margin(self.mesh_box_margin)
+            || !self.valid_mesh_cylinder_margin(self.mesh_cylinder_margin)
         {
             return None;
         }
@@ -280,7 +282,7 @@ impl Body {
         for (bit, field) in fields.iter().enumerate() {
             flags |= u8::from(field.is_some()) << bit;
         }
-        // BM01 bit 6 appends a mask for compliance, envelope and box rounding.
+        // BM01 bit 6 appends a mask for compliance, envelope and shape rounding.
         // Older records (including resistance) retain their exact layout.
         let c = self.compliance;
         let values = [
@@ -291,6 +293,7 @@ impl Body {
             c.damping,
             self.collision_envelope,
             self.mesh_box_margin,
+            self.mesh_cylinder_margin,
         ];
         let mut mask = 0;
         for (bit, &value) in values.iter().enumerate() {
@@ -344,7 +347,7 @@ impl Body {
         }
         if flags & 0x40 != 0 {
             let mask = r.u8()?;
-            if !(1..=0x7f).contains(&mask) {
+            if mask == 0 {
                 return None;
             }
             let c = &mut self.compliance;
@@ -356,6 +359,7 @@ impl Body {
                 &mut c.damping,
                 &mut self.collision_envelope,
                 &mut self.mesh_box_margin,
+                &mut self.mesh_cylinder_margin,
             ];
             for (bit, field) in fields.into_iter().enumerate() {
                 if mask & (1 << bit) != 0 {
@@ -1494,7 +1498,7 @@ mod tests {
         for bytes in [
             archive(0, &[]),
             archive(0x40, &[1.]), // Box rounding on a non-box.
-            archive(0x80, &[1.]),
+            archive(0x80, &[1.]), // Cylinder rounding on a non-cylinder.
             archive(0x20, &[]),
             archive(0x21, &[1.]),
             archive(0x11, &[1.]),
@@ -1566,6 +1570,61 @@ mod tests {
             let mut b = Body::cuboid(1., Vec3::ZERO, Vec3::new(3., 1., 2.)).unwrap();
             assert!(b.read_contact(&mut r).is_none());
         }
+    }
+
+    #[test]
+    fn mesh_cylinder_margin_round_trips_and_zero_restores_legacy_bytes() {
+        let mut world = System::default();
+        world.add_body(Body::cylinder(1., Vec3::ZERO, 0.5, 3.).unwrap());
+        for mixed in [false, true] {
+            if mixed {
+                world.bodies[0].collision_envelope = 0.02;
+                world.bodies[0].cohesion_impulse = 0.125;
+            }
+            let legacy = world.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&legacy).unwrap();
+            assert_eq!(replay.bodies[0].mesh_cylinder_margin, 0.);
+            replay.bodies[0].mesh_cylinder_margin = 0.25;
+            let saved = replay.checkpoint().unwrap();
+            assert_eq!(saved.len(), legacy.len() + if mixed { 8 } else { 25 });
+            let mut restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.bodies[0].mesh_cylinder_margin, 0.25);
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            restored.bodies[0].mesh_cylinder_margin = 0.;
+            assert_eq!(restored.checkpoint().unwrap(), legacy);
+        }
+    }
+
+    #[test]
+    fn mesh_cylinder_margin_requires_a_positive_core_in_both_dimensions() {
+        // The radius limits the first cylinder and half-height limits the second.
+        for (radius, height) in [(0.5, 3.), (2., 1.)] {
+            let mut world = System::default();
+            world.add_body(Body::cylinder(1., Vec3::ZERO, radius, height).unwrap());
+            assert!(world.bodies[0].valid_mesh_cylinder_margin(0.49));
+            for margin in [-0.1, 0.5, 0.75, f64::NAN, f64::INFINITY] {
+                world.bodies[0].mesh_cylinder_margin = margin;
+                assert!(world.bodies[0].validate().is_err());
+                assert!(world.checkpoint().is_none());
+            }
+            for margin in [0., -0.1, 0.5, 0.75] {
+                let mut w = Writer::new(TAG);
+                for byte in [0, 0xff, 0xff, 0x40, 0x80] {
+                    w.u8(byte).unwrap();
+                }
+                w.f64(margin).unwrap();
+                let bytes = w.finish();
+                let mut r = Reader::new(&bytes, TAG).unwrap();
+                let mut b = Body::cylinder(1., Vec3::ZERO, radius, height).unwrap();
+                assert!(b.read_contact(&mut r).is_none());
+            }
+        }
+        let mut capsule = Body::capsule(1., Vec3::ZERO, 1., 2.).unwrap();
+        capsule.mesh_cylinder_margin = 0.01;
+        assert!(capsule.validate().is_err());
+        let mut world = System::default();
+        world.add_body(capsule);
+        assert!(world.checkpoint().is_none());
     }
 
     #[test]

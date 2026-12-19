@@ -71,7 +71,7 @@ pub struct Body {
     /// Two-sided surface in the local principal frame. Supports contact
     /// with every primitive. Exclusive with other shapes.
     pub mesh: Option<CollisionMesh>,
-    /// Sweep radius in metres against spheres, boxes, capsules and other meshes. A zero sum
+    /// Sweep radius in metres against spheres, boxes, capsules, cylinders and other meshes. A zero sum
     /// leaves two triangle surfaces without a penetrating contact band.
     pub mesh_sweep_radius: f64,
     /// Additional NSC collision detection distance in metres.
@@ -80,6 +80,10 @@ pub struct Body {
     /// triangle meshes. Must be smaller than every box half-length.
     /// Zero disables rounding and is required on other shapes.
     pub mesh_box_margin: f64,
+    /// Internal Bullet rounding margin in metres for cylinder contacts with
+    /// triangle meshes. Must be smaller than the radius and half-height.
+    /// Zero disables rounding and is required on other shapes.
+    pub mesh_cylinder_margin: f64,
     /// Per-surface overrides of the world's contact parameters.
     pub material: Material,
     /// Rolling and spinning resistance for non-smooth rigid contact.
@@ -123,6 +127,7 @@ impl Body {
             mesh_sweep_radius: 0.,
             collision_envelope: 0.,
             mesh_box_margin: 0.,
+            mesh_cylinder_margin: 0.,
             material: Material::default(),
             resistance: ContactResistance::default(),
             compliance: ContactCompliance::default(),
@@ -223,6 +228,14 @@ impl Body {
                 }))
     }
 
+    pub(crate) fn valid_mesh_cylinder_margin(&self, margin: f64) -> bool {
+        margin == 0.
+            || (nonnegative(margin)
+                && self
+                    .cylinder
+                    .is_some_and(|shape| margin < shape.radius().min(0.5 * shape.height())))
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let norm = self.orientation.norm();
         if self.position.is_finite()
@@ -247,6 +260,7 @@ impl Body {
             && nonnegative(self.mesh_sweep_radius)
             && nonnegative(self.collision_envelope)
             && self.valid_mesh_box_margin(self.mesh_box_margin)
+            && self.valid_mesh_cylinder_margin(self.mesh_cylinder_margin)
             && (self.mesh_sweep_radius == 0. || self.mesh.is_some())
             && u8::from(self.radius > 0.)
                 + u8::from(self.cuboid.is_some())

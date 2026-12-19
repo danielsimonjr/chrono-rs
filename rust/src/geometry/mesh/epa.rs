@@ -23,7 +23,7 @@ misrepresented as being the original software.
 GJK-EPA collision solver by Nathanael Presson, 2008
 */
 //! Altered Rust implementation of cbtGjkEpa2.cpp for a single triangle and
-//! box with optional support radii. Only used to choose a witness on an existing SAT manifold.
+//! box or Z cylinder with optional support radii. Only used to choose a witness on an existing SAT manifold.
 //! The final EPA face (and therefore the torque arm) depends on rounding,
 //! support ties and traversal order. Retain Bullet's single precision here.
 
@@ -63,6 +63,9 @@ impl std::ops::Mul<f32> for V {
 }
 
 impl V {
+    fn narrow(p: Vec3) -> Self {
+        V(p.x as f32, p.y as f32, p.z as f32)
+    }
     fn dot(self, v: V) -> f32 {
         self.0 * v.0 + self.1 * v.1 + self.2 * v.2
     }
@@ -89,14 +92,44 @@ struct Sample {
     p: V,
     a: V,
 }
+#[derive(Clone, Copy)]
+enum Core {
+    Box(V),
+    Cylinder { radius: f32, half_height: f32 },
+}
+
+impl Core {
+    fn support(self, d: V) -> V {
+        let sign = |x: f32, y: f32| if x >= 0. { y } else { -y };
+        match self {
+            Self::Box(h) => V(sign(d.0, h.0), sign(d.1, h.1), sign(d.2, h.2)),
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => {
+                // CylinderLocalSupportZ picks the positive X rim on axial
+                // queries, and the upper cap if the axial component is zero.
+                let z = sign(d.2, half_height);
+                let length = (d.0 * d.0 + d.1 * d.1).sqrt();
+                if length == 0. {
+                    V(radius, 0., z)
+                } else {
+                    let scale = radius / length;
+                    V(d.0 * scale, d.1 * scale, z)
+                }
+            }
+        }
+    }
+}
+
 struct Pair {
     tri: [V; 3],
-    half: V,
+    core: Core,
     center: V,
     r: [V; 3],
-    box_first: bool,
+    primitive_first: bool,
     mesh_radius: f32,
-    box_radius: f32,
+    primitive_margin: f32,
 }
 
 impl Pair {
@@ -110,7 +143,7 @@ impl Pair {
     }
     fn support(&self, d: V) -> Sample {
         let d = d.unit();
-        let (t, b) = if self.box_first {
+        let (t, b) = if self.primitive_first {
             (self.rot(-d).unit(), d.unit())
         } else {
             (d.unit(), self.inv(-d).unit())
@@ -123,10 +156,8 @@ impl Pair {
             }
         }
         let p = p + t * self.mesh_radius;
-        let h = self.half;
-        let sign = |x: f32, y: f32| if x >= 0. { y } else { -y };
-        let q = V(sign(b.0, h.0), sign(b.1, h.1), sign(b.2, h.2)) + b * self.box_radius;
-        if self.box_first {
+        let q = self.core.support(b) + b * self.primitive_margin;
+        if self.primitive_first {
             Sample {
                 p: q - (self.inv(p) + self.inv(-self.center)),
                 a: q,
@@ -170,7 +201,7 @@ fn triangle([a, b, c]: [V; 3]) -> [f32; 3] {
 // cbtGjkEpaSolver2 starts a fresh simplex in the first shape's frame,
 // with a world-space guess along the difference between frame origins.
 fn gjk(pair: &Pair) -> Option<[Sample; 4]> {
-    let first = pair.support(if pair.box_first {
+    let first = pair.support(if pair.primitive_first {
         -pair.center.unit()
     } else {
         pair.center.unit()
@@ -299,7 +330,7 @@ fn epa(pair: &Pair) -> Option<(V, V, f32)> {
     for ids in [[0, 1, 2], [1, 0, 3], [2, 1, 3], [0, 2, 3]] {
         faces.push(face(&v, ids)?)
     }
-    // Cap work for curved offsets. Bare shapes have only 24 support pairs.
+    // Cap work for curved offsets. Bare boxes have only 24 support pairs.
     for _ in 0..64 {
         // Most recently added face wins ties.
         let f = *faces
@@ -316,7 +347,7 @@ fn epa(pair: &Pair) -> Option<(V, V, f32)> {
             let (l, m, n) = (y.cross(z).len(), z.cross(x).len(), x.cross(y).len());
             let sum = l + m + n;
             let q = a.a * (l / sum) + b.a * (m / sum) + c.a * (n / sum);
-            if pair.box_first {
+            if pair.primitive_first {
                 (pair.rot(q - proj) + pair.center, -pair.rot(f.n), f.d)
             } else {
                 (q, f.n, f.d)
@@ -391,17 +422,64 @@ pub(super) fn witness(
     mesh_radius: f64,
     box_radius: f64,
 ) -> Option<(Vec3, Vec3)> {
-    let narrow = |p: Vec3| V(p.x as f32, p.y as f32, p.z as f32);
+    core_witness(
+        tri,
+        frame,
+        Core::Box(V::narrow(half)),
+        mesh_first,
+        mesh_radius,
+        box_radius,
+    )
+}
+
+/// Approximate world points (triangle, cylinder). The dimensions are for
+/// the bare core. The support radius includes safe margin and envelope.
+pub(super) fn cylinder_witness(
+    tri: [Vec3; 3],
+    frame: Frame,
+    radius: f64,
+    half_height: f64,
+    mesh_first: bool,
+    mesh_radius: f64,
+    cylinder_margin: f64,
+) -> Option<(Vec3, Vec3)> {
+    core_witness(
+        tri,
+        frame,
+        Core::Cylinder {
+            radius: radius as f32,
+            half_height: half_height as f32,
+        },
+        mesh_first,
+        mesh_radius,
+        cylinder_margin,
+    )
+}
+
+fn core_witness(
+    tri: [Vec3; 3],
+    frame: Frame,
+    core: Core,
+    mesh_first: bool,
+    mesh_radius: f64,
+    primitive_margin: f64,
+) -> Option<(Vec3, Vec3)> {
     let wide = |p: V| Vec3::new(p.0.into(), p.1.into(), p.2.into());
-    let center = narrow(frame.position);
-    let half = narrow(half);
-    let tri = tri.map(narrow);
-    let [mesh_radius, box_radius] = [mesh_radius, box_radius].map(|x| x as f32);
+    let center = V::narrow(frame.position);
+    let half = match core {
+        Core::Box(half) => half,
+        Core::Cylinder {
+            radius,
+            half_height,
+        } => V(radius, radius, half_height),
+    };
+    let tri = tri.map(V::narrow);
+    let [mesh_radius, primitive_margin] = [mesh_radius, primitive_margin].map(|x| x as f32);
     if !center.sq().is_normal()
         || !mesh_radius.is_finite()
-        || !box_radius.is_finite()
+        || !primitive_margin.is_finite()
         || mesh_radius < 0.
-        || box_radius < 0.
+        || primitive_margin < 0.
         || !half.sq().is_finite()
         || half.0 <= 0.
         || half.1 <= 0.
@@ -416,21 +494,24 @@ pub(super) fn witness(
     // ChCollisionModelBullet::SyncPosition narrows the rotation matrix,
     // preserving the double-precision quaternion through its construction.
     let qt = q.conjugate();
-    let r = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| narrow(qt.rotate(axis)));
+    let r = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| V::narrow(qt.rotate(axis)));
 
     let pair = Pair {
         tri,
         center,
-        half,
+        core,
         r,
-        box_first: !mesh_first,
+        primitive_first: !mesh_first,
         mesh_radius,
-        box_radius,
+        primitive_margin,
     };
     let (a, n, d) = epa(&pair)?;
     // Margins affect which EPA face is selected. Remove their offsets
     // before the caller projects onto the exact core support manifold.
-    let (a, b) = (wide(a - n * mesh_radius), wide(a - n * (d - box_radius)));
+    let (a, b) = (
+        wide(a - n * mesh_radius),
+        wide(a - n * (d - primitive_margin)),
+    );
     (d > 0. && a.is_finite() && b.is_finite()).then_some((a, b))
 }
 
@@ -473,6 +554,48 @@ mod tests {
             assert!((a - Vec3::new(0.60004562, 0.55558717, 0.)).norm() < 1e-5);
             assert!((b - a + Vec3::Z * 0.0390625).norm() < 1e-5);
         }
+    }
+
+    #[test]
+    fn cylinder_support_ties_follow_bullet() {
+        let c = Core::Cylinder {
+            radius: 0.1875,
+            half_height: 0.25,
+        };
+        for (d, expected) in [
+            (V(0., 0., -1.), V(0.1875, 0., -0.25)),
+            (V(0., 0., 1.), V(0.1875, 0., 0.25)),
+            (V(0., -1., 0.), V(0., -0.1875, 0.25)),
+        ] {
+            assert_eq!((c.support(d) - expected).sq(), 0.);
+        }
+    }
+
+    #[test]
+    fn cylinder_cap_and_generator_witnesses_match_bullet() {
+        let cap = Frame::new(Vec3::new(0.5, 0.5, 0.2109375), Quat::IDENTITY);
+        let side = Frame::new(
+            Vec3::new(0.5, 0.5, 0.1484375),
+            Quat {
+                w: 0.5,
+                x: 0.5,
+                y: 0.5,
+                z: 0.5,
+            },
+        );
+        // The side admits a segment of solutions. EPA seeds from the
+        // first shape, selecting different axial positions in each order.
+        for (frame, mesh_first, x, y, z) in [
+            (cap, true, 0.48759541, 0.53181255, -0.0390625),
+            (cap, false, 0.48759544, 0.53181255, -0.0390625),
+            (side, true, 0.60000008, 0.50027061, -0.03905930),
+            (side, false, 0.50023872, 0.49880642, -0.03904718),
+        ] {
+            let (a, b) = cylinder_witness(TRI, frame, 0.1875, 0.25, mesh_first, 0., 0.).unwrap();
+            assert!((a - Vec3::new(x, y, 0.)).norm() < 1e-6);
+            assert!((b.z - z).abs() < 1e-6);
+        }
+        assert!(cylinder_witness(TRI, cap, 0., 0.25, true, 0., 0.).is_none());
     }
 
     #[test]

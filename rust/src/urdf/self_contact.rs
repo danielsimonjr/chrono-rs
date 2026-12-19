@@ -84,8 +84,8 @@ impl Robot {
     /// Meshes need attached triangle data. An explicit pair of meshes
     /// requires a positive sweep radius on at least one link. Two zero
     /// radii are an error here. The rigid-body system skips such pairs.
-    /// Sphere and box contacts include the mesh link's sweep on either side
-    /// of the triangle surface. Cylinders use the original surface.
+    /// Sphere, box and cylinder contacts include the mesh link's sweep
+    /// on either side of the triangle surface.
     /// Each query allows 2^24 units of mesh work. Mesh-primitive pairs
     /// charge vertices and faces. Mesh pairs charge both vertex lists
     /// for bounds, then preparation and traversal for overlapping bounds.
@@ -277,6 +277,31 @@ mod tests {
             // rotation about Y at the midpoint arm (2, 0, -0.625).
             let moment = -2. * 5.8 - 0.625 * 0.3625;
             assert!((loads.effort[0] - moment).abs() < 1e-11);
+        }
+    }
+
+    #[test]
+    fn swept_mesh_loads_on_a_flat_cylinder_cap() {
+        let (mut robot, mut config) = arm();
+        robot.links[1].collisions[0].shape = crate::urdf::Shape::Cylinder {
+            radius: 0.5,
+            length: 0.75,
+        };
+        robot.attach_mesh("plate.obj", &plate()).unwrap();
+        let loads = |robot: &Robot, config: &SelfContact| {
+            robot
+                .self_loads(Frame::IDENTITY, &[0.], &[0.], config)
+                .unwrap()
+        };
+        assert_eq!(loads(&robot, &config).contacts, 0);
+        robot.set_mesh_sweep_radius(0, 0.25).unwrap();
+        for pair in [(0, 1), (1, 0)] {
+            config.pairs[0] = pair;
+            let result = loads(&robot, &config);
+            assert_eq!(result.contacts, 4);
+            assert!((result.max_depth - 0.125).abs() < 1e-12);
+            // Four 2.5 N forces on the flat cap act 2 m from the hinge on average.
+            assert!((result.effort[0] + 20.).abs() < 1e-10);
         }
     }
 

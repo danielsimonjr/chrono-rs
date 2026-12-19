@@ -5,12 +5,12 @@ use crate::math::{Frame, Vec3};
 #[derive(Clone, Copy, Default)]
 struct Support {
     tri: Vec3,
-    corner: Vec3,
+    point: Vec3,
 }
 
 impl Support {
     fn delta(self) -> Vec3 {
-        self.tri - self.corner
+        self.tri - self.point
     }
 }
 
@@ -71,7 +71,7 @@ fn reduce(points: &mut [Support; 4], count: &mut usize) -> (Support, Vec3) {
     for i in (0..*count).rev() {
         if weights[i] > 0. {
             pair.tri += points[i].tri * weights[i];
-            pair.corner += points[i].corner * weights[i];
+            pair.point += points[i].point * weights[i];
         } else {
             *count -= 1;
             points[i] = points[*count];
@@ -87,6 +87,38 @@ pub(super) fn closest(
     frame: Frame,
     half: Vec3,
     mesh_first: bool,
+) -> Option<(Vec3, Vec3)> {
+    query(tri, frame, half, mesh_first, false)
+}
+
+/// For separating triangles and cylinders, choose a point on a nonunique
+/// closest feature. Callers verify separation and project onto the analytic
+/// core feature, retaining exact depth even for a grazing cylinder.
+pub(super) fn cylinder_closest(
+    tri: [Vec3; 3],
+    frame: Frame,
+    radius: f64,
+    half_height: f64,
+    mesh_first: bool,
+) -> Option<(Vec3, Vec3)> {
+    if radius <= 0. || half_height <= 0. {
+        return None;
+    }
+    query(
+        tri,
+        frame,
+        Vec3::new(radius, radius, half_height),
+        mesh_first,
+        true,
+    )
+}
+
+fn query(
+    tri: [Vec3; 3],
+    frame: Frame,
+    half: Vec3,
+    mesh_first: bool,
+    cylinder: bool,
 ) -> Option<(Vec3, Vec3)> {
     let tri = tri.map(|p| p - frame.position);
     if !tri.iter().all(|p| p.is_finite())
@@ -122,22 +154,45 @@ pub(super) fn closest(
             }
         }
         let d = frame.rotation.conjugate().rotate(direction);
-        let corner = Vec3::new(
-            if d.x < 0. { -half.x } else { half.x },
-            if d.y < 0. { -half.y } else { half.y },
-            if d.z < 0. { -half.z } else { half.z },
-        );
+        let z = if d.z < 0. { -half.z } else { half.z };
+        let point = if cylinder {
+            // CylinderLocalSupportZ resolves purely axial queries on
+            // the positive X rim. A radial query chooses the upper cap.
+            let radial = d.x.hypot(d.y);
+            if radial == 0. {
+                Vec3::new(half.x, 0., z)
+            } else {
+                Vec3::new(d.x / radial * half.x, d.y / radial * half.x, z)
+            }
+        } else {
+            Vec3::new(
+                if d.x < 0. { -half.x } else { half.x },
+                if d.y < 0. { -half.y } else { half.y },
+                z,
+            )
+        };
         let next = Support {
             tri: tri[vertex],
-            corner: frame.rotation.rotate(corner),
+            point: frame.rotation.rotate(point),
         };
         // The minimum support projection certifies strict separation
         // and bounds the remaining error in the distance.
         let distance2 = direction.norm_squared();
         let projection = direction.dot(next.delta());
-        if count > 0 && projection > 0. && distance2 - projection <= tol + distance2 * 1e-12 {
+        // For a cylinder, use cbtVoronoiSimplexSolver::inSimplex's
+        // squared-distance threshold. Further iteration can converge
+        // to a different axial point on the same generator. This is an
+        // approximate witness only, never a cylinder distance test.
+        let repeated = cylinder
+            && points[..count]
+                .iter()
+                .any(|p| (p.delta() - next.delta()).norm_squared() <= 1e-4);
+        if count > 0
+            && projection > 0.
+            && (distance2 - projection <= tol + distance2 * 1e-12 || repeated)
+        {
             let a = frame.position + pair.tri;
-            let b = frame.position + pair.corner;
+            let b = frame.position + pair.point;
             return (a.is_finite() && b.is_finite() && a != b).then_some((a, b));
         }
         points[count] = next;
@@ -201,6 +256,40 @@ mod tests {
         let (a, b) = closest(TRI.map(|p| p + offset), frame, HALF, true).unwrap();
         assert_eq!(a, offset);
         assert_eq!(b, offset - HALF);
+    }
+
+    #[test]
+    fn cylinder_cap_and_side_selections_match_bullet() {
+        let gap = 1. / 128.;
+        let side = Quat {
+            w: 0.5,
+            x: 0.5,
+            y: 0.5,
+            z: 0.5,
+        };
+        let cap = Quat::IDENTITY;
+        for (rotation, extent, first, x, y) in [
+            (cap, 0.25, true, 0.55171502, 0.54070729),
+            (cap, 0.25, false, 0.55043554, 0.54972774),
+            (side, 0.1875, true, 0.59999990, 0.50234288),
+            (side, 0.1875, false, 0.49939069, 0.50304568),
+        ] {
+            let frame = Frame::new(Vec3::new(0.5, 0.5, extent + gap), rotation);
+            let (a, b) = cylinder_closest(TRI, frame, 0.1875, 0.25, first).unwrap();
+            assert!((a - Vec3::new(x, y, 0.)).norm() < 1e-5);
+            assert!((b.x - x).hypot(b.y - y) < 1e-5);
+            assert!((b.z - gap).abs() < 0.0002);
+        }
+    }
+
+    #[test]
+    fn cylinder_rejects_intersections_and_invalid_dimensions() {
+        let frame = Frame::new(Vec3::new(0.5, 0.5, 0.2), Quat::IDENTITY);
+        for first in [false, true] {
+            assert!(cylinder_closest(TRI, frame, 0.1875, 0.25, first).is_none());
+            assert!(cylinder_closest(TRI, frame, 0., 0.1, first).is_none());
+            assert!(cylinder_closest(TRI, frame, 0.1875, f64::NAN, first).is_none());
+        }
     }
 
     #[test]

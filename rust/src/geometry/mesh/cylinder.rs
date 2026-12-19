@@ -6,9 +6,11 @@ use super::{
     patch::{clip, group, local_vertices, reduce, to_world},
     CollisionMesh, Contact, Frame, Vec3,
 };
-use crate::geometry::{Cylinder, EDGE_RADIUS};
+use super::{epa, gjk, patch};
+use crate::geometry::{Cylinder, MeshContactOptions, EDGE_RADIUS};
 
 mod axes;
+mod distance;
 #[cfg(test)]
 mod tests;
 
@@ -247,29 +249,195 @@ impl CollisionMesh {
         cylinder_frame: Frame,
         cylinder: Cylinder,
     ) -> Option<Vec<Contact>> {
+        self.cylinder_query(
+            frame,
+            cylinder_frame,
+            cylinder,
+            MeshContactOptions::default(),
+        )
+    }
+
+    pub(crate) fn cylinder_query(
+        &self,
+        frame: Frame,
+        cylinder_frame: Frame,
+        cylinder: Cylinder,
+        options: MeshContactOptions,
+    ) -> Option<Vec<Contact>> {
+        let MeshContactOptions {
+            sweep,
+            rounding,
+            mesh_envelope,
+            primitive_envelope,
+            mesh_first,
+        } = options;
+        let mesh_radius = sweep + mesh_envelope;
+        let cylinder_radius = rounding + primitive_envelope;
+        let limit = mesh_radius + cylinder_radius;
+        let threshold = 0.3 * mesh_radius.min(cylinder_radius);
         let frame = checked_frame(frame)?;
         let other = checked_frame(cylinder_frame)?;
         let vertices = local_vertices(self, frame, other)?;
         let tri = |i: usize| self.faces()[i].map(|j| vertices[j]);
-        let r = cylinder.radius();
-        let h = 0.5 * cylinder.height();
+        let r = cylinder.radius() - rounding;
+        let h = 0.5 * cylinder.height() - rounding;
         let tol = EPS * r.max(h);
-        if !tol.is_normal() || !(r * r + h * h).is_normal() {
+        if !limit.is_finite() || !tol.is_normal() || !(r * r + h * h).is_normal() {
             return None;
         }
         let solid = Solid { r, h, tol };
-        let mut interior = vec![Vec3::ZERO; self.faces().len()];
+        let emit = |mut c: Contact| {
+            c.depth -= sweep + rounding;
+            c.point_a += c.normal * sweep;
+            c.point_b -= c.normal * rounding;
+            if mesh_first.is_some() {
+                c.effective_radius = EDGE_RADIUS;
+            } else if c.normal.z.abs() <= EPS {
+                c.effective_radius = cylinder.radius();
+            }
+            to_world(c, other)
+        };
+
+        let mut out = Vec::new();
+        let mut interior = vec![None; self.faces().len()];
         let mut hits = vec![None; self.faces().len()];
+        let mut separated = std::collections::BTreeMap::new();
         for (i, hit) in hits.iter_mut().enumerate() {
-            if let Some((plane, p)) = solid.overlap(tri(i))? {
+            let triangle = tri(i);
+            let (plane, nearest) = if let Some((plane, p)) = solid.overlap(triangle)? {
+                interior[i] = Some(p);
+                (plane, None)
+            } else {
+                let [a, b, c] = triangle;
+                // Child bounds use the physical sweep and envelopes only.
+                // Bullet's breaking threshold applies after this cull.
+                if limit == 0.
+                    || [(Vec3::X, r), (Vec3::Y, r), (Vec3::Z, h)]
+                        .iter()
+                        .any(|&(axis, half)| {
+                            let extent = half + limit + tol;
+                            triangle.iter().all(|p| axis.dot(*p) > extent)
+                                || triangle.iter().all(|p| axis.dot(*p) < -extent)
+                        })
+                {
+                    continue;
+                }
+                let Some((p, q, face)) = distance::closest(triangle, r, h, tol) else {
+                    continue;
+                };
+                let gap = (q - p).norm();
+                if !gap.is_finite() {
+                    return None;
+                }
+                if mesh_first.is_some() {
+                    if gap > limit + threshold + tol {
+                        continue;
+                    }
+                } else if gap >= limit - tol {
+                    continue;
+                }
+                let plane = (b - a).cross(c - a).normalized();
+                let normal = if gap > tol {
+                    // Subtracting nearby witnesses loses the face direction at tiny gaps.
+                    face.unwrap_or_else(|| (q - p) / gap)
+                } else {
+                    solid.axis(&triangle, plane)?.normal
+                };
+                (
+                    plane,
+                    Some(Contact {
+                        point_a: p,
+                        point_b: q,
+                        normal,
+                        depth: gap,
+                        effective_radius: EDGE_RADIUS,
+                    }),
+                )
+            };
+            let Some(first) = mesh_first else {
                 *hit = Some(plane);
-                interior[i] = p;
+                if let Some(c) = nearest {
+                    separated.insert(i, c);
+                }
+                continue;
+            };
+            let axis = if let Some(c) = nearest {
+                Axis {
+                    normal: c.normal,
+                    distance: -c.depth,
+                    rim: Some(c.point_a),
+                }
+            } else {
+                solid.axis(&triangle, plane)?
+            };
+            let mut points = Vec::new();
+            solid.witnesses(triangle, plane, axis, &mut points);
+            if points.is_empty() {
+                points.extend(nearest.or_else(|| solid.fallback(interior[i]?, axis.normal)));
+            }
+            let first = first || self.faces().len() > 1;
+            let chosen = patch::deepest(
+                &points,
+                &triangle,
+                |q| xy(q).norm() <= r + tol && q.z.abs() <= h + tol,
+                tol,
+                || {
+                    let face = self.faces()[i];
+                    if nearest.is_some() {
+                        let delta = frame.position - other.position;
+                        let world = face.map(|j| frame.rotation.rotate(self.vertices()[j]) + delta);
+                        let centered = Frame {
+                            position: Vec3::ZERO,
+                            ..other
+                        };
+                        let (a, _) = gjk::cylinder_closest(world, centered, r, h, first)?;
+                        Some(centered.inverse_transform_point(a))
+                    } else {
+                        let relative = Frame::new(
+                            frame.inverse_transform_point(other.position),
+                            frame.rotation.conjugate() * other.rotation,
+                        );
+                        let (a, _) = epa::cylinder_witness(
+                            face.map(|j| self.vertices()[j]),
+                            relative,
+                            r,
+                            h,
+                            first,
+                            mesh_radius,
+                            cylinder_radius,
+                        )?;
+                        Some(relative.inverse_transform_point(a))
+                    }
+                },
+            );
+            if let Some(c) = chosen {
+                out.push(emit(c)?);
             }
         }
-        let mut out = Vec::new();
+        if mesh_first.is_some() {
+            return Some(out);
+        }
         group(self, &vertices, hits, |faces, hull, plane| {
-            let axis = solid.axis(hull, plane)?;
-            if axis.distance <= tol {
+            // A supporting rim may project onto only one of several
+            // coplanar triangles. Its neighbors' internal edges cannot
+            // supply independent, shallower contacts on the same patch.
+            let nearest = if faces.iter().all(|&i| interior[i].is_none()) {
+                faces
+                    .iter()
+                    .filter_map(|i| separated.get(i))
+                    .min_by(|a, b| a.depth.total_cmp(&b.depth))
+            } else {
+                None
+            };
+            let axis = match nearest {
+                Some(c) => Axis {
+                    normal: c.normal,
+                    distance: -c.depth,
+                    rim: Some(c.point_a),
+                },
+                None => solid.axis(hull, plane)?,
+            };
+            if axis.distance + limit <= tol {
                 return Some(());
             }
             let mut points = Vec::new();
@@ -279,10 +447,11 @@ impl CollisionMesh {
                 solid.witnesses(t, normal, axis, &mut points);
             }
             if points.is_empty() {
+                points.extend(nearest.copied());
                 points.extend(
                     faces
                         .iter()
-                        .filter_map(|&i| solid.fallback(interior[i], axis.normal)),
+                        .filter_map(|&i| solid.fallback(interior[i]?, axis.normal)),
                 );
             }
             // If all four disk extrema lie on the sheet, preserve their
@@ -302,7 +471,7 @@ impl CollisionMesh {
                 }
             }
             for c in reduce(&points, tol) {
-                out.push(to_world(c, other)?);
+                out.push(emit(c)?);
             }
             Some(())
         })?;
