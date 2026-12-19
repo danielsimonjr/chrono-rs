@@ -2,7 +2,7 @@
 //! Velocities combine world translations with body-local angular components,
 //! keeping the principal inertia block diagonal even for rotated bodies.
 use crate::{
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::{Body, ContactLoad, ContactSolveStats, Hit, Nsc},
     solver::{Bb, Constraint, Psor},
 };
@@ -111,6 +111,12 @@ pub enum Rotation {
         axis_a: Vec3,
         axis_b: Vec3,
     },
+    /// ChLinkLockRevolute marker orientations in each body's local axes.
+    /// Relative rotation is free about marker Z.
+    LockRevolute {
+        marker_a: Quat,
+        marker_b: Quat,
+    },
     /// Perpendicular bearing axes in the respective body frames.
     Universal {
         axis_a: Vec3,
@@ -204,6 +210,22 @@ impl Joint {
             axis_b: second.frame().rotation.conjugate().rotate(axis),
         };
         Self::anchored(a, b, point, bodies, rotation)
+    }
+
+    /// ChLinkLockRevolute. Both markers start at the same world pose.
+    /// The hinge turns about frame Z. Translation rows follow marker B,
+    /// so swapping bodies changes the correction for a displaced pivot.
+    pub fn lock_revolute(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if !frame.rotation.norm().is_normal() {
+            return None;
+        }
+        let q = frame.rotation.normalized();
+        let rotation = Rotation::LockRevolute {
+            marker_a: (first.frame().rotation.conjugate() * q).normalized(),
+            marker_b: (second.frame().rotation.conjugate() * q).normalized(),
+        };
+        Self::anchored(a, b, frame.position, bodies, rotation)
     }
 
     /// Permit sliding along an axis through a world-space point. The axis
@@ -309,6 +331,19 @@ fn angular_rows(
             };
             for n in basis {
                 add(n, error);
+            }
+        }
+        Rotation::LockRevolute { marker_a, marker_b } => {
+            let basis = qb * marker_b;
+            let delta = basis.conjugate() * (qa * marker_a);
+            // In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
+            // Differentiate the X and Y quaternion components (E1 and E2).
+            for axis in [Vec3::X, Vec3::Y] {
+                let gradient = 0.5 * (delta.w * axis + delta.vector().cross(axis));
+                let n = basis.rotate(gradient);
+                let mut jac = components(6 * a + 3, qa.conjugate().rotate(n)).to_vec();
+                jac.extend(components(6 * b + 3, qb.conjugate().rotate(-n)));
+                constraints.push(Constraint::bilateral(jac, delta.vector().dot(axis) / dt));
             }
         }
         Rotation::Locked(relative) => {
@@ -435,13 +470,30 @@ pub(crate) fn project(
                 let ra = qa.rotate(local_a);
                 let rb = qb.rotate(local_b);
                 let error = (first.position - second.position) + (ra - rb);
-                // d(p + R*r)/dt = v + omega x (R*r). Transform the
-                // angular Jacobian into each body's principal frame.
-                for n in [Vec3::X, Vec3::Y, Vec3::Z] {
+                let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+                let (axes, arm_b) = if let Rotation::LockRevolute { marker_a, marker_b } = rotation
+                {
+                    if ![marker_a, marker_b]
+                        .iter()
+                        .all(|q| (q.norm() - 1.).abs() <= 1e-10)
+                    {
+                        return Err(());
+                    }
+                    // Differentiating the separation in rotating marker B axes
+                    // adds -omega_B x error to the relative point velocity.
+                    let basis = qb * marker_b;
+                    (axes.map(|n| basis.rotate(n)), rb + error)
+                } else {
+                    (axes, rb)
+                };
+                for n in axes {
                     let mut jac = row(a, n);
                     jac.extend(components(6 * a + 3, qa.conjugate().rotate(ra.cross(n))));
                     jac.extend(row(b, -n));
-                    jac.extend(components(6 * b + 3, qb.conjugate().rotate(rb.cross(-n))));
+                    jac.extend(components(
+                        6 * b + 3,
+                        qb.conjugate().rotate(arm_b.cross(-n)),
+                    ));
                     constraints.push(Constraint::bilateral(jac, error.dot(n) / dt));
                 }
                 angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)?;
@@ -669,6 +721,52 @@ mod tests {
         system.add_body(ground);
         system.add_body(Body::new(2., position).unwrap());
         system
+    }
+
+    #[test]
+    fn lock_revolute_differentiates_all_five_marker_coordinates() {
+        let mut system = System::new(Vec3::ZERO);
+        let pivot = Frame::new(Vec3::Y, Quat::new(0.5, -0.5, 0.5, 0.5));
+        let mut a = Body::new(1., Vec3::X).unwrap();
+        let mut b = Body::new(2., -Vec3::Z).unwrap();
+        a.orientation = Quat::from_axis_angle(Vec3::Z, 0.4);
+        b.orientation = Quat::from_axis_angle(Vec3::X, -0.6);
+        let mounts = [a.frame().inverse() * pivot, b.frame().inverse() * pivot];
+        system.add_body(a);
+        system.add_body(b);
+        let joint = Joint::lock_revolute(0, 1, pivot, system.bodies()).unwrap();
+        system.joints.push(joint);
+
+        // Disturb both the alignment and the pin position. The solver must
+        // cancel C/dt with the derivative of C along its outgoing velocities.
+        let body = system.body_mut(0).unwrap();
+        body.position += Vec3::new(0.02, -0.03, 0.01);
+        body.orientation = Quat::from_axis_angle(Vec3::X + Vec3::Y, 0.13) * body.orientation;
+        body.angular_velocity = Vec3::new(1., 2., 3.);
+        system.body_mut(1).unwrap().angular_velocity = Vec3::new(-2., 1., 0.5);
+        let old = [system.bodies()[0].frame(), system.bodies()[1].frame()];
+        let dt = 0.02;
+        system.step(dt).unwrap();
+
+        let coordinates = |t: f64| {
+            let marker = |i: usize| {
+                let solved = &system.bodies()[i];
+                let w = solved.angular_velocity;
+                Frame::new(
+                    old[i].position + t * solved.velocity,
+                    Quat::from_axis_angle(w, w.norm() * t) * old[i].rotation,
+                ) * mounts[i]
+            };
+            let rel = marker(1).inverse() * marker(0);
+            let p = rel.position;
+            [p.x, p.y, p.z, rel.rotation.x, rel.rotation.y]
+        };
+        let h = 1e-6;
+        let (c, plus, minus) = (coordinates(0.), coordinates(h), coordinates(-h));
+        for i in 0..5 {
+            let residual = c[i] / dt + (plus[i] - minus[i]) / (2. * h);
+            assert!(residual.abs() < 2e-9, "row {i} residual {residual}");
+        }
     }
 
     #[test]

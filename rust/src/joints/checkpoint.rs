@@ -81,6 +81,11 @@ impl Joint {
                         w.vec3(axis_a)?;
                         w.vec3(axis_b)
                     }
+                    Rotation::LockRevolute { marker_a, marker_b } => {
+                        w.u8(4)?;
+                        w.quat(marker_a)?;
+                        w.quat(marker_b)
+                    }
                 }
             }
             Self::Prismatic {
@@ -233,6 +238,10 @@ impl Joint {
                     3 => Rotation::Universal {
                         axis_a: axis(r)?,
                         axis_b: axis(r)?,
+                    },
+                    4 => Rotation::LockRevolute {
+                        marker_a: relative_rotation(r)?,
+                        marker_b: relative_rotation(r)?,
                     },
                     _ => return None,
                 };
@@ -407,6 +416,32 @@ mod tests {
             Joint::revolute_spherical(0, 1, point, Vec3::X, Vec3::ZERO, &b).unwrap(),
         ] {
             assert_eq!(restore(joint, &b), Some(joint));
+        }
+    }
+
+    #[test]
+    fn lock_revolute_preserves_and_validates_each_local_marker() {
+        let b = bodies();
+        let joint = |marker_a, marker_b| Joint::Anchored {
+            a: 0,
+            b: 1,
+            local_a: Vec3::X + Vec3::Y,
+            local_b: Vec3::Y,
+            rotation: Rotation::LockRevolute { marker_a, marker_b },
+        };
+        // Distinct local orientations, including the sign of the first
+        // quaternion, must survive without reconstructing a frame from Z.
+        let a = Quat::new(-0.5, 0.5, -0.5, 0.5);
+        let other = Quat::from_axis_angle(Vec3::X + Vec3::Z, 0.73);
+        let valid = joint(a, other);
+        assert_eq!(restore(valid, &b), Some(valid));
+        for bad in [
+            Quat::new(0., 0., 0., 0.),
+            Quat::new(1., 0.1, 0., 0.),
+            Quat::new(1., 0., f64::NAN, 0.),
+        ] {
+            assert!(restore(joint(bad, other), &b).is_none());
+            assert!(restore(joint(a, bad), &b).is_none());
         }
     }
 

@@ -2,6 +2,7 @@
 use crate::{
     drive::{BrakeState, Drive},
     joints::{Joint, Rotation},
+    math::Vec3,
     physics::System,
     vehicle_json::Object,
 };
@@ -45,19 +46,26 @@ impl SimpleBrakeSpec {
             b,
             local_a,
             local_b,
-            rotation: Rotation::Hinge { axis_a, axis_b },
+            rotation,
         } = *world.joints.get(hub)?
         else {
             return None;
         };
-        if !local_a.is_finite()
-            || !local_b.is_finite()
-            || ![axis_a, axis_b]
-                .iter()
-                .all(|v| (v.norm() - 1.).abs() <= 1e-10)
-        {
+        if !local_a.is_finite() || !local_b.is_finite() {
             return None;
         }
+        let unit = |norm: f64| (norm - 1.).abs() <= 1e-10;
+        let axis_a = match rotation {
+            Rotation::Hinge { axis_a, axis_b } if unit(axis_a.norm()) && unit(axis_b.norm()) => {
+                axis_a
+            }
+            Rotation::LockRevolute { marker_a, marker_b }
+                if unit(marker_a.norm()) && unit(marker_b.norm()) =>
+            {
+                marker_a.rotate(Vec3::Z)
+            }
+            _ => return None,
+        };
         let axis = world.body(a)?.direction_to_world(axis_a);
         let drive = Drive::brake(a, b, axis, self.max_torque, can_lock, world.bodies())?;
         let id = world.joints.len();
@@ -85,10 +93,7 @@ pub fn brake_state(world: &System, id: usize) -> Option<BrakeState> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        math::{Quat, Vec3},
-        physics::Body,
-    };
+    use crate::{math::Quat, physics::Body};
 
     const WHEEL: SimpleBrakeSpec = SimpleBrakeSpec {
         max_torque: 800.,
@@ -167,6 +172,40 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn lock_revolute_uses_marker_z_in_the_mount_frame() {
+        let mut world = scene();
+        let mount = world.body(1).unwrap().orientation;
+        // The first marker cycles X, Y, Z, so the axle is local X.
+        let marker_a = Quat::new(0.5, 0.5, 0.5, 0.5);
+        let marker_b = mount * marker_a;
+        let hub = |marker_a, marker_b| Joint::Anchored {
+            a: 1,
+            b: 0,
+            local_a: Vec3::ZERO,
+            local_b: Vec3::ZERO,
+            rotation: Rotation::LockRevolute { marker_a, marker_b },
+        };
+        for invalid in [
+            Quat::new(0., 0., 0., 0.),
+            Quat::new(2., 0., 0., 0.),
+            Quat::new(f64::NAN, 0., 0., 0.),
+        ] {
+            for joint in [hub(invalid, marker_b), hub(marker_a, invalid)] {
+                world.joints[0] = joint;
+                assert!(WHEEL.install(&mut world, 0, true).is_none());
+                assert_eq!(world.joints.len(), 2);
+            }
+        }
+        world.joints[0] = hub(marker_a, marker_b);
+        let id = WHEEL.install(&mut world, 0, true).unwrap();
+        let axis = world.body(1).unwrap().direction_to_world(Vec3::X);
+        let expected = Drive::brake(1, 0, axis, WHEEL.max_torque, true, world.bodies()).unwrap();
+        assert_eq!(world.joints[id], Joint::Drive(expected));
+        assert!(set_braking(&mut world, id, 1.));
+        assert!(brake_state(&world, id).unwrap().locked);
     }
 
     #[test]

@@ -846,6 +846,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockRevolute uses a world-space marker frame. Its scalar-first
+        // quaternion orients the local +Z axis along the free rotation axis.
+        addLockRevolute(a, b, point, orientation) {
+            check(wasm.lock_revolute_joint?.(id(a), id(b), ...vector(point), ...vehicleRotation(orientation)));
+            return wasm.joint_count() - 1;
+        },
         // Supports and droplinks are left/right. The hinges attach to the chassis and center.
         addAntirollBar(chassis, supports, json, location = [0, 0, 0]) {
             id(chassis);

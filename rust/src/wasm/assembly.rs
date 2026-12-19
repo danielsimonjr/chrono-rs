@@ -48,6 +48,32 @@ pub extern "C" fn anchored_joint(
     })
 }
 
+/// Lock-formulation hinge. The world frame's local Z is its free axis.
+#[no_mangle]
+pub extern "C" fn lock_revolute_joint(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> bool {
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) = Joint::lock_revolute(a, b, frame, world.bodies()) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
 /// Attach a screw with a world-space axis and signed travel per revolution.
 #[no_mangle]
 pub extern "C" fn screw_joint(
