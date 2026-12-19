@@ -55,6 +55,14 @@ pub extern "C" fn fluid_stabilization(delta_sph: f64, xsph: f64) -> bool {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn fluid_consistency(spacing: f64) -> bool {
+    FLUID.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|fluid| fluid.set_consistency(Some(spacing)))
+    })
+}
+
 fn shifting(method: Shifting) -> bool {
     FLUID.with_borrow_mut(|slot| {
         slot.as_mut()

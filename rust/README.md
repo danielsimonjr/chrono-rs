@@ -6,7 +6,7 @@ This experimental port runs the same Rust simulation on native platforms and in 
 
 To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the Rust and WebAssembly workflow. Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. The `chrono-wasm` artifact contains the ready-to-run browser and Node.js package.
 
-On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, periodic flow, adaptive stepping, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
+On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
@@ -21,6 +21,7 @@ node rust/tests/particles.mjs
 node rust/tests/fluid_options.mjs
 node rust/tests/fluid_shifting.mjs
 node rust/tests/fluid_density.mjs
+node rust/tests/fluid_consistency.mjs
 node rust/tests/dem_integration.mjs
 node rust/tests/dem_planes.mjs
 node rust/tests/dem_curved.mjs
@@ -2064,6 +2065,33 @@ The second particle starts at X = 0.9375 m after wrapping. The particles are 0.1
 
 Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package to follow a compression pulse around a 1.2 m periodic channel. At 80 ms the density range is 7.082 kg/m³ with coefficient 0.1 and 8.000 kg/m³ with zero viscosity. Both runs conserve momentum. From the source root run `cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 41 samples.
 
+#### Consistent gradients and Laplacians
+
+For well sampled flows, Chrono can correct the pressure gradient, velocity divergence and viscous Laplacian locally. The option is off by default. This example samples the velocity field `[x, x², 0]` on a 3 × 3 × 3 lattice.
+
+```js
+const flow = await createFluid(source, {
+    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 1,
+    consistency: { spacing: 1 },
+});
+for (const z of [-1, 0, 1]) {
+    for (const y of [-1, 0, 1]) {
+        for (const x of [-1, 0, 1]) {
+            flow.addParticle([x, y, z], [x, x * x, 0]);
+        }
+    }
+}
+const centerRate = flow.fluidDiagnostics({ spacing: 1 })[13];
+```
+
+At the center, `centerRate.densityRate` is approximately −2 kg/m³/s and `centerRate.acceleration[1]` is approximately 1 m/s². The divergence is 1, the Y component has a Laplacian of 2 and the kinematic viscosity is 0.5 m²/s.
+
+- For standalone, rigidly coupled or shell-coupled fluid, pass `consistency: { spacing }` with the nominal initial particle spacing in metres. In Rust use `Fluid::set_consistency(Some(spacing))`, or `None` to restore the default. This enables both Chrono consistency flags together. The spacing passed to `fluidDiagnostics` controls only the reported position divergence and surface flag.
+- The force calculation uses the current neighborhood at each integration stage. Like `CfdCalcRHS_D`, it applies corrections only when the nominal kernel sum including self exceeds 0.9 and both correction matrix determinants are strictly between 0.9 and 1.1. It retains the original pair rates elsewhere, including singular Laplacian systems. The two correction matrices pass through single precision before the determinant tests and field operations.
+- Corrected particles use the dynamic viscosity divided by rest density. The corrected rates replace artificial viscosity and δ-SPH contributions locally. Boundary markers enter the local calculation through their Adami states. Reactions still use the original pair forces. Particle-specific corrections can break exact momentum balance, especially where corrected and uncorrected regions meet.
+
+Run `node consistency.mjs > consistency.csv` in the Wasm package and `cargo run --locked --example consistency -- path/to/consistency.csv` from the source root. The example measures the decay of a periodic shear wave. After 39.0625 ms the continuum solution retains 49.57% of its amplitude, the standard discretization retains 52.30% and the consistent discretization retains 52.73%. This six-layer grid resolves the wavelength coarsely. A correction that reproduces a local polynomial need not reduce the error for a sinusoidal wave.
+
 #### Density correction and particle diagnostics
 
 To inspect a particle before filtering, call `fluidDiagnostics` on the current state. This example selects particle 0, predicts its density from particle 1 and updates both particles without advancing time.
@@ -2562,7 +2590,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
-| chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
+| chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |

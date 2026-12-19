@@ -893,7 +893,7 @@ function densityMethod(method = "shepard") {
 // markers at the current rigid-body or shell pose.
 function fluidApi(wasm, {
     h, mass, restDensity, soundSpeed, viscosity, artificialViscosity, periodic, gravity = [0, 0, 0],
-    kernel = "cubic", eos = "isothermal", basePressure = 0, deltaSph = 0, xsph = 0, shifting, densityReinit,
+    kernel = "cubic", eos = "isothermal", basePressure = 0, deltaSph = 0, xsph = 0, shifting, densityReinit, consistency,
 }, family) {
     if (artificialViscosity !== undefined) {
         check(Number.isFinite(artificialViscosity) && artificialViscosity >= 0);
@@ -906,6 +906,11 @@ function fluidApi(wasm, {
         ["isothermal", "tait"].indexOf(eos), basePressure));
     if (deltaSph || xsph) {
         check(typeof wasm.fluid_stabilization === "function" && wasm.fluid_stabilization(deltaSph, xsph));
+    }
+    if (consistency !== undefined) {
+        check(consistency && typeof consistency === "object" && !Array.isArray(consistency));
+        const { spacing } = consistency;
+        check(Number.isFinite(spacing) && spacing > 0 && wasm.fluid_consistency?.(spacing));
     }
     if (shifting !== undefined) configureShifting(wasm, shifting);
     if (artificialViscosity !== undefined) {

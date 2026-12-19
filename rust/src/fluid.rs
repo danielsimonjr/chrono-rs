@@ -8,9 +8,11 @@
 //! zero. Use [Fluid::step_markers] for Adami boundaries and
 //! [Fluid::set_periodic_domain] to connect opposite sides of the domain.
 //! [Fluid::set_shifting] adds PPST or diffusion-based redistribution.
+//! [Fluid::set_consistency] enables corrected gradients and Laplacians.
 //! [Fluid::diagnostics] estimates forces, surface status and density.
 //! Use [Fluid::set_density_reinitialization] for periodic corrections.
 
+mod consistency;
 mod density;
 mod shifting;
 mod timestep;
@@ -135,6 +137,7 @@ struct Model {
     delta_sph: f64,
     xsph: f64,
     shifting: Option<Shifting>,
+    consistency_volume: Option<f64>,
     gravity: Vec3,
 }
 
@@ -189,6 +192,7 @@ struct Workspace {
     grid: NeighborGrid,
     positions: Vec<Vec3>,
     density_sums: Vec<density::Sums>,
+    stencil: consistency::Stencil,
     rates: Vec<Rate>,
     shifts: Vec<ShiftSum>,
     walls: Vec<Marker>,
@@ -413,6 +417,16 @@ impl Workspace {
                 }
             }
         }
+        if let Some(volume) = model.consistency_volume {
+            self.stencil.apply(
+                model,
+                volume,
+                particles,
+                &self.ghosts,
+                pairs,
+                &mut self.rates,
+            )?;
+        }
         Ok(max_speed)
     }
 }
@@ -463,6 +477,7 @@ impl Fluid {
                 delta_sph: 0.,
                 xsph: 0.,
                 shifting: None,
+                consistency_volume: None,
                 gravity,
             },
             particles: Vec::new(),

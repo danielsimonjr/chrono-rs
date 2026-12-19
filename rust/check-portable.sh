@@ -102,6 +102,21 @@ assert.equal(wrappedX, 0.9375);
 assert.equal(used, 0.002);
 assert.ok(Math.abs(limits.recommended - 0.0037574404761904763) < 1e-15);
 assert.ok(Math.abs(after.velocity[0] + 0.9939489605794765) < 1e-12);
+const flow = await createFluid(wasm, {
+    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 1,
+    consistency: { spacing: 1 },
+});
+for (const z of [-1, 0, 1]) {
+    for (const y of [-1, 0, 1]) {
+        for (const x of [-1, 0, 1]) {
+            flow.addParticle([x, y, z], [x, x * x, 0]);
+        }
+    }
+}
+const centerRate = flow.fluidDiagnostics({ spacing: 1 })[13];
+assert.equal(centerRate.fluidNeighbors, 26);
+assert.ok(Math.abs(centerRate.densityRate + 2) < 1e-7);
+assert.ok(Math.abs(centerRate.acceleration[1] - 1) < 1e-7);
 const sampleFluid = await createFluid(wasm, {
     h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 0,
     densityReinit: { interval: 2 },
