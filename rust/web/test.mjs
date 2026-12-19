@@ -2240,6 +2240,35 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     assert.throws(() => scene.surfaceCamera(optics), RangeError);
     assert.throws(() => surfaces.normal(1, 3), RangeError);
     assert.throws(() => normals.normal(-1), RangeError);
+    // One RGB triple per body, including the ignored camera mount.
+    const colors = [[255, 0, 0], new Uint8Array([250, 128, 1]), [10, 90, 150]];
+    const background = new Uint8ClampedArray([9, 8, 7]);
+    const lit = { ...optics, colors, background, direction: new Float64Array([-2, 0, 0]) };
+    const rgba = scene.colorCamera(lit);
+    assert.ok(rgba instanceof Uint8Array);
+    assert.equal(rgba.length, 36);
+    for (let i = 0; i < 9; ++i) {
+        const [category] = mask.label(i % 3, Math.floor(i / 3));
+        const rgb = category === 65535 ? colors[2] : category === 3 ? colors[target] : background;
+        assert.deepEqual([...rgba.subarray(4 * i, 4 * i + 4)], [...rgb, 255]);
+    }
+    assert.deepEqual([...scene.colorCamera({ ...lit, lens: "fov" }).subarray(0, 4)], [...background, 255]);
+    const curved = scene.colorCamera({ ...lit, lens: "radial", radial: [0.1, 0, 0] });
+    assert.deepEqual([...curved.subarray(0, 4)], [...colors[2], 255]);
+    assert.deepEqual([...scene.colorCamera({ mount, colors, maxDepth: 3 })], [0, 0, 0, 255]);
+    assert.deepEqual([...scene.colorCamera({ mount, colors })], [50, 26, 0, 255]);
+    assert.deepEqual([...scene.colorCamera({ mount, colors, direction: [-3, 0, 4] })], [170, 87, 1, 255]);
+    assert.deepEqual([...scene.colorCamera({ colors, position: [8, 0, 0], rotation: [0, 0, 0, 1],
+        direction: [1, 0, 0], ambient: 0 })], [...colors[target], 255]);
+    for (const bad of [{ colors: undefined }, { colors: [] }, { colors: colors.slice(1) },
+        { background: [0, 1] }, { background: [0, 0, 256] }, { ambient: -1 }, { ambient: 1.1 },
+        { ambient: NaN }, { direction: [0, 0, 0] }, { direction: [0, Infinity, 0] }, { direction: [1] }]) {
+        assert.throws(() => scene.colorCamera({ ...lit, ...bad }), RangeError);
+    }
+    for (const bad of [null, [0, 0], [0, -1, 0], [256, 0, 0], [0, 1.5, 0], [0, 0, NaN]]) {
+        assert.throws(() => scene.colorCamera({ ...lit, colors: [bad, colors[1], colors[2]] }), RangeError);
+    }
+    assert.deepEqual([...rgba.subarray(0, 4)], [10, 90, 150, 255]);
     for (const invalid of [undefined, [], labels.slice(1)]) {
         assert.throws(() => scene.segmentationCamera({ labels: invalid }), RangeError);
     }
@@ -2248,6 +2277,9 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     }
     scene.addBody({ position: [2, 0, 0], radius: 0.25 });
     labels.push([3, 5]);
+    assert.throws(() => scene.colorCamera(lit), RangeError);
+    colors.push([130, 90, 50]);
+    assert.deepEqual([...scene.colorCamera({ mount, colors, ambient: 1 })], [130, 90, 50, 255]);
     assert.deepEqual(scene.segmentationCamera({ labels, mount }).label(0), [3, 5]);
     near(scene.depthCamera({ mount }).depth(0), 1.75);
     const sphere = scene.surfaceCamera({ mount, labels, position: [0, 0.15, 0] });
@@ -2257,6 +2289,16 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
         { maxDepth: 0 }, { lens: "unknown" }, { radial: [0, 0] }, { position: [Infinity, 0, 0] },
         { rotation: [0, 0, 0, 0] }, { mount: -1 }]) {
         assert.throws(() => scene.depthCamera(invalid), RangeError);
+        assert.throws(() => scene.colorCamera({ colors, ...invalid }), RangeError);
+    }
+}
+{
+    const sim = await createShaftCoupledSystem(module);
+    for (const world of [sim.world, await createCoupledSystem(module, params)]) {
+        assert.deepEqual([...world.colorCamera({ colors: [] })], [0, 0, 0, 255]);
+        world.addBody({ position: [2, 0, 0], cylinder: [0.25, 1] });
+        const rgba = world.colorCamera({ colors: [[4, 5, 6]], direction: [-1, 0, 0] });
+        assert.deepEqual([...rgba], [4, 5, 6, 255]);
     }
 }
 {
@@ -2491,6 +2533,9 @@ assert.deepEqual(front.normal(0), instrumented.normalCamera().normal(0));
 assert.deepEqual(front.label(0), [42, 50]);
 assert.throws(() => instrumented.normalCamera({ mount: 0 }), RangeError);
 assert.throws(() => instrumented.surfaceCamera({ labels: [[42, 50]], mount: 0 }), RangeError);
+const litObstacle = { colors: [[55, 123, 240]], direction: [0, -1, 0] };
+assert.deepEqual([...instrumented.colorCamera(litObstacle)], [55, 123, 240, 255]);
+assert.throws(() => instrumented.colorCamera({ ...litObstacle, mount: 0 }), RangeError);
 assert.ok(instrumented.gps([-89, 43, 260])[1] > 43);
 
 {

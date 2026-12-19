@@ -1,6 +1,9 @@
-use super::{geometry::DATA, WORLD};
+use super::{
+    geometry::{DATA, INPUT},
+    WORLD,
+};
 use crate::{
-    camera::{DepthCamera, Label, Lens},
+    camera::{DepthCamera, Label, Lens, Lighting},
     lidar::{Beam, BeamShape, Lidar, ReturnMode, MAX_RAYS},
     math::{Frame, Quat, Vec3},
     noise::{Noise, Sampler},
@@ -58,6 +61,7 @@ enum Image {
     Segmentation,
     Normal,
     Surface,
+    Color,
 }
 
 // All camera outputs take the same projection and mount parameters.
@@ -100,6 +104,13 @@ camera_export!(depth_camera, Depth);
 camera_export!(segmentation_camera, Segmentation);
 camera_export!(normal_camera, Normal);
 camera_export!(surface_camera, Surface);
+camera_export!(color_camera, Color);
+
+/// Copy the returned RGBA bytes before reusing the shared input buffer.
+#[no_mangle]
+pub extern "C" fn color_camera_buffer() -> *const u8 {
+    INPUT.with_borrow(|bytes| bytes.as_ptr())
+}
 
 fn capture(
     [width, height]: [usize; 2],
@@ -140,6 +151,23 @@ fn capture(
                     let normals = camera.normals(s, pose, id)?;
                     write_rows(normals, |n| [n.x, n.y, n.z])
                 }
+                Image::Color => INPUT.with_borrow_mut(|bytes| {
+                    // RGB triples start with the background, then one per body.
+                    let (palette, tail) = bytes.as_chunks::<3>();
+                    if !tail.is_empty() {
+                        return None;
+                    }
+                    let (&background, colors) = palette.split_first()?;
+                    let [x, y, z, ambient]: [f64; 4] =
+                        DATA.with_borrow(|data| data.as_slice().try_into().ok())?;
+                    let lighting = Lighting {
+                        direction: Vec3::new(x, y, z),
+                        ambient,
+                        background,
+                    };
+                    *bytes = camera.rgba(s, pose, id, colors, lighting)?;
+                    Some(bytes.len())
+                }),
                 Image::Surface => {
                     let labels = labels()?;
                     // Emit directly to the ABI buffer instead of allocating a second image.

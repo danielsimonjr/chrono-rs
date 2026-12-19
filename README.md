@@ -25,7 +25,7 @@ Implemented almost entirely in C++, Chrono also provides Python and C# APIs. The
 
 ### Rust and WebAssembly
 
-The [Rust port](rust/README.md) provides a standalone subset of Chrono with native and JavaScript APIs. Build it with Cargo independently of CMake. See the [coverage and limitations](rust/README.md#coverage) before migrating a simulation.
+The [Rust port](rust/README.md) provides native and JavaScript APIs for a subset of Chrono. Cargo builds it without CUDA, CMake or C++ libraries. The [Rust and WebAssembly workflow](.github/workflows/rust.yml) produces a standalone source archive and a browser and Node.js package. See the [coverage and limitations](rust/README.md#coverage) before migrating a simulation.
 
 ### Documentation
 

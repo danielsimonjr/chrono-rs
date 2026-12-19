@@ -1,4 +1,5 @@
 import { loadApi } from "./loads.mjs";
+export { createImageFilters } from "./image.mjs";
 
 export async function createEmitter(source, config) {
     const emitter = await import("./emitter.mjs");
@@ -186,15 +187,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
         return [...vector(position), ...rotation, mount === undefined ? (vehicleMounted ? -2 : -1) : id(mount)];
     }
-    function camera(capture, { stride, depth, normal, label },
-                    { width = 1, height = 1, fov = Math.PI / 2, near = 0, maxDepth = 100,
-                      lens = "pinhole", radial = [0, 0, 0], position, rotation, mount, labels } = {}) {
+    function cameraArgs({ width = 1, height = 1, fov = Math.PI / 2, near = 0, maxDepth = 100,
+                          lens = "pinhole", radial = [0, 0, 0], position, rotation, mount }) {
         check([fov, near, maxDepth].every(Number.isFinite));
         const code = ["pinhole", "fov", "radial"].indexOf(lens);
         check(code >= 0);
-        const args = [width, height, fov, near, maxDepth, code, ...vector(radial),
+        return [width, height, fov, near, maxDepth, code, ...vector(radial),
             ...sensorPose(width, height, position, rotation, mount)];
+    }
+    function camera(capture, { stride, depth, normal, label }, options = {}) {
+        const args = cameraArgs(options);
+        const [width, height] = args;
         if (label !== undefined) {
+            const { labels } = options;
             check(Array.isArray(labels) && labels.length === counts.bodies);
             const pairs = new Float64Array(2 * counts.bodies);
             for (let i = 0; i < counts.bodies; i++) {
@@ -712,6 +717,27 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         segmentationCamera: options => camera(wasm.segmentation_camera, { stride: 2, label: 0 }, options),
         normalCamera: options => camera(wasm.normal_camera, { stride: 3, normal: 0 }, options),
         surfaceCamera: options => camera(wasm.surface_camera, { stride: 6, depth: 0, normal: 1, label: 4 }, options),
+        // Opaque RGBA8 in the same bottom-up order. Direction points toward the light in world space.
+        colorCamera(options) {
+            check(options && typeof wasm.color_camera === "function" && typeof wasm.color_camera_buffer === "function");
+            const args = cameraArgs(options);
+            const [width, height] = args;
+            const { colors, direction = [0, 0, 1], ambient = 0.2, background = [0, 0, 0] } = options;
+            check(Array.isArray(colors) && colors.length === counts.bodies);
+            const palette = new Uint8Array(3 * (colors.length + 1));
+            for (let i = 0; i <= colors.length; i++) {
+                const rgb = i === 0 ? background : colors[i - 1];
+                check((Array.isArray(rgb) || ArrayBuffer.isView(rgb)) && rgb.length === 3);
+                for (let j = 0; j < 3; j++) palette[3 * i + j] = index(rgb[j], 256);
+            }
+            writeVectors(wasm, wasm.mesh_values, vector(direction), [ambient]);
+            writeBytes(wasm, palette);
+            const size = wasm.color_camera(...args);
+            check(size === width * height * 4);
+            const offset = wasm.color_camera_buffer() >>> 0;
+            check(offset);
+            return new Uint8Array(wasm.memory.buffer, offset, size).slice();
+        },
         tireContact(depth, velocity, omega, mu) {
             const [fx, fy, fz, my, mz] = sample(wasm.tire_contact, 5, depth, ...vector(velocity), omega, mu);
             return { force: [fx, fy, fz], moment: [0, my, mz] };
@@ -2689,6 +2715,7 @@ export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, spe
         segmentationCamera: scene.segmentationCamera,
         normalCamera: scene.normalCamera,
         surfaceCamera: scene.surfaceCamera,
+        colorCamera: scene.colorCamera,
         gps(reference) { return scene.toGps(geometryResult(wasm, wasm.car_state()).subarray(1, 4), reference); },
         addHeightfield(center, length, width, mu, columns, heights) {
             check(validFriction(mu));

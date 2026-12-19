@@ -7,6 +7,22 @@ on:
 permissions:
   contents: read
 jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Build without the C++ source tree or CUDA
+        run: |
+          sh rust/package-source.sh > chrono-rust-src.tar.gz
+          tar -xzf chrono-rust-src.tar.gz
+          cd chrono-rs
+          sh rust/check-portable.sh
+          cargo test --locked --offline
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrono-rust-source
+          path: chrono-rust-src.tar.gz
   test:
     runs-on: ubuntu-latest
     steps:
@@ -19,6 +35,7 @@ jobs:
       - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - run: cargo build --locked --release --target wasm32-unknown-unknown
       - run: node rust/web/test.mjs
+      - run: node rust/tests/image.mjs
       - run: node rust/tests/vehicle_files.mjs
       - name: Verify native and WebAssembly checkpoint exchange
         run: |
@@ -32,6 +49,8 @@ jobs:
           sh rust/package.sh
           cd dist
           node test.mjs chrono_rs.wasm
+          node color-camera.mjs > ../color-camera.ppm
+          (cd .. && cargo run --locked --example color_camera -- color-camera.ppm)
           node depth-camera.mjs chrono_rs.wasm ../labels.ppm ../normals.ppm > ../depth-camera.pgm
           node lidar-beam.mjs > ../lidar-beam.csv
           node lidar-cloud.mjs > ../lidar-cloud.csv

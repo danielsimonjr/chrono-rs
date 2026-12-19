@@ -1,5 +1,5 @@
 //! CPU depth, segmentation and normal images following Chrono's OptiX camera shaders.
-//! Each pixel samples the closest surface of a rigid collision shape.
+//! Diffuse colour rendering uses the same rays and rigid collision geometry.
 
 use crate::{
     lidar::{Return, Scene, MAX_RAYS},
@@ -7,8 +7,10 @@ use crate::{
     physics::System,
 };
 mod lens;
+mod rgb;
 pub use lens::Lens;
 use lens::Projection;
+pub use rgb::Lighting;
 
 /// Semantic class and instance IDs for one body's collision geometry.
 /// The background uses the all-zero label.

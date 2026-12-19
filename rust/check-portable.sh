@@ -1,0 +1,71 @@
+#!/bin/sh
+# Run from the source root on Linux with Rust, wasm32-unknown-unknown, readelf and Node.js.
+set -eu
+unset CDPATH
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/chrono-rs.XXXXXXXX")
+tmp=$(cd "$tmp" && pwd -P)
+trap 'rm -rf -- "${tmp:?}"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# lib.rs embeds the README, build.rs compiles palette tables and hmmwv.rs
+# embeds component JSON. No C++ tree, CMake files or integration tests.
+cp --parents Cargo.toml Cargo.lock rust/Cargo.toml rust/README.md rust/build.rs \
+    data/colormaps/*-table-float-0512.csv data/vehicle/hmmwv/*/*.json \
+    rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs "$tmp"
+find rust/src -type f -name '*.rs' -exec cp --parents -t "$tmp" {} +
+
+# Resolve the active toolchain before isolating Cargo's cache and config.
+if command -v rustup >/dev/null 2>&1; then
+    cargo=$(rustup which cargo)
+    PATH=${cargo%/*}:$PATH
+fi
+cd "$tmp"
+export TMPDIR="$tmp" CARGO_HOME="$tmp/cargo" CARGO_TARGET_DIR="$tmp/target"
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=${CARGO_PROFILE_DEV_DEBUG:-0}
+unset CARGO_BUILD_TARGET RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+# Keep the host C linker available for Rust's native library and build script.
+mkdir bin
+for tool in c++ g++ clang++ nvcc cmake; do
+    ln -s /bin/false "bin/$tool"
+done
+export PATH="$tmp/bin:$PATH" CXX=/bin/false CUDACXX=/bin/false NVCC=/bin/false CMAKE=/bin/false
+
+cargo metadata --locked --offline --format-version 1 > metadata.json
+cargo build --locked --offline --lib
+cargo build --locked --offline --lib --target wasm32-unknown-unknown
+readelf -d target/debug/libchrono_rs.so > dynamic.txt
+if grep -E 'NEEDED.*(libstdc\+\+|libc\+\+|libcuda|libnvrtc|libcublas)' dynamic.txt; then
+    echo "Unexpected C++ or CUDA runtime dependency" >&2
+    exit 1
+fi
+
+node --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createImageFilters, createSystem } from "./rust/web/chrono.mjs";
+
+const { packages } = JSON.parse(readFileSync("metadata.json", "utf8"));
+assert.deepEqual(packages.map(p => p.name), ["chrono_rs"]);
+assert.deepEqual(packages[0].dependencies, []);
+const wasm = await WebAssembly.compile(readFileSync("target/wasm32-unknown-unknown/debug/chrono_rs.wasm"));
+assert.deepEqual(WebAssembly.Module.imports(wasm), []);
+
+// A one-step force and constant gravity, with exact binary fractions.
+const world = await createSystem(wasm, [0, 0, -8]);
+const body = world.addBody({ mass: 2, radius: 0.125, position: [0, 0, 1] });
+world.applyForce(body, [4, 0, 0]);
+world.step(0.125);
+world.step(0.125);
+assert.equal(world.time, 0.25);
+assert.deepEqual(world.state(body).velocity, [0.25, 0, -2]);
+assert.deepEqual(world.state(body).position, [0.0625, 0, 0.625]);
+
+// Aim a single pixel along +X at the sphere after it has fallen.
+const rgba = world.colorCamera({
+    width: 1, height: 1, position: [-1, 0, 0.625], direction: [-1, 0, 0], colors: [[120, 60, 30]],
+});
+assert.deepEqual([...rgba], [120, 60, 30, 255]);
+const filters = await createImageFilters(wasm);
+assert.deepEqual([...filters.grayscale(rgba)], [70]);
+console.log("Offline native and Wasm builds passed, with no Cargo dependencies or Wasm imports.");
+JS

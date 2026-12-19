@@ -33,6 +33,7 @@ pub mod geometry;
 pub mod harmonic;
 pub mod hmmwv;
 pub mod hydraulic;
+pub mod image;
 pub mod joints;
 pub mod kinematics;
 pub mod lidar;

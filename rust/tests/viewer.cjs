@@ -78,6 +78,18 @@ const fs = require("node:fs");
         const error = await page.evaluate(async () => {
             const { parseUrdf, parseCollada, createHydraulic, createShaftCoupledSystem } = await import("./chrono.mjs");
             const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+            {
+                const { createImageFilters, createSystem } = await import("./chrono.mjs");
+                const scene = await createSystem(source);
+                scene.addBody({ position: [2, 0, 0], cylinder: [0.5, 1] });
+                const frame = scene.colorCamera({ width: 3, colors: [[240, 120, 30]], direction: [-1, 0, 0] });
+                const image = await createImageFilters(source);
+                const gray = image.grayscale(frame);
+                const restored = image.tensorRgba(image.rgbaTensor(frame, "chw"), "chw");
+                if (gray[0] !== 0 || gray[1] !== 130 || gray[2] !== 0 || !frame.every((v, i) => restored[i] === v)) {
+                    throw Error("unexpected camera or tensor data");
+                }
+            }
             // Exercise the packaged JSON descriptions with a four-wheel driveline.
             const vehicle = await createShaftCoupledSystem(source);
             const chassis = vehicle.world.addBody({ fixed: true });

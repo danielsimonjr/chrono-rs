@@ -1,8 +1,12 @@
 # Chrono in Rust and WebAssembly
 
-This experimental port runs the same Rust simulation on native platforms and in a browser or Node.js. It has no third-party Rust dependencies, C++ runtime, or JavaScript build step. Existing CMake builds and bindings are unchanged.
+This experimental port runs the same Rust simulation on native platforms and in a browser or Node.js. It builds without third-party Rust dependencies, CUDA, CMake, a C++ compiler or a JavaScript build step. Existing CMake builds and bindings are unchanged.
 
 ## Build and verify
+
+To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the Rust and WebAssembly workflow. Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. The `chrono-wasm` artifact contains the ready-to-run browser and Node.js package.
+
+On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and runs a simulation and camera check in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
@@ -11,6 +15,7 @@ rustup target add wasm32-unknown-unknown
 cargo test --locked
 cargo build --locked --release --target wasm32-unknown-unknown
 node rust/web/test.mjs
+node rust/tests/image.mjs
 node rust/tests/vehicle_files.mjs
 cargo doc --no-deps
 ```
@@ -2123,6 +2128,39 @@ for (const point of points) {
 - Each cluster contains `count`, `centroid` (mean hit position in metres), `velocity` (mean relative surface velocity in m/s) and `amplitude` (sum of member RCS values). Neither mean is amplitude weighted.
 - Native callers can convert a single hit with `radar::Return::position()` or call `radar::process(&returns, epsilon, min_neighbors)`. A balanced spatial tree counts neighbors and connects qualifying points without storing the full pair list.
 
+#### Color cameras and portable image filters
+
+Run `node color-camera.mjs > camera.ppm` in the package to render a 2×2 comparison. The top row shows diffuse color and depth, the bottom row world normals and noisy grayscale. Run `cargo run --locked --example color_camera -- path/to/camera.ppm` in the source tree to check each channel against native Rust.
+
+```js
+const scene = await createSystem(source);
+scene.addBody({ fixed: true, position: [4, 0, 0], radius: 1 });
+const options = { width: 321, height: 241, fov: Math.PI / 3, maxDepth: 20 };
+const rgba = scene.colorCamera({ ...options, colors: [[240, 120, 30]],
+    direction: [-1, 0, 0], ambient: 0.2, background: [14, 23, 32] });
+const filters = await createImageFilters(source);
+const gray = filters.grayscale(rgba);
+const tensor = filters.rgbaTensor(rgba, "chw");
+const restored = filters.tensorRgba(tensor, "chw");
+console.log(gray[120 * options.width + 160]); // 130
+```
+
+Import `createImageFilters` and `createSystem` from `chrono.mjs`. Pass a compiled Wasm module or its bytes as `source`. Rigid and coupled worlds and vehicle scenes use the same rays, clipping, lens, mounting options and lower-left origin as the depth camera. `colorCamera` returns a new interleaved RGBA8 `Uint8Array` with alpha 255. Supply one RGB byte triple per body, including the hidden mount. The world vector `direction` points towards a distant light and defaults to +Z. The ambient fraction ranges from 0 to 1 and defaults to 0.2. The background defaults to black.
+
+In Rust, `camera::DepthCamera::rgba` takes a palette and `camera::Lighting`. It traces the nearest collision surface and shades the supplied color with ambient and Lambertian diffuse lighting. This portable renderer omits textures, cast shadows, reflections, motion blur and the physical lens pipeline.
+
+The `image` module implements the following operations in Rust on both targets. The JavaScript methods below accept packed `Uint8Array` or `Uint8ClampedArray` byte images and `Float32Array` or `Float64Array` float images. Float inputs convert to single precision. Outputs are independent copies. Frames must be nonempty with at most 2,097,152 pixels.
+
+| JavaScript method | Result |
+| --- | --- |
+| `grayscale(rgba)`, `rgbFloat(rgba)` | Integer RGB mean as bytes, or RGB floats from 0 to 255. Both omit alpha. |
+| `rgbaTensor(rgba, layout)`, `tensorRgba(values, layout)` | Map RGBA bytes to floats from −1 to 1 and back. Default `"hwc"` interleaves channels. `"chw"` stores four planes. |
+| `normalize(values, add, mult)` | Return `(value + add) * mult` for each float. The Rust function works in place. |
+| `rgba8(values)`, `normalRgba(xyz)`, `depthRgba(depth, range)` | Display RGBA floats in [0, 1], XYZ normals in [−1, 1] or scalar depths as RGBA bytes. Use `[min, max]` for a fixed depth scale. Automatic scaling maps constant fields to black. |
+| `downsampleRgba(rgba, w, h, factor)`, `downsampleFloat(values, w, h, channels, factor)` | Divide both dimensions by a positive integer factor exactly. Byte RGB averages include a reflected one-pixel border and set alpha to 255. Float averages use disjoint blocks and one to four channels. |
+| `gaussianRgba(rgba, w, h, factor)` | Separable blur with standard deviation `factor / 4` pixels, integer factor 1 to 16. Uses independent passes and normalized weights to avoid in-place races and preserve constant colors. |
+| `gaussianNoise(rgba, mean, stdev, seed)`, `pixelNoise(rgba, slope, intercept, seed)` | Perturb RGB on [0, 1] with fixed Gaussian parameters or variance `slope * channel + intercept`. Preserve alpha. Use a new unsigned 32-bit seed per frame. The portable Box–Muller stream differs from cuRAND. |
+
 #### Depth, normal and segmentation cameras
 
 Run `node depth-camera.mjs chrono_rs.wasm labels.ppm normals.ppm > depth.pgm` to capture a sphere, rotated box and capsule above a floor. The example checks distances, visibility and normal directions. It writes all three images with the top row first. The normal image maps world X, Y and Z from −1 through +1 to red, green and blue from 0 through 255. Misses are black.
@@ -2200,7 +2238,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
-| chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
+| chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
 

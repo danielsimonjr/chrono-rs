@@ -1,0 +1,67 @@
+// Portable camera filters. Keep staging buffers inside a private Wasm instance
+// so a frame survives subsequent operations, memory growth and scene resets.
+const check = ok => {
+    if (!ok) throw new RangeError("Invalid camera filter parameters or frame");
+};
+const limit = 1 << 21;
+const size = n => Number.isInteger(n) && n > 0 && n <= limit;
+const layoutId = layout => {
+    check(layout === "hwc" || layout === "chw");
+    return layout === "hwc" ? 1 : 2;
+};
+
+export async function createImageFilters(source) {
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    check(typeof wasm.image_input === "function");
+
+    function run(input, Input, Output, command, ...args) {
+        const floats = Input === Float32Array;
+        check(floats ? input instanceof Float32Array || input instanceof Float64Array
+            : input instanceof Uint8Array || input instanceof Uint8ClampedArray);
+        check(input.length > 0 && input.length <= 4 * limit);
+        const addr = wasm.image_input(floats, input.length) >>> 0;
+        check(addr);
+        new Input(wasm.memory.buffer, addr, input.length).set(input);
+        const count = command(...args);
+        check(count > 0);
+        const ptr = wasm.image_output(Output === Float32Array) >>> 0;
+        return new Output(wasm.memory.buffer, ptr, count).slice();
+    }
+
+    function sample(values, mode, width, height, channels, factor) {
+        check(size(width) && size(height) && width * height <= limit && size(factor));
+        check(size(channels) && channels <= 4 && width * height * channels === values?.length);
+        const Type = mode === 2 ? Float32Array : Uint8Array;
+        return run(values, Type, Type, wasm.image_sample, mode, width, height, channels, factor);
+    }
+    function noise(rgba, mode, a, b, seed) {
+        check(Number.isFinite(a) && Number.isFinite(b) && b >= 0 && (mode === 0 || a >= 0));
+        check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+        return run(rgba, Uint8Array, Uint8Array, wasm.image_noise, mode, a, b, seed);
+    }
+    const bytes = (values, format, min = 0, max = 0) =>
+        run(values, Float32Array, Uint8Array, wasm.image_bytes, format, min, max);
+    return {
+        grayscale: rgba => run(rgba, Uint8Array, Uint8Array, wasm.image_grayscale),
+        rgbFloat: rgba => run(rgba, Uint8Array, Float32Array, wasm.image_float, 0),
+        rgbaTensor: (rgba, layout = "hwc") => run(rgba, Uint8Array, Float32Array, wasm.image_float, layoutId(layout)),
+        tensorRgba: (values, layout = "hwc") => bytes(values, layoutId(layout)),
+        rgba8: values => bytes(values, 0),
+        normalRgba: normals => bytes(normals, 3),
+        depthRgba(depth, range) {
+            if (range === undefined) return bytes(depth, 4);
+            check(range?.length === 2 && Number.isFinite(range[0]) && Number.isFinite(range[1]));
+            return bytes(depth, 5, range[0], range[1]);
+        },
+        normalize(values, add, mult) {
+            check(Number.isFinite(add) && Number.isFinite(mult));
+            return run(values, Float32Array, Float32Array, wasm.image_normalize, add, mult);
+        },
+        downsampleRgba: (rgba, w, h, factor) => sample(rgba, 0, w, h, 4, factor),
+        downsampleFloat: (values, w, h, channels, factor) => sample(values, 2, w, h, channels, factor),
+        gaussianRgba: (rgba, w, h, factor) => sample(rgba, 1, w, h, 4, factor),
+        gaussianNoise: (rgba, mean, stdev, seed) => noise(rgba, 0, mean, stdev, seed),
+        pixelNoise: (rgba, slope, intercept, seed) => noise(rgba, 1, slope, intercept, seed),
+    };
+}
