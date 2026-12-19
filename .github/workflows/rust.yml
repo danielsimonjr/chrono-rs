@@ -86,8 +86,12 @@ jobs:
           node pivots.mjs > ../pivots.csv
           node steering.mjs chrono_rs.wasm ../steering.bin > ../steering.csv
           (cd .. && cargo run --locked --example steering -- steering.bin steering.csv)
+          node pitman.mjs chrono_rs.wasm ../pitman.bin > ../pitman.csv
+          (cd .. && cargo run --locked --example pitman -- pitman.bin pitman.csv)
           node hmmwv-reduced.mjs chrono_rs.wasm ../hmmwv.bin > ../hmmwv.csv
           (cd .. && cargo run --locked --example hmmwv -- hmmwv.bin hmmwv.csv)
+          node hmmwv-full.mjs chrono_rs.wasm ../hmmwv-full.bin > ../hmmwv-full.csv
+          (cd .. && cargo run --locked --example hmmwv -- hmmwv-full.bin hmmwv-full.csv)
           node rolling-road.mjs > ../rolling-road.csv
           node simple-brake.mjs chrono_rs.wasm ../simple-brake.bin > ../simple-brake.csv
           (cd .. && cargo run --locked --example simple_brake -- simple-brake.bin simple-brake.csv)

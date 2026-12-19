@@ -4,7 +4,7 @@
 //! joint separately to constrain the remaining degrees of freedom.
 
 use crate::{
-    math::{Frame, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::Body,
     solver::Constraint,
 };
@@ -22,6 +22,11 @@ enum Kind {
     },
     Steering {
         neutral: Vec3,
+        travel: f64,
+        input: f64,
+    },
+    Pitman {
+        neutral: Quat,
         travel: f64,
         input: f64,
     },
@@ -47,16 +52,16 @@ pub struct BrakeState {
     pub locked: bool,
 }
 
-/// Steering rack motion along the steering frame's positive Y axis.
+/// Steering motion along the rack axis or about the Pitman arm pivot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SteeringState {
     /// Driver command in [-1, 1].
     pub input: f64,
-    /// Commanded displacement from neutral in metres.
+    /// Commanded displacement from neutral in metres (rack) or radians (Pitman).
     pub target: f64,
-    /// Actual displacement from neutral in metres.
+    /// Actual displacement from neutral in metres (rack) or radians (Pitman).
     pub displacement: f64,
-    /// Rack speed relative to the chassis in m/s.
+    /// Speed relative to the chassis in m/s (rack) or rad/s (Pitman).
     pub velocity: f64,
 }
 
@@ -158,10 +163,28 @@ impl Drive {
         Some(drive)
     }
 
-    /// Change the target for the next step without teleporting the rack.
+    /// Position Pitman arm B about a revolute joint on chassis A.
+    /// The world axis follows A. Travel is the signed angle in radians
+    /// from the initial orientation at full positive steering.
+    pub fn pitman(a: usize, b: usize, axis: Vec3, travel: f64, bodies: &[Body]) -> Option<Self> {
+        if !travel.is_finite() || travel == 0. || travel.abs() >= std::f64::consts::PI {
+            return None;
+        }
+        let mut drive = Self::rotation(a, b, axis, 0., None, bodies)?;
+        let neutral = bodies[a].frame().rotation.conjugate() * bodies[b].frame().rotation;
+        drive.kind = Kind::Pitman {
+            neutral,
+            travel,
+            input: 0.,
+        };
+        Some(drive)
+    }
+
+    /// Change the target for the next step without moving the mechanism immediately.
     pub fn set_steering(&mut self, input: f64) -> bool {
-        let Kind::Steering { input: command, .. } = &mut self.kind else {
-            return false;
+        let command = match &mut self.kind {
+            Kind::Steering { input, .. } | Kind::Pitman { input, .. } => input,
+            _ => return false,
         };
         if !(-1.0..=1.).contains(&input) {
             return false;
@@ -171,36 +194,66 @@ impl Drive {
     }
 
     pub fn steering_state(&self, bodies: &[Body]) -> Option<SteeringState> {
-        let Kind::Steering {
-            neutral,
-            travel,
-            input,
-        } = self.kind
-        else {
-            return None;
-        };
         let (first, second) = frames(self.a, self.b, bodies)?;
         let chassis = &bodies[self.a];
-        let rack = &bodies[self.b];
-        let displacement = self
-            .axis_a
-            .dot(first.inverse_transform_point(second.position) - neutral);
-        // Subtract chassis velocity at the current rack centre so rotating
-        // the entire assembly rigidly gives zero steering speed.
-        let base_velocity = if chassis.fixed {
-            Vec3::ZERO
-        } else {
-            chassis.velocity_at(second.position)
+        let link = &bodies[self.b];
+        let axis = first.rotation.rotate(self.axis_a);
+        let (input, travel, displacement, velocity) = match self.kind {
+            Kind::Pitman {
+                neutral,
+                travel,
+                input,
+            } => {
+                // Remove the initial relative orientation, then take the
+                // principal twist about the pivot in chassis coordinates.
+                let delta = first.rotation.conjugate() * second.rotation * neutral.conjugate();
+                let z = self.axis_a.dot(delta.vector());
+                if delta.w.hypot(z) < 1e-12 {
+                    return None;
+                }
+                let angle = if delta.w < 0. || (delta.w == 0. && z < 0.) {
+                    2. * (-z).atan2(-delta.w)
+                } else {
+                    2. * z.atan2(delta.w)
+                };
+                let spin = |body: &Body| {
+                    if body.fixed {
+                        Vec3::ZERO
+                    } else {
+                        body.angular_velocity
+                    }
+                };
+                (input, travel, angle, axis.dot(spin(link) - spin(chassis)))
+            }
+            Kind::Steering {
+                neutral,
+                travel,
+                input,
+            } => {
+                let displacement = self
+                    .axis_a
+                    .dot(first.inverse_transform_point(second.position) - neutral);
+                // Subtract chassis velocity at the current rack centre so rotating
+                // the entire assembly rigidly gives zero steering speed.
+                let base_velocity = if chassis.fixed {
+                    Vec3::ZERO
+                } else {
+                    chassis.velocity_at(second.position)
+                };
+                let rack_velocity = if link.fixed {
+                    Vec3::ZERO
+                } else {
+                    link.velocity
+                };
+                (
+                    input,
+                    travel,
+                    displacement,
+                    axis.dot(rack_velocity - base_velocity),
+                )
+            }
+            _ => return None,
         };
-        let rack_velocity = if rack.fixed {
-            Vec3::ZERO
-        } else {
-            rack.velocity
-        };
-        let velocity = first
-            .rotation
-            .rotate(self.axis_a)
-            .dot(rack_velocity - base_velocity);
         (displacement.is_finite() && velocity.is_finite()).then_some(SteeringState {
             input,
             target: travel * input,
@@ -309,7 +362,16 @@ impl Drive {
         let (a, b) = (6 * self.a, 6 * self.b);
         let n = first.rotation.rotate(self.axis_a);
         let mut jac = Vec::with_capacity(12);
-        let mut speed = self.speed;
+        let speed = if matches!(self.kind, Kind::Steering { .. } | Kind::Pitman { .. }) {
+            let state = self.steering_state(previous).ok_or(())?;
+            let speed = (state.target - state.displacement) / dt;
+            if !speed.is_finite() {
+                return Err(());
+            }
+            speed
+        } else {
+            self.speed
+        };
         // The joint solver stores angular velocity in principal coordinates.
         let (angular_a, angular_b) = match self.kind {
             Kind::Gear { axis_b, ratio } => (-self.axis_a * ratio, axis_b),
@@ -333,18 +395,13 @@ impl Drive {
                 jac.extend(components(b, direction));
                 (angular_a, angular_b)
             }
-            Kind::Rotation | Kind::Brake { .. } => {
+            Kind::Rotation | Kind::Brake { .. } | Kind::Pitman { .. } => {
                 (-self.axis_a, second.rotation.conjugate().rotate(n))
             }
             Kind::Linear { .. } | Kind::Steering { .. } => {
                 let local_b = if let Kind::Linear { local_b } = self.kind {
                     local_b
                 } else {
-                    let state = self.steering_state(previous).ok_or(())?;
-                    speed = (state.target - state.displacement) / dt;
-                    if !speed.is_finite() {
-                        return Err(());
-                    }
                     Vec3::ZERO
                 };
                 jac.extend(components(a, -n));
@@ -532,9 +589,64 @@ mod tests {
     }
 
     #[test]
+    fn pitman_tracks_signed_angle_relative_to_its_initial_mount() {
+        let mut world = setup();
+        let axis = Vec3::new(2., -1., 3.).normalized();
+        world.body_mut(0).unwrap().orientation = Quat::from_axis_angle(Vec3::Y, 1.3);
+        let mount = Quat::from_axis_angle(Vec3::X, 0.6);
+        world.body_mut(1).unwrap().orientation = mount;
+        let pivot = Joint::revolute(0, 1, Vec3::ZERO, axis, world.bodies()).unwrap();
+        let mut arm = Drive::pitman(0, 1, axis, -2., world.bodies()).unwrap();
+        assert!(!arm.set_speed(1.));
+        world.joints.extend([pivot, Joint::Drive(arm)]);
+        let mut previous = 0.;
+        for input in [1., -1., 0.5, 0.5, 0.] {
+            assert!(arm.set_steering(input));
+            assert!(!arm.set_steering(1.1));
+            world.joints[1] = Joint::Drive(arm);
+            world.step(0.25).unwrap();
+            let state = arm.steering_state(world.bodies()).unwrap();
+            let angle = -2. * input;
+            assert_eq!(state.input, input);
+            assert_eq!(state.target, angle);
+            assert!((state.displacement - angle).abs() < 1e-9);
+            assert!((state.velocity - (angle - previous) / 0.25).abs() < 1e-9);
+            let expected = Quat::from_axis_angle(axis, angle) * mount;
+            assert!(
+                (world.bodies()[1].direction_to_world(Vec3::Y) - expected.rotate(Vec3::Y)).norm()
+                    < 1e-9
+            );
+            previous = angle;
+        }
+    }
+
+    #[test]
+    fn pitman_measures_spin_in_a_moving_frame_and_rejects_singular_twist() {
+        let mut world = setup();
+        world.body_mut(0).unwrap().fixed = false;
+        let arm = Drive::pitman(0, 1, Vec3::Z, 0.4, world.bodies()).unwrap();
+        let chassis = Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2);
+        world.body_mut(0).unwrap().orientation = chassis;
+        world.body_mut(0).unwrap().angular_velocity = 2. * Vec3::X + Vec3::Y;
+        world.body_mut(1).unwrap().angular_velocity = 5. * Vec3::X + Vec3::Y;
+        // The opposite quaternion sign must describe the same angle.
+        world.body_mut(1).unwrap().orientation =
+            chassis * Quat::from_axis_angle(Vec3::Z, std::f64::consts::TAU - 0.2);
+        let state = arm.steering_state(world.bodies()).unwrap();
+        assert!((state.displacement + 0.2).abs() < 1e-12);
+        assert!((state.velocity - 3.).abs() < 1e-12);
+        world.body_mut(1).unwrap().orientation =
+            chassis * Quat::from_axis_angle(Vec3::X, std::f64::consts::PI);
+        assert!(arm.steering_state(world.bodies()).is_none());
+    }
+
+    #[test]
     fn rejects_invalid_motors() {
         let system = setup();
         let bodies = system.bodies();
+        for travel in [0., std::f64::consts::PI, -4., f64::INFINITY, f64::NAN] {
+            assert!(Drive::pitman(0, 1, Vec3::Z, travel, bodies).is_none());
+        }
         for travel in [0., f64::INFINITY, f64::NAN] {
             assert!(Drive::steering(0, 1, Vec3::Y, travel, bodies).is_none());
         }

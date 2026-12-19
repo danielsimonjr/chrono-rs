@@ -1,12 +1,32 @@
-//! Rack-and-pinion steering in the rigid-body world.
+//! Rack-and-pinion and Pitman arm steering in the rigid-body world.
 use super::{
     geometry::{DATA, INPUT},
     WORLD,
 };
 use crate::{
     math::{Frame, Quat, Vec3},
-    steering::{set_steering, steering_state, RackSpec},
+    physics::System,
+    steering::{set_steering, steering_state, PitmanSpec, RackSpec},
 };
+
+fn install<const N: usize>(mount: impl FnOnce(&str, &mut System) -> Option<[usize; N]>) -> usize {
+    DATA.with_borrow_mut(|data| {
+        // Reserve first so a failed allocation cannot leave an unreported assembly.
+        data.clear();
+        if data.try_reserve_exact(N).is_err() {
+            return 0;
+        }
+        let handles = INPUT.with_borrow(|bytes| {
+            let text = std::str::from_utf8(bytes).ok()?;
+            WORLD.with_borrow_mut(|world| mount(text, world))
+        });
+        let Some(handles) = handles else {
+            return 0;
+        };
+        data.extend(handles.map(|id| id as f64));
+        data.len()
+    })
+}
 
 /// Install a rack from the UTF-8 JSON input buffer at a chassis-local frame.
 /// Return link, guide and actuator IDs in DATA, or a count of zero on failure.
@@ -25,21 +45,39 @@ pub extern "C" fn steering_add(
         position: Vec3::new(x, y, z),
         rotation: Quat::new(qw, qx, qy, qz),
     };
-    let spec = INPUT.with_borrow(|bytes| RackSpec::from_json(std::str::from_utf8(bytes).ok()?));
-    let Some(spec) = spec else {
-        return 0;
+    install(|text, world| {
+        let rack = RackSpec::from_json(text)?.install(world, chassis, frame)?;
+        Some([rack.link, rack.guide, rack.actuator])
+    })
+}
+
+/// Install a Pitman arm from UTF-8 JSON at a chassis-local frame. Return
+/// link, arm, hinge, actuator, universal and idler IDs in DATA, or zero on failure.
+#[no_mangle]
+pub extern "C" fn pitman_arm_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> usize {
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
     };
-    DATA.with_borrow_mut(|data| {
-        // Reserve first so a failed allocation cannot leave an unreported rack.
-        data.clear();
-        if data.try_reserve_exact(3).is_err() {
-            return 0;
-        }
-        let Some(rack) = WORLD.with_borrow_mut(|world| spec.install(world, chassis, frame)) else {
-            return 0;
-        };
-        data.extend([rack.link as f64, rack.guide as f64, rack.actuator as f64]);
-        data.len()
+    install(|text, world| {
+        let pitman = PitmanSpec::from_json(text)?.install(world, chassis, frame)?;
+        Some([
+            pitman.link,
+            pitman.arm,
+            pitman.hinge,
+            pitman.actuator,
+            pitman.universal,
+            pitman.idler,
+        ])
     })
 }
 
@@ -48,7 +86,7 @@ pub extern "C" fn steering_set(actuator: usize, input: f64) -> bool {
     WORLD.with_borrow_mut(|world| set_steering(world, actuator, input))
 }
 
-/// Report steering input, target travel, actual travel and rack velocity.
+/// Report input, target, displacement and velocity in rack or arm coordinates.
 #[no_mangle]
 pub extern "C" fn steering_read(actuator: usize) -> usize {
     let Some(state) = WORLD.with_borrow(|world| steering_state(world, actuator)) else {

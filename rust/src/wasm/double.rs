@@ -5,7 +5,11 @@ use super::{
     shafts::TRAIN,
     WORLD,
 };
-use crate::{axle::DoubleSpec, math::Vec3, tsda::ForceLaw};
+use crate::{
+    axle::{DoubleAxle, DoubleSpec},
+    math::Vec3,
+    tsda::ForceLaw,
+};
 
 /// Return the spring ID for a JSON force law between body-local anchors.
 #[no_mangle]
@@ -78,39 +82,44 @@ pub extern "C" fn double_axle_add(
         let Some(axle) = axle else {
             return 0;
         };
-        for pair in [
-            axle.spindles,
-            axle.hubs,
-            axle.shafts,
-            axle.couplings,
-            axle.uprights,
-            axle.shocks,
-            axle.upper,
-            axle.lower,
-            axle.springs,
-        ] {
-            data.extend(pair.map(|id| id as f64));
-        }
-        let optional = |id: Option<usize>| id.map_or(-1., |id| id as f64);
-        data.extend(axle.tierods.map(optional));
-        for pair in axle.hinges {
-            data.extend(pair.map(optional));
-        }
-        for pair in axle.balls {
-            data.extend(pair.map(|id| id as f64));
-        }
-        data.push(axle.track);
-        for pair in axle.bushings {
-            data.extend(pair.map(optional));
-        }
-        if let Some(links) = axle.links {
-            for rod in links {
-                data.extend([rod.body, rod.universal, rod.ball].map(|id| id as f64));
-            }
-        } else {
-            data.extend([-1.; 6]);
-        }
+        write_double(data, axle);
         debug_assert_eq!(data.len(), SIZE);
         data.len()
     })
+}
+
+/// Append the same 39 values for standalone and vehicle installations.
+pub(super) fn write_double(data: &mut Vec<f64>, axle: DoubleAxle) {
+    for pair in [
+        axle.spindles,
+        axle.hubs,
+        axle.shafts,
+        axle.couplings,
+        axle.uprights,
+        axle.shocks,
+        axle.upper,
+        axle.lower,
+        axle.springs,
+    ] {
+        data.extend(pair.map(|id| id as f64));
+    }
+    let optional = |id: Option<usize>| id.map_or(-1., |id| id as f64);
+    data.extend(axle.tierods.map(optional));
+    for pair in axle.hinges {
+        data.extend(pair.map(optional));
+    }
+    for pair in axle.balls {
+        data.extend(pair.map(|id| id as f64));
+    }
+    data.push(axle.track);
+    for pair in axle.bushings {
+        data.extend(pair.map(optional));
+    }
+    if let Some(links) = axle.links {
+        for rod in links {
+            data.extend([rod.body, rod.universal, rod.ball].map(|id| id as f64));
+        }
+    } else {
+        data.extend([-1.; 6]);
+    }
 }

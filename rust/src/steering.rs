@@ -1,5 +1,6 @@
-//! Rack-and-pinion steering for rigid chassis and suspension tie rods.
-//! The rack is a translating body with a position-controlled actuator.
+//! Rack-and-pinion and Pitman arm steering for rigid chassis.
+//! Both accept normalized position commands and expose the body to
+//! which suspension tie rods attach.
 pub use crate::drive::SteeringState;
 use crate::{
     drive::Drive,
@@ -9,6 +10,32 @@ use crate::{
 };
 
 mod json;
+mod pitman;
+pub use pitman::{PitmanArm, PitmanPart, PitmanSpec};
+
+fn mounting_frame(base: &Body, frame: Frame) -> Option<Frame> {
+    base.validate().ok()?;
+    if !frame.position.is_finite()
+        || !frame.rotation.is_finite()
+        || frame.rotation.norm() < f64::MIN_POSITIVE
+    {
+        return None;
+    }
+    Some(base.frame() * Frame::new(frame.position, frame.rotation))
+}
+
+fn moving_part(base: &Body, mount: Frame, com: Vec3, mass: f64, inertia: Vec3) -> Option<Body> {
+    let point = mount.transform_point(com);
+    let mut body = Body::new(mass, point).ok()?;
+    body.orientation = mount.rotation;
+    body.inertia = inertia;
+    if !base.fixed {
+        body.velocity = base.velocity_at(point);
+        body.angular_velocity = base.angular_velocity;
+    }
+    body.validate().ok()?;
+    Some(body)
+}
 
 /// Chrono RackPinion parameters in SI units.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,27 +84,14 @@ impl RackSpec {
     /// Mount the rack at a chassis-local frame with zero initial command.
     /// The guide constrains translation to the mounting frame's Y axis.
     pub fn install(self, world: &mut System, chassis: usize, frame: Frame) -> Option<Rack> {
-        if !self.valid()
-            || !frame.position.is_finite()
-            || !frame.rotation.is_finite()
-            || frame.rotation.norm() < f64::MIN_POSITIVE
-        {
+        if !self.valid() {
             return None;
         }
         let base = world.body(chassis)?;
-        base.validate().ok()?;
-        let mount = base.frame() * Frame::new(frame.position, frame.rotation);
-        let point = mount.transform_point(self.com * Vec3::Y);
+        let mount = mounting_frame(base, frame)?;
+        let body = moving_part(base, mount, self.com * Vec3::Y, self.mass, self.inertia)?;
+        let point = body.position;
         let axis = mount.rotation.rotate(Vec3::Y);
-        let mut body = Body::new(self.mass, point).ok()?;
-        body.orientation = mount.rotation;
-        body.inertia = self.inertia;
-        if !base.fixed {
-            body.velocity = base.velocity_at(point);
-            body.angular_velocity = base.angular_velocity;
-        }
-        body.validate().ok()?;
-
         let mut trial = world.clone();
         let link = trial.add_body(body);
         let slider = Joint::prismatic(chassis, link, point, axis, trial.bodies())?;
@@ -107,7 +121,7 @@ pub fn set_steering(world: &mut System, actuator: usize, input: f64) -> bool {
     }
 }
 
-/// Measure signed rack motion relative to the moving chassis.
+/// Measure rack travel (metres) or Pitman arm rotation (radians) relative to the chassis.
 pub fn steering_state(world: &System, actuator: usize) -> Option<SteeringState> {
     match world.joints.get(actuator)? {
         Joint::Drive(drive) => drive.steering_state(world.bodies()),

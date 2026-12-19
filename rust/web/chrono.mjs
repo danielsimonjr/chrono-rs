@@ -140,6 +140,14 @@ function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
     return { noise, points, clusters };
 }
 
+function rackHandles([link, guide, actuator]) {
+    return { link, guide, actuator };
+}
+
+function pitmanHandles([link, arm, hinge, actuator, universal, idler]) {
+    return { link, arm, hinge, actuator, universal, idler };
+}
+
 function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled } = {}) {
     const counts = coupled ?? { bodies: 0 };
     const id = (i) => {
@@ -197,6 +205,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const query = (i, kind, v = [0, 0, 0]) =>
         Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
+    function installSteering(chassis, json, location, rotation, pitman) {
+        id(chassis);
+        const point = vector(location);
+        check(rotation?.length === 4);
+        const q = Array.from(rotation);
+        check(q.length === 4 && q.every(Number.isFinite));
+        writeText(wasm, json);
+        const install = pitman ? wasm.pitman_arm_add : wasm.steering_add;
+        const size = install(chassis, ...point, ...q);
+        check(size === (pitman ? 6 : 3));
+        counts.bodies += pitman ? 2 : 1;
+        return geometryResult(wasm, size);
+    }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
         counts.bodies = 0;
@@ -452,20 +473,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Chassis-local mounting frame. The rack translates along its local Y axis.
         addSteering(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
-            id(chassis);
-            const point = vector(location);
-            check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
-            writeText(wasm, json);
-            const size = wasm.steering_add(chassis, ...point, ...rotation);
-            check(size === 3);
-            const [link, guide, actuator] = geometryResult(wasm, size);
-            counts.bodies++;
-            return { link, guide, actuator };
+            return rackHandles(installSteering(chassis, json, location, rotation, false));
+        },
+        addPitmanArm(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
+            return pitmanHandles(installSteering(chassis, json, location, rotation, true));
         },
         setSteering(actuator, input) {
             check(Number.isFinite(input) && input >= -1 && input <= 1);
             check(wasm.steering_set(index(actuator, wasm.joint_count()), input));
         },
+        // Travel in metres for racks and angle in radians for Pitman arms.
         steeringState(actuator) {
             const size = wasm.steering_read(index(actuator, wasm.joint_count()));
             check(size === 4);
@@ -1898,6 +1915,39 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
             transmission, clutch: clutch < 0 ? null : clutch, coupling };
     }
+    function installHmmwv(options, full) {
+        check(options && typeof options === "object" && !Array.isArray(options));
+        const { position = [0, 0, full ? 0.466 : 0.44], rotation = [1, 0, 0, 0], speed = 0 } = options;
+        check(Number.isFinite(speed));
+        const { spin = Array(4).fill(speed / 0.44) } = options;
+        check(rotation?.length === 4 && spin?.length === 4);
+        const q = Array.from(rotation);
+        const rates = Array.from(spin);
+        check(q.length === 4 && q.every(Number.isFinite) && Math.hypot(...q) > 0);
+        check(rates.length === 4 && rates.every(Number.isFinite));
+        const install = full ? wasm.hmmwv_full_add : wasm.hmmwv_reduced_add;
+        const size = install(...vector(position), ...q, speed, ...rates);
+        check(size === (full ? 114 : 79));
+        const data = Array.from(geometryResult(wasm, size));
+        const chassis = data[0];
+        const start = full ? 7 : 4;
+        const ids = data.slice(1, start);
+        const steering = full ? { pitman: pitmanHandles(ids) } : { rack: rackHandles(ids) };
+        const width = full ? 39 : 23;
+        const front = axleHandles(data.slice(start, start + width));
+        const rear = axleHandles(data.slice(start + width, start + 2 * width));
+        counts.bodies += (full ? 19 : 10) + (front.links?.length ?? 0) + (rear.links?.length ?? 0);
+        refreshTrain();
+        // Both layouts end in wheel, brake, driveline and powertrain handles.
+        const tail = data.slice(start + 2 * width);
+        const line = {
+            drive: tail[8], branches: tail.slice(9, 11), carriers: tail.slice(11, 13),
+            differentials: tail.slice(13, 16), locks: tail.slice(16, 19), gears: tail.slice(19, 21),
+        };
+        return { chassis, ...steering, front, rear,
+            wheels: tail.slice(0, 4), brakes: tail.slice(4, 8), line,
+            power: powerHandles(tail.slice(21)) };
+    }
     function installAxle(chassis, json, location, spin, kind, steering) {
         index(chassis, counts.bodies);
         const point = vector(location);
@@ -1975,32 +2025,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return installAxle(chassis, json, location, spin, "double", steering);
         },
         // Four wheel spins in rad/s, front left/right then rear left/right.
-        addHmmwvReduced(options = {}) {
-            check(options && typeof options === "object" && !Array.isArray(options));
-            const { position = [0, 0, 0.44], rotation = [1, 0, 0, 0], speed = 0 } = options;
-            check(Number.isFinite(speed));
-            const { spin = Array(4).fill(speed / 0.44) } = options;
-            check(rotation?.length === 4 && spin?.length === 4);
-            const q = Array.from(rotation);
-            const rates = Array.from(spin);
-            check(q.length === 4 && q.every(Number.isFinite) && Math.hypot(...q) > 0);
-            check(rates.length === 4 && rates.every(Number.isFinite));
-            const size = wasm.hmmwv_reduced_add(...vector(position), ...q, speed, ...rates);
-            check(size === 79);
-            const data = Array.from(geometryResult(wasm, size));
-            counts.bodies += 10;
-            refreshTrain();
-            const [chassis, link, guide, actuator] = data;
-            const front = axleHandles(data.slice(4, 27));
-            const rear = axleHandles(data.slice(27, 50));
-            const line = {
-                drive: data[58], branches: data.slice(59, 61), carriers: data.slice(61, 63),
-                differentials: data.slice(63, 66), locks: data.slice(66, 69), gears: data.slice(69, 71),
-            };
-            return { chassis, rack: { link, guide, actuator }, front, rear,
-                wheels: data.slice(50, 54), brakes: data.slice(54, 58), line,
-                power: powerHandles(data.slice(71)) };
-        },
+        addHmmwvReduced(options = {}) { return installHmmwv(options, false); },
+        addHmmwvFull(options = {}) { return installHmmwv(options, true); },
         addShaftPowertrain(chassis, drive, engineJSON, transmissionJSON) {
             index(chassis, counts.bodies);
             index(drive, counts.shafts);

@@ -15,6 +15,7 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/hmmwv/powertrain/HMMWV_EngineSimple.json \
     data/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleCVT.json \
     data/vehicle/mtv/driveline/FMTV_Driveline4WD.json \
+    data/vehicle/hmmwv/steering/HMMWV_PitmanArm.json \
     data/vehicle/hmmwv/steering/HMMWV_RackPinion.json \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json \

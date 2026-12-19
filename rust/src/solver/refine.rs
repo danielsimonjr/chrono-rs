@@ -1,4 +1,4 @@
-//! Active-set correction after a projected solve stalls on a small shaft assembly.
+//! Active-set correction after a projected solve stalls on a small joint or shaft assembly.
 //! Start with the projected impulses and update which rows are at a bound.
 //! Free rows enforce equality, including compliance on the Schur diagonal.
 use super::{initialize, Constraint};

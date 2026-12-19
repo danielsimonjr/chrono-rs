@@ -849,8 +849,9 @@ for (const end of ["Front", "Rear"]) {
     if (rack) assert.ok(world.steeringState(rack.actuator).displacement < 0);
 }
 
-{
+for (const full of [false, true]) {
     const sim = await createShaftCoupledSystem(module);
+    const install = full ? sim.addHmmwvFull : sim.addHmmwvReduced;
     const { world, train } = sim;
     // Existing components shift body, shaft, link, and coupling handles.
     const spare = world.addBody({ fixed: true });
@@ -863,26 +864,35 @@ for (const end of ["Front", "Rear"]) {
         { rotation: [0, 0, 0, 0] }, { rotation: [1, 0, 0] }, { rotation: [1, 0, 0, Infinity] },
         { speed: Infinity, spin: [0, 0, 0, 0] }, { spin: [0, 1] }, { spin: [0, 1, , 3] },
         { spin: [1, 2, 3, NaN] }, { position: [1e18, 1e18, 1e18] }]) {
-        assert.throws(() => sim.addHmmwvReduced(options), RangeError);
+        assert.throws(() => install(options), RangeError);
         assert.deepEqual(sim.checkpoint(), before);
     }
     const spin = [2, 3, 4, 5];
-    const { chassis, rack, front, rear, wheels, brakes, line, power } = sim.addHmmwvReduced({
+    const { chassis, rack, pitman, front, rear, wheels, brakes, line, power } = install({
         position: [3, -2, 1], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], speed: 1.2, spin,
     });
     // Reference frame yawed 90 degrees. The chassis body is at its COM.
     const body = world.state(chassis);
     [3, -2 + 0.056, 1 + 0.213].forEach((v, i) => near(body.position[i], v));
     [0, 1.2, 0].forEach((v, i) => near(body.velocity[i], v));
-    const bodies = [chassis, rack.link, ...front.spindles, ...front.uprights, ...rear.spindles, ...rear.uprights];
-    assert.deepEqual(bodies.sort((x, y) => x - y), Array.from({ length: 10 }, (_, i) => spare + 1 + i));
-    assert.throws(() => world.state(spare + 11), RangeError);
-    world.setSteering(rack.actuator, 0.25);
-    near(world.steeringState(rack.actuator).input, 0.25);
-    assert.throws(() => world.steeringState(rack.guide), RangeError);
+    const steering = full ? pitman : rack;
+    const bodies = [chassis, steering.link, ...front.spindles, ...front.uprights, ...rear.spindles, ...rear.uprights];
+    if (full) bodies.push(pitman.arm, ...front.upper, ...front.lower, ...rear.upper, ...rear.lower);
+    const count = full ? 19 : 10;
+    assert.deepEqual(bodies.sort((x, y) => x - y), Array.from({ length: count }, (_, i) => spare + 1 + i));
+    assert.throws(() => world.state(spare + count + 1), RangeError);
+    world.setSteering(steering.actuator, 0.25);
+    near(world.steeringState(steering.actuator).input, 0.25);
+    assert.throws(() => world.steeringState(full ? pitman.hinge : rack.guide), RangeError);
     for (const axle of [front, rear]) {
         near(axle.track, 1.82);
-        assert.deepEqual(axle.rods.map(row => row.length), [5, 5]);
+        if (full) {
+            assert.equal(axle.links, null);
+            assert.equal(axle.tierods.length, 2);
+            for (const id of axle.springs) assert.ok(world.springState(id).force > 0);
+        } else {
+            assert.deepEqual(axle.rods.map(row => row.length), [5, 5]);
+        }
         for (const shock of axle.shocks) assert.ok(world.springState(shock).length > 0);
     }
     assert.deepEqual([wheels.length, brakes.length], [4, 4]);
@@ -912,20 +922,74 @@ for (const end of ["Front", "Rear"]) {
     assert.equal(train.converterState(power.converter).torques.length, 3);
     sim.controlShaftPowertrain(power, 0.25, 2);
     assert.equal(train.transmissionState(power.transmission).gear, 2);
-    assert.equal(world.addBody({ fixed: true }), spare + 11);
+    assert.equal(world.addBody({ fixed: true }), spare + count + 1);
     assert.equal(train.addShaft({ inertia: 1 }), Math.max(...shafts) + 1);
     assert.equal(train.addClutch(a, b, 1, 0), Math.max(...links) + 1);
 }
 
-{
+for (const full of [false, true]) {
     const sim = await createShaftCoupledSystem(module);
-    const parked = sim.addHmmwvReduced();
-    const moving = sim.addHmmwvReduced({ speed: 2.2 });
-    near(sim.world.state(parked.chassis).position[2], 0.44 + 0.213);
+    const install = full ? sim.addHmmwvFull : sim.addHmmwvReduced;
+    const parked = install();
+    const moving = install({ speed: 2.2 });
+    near(sim.world.state(parked.chassis).position[2], (full ? 0.466 : 0.44) + 0.213);
     for (const wheel of parked.wheels) near(sim.world.wheelState(wheel).omega, 0);
     for (const wheel of moving.wheels) near(sim.world.wheelState(wheel).omega, 5);
-    assert.equal(moving.chassis, parked.chassis + 10);
+    assert.equal(moving.chassis, parked.chassis + (full ? 19 : 10));
     assert.notEqual(moving.power.engine, parked.power.engine);
+}
+
+{
+    // Restore a full vehicle with a pending steering command and tire loads.
+    const sim = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    sim.world.setJointSolver("bb");
+    const { pitman } = sim.addHmmwvFull();
+    sim.world.setSteering(pitman.actuator, 0.0001);
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    for (const system of [sim, replay]) {
+        system.step(0.0001);
+        near(system.world.steeringState(pitman.actuator).displacement, -0.0001 * Math.PI / 6);
+    }
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+}
+
+{
+    const spec = await vehiclePartFile("hmmwv", "steering", "HMMWV_PitmanArm.json");
+    const world = await createSystem(module);
+    world.setJointSolver("bb");
+    const chassis = world.addBody({ fixed: true });
+    const origin = [1.24498, 0, 0.101322], rotation = [0.98699637, 0, 0.16074256, 0];
+    const before = world.checkpoint();
+    for (const args of [[chassis, "{}"], [chassis + 1, spec], [chassis, spec, [NaN, 0, 0]],
+                        [chassis, spec, origin, [0, 0, 0, 0]]]) {
+        assert.throws(() => world.addPitmanArm(...args), RangeError);
+        assert.deepEqual(world.checkpoint(), before);
+    }
+    const { arm, link, hinge, actuator, universal, idler } = world.addPitmanArm(chassis, spec, origin, rotation);
+    assert.deepEqual([link, arm].sort(), [1, 2]);
+    assert.deepEqual([hinge, actuator, universal, idler].sort(), [0, 1, 2, 3]);
+    near(world.state(arm).position[1], 0.249);
+    near(world.state(link).position[1], 0);
+    assert.throws(() => world.setSteering(hinge, 0), RangeError);
+    assert.throws(() => world.setSteering(actuator, 1.1), RangeError);
+    assert.throws(() => world.steeringState(idler), RangeError);
+    world.setSteering(actuator, 0.01);
+    const target = -0.01 * Math.PI / 6;
+    const pending = world.steeringState(actuator);
+    near(pending.input, 0.01);
+    near(pending.target, target);
+    near(pending.displacement, 0);
+    const replay = await createSystem(module);
+    replay.restore(world.checkpoint());
+    for (const scene of [world, replay]) {
+        scene.step(0.01);
+        const state = scene.steeringState(actuator);
+        assert.ok(Math.abs(state.displacement - target) < 1e-7);
+        assert.ok(Math.abs(state.velocity - target / 0.01) < 1e-7);
+        assert.ok(scene.state(link).position[1] < 0);
+    }
+    assert.deepEqual(replay.checkpoint(), world.checkpoint());
 }
 
 {

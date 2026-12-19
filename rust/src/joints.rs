@@ -550,9 +550,10 @@ pub(crate) fn project(
     // 1e-7 after the full sweep budget. Joint-only solves keep their own bound.
     let velocity = if solution.converged || (contacts.is_some() && solution.max_violation <= 1e-7) {
         solution.velocity
-    } else if shafts.is_some() && contacts.is_none() {
-        // Locking all wheel hubs through two stages of reduction can slow
-        // projected iteration. Keep the same residual bound on the correction.
+    } else if contacts.is_none() {
+        // Closed steering linkages and locked shaft trains can converge
+        // slowly. Correct scalar rows only, checking the same residual
+        // tolerance. Coulomb contact triples need a different projection.
         crate::solver::refine(&inv, &free, &mut constraints, VELOCITY_TOLERANCE).ok_or(())?
     } else {
         return Err(());

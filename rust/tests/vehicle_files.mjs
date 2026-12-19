@@ -10,7 +10,7 @@ assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 
 const root = "data/vehicle";
 const engines = [], transmissions = [], brakes = [], wheels = [], tires = [], suspensions = [];
-const racks = [], wishbones = [], doubleWishbones = [];
+const racks = [], pitmanArms = [], wishbones = [], doubleWishbones = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (!file.endsWith(".json")) continue;
     const text = await readFile(join(root, file), "utf8");
@@ -18,6 +18,7 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
     const template = text.match(/"Template"\s*:\s*"([^"]+)"/)?.[1];
     const part = { file, text, template };
     if (template === "RackPinion") racks.push(part);
+    if (template === "PitmanArm") pitmanArms.push(part);
     if (template === "DoubleWishboneReduced") wishbones.push(part);
     if (template === "DoubleWishbone") doubleWishbones.push(part);
     if (["RigidSuspension", "RigidPinnedAxle"].includes(template)) suspensions.push(part);
@@ -30,6 +31,7 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
 assert.ok(suspensions.length >= 4);
 assert.ok(doubleWishbones.length >= 18);
 assert.ok(racks.length >= 7 && wishbones.length >= 2);
+assert.ok(pitmanArms.length >= 6);
 assert.ok(wheels.length >= 19 && tires.length >= 3);
 assert.ok(engines.length >= 9 && transmissions.length >= 10 && brakes.length >= 45);
 
@@ -102,6 +104,23 @@ for (const { file, text } of racks) {
     assert.ok(Math.abs(world.state(rack.link).position[1] - start - travel) < 1e-12, file);
 }
 
+for (const { file, text } of pitmanArms) {
+    const world = await createSystem(wasm);
+    const chassis = world.addBody({ fixed: true });
+    const { arm, actuator } = world.addPitmanArm(chassis, text);
+    const angle = JSON.parse(text)["Revolute Joint"]["Maximum Angle (deg)"] * Math.PI / 180;
+    // Chrono commands chassis relative to arm, so the arm rotates in the opposite direction.
+    const input = 0.01;
+    world.setSteering(actuator, input);
+    world.step(0.01);
+    const { target, displacement, velocity } = world.steeringState(actuator);
+    assert.ok(Math.abs(target + input * angle) < 1e-12, file);
+    assert.ok(Math.abs(displacement - target) < 1e-7, file);
+    assert.ok(Math.abs(velocity - target / 0.01) < 1e-7, file);
+    const [x, y] = world.directionToWorld(arm, [1, 0, 0]);
+    assert.ok(Math.abs(Math.atan2(y, x) - target) < 1e-7, file);
+}
+
 for (const { file, text } of wishbones) {
     const system = await createShaftCoupledSystem(wasm);
     const chassis = system.world.addBody({ fixed: true });
@@ -162,5 +181,6 @@ for (const tire of tires) {
 }
 console.log("Checked", engines.length * transmissions.length, "shaft powertrain combinations,",
     brakes.length, "brakes,", suspensions.length, "rigid suspensions,", racks.length, "steering racks,",
-    wishbones.length, "reduced and", doubleWishbones.length, "full double wishbone suspensions and",
+    pitmanArms.length, "Pitman arms,", wishbones.length, "reduced and",
+    doubleWishbones.length, "full double wishbone suspensions and",
     wheels.length * tires.length, "wheel and tire combinations");

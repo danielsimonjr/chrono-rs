@@ -48,6 +48,16 @@ impl Drive {
                 w.f64(travel)?;
                 w.f64(input)
             }
+            Kind::Pitman {
+                neutral,
+                travel,
+                input,
+            } => {
+                w.u8(7)?;
+                w.quat(neutral)?;
+                w.f64(travel)?;
+                w.f64(input)
+            }
             Kind::Gear { axis_b, ratio } => {
                 w.u8(2)?;
                 w.vec3(axis_b)?;
@@ -143,6 +153,23 @@ impl Drive {
                     return None;
                 }
                 Kind::Steering {
+                    neutral,
+                    travel,
+                    input,
+                }
+            }
+            7 if speed == 0. && limit.is_none() => {
+                let neutral = r.quat()?;
+                let travel = r.f64()?;
+                let input = r.f64()?;
+                if (neutral.norm() - 1.).abs() > 1e-10
+                    || travel == 0.
+                    || travel.abs() >= std::f64::consts::PI
+                    || !(-1.0..=1.).contains(&input)
+                {
+                    return None;
+                }
+                Kind::Pitman {
                     neutral,
                     travel,
                     input,
@@ -361,6 +388,53 @@ mod tests {
             },
         ] {
             assert_eq!(restore(invalid, &bodies), None);
+        }
+    }
+
+    #[test]
+    fn pitman_restores_initial_orientation_and_validates_travel() {
+        let mut bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::Y).unwrap(),
+        ];
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::X, 0.3);
+        let mut arm = Drive::pitman(0, 1, Vec3::Z, -0.7, &bodies).unwrap();
+        assert!(arm.set_steering(0.5));
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::Z, -0.2) * bodies[1].orientation;
+        let copy = restore(arm, &bodies).unwrap();
+        assert_eq!(copy, arm);
+        let state = copy.steering_state(&bodies).unwrap();
+        assert_eq!(state.target, -0.35);
+        assert!((state.displacement + 0.2).abs() < 1e-12);
+        let kind = |neutral, travel, input| Kind::Pitman {
+            neutral,
+            travel,
+            input,
+        };
+        for invalid in [
+            Drive { speed: 1., ..arm },
+            Drive {
+                limit: Some(0.),
+                ..arm
+            },
+            Drive {
+                kind: kind(Quat::new(2., 0., 0., 0.), 0.1, 0.),
+                ..arm
+            },
+            Drive {
+                kind: kind(Quat::IDENTITY, 0., 0.),
+                ..arm
+            },
+            Drive {
+                kind: kind(Quat::IDENTITY, std::f64::consts::PI, 0.),
+                ..arm
+            },
+            Drive {
+                kind: kind(Quat::IDENTITY, 0.1, 1.1),
+                ..arm
+            },
+        ] {
+            assert!(restore(invalid, &bodies).is_none());
         }
     }
 
