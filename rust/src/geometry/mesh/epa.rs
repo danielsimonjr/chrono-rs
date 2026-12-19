@@ -27,7 +27,7 @@ GJK-EPA collision solver by Nathanael Presson, 2008
 //! The final EPA face (and therefore the torque arm) depends on rounding,
 //! support ties and traversal order. Retain Bullet's single precision here.
 
-use super::super::scalar::V;
+use super::super::scalar::{Core, V};
 use crate::math::{Frame, Vec3};
 
 const ACCURACY: f32 = 1e-4;
@@ -38,36 +38,6 @@ struct Sample {
     p: V,
     a: V,
 }
-#[derive(Clone, Copy)]
-enum Core {
-    Box(V),
-    Cylinder { radius: f32, half_height: f32 },
-}
-
-impl Core {
-    fn support(self, d: V) -> V {
-        let sign = |x: f32, y: f32| if x >= 0. { y } else { -y };
-        match self {
-            Self::Box(h) => V(sign(d.0, h.0), sign(d.1, h.1), sign(d.2, h.2)),
-            Self::Cylinder {
-                radius,
-                half_height,
-            } => {
-                // CylinderLocalSupportZ picks the positive X rim on axial
-                // queries, and the upper cap if the axial component is zero.
-                let z = sign(d.2, half_height);
-                let length = (d.0 * d.0 + d.1 * d.1).sqrt();
-                if length == 0. {
-                    V(radius, 0., z)
-                } else {
-                    let scale = radius / length;
-                    V(d.0 * scale, d.1 * scale, z)
-                }
-            }
-        }
-    }
-}
-
 struct Pair {
     tri: [V; 3],
     core: Core,

@@ -291,8 +291,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         return [p, q];
     }
-    function manifoldInput(pointA, pointB, normalOnB, a, b) {
-        writeVectors(wasm, wasm.mesh_values, vector(pointA), vector(pointB), vector(normalOnB),
+    function contactInput(first, second, third, a, b) {
+        writeVectors(wasm, wasm.mesh_values, vector(first), vector(second), vector(third),
             ...manifoldPose(a), ...manifoldPose(b));
     }
     function transformFrame(body, kind, frame) {
@@ -778,11 +778,30 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [hits, patches, active] = geometryResult(wasm, 3);
             return { hits, patches, active };
         },
+        // Mesh-local triangle against a box or local-Z cylinder. Half sizes
+        // describe the core before either margin is applied.
+        separatedTriangleContact(options) {
+            check(typeof wasm.separated_triangle_contact === "function" &&
+                Object.prototype.toString.call(options) === "[object Object]");
+            const { triangle, meshFrame = {}, primitiveFrame = {}, half, cylinder = false, meshFirst = true,
+                meshMargin = 0, primitiveMargin = 0, threshold = 0, ...unknown } = options;
+            check(Object.keys(unknown).length === 0 && Array.isArray(triangle) && triangle.length === 3 &&
+                typeof cylinder === "boolean" && typeof meshFirst === "boolean" &&
+                [meshMargin, primitiveMargin, threshold].every(Number.isFinite));
+            const dimensions = vector(half);
+            contactInput(triangle[0], triangle[1], triangle[2], meshFrame, primitiveFrame);
+            const size = wasm.separated_triangle_contact(...dimensions, cylinder, meshFirst,
+                meshMargin, primitiveMargin, threshold);
+            if (size === 0) return null;
+            check(size === 10);
+            const data = Array.from(geometryResult(wasm, size));
+            return { pointA: data.slice(0, 3), pointB: data.slice(3, 6), normalOnB: data.slice(6, 9), distance: data[9] };
+        },
         // A cached point has two body-local anchors and a world-space normal
         // pointing from B toward A. Neither query changes the simulation.
         manifoldPointFromWorld(pointA, pointB, normalOnB, a, b) {
             check(typeof wasm.manifold_point_from_world === "function");
-            manifoldInput(pointA, pointB, normalOnB, a, b);
+            contactInput(pointA, pointB, normalOnB, a, b);
             check(wasm.manifold_point_from_world() === 9);
             const data = Array.from(geometryResult(wasm, 9));
             return { localA: data.slice(0, 3), localB: data.slice(3, 6), normalOnB: data.slice(6, 9) };
@@ -792,7 +811,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 Number.isFinite(reportMargin) && Object.prototype.toString.call(point) === "[object Object]");
             const { localA, localB, normalOnB, ...unknown } = point;
             check(Object.keys(unknown).length === 0);
-            manifoldInput(localA, localB, normalOnB, a, b);
+            contactInput(localA, localB, normalOnB, a, b);
             check(wasm.refresh_manifold_point(threshold, reportMargin) === 10);
             const data = Array.from(geometryResult(wasm, 10));
             return { pointA: data.slice(0, 3), pointB: data.slice(3, 6), distance: data[6],

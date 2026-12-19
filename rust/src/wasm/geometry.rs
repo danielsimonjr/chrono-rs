@@ -2,7 +2,7 @@
 //! each array before any further Wasm operation can grow linear memory.
 use crate::{
     curve::BezierCurve,
-    geometry::ManifoldPoint,
+    geometry::{ManifoldPoint, TrianglePair},
     math::{Frame, Quat, Vec3},
     surface::TriangleMesh,
 };
@@ -80,9 +80,9 @@ pub extern "C" fn output_buffer() -> *const f64 {
     DATA.with_borrow(|data| data.as_ptr())
 }
 
-// DATA holds point A, point B, the world normal on B and two poses
-// (position and wxyz). Keep the original unit vectors for threshold tests.
-fn manifold_input(data: &[f64]) -> Option<(Frame, Frame, [Vec3; 3])> {
+// DATA holds three vectors and two poses (position and wxyz). Keep the
+// original unit vectors and rotations for scalar contact threshold tests.
+fn contact_input(data: &[f64]) -> Option<(Frame, Frame, [Vec3; 3])> {
     if data.len() != 23 {
         return None;
     }
@@ -94,10 +94,55 @@ fn manifold_input(data: &[f64]) -> Option<(Frame, Frame, [Vec3; 3])> {
     Some((frame(9), frame(16), [xyz(0), xyz(3), xyz(6)]))
 }
 
+/// Query one triangle and a box or cylinder. Invalid input is distinct
+/// from a valid query without a separated-core contact.
+#[no_mangle]
+pub extern "C" fn separated_triangle_contact(
+    hx: f64,
+    hy: f64,
+    hz: f64,
+    cylinder: u32,
+    mesh_first: u32,
+    mesh_margin: f64,
+    primitive_margin: f64,
+    threshold: f64,
+) -> i32 {
+    if cylinder > 1 || mesh_first > 1 {
+        return -1;
+    }
+    DATA.with_borrow_mut(|data| {
+        let Some((mesh_frame, primitive_frame, triangle)) = contact_input(data) else {
+            return -1;
+        };
+        let pair = TrianglePair {
+            triangle,
+            mesh_frame,
+            primitive_frame,
+            half: Vec3::new(hx, hy, hz),
+            cylinder: cylinder != 0,
+            mesh_first: mesh_first != 0,
+            mesh_margin,
+            primitive_margin,
+        };
+        if !pair.valid(threshold) {
+            return -1;
+        }
+        let Some(hit) = pair.separated_contact(threshold) else {
+            return 0;
+        };
+        data.clear();
+        for v in [hit.point_a, hit.point_b, hit.normal_on_b] {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.push(hit.distance);
+        10
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn manifold_point_from_world() -> usize {
     DATA.with_borrow_mut(|data| {
-        let Some((a, b, [point_a, point_b, normal])) = manifold_input(data) else {
+        let Some((a, b, [point_a, point_b, normal])) = contact_input(data) else {
             return 0;
         };
         let Some(point) = ManifoldPoint::from_world(a, b, point_a, point_b, normal) else {
@@ -114,7 +159,7 @@ pub extern "C" fn manifold_point_from_world() -> usize {
 #[no_mangle]
 pub extern "C" fn refresh_manifold_point(threshold: f64, report_margin: f64) -> usize {
     DATA.with_borrow_mut(|data| {
-        let Some((a, b, [local_a, local_b, normal_on_b])) = manifold_input(data) else {
+        let Some((a, b, [local_a, local_b, normal_on_b])) = contact_input(data) else {
             return 0;
         };
         let point = ManifoldPoint {

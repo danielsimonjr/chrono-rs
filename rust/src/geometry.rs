@@ -13,11 +13,14 @@ mod manifold;
 mod mesh;
 mod pair;
 mod scalar;
+mod separated;
+mod simplex;
 pub use capsule::Capsule;
 pub use cylinder::Cylinder;
 pub use manifold::{ManifoldPoint, RefreshedPoint};
 pub use mesh::CollisionMesh;
 pub(crate) use pair::Primitive;
+pub use separated::{ScalarContact, TrianglePair};
 
 /// Offsets for triangle contacts with boxes and cylinders. Only the envelope is nonphysical.
 #[derive(Default, Clone, Copy)]

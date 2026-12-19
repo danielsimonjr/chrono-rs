@@ -233,7 +233,7 @@ The single-precision Bullet callback traces separate initial contact generation,
 | Box at cutoff | 256 | 264 | 260 | 209 | 296 |
 | Cylinder at cutoff | 256 | 231 | 230 | 188 | 298 |
 
-Away from the cutoff the Rust count agrees with the initial count in every trial. All 218 losses came from transverse drift at zero breaking threshold. They account for 103 box and 111 cylinder count differences. At the cutoff five contacts failed refresh and 93 more failed Chrono's strict safe-margin test. The initial counts also differ there. Matching the full collision path still requires generating Bullet's original scalar GJK and EPA witnesses. Applying this query directly to the analytical points can remove valid contacts. The solver retains the existing analytical path.
+Away from the cutoff the Rust count agrees with the initial count in every trial. All 218 losses came from transverse drift at zero breaking threshold. They account for 103 box and 111 cylinder count differences. At the cutoff five contacts failed refresh and 93 more failed Chrono's strict safe-margin test. The initial counts also differ there. The separate scalar GJK query below reproduces the separated-core subset. Intersecting and touching cores still need a complete scalar penetration path. Applying this query directly to the analytical points can remove valid contacts. The solver retains the existing analytical path.
 
 To reproduce from the checkout root, prepare a shared scalar Chrono_core build and a Wasm runtime. Use a separate directory for each shape. The trace uses one contact per child manifold and observes one step.
 
@@ -246,6 +246,22 @@ done
 cargo build --locked --lib
 rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-refresh-native.rs -o out/refresh/replay
 (cd out/refresh && ./replay && node ../../src/tests/rust/mesh-refresh-wasm.mjs ../../dist-runtime)
+```
+
+### Generating separated-core witnesses
+
+The Rust and Wasm replays below start from the triangle vertices, primitive dimensions and poses in the previous fixtures. They use the C++ callback rows only for comparison. The fixture-specific condition `bare + margin > 0` selects 2,160 placements per shape. It agreed with detector method 1 for all recorded starts in this dataset. It is not a general test for arbitrary orientations.
+
+| Shape | Generated | Retained after refresh | Reported |
+|---|---:|---:|---:|
+| Box | 1,349 | 1,325 | 1,274 |
+| Cylinder | 1,306 | 1,288 | 1,246 |
+
+All 2,655 initial point pairs, normal components and signed distances matched exactly. Neither target generated missing or extra points in these trials. Both also matched the cached local coordinates and subsequent refresh decisions. The standalone query requires a positive separating plane and defers very close cores to a penetration query. The existing simulation continues to use the analytical contact path. Of the other 1,728 recorded contacts, 1,408 involved intersecting cores and 320 involved exact core tangency.
+
+```sh
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-separated-native.rs -o out/refresh/separated
+(cd out/refresh && ./separated && node ../../src/tests/rust/mesh-separated-wasm.mjs ../../dist-runtime)
 ```
 
 ### Smooth contact on a shared edge

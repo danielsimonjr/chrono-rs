@@ -16,7 +16,7 @@ subject to the following restrictions:
 //! Single-point refresh for scalar Bullet contact manifolds.
 //! Coordinates are in metres. The normal points from B toward A and stays
 //! in world axes, even when the local witnesses move with their bodies.
-use super::scalar::V;
+use super::scalar::{Transform, V};
 use crate::math::{Frame, Vec3};
 
 /// A cached pair of witnesses in the respective collision object frames.
@@ -40,63 +40,6 @@ pub struct RefreshedPoint {
     pub retained: bool,
     /// Retained and strictly inside Chrono's combined safe margin.
     pub reported: bool,
-}
-
-struct Transform {
-    origin: V,
-    rows: [V; 3],
-}
-
-impl Transform {
-    fn new(frame: Frame) -> Option<Self> {
-        let q = frame.rotation;
-        if !q.is_finite() || (q.norm() - 1.).abs() > 1e-9 {
-            return None;
-        }
-        // ChCollisionModelBullet::SyncPosition casts ChMatrix33 entries
-        // individually. Even a tiny difference matters at a zero threshold.
-        let (w, x, y, z) = (q.w, q.x, q.y, q.z);
-        let rows = [
-            Vec3::new(
-                2. * (w * w + x * x) - 1.,
-                2. * (x * y - w * z),
-                2. * (x * z + w * y),
-            ),
-            Vec3::new(
-                2. * (x * y + w * z),
-                2. * (w * w + y * y) - 1.,
-                2. * (y * z - w * x),
-            ),
-            Vec3::new(
-                2. * (x * z - w * y),
-                2. * (y * z + w * x),
-                2. * (w * w + z * z) - 1.,
-            ),
-        ]
-        .map(V::narrow);
-        Some(Self {
-            origin: V::narrow(frame.position),
-            rows,
-        })
-    }
-
-    fn world(&self, local: Vec3) -> V {
-        let v = V::narrow(local);
-        let [x, y, z] = self.rows;
-        V(x.dot(v), y.dot(v), z.dot(v)) + self.origin
-    }
-
-    fn local(&self, world: Vec3) -> V {
-        let v = V::narrow(world) - self.origin;
-        let [x, y, z] = self.rows;
-        x * v.0 + y * v.1 + z * v.2
-    }
-}
-
-impl V {
-    fn widened(self) -> Vec3 {
-        Vec3::new(self.0.into(), self.1.into(), self.2.into())
-    }
 }
 
 impl ManifoldPoint {
