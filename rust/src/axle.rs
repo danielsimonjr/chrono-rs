@@ -1,15 +1,17 @@
-//! Rigid suspension assemblies following ChRigidSuspension and ChRigidPinnedAxle.
+//! Rigid, pinned and reduced double wishbone suspension assemblies.
 //! The suspension frame is aligned with the chassis, X forward, Y left, Z up.
 //! All dynamical state lives in the regular rigid and shaft systems.
 use crate::{
     coupled::{Coupling, Couplings},
     joints::Joint,
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::{Body, System},
     shaft::{checkpoint::Train, Shaft},
 };
 
 mod json;
+mod reduced;
+pub use reduced::{Arm, ReducedAxle, ReducedSpec, Shock, Upright};
 
 /// Left spindle. The right spindle mirrors its center across the XZ plane.
 /// Radius and width describe visualization only.
@@ -60,20 +62,115 @@ fn positive(values: &[f64]) -> bool {
     values.iter().all(|&v| v.is_finite() && v > 0.)
 }
 
+impl Spindle {
+    pub fn valid(&self) -> bool {
+        self.com.is_finite()
+            && positive(&[
+                self.mass,
+                self.radius,
+                self.width,
+                self.inertia.x,
+                self.inertia.y,
+                self.inertia.z,
+                2. * self.com.y,
+            ])
+    }
+}
+
+// The spindle builder and coupling convention are shared by the suspension
+// models. Positions in the input files always describe the left side.
+struct Mount<'a> {
+    base: &'a Body,
+    location: Vec3,
+    spindle: Spindle,
+    axle_inertia: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Hub {
+    spindle: usize,
+    joint: usize,
+    shaft: Shaft,
+}
+
+fn mirror(point: Vec3, side: f64) -> Vec3 {
+    Vec3::new(point.x, side * point.y, point.z)
+}
+
+impl Mount<'_> {
+    fn component(&self, mass: f64, inertia: Vec3, center: Vec3) -> Option<Body> {
+        let local = self.location + center;
+        let mut body = Body::new(mass, self.base.point_to_world(local)).ok()?;
+        body.inertia = inertia;
+        body.orientation = self.base.frame().rotation;
+        if !self.base.fixed {
+            body.velocity = self.base.point_velocity(local);
+            body.angular_velocity = self.base.angular_velocity;
+        }
+        body.validate().ok()?;
+        Some(body)
+    }
+
+    fn add_hub(
+        &self,
+        trial: &mut System,
+        support: usize,
+        side: f64,
+        orientation: Quat,
+        spin: f64,
+    ) -> Option<Hub> {
+        let s = self.spindle;
+        let mut body = self.component(s.mass, s.inertia, mirror(s.com, side))?;
+        body.orientation = orientation;
+        let axis = body.direction_to_world(Vec3::Y);
+        body.angular_velocity += spin * axis;
+        body.validate().ok()?;
+        let shaft = Shaft {
+            inertia: self.axle_inertia,
+            speed: -body.angular_velocity.dot(axis),
+            angle: 0.,
+            torque: 0.,
+            fixed: false,
+        };
+        if !shaft.valid() {
+            return None;
+        }
+        let point = body.position;
+        let spindle = trial.add_body(body);
+        let joint = trial.joints.len();
+        let hinge = Joint::revolute(support, spindle, point, -axis, trial.bodies())?;
+        trial.joints.push(hinge);
+        Some(Hub {
+            spindle,
+            joint,
+            shaft,
+        })
+    }
+}
+
+// Install only after all fallible assembly steps on the trial world succeed.
+fn connect(
+    hubs: [Hub; 2],
+    train: &mut Train,
+    couplings: &mut Couplings,
+) -> ([usize; 2], [usize; 2]) {
+    let shaft = train.shafts.len();
+    let link = couplings.links.len();
+    for hub in hubs {
+        couplings.links.push(Coupling::Rotation {
+            shaft: train.shafts.len(),
+            body: hub.spindle,
+            axis: -Vec3::Y,
+        });
+        train.shafts.push(hub.shaft);
+    }
+    ([shaft, shaft + 1], [link, link + 1])
+}
+
 impl RigidAxleSpec {
     pub fn valid(&self) -> bool {
-        let s = self.spindle;
-        s.com.is_finite()
-            && positive(&[
-                s.mass,
-                s.radius,
-                s.width,
-                s.inertia.x,
-                s.inertia.y,
-                s.inertia.z,
-                2. * s.com.y,
-                self.axle_inertia,
-            ])
+        self.spindle.valid()
+            && positive(&[self.axle_inertia])
             && self.tube.is_none_or(|t| {
                 t.com.is_finite()
                     && t.pin.is_finite()
@@ -100,26 +197,18 @@ impl RigidAxleSpec {
         let base = world.body(chassis)?;
         base.validate().ok()?;
         let rotation = base.frame().rotation;
-        let axis = rotation.rotate(Vec3::Y);
-        let component = |mass, inertia, center: Vec3, speed: f64| {
-            let local = location + center;
-            let mut body = Body::new(mass, base.point_to_world(local)).ok()?;
-            body.inertia = inertia;
-            body.orientation = rotation;
-            if !base.fixed {
-                body.velocity = base.point_velocity(local);
-                body.angular_velocity = base.angular_velocity;
-            }
-            body.angular_velocity += speed * axis;
-            body.validate().ok()?;
-            Some(body)
+        let mount = Mount {
+            base,
+            location,
+            spindle: self.spindle,
+            axle_inertia: self.axle_inertia,
         };
 
         // Build on a trial system so a bad transformed anchor on either
         // side cannot leave a partial assembly or consume any handles.
         let mut trial = world.clone();
         let (tube, pin) = if let Some(t) = self.tube {
-            let id = trial.add_body(component(t.mass, t.inertia, t.com, 0.)?);
+            let id = trial.add_body(mount.component(t.mass, t.inertia, t.com)?);
             let anchor = base.point_to_world(location + t.pin);
             let joint = Joint::revolute(
                 id,
@@ -135,55 +224,21 @@ impl RigidAxleSpec {
             (None, None)
         };
 
-        let s = self.spindle;
-        let mut add_side = |center, speed| {
-            let body = component(s.mass, s.inertia, center, speed)?;
-            let shaft = Shaft {
-                inertia: self.axle_inertia,
-                speed: -body.angular_velocity.dot(axis),
-                angle: 0.,
-                torque: 0.,
-                fixed: false,
-            };
-            if !shaft.valid() {
-                return None;
-            }
-            let point = body.position;
-            let spindle = trial.add_body(body);
-            let hub = trial.joints.len();
-            let joint = Joint::revolute(
-                tube.unwrap_or(chassis),
-                spindle,
-                point,
-                -axis,
-                trial.bodies(),
-            )?;
-            trial.joints.push(joint);
-            Some((spindle, hub, shaft))
-        };
-        let (left, left_hub, left_shaft) = add_side(s.com, spin[0])?;
-        let (right, right_hub, right_shaft) =
-            add_side(Vec3::new(s.com.x, -s.com.y, s.com.z), spin[1])?;
-        let first_shaft = train.shafts.len();
-        let first_link = couplings.links.len();
-        let ids = RigidAxle {
-            spindles: [left, right],
-            hubs: [left_hub, right_hub],
-            shafts: [first_shaft, first_shaft + 1],
-            couplings: [first_link, first_link + 1],
+        let support = tube.unwrap_or(chassis);
+        let hubs = [
+            mount.add_hub(&mut trial, support, 1., rotation, spin[0])?,
+            mount.add_hub(&mut trial, support, -1., rotation, spin[1])?,
+        ];
+        *world = trial;
+        let (shafts, couplings) = connect(hubs, train, couplings);
+        Some(RigidAxle {
+            spindles: hubs.map(|h| h.spindle),
+            hubs: hubs.map(|h| h.joint),
+            shafts,
+            couplings,
             tube,
             pin,
-            track: 2. * s.com.y,
-        };
-        *world = trial;
-        train.shafts.extend([left_shaft, right_shaft]);
-        for (body, shaft) in ids.spindles.into_iter().zip(ids.shafts) {
-            couplings.links.push(Coupling::Rotation {
-                shaft,
-                body,
-                axis: -Vec3::Y,
-            });
-        }
-        Some(ids)
+            track: 2. * self.spindle.com.y,
+        })
     }
 }

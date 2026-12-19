@@ -50,7 +50,7 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `setOrientation(id, [w, x, y, z])` normalizes the quaternion. Select projected Barzilai–Borwein with `setJointSolver("bb")` or use the default `"psor"`.
 - `state(id)` returns position, velocity, orientation in scalar-first quaternion order and angularVelocity. Use `setVelocity`, `setAngularVelocity` and `setInertia` with three-component arrays.
 - `applyForce(id, vector)` and `applyTorque(id, vector)` accumulate world-space loads until the next successful step or `clearLoads(id)`.
-- `addSpring(a, b, restLength, stiffness, damping)` connects centers. `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addGuide(id, axis)` constrains translation along a line through the current center.
+- `addSpring(a, b, restLength, stiffness, damping)` connects centers. Both spring constructors return an ID. Read `springState(id)` for length (m), extension velocity (m/s) and force (N, positive in compression). `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addDistanceAt(a, b, pointA, pointB, length, mode)` takes two world points at assembly and keeps each anchor fixed in its own body frame. `addGuide(id, axis)` constrains translation along a line through the current center.
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
 
@@ -467,6 +467,28 @@ system.step(0.0005);
 - Native Rust uses `axle::RigidAxleSpec::from_json` followed by `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin)`. The resulting parts advance with `Couplings::step`.
 
 Run `node articulation.mjs chrono_rs.wasm articulation.bin > articulation.csv` in the package with a new checkpoint filename. The left tire starts on a 10 mm step. Follow the axle roll and the load at each tire for 0.3 s. From the repository root, run `cargo run --locked --example articulation -- path/to/articulation.bin path/to/articulation.csv` to resume the moving axle in native Rust and compare the remaining samples.
+
+### Reduced double wishbone suspension
+
+Use a Chrono `DoubleWishboneReduced` definition with a linear spring and damper. Each side has an upright, a spindle, a revolute hub, a shaft and five massless rods. Two rods represent each control arm. The fifth connects the upright to the chassis or a steering link. The package includes the HMMWV front and rear definitions.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const front = await (await fetch("./HMMWV_DoubleWishboneReducedFront.json")).text();
+const axle = system.addReducedAxle(chassis, front);
+world.applyForce(axle.spindles[0], [0, 0, 2000]);
+system.step(0.00025);
+const { length, velocity, force } = world.springState(axle.shocks[0]);
+```
+
+- The optional arguments after the JSON text are the chassis-local suspension origin, initial left and right wheel speeds in rad/s and the steering link body ID. The first two default to zero. Install the suspension with the link at its neutral position.
+- `spindles`, `hubs`, `shafts`, `couplings` and `track` follow the rigid axle conventions. Use `uprights` as shaft brake supports. Each side of `rods` lists the upper front, upper rear, lower front, lower rear and tie rod joint IDs. `shocks` holds two spring IDs. Supply collision geometry or tires separately.
+- In Rust use `axle::ReducedSpec::from_json`, then `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. Use `None` for chassis-mounted tie rods. Read spring loads with `world.spring_state(id)`.
+
+Run `node wishbone.mjs chrono_rs.wasm wishbone.bin > wishbone.csv` in the package with a new checkpoint filename. The example applies a 2 kN pulse at the left spindle and checks all ten rod lengths. From the repository root, run `cargo run --locked --example wishbone -- path/to/wishbone.bin path/to/wishbone.csv` to replay the final 51 samples in native Rust.
 
 ### Wheel and track hub brakes
 
@@ -1533,7 +1555,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Detailed linkages and deformable terrain interaction remain external. |
+| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, reduced double wishbones, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Full control arm bodies and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

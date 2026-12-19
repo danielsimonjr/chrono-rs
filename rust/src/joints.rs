@@ -25,6 +25,15 @@ pub enum Joint {
         length: f64,
         mode: Mode,
     },
+    /// Fixed length or one-sided distance limit between body-local anchors.
+    DistanceAt {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        length: f64,
+        mode: Mode,
+    },
     /// Coincident local anchor points with optional angular restrictions.
     Anchored {
         a: usize,
@@ -116,6 +125,38 @@ fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
 }
 
 impl Joint {
+    /// Attach a rod or distance limit at two world-space points. Each
+    /// attachment follows its own body. The target length is in metres.
+    pub fn distance_at(
+        a: usize,
+        b: usize,
+        point_a: Vec3,
+        point_b: Vec3,
+        length: f64,
+        mode: Mode,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        let distance = (point_a - point_b).norm();
+        if !length.is_finite()
+            || length <= 0.
+            || !distance.is_finite()
+            || (distance == 0. && mode != Mode::MaxDistance)
+        {
+            return None;
+        }
+        let local_a = first.point_to_local(point_a);
+        let local_b = second.point_to_local(point_b);
+        (local_a.is_finite() && local_b.is_finite()).then_some(Self::DistanceAt {
+            a,
+            b,
+            local_a,
+            local_b,
+            length,
+            mode,
+        })
+    }
+
     fn anchored(
         a: usize,
         b: usize,
@@ -315,17 +356,34 @@ pub(crate) fn project(
     let mut drives = Vec::new();
     for (index, &joint) in joints.iter().enumerate() {
         match joint {
-            Joint::Distance { a, b, length, mode } => {
-                let delta = initial(a)? - initial(b)?;
+            Joint::Distance { a, b, length, mode }
+            | Joint::DistanceAt {
+                a, b, length, mode, ..
+            } => {
+                let mut delta = initial(a)? - initial(b)?;
+                let anchors = if let Joint::DistanceAt {
+                    local_a, local_b, ..
+                } = joint
+                {
+                    let (first, second) = pair(a, b, previous).ok_or(())?;
+                    delta += first.direction_to_world(local_a) - second.direction_to_world(local_b);
+                    Some((local_a, local_b))
+                } else {
+                    None
+                };
                 let d = delta.norm();
                 if a == b || !length.is_finite() || length <= 0.0 || !d.is_finite() {
                     return Err(());
                 }
                 let sign = if mode == Mode::MaxDistance { -1.0 } else { 1.0 };
                 let n = if d == 0.0 {
-                    let trial = bodies[a].position - bodies[b].position;
                     if mode != Mode::MaxDistance {
                         return Err(());
+                    }
+                    let mut trial = bodies[a].position - bodies[b].position;
+                    if let Some((ra, rb)) = anchors {
+                        trial +=
+                            bodies[a].direction_to_world(ra) - bodies[b].direction_to_world(rb);
                     }
                     if trial.norm() <= length {
                         continue;
@@ -336,6 +394,14 @@ pub(crate) fn project(
                 };
                 let mut jac = row(a, n);
                 jac.extend(row(b, -n));
+                if let Some((ra, rb)) = anchors {
+                    // n · (ω × r) = ω · (r × n), with ω and r in the
+                    // principal frame and opposite forces at the two ends.
+                    let ja = ra.cross(previous[a].direction_to_local(n));
+                    let jb = rb.cross(previous[b].direction_to_local(-n));
+                    jac.extend(components(6 * a + 3, ja));
+                    jac.extend(components(6 * b + 3, jb));
+                }
                 let bias = sign * (d - length) / dt;
                 constraints.push(if mode == Mode::Rod {
                     Constraint::bilateral(jac, bias)
@@ -530,6 +596,8 @@ pub(crate) fn project(
 
 mod checkpoint;
 mod contact;
+#[cfg(test)]
+mod distance_tests;
 mod rev_sph;
 mod screw;
 mod slide;

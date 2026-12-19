@@ -230,25 +230,61 @@ pub struct Spring {
     pub damping: f64,
 }
 
+/// Instantaneous state of a linear spring and damper at its two anchors.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpringState {
+    /// Distance between the anchors in metres.
+    pub length: f64,
+    /// Rate of change of length in m/s, positive during extension.
+    pub velocity: f64,
+    /// Total axial force in N, positive in compression and negative in tension.
+    pub force: f64,
+}
+
 impl Spring {
-    fn apply(&self, bodies: &mut [Body]) {
+    // Step already normalizes all body rotations. A query normalizes just
+    // the two endpoint orientations, which may have been edited by the user.
+    fn evaluate(&self, bodies: &[Body], [qa, qb]: [Quat; 2]) -> (SpringState, [Vec3; 2], Vec3) {
         let a = &bodies[self.a];
         let b = &bodies[self.b];
-        let ra = a.orientation.rotate(self.local_a);
-        let rb = b.orientation.rotate(self.local_b);
+        let ra = qa.rotate(self.local_a);
+        let rb = qb.rotate(self.local_b);
         let pa = a.position + ra;
         let pb = b.position + rb;
         let length = (pb - pa).norm();
         if length == 0.0 {
-            return; // The spring axis is undefined at coincident endpoints.
+            return (SpringState::default(), [pa, pb], Vec3::ZERO);
         }
         let axis = (pb - pa) / length;
-        let va = a.velocity + a.angular_velocity.cross(ra);
-        let vb = b.velocity + b.angular_velocity.cross(rb);
-        let rate = axis.dot(vb - va);
-        let force = axis * (self.stiffness * (length - self.rest_length) + self.damping * rate);
-        bodies[self.a].apply_force_at(force, pa);
-        bodies[self.b].apply_force_at(force * -1.0, pb);
+        let speed = |body: &Body, arm: Vec3| {
+            if body.fixed {
+                Vec3::ZERO
+            } else {
+                body.velocity + body.angular_velocity.cross(arm)
+            }
+        };
+        let velocity = axis.dot(speed(b, rb) - speed(a, ra));
+        let force = self.stiffness * (self.rest_length - length) - self.damping * velocity;
+        (
+            SpringState {
+                length,
+                velocity,
+                force,
+            },
+            [pa, pb],
+            axis,
+        )
+    }
+
+    fn apply(&self, bodies: &mut [Body]) {
+        let rotations = [bodies[self.a].orientation, bodies[self.b].orientation];
+        let (state, [pa, pb], axis) = self.evaluate(bodies, rotations);
+        if state.length == 0.0 {
+            return;
+        }
+        let force = axis * state.force;
+        bodies[self.a].apply_force_at(-force, pa);
+        bodies[self.b].apply_force_at(force, pb);
     }
 }
 
@@ -490,6 +526,26 @@ impl System {
 
     pub fn body_mut(&mut self, id: usize) -> Option<&mut Body> {
         self.bodies.get_mut(id)
+    }
+
+    /// Number of linear springs added with [Self::add_spring] or [Self::add_link].
+    pub fn spring_count(&self) -> usize {
+        self.springs.len()
+    }
+
+    /// Sample a linear spring by zero-based insertion order without applying loads.
+    /// Fixed anchors are stationary. Coincident anchors have no defined axis,
+    /// so their speed and force are zero. Unknown IDs or invalid states return None.
+    pub fn spring_state(&self, id: usize) -> Option<SpringState> {
+        let spring = self.springs.get(id)?;
+        let a = &self.bodies[spring.a];
+        let b = &self.bodies[spring.b];
+        a.validate().ok()?;
+        b.validate().ok()?;
+        let rotations = [a.orientation.normalized(), b.orientation.normalized()];
+        let (state, _, _) = spring.evaluate(&self.bodies, rotations);
+        (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
+            .then_some(state)
     }
 
     /// Connect two centers of mass.

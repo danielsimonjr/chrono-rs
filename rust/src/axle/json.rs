@@ -2,6 +2,19 @@
 use super::{RigidAxleSpec, Spindle, Tube};
 use crate::vehicle_json::Object;
 
+impl Spindle {
+    pub(super) fn from_object(part: &Object) -> Option<Self> {
+        let spindle = Self {
+            mass: part.number("Mass")?,
+            com: part.vector("COM")?,
+            inertia: part.vector("Inertia")?,
+            radius: part.number("Radius")?,
+            width: part.number("Width")?,
+        };
+        spindle.valid().then_some(spindle)
+    }
+}
+
 impl RigidAxleSpec {
     /// Read a Chrono rigid suspension or pinned axle. The spindle COM is
     /// specified on the left side in the suspension frame.
@@ -21,15 +34,8 @@ impl RigidAxleSpec {
             }
             _ => return None,
         };
-        let spindle = part.object("Spindle")?;
         let spec = Self {
-            spindle: Spindle {
-                mass: spindle.number("Mass")?,
-                com: spindle.vector("COM")?,
-                inertia: spindle.vector("Inertia")?,
-                radius: spindle.number("Radius")?,
-                width: spindle.number("Width")?,
-            },
+            spindle: Spindle::from_object(part.object("Spindle")?)?,
             axle_inertia: part.object("Axle")?.number("Inertia")?,
             tube,
         };

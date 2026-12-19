@@ -27,10 +27,25 @@ fn relative_rotation(r: &mut Reader<'_>) -> Option<Quat> {
 impl Joint {
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
         match *self {
-            Self::Distance { a, b, length, mode } => {
-                w.u8(0)?;
+            Self::Distance { a, b, length, mode }
+            | Self::DistanceAt {
+                a, b, length, mode, ..
+            } => {
+                // Tag 0 keeps the original center-to-center payload.
+                w.u8(if matches!(self, Self::DistanceAt { .. }) {
+                    8
+                } else {
+                    0
+                })?;
                 w.usize(a)?;
                 w.usize(b)?;
+                if let Self::DistanceAt {
+                    local_a, local_b, ..
+                } = *self
+                {
+                    w.vec3(local_a)?;
+                    w.vec3(local_b)?;
+                }
                 w.f64(length)?;
                 w.u8(match mode {
                     Mode::Rod => 0,
@@ -154,8 +169,13 @@ impl Joint {
 
     pub(crate) fn read(r: &mut Reader<'_>, bodies: &[Body]) -> Option<Self> {
         Some(match r.u8()? {
-            0 => {
+            tag @ (0 | 8) => {
                 let (a, b) = read_pair(r, bodies)?;
+                let anchors = if tag == 8 {
+                    Some((r.vec3()?, r.vec3()?))
+                } else {
+                    None
+                };
                 let length = r.f64()?;
                 if length <= 0.0 {
                     return None;
@@ -166,7 +186,18 @@ impl Joint {
                     2 => Mode::MinDistance,
                     _ => return None,
                 };
-                Self::Distance { a, b, length, mode }
+                if let Some((local_a, local_b)) = anchors {
+                    Self::DistanceAt {
+                        a,
+                        b,
+                        local_a,
+                        local_b,
+                        length,
+                        mode,
+                    }
+                } else {
+                    Self::Distance { a, b, length, mode }
+                }
             }
             1 => {
                 let (a, b) = read_pair(r, bodies)?;
@@ -304,6 +335,9 @@ mod tests {
                 mode,
             };
             assert_eq!(restore(joint, &b), Some(joint));
+            let offset =
+                Joint::distance_at(0, 1, Vec3::Y, Vec3::X + Vec3::Z, 1.5, mode, &b).unwrap();
+            assert_eq!(restore(offset, &b), Some(offset));
         }
         for joint in [
             Joint::spherical(0, 1, Vec3::X, &b).unwrap(),
@@ -466,8 +500,40 @@ mod tests {
     }
 
     #[test]
+    fn distance_checkpoint_preserves_legacy_layout_and_rejects_bad_anchor_mode() {
+        let mut legacy = Writer::new(*b"TEST");
+        legacy.u8(0).unwrap();
+        legacy.usize(0).unwrap();
+        legacy.usize(1).unwrap();
+        legacy.f64(2.).unwrap();
+        legacy.u8(1).unwrap();
+        let mut current = Writer::new(*b"TEST");
+        Joint::Distance {
+            a: 0,
+            b: 1,
+            length: 2.,
+            mode: Mode::MaxDistance,
+        }
+        .write(&mut current)
+        .unwrap();
+        assert_eq!(legacy.finish(), current.finish());
+
+        let mut malformed = Writer::new(*b"TEST");
+        malformed.u8(8).unwrap();
+        malformed.usize(0).unwrap();
+        malformed.usize(1).unwrap();
+        malformed.vec3(Vec3::Y).unwrap();
+        malformed.vec3(Vec3::Z).unwrap();
+        malformed.f64(2.).unwrap();
+        malformed.u8(3).unwrap();
+        let bytes = malformed.finish();
+        let mut reader = Reader::new(&bytes, *b"TEST").unwrap();
+        assert!(Joint::read(&mut reader, &bodies()).is_none());
+    }
+
+    #[test]
     fn rejects_unknown_joint_tags_and_incomplete_rows() {
-        for tag in [0, 1, 2, 3, 4, 5, 6, 7, 255] {
+        for tag in [0, 1, 2, 3, 4, 5, 6, 7, 8, 255] {
             let mut writer = Writer::new(*b"TEST");
             writer.u8(tag).unwrap();
             let bytes = writer.finish();

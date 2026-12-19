@@ -1,11 +1,15 @@
-//! Rigid axle installation in the coupled rigid-body and shaft system.
+//! Rigid and reduced axle installation in the coupled rigid-body and shaft system.
 use super::{
     coupled::COUPLINGS,
     geometry::{DATA, INPUT},
     shafts::TRAIN,
     WORLD,
 };
-use crate::{axle::RigidAxleSpec, math::Vec3};
+use crate::{
+    axle::{ReducedSpec, RigidAxleSpec},
+    joints::{Joint, Mode},
+    math::Vec3,
+};
 
 /// Read one UTF-8 axle description and return left/right spindle, hub,
 /// shaft and coupling IDs, optional tube and pin IDs (-1 if absent), and
@@ -54,5 +58,131 @@ pub extern "C" fn rigid_axle_add(
             axle.track,
         ]);
         data.len()
+    })
+}
+
+/// Install a reduced suspension. A steering body of -1 attaches the tie rods
+/// to the chassis. Each component pair and the two rod groups are left first.
+#[no_mangle]
+pub extern "C" fn reduced_axle_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> usize {
+    let location = Vec3::new(x, y, z);
+    if !location.is_finite() || !left.is_finite() || !right.is_finite() || steering < -1 {
+        return 0;
+    }
+    let steering = usize::try_from(steering).ok();
+    let spec = INPUT.with_borrow(|bytes| ReducedSpec::from_json(std::str::from_utf8(bytes).ok()?));
+    let Some(spec) = spec else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        if data.try_reserve_exact(23).is_err() {
+            return 0;
+        }
+        let axle = WORLD.with_borrow_mut(|world| {
+            TRAIN.with_borrow_mut(|train| {
+                COUPLINGS.with_borrow_mut(|couplings| {
+                    spec.install(
+                        world,
+                        train,
+                        couplings,
+                        chassis,
+                        location,
+                        [left, right],
+                        steering,
+                    )
+                })
+            })
+        });
+        let Some(axle) = axle else {
+            return 0;
+        };
+        for pair in [
+            axle.spindles,
+            axle.hubs,
+            axle.shafts,
+            axle.couplings,
+            axle.uprights,
+            axle.shocks,
+        ] {
+            data.extend(pair.map(|id| id as f64));
+        }
+        for rods in axle.rods {
+            data.extend(rods.map(|id| id as f64));
+        }
+        data.push(axle.track);
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn spring_count() -> usize {
+    WORLD.with_borrow(|world| world.spring_count())
+}
+
+#[no_mangle]
+pub extern "C" fn spring_state(id: usize) -> usize {
+    let Some(state) = WORLD.with_borrow(|world| world.spring_state(id)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        if data.try_reserve_exact(3).is_err() {
+            return 0;
+        }
+        data.extend([state.length, state.velocity, state.force]);
+        data.len()
+    })
+}
+
+/// Attach a rod or unilateral distance constraint at world-space anchors.
+/// Returns the new joint ID, or -1 on failure.
+#[no_mangle]
+pub extern "C" fn distance_at(
+    a: usize,
+    b: usize,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    length: f64,
+    mode: u32,
+) -> i32 {
+    let mode = match mode {
+        0 => Mode::Rod,
+        1 => Mode::MaxDistance,
+        2 => Mode::MinDistance,
+        _ => return -1,
+    };
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) = Joint::distance_at(
+            a,
+            b,
+            Vec3::new(ax, ay, az),
+            Vec3::new(bx, by, bz),
+            length,
+            mode,
+            world.bodies(),
+        ) else {
+            return -1;
+        };
+        let Ok(id) = i32::try_from(world.joints.len()) else {
+            return -1;
+        };
+        if world.joints.try_reserve(1).is_err() {
+            return -1;
+        }
+        world.joints.push(joint);
+        id
     })
 }

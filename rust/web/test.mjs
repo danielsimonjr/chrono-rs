@@ -710,6 +710,71 @@ async function vehiclePartFile(vehicle, folder, file) {
 }
 
 {
+    const world = await createSystem(module);
+    const base = world.addBody({ fixed: true });
+    const body = world.addBody({ position: [2, 0, 0] });
+    const start = [0, 1, 0], end = [2, 1, 0];
+    assert.throws(() => world.addDistanceAt(base, body, start, end, 0), RangeError);
+    assert.throws(() => world.addDistanceAt(base, body, start, end, 2, "other"), RangeError);
+    assert.equal(world.addDistanceAt(base, body, start, end, 2), 0);
+    world.setVelocity(body, [2, 0, 0]);
+    world.step(0.001);
+    // The horizontal rod's impulse at Y=1 produces an equal change in angular speed.
+    near(world.state(body).velocity[0], 1);
+    near(world.state(body).angularVelocity[2], 1);
+    const replay = await createSystem(module);
+    replay.restore(world.checkpoint());
+    for (const system of [world, replay]) system.step(0.001);
+    assert.deepEqual(replay.checkpoint(), world.checkpoint());
+
+    world.reset();
+    world.addBody({ fixed: true });
+    world.addBody({ position: [2, 0, 0] });
+    world.setAngularVelocity(body, [0, 0, 1]);
+    assert.equal(world.addSpring(base, body, 1, 10, 2), 0);
+    assert.equal(world.addSpringAt(base, body, start, start, 1, 10, 2), 1);
+    near(world.springState(0).force, -10);
+    assert.deepEqual(world.springState(1), { length: 2, velocity: -1, force: -8 });
+    assert.throws(() => world.springState(2), RangeError);
+}
+
+for (const end of ["Front", "Rear"]) {
+    const json = await vehiclePartFile("hmmwv", "suspension", `HMMWV_DoubleWishboneReduced${end}.json`);
+    const sim = await createShaftCoupledSystem(module);
+    const chassis = sim.world.addBody({ fixed: true });
+    const steering = end === "Front" ? sim.world.addBody({ fixed: true }) : undefined;
+    const before = sim.checkpoint();
+    for (const args of [[chassis, "{}"], [chassis, json, [NaN, 0, 0]], [chassis, json, undefined, [1]],
+                        [chassis, json, undefined, undefined, 99]]) {
+        assert.throws(() => sim.addReducedAxle(...args), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+    }
+    const axle = sim.addReducedAxle(chassis, json, [1, 0, 0], [2, -3], steering);
+    near(axle.track, 1.82);
+    assert.deepEqual(axle.rods.map(row => row.length), [5, 5]);
+    assert.equal(new Set([...axle.hubs, ...axle.rods.flat()]).size, 12);
+    assert.deepEqual(axle.shocks, [0, 1]);
+    const front = end === "Front";
+    const length = front ? Math.hypot(0.007, 0.045, 0.37) : Math.hypot(0.007, 0.046, 0.361);
+    const force = front ? 167062 * (0.339 - length) : 369149 * (0.382 - length);
+    for (const i of [0, 1]) {
+        near(sim.world.state(axle.spindles[i]).position[1], i ? -0.91 : 0.91);
+        near(sim.world.state(axle.uprights[i]).position[1], i ? -0.751 : 0.751);
+        near(sim.train.state(axle.shafts[i]).speed, i ? 3 : -2);
+        const shock = sim.world.springState(axle.shocks[i]);
+        near(shock.length, length);
+        near(shock.velocity, 0);
+        assert.ok(Math.abs(shock.force - force) < 1e-7);
+    }
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    for (const system of [sim, replay]) system.step(0.0001);
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+    assert.ok(Number.isFinite(sim.reaction(axle.couplings[0])));
+    assert.notEqual(sim.world.springState(axle.shocks[0]).velocity, 0);
+}
+
+{
     const rigid = await vehiclePartFile("generic", "suspension", "RigidSuspension.json");
     const pinned = await vehiclePartFile("generic", "suspension", "RigidPinnedAxle.json");
     // A fixed rig has no longitudinal motion. Joint residuals must not
