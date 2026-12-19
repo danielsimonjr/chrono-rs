@@ -77,6 +77,8 @@ jobs:
           (cd .. && cargo run --locked --example scm -- scm.bin scm.csv)
           node mesh-contact.mjs chrono_rs.wasm ../mesh-contact.bin > ../mesh-contact.csv
           (cd .. && cargo run --locked --example mesh_contact -- mesh-contact.bin mesh-contact.csv)
+          node hertz.mjs chrono_rs.wasm ../hertz.bin > ../hertz.csv
+          (cd .. && cargo run --locked --example hertz -- hertz.bin hertz.csv)
           node mesh-pair.mjs chrono_rs.wasm ../mesh-pair.bin > ../mesh-pair.csv
           (cd .. && cargo run --locked --example mesh_pair -- mesh-pair.bin mesh-pair.csv)
           node rolling-mesh.mjs chrono_rs.wasm ../rolling-mesh.bin > ../rolling-mesh.csv

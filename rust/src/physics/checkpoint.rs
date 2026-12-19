@@ -3,7 +3,7 @@
 
 mod hydraulic;
 
-use super::{nonnegative, Body, Cuboid, Material, Nsc, Spring, System};
+use super::{nonnegative, Body, Cuboid, HertzMaterial, Material, Nsc, Spring, System};
 use crate::{
     archive::{Reader, Writer},
     geometry::{Capsule, CollisionMesh, Cylinder},
@@ -28,6 +28,7 @@ const WHEEL_TAG: [u8; 4] = *b"WH01";
 const TERRAIN_TAG: [u8; 4] = *b"TR01";
 const TSDA_TAG: [u8; 4] = *b"TS01";
 const SCM_TAG: [u8; 4] = *b"SC01";
+const HERTZ_TAG: [u8; 4] = *b"HZ01";
 
 fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
     match response {
@@ -291,7 +292,7 @@ impl Body {
 impl System {
     /// Capture the committed system, including pending loads, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
-    /// offsets, NSC settings, body materials, collision filters and hydraulic
+    /// offsets, NSC and Hertz settings, body materials, collision filters and hydraulic
     /// mounts, wheel mounts, tire curves, collision meshes, rigid terrain and spring force laws
     /// are preserved.
     /// Returns None for an invalid state.
@@ -437,6 +438,25 @@ impl System {
             }
             grid.write(&mut w)?;
         }
+        // Elastic constants persist even while the Hertz law is disabled.
+        let materials = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, body)| body.hertz_material != HertzMaterial::default());
+        let count = materials.clone().count();
+        if self.hertz || count != 0 {
+            for byte in HERTZ_TAG {
+                w.u8(byte)?;
+            }
+            w.bool(self.hertz)?;
+            w.usize(count)?;
+            for (id, body) in materials {
+                w.usize(id)?;
+                w.f64(body.hertz_material.young)?;
+                w.f64(body.hertz_material.poisson)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -511,6 +531,7 @@ impl System {
             TERRAIN_TAG,
             TSDA_TAG,
             SCM_TAG,
+            HERTZ_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -619,6 +640,32 @@ impl System {
                 SCM_TAG => {
                     if !system.set_scm(Some(crate::scm::Grid::read(&mut r)?)) {
                         return None;
+                    }
+                }
+                HERTZ_TAG => {
+                    system.hertz = r.bool()?;
+                    let count = r.count(4 + 2 * 8)?;
+                    if (system.hertz && system.nsc.is_some())
+                        || (!system.hertz && count == 0)
+                        || count > system.bodies.len()
+                    {
+                        return None;
+                    }
+                    let mut previous = None;
+                    for _ in 0..count {
+                        let id = r.usize()?;
+                        let material = HertzMaterial {
+                            young: r.f64()?,
+                            poisson: r.f64()?,
+                        };
+                        if previous.is_some_and(|p| id <= p)
+                            || !material.valid()
+                            || material == HertzMaterial::default()
+                        {
+                            return None;
+                        }
+                        system.bodies.get_mut(id)?.hertz_material = material;
+                        previous = Some(id);
                     }
                 }
                 WHEEL_TAG => {
@@ -1147,6 +1194,96 @@ mod tests {
             archive(&[0], 1, 2, &[1.1]),
             archive(&[0], 1, 4, &[-0.1]),
             archive(&[0], 1, 8, &[-0.1]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn hertz_preserves_legacy_layout_and_dormant_materials() {
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        assert!(!world.hertz);
+        assert!(world
+            .bodies
+            .iter()
+            .all(|b| b.hertz_material == HertzMaterial::default()));
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+
+        world.hertz = true;
+        let enabled = world.checkpoint().unwrap();
+        let end = legacy.len() - 4;
+        assert_eq!(&enabled[..end], &legacy[..end]);
+        assert_eq!(&enabled[end..end + 9], b"HZ01\x01\0\0\0\0");
+        assert!(System::from_checkpoint(&enabled).unwrap().hertz);
+
+        world.bodies[0].hertz_material.young = 6e5;
+        world.bodies[1].material.friction = Some(0.4);
+        world.bodies[2].hertz_material.poisson = 0.17;
+        for (enabled, nsc) in [(true, None), (false, None), (false, Some(MATERIAL))] {
+            world.hertz = enabled;
+            world.nsc = nsc;
+            let saved = world.checkpoint().unwrap();
+            let restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.hertz, enabled);
+            assert_eq!(restored.nsc, nsc);
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            for (a, b) in world.bodies.iter().zip(&restored.bodies) {
+                assert_eq!(a.hertz_material, b.hertz_material);
+            }
+        }
+        world.hertz = true;
+        assert!(world.checkpoint().is_none());
+    }
+
+    #[test]
+    fn hertz_contact_replays_with_two_distinct_materials() {
+        let mut world = System::new(Vec3::ZERO);
+        assert!(world.set_hertz(true));
+        for (x, young) in [(0., 1e5), (0.99, 3e5)] {
+            let mut body = Body::new(1., Vec3::X * x).unwrap();
+            body.radius = 0.5;
+            body.hertz_material.young = young;
+            world.add_body(body);
+        }
+        let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        for _ in 0..4 {
+            world.step(1e-4).unwrap();
+            replay.step(1e-4).unwrap();
+            assert!(world.contact_load(1).unwrap().force.x > 0.);
+            assert_eq!(world.contact_load(1), replay.contact_load(1));
+            assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn malformed_hertz_sections_fail_even_with_valid_checksums() {
+        let record = |mode: u8, count: usize, entries: &[(usize, f64, f64)]| {
+            let mut w = legacy_bodies(2);
+            for byte in HERTZ_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.u8(mode).unwrap();
+            w.usize(count).unwrap();
+            for &(id, young, poisson) in entries {
+                w.usize(id).unwrap();
+                w.f64(young).unwrap();
+                w.f64(poisson).unwrap();
+            }
+            w.finish()
+        };
+        let first = (0, 1e5, 0.25);
+        for bytes in [
+            record(2, 0, &[]),
+            record(0, 0, &[]),
+            record(1, 1, &[]),
+            record(1, 2, &[first]),
+            record(1, 1, &[(2, 1e5, 0.25)]),
+            record(1, 1, &[(0, 2e5, 0.3)]),
+            record(1, 1, &[(0, -1., 0.2)]),
+            record(1, 1, &[(0, 1e5, 1.)]),
+            record(1, 2, &[first, first]),
+            record(1, 2, &[(1, 1e5, 0.25), first]),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
         }

@@ -71,6 +71,30 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
 
+### Hertz smooth contact
+
+Use `setHertz(true)` to calculate the elastic response from material properties and effective radius. Two spheres with radii 0.5 m, equal elastic constants and 1 cm overlap have a reduced radius of 0.25 m. With no initial motion and Poisson's ratio zero, these settings give a 100 N reaction on each sphere.
+
+```js
+const impact = await createSystem(source, [0, 0, 0]);
+const left = impact.addBody({ radius: 0.5 });
+const right = impact.addBody({ radius: 0.5, position: [0.99, 0, 0] });
+for (const id of [left, right]) {
+    impact.setHertzMaterial(id, { young: 300000, poisson: 0 });
+    impact.setMaterial(id, { friction: 0.3, restitution: 0.5 });
+}
+impact.setHertz(true);
+impact.step(0.00003);
+const reaction = impact.contactLoad(right).force[0];
+```
+
+- Use `hertz()` and `hertzMaterial(id)` to inspect the model. In Rust use `System::set_hertz`, `System::hertz` and `Body::hertz_material` of type `physics::HertzMaterial`. Disable NSC before enabling Hertz and vice versa. Disable both to use the original linear penalty settings.
+- Young's modulus defaults to 200,000 Pa and must be positive. Poisson's ratio defaults to 0.3 and must lie strictly between −1 and 0.5. Chrono combines material properties at single precision. Each surface defaults to friction 0.6 and restitution 0.4 in this mode. The lower value of each pair applies. Linear penalty stiffness, damping and global sliding parameters do not enter the Hertz law.
+- The solver uses the geometry's `effectiveRadius`, both declared masses (including fixed bodies) and velocities at the witnesses. The normal force is clipped at zero during unloading. The OneStep tangential law uses the current timestep and slip speed, with a 0.0001 m/s threshold and Coulomb limit. Adhesion and rolling resistance are absent.
+- The restitution input sets damping. The measured rebound can differ because the normal force cannot become tensile. Reduce the timestep to check convergence. Checkpoints include enabled Hertz mode and nondefault elastic properties. Default worlds preserve their previous checkpoint layout.
+
+Run `node hertz.mjs chrono_rs.wasm hertz.bin > hertz.csv` from the viewer directory with fresh output filenames. Two 1 kg spheres approach at 1 m/s each. Compare the 41 samples and restart during compression from the source root with `cargo run --locked --example hertz -- path/to/hertz.bin path/to/hertz.csv`. With a reduced radius of 0.25 m and 30 µs steps, the input restitution of 0.5 gives a rebound speed of about 0.55014 m/s per sphere.
+
 ### Non-smooth rigid contact
 
 The default contact model uses springs and dampers. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
@@ -102,8 +126,8 @@ world.setCollisionFilter(floor, 0, 1 << 1);
 console.log(world.surfaceSettings(block), world.contacts());
 ```
 
-- `setMaterial(id, options)` replaces all overrides on a body. Omit the options to clear them. Each omitted coefficient uses the current world setting. The pair takes the lower friction coefficient and, for impulse contacts, the lower restitution. To enable bounce, both surfaces need a positive restitution, either explicitly or through the default.
-- For penalty contacts, `stiffness` in N/m and `damping` in N·s/m combine by arithmetic mean. Defaults are 10,000 and 10 respectively. Use `setFriction` for the penalty friction default. All coefficients must be finite and nonnegative. Restitution cannot exceed one.
+- `setMaterial(id, options)` replaces all overrides on a body. Omit the options to clear them. Each omitted coefficient uses the current world setting. The pair takes the lower friction coefficient and, for impulse and Hertz contacts, the lower restitution. To enable bounce, both surfaces need a positive restitution, either explicitly or through the default.
+- For linear penalty contacts, `stiffness` in N/m and `damping` in N·s/m combine by arithmetic mean. Defaults are 10,000 and 10 respectively. Use `setFriction` for the penalty friction default. All coefficients must be finite and nonnegative. Restitution cannot exceed one.
 - `setCollisionFilter(id, family = 0, mask = 65535)` assigns one family from 0 to 15 and a 16-bit mask. A pair is eligible only if each mask includes the bit for the other family. A zero mask disables rigid collisions while leaving the shape visible to lidar. Filters do not disable joints or loads.
 - `surfaceSettings(id)` returns the family, mask and explicit material overrides. Checkpoints only add records for bodies that differ from defaults. Files with overrides require a reader with support for this feature.
 - `contacts()` returns an array of current geometric contacts, excluding fixed–fixed pairs. Each entry has body IDs `a` and `b`, a world `normal` from A toward B, witness points `pointA` and `pointB`, signed `depth` (negative during penetration) and `effectiveRadius`. Multiple points can belong to one pair. Queries recompute geometry without stepping or applying forces.
@@ -2867,7 +2891,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
+| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty, Hertz or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |

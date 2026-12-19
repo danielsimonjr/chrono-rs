@@ -7,9 +7,9 @@ use super::{nonnegative, Nsc};
 /// corresponding system value before the two surfaces are combined.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Material {
-    /// Coulomb friction coefficient for both contact models.
+    /// Coulomb friction coefficient for rigid contacts.
     pub friction: Option<f64>,
-    /// Fraction of incident speed restored by non-smooth contact.
+    /// Restitution for non-smooth impulses and Hertz damping.
     pub restitution: Option<f64>,
     /// Normal penalty stiffness in N/m.
     pub stiffness: Option<f64>,

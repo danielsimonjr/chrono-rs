@@ -468,6 +468,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             check(wasm.body_material(id(body), fields, ...values));
         },
+        // Hertz uses Young's modulus (Pa) and Poisson's ratio alongside
+        // the friction and restitution coefficients set by setMaterial.
+        setHertzMaterial(body, material) {
+            check(material && typeof material === "object" && !Array.isArray(material));
+            check(Object.keys(material).every(key => key === "young" || key === "poisson"));
+            const { young, poisson } = material;
+            check(Number.isFinite(young) && Number.isFinite(poisson));
+            check(wasm.set_hertz_material?.(id(body), young, poisson));
+        },
+        hertzMaterial(body) {
+            check(wasm.hertz_material?.(id(body)) === 2);
+            const [young, poisson] = geometryResult(wasm, 2);
+            return { young, poisson };
+        },
         setCollisionFilter(body, family = 0, mask = 0xffff) {
             check(Number.isInteger(family) && family >= 0 && family < 16);
             check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);
@@ -564,6 +578,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 return;
             }
             check(wasm.set_nsc(true, ...nscParameters(material)));
+        },
+        setHertz(enabled) {
+            check(typeof enabled === "boolean" && wasm.set_hertz?.(enabled));
+        },
+        hertz() {
+            check(typeof wasm.hertz === "function");
+            return Boolean(wasm.hertz());
         },
         setFriction(coefficient, slipSpeed = 0.2) {
             check([coefficient, slipSpeed].every(Number.isFinite) && wasm.friction(coefficient, slipSpeed));

@@ -2,7 +2,7 @@
 use super::{geometry::DATA, Joint, Vec3, WORLD};
 use crate::{
     drive::Drive,
-    physics::{Spring, System},
+    physics::{HertzMaterial, Spring, System},
 };
 
 /// Refresh JavaScript body handles after installing a variable-size assembly.
@@ -334,6 +334,44 @@ pub extern "C" fn set_nsc(
         max_recovery_speed,
     });
     WORLD.with_borrow_mut(|system| system.set_nsc(material))
+}
+
+#[no_mangle]
+pub extern "C" fn set_hertz(enabled: u32) -> bool {
+    enabled <= 1 && WORLD.with_borrow_mut(|system| system.set_hertz(enabled == 1))
+}
+
+#[no_mangle]
+pub extern "C" fn hertz() -> bool {
+    WORLD.with_borrow(System::hertz)
+}
+
+#[no_mangle]
+pub extern "C" fn set_hertz_material(id: usize, young: f64, poisson: f64) -> bool {
+    let material = HertzMaterial { young, poisson };
+    if !material.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.hertz_material = material;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn hertz_material(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let m = body.hertz_material;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([m.young, m.poisson]);
+            out.len()
+        })
+    })
 }
 
 // Each unset coefficient inherits the current global setting, including

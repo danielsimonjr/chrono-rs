@@ -3,6 +3,8 @@
 //! sliding friction. Quantities are in world coordinates unless noted.
 
 mod contact;
+mod hertz;
+pub use hertz::HertzMaterial;
 mod material;
 pub use material::Material;
 
@@ -70,6 +72,8 @@ pub struct Body {
     pub mesh_sweep_radius: f64,
     /// Per-surface overrides of the world's contact parameters.
     pub material: Material,
+    /// Elastic constants used by the Hertz smooth contact law.
+    pub hertz_material: HertzMaterial,
     /// Collision family in 0..=15.
     pub family: u8,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
@@ -99,6 +103,7 @@ impl Body {
             mesh: None,
             mesh_sweep_radius: 0.,
             material: Material::default(),
+            hertz_material: HertzMaterial::default(),
             family: 0,
             mask: u16::MAX,
             force: Vec3::ZERO,
@@ -199,6 +204,7 @@ impl Body {
             && self.torque.is_finite()
             && self.family < 16
             && self.material.valid()
+            && self.hertz_material.valid()
             && nonnegative(self.radius)
             && nonnegative(self.mesh_sweep_radius)
             && (self.mesh_sweep_radius == 0. || self.mesh.is_some())
@@ -416,6 +422,7 @@ pub struct System {
     contact_loads: Vec<ContactLoad>,
     trial_contact_loads: Vec<ContactLoad>,
     pub(crate) nsc: Option<Nsc>,
+    hertz: bool,
 }
 
 impl Default for System {
@@ -453,13 +460,29 @@ impl System {
             contact_loads: Vec::new(),
             trial_contact_loads: Vec::new(),
             nsc: None,
+            hertz: false,
         }
+    }
+
+    /// Enable material-based Hertz forces with one-step tangential slip.
+    /// Disable hard contact with `set_nsc(None)` before enabling this law.
+    /// With both modes disabled, the original linear penalty law applies.
+    pub fn set_hertz(&mut self, enabled: bool) -> bool {
+        if enabled && self.nsc.is_some() {
+            return false;
+        }
+        self.hertz = enabled;
+        true
+    }
+
+    pub fn hertz(&self) -> bool {
+        self.hertz
     }
 
     /// Use hard contact impulses. Passing None restores the existing penalty
     /// settings. Invalid material values leave the current model unchanged.
     pub fn set_nsc(&mut self, material: Option<Nsc>) -> bool {
-        if material.is_some_and(|m| !m.valid()) {
+        if material.is_some_and(|m| self.hertz || !m.valid()) {
             return false;
         }
         self.nsc = material;
@@ -789,7 +812,7 @@ impl System {
         Some(self.scm()?.load(id))
     }
 
-    fn apply_contacts(&mut self) {
+    fn apply_contacts(&mut self, dt: f64) -> Result<(), Error> {
         for &Hit {
             a: i,
             b: j,
@@ -808,12 +831,12 @@ impl System {
             );
             // Without friction sphere spin cannot affect the normal force.
             // Use the full witness arms for sliding, including rolling spheres.
-            let ra = if friction > 0.0 || a.radius == 0. {
+            let ra = if self.hertz || friction > 0.0 || a.radius == 0. {
                 c.point_a - a.position
             } else {
                 Vec3::ZERO
             };
-            let rb = if friction > 0.0 || b.radius == 0. {
+            let rb = if self.hertz || friction > 0.0 || b.radius == 0. {
                 c.point_b - b.position
             } else {
                 Vec3::ZERO
@@ -821,10 +844,14 @@ impl System {
             let va = a.velocity + a.angular_velocity.cross(ra);
             let vb = b.velocity + b.angular_velocity.cross(rb);
             let relative = vb - va;
-            let speed = c.normal.dot(relative);
-            // Apply the non-adhesive ChContactSMC Hooke law per witness.
-            let magnitude = -stiffness * c.depth - damping * speed;
-            if magnitude > 0.0 {
+            let force = if self.hertz {
+                hertz::force(a, b, c, relative, dt).ok_or(Error::InvalidBody)?
+            } else {
+                let speed = c.normal.dot(relative);
+                let magnitude = -stiffness * c.depth - damping * speed;
+                if magnitude <= 0. {
+                    continue;
+                }
                 let mut force = c.normal * magnitude;
                 if friction > 0.0 {
                     let tangent = relative - c.normal * speed;
@@ -834,14 +861,16 @@ impl System {
                         force -= (tangent / slip) * (friction * scale * magnitude);
                     }
                 }
-                a.force -= force;
-                a.torque -= ra.cross(force);
-                b.force += force;
-                b.torque += rb.cross(force);
-                self.trial_contact_loads[i].add(-force, ra);
-                self.trial_contact_loads[j].add(force, rb);
-            }
+                force
+            };
+            a.force -= force;
+            a.torque -= ra.cross(force);
+            b.force += force;
+            b.torque += rb.cross(force);
+            self.trial_contact_loads[i].add(-force, ra);
+            self.trial_contact_loads[j].add(force, rb);
         }
+        Ok(())
     }
 
     /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
@@ -928,7 +957,7 @@ impl System {
                 .resize(self.bodies.len(), ContactLoad::default());
         }
         if self.nsc.is_none() {
-            self.apply_contacts();
+            self.apply_contacts(dt)?;
         }
         for body in &mut self.next {
             body.advance(self.gravity, dt)?;
