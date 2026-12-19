@@ -466,6 +466,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // The SCM grid acts only on its explicitly selected rigid bodies.
         setScm: options => setScm(wasm, id, options),
         scmLoad: body => bodyLoad(wasm.scm_load, body),
+        scmGrid() {
+            check(wasm.scm_grid?.() === 6);
+            const [x, y, z, columns, rows, spacing] = geometryResult(wasm, 6);
+            return { origin: [x, y, z], columns, rows, spacing };
+        },
         scmSurface(column, row) {
             return scmSurfaceResult(wasm, wasm.scm_surface?.(index(column, 2 ** 32), index(row, 2 ** 32)));
         },
@@ -3001,18 +3006,54 @@ function scmSurfaceResult(wasm, count) {
     return { column, row, initialLevel, level, initialNormal: normals.slice(0, 3), normal: normals.slice(3) };
 }
 
+function appendScmTriangles(values, vertices, triangles) {
+    for (const v of vertices) values.push(...vector(v));
+    for (const face of triangles) {
+        check(face?.length === 3);
+        for (let j = 0; j < 3; j++) values.push(index(face[j], vertices.length));
+    }
+}
+
+function scmTerrainMesh(mesh, limit) {
+    check(mesh && typeof mesh === "object" && !Array.isArray(mesh));
+    const { positions, indices, vertices, triangles, center = [0, 0, 0], baseHeight = -1000 } = mesh;
+    check(Number.isFinite(baseHeight));
+    if (positions !== undefined || indices !== undefined) {
+        // Parsed OBJ/STL surfaces already have flat position and index arrays.
+        check(vertices === undefined && triangles === undefined);
+        check([positions, indices].every(v => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length % 3 === 0));
+        const nv = positions.length / 3, nt = indices.length / 3;
+        check(nv >= 3 && nv <= limit && nt >= 1 && nt <= limit);
+        return { center, baseHeight, nv, nt, data: [positions, indices] };
+    }
+    check(Array.isArray(vertices) && vertices.length >= 3 && vertices.length <= limit);
+    check(Array.isArray(triangles) && triangles.length > 0 && triangles.length <= limit);
+    const triples = [];
+    appendScmTriangles(triples, vertices, triangles);
+    return { center, baseHeight, nv: vertices.length, nt: triangles.length, data: [triples] };
+}
+
 function setScm(wasm, id, options) {
     if (options === null) {
         check(typeof wasm.scm_clear === "function" && wasm.scm_clear());
         return;
     }
     check(typeof wasm.scm_set === "function" && options && typeof options === "object");
-    const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, bodies, heights, heightMap } = options;
+    const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, bodies, heights, heightMap, terrainMesh } = options;
     const limit = 2 ** 18;
-    check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= limit);
     check(Number.isFinite(spacing) && spacing > 0 && soil && typeof soil === "object" && !Array.isArray(soil));
     check(Array.isArray(bodies) && bodies.length > 0 && bodies.length <= limit);
-    const values = [...vector(origin), spacing, ...soilProperties(soil)];
+    let terrain;
+    if (terrainMesh !== undefined) {
+        check(typeof wasm.scm_set_terrain_mesh === "function");
+        check(options.origin === undefined && columns === undefined && rows === undefined);
+        check(heights === undefined && heightMap === undefined);
+        terrain = scmTerrainMesh(terrainMesh, limit);
+    } else {
+        check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= limit);
+    }
+    const header = [...vector(terrain ? terrain.center : origin), spacing, ...soilProperties(soil)];
+    const values = [];
     let vertexCount = 0, triangleCount = 0;
     for (const item of bodies) {
         const { body, mesh, material } = typeof item === "number" ? { body: item } : item ?? {};
@@ -3030,18 +3071,17 @@ function setScm(wasm, id, options) {
             check(material && typeof material === "object" && !Array.isArray(material));
             values.push(material.cohesion, material.frictionDegrees, material.janosi, material.areaRatio);
         }
-        for (const v of vertices) values.push(...vector(v));
-        for (const face of triangles) {
-            check(face?.length === 3);
-            for (let j = 0; j < 3; j++) values.push(index(face[j], vertices.length));
-        }
+        appendScmTriangles(values, vertices, triangles);
     }
     // Heights are relative to origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.
-    if (heights !== undefined) {
+    if (terrain) {
+        writeVectors(wasm, wasm.mesh_values, header, ...terrain.data, values);
+        check(wasm.scm_set_terrain_mesh(bodies.length, terrain.nv, terrain.nt, terrain.baseHeight));
+    } else if (heights !== undefined) {
         check(heightMap === undefined && typeof wasm.scm_set_heights === "function");
         check((Array.isArray(heights) || ArrayBuffer.isView(heights)) && heights.length === columns * rows);
-        writeVectors(wasm, wasm.mesh_values, values, heights);
+        writeVectors(wasm, wasm.mesh_values, header, values, heights);
         check(wasm.scm_set_heights(columns, rows, bodies.length));
     } else if (heightMap !== undefined) {
         check(typeof wasm.scm_set_height_map === "function" && columns >= 2 && rows >= 2);
@@ -3055,10 +3095,10 @@ function setScm(wasm, id, options) {
             for (let i = 0; i < pixels.length; i++) index(pixels[i], 256);
         }
         writeBytes(wasm, pixels);
-        writeVectors(wasm, wasm.mesh_values, values);
+        writeVectors(wasm, wasm.mesh_values, header, values);
         check(wasm.scm_set_height_map(columns, rows, bodies.length, width, height, min, max));
     } else {
-        writeVectors(wasm, wasm.mesh_values, values);
+        writeVectors(wasm, wasm.mesh_values, header, values);
         check(wasm.scm_set(columns, rows, bodies.length));
     }
 }

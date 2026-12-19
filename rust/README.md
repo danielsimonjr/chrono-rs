@@ -2545,6 +2545,45 @@ node rust/web/scm.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm scm.b
 cargo run --locked --example scm -- scm.bin scm.csv
 ```
 
+#### Triangle meshes as terrain
+
+Use `terrainMesh` to initialize the soil from a Z-up triangle surface. A body's `mesh` describes its moving contact geometry. Both can be used in the same system. Here a fixed shoe presses into a ramp defined by an OBJ quad. Import `parseObj` and `createSystem` from `chrono.mjs`.
+
+```js
+const track = await parseObj(source, `
+v 0 0 0
+v 1 0 0.25
+v 1 1 0.25
+v 0 1 0
+f 1 2 3 4`);
+const field = await createSystem(source);
+const shoe = field.addBody({ fixed: true, position: [0, 0, 0.125], box: [0.125, 0.125, 0.125] });
+field.setScm({
+    spacing: 0.25, terrainMesh: track,
+    soil: { kPhi: 1088, n: 1 }, bodies: [shoe],
+});
+const layout = field.scmGrid();
+field.step(0.001);
+const footprint = field.scmSample(0, 0);
+const shoeForce = field.scmLoad(shoe).force;
+```
+
+The 3 × 3 grid starts at [−0.25, −0.25, 0]. Its center starts at Z = 0.125 m and sinks to 0.0625 m. The force on the shoe is [−1, 0, 4] N. Use `scmGrid()` on any installed grid for its `origin`, `columns`, `rows` and actual `spacing`.
+
+- Supply flat XYZ `positions` and zero-based triangle `indices` as returned by `parseObj`, or use arrays of triples named `vertices` and `triangles`. Set `terrainMesh.center` to the world midpoint and reference Z (default [0, 0, 0]). Omit `origin`, `columns`, `rows`, `heights` and `heightMap`.
+- Chrono insets each edge of the XY vertex bounds by one requested spacing. Both remaining extents must be positive. Divide each half extent by the requested spacing and round up to get the number of intervals on either side of the center. Square cells fit the remaining X extent exactly, so the Y extent can change.
+- The initial world height follows Chrono's mesh convention, `center.z + minZ + interpolatedZ`, where `minZ` includes all vertices. Set `center[2] = -minZ` to keep the original vertex heights. Gaps use `terrainMesh.baseHeight` (default −1000 m) in place of `interpolatedZ`. This sets a soil level even in holes. Vertical faces are skipped and the last covering triangle wins. A tolerance of eight times machine epsilon on barycentric weights reduces cracks along shared edges. An edge node can therefore fall on a later face or fill a gap that the strict C++ test leaves open.
+- Initialization rejects an empty projection, more than 262,144 vertices, triangles or nodes, or over 16,777,216 node visits across projected triangle bounds. Checkpoints store the sampled grid and soil history. The source mesh is unnecessary for restart.
+
+In Rust, parse the OBJ with `surface::TriangleMesh::from_obj(text)` and call `scm::Grid::from_mesh(center, spacing, soil, &mesh, base_height)`. Use `origin()`, `dimensions()` and `spacing()` to inspect the result.
+
+The paired example drives a 150 kg skid up a 1-in-16 ramp onto a plateau. Resume the Wasm checkpoint in Rust and compare all 41 samples. The unloaded ramp probe retains about 14.49 mm of plastic sinkage.
+
+```sh
+node rust/web/terrain-mesh.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm terrain-mesh.bin > terrain-mesh.csv
+cargo run --locked --example terrain_mesh -- terrain-mesh.bin terrain-mesh.csv
+```
+
 #### Height maps and inclined soil contact
 
 A height map sets the initial surface above or below the grid's reference plane. In this example a fixed pad presses into a hillside that rises 0.25 m per metre along Y. The center node supports the entire load.
@@ -2573,7 +2612,7 @@ Use `scmSurface(column, row)` for an exact node or `scmSample(x, y)` for the nea
 
 Mapped grids estimate normals from east, west, north and south levels. A missing neighbor uses the initial height of the closest boundary node. The current normal follows ruts. The contact law uses the original normal for sinkage, normal velocity and the slip plane, and the previous surface level for velocity and torque. The force uses the projected cell area. With zero tangential speed the soil retains shear history and applies no tangential force. Grids created without elevation data always report a vertical normal.
 
-In Rust use `Grid::from_heights` with a slice of offsets or `Grid::from_height_map` with `scm::HeightMap`. The methods `Grid::surface` and `Grid::sample` return `Option<scm::Surface>`. Checkpoints preserve the resampled initial heights and deformation history. Flat checkpoints retain their existing format. Older Wasm modules cannot read mapped checkpoints or accept the new options.
+In Rust use `Grid::from_heights` with a slice of offsets or `Grid::from_height_map` with `scm::HeightMap`. The methods `Grid::surface` and `Grid::sample` return `Option<scm::Surface>`. Checkpoints preserve the resampled initial heights and deformation history. Flat checkpoints retain their existing format. Wasm modules from before height map support cannot read mapped checkpoints.
 
 Run the hillside example from the source root. It follows a 200 kg skid on a slope that rises 5 m over a horizontal run of 12 m. Native Rust also resumes the Wasm checkpoint at 0.2 s. By 0.4 s the skid has traveled about 0.198 m along −Y. At the unloaded probe, the soil retains about 8.42 mm of plastic sinkage.
 
@@ -2631,7 +2670,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, height maps and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, terrain meshes, height maps and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 

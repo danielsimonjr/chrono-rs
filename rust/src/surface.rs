@@ -35,14 +35,15 @@ pub struct TriangleMesh {
     faces: Vec<[usize; 3]>,
 }
 
-/// Vertex references may use v, v/vt, v//vn, or v/vt/vn.
+/// Vertex references may use v, v/vt, v//vn, or v/vt/vn. Chrono's
+/// test_terrain_irregular.obj also uses v// with both attributes omitted.
 /// Texture and normal indices are checked for syntax only.
 fn vertex_index(token: &str, count: usize) -> Option<usize> {
     let mut fields = token.split('/');
     let index = fields.next()?.parse::<isize>().ok()?;
     let valid = |s: &str| s.parse::<isize>().is_ok_and(|v| v != 0);
     match (fields.next(), fields.next(), fields.next()) {
-        (None, None, None) => (),
+        (None, None, None) | (Some(""), Some(""), None) => (),
         (Some(t), None, None) if valid(t) => (),
         (Some(t), Some(n), None) if (t.is_empty() || valid(t)) && valid(n) => (),
         _ => return None,
@@ -263,6 +264,8 @@ mod tests {
             "f 1 -4 3",
             "f 1 2 4",
             "f 1 2/ 3",
+            "f 1 2/// 3",
+            "f 1 2//0 3",
             "f 1 2 2",
             "f 1//2/3 2 3",
         ] {

@@ -3,8 +3,8 @@
 //! patches of SCMLoader. Each selected body uses its collision primitive or
 //! a local triangle mesh. Soil properties are uniform. No bulldozing.
 //!
-//! Configure a flat [Grid] or use [Grid::from_heights] or [Grid::from_height_map]
-//! for uneven ground. Call [Grid::add_body] for each participant, then
+//! Configure a flat [Grid] or use [Grid::from_heights], [Grid::from_height_map]
+//! or [Grid::from_mesh] for uneven ground. Call [Grid::add_body] for each participant, then
 //! install it with [crate::physics::System::set_scm]. Each accepted step
 //! updates terrain history and [crate::physics::System::scm_load] together.
 
@@ -13,6 +13,7 @@ mod elevation;
 mod mesh;
 mod patch;
 mod primitive;
+mod terrain;
 
 use crate::{
     math::Vec3,

@@ -42,7 +42,7 @@ fi
 node --input-type=module <<'JS'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createDem, createFluid, createImageFilters, createSystem } from "./rust/web/chrono.mjs";
+import { createDem, createFluid, createImageFilters, createSystem, parseObj } from "./rust/web/chrono.mjs";
 
 const { packages } = JSON.parse(readFileSync("metadata.json", "utf8"));
 assert.deepEqual(packages.map(p => p.name), ["chrono_rs"]);
@@ -76,6 +76,27 @@ world.setScm({
 world.step(0.001);
 assert.equal(world.scmLoad(body).force[2], 8);
 assert.equal(world.scmNode(0, 0).level, 0.5);
+
+const track = await parseObj(wasm, `
+v 0 0 0
+v 1 0 0.25
+v 1 1 0.25
+v 0 1 0
+f 1 2 3 4`);
+const field = await createSystem(wasm);
+const shoe = field.addBody({ fixed: true, position: [0, 0, 0.125], box: [0.125, 0.125, 0.125] });
+field.setScm({
+    spacing: 0.25, terrainMesh: track,
+    soil: { kPhi: 1088, n: 1 }, bodies: [shoe],
+});
+const layout = field.scmGrid();
+field.step(0.001);
+const footprint = field.scmSample(0, 0);
+const shoeForce = field.scmLoad(shoe).force;
+assert.deepEqual(layout, { origin: [-0.25, -0.25, 0], columns: 3, rows: 3, spacing: 0.25 });
+assert.equal(footprint.initialLevel, 0.125);
+assert.equal(footprint.level, 0.0625);
+assert.ok(Math.hypot(shoeForce[0] + 1, shoeForce[1], shoeForce[2] - 4) < 1e-12);
 
 const slope = await createSystem(wasm);
 const pad = slope.addBody({ fixed: true, position: [0, 0, 0.5], box: [0.125, 0.125, 0.125] });

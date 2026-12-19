@@ -7,6 +7,7 @@ use crate::{
     math::Vec3,
     scm::{Grid, HeightMap, Material, Mesh, Surface},
     soil::Soil,
+    surface::TriangleMesh,
 };
 
 fn index(value: f64) -> Option<usize> {
@@ -20,7 +21,15 @@ fn take<const N: usize>(data: &mut &[f64]) -> Option<[f64; N]> {
     Some(*values)
 }
 
-fn mesh(data: &mut &[f64], nv: usize, nt: usize, margin: f64) -> Option<Mesh> {
+struct Geometry {
+    vertices: Vec<Vec3>,
+    triangles: Vec<[usize; 3]>,
+}
+
+fn geometry(data: &mut &[f64], nv: usize, nt: usize) -> Option<Geometry> {
+    if !(3..=262_144).contains(&nv) || !(1..=262_144).contains(&nt) {
+        return None;
+    }
     let (xyz, rest) = data.split_at_checked(nv.checked_mul(3)?)?;
     let (indices, rest) = rest.split_at_checked(nt.checked_mul(3)?)?;
     let mut vertices = Vec::new();
@@ -34,26 +43,25 @@ fn mesh(data: &mut &[f64], nv: usize, nt: usize, margin: f64) -> Option<Mesh> {
         triangles.push([index(a)?, index(b)?, index(c)?]);
     }
     *data = rest;
-    Mesh::new(vertices, triangles, margin)
+    Some(Geometry {
+        vertices,
+        triangles,
+    })
 }
 
 enum Elevation<'a> {
-    Flat,
-    Heights,
-    Map(HeightMap<'a>),
+    Flat(usize, usize),
+    Heights(usize, usize),
+    Map(usize, usize, HeightMap<'a>),
+    TerrainMesh(usize, usize, f64),
 }
 
-// Header: origin, spacing and the eight soil_step parameters. Each body
-// supplies its ID, mesh sizes, margin and material flag, then the optional
-// four material parameters followed by local vertices and triangle indices.
+// Header: origin (or mesh center), spacing and the eight soil_step parameters.
+// Optional terrain geometry precedes all bodies. Each body supplies its ID,
+// mesh sizes, margin and material flag, then the optional four material
+// parameters followed by local vertices and triangle indices.
 // Explicit heights follow all body records. Image pixels use INPUT bytes.
-fn grid(
-    mut data: &[f64],
-    columns: usize,
-    rows: usize,
-    count: usize,
-    elevation: Elevation<'_>,
-) -> Option<Grid> {
+fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid> {
     let [x, y, z, spacing] = take(&mut data)?;
     let [k_phi, k_c, n, cohesion, friction_deg, janosi, elastic, damping] = take(&mut data)?;
     if count == 0 || data.len() / 5 < count || !data.iter().all(|v| v.is_finite()) {
@@ -71,14 +79,21 @@ fn grid(
     };
     let origin = Vec3::new(x, y, z);
     let mut grid = match elevation {
-        Elevation::Flat => Grid::new(origin, columns, rows, spacing, soil)?,
-        Elevation::Heights => {
+        Elevation::Flat(columns, rows) => Grid::new(origin, columns, rows, spacing, soil)?,
+        Elevation::Heights(columns, rows) => {
             let start = data.len().checked_sub(columns.checked_mul(rows)?)?;
             let (bodies, heights) = data.split_at(start);
             data = bodies;
             Grid::from_heights(origin, columns, rows, spacing, soil, heights)?
         }
-        Elevation::Map(map) => Grid::from_height_map(origin, columns, rows, spacing, soil, map)?,
+        Elevation::Map(columns, rows, map) => {
+            Grid::from_height_map(origin, columns, rows, spacing, soil, map)?
+        }
+        Elevation::TerrainMesh(nv, nt, base_height) => {
+            let terrain = geometry(&mut data, nv, nt)?;
+            let surface = TriangleMesh::new(terrain.vertices, terrain.triangles).ok()?;
+            Grid::from_mesh(origin, spacing, soil, &surface, base_height)?
+        }
     };
     for _ in 0..count {
         let [id, nv, nt, margin, override_material] = take(&mut data)?;
@@ -97,21 +112,22 @@ fn grid(
         };
         let shape = match (index(nv)?, index(nt)?) {
             (0, 0) if margin == 0. => None,
-            (nv @ 3..=262_144, nt @ 1..=262_144) => Some(mesh(&mut data, nv, nt, margin)?),
-            _ => return None,
+            (nv, nt) => {
+                let shape = geometry(&mut data, nv, nt)?;
+                Some(Mesh::new(shape.vertices, shape.triangles, margin)?)
+            }
         };
         grid.add_body(index(id)?, shape, material)?;
     }
     data.is_empty().then_some(grid)
 }
 
-fn set_grid(columns: usize, rows: usize, count: usize, elevation: Elevation<'_>) -> bool {
+fn set_grid(count: usize, elevation: Elevation<'_>) -> bool {
     WORLD.with_borrow_mut(|world| {
         if count > world.bodies().len() {
             return false;
         }
-        let Some(grid) = DATA.with_borrow(|data| grid(data, columns, rows, count, elevation))
-        else {
+        let Some(grid) = DATA.with_borrow(|data| grid(data, count, elevation)) else {
             return false;
         };
         world.set_scm(Some(grid))
@@ -120,12 +136,12 @@ fn set_grid(columns: usize, rows: usize, count: usize, elevation: Elevation<'_>)
 
 #[no_mangle]
 pub extern "C" fn scm_set(columns: usize, rows: usize, count: usize) -> bool {
-    set_grid(columns, rows, count, Elevation::Flat)
+    set_grid(count, Elevation::Flat(columns, rows))
 }
 
 #[no_mangle]
 pub extern "C" fn scm_set_heights(columns: usize, rows: usize, count: usize) -> bool {
-    set_grid(columns, rows, count, Elevation::Heights)
+    set_grid(count, Elevation::Heights(columns, rows))
 }
 
 #[no_mangle]
@@ -146,13 +162,44 @@ pub extern "C" fn scm_set_height_map(
             min,
             max,
         };
-        set_grid(columns, rows, count, Elevation::Map(map))
+        set_grid(count, Elevation::Map(columns, rows, map))
     })
+}
+
+#[no_mangle]
+pub extern "C" fn scm_set_terrain_mesh(
+    count: usize,
+    nv: usize,
+    nt: usize,
+    base_height: f64,
+) -> bool {
+    set_grid(count, Elevation::TerrainMesh(nv, nt, base_height))
 }
 
 #[no_mangle]
 pub extern "C" fn scm_clear() -> bool {
     WORLD.with_borrow_mut(|world| world.set_scm(None))
+}
+
+#[no_mangle]
+pub extern "C" fn scm_grid() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(grid) = world.scm() else { return 0 };
+        let origin = grid.origin();
+        let [columns, rows] = grid.dimensions();
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                origin.x,
+                origin.y,
+                origin.z,
+                columns as f64,
+                rows as f64,
+                grid.spacing(),
+            ]);
+            out.len()
+        })
+    })
 }
 
 fn surface(query: impl FnOnce(&Grid) -> Option<Surface>) -> usize {
