@@ -139,15 +139,25 @@ impl Bb {
         let metric = |i: usize| if self.precondition { diagonal[i] } else { 1.0 };
         let coupled = !friction.is_empty();
         // Subtraction at a shifted cone tip is sensitive to rounding.
-        // Preserve the existing matrix-product path on noncohesive
-        // trajectories, including contacts at the rolling limit.
         let cohesive = constraints[joint_rows..]
             .iter()
             .any(|c| c.lower.is_finite() && c.lower < 0.);
+        // ChSolverBB computes N*lambda and the free right-hand side
+        // separately. In frictionless contact, cancellation in J*v can
+        // otherwise change the selected iterate and later scalar witnesses.
+        let frictionless =
+            coupled && joint_rows == 0 && !cohesive && friction.iter().all(|f| *f == [0.; 3]);
+        let difference_gradients = cohesive || frictionless;
+        let mut free_gradient = Vec::new();
+        if frictionless {
+            for c in constraints.iter() {
+                free_gradient.push(c.residual(free_velocity, 0.)?);
+            }
+        }
         let mut initial_norm = 1.0;
         loop {
             let mut violation = 0.0_f64;
-            if !cohesive || iterations == 0 {
+            if !difference_gradients || iterations == 0 {
                 for (i, c) in constraints.iter().enumerate() {
                     gradient[i] = c.residual(&velocity, lambda[i])?;
                     if !coupled {
@@ -238,10 +248,14 @@ impl Bb {
 
             // Reconstruct the primal velocity at each trial to avoid
             // accumulating drift when an impulse lands exactly at a bound.
-            velocity.copy_from_slice(free_velocity);
+            if frictionless {
+                velocity.fill(0.);
+            } else {
+                velocity.copy_from_slice(free_velocity);
+            }
             for (i, c) in constraints.iter().enumerate() {
                 let trial = finite(lambda[i] + step * direction[i])?;
-                if cohesive {
+                if difference_gradients {
                     direction[i] = trial - lambda[i];
                 }
                 // Contact endpoints were already projected as a block.
@@ -252,7 +266,7 @@ impl Bb {
                 };
                 c.increment(&mut velocity, inverse_mass, lambda[i])?;
             }
-            if cohesive {
+            if difference_gradients {
                 // ChSolverBB differences the accepted iterates and their
                 // gradients. Applying the Schur matrix to the direction
                 // instead can choose a different branch at the cone tip.
@@ -260,7 +274,17 @@ impl Bb {
                 curvature = 0.;
                 y_inverse_metric_y = 0.;
                 for (i, c) in constraints.iter().enumerate() {
-                    let next = c.residual(&velocity, lambda[i])?;
+                    let next = if frictionless {
+                        let product = c
+                            .jacobian
+                            .iter()
+                            .map(|&(j, k)| k * velocity[j])
+                            .sum::<f64>()
+                            + c.compliance * lambda[i];
+                        finite(product + free_gradient[i])?
+                    } else {
+                        c.residual(&velocity, lambda[i])?
+                    };
                     let y = finite(next - gradient[i])?;
                     gradient[i] = next;
                     let s = direction[i];

@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# One second of free motion in each of eight single-triangle scenes.
+# Use the shared, single-precision Chrono_core build described by mesh-box.sh.
+#   bash src/tests/rust/mesh-flight.sh /path/to/build /path/to/output [runtime]
+# With a packaged Wasm runtime, also run mesh-flight-wasm.mjs in the output directory.
+#
+# flight.csv records both ends of each 1/256 s step. Quaternions use wxyz,
+# velocities and contact points use world coordinates. A is the mesh, B the
+# primitive. J projects the impulse on the contact normal, Jz on world +Z.
+# A missing contact has count 0 and zero-filled contact data.
+set -euo pipefail
+build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
+mkdir -p "${2:?Provide a scratch output directory}"
+out=$(realpath "$2")
+cache=$build/CMakeCache.txt
+if [[ ! -r "$build/lib/libChrono_core.so" || ! -r "$cache" ]]; then
+    echo "Expected a shared Chrono_core build with CMakeCache.txt under $build" >&2
+    exit 1
+fi
+setting() { sed -n "s/^$1:[^=]*=//p" "$cache"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+if [[ ! -r "$eigen/Eigen/Core" ]]; then
+    for inc in /usr/include/eigen3 /usr/local/include/eigen3; do
+        if [[ -r "$inc/Eigen/Core" ]]; then eigen=$inc; break; fi
+    done
+fi
+if [[ ! -r "$eigen/Eigen/Core" ]]; then
+    echo "Set EIGEN3_INCLUDE_DIR to the Eigen include directory used by Chrono_core" >&2
+    exit 1
+fi
+cat > "$out/mesh-flight.cpp" <<'CPP'
+#include "chrono/collision/ChCollisionShapeBox.h"
+#include "chrono/collision/ChCollisionShapeCylinder.h"
+#include "chrono/collision/ChCollisionShapeTriangleMesh.h"
+#include "chrono/geometry/ChTriangleMeshConnected.h"
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChContactContainer.h"
+#include "chrono/physics/ChContactMaterialNSC.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "BulletCollision/NarrowPhaseCollision/cbtPersistentManifold.h"
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+
+using namespace chrono;
+using V = ChVector3d;
+constexpr double dt = 1. / 256.;
+static_assert(sizeof(cbtScalar) == 4, "This test requires single-precision Bullet");
+
+struct Report : ChContactContainer::ReportContactCallback {
+    ChBody* body;
+    int count = 0;
+    V a = VNULL, b = VNULL, normal = VNULL;
+    double gap = 0;
+
+    explicit Report(ChBody* p) : body(p) {}
+
+    bool OnReportContact(const V& p, const V& q, const ChMatrix33<>& plane,
+                         double d, double, const V&, const V&,
+                         ChContactable* A, ChContactable* B, int) override {
+        if ((A != body && B != body) || ++count > 1)
+            throw std::runtime_error("Unexpected contact pair or count");
+        normal = (B == body ? 1. : -1.) * plane.GetAxisX();
+        a = B == body ? p : q;
+        b = B == body ? q : p;
+        gap = d;
+        return true;
+    }
+};
+
+void xyz(const V& p) {
+    std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z();
+}
+
+void state(const ChBody& body) {
+    xyz(body.GetPos());
+    const auto& q = body.GetRot();
+    std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+    xyz(body.GetPosDt());
+    xyz(body.GetAngVelParent());
+}
+
+void run(bool cylinder, bool reverse, double envelope) {
+    ChSystemNSC sys;
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    const V gravity(0, 0, -9.81);
+    sys.SetGravitationalAcceleration(gravity);
+    sys.SetMaxPenetrationRecoverySpeed(8.);
+    sys.SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
+    auto solver = sys.GetSolver()->AsIterative();
+    solver->EnableDiagonalPreconditioner(false);
+    solver->SetMaxIterations(300);
+    solver->SetTolerance(1e-11);
+    auto material = std::make_shared<ChContactMaterialNSC>();
+    material->SetFriction(0);
+    material->SetRestitution(0);
+
+    auto mesh = std::make_shared<ChTriangleMeshConnected>();
+    mesh->GetCoordsVertices() = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}};
+    mesh->GetIndicesVertices() = {{0, 1, 2}};
+    auto floor = std::make_shared<ChBody>();
+    floor->SetFixed(true);
+    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, true, false, 1. / 32.));
+    floor->GetCollisionModel()->SetEnvelope(0);
+    floor->EnableCollision(true);
+
+    auto body = std::make_shared<ChBody>();
+    body->SetMass(2.);
+    body->SetInertiaXX({1, 1, 1});
+    if (cylinder)
+        body->AddCollisionShape(std::make_shared<ChCollisionShapeCylinder>(material, 0.1875, 0.5));
+    else
+        body->AddCollisionShape(std::make_shared<ChCollisionShapeBox>(material, V(0.5, 0.25, 0.375)));
+    body->GetCollisionModel()->SetSafeMargin(0);
+    body->GetCollisionModel()->SetEnvelope(envelope);
+    body->EnableCollision(true);
+
+    // The initial gap is measured above the swept physical surface.
+    body->SetPos({0.5, 0.5, (cylinder ? 0.25 : 0.1875) + 1. / 32. + 0.0625});
+    body->SetPosDt({0.25, 0, 0});
+    sys.AddBody(reverse ? body : floor);
+    sys.AddBody(reverse ? floor : body);
+
+    for (int step = 0; step < 256; ++step) {
+        std::cout << cylinder << ',' << reverse << ',' << envelope << ',' << step;
+        state(*body);
+        const auto velocity = body->GetPosDt();
+        if (!sys.DoStepDynamics(dt))
+            throw std::runtime_error("Integration failed");
+        state(*body);
+        auto report = std::make_shared<Report>(body.get());
+        sys.GetContactContainer()->ReportAllContacts(report);
+        std::cout << ',' << report->count << ',' << report->gap;
+        xyz(report->a);
+        xyz(report->b);
+        xyz(report->normal);
+        const auto force = body->GetContactForce();
+        const V momentum = body->GetMass() * (body->GetPosDt() - velocity - dt * gravity);
+        if (!((momentum - dt * force).Length() < 1e-9))
+            throw std::runtime_error("Contact impulse failed momentum check");
+        std::cout << ',' << dt * force.Dot(report->normal) << ',' << dt * force.z() << '\n';
+    }
+}
+
+int main() {
+    std::cout << std::setprecision(17) << "cylinder,reverse,envelope,step";
+    for (auto phase : {"pre", "post"})
+        for (auto field : {"x", "y", "z", "qw", "qx", "qy", "qz", "vx", "vy", "vz", "wx", "wy", "wz"})
+            std::cout << ',' << phase << '_' << field;
+    std::cout << ",count,depth,ax,ay,az,bx,by,bz,nx,ny,nz,J,Jz\n";
+    for (bool cylinder : {false, true})
+        for (bool reverse : {false, true})
+            for (double envelope : {0., 1. / 64})
+                run(cylinder, reverse, envelope);
+}
+CPP
+
+"${CXX:-$compiler}" -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -std=c++17 \
+    -I"$root/src" -I"$build" -I"$root/src/chrono/collision/bullet" -isystem "$eigen" \
+    "$out/mesh-flight.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/mesh-flight"
+"$out/mesh-flight" > "$out/flight.csv"
+if [[ -n "${3:-}" ]]; then
+    runtime=$(realpath "$3")
+    script=$(realpath "$(dirname "$0")/mesh-flight-wasm.mjs")
+    (cd "$out" && node "$script" "$runtime")
+fi

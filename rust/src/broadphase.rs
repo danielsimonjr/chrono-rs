@@ -12,6 +12,7 @@ struct Interval {
     family_bit: u16,
     bounds: Aabb,
     scalar_pad: f64,
+    breaking: f64,
     min: f64,
     max: f64,
 }
@@ -72,15 +73,26 @@ impl Sweep {
             // A rotated f64 support can fall just outside the mesh even
             // when the f32 transforms and margin arithmetic yield overlap.
             // Widen the sweep only for candidates of the scalar query.
-            let scalar_pad = if scalar
+            let (scalar_pad, breaking) = if scalar
                 && (body.mesh.is_some() || body.cuboid.is_some() || body.cylinder.is_some())
             {
                 let scale = aabb.min.norm().max(aabb.max.norm()).max(center.norm());
-                16. * f64::from(f32::EPSILON) * scale
+                // The scalar detector accepts contacts beyond the outer
+                // envelope, up to the smaller of the two breaking distances.
+                let radius = if body.mesh.is_some() {
+                    body.mesh_sweep_radius
+                } else if body.cuboid.is_some() {
+                    body.mesh_box_margin
+                } else {
+                    body.mesh_cylinder_margin
+                };
+                let breaking = 0.3 * (radius as f32 + envelope as f32);
+                (16. * f64::from(f32::EPSILON) * scale, f64::from(breaking))
             } else {
-                0.
+                (0., 0.)
             };
             self.intervals.push(Interval {
+                breaking,
                 scalar_pad,
                 id,
                 family_bit,
@@ -101,8 +113,10 @@ impl Sweep {
             |p| p.z
         };
         for interval in &mut self.intervals {
-            interval.min = project(interval.bounds.min) - interval.scalar_pad;
-            interval.max = project(interval.bounds.max) + interval.scalar_pad;
+            // Half the sum bounds the minimum used by the pair test.
+            let pad = interval.scalar_pad + 0.5 * interval.breaking;
+            interval.min = project(interval.bounds.min) - pad;
+            interval.max = project(interval.bounds.max) + pad;
         }
         self.intervals
             .sort_unstable_by(|a, b| a.min.total_cmp(&b.min));
@@ -134,7 +148,7 @@ impl Sweep {
                     || nsc && (a.collision_envelope > 0.0 || b.collision_envelope > 0.0)
                 {
                     let pad = if scalar_pair {
-                        first.scalar_pad + second.scalar_pad
+                        first.scalar_pad + second.scalar_pad + first.breaking.min(second.breaking)
                     } else {
                         0.
                     };

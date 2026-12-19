@@ -289,3 +289,55 @@ fn scalar_sweep_keeps_a_rotated_tip_at_the_rounding_boundary() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].contact.depth, -2f64.powi(-25));
 }
+
+#[test]
+fn scalar_cylinder_drop_matches_chrono_in_both_orders() {
+    // mesh-flight.sh, scenes 5 and 7. A tiny impulse difference can
+    // switch the support point on the cylinder cap later in the run.
+    let face = TriangleMesh::from_obj("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3").unwrap();
+    let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    plate.fixed = true;
+    plate.mesh = Some(CollisionMesh::new(face).unwrap());
+    plate.mesh_sweep_radius = 1. / 32.;
+    let mut body = Body::cylinder(2., Vec3::new(0.5, 0.5, 0.34375), 0.1875, 0.5).unwrap();
+    body.inertia = Vec3::new(1., 1., 1.);
+    body.collision_envelope = 1. / 64.;
+    body.velocity = 0.25 * Vec3::X;
+    for (reverse, z, spin) in [
+        (false, 0.2813814045603544, -0.03747360349172946),
+        (true, 0.2812838933436779, 0.0029932689957128953),
+    ] {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        world.mesh_contact_mode = Scalar;
+        world.joint_solver = Solver::BarzilaiBorweinContact;
+        assert!(world.set_nsc(Some(Nsc {
+            friction: 0.,
+            restitution: 0.,
+            recovery: 1.,
+            max_recovery_speed: 8.,
+            ..Nsc::default()
+        })));
+        let mut pair = [plate.clone(), body.clone()];
+        if reverse {
+            pair.reverse();
+        }
+        for b in pair {
+            world.add_body(b);
+        }
+        let id = usize::from(!reverse);
+        for step in 0..256 {
+            let hits = world.contacts().unwrap();
+            assert_eq!(hits.len(), usize::from(step >= 24));
+            if step == 24 {
+                assert_eq!(hits[0].contact.depth, 0.0175933837890625);
+            }
+            world.step(1. / 256.).unwrap();
+            if step < 28 {
+                assert_eq!(world.contact_load(id).unwrap().force, Vec3::ZERO);
+            }
+        }
+        let result = world.body(id).unwrap();
+        assert!((result.position.z - z).abs() < 1e-9);
+        assert!((result.angular_velocity.y - spin).abs() < 1e-9);
+    }
+}

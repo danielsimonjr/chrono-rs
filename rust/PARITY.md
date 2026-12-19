@@ -283,7 +283,7 @@ Both native Rust and Wasm matched all 4,383 contacts exactly, with zero missing 
 
 ### Scalar contacts in the rigid solver
 
-Native Rust and Wasm matched the C++ counts in all 5,760 placements. All 2,048 box and 2,019 cylinder contacts had identical depths and effective radii. Maximum absolute errors across both targets were 6.94e-18 m for point coordinates, 3.34e-16 for normal components, 1.78e-11 N·s for normal impulse, 8.87e-12 m/s for normal speed and 2.41e-12 rad/s for angular velocity components.
+Native Rust and Wasm matched the C++ counts in all 5,760 placements. All 2,048 box and 2,019 cylinder contacts had identical depths and effective radii. Maximum absolute errors across both targets were 6.94e-18 m for point coordinates, 3.34e-16 for normal components, 2.77e-12 N·s for normal impulse, 1.39e-12 m/s for normal speed and 1.18e-12 rad/s for angular velocity components.
 
 Set `System.mesh_contact_mode` to `MeshContactMode::Scalar` or call `world.setMeshContactMode("scalar")`. The mode uses the scalar generator, refresh and strict safe-margin test in the box and cylinder narrow phase. A small allowance in the sweep prevents double-precision bounds from dropping contacts at rotated tips. The solver receives mesh-first witnesses with the envelopes removed.
 
@@ -298,7 +298,7 @@ rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests
 
 Chrono clears a triangle–convex manifold before inserting a new point in `cbtConvexConvexAlgorithm.cpp`. Its triangle–triangle algorithm in `ChCollisionAlgorithmsBullet.cpp` also clears the manifold on each pass. The scalar mesh mode follows that behavior.
 
-The repeated-motion fixture tracks the C++ manifold callbacks over 16 scenes of 80 steps each. Each scene holds the pose for 16 steps and then slides forward and back, with both body orders, box and cylinder probes, and zero and positive breaking thresholds. The same manifold object survived each scene. Its previous contact was cleared before insertion on 1,128 steps. Of 1,280 new contacts, 137 failed refresh and 1,143 were reported. Both native and Wasm matched the reported count on every step. The largest witness or normal component error was below 2.23e-16 and the largest normal impulse error was below 1.74e-11 N·s. Prescribing poses isolates collision history from accumulated integration error. Free-running trajectories still need separate comparisons.
+The repeated-motion fixture tracks the C++ manifold callbacks over 16 scenes of 80 steps each. Each scene holds the pose for 16 steps and then slides forward and back, with both body orders, box and cylinder probes, and zero and positive breaking thresholds. The same manifold object survived each scene. Its previous contact was cleared before insertion on 1,128 steps. Of 1,280 new contacts, 137 failed refresh and 1,143 were reported. Both native and Wasm matched the reported count on every step. The largest witness or normal component error was below 2.23e-16 and the largest normal impulse error was below 1.74e-11 N·s. Prescribing poses isolates collision history from accumulated integration error. The next comparison allows the poses to evolve freely.
 
 For pairs that retain history, `geometry::ContactManifold` and `world.updateContactManifold` reproduce the geometric cache separately. The direct Bullet fixture contains ten resets, 506 offers and 58 refresh-only updates. Native Rust and Wasm matched all 2,128 stored point records exactly, including slot order and signed distance. The cases include 448 full-cache evictions, a moving frame where the previous depth controls replacement, and a collinear patch where all area scores vanish. The query does not track friction impulses, material data or callback lifetimes.
 
@@ -313,6 +313,28 @@ done
 out/cache/cache-replay out/cache/cache.csv
 node src/tests/rust/mesh-cache-wasm.mjs dist-runtime out/cache/cache.csv
 out/cache/repeated-replay out/cache/steps.csv
+```
+
+### Free-running triangle impacts
+
+A box or cylinder starts 0.0625 m above the swept triangle with a horizontal speed of 0.25 m/s. The coupled frictionless NSC solve uses gravity of 9.81 m/s², both insertion orders and two primitive envelopes. Each scene runs for one second at 256 Hz. A second replay restarts from the C++ pose and velocities before each step to isolate single-step errors.
+
+| Primitive | Envelope (m) | Reported steps, mesh first | Reported steps, primitive first |
+|---|---:|---:|---:|
+| Box | 0 | 34 | 47 |
+| Box | 0.015625 | 232 | 232 |
+| Cylinder | 0 | 110 | 136 |
+| Cylinder | 0.015625 | 232 | 232 |
+
+Native Rust and Wasm matched C++ contact presence on all 2,048 steps in each replay. Across both targets the free-running peak errors were below 6e-15 m in position, 2.1e-13 m/s in velocity, 2.4e-13 rad/s in angular velocity and 6.2e-13 N·s in normal impulse. These measurements apply to the tested scalar build and scenes. Frictional sliding, longer runs and multiple simultaneous supports require separate validation.
+
+With the positive envelope, the detector reports a 0.0175933837890625 m physical gap on step 24 (zero-based). The first positive impulse occurs on step 28. The scalar sweep now includes the smaller breaking distance. For frictionless BB contact systems without joints or cohesion, Rust computes the impulse contribution separately from the free velocity and differences successive gradients as in ChSolverBB. Previously a rounding difference changed a cylinder support point after several dozen steps.
+
+```sh
+bash src/tests/rust/mesh-flight.sh build out/flight dist-runtime
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-flight-native.rs -o out/flight/native
+(cd out/flight && ./native)
+python3 src/tests/rust/mesh-flight.py out/flight
 ```
 
 ### Smooth contact on a shared edge

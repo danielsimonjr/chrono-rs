@@ -1,0 +1,146 @@
+// Run beside flight.csv from mesh-flight.sh, or pass the CSV path.
+// Write native-free.csv and native-step.csv with the same schema as the input.
+use chrono_rs::{
+    geometry::CollisionMesh,
+    joints::Solver,
+    math::{Quat, Vec3},
+    physics::{Body, MeshContactMode, Nsc, System},
+    surface::TriangleMesh,
+};
+use std::{
+    fs::{read_to_string, File},
+    io::{BufWriter, Write},
+};
+
+const STEPS: usize = 256;
+const DT: f64 = 1. / 256.;
+type Row = [f64; 43];
+
+fn xyz(row: &Row, i: usize) -> Vec3 {
+    Vec3::new(row[i], row[i + 1], row[i + 2])
+}
+
+fn scene(r: &Row) -> (System, usize) {
+    let mut world = System::new(-9.81 * Vec3::Z);
+    world.mesh_contact_mode = MeshContactMode::Scalar;
+    world.joint_solver = Solver::BarzilaiBorweinContact;
+    assert!(world.set_nsc(Some(Nsc {
+        friction: 0.,
+        restitution: 0.,
+        recovery: 1.,
+        max_recovery_speed: 8.,
+        ..Nsc::default()
+    })));
+    let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+    floor.fixed = true;
+    let mesh = TriangleMesh::new(
+        vec![Vec3::ZERO, 2. * Vec3::X, 2. * Vec3::Y],
+        vec![[0, 1, 2]],
+    )
+    .unwrap();
+    floor.mesh = Some(CollisionMesh::new(mesh).unwrap());
+    floor.mesh_sweep_radius = 1. / 32.;
+
+    let mut body = if r[0] == 1. {
+        Body::cylinder(2., xyz(r, 4), 0.1875, 0.5).unwrap()
+    } else {
+        Body::cuboid(2., xyz(r, 4), Vec3::new(0.5, 0.25, 0.375)).unwrap()
+    };
+    body.inertia = Vec3::new(1., 1., 1.);
+    body.collision_envelope = r[2];
+    // Match the WebAssembly orientation setter.
+    let q = Quat::new(r[7], r[8], r[9], r[10]);
+    assert!((q.norm() - 1.).abs() < 1e-9);
+    body.orientation = q.normalized();
+    body.velocity = xyz(r, 11);
+    body.angular_velocity = xyz(r, 14);
+    let id = if r[1] == 1. {
+        let id = world.add_body(body);
+        world.add_body(floor);
+        id
+    } else {
+        world.add_body(floor);
+        world.add_body(body)
+    };
+    (world, id)
+}
+
+fn state(body: &Body) -> [f64; 13] {
+    let p = body.position;
+    let q = body.orientation;
+    let v = body.velocity;
+    let w = body.angular_velocity;
+    [
+        p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+    ]
+}
+
+fn predict(world: &mut System, id: usize, source: &Row) -> Row {
+    let mut row = [0.; 43];
+    row[..4].copy_from_slice(&source[..4]);
+    row[4..17].copy_from_slice(&state(world.body(id).unwrap()));
+    // The C++ report refers to the witnesses before integration.
+    let hits = world.contacts().unwrap();
+    assert!(hits.len() <= 1);
+    if let Some(hit) = hits.first() {
+        let c = hit.contact;
+        let (a, b, n) = if hit.b == id {
+            (c.point_a, c.point_b, c.normal)
+        } else {
+            (c.point_b, c.point_a, -c.normal)
+        };
+        row[30..41].copy_from_slice(&[1., c.depth, a.x, a.y, a.z, b.x, b.y, b.z, n.x, n.y, n.z]);
+    }
+    world
+        .step(DT)
+        .unwrap_or_else(|e| panic!("scene and step {:?}: {e}", &source[..4]));
+    row[17..30].copy_from_slice(&state(world.body(id).unwrap()));
+    let impulse = DT * world.contact_load(id).unwrap().force;
+    row[41] = impulse.dot(xyz(&row, 38));
+    row[42] = impulse.z;
+    assert!(row.iter().all(|x| x.is_finite()));
+    row
+}
+
+fn write_row(out: &mut impl Write, row: Row) -> std::io::Result<()> {
+    write!(out, "{}", row[0])?;
+    for value in &row[1..] {
+        write!(out, ",{value}")?;
+    }
+    writeln!(out)
+}
+
+fn main() -> std::io::Result<()> {
+    let path = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "flight.csv".into());
+    let text = read_to_string(path)?;
+    let mut lines = text.lines();
+    let header = lines.next().unwrap();
+    assert_eq!(header.split(',').count(), 43);
+    let rows: Vec<Row> = lines
+        .map(|line| {
+            let values: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+            assert!(values.iter().all(|x| x.is_finite()));
+            values.try_into().unwrap()
+        })
+        .collect();
+    assert_eq!(rows.len(), 8 * STEPS);
+    let mut free = BufWriter::new(File::create("native-free.csv")?);
+    let mut step = BufWriter::new(File::create("native-step.csv")?);
+    writeln!(free, "{header}")?;
+    writeln!(step, "{header}")?;
+    for sequence in rows.chunks_exact(STEPS) {
+        let (mut world, id) = scene(&sequence[0]);
+        for (i, r) in sequence.iter().enumerate() {
+            assert_eq!(r[..3], sequence[0][..3]);
+            assert_eq!(r[3], i as f64);
+            write_row(&mut free, predict(&mut world, id, r))?;
+            // New world for each one-step prediction, including solver history.
+            let (mut fresh, id) = scene(r);
+            write_row(&mut step, predict(&mut fresh, id, r))?;
+        }
+    }
+    free.flush()?;
+    step.flush()
+}
