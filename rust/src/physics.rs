@@ -1,4 +1,4 @@
-//! Rigid bodies with principal-axis inertia, linear spring dampers and
+//! Rigid bodies with principal-axis inertia, translational spring dampers and
 //! sphere, capsule and cuboid contacts with optional sliding friction. Quantities are
 //! in world coordinates unless noted.
 
@@ -11,6 +11,7 @@ use crate::geometry::{Capsule, Cuboid};
 use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
+use crate::tsda::ForceLaw;
 pub use contact::Hit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,7 +231,15 @@ pub struct Spring {
     pub damping: f64,
 }
 
-/// Instantaneous state of a linear spring and damper at its two anchors.
+// Keep the public linear Spring API and the common anchor geometry.
+// A configured force law replaces the linear stiffness and damping terms.
+#[derive(Clone, Debug)]
+struct SpringLink {
+    geometry: Spring,
+    law: Option<ForceLaw>,
+}
+
+/// Instantaneous state of a translational spring and damper at its two anchors.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SpringState {
     /// Distance between the anchors in metres.
@@ -241,14 +250,14 @@ pub struct SpringState {
     pub force: f64,
 }
 
-impl Spring {
+impl SpringLink {
     // Step already normalizes all body rotations. A query normalizes just
     // the two endpoint orientations, which may have been edited by the user.
     fn evaluate(&self, bodies: &[Body], [qa, qb]: [Quat; 2]) -> (SpringState, [Vec3; 2], Vec3) {
-        let a = &bodies[self.a];
-        let b = &bodies[self.b];
-        let ra = qa.rotate(self.local_a);
-        let rb = qb.rotate(self.local_b);
+        let a = &bodies[self.geometry.a];
+        let b = &bodies[self.geometry.b];
+        let ra = qa.rotate(self.geometry.local_a);
+        let rb = qb.rotate(self.geometry.local_b);
         let pa = a.position + ra;
         let pb = b.position + rb;
         let length = (pb - pa).norm();
@@ -264,7 +273,13 @@ impl Spring {
             }
         };
         let velocity = axis.dot(speed(b, rb) - speed(a, ra));
-        let force = self.stiffness * (self.rest_length - length) - self.damping * velocity;
+        let force = match &self.law {
+            Some(law) => law.force(length, velocity),
+            None => {
+                self.geometry.stiffness * (self.geometry.rest_length - length)
+                    - self.geometry.damping * velocity
+            }
+        };
         (
             SpringState {
                 length,
@@ -277,14 +292,17 @@ impl Spring {
     }
 
     fn apply(&self, bodies: &mut [Body]) {
-        let rotations = [bodies[self.a].orientation, bodies[self.b].orientation];
+        let rotations = [
+            bodies[self.geometry.a].orientation,
+            bodies[self.geometry.b].orientation,
+        ];
         let (state, [pa, pb], axis) = self.evaluate(bodies, rotations);
         if state.length == 0.0 {
             return;
         }
         let force = axis * state.force;
-        bodies[self.a].apply_force_at(-force, pa);
-        bodies[self.b].apply_force_at(force, pb);
+        bodies[self.geometry.a].apply_force_at(-force, pa);
+        bodies[self.geometry.b].apply_force_at(force, pb);
     }
 }
 
@@ -352,7 +370,7 @@ pub struct System {
     friction: f64,
     slip_speed: f64,
     bodies: Vec<Body>,
-    springs: Vec<Spring>,
+    springs: Vec<SpringLink>,
     torsion: Vec<crate::links::Link>,
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) bushings: Vec<Bushing>,
@@ -528,18 +546,18 @@ impl System {
         self.bodies.get_mut(id)
     }
 
-    /// Number of linear springs added with [Self::add_spring] or [Self::add_link].
+    /// Number of translational springs, including [Self::add_tsda] links.
     pub fn spring_count(&self) -> usize {
         self.springs.len()
     }
 
-    /// Sample a linear spring by zero-based insertion order without applying loads.
+    /// Sample a translational spring by zero-based insertion order without applying loads.
     /// Fixed anchors are stationary. Coincident anchors have no defined axis,
     /// so their speed and force are zero. Unknown IDs or invalid states return None.
     pub fn spring_state(&self, id: usize) -> Option<SpringState> {
         let spring = self.springs.get(id)?;
-        let a = &self.bodies[spring.a];
-        let b = &self.bodies[spring.b];
+        let a = &self.bodies[spring.geometry.a];
+        let b = &self.bodies[spring.geometry.b];
         a.validate().ok()?;
         b.validate().ok()?;
         let rotations = [a.orientation.normalized(), b.orientation.normalized()];
@@ -568,7 +586,35 @@ impl System {
         })
     }
 
+    /// Connect two local anchors with a linear spring and viscous damper.
     pub fn add_link(&mut self, link: Spring) -> Result<(), Error> {
+        self.push_spring(link, None).map(|_| ())
+    }
+
+    /// Connect two body-local anchors with a translational spring-damper
+    /// force law. The returned ID shares insertion order with linear springs
+    /// and can be passed to [Self::spring_state].
+    pub fn add_tsda(
+        &mut self,
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        law: ForceLaw,
+    ) -> Result<usize, Error> {
+        let geometry = Spring {
+            a,
+            b,
+            local_a,
+            local_b,
+            rest_length: law.rest_length,
+            stiffness: 0.,
+            damping: 0.,
+        };
+        self.push_spring(geometry, Some(law))
+    }
+
+    fn push_spring(&mut self, link: Spring, law: Option<ForceLaw>) -> Result<usize, Error> {
         if link.a == link.b
             || link.a >= self.bodies.len()
             || link.b >= self.bodies.len()
@@ -577,11 +623,16 @@ impl System {
             || !nonnegative(link.rest_length)
             || !nonnegative(link.stiffness)
             || !nonnegative(link.damping)
+            || law.as_ref().is_some_and(|law| !law.valid())
         {
             return Err(Error::InvalidSpring);
         }
-        self.springs.push(link);
-        Ok(())
+        let id = self.springs.len();
+        self.springs.push(SpringLink {
+            geometry: link,
+            law,
+        });
+        Ok(id)
     }
 
     /// Add a rotational spring with its rest angle at the current pose.

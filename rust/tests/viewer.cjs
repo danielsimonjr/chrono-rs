@@ -108,6 +108,17 @@ const fs = require("node:fs");
             if (headings.length !== 2 || !headings.every(x => x < -0.001)) {
                 throw Error(`unexpected HMMWV front spindle directions ${headings}`);
             }
+            const full = await (await fetch("./HMMWV_DoubleWishboneFront.json")).text();
+            const suspensionRig = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+            suspensionRig.world.setJointSolver("bb");
+            const stand = suspensionRig.world.addBody({ fixed: true });
+            const arms = suspensionRig.addDoubleWishbone(stand, full);
+            const spring = suspensionRig.world.springState(arms.springs[0]);
+            suspensionRig.step(0.00025);
+            if (!(Math.abs(spring.force - 45122.586) < 0.001)
+                || !(suspensionRig.world.springState(arms.shocks[0]).velocity > 0)) {
+                throw Error("unexpected full wishbone spring or shock response");
+            }
             const road = await createShaftCoupledSystem(source, [0, 0, -9.81]);
             road.world.setJointSolver("bb");
             const truck = road.addHmmwvReduced({ speed: 4.5 });

@@ -3,8 +3,7 @@
 use super::{connect, mirror, Mount};
 use crate::{
     coupled::Couplings,
-    joints::{Joint, Mode},
-    math::{Quat, Vec3},
+    math::Vec3,
     physics::{Spring, System},
     shaft::checkpoint::Train,
 };
@@ -63,29 +62,10 @@ impl ReducedSpec {
         let mut add_side = |side: f64, speed: f64| {
             let local = |point| location + mirror(point, side);
             let u = self.upright;
-            let upright =
-                trial.add_body(mount.component(u.mass, u.inertia, mirror(u.com, side))?);
-            // Positive camber and toe rotate the left spindle by negative
-            // angles. The upright starts parallel to the chassis.
-            let orientation = base.frame().rotation
-                * Quat::from_axis_angle(Vec3::Z, -side * self.toe)
-                * Quat::from_axis_angle(Vec3::X, -side * self.camber);
-            let hub = mount.add_hub(&mut trial, upright, side, orientation, speed)?;
+            let (upright, hub) =
+                mount.add_upright(&mut trial, u, side, self.toe, self.camber, speed)?;
             let mut rod = |support, inboard, outboard| {
-                let a = base.point_to_world(local(inboard));
-                let b = base.point_to_world(local(outboard));
-                let joint = Joint::distance_at(
-                    support,
-                    upright,
-                    a,
-                    b,
-                    (a - b).norm(),
-                    Mode::Rod,
-                    trial.bodies(),
-                )?;
-                let id = trial.joints.len();
-                trial.joints.push(joint);
-                Some(id)
+                mount.rod(&mut trial, support, upright, side, [inboard, outboard])
             };
             let rods = [
                 rod(chassis, self.upper.front, self.upper.upright)?,

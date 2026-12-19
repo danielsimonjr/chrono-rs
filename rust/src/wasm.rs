@@ -144,6 +144,7 @@ mod brake;
 mod checkpoint;
 mod controller;
 mod coupled;
+mod double;
 mod emitter;
 mod fluid;
 mod geometry;

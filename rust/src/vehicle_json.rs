@@ -10,10 +10,12 @@ enum Mode {
     Flat,
     Nested,
     Tabulated,
+    Suspension,
 }
 
 enum Value {
     Text(String),
+    Boolean(bool),
     Number(f64),
     Object(Object),
     Vector(Vec3),
@@ -38,6 +40,19 @@ impl Object {
     /// two-column tables. The two strict document modes do not allow comments.
     pub(crate) fn parse_tabulated(text: &str) -> Option<Self> {
         Self::document(text, Mode::Tabulated)
+    }
+
+    /// Suspension definitions mix hardpoint triples, scalar coefficients,
+    /// boolean flags, line comments and two-column force curves.
+    pub(crate) fn parse_suspension(text: &str) -> Option<Self> {
+        Self::document(text, Mode::Suspension)
+    }
+
+    pub(crate) fn boolean(&self, key: &str) -> Option<bool> {
+        match self.0.get(key)? {
+            Value::Boolean(v) => Some(*v),
+            _ => None,
+        }
     }
 
     fn document(text: &str, mode: Mode) -> Option<Self> {
@@ -140,7 +155,15 @@ impl Input<'_> {
                     let [x, y, z] = self.fixed_array()?;
                     Value::Vector(Vec3::new(x, y, z))
                 }
-                b'[' if self.mode == Mode::Tabulated => self.array()?,
+                b'[' if matches!(self.mode, Mode::Tabulated | Mode::Suspension) => self.array()?,
+                b't' if self.mode == Mode::Suspension => {
+                    self.rest = self.rest.strip_prefix("true")?;
+                    Value::Boolean(true)
+                }
+                b'f' if self.mode == Mode::Suspension => {
+                    self.rest = self.rest.strip_prefix("false")?;
+                    Value::Boolean(false)
+                }
                 _ => Value::Number(self.number()?),
             };
             if fields.insert(key, value).is_some() {
@@ -157,6 +180,10 @@ impl Input<'_> {
 
     fn fixed_array<const N: usize>(&mut self) -> Option<[f64; N]> {
         self.take('[')?;
+        self.components()
+    }
+
+    fn components<const N: usize>(&mut self) -> Option<[f64; N]> {
         let mut values = [0.; N];
         for (i, component) in values.iter_mut().enumerate() {
             if i > 0 {
@@ -177,6 +204,9 @@ impl Input<'_> {
         self.space();
         if self.rest.starts_with('[') {
             Some(Value::Pairs(self.items(Self::fixed_array)?))
+        } else if self.mode == Mode::Suspension {
+            let [x, y, z] = self.components()?;
+            Some(Value::Vector(Vec3::new(x, y, z)))
         } else {
             Some(Value::Numbers(self.items(Self::number)?))
         }
@@ -200,7 +230,9 @@ impl Input<'_> {
     fn space(&mut self) {
         loop {
             self.rest = self.rest.trim_start_matches([' ', '\t', '\n', '\r']);
-            if self.mode != Mode::Tabulated || !self.rest.starts_with("//") {
+            if !matches!(self.mode, Mode::Tabulated | Mode::Suspension)
+                || !self.rest.starts_with("//")
+            {
                 break;
             }
             let end = self.rest.find(['\r', '\n']).unwrap_or(self.rest.len());
@@ -294,6 +326,37 @@ impl Input<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suspension_flags_hardpoints_and_curves() {
+        let root = Object::parse_suspension(
+            r#"{"flag":false, // mount
+            "link":{"fixed":true,"com":[1,2,3],"mass":1.5,"curve":[[-1,0],[2,4]]}}"#,
+        )
+        .unwrap();
+        let link = root.object("link").unwrap();
+        assert_eq!(root.boolean("flag"), Some(false));
+        assert_eq!(link.boolean("fixed"), Some(true));
+        assert_eq!(link.boolean("mass"), None);
+        assert_eq!(link.number("mass"), Some(1.5));
+        assert_eq!(link.vector("com"), Some(Vec3::new(1., 2., 3.)));
+        assert_eq!(link.pairs("curve"), Some([[-1., 0.], [2., 4.]].as_slice()));
+        for old in [Object::parse, Object::parse_nested, Object::parse_tabulated] {
+            assert!(old(r#"{"flag":false}"#).is_none());
+        }
+        for item in [
+            "True",
+            "false0",
+            "t",
+            "null",
+            "[true,1,0]",
+            "[0,1]",
+            "[[0,1,2]]",
+            "[[1,2],3]",
+        ] {
+            assert!(Object::parse_suspension(&format!(r#"{{"v":{item}}}"#)).is_none());
+        }
+    }
 
     #[test]
     fn powertrain_maps_and_commented_gears() {

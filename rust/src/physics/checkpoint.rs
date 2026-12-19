@@ -12,6 +12,7 @@ use crate::{
     links::Link,
     loads::{BodyLoad, Bushing},
     terrain::Terrain,
+    tsda::{ForceLaw, Response},
     wheel::Wheel,
 };
 
@@ -24,6 +25,41 @@ const BODY_TAG: [u8; 4] = *b"BM01";
 const HYDRAULIC_TAG: [u8; 4] = *b"HY01";
 const WHEEL_TAG: [u8; 4] = *b"WH01";
 const TERRAIN_TAG: [u8; 4] = *b"TR01";
+const TSDA_TAG: [u8; 4] = *b"TS01";
+
+fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
+    match response {
+        Response::Linear(coefficient) => {
+            w.u8(0)?;
+            w.f64(*coefficient)
+        }
+        Response::Curve(points) => {
+            w.u8(1)?;
+            w.usize(points.len())?;
+            for &[x, y] in points {
+                w.f64(x)?;
+                w.f64(y)?;
+            }
+            Some(())
+        }
+    }
+}
+
+fn read_response(r: &mut Reader<'_>) -> Option<Response> {
+    match r.u8()? {
+        0 => Some(Response::Linear(r.f64()?)),
+        1 => {
+            let count = r.count(16)?;
+            let mut points = Vec::new();
+            points.try_reserve_exact(count).ok()?;
+            for _ in 0..count {
+                points.push([r.f64()?, r.f64()?]);
+            }
+            Some(Response::Curve(points))
+        }
+        _ => None,
+    }
+}
 
 impl Body {
     fn has_contact_overrides(&self) -> bool {
@@ -123,7 +159,8 @@ impl System {
     /// Capture the committed system, including pending loads, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC settings, body materials, collision filters and hydraulic
-    /// mounts, wheel mounts, tire curves and rigid terrain are preserved.
+    /// mounts, wheel mounts, tire curves, rigid terrain and spring force laws
+    /// are preserved.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -142,7 +179,8 @@ impl System {
             body.write(&mut w)?;
         }
         w.usize(self.springs.len())?;
-        for spring in &self.springs {
+        for link in &self.springs {
+            let spring = &link.geometry;
             w.usize(spring.a)?;
             w.usize(spring.b)?;
             w.vec3(spring.local_a)?;
@@ -226,6 +264,34 @@ impl System {
             }
             self.wheel_terrain.write(&mut w)?;
         }
+        // Keep the legacy spring geometry and rest length in the base record.
+        // Only links with a custom force law need a sparse trailer entry.
+        let laws = self
+            .springs
+            .iter()
+            .enumerate()
+            .filter_map(|(id, link)| link.law.as_ref().map(|law| (id, law)));
+        let count = laws.clone().count();
+        if count != 0 {
+            for byte in TSDA_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, law) in laws {
+                if law.rest_length != self.springs[id].geometry.rest_length || !law.valid() {
+                    return None;
+                }
+                w.usize(id)?;
+                write_response(&mut w, &law.spring)?;
+                write_response(&mut w, &law.damper)?;
+                w.bool(law.stops.is_some())?;
+                if let Some([min, max]) = law.stops {
+                    w.f64(min)?;
+                    w.f64(max)?;
+                }
+                w.f64(law.preload)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -298,6 +364,7 @@ impl System {
             HYDRAULIC_TAG,
             WHEEL_TAG,
             TERRAIN_TAG,
+            TSDA_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -360,6 +427,41 @@ impl System {
                     system.wheel_terrain = Terrain::read(&mut r)?;
                     if system.wheel_terrain.is_default() {
                         return None;
+                    }
+                }
+                TSDA_TAG => {
+                    // A u32 spring ID, two tagged linear coefficients or
+                    // longer curves, a stops flag and a preload.
+                    let count = r.count(4 + 2 * 9 + 1 + 8)?;
+                    if count == 0 || count > system.springs.len() {
+                        return None;
+                    }
+                    let mut previous = None;
+                    for _ in 0..count {
+                        let id = r.usize()?;
+                        let link = system.springs.get_mut(id)?;
+                        if previous.is_some_and(|p| id <= p)
+                            || link.geometry.stiffness != 0.
+                            || link.geometry.damping != 0.
+                        {
+                            return None;
+                        }
+                        let law = ForceLaw {
+                            rest_length: link.geometry.rest_length,
+                            spring: read_response(&mut r)?,
+                            damper: read_response(&mut r)?,
+                            stops: if r.bool()? {
+                                Some([r.f64()?, r.f64()?])
+                            } else {
+                                None
+                            },
+                            preload: r.f64()?,
+                        };
+                        if !law.valid() {
+                            return None;
+                        }
+                        link.law = Some(law);
+                        previous = Some(id);
                     }
                 }
                 WHEEL_TAG => {
@@ -486,7 +588,7 @@ mod tests {
         assert!(System::from_checkpoint(&w.finish()).is_none());
     }
 
-    fn legacy_bodies(count: usize) -> Writer {
+    fn legacy_header(count: usize) -> Writer {
         let mut w = Writer::new(TAG);
         w.f64(0.0).unwrap();
         w.vec3(Vec3::ZERO).unwrap();
@@ -499,10 +601,108 @@ mod tests {
         for _ in 0..count {
             Body::new(1.0, Vec3::ZERO).unwrap().write(&mut w).unwrap();
         }
+        w
+    }
+
+    fn legacy_bodies(count: usize) -> Writer {
+        let mut w = legacy_header(count);
         for _ in 0..4 {
             w.usize(0).unwrap();
         }
         w
+    }
+
+    fn legacy_springs(stiffness: f64, damping: f64) -> Writer {
+        let mut w = legacy_header(2);
+        w.usize(2).unwrap();
+        for _ in 0..2 {
+            w.usize(0).unwrap();
+            w.usize(1).unwrap();
+            w.vec3(Vec3::ZERO).unwrap();
+            w.vec3(Vec3::X).unwrap();
+            for value in [1., stiffness, damping] {
+                w.f64(value).unwrap();
+            }
+        }
+        for _ in 0..3 {
+            w.usize(0).unwrap();
+        }
+        w
+    }
+
+    #[test]
+    fn linear_spring_bytes_unchanged_and_sparse_tsda_laws_replay() {
+        let legacy = legacy_springs(2., 0.5).finish();
+        let mut system = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(system.checkpoint().unwrap(), legacy);
+        let curve = Response::Curve(vec![[-1., -10.], [0., 0.], [1., 20.]]);
+        let law = ForceLaw {
+            rest_length: 1.,
+            spring: curve.clone(),
+            damper: Response::Linear(0.5),
+            stops: Some([0.5, 1.5]),
+            preload: 4.,
+        };
+        let a = system
+            .add_tsda(0, 1, Vec3::ZERO, Vec3::X, law.clone())
+            .unwrap();
+        system.add_spring(0, 1, 1., 2., 0.5).unwrap();
+        let other = ForceLaw {
+            rest_length: 0.75,
+            spring: Response::Linear(2.),
+            damper: curve,
+            stops: None,
+            preload: -1.,
+        };
+        let b = system
+            .add_tsda(0, 1, Vec3::ZERO, Vec3::Y, other.clone())
+            .unwrap();
+        system.wheel_terrain = Terrain::flat(0.1, 0.4).unwrap();
+        let bytes = system.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        assert_eq!(restored.springs[a].law.as_ref(), Some(&law));
+        assert!(restored.springs[a + 1].law.is_none());
+        assert_eq!(restored.springs[b].law.as_ref(), Some(&other));
+        for _ in 0..3 {
+            system.step(0.001).unwrap();
+            restored.step(0.001).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), system.checkpoint().unwrap());
+        }
+        restored.springs[b].geometry.rest_length = 2.;
+        assert!(restored.checkpoint().is_none());
+    }
+
+    #[test]
+    fn rejects_noncanonical_or_invalid_tsda_records() {
+        let record = |ids: &[usize], stiffness, damping, spring: Response| {
+            let mut w = legacy_springs(stiffness, damping);
+            for byte in TSDA_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                write_response(&mut w, &spring).unwrap();
+                write_response(&mut w, &Response::Linear(0.)).unwrap();
+                w.bool(false).unwrap();
+                w.f64(0.).unwrap();
+            }
+            w.finish()
+        };
+        let linear = Response::Linear(2.);
+        assert!(System::from_checkpoint(&record(&[0, 1], 0., 0., linear.clone())).is_some());
+        for ids in [&[][..], &[2], &[0, 0], &[1, 0]] {
+            assert!(System::from_checkpoint(&record(ids, 0., 0., linear.clone())).is_none());
+        }
+        for bytes in [
+            record(&[0], 1., 0., linear.clone()),
+            record(&[0], 0., 1., linear),
+            record(&[0], 0., 0., Response::Linear(-1.)),
+            record(&[0], 0., 0., Response::Curve(vec![[0., 0.], [0., 1.]])),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
     }
 
     #[test]

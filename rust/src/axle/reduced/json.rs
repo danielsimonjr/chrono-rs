@@ -14,7 +14,7 @@ pub struct Upright {
     pub radius: f64,
 }
 
-/// A massless wishbone described by its two chassis pivots and outer joint.
+/// A wishbone described by its two chassis pivots and outer joint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arm {
     pub front: Vec3,
@@ -23,7 +23,7 @@ pub struct Arm {
 }
 
 impl Arm {
-    fn from_object(part: &Object) -> Option<Self> {
+    pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
         Some(Self {
             front: part.vector("Location Chassis Front")?,
             back: part.vector("Location Chassis Back")?,
@@ -31,7 +31,7 @@ impl Arm {
         })
     }
 
-    fn valid(self) -> bool {
+    pub(in crate::axle) fn valid(self) -> bool {
         let front = self.front - self.upright;
         let back = self.back - self.upright;
         positive(&[front.norm(), back.norm(), front.cross(back).norm()])

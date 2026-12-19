@@ -10,7 +10,7 @@ assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 
 const root = "data/vehicle";
 const engines = [], transmissions = [], brakes = [], wheels = [], tires = [], suspensions = [];
-const racks = [], wishbones = [];
+const racks = [], wishbones = [], doubleWishbones = [], unsupportedWishbones = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (!file.endsWith(".json")) continue;
     const text = await readFile(join(root, file), "utf8");
@@ -19,6 +19,11 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
     const part = { file, text, template };
     if (template === "RackPinion") racks.push(part);
     if (template === "DoubleWishboneReduced") wishbones.push(part);
+    if (template === "DoubleWishbone") {
+        // The four HMMWV variants with massive tie rods also specify bushings or shock maps.
+        if (/"(?:Bushing Data|Map Data)"\s*:/.test(text)) unsupportedWishbones.push(part);
+        else doubleWishbones.push(part);
+    }
     if (["RigidSuspension", "RigidPinnedAxle"].includes(template)) suspensions.push(part);
     if (template === "Wheel") wheels.push(part);
     if (template === "FialaTire") tires.push(part);
@@ -27,6 +32,7 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (/^(Track)?Brake(Simple|Shafts)$/.test(template)) brakes.push(part);
 }
 assert.ok(suspensions.length >= 4);
+assert.ok(doubleWishbones.length >= 14 && unsupportedWishbones.length >= 4);
 assert.ok(racks.length >= 7 && wishbones.length >= 2);
 assert.ok(wheels.length >= 19 && tires.length >= 3);
 assert.ok(engines.length >= 9 && transmissions.length >= 10 && brakes.length >= 45);
@@ -113,6 +119,35 @@ for (const { file, text } of wishbones) {
     assert.equal(axle.track, 2 * Spindle.COM[1], file);
 }
 
+for (const { file, text } of unsupportedWishbones) {
+    const system = await createShaftCoupledSystem(wasm);
+    const chassis = system.world.addBody({ fixed: true });
+    const before = system.checkpoint();
+    assert.throws(() => system.addDoubleWishbone(chassis, text), RangeError, file);
+    assert.deepEqual(system.checkpoint(), before, file);
+}
+
+for (const { file, text } of doubleWishbones) {
+    const system = await createShaftCoupledSystem(wasm, [0, 0, -9.81]);
+    const { world } = system;
+    world.setJointSolver("bb");
+    const chassis = world.addBody({ fixed: true });
+    const axle = system.addDoubleWishbone(chassis, text);
+    const bodies = [...axle.spindles, ...axle.uprights, ...axle.upper, ...axle.lower];
+    assert.equal(new Set(bodies).size, 8, file);
+    assert.equal(new Set([...axle.springs, ...axle.shocks]).size, 4, file);
+    for (const pair of [axle.springs, axle.shocks]) {
+        const [left, right] = pair.map(id => world.springState(id));
+        assert.ok(left.length > 0 && Math.abs(left.length - right.length) < 1e-12, file);
+    }
+    system.step(0.0001);
+    assert.equal(world.time, 0.0001, file);
+    for (const id of bodies) assert.ok(world.state(id).velocity.every(Number.isFinite), file);
+    for (const id of [...axle.springs, ...axle.shocks]) {
+        assert.ok(Number.isFinite(world.springState(id).force), file);
+    }
+}
+
 for (const tire of tires) {
     const radius = Number(tire.text.match(/"Unloaded Radius"\s*:\s*([.\d]+)/)?.[1]);
     for (const rim of wheels) {
@@ -127,4 +162,6 @@ for (const tire of tires) {
 }
 console.log("Checked", engines.length * transmissions.length, "shaft powertrain combinations,",
     brakes.length, "brakes,", suspensions.length, "rigid suspensions,", racks.length, "steering racks,",
-    wishbones.length, "reduced wishbone suspensions and", wheels.length * tires.length, "wheel and tire combinations");
+    wishbones.length, "reduced and", doubleWishbones.length, "full double wishbone suspensions,",
+    unsupportedWishbones.length, "unsupported suspension rejections and",
+    wheels.length * tires.length, "wheel and tire combinations");

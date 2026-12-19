@@ -50,7 +50,7 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `setOrientation(id, [w, x, y, z])` normalizes the quaternion. Select projected Barzilai–Borwein with `setJointSolver("bb")` or use the default `"psor"`.
 - `state(id)` returns position, velocity, orientation in scalar-first quaternion order and angularVelocity. Use `setVelocity`, `setAngularVelocity` and `setInertia` with three-component arrays.
 - `applyForce(id, vector)` and `applyTorque(id, vector)` accumulate world-space loads until the next successful step or `clearLoads(id)`.
-- `addSpring(a, b, restLength, stiffness, damping)` connects centers. Both spring constructors return an ID. Read `springState(id)` for length (m), extension velocity (m/s) and force (N, positive in compression). `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addDistanceAt(a, b, pointA, pointB, length, mode)` takes two world points at assembly and keeps each anchor fixed in its own body frame. `addGuide(id, axis)` constrains translation along a line through the current center.
+- `addSpring(a, b, restLength, stiffness, damping)` connects centers. Spring constructors return an ID. Read `springState(id)` for length (m), extension velocity (m/s) and force (N, positive in compression). `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addDistanceAt(a, b, pointA, pointB, length, mode)` takes two world points at assembly and keeps each anchor fixed in its own body frame. `addGuide(id, axis)` constrains translation along a line through the current center.
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
 
@@ -489,6 +489,41 @@ const { length, velocity, force } = world.springState(axle.shocks[0]);
 - In Rust use `axle::ReducedSpec::from_json`, then `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. Use `None` for chassis-mounted tie rods. Read spring loads with `world.spring_state(id)`.
 
 Run `node wishbone.mjs chrono_rs.wasm wishbone.bin > wishbone.csv` in the package with a new checkpoint filename. The example applies a 2 kN pulse at the left spindle and checks all ten rod lengths. From the repository root, run `cargo run --locked --example wishbone -- path/to/wishbone.bin path/to/wishbone.csv` to replay the final 51 samples in native Rust.
+
+### Double wishbones with rigid control arms
+
+`system.addDoubleWishbone(chassis, json, location, spin, steering)` uses the same optional arguments as `addReducedAxle`. Each arm has its own mass and inertia. The two inner hardpoints define the hinge axis on the chassis, and the outer hardpoint defines a ball joint on the upright. The spring and shock attach separately to the lower arm.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const json = await (await fetch("./HMMWV_DoubleWishboneFront.json")).text();
+const axle = system.addDoubleWishbone(chassis, json);
+system.step(0.00025);
+const spring = world.springState(axle.springs[0]);
+const damper = world.springState(axle.shocks[0]);
+```
+
+- Read `upper`, `lower` and `uprights` for body IDs and `tierods` for distance joints. Each pair is in left, right order. For `hinges` and `balls`, select the side first and then the arm, upper first. Spindles, hub joints, shafts, couplings and track use the reduced axle conventions.
+- Native Rust uses `axle::DoubleSpec::from_json` and `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. The model assumes diagonal inertia in each body frame, rigid pivots and massless tie rods. The bundled HMMWV variants with bushings or shock maps and separate tie rod bodies are unsupported.
+- Run `node double-wishbone.mjs chrono_rs.wasm double-wishbone.bin > double-wishbone.csv` in the package. A 6 kN pulse acts on the left spindle. The example checks tie rod lengths and computes the expected spring and damper loads from the original curves. Replay with `cargo run --locked --example double_wishbone -- path/to/double-wishbone.bin path/to/double-wishbone.csv` from the repository root.
+
+### Spring and damper curves
+
+Use `world.addTsda(a, b, localA, localB, json)` to attach a translational spring and damper between two body-local anchors. Supply JSON text for a single Chrono spring, shock or combined force law. The ID works with `world.springState(id)`. In Rust, pass the result of `tsda::ForceLaw::from_json` to `world.add_tsda`.
+
+```js
+const law = JSON.stringify({
+    "Free Length": 0.4, "Minimum Length": 0.3, "Maximum Length": 0.5,
+    "Spring Curve Data": [[-0.1, -1200], [0, 0], [0.1, 900]],
+    "Damping Curve Data": [[-1, -150], [0, 0], [1, 250]]
+});
+const shock = world.addTsda(a, b, [0, 0, 0], [0, 0, 0], law);
+```
+
+Each row gives extension from free length in metres or extension speed in m/s, followed by force in newtons. Curves interpolate linearly and hold the nearest endpoint outside the table. Total force is preload minus the two curve values plus the bump or rebound stop force. Stops use absolute lengths and Chrono’s standard force curve. For a linear law supply `Spring Coefficient` or `Damping Coefficient` or both. A spring needs `Free Length` and may include `Preload` and both stop lengths. The parser rejects mixed coefficient and curve fields, degressive damping and two-dimensional maps.
 
 ### Rack-and-pinion steering
 
@@ -1605,7 +1640,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Reduced 3D HMMWV, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, reduced double wishbones, rack steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Full control arm bodies and deformable terrain interaction remain external. |
+| chrono_vehicle | Reduced 3D HMMWV, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, rack steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Suspension bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

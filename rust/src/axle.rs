@@ -1,4 +1,4 @@
-//! Rigid, pinned and reduced double wishbone suspension assemblies.
+//! Rigid, pinned and double wishbone suspension assemblies.
 //! The suspension frame is aligned with the chassis, X forward, Y left, Z up.
 //! All dynamical state lives in the regular rigid and shaft systems.
 use crate::{
@@ -9,6 +9,8 @@ use crate::{
     shaft::{checkpoint::Train, Shaft},
 };
 
+mod double;
+pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element};
 mod json;
 mod reduced;
 pub use reduced::{Arm, ReducedAxle, ReducedSpec, Shock, Upright};
@@ -109,6 +111,47 @@ impl Mount<'_> {
         }
         body.validate().ok()?;
         Some(body)
+    }
+
+    fn add_upright(
+        &self,
+        trial: &mut System,
+        u: Upright,
+        side: f64,
+        toe: f64,
+        camber: f64,
+        speed: f64,
+    ) -> Option<(usize, Hub)> {
+        let upright = trial.add_body(self.component(u.mass, u.inertia, mirror(u.com, side))?);
+        // The upright follows the chassis. Toe and camber apply to the spindle.
+        let orientation = self.base.frame().rotation
+            * Quat::from_axis_angle(Vec3::Z, -side * toe)
+            * Quat::from_axis_angle(Vec3::X, -side * camber);
+        let hub = self.add_hub(trial, upright, side, orientation, speed)?;
+        Some((upright, hub))
+    }
+
+    fn rod(
+        &self,
+        trial: &mut System,
+        support: usize,
+        upright: usize,
+        side: f64,
+        points: [Vec3; 2],
+    ) -> Option<usize> {
+        let [a, b] = points.map(|p| self.base.point_to_world(self.location + mirror(p, side)));
+        let rod = Joint::distance_at(
+            support,
+            upright,
+            a,
+            b,
+            (a - b).norm(),
+            crate::joints::Mode::Rod,
+            trial.bodies(),
+        )?;
+        let id = trial.joints.len();
+        trial.joints.push(rod);
+        Some(id)
     }
 
     fn add_hub(

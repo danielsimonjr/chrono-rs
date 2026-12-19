@@ -710,6 +710,83 @@ async function vehiclePartFile(vehicle, folder, file) {
 }
 
 {
+    const world = await createSystem(module);
+    const a = world.addBody({ fixed: true }), b = world.addBody({ position: [1, 0, 0] });
+    const origin = [0, 0, 0];
+    const law = JSON.stringify({
+        "Free Length": 1, "Minimum Length": 0.9, "Maximum Length": 1.1, Preload: 5,
+        "Spring Curve Data": [[-1, -100], [1, 100]],
+        "Damping Curve Data": [[-1, -10], [1, 10]],
+    });
+    world.setVelocity(b, [0.2, 0, 0]);
+    assert.equal(world.addSpring(a, b, 1, 10, 0), 0);
+    const before = world.checkpoint();
+    for (const args of [[a, a, origin, origin, law], [a, b, origin, [0, NaN, 0], law],
+                        [a, b, origin, origin, "{}"], [a, b, origin, origin, law.replace("0.9", "1.2")]]) {
+        assert.throws(() => world.addTsda(...args), RangeError);
+        assert.deepEqual(world.checkpoint(), before);
+    }
+    // Local anchors put each element 10 mm into its respective 1000 N stop.
+    for (const sign of [-1, 1]) {
+        const id = world.addTsda(a, b, origin, [sign * 0.11, 0, 0], law);
+        assert.equal(id, sign < 0 ? 1 : 2);
+        const state = world.springState(id);
+        near(state.length, 1 + sign * 0.11);
+        near(state.velocity, 0.2);
+        near(state.force, 5 - 2 - sign * (11 + 1000));
+    }
+    const replay = await createSystem(module);
+    replay.restore(world.checkpoint());
+    for (const system of [world, replay]) system.step(0.001);
+    assert.deepEqual(replay.checkpoint(), world.checkpoint());
+}
+
+for (const end of ["Front", "Rear"]) {
+    const json = await vehiclePartFile("hmmwv", "suspension", `HMMWV_DoubleWishbone${end}.json`);
+    const sim = await createShaftCoupledSystem(module);
+    const { world } = sim;
+    world.setJointSolver("bb");
+    const chassis = world.addBody({ fixed: true });
+    const front = end === "Front";
+    const rack = front ? world.addSteering(chassis,
+        await vehiclePartFile("hmmwv", "steering", "HMMWV_RackPinion.json"), [-0.25, 0, 0.054]) : undefined;
+    const before = sim.checkpoint();
+    for (const args of [[chassis, "{}"], [chassis, json, [Infinity, 0, 0]], [chassis, json, undefined, [1]],
+                        [chassis, json, undefined, undefined, 99]]) {
+        assert.throws(() => sim.addDoubleWishbone(...args), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+    }
+    const axle = sim.addDoubleWishbone(chassis, json, [0, 0, 0], [2, -3], rack?.link);
+    const sequence = (n, first) => Array.from({ length: n }, (_, i) => first + i);
+    const ordered = ids => ids.sort((a, b) => a - b);
+    near(axle.track, 1.82);
+    assert.deepEqual(ordered([...axle.spindles, ...axle.uprights, ...axle.upper, ...axle.lower]),
+        sequence(8, front ? 2 : 1));
+    assert.deepEqual(ordered([...axle.hubs, ...axle.tierods, ...axle.hinges.flat(), ...axle.balls.flat()]),
+        sequence(12, front ? 2 : 0));
+    assert.deepEqual(ordered([...axle.springs, ...axle.shocks]), [0, 1, 2, 3]);
+    assert.deepEqual(axle.shafts, [0, 1]);
+    assert.deepEqual(axle.couplings, [0, 1]);
+    for (const i of [0, 1]) {
+        near(world.state(axle.upper[i]).position[1], (i ? -1 : 1) * 0.589);
+        near(world.state(axle.lower[i]).position[1], (i ? -1 : 1) * 0.547);
+        near(sim.train.state(axle.shafts[i]).speed, i ? 3 : -2);
+        const spring = world.springState(axle.springs[i]);
+        near(spring.length, front ? Math.hypot(0.007, 0.033, 0.244) : Math.hypot(0.007, 0.041, 0.303));
+        assert.ok(spring.force > 0);
+        near(world.springState(axle.shocks[i]).force, 0);
+    }
+    if (rack) world.setSteering(rack.actuator, 0.0005);
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    for (const system of [sim, replay]) system.step(0.0001);
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+    assert.ok(Number.isFinite(sim.reaction(axle.couplings[0])));
+    assert.notEqual(world.springState(axle.shocks[0]).velocity, 0);
+    if (rack) assert.ok(world.steeringState(rack.actuator).displacement < 0);
+}
+
+{
     const sim = await createShaftCoupledSystem(module);
     const { world, train } = sim;
     // Existing components shift body, shaft, link, and coupling handles.

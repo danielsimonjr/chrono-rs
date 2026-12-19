@@ -304,6 +304,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.spring(id(a), id(b), length, stiffness, damping));
             return handle;
         },
+        // Local attachment points, with the spring-damper law supplied as JSON.
+        addTsda(a, b, localA, localB, json) {
+            const anchors = [...vector(localA), ...vector(localB)];
+            writeText(wasm, json);
+            const handle = wasm.tsda_add(id(a), id(b), ...anchors);
+            check(handle >= 0);
+            return handle;
+        },
         springState(handle) {
             const size = wasm.spring_state(index(handle, wasm.spring_count()));
             check(size === 3);
@@ -1863,35 +1871,44 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         counts.shafts = wasm.shaft_count();
         counts.links = wasm.shaft_link_count();
     }
-    function axleHandles(data, reduced) {
+    function axleHandles(data) {
         const axle = {
             spindles: data.slice(0, 2), hubs: data.slice(2, 4),
             shafts: data.slice(4, 6), couplings: data.slice(6, 8),
         };
-        if (reduced) {
-            return { ...axle, uprights: data.slice(8, 10), shocks: data.slice(10, 12),
-                rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
+        if (data.length === 11) {
+            const [tube, pin, track] = data.slice(8);
+            return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
-        const [tube, pin, track] = data.slice(8);
-        return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
+        axle.uprights = data.slice(8, 10);
+        axle.shocks = data.slice(10, 12);
+        if (data.length === 23) {
+            return { ...axle, rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
+        }
+        return { ...axle, upper: data.slice(12, 14), lower: data.slice(14, 16),
+            springs: data.slice(16, 18), tierods: data.slice(18, 20),
+            hinges: [data.slice(20, 22), data.slice(22, 24)],
+            balls: [data.slice(24, 26), data.slice(26, 28)], track: data[28] };
     }
     function powerHandles([motor, block, input, engine, converter, transmission, clutch, coupling]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
             transmission, clutch: clutch < 0 ? null : clutch, coupling };
     }
-    function installAxle(chassis, json, location, spin, reduced, steering) {
+    function installAxle(chassis, json, location, spin, kind, steering) {
         index(chassis, counts.bodies);
         const point = vector(location);
         check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
-        const rack = steering === undefined ? -1 : index(steering, counts.bodies);
+        const args = [chassis, ...point, spin[0], spin[1]];
+        if (kind !== "rigid") args.push(steering === undefined ? -1 : index(steering, counts.bodies));
         writeText(wasm, json);
-        const size = reduced
-            ? wasm.reduced_axle_add(chassis, ...point, spin[0], spin[1], rack)
-            : wasm.rigid_axle_add(chassis, ...point, spin[0], spin[1]);
-        check(size === (reduced ? 23 : 11));
-        const data = Array.from(geometryResult(wasm, size));
-        const axle = axleHandles(data, reduced);
-        counts.bodies += reduced ? 4 : axle.tube === null ? 2 : 3;
+        const [add, size, bodies] = {
+            rigid: [wasm.rigid_axle_add, 11],
+            reduced: [wasm.reduced_axle_add, 23, 4],
+            double: [wasm.double_axle_add, 29, 8],
+        }[kind];
+        check(add(...args) === size);
+        const axle = axleHandles(Array.from(geometryResult(wasm, size)));
+        counts.bodies += bodies ?? (axle.tube === null ? 2 : 3);
         refreshTrain();
         return axle;
     }
@@ -1945,10 +1962,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return { input, output, housing };
         },
         addRigidAxle(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
-            return installAxle(chassis, json, location, spin, false);
+            return installAxle(chassis, json, location, spin, "rigid");
         },
         addReducedAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
-            return installAxle(chassis, json, location, spin, true, steering);
+            return installAxle(chassis, json, location, spin, "reduced", steering);
+        },
+        addDoubleWishbone(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            return installAxle(chassis, json, location, spin, "double", steering);
         },
         // Four wheel spins in rad/s, front left/right then rear left/right.
         addHmmwvReduced(options = {}) {
@@ -1967,8 +1987,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             counts.bodies += 10;
             refreshTrain();
             const [chassis, link, guide, actuator] = data;
-            const front = axleHandles(data.slice(4, 27), true);
-            const rear = axleHandles(data.slice(27, 50), true);
+            const front = axleHandles(data.slice(4, 27));
+            const rear = axleHandles(data.slice(27, 50));
             const line = {
                 drive: data[58], branches: data.slice(59, 61), carriers: data.slice(61, 63),
                 differentials: data.slice(63, 66), locks: data.slice(66, 69), gears: data.slice(69, 71),
