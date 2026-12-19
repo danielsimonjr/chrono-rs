@@ -31,6 +31,9 @@ enum Upper {
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
+    Interleaved {
+        spin: bool,
+    },
     Trio {
         floor: bool,
         late: bool,
@@ -117,7 +120,14 @@ impl Scene {
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
     let dual = matches!(scene, Scene::Dual { .. });
     let late = matches!(scene, Scene::Dual { late: true, .. });
+    let interleaved = matches!(scene, Scene::Interleaved { .. });
     let scene = match scene {
+        Scene::Interleaved { spin } => Scene::Stack {
+            gravity: true,
+            late: true,
+            mixed: true,
+            spin,
+        },
         Scene::Dual { split: true, .. } => Scene::SplitFloor {
             upper: Upper::Standard,
             reversed: false,
@@ -185,16 +195,22 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             false,
         )
     } else if mixed {
-        mesh_body(
+        let points = if interleaved {
+            vec![
+                -2. * Vec3::X,
+                Vec3::new(1.5, -2., 0.),
+                Vec3::new(1.5, 2., 0.),
+                2. * Vec3::X,
+            ]
+        } else {
             vec![
                 Vec3::new(-1.25, -0.625, 0.),
                 Vec3::new(1.25, -0.625, 0.),
                 Vec3::new(-1.25, 0.625, 0.),
                 Vec3::new(1.25, 0.625, 0.),
-            ],
-            vec![[0, 1, 2], [1, 3, 2]],
-            true,
-        )
+            ]
+        };
+        mesh_body(points, vec![[0, 1, 2], [1, 3, 2]], true)
     } else if stack {
         mesh_body(
             vec![Vec3::new(-1., -0.5, 0.), Vec3::new(1., -0.5, 0.), Vec3::Y],
@@ -348,6 +364,9 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         for (body, level) in [(&mut middle, 1.), (&mut moving, 2.)] {
             body.position = (level * 0.09375) * Vec3::Z;
             body.velocity = (-level * 0.375) * Vec3::Z;
+            if interleaved {
+                body.velocity.x = 5.;
+            }
         }
         if spin {
             middle.angular_velocity = 0.5 * Vec3::Z;
@@ -416,6 +435,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     let mut touched = false;
     for step in 0..256 {
         let restart = match scene {
+            _ if interleaved => matches!(step, 45 | 50 | 54 | 100),
             Scene::Trio { .. } => matches!(step, 10 | 45 | 125),
             Scene::Stack { late: true, .. } => matches!(step, 10 | 45 | 100),
             Scene::Stack { .. } => matches!(step, 10 | 22 | 100),
@@ -526,6 +546,11 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
 fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
+        [mode] if matches!(mode.as_str(), "--interleaved" | "--interleaved-spin") => {
+            Scene::Interleaved {
+                spin: mode.ends_with("-spin"),
+            }
+        }
         [mode]
             if matches!(
                 mode.as_str(),

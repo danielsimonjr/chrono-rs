@@ -104,6 +104,7 @@ pub(super) fn detect(
 ) -> Result<ChildPairs, Error> {
     // Rebuild from candidates so separated bodies lose their child slots.
     let mut active = ChildPairs::new();
+    let mut child_hits = Vec::new();
     let nsc = solver.is_some();
     let bullet = solver == Some(crate::joints::Solver::BarzilaiBorweinContact);
     let per_triangle = match mesh_mode {
@@ -159,6 +160,7 @@ pub(super) fn detect(
                 let persistent = mesh.faces().len() > 1 || other.faces().len() > 1;
                 let mut history = (scalar && persistent)
                     .then(|| previous.get(&(b, a)).cloned().unwrap_or_default());
+                let mut counts = [0; 4];
                 let contacts = if swap {
                     other.mesh_pair_query(
                         mesh,
@@ -166,7 +168,7 @@ pub(super) fn detect(
                         [rb, ra],
                         Some([margins_b, margins_a]),
                         &mut remaining,
-                        history.as_mut(),
+                        history.as_mut().map(|h| (h, &mut counts)),
                     )
                 } else {
                     mesh.mesh_pair_query(
@@ -175,7 +177,7 @@ pub(super) fn detect(
                         [ra, rb],
                         scalar.then_some([margins_a, margins_b]),
                         &mut remaining,
-                        history.as_mut(),
+                        history.as_mut().map(|h| (h, &mut counts)),
                     )
                 }
                 .ok_or(Error::InvalidBody)?;
@@ -184,6 +186,15 @@ pub(super) fn detect(
                         || !state.single.is_empty()
                         || !state.multiple.is_empty()
                 }) {
+                    // A child may retain points that are outside the reporting
+                    // margin. Tag only the witnesses actually emitted.
+                    if mesh.faces().len() <= 2 && other.faces().len() <= 2 {
+                        child_hits.resize(hits.len(), 0);
+                        for id in state.child_ids() {
+                            child_hits.extend(std::iter::repeat_n(id, counts[usize::from(id)]));
+                        }
+                        debug_assert_eq!(child_hits.len(), hits.len() + contacts.len());
+                    }
                     active.insert((b, a), state);
                 }
                 hits.extend(contacts.into_iter().map(|mut contact| {
@@ -305,7 +316,7 @@ pub(super) fn detect(
     {
         return Err(Error::InvalidBody);
     }
-    sweep.order_manifolds(bodies, hits, |pair| active.contains_key(&pair));
+    sweep.order_manifolds(bodies, hits, &child_hits, &active);
     Ok(active)
 }
 

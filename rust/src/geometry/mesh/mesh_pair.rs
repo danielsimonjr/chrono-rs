@@ -662,8 +662,9 @@ impl CollisionMesh {
         [radius, other_radius]: [f64; 2],
         scalar_margins: Option<[[f32; 2]; 2]>,
         remaining: &mut usize,
-        history: Option<&mut ChildHistory>,
+        output: Option<(&mut ChildHistory, &mut [usize; 4])>,
     ) -> Option<Vec<Contact>> {
+        let (history, mut counts) = output.unzip();
         let [frame, other_frame] = frames;
         let frame = checked_frame(frame)?;
         let other_frame = checked_frame(other_frame)?;
@@ -718,6 +719,7 @@ impl CollisionMesh {
             };
             let mut hits = Vec::new();
             for &id in &next.order {
+                let start = hits.len();
                 let index = usize::from(id);
                 if visited[index] {
                     pair.process(
@@ -731,6 +733,9 @@ impl CollisionMesh {
                     let scalar = pair.scalar.as_mut()?;
                     scalar.manifold = history.as_ref()?.manifolds[index].clone();
                     scalar.report(&mut hits)?;
+                }
+                if let Some(n) = counts.as_mut() {
+                    n[index] = hits.len() - start;
                 }
                 next.manifolds[index] = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
             }
@@ -755,6 +760,7 @@ impl CollisionMesh {
                 dispatcher::slots(self, other, frames, offsets, old, remaining)?
             };
             for ((a, b), old) in slots {
+                let start = hits.len();
                 if let Some(index) = old {
                     let previous = history.as_ref()?;
                     let scalar = pair.scalar.as_mut()?;
@@ -774,6 +780,11 @@ impl CollisionMesh {
                 }
                 let manifold = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
                 if single {
+                    if first.len() == 2 {
+                        if let Some(n) = counts.as_mut() {
+                            n[a] = hits.len() - start;
+                        }
+                    }
                     next.single.push((a, manifold));
                 } else {
                     next.multiple.push(((a, b), manifold));
@@ -1054,7 +1065,7 @@ mod tests {
                 [D, D],
                 Some([[0., D as f32]; 2]),
                 remaining,
-                Some(order),
+                Some((order, &mut [0; 4])),
             )
         };
         let hits = query(D, &mut order, &mut 100).unwrap();

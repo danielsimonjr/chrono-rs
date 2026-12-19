@@ -62,6 +62,21 @@ STACK_COUNTS = {
         (159, 291, 0, 1336, 17, 13), (162, 308, 0, 1427, 20, 16),
         (140, 286, 26, 10449, 28, 25), (150, 308, 27, 11344, 33, 30),
     ],
+    "interleaved": [
+        (43, 100, 0, 353, 1, 1), (43, 100, 0, 353, 1, 1),
+        (20, 26, 2, 1068, 0, 0), (20, 26, 1, 738, 0, 0),
+    ],
+    "interleaved-spin": [
+        (32, 66, 0, 491, 2, 1), (32, 66, 0, 491, 2, 1),
+        (10, 13, 2, 990, 0, 0), (10, 13, 0, 412, 0, 0),
+    ],
+}
+
+# In the frictionless scenes the upper pair (T) reports between the left
+# and right floor triangles (0 and 1), in both body insertion orders.
+INTERLEAVED_ORDER = {
+    "interleaved": {54: "00TTT1"},
+    "interleaved-spin": {54: "0TTT1", 55: "0TT1"},
 }
 
 # Delaying the top triangle lets the floor manifolds form first. Each scene
@@ -202,20 +217,24 @@ def check_mixed_floor(rows, scene, gravity, spin, late):
 
 
 def check_stack(rows, mode, scene):
-    gravity = 9.81 if "gravity" in mode else 0
+    interleaved = mode in INTERLEAVED_ORDER
+    gravity = 9.81 if "gravity" in mode or interleaved else 0
     spin = mode.endswith("-spin")
     mixed = mode.startswith("mixed")
     late = mode.startswith("mixed-late")
     assert abs(rows[0][15] - (0.5 if spin else 0)) < 1e-15 and rows[0][15] == -rows[0][28]
     for i, column in enumerate((5, 18), 1):
-        initial = 0.5 if late and i == 2 else i * 3 / 32
+        initial = 0.5 if (late or interleaved) and i == 2 else i * 3 / 32
         for n, row in enumerate(rows, 1):
             if i - 1 in row[31::12]:
                 break
             z = initial - i * n * 0.375 / 256 - gravity * n * (n + 1) / (2 * 256**2)
             assert abs(row[column] - z) < 1e-15, (scene, n, "free flight")
+            if interleaved:
+                assert row[column - 2] == 5 * n / 256 and row[column + 5] == 5, (scene, n, "forward motion")
 
     together = []
+    crossing = INTERLEAVED_ORDER[mode] if interleaved and scene < 2 else {}
     floor_first, switch = LATE_ORDER[mode][scene] if late and gravity else ((), None)
     loaded = 0
     mid_v, top_v = -0.375, -0.75
@@ -223,10 +242,17 @@ def check_stack(rows, mode, scene):
         # Each floor triangle contributes a separate four-point manifold.
         pairs = list(zip(row[31::12], row[32::12]))
         upper, lower = pairs.count((1, 2)), pairs.count((0, 1))
-        assert upper <= 4 and lower <= (8 if mixed else 4), (scene, step, "stack manifold size")
+        assert upper <= 4 and lower <= (8 if mixed or interleaved else 4), (scene, step, "stack manifold size")
         expected = [(1, 2)] * upper + [(0, 1)] * lower
         if step in floor_first:
             expected.reverse()
+        if step in crossing:
+            # The vertical seam at X = 1.5 separates the floor witnesses.
+            order = crossing[step]
+            expected = [(1, 2) if c == "T" else (0, 1) for c in order]
+            for c, x in zip(order, row[34::12]):
+                if c != "T":
+                    assert (x < 1.5 if c == "0" else x > 1.5), (scene, step, "floor triangle order")
         assert pairs == expected, (scene, step, "stack dispatch order")
         if upper and lower:
             together.append(step)
@@ -235,9 +261,15 @@ def check_stack(rows, mode, scene):
         top_impulse = 2 * (row[25] - top_v + gravity / 256)
         floor_impulse = top_impulse + 2 * (row[12] - mid_v + gravity / 256)
         mid_v, top_v = row[12], row[25]
-        for hits, impulse in ((upper, top_impulse), (lower, floor_impulse)):
-            assert impulse >= -1e-9 and (hits or abs(impulse) < 1e-9), (scene, step, "vertical impulse")
-        loaded += min(top_impulse, floor_impulse) > 1e-9
+        assert top_impulse >= -1e-9 and (upper or abs(top_impulse) < 1e-9), (scene, step, "upper impulse")
+        if interleaved and not spin and scene >= 2 and step == 214:
+            # The middle body catches the underside of the outer floor edge.
+            # Opposing floor normals produce a downward net impulse.
+            assert lower == 2 and row[42] < -0.95 and row[54] == 1
+            assert row[34] > 1.99 and row[36] < 0 and floor_impulse < -11
+        else:
+            assert floor_impulse >= -1e-9 and (lower or abs(floor_impulse) < 1e-9), (scene, step, "floor impulse")
+        loaded += min(abs(top_impulse), abs(floor_impulse)) > 1e-9
 
     floor_hits = 4 if mixed and not spin else 3
     if late:
@@ -246,7 +278,12 @@ def check_stack(rows, mode, scene):
         assert rows[top_step][31::12].count(1) == 3, (scene, "first upper impact")
     if gravity:
         assert rows[13][31::12] == [0] * floor_hits
-        if late:
+        if interleaved:
+            assert together == list(crossing), (scene, "interleaved steps")
+            first = 54 if scene < 2 else 38
+            assert not any(1 in row[31::12] for row in rows[:first]), (scene, "early upper impact")
+            assert rows[first][31::12].count(1) == (2 if spin and scene >= 2 else 3)
+        elif late:
             assert together[:len(floor_first) + 1] == [*floor_first, switch], (scene, "pair order change")
         else:
             assert together and together[0] == (17 if spin or mixed else 18), (scene, "first joint solve")
@@ -396,7 +433,7 @@ def compare(folder, mode):
         max_hits = 12 if "floor" in mode else 8
         expected = [counts[:3] for counts in TRIO_COUNTS[mode]]
     elif mode in STACK_COUNTS:
-        max_hits = 12 if mode.startswith("mixed") else 8
+        max_hits = 12 if mode.startswith("mixed") or mode in INTERLEAVED_ORDER else 8
         expected = [counts[:3] for counts in STACK_COUNTS[mode]]
     elif mode in IMPACT_SOLVES:
         max_hits = 16 if mode.startswith("plates") else 4
@@ -513,6 +550,7 @@ def compare(folder, mode):
         "stack": 22, "stack-spin": 22, "stack-gravity": 13, "stack-gravity-spin": 13,
         "mixed": 22, "mixed-spin": 22, "mixed-gravity": 13, "mixed-gravity-spin": 13,
         "mixed-late": 22, "mixed-late-spin": 22, "mixed-late-gravity": 13, "mixed-late-gravity-spin": 13,
+        "interleaved": 13, "interleaved-spin": 13,
         "trio-floor": 20, "trio-floor-spin": 20,
     }.get(mode, 22 if mode in IMPACT_SOLVES or mode in TRIO_COUNTS else 29)
     for scene, target in enumerate(expected):
@@ -719,6 +757,8 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
     for name, help_text in [
+        ("interleaved", "check upper impacts between contacts on opposite sides of the floor seam"),
+        ("interleaved-spin", "check interleaved seam contacts with opposing spins"),
         ("mixed-late", "delay the upper impact above a split floor"),
         ("mixed-late-spin", "delay the upper spinning triangle above a split floor"),
         ("mixed-late-gravity", "drop the top triangle from 0.5 m above the split floor"),

@@ -23,6 +23,16 @@ pub(crate) struct ChildHistory {
     pub(crate) order: Vec<u8>,
     pub(crate) manifolds: [ContactManifold; 4],
 }
+impl ChildHistory {
+    // Compact IDs used by the dispatcher for one- and two-face meshes.
+    pub(crate) fn child_ids(&self) -> impl Iterator<Item = u8> + '_ {
+        self.order.iter().copied().chain(
+            self.single
+                .iter()
+                .filter_map(|(id, _)| u8::try_from(*id).ok()),
+        )
+    }
+}
 mod mesh;
 mod pair;
 mod scalar;

@@ -6,7 +6,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const trio = /^--trio(-late|-floor)?(-spin)?$/.exec(process.argv[3]);
-const mixed = /^--mixed(?:-late)?(-gravity)?(-spin)?$/.exec(process.argv[3]);
+const interleaved = /^--interleaved(-spin)?$/.exec(process.argv[3]);
+const mixedMode = interleaved ? "--mixed-late-gravity" + (interleaved[1] ?? "") : process.argv[3];
+const mixed = /^--mixed(?:-late)?(-gravity)?(-spin)?$/.exec(mixedMode);
 const lateMixed = mixed && mixed[0].startsWith("--mixed-late");
 const stack = trio ?? mixed ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
 const plates = /^--plates(-offset)?(-spin)?$/.exec(process.argv[3]);
@@ -88,9 +90,11 @@ if (impact) {
     moving.position = [plates?.[1] ? 0.125 : 0, 0, 1 / 16];
 }
 if (stack) {
+    const points = interleaved
+        ? [[-2, 0, 0], [1.5, -2, 0], [1.5, 2, 0], [2, 0, 0]]
+        : [[-1.25, -0.625, 0], [1.25, -0.625, 0], [-1.25, 0.625, 0], [1.25, 0.625, 0]];
     floor.mesh = mixed
-        ? mesh([[-1.25, -0.625, 0], [1.25, -0.625, 0], [-1.25, 0.625, 0], [1.25, 0.625, 0]],
-            [[0, 1, 2], [1, 3, 2]])
+        ? mesh(points, [[0, 1, 2], [1, 3, 2]])
         : mesh([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]);
     const height = trio?.[1] === "-late" ? 0.1875 + 1 / 32 : 0.1875;
     moving.position = [0, 0, lateMixed ? 0.5 : height];
@@ -146,6 +150,7 @@ if (trio) {
         floors.push({ fixed: true, position: [0, 0, -0.09375], mesh: support });
     }
 }
+const stackRestarts = interleaved ? [45, 50, 54, 100] : trio ? [10, 45, 125] : [10, lateMixed ? 45 : 22, 100];
 const rows = [];
 for (const friction of [0, 0.5]) {
     for (const reverse of [0, 1]) {
@@ -167,7 +172,7 @@ for (const friction of [0, 0.5]) {
             world.setInertia(id, [1, 1, 1]);
             if (stack) {
                 const level = moverIds.indexOf(id) + (trio ? 0 : 1);
-                world.setVelocity(id, [0, 0, -level * 0.375]);
+                world.setVelocity(id, [interleaved ? 5 : 0, 0, -level * 0.375]);
                 if (level && stack[2]) world.setAngularVelocity(id, [0, 0, level === 1 ? 0.5 : -0.5]);
             } else if (impact) {
                 const sign = id === ground[0] ? 1 : -1;
@@ -188,8 +193,7 @@ for (const friction of [0, 0.5]) {
         }
         let touched = false;
         for (let step = 0; step < 256; step++) {
-            if (trio && (step === 10 || step === 45 || step === 125)) world.restore(world.checkpoint());
-            if (stack && !trio && (step === 10 || step === (lateMixed ? 45 : 22) || step === 100)) world.restore(world.checkpoint());
+            if (stack && stackRestarts.includes(step)) world.restore(world.checkpoint());
             if (impact && (step === 22 || step === 23 || step === 100)) world.restore(world.checkpoint());
             if ((dual || fanBodies) && (step === (crossing ? 12 : 24) || step === 100)) world.restore(world.checkpoint());
             if (step === 248 && splitFloor?.[1] === "offset") world.restore(world.checkpoint());

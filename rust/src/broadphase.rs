@@ -25,6 +25,8 @@ pub(crate) struct Sweep {
     pairs: Vec<(usize, usize)>,
     pub(crate) mesh_order: Vec<(usize, usize)>,
     pub(crate) dispatch_order: Vec<(usize, usize)>,
+    pub(crate) manifold_order: Vec<((usize, usize), u8)>,
+    trial_manifolds: Vec<((usize, usize), u8)>,
     trial_dispatch: Vec<(usize, usize)>,
     trial_order: Vec<(usize, usize)>,
     pub(crate) mesh_tree: Option<MeshTree>,
@@ -46,6 +48,7 @@ impl Sweep {
         self.pairs.clear();
         self.trial_order.clear();
         self.trial_dispatch.clear();
+        self.trial_manifolds.clear();
         self.trial_tree = None;
         let mut bounds = Aabb::default();
         let mut vertices_left = 1usize << 24;
@@ -300,16 +303,16 @@ impl Sweep {
         Some(())
     }
 
-    // Bullet allocates a direct triangle manifold when its proxies
-    // overlap. A compound has no manifold until a child pair is active.
-    // Keep this order separate from the broadphase cache, including
-    // slots without witnesses. Preserve child order within each pair.
+    // The global dispatcher can interleave faces of a compound with
+    // another body pair. A slot exists even if it reports no witnesses.
     pub(crate) fn order_manifolds(
         &mut self,
         bodies: &[Body],
         hits: &mut [crate::physics::Hit],
-        active: impl Fn((usize, usize)) -> bool,
+        children: &[u8],
+        active: &std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>,
     ) {
+        use std::collections::{BTreeMap, BTreeSet};
         let compound = |id: usize| {
             bodies[id]
                 .mesh
@@ -319,36 +322,81 @@ impl Sweep {
         if self.trial_tree.is_none() || !(0..bodies.len()).any(compound) {
             return;
         }
-        let key = |a: usize, b: usize| (a.min(b), a.max(b));
-        let mut live = std::collections::BTreeSet::new();
-        for &(a, b) in &self.trial_order {
-            if !(compound(a) || compound(b)) || active(key(a, b)) {
-                live.insert((a, b));
+        let slots = &mut self.trial_manifolds;
+        slots.extend_from_slice(&self.manifold_order);
+        let mut indices: BTreeMap<_, _> = slots
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, slot)| (slot, i))
+            .collect();
+        let mut stale: BTreeSet<_> = indices.keys().copied().collect();
+        // Older MD01 checkpoints store only body-pair order. Expand
+        // surviving pairs in that order before adding newly active pairs.
+        let proxies: BTreeSet<_> = if slots.is_empty() && !self.dispatch_order.is_empty() {
+            self.trial_order.iter().copied().collect()
+        } else {
+            BTreeSet::new()
+        };
+        let legacy = self.dispatch_order.iter().filter(|p| proxies.contains(p));
+        for &pair @ (a, b) in legacy.chain(&self.trial_order) {
+            let mut allocate = |id| {
+                let slot = (pair, id);
+                stale.remove(&slot);
+                indices.entry(slot).or_insert_with(|| {
+                    slots.push(slot);
+                    slots.len() - 1
+                });
+            };
+            if !(compound(a) || compound(b)) {
+                allocate(0);
+            } else if let Some(history) = active.get(&(a.min(b), a.max(b))) {
+                history.child_ids().for_each(allocate);
             }
         }
-        let slots = &mut self.trial_dispatch;
-        slots.extend_from_slice(&self.dispatch_order);
-        // A released manifold is replaced by the last live slot.
-        let mut i = 0;
-        while i < slots.len() {
-            if live.remove(&slots[i]) {
-                i += 1;
-            } else {
-                slots.swap_remove(i);
+        // Compound vs triangle releases stale children in face ID order
+        // after allocation. Bullet fills each hole from the last slot.
+        for &pair in &self.dispatch_order {
+            for slot in stale.range((pair, 0)..=(pair, u8::MAX)) {
+                if let Some(i) = indices.remove(slot) {
+                    slots.swap_remove(i);
+                    if let Some(&moved) = slots.get(i) {
+                        indices.insert(moved, i);
+                    }
+                }
             }
         }
-        slots.extend(self.trial_order.iter().filter(|p| live.contains(p)));
-        if hits.len() > 1 {
-            let ranks: std::collections::BTreeMap<_, _> = slots
+        let mut seen = BTreeSet::new();
+        self.trial_dispatch.extend(
+            slots
                 .iter()
+                .map(|&(pair, _)| pair)
+                .filter(|&p| seen.insert(p)),
+        );
+        if hits.len() > 1 {
+            let mut ranked: Vec<_> = hits
+                .iter()
+                .copied()
                 .enumerate()
-                .map(|(i, &(a, b))| (key(a, b), i))
+                .map(|(i, h)| {
+                    let pair = if bodies[h.a].fixed {
+                        (h.b, h.a)
+                    } else {
+                        (h.a, h.b)
+                    };
+                    let id = children.get(i).copied().unwrap_or(0);
+                    (indices.get(&(pair, id)).copied().unwrap_or(usize::MAX), h)
+                })
                 .collect();
-            hits.sort_by_key(|h| ranks.get(&key(h.a, h.b)).copied().unwrap_or(usize::MAX));
+            ranked.sort_by_key(|&(rank, _)| rank);
+            for (hit, (_, ordered)) in hits.iter_mut().zip(ranked) {
+                *hit = ordered;
+            }
         }
     }
 
     pub(crate) fn commit_order(&mut self) {
+        std::mem::swap(&mut self.manifold_order, &mut self.trial_manifolds);
         std::mem::swap(&mut self.dispatch_order, &mut self.trial_dispatch);
         std::mem::swap(&mut self.mesh_tree, &mut self.trial_tree);
         std::mem::swap(&mut self.mesh_order, &mut self.trial_order);

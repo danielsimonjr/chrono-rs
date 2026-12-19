@@ -542,12 +542,34 @@ change is visible at step 159.
 | `--mixed-late-gravity` | 674 | 1,410 | 102 |
 | `--mixed-late-gravity-spin` | 611 | 1,193 | 53 |
 
-These cases verify contiguous body-pair groups. Interleaved child
-manifolds from different body pairs remain outside this ordering model.
+### Interleaved floor and moving contacts
+
+The `--interleaved` and `--interleaved-spin` cases give both moving
+triangles a horizontal velocity of 5 m/s. The floor faces share an
+edge at x = 1.5 m. The upper triangle starts at z = 0.5 m. In the
+frictionless run without spin, the first floor face gets a slot at
+step 32, the moving pair at 46 and the second floor face at 48.
+At step 54, two contacts on the first floor face precede the three
+moving-pair contacts. One contact on the second floor face follows
+them. Grouping by body pair would change the solver row order.
+
+The optional `MD02` section supplements `MD01` with a body pair and child
+ID for every allocated manifold, including empty ones. Restarts before
+steps 45, 50, 54 and 100 preserve the sequence. Older checkpoints have
+only pair order, so they cannot recover prior interleaving. The two
+replays exercise six interleaved steps across both insertion orders.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--interleaved` | 126 | 252 | 3 |
+| `--interleaved-spin` | 84 | 158 | 2 |
+
+The global order currently covers systems of one- and two-face
+meshes. Interleaving with larger compounds remains unverified.
 
 ### Reproducing the mesh replays
 
-The 61 replays cover 62,464 steps and 94,920 contacts. They compare the
+The 63 replays cover 64,512 steps and 95,330 contacts. They compare the
 iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
@@ -578,7 +600,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in mixed mixed-spin mixed-gravity mixed-gravity-spin mixed-late mixed-late-spin mixed-late-gravity mixed-late-gravity-spin plates plates-spin plates-offset plates-offset-spin trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in interleaved interleaved-spin mixed mixed-spin mixed-gravity mixed-gravity-spin mixed-late mixed-late-spin mixed-late-gravity mixed-late-gravity-spin plates plates-spin plates-offset plates-offset-spin trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

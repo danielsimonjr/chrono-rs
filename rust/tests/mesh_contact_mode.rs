@@ -1776,3 +1776,38 @@ fn delayed_impact_follows_floor_until_child_manifolds_are_released() {
         world.step(1. / 256.).unwrap();
     }
 }
+
+// mesh-drop.sh --interleaved. The floor's second child is allocated
+// after the moving pair, while the first child is still active.
+#[test]
+fn moving_pair_keeps_its_slot_between_two_floor_faces_after_restart() {
+    let mut world = mixed_stack(-9.81 * Vec3::Z, 0.5);
+    let vertices = vec![
+        -2. * Vec3::X,
+        Vec3::new(1.5, -2., 0.),
+        Vec3::new(1.5, 2., 0.),
+        2. * Vec3::X,
+    ];
+    let mesh = TriangleMesh::new(vertices, vec![[0, 1, 2], [1, 3, 2]]).unwrap();
+    world.body_mut(0).unwrap().mesh = Some(CollisionMesh::new(mesh).unwrap());
+    for id in [1, 2] {
+        world.body_mut(id).unwrap().velocity.x = 5.;
+    }
+    let dt = 1. / 256.;
+    for _ in 0..50 {
+        world.step(dt).unwrap();
+    }
+    let saved = world.checkpoint().unwrap();
+    let mut restored = System::from_checkpoint(&saved).unwrap();
+    for sim in [&mut world, &mut restored] {
+        for _ in 50..54 {
+            sim.step(dt).unwrap();
+        }
+        let ids: Vec<_> = sim.contacts().unwrap().iter().map(|h| h.b).collect();
+        assert_eq!(ids, [0, 0, 1, 1, 1, 0]);
+        sim.step(dt).unwrap();
+        let impulse = sim.contact_load(1).unwrap().force.z * dt;
+        assert!((impulse - 0.09349540710456328).abs() < 1e-10);
+    }
+    assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}

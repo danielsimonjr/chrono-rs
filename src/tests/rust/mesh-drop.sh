@@ -44,6 +44,8 @@
 # stack cases with a fixed two-face floor. One vertex starts over its diagonal.
 # --mixed-late, --mixed-late-spin, --mixed-late-gravity and --mixed-late-gravity-spin
 # start the upper triangle at Z=0.5 m so the lower pair collides first.
+# --interleaved and --interleaved-spin launch both triangles at 5 m/s along X
+# under gravity. They cross a floor seam as the upper triangle hits the middle one.
 # --trio and --trio-spin release the stationary base of the zero-gravity stack.
 # --trio-late and --trio-late-spin raise the top triangle by 1/32 m.
 # --trio-floor and --trio-floor-spin drop all three onto a larger fixed triangle.
@@ -57,7 +59,7 @@
 # hit with zero-based moving and floor indices, independent of insertion order.
 # The --impact and --plates variants record lower and upper states and prefix
 # hits with their indices 0,1. Points and normals always run from lower to upper.
-# The --stack and --mixed variants record middle and top states, then prefix
+# The --stack, --mixed and --interleaved variants record middle and top states and prefix
 # hits with 0,1 for floor to middle or 1,2 for middle to top in either insertion order.
 # Trio runs record all three moving states from bottom to top. Hit IDs count
 # from the lowest triangle, including the fixed floor when present.
@@ -75,6 +77,7 @@ modes+='|plates|plates-spin|plates-offset|plates-offset-spin'
 modes+='|stack|stack-spin|stack-gravity|stack-gravity-spin'
 modes+='|mixed|mixed-spin|mixed-gravity|mixed-gravity-spin'
 modes+='|mixed-late|mixed-late-spin|mixed-late-gravity|mixed-late-gravity-spin'
+modes+='|interleaved|interleaved-spin'
 modes+='|trio|trio-spin|trio-late|trio-late-spin|trio-floor|trio-floor-spin'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
     echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
@@ -207,7 +210,8 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool trio_late = mode == "--trio-late" || mode == "--trio-late-spin";
     const bool trio_floor = mode == "--trio-floor" || mode == "--trio-floor-spin";
     const bool trio = trio_floor || trio_late || mode == "--trio" || mode == "--trio-spin";
-    const bool late_gravity = mode == "--mixed-late-gravity" || mode == "--mixed-late-gravity-spin";
+    const bool interleaved = mode == "--interleaved" || mode == "--interleaved-spin";
+    const bool late_gravity = interleaved || mode == "--mixed-late-gravity" || mode == "--mixed-late-gravity-spin";
     const bool mixed_late = late_gravity || mode == "--mixed-late" || mode == "--mixed-late-spin";
     const bool mixed_gravity = late_gravity || mode == "--mixed-gravity" || mode == "--mixed-gravity-spin";
     const bool mixed = mixed_late || mixed_gravity || mode == "--mixed" || mode == "--mixed-spin";
@@ -219,6 +223,7 @@ void run(double friction, bool reverse, std::string_view mode) {
                       mode == "--stack-spin" || mode == "--stack-gravity-spin" ||
                       mode == "--mixed-spin" || mode == "--mixed-gravity-spin" ||
                       mode == "--mixed-late-spin" || mode == "--mixed-late-gravity-spin" ||
+                      mode == "--interleaved-spin" ||
                       mode == "--trio-spin" || mode == "--trio-late-spin" || mode == "--trio-floor-spin";
     const bool seam = !mode.empty() && !dual && !impact && !stack;
     const bool crossing = crossing_plate || crossing_fan || mode == "--crossing";
@@ -242,7 +247,10 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool offset_floor = mode == "--offset-floor" || mode == "--offset-reversed";
     const bool raised = mode == "--raised-floor" || mode == "--raised-reversed";
     if (mixed) {
-        ground->GetCoordsVertices() = {{-1.25, -0.625, 0}, {1.25, -0.625, 0}, {-1.25, 0.625, 0}, {1.25, 0.625, 0}};
+        if (interleaved)
+            ground->GetCoordsVertices() = {{-2, 0, 0}, {1.5, -2, 0}, {1.5, 2, 0}, {2, 0, 0}};
+        else
+            ground->GetCoordsVertices() = {{-1.25, -0.625, 0}, {1.25, -0.625, 0}, {-1.25, 0.625, 0}, {1.25, 0.625, 0}};
         ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
     } else if (stack) {
         ground->AddTriangle({-1, -0.5, 0}, {1, -0.5, 0}, {0, 1, 0});
@@ -329,9 +337,10 @@ void run(double friction, bool reverse, std::string_view mode) {
     if (stack) {
         auto middle = std::make_shared<ChTriangleMeshConnected>();
         middle->AddTriangle({-0.5, -0.25, 0}, {0.5, -0.25, 0}, {0, 0.5, 0});
-        upper.push_back(make_mover(middle, {0, 0, 0.09375}, {0, 0, -0.375}));
+        const double vx = interleaved ? 5. : 0.;
         const double top_z = mixed_late ? 0.5 : (trio_late ? 0.21875 : 0.1875);
-        upper.push_back(make_mover(plate, {0, 0, top_z}, {0, 0, -0.75}));
+        upper.push_back(make_mover(middle, {0, 0, 0.09375}, {vx, 0, -0.375}));
+        upper.push_back(make_mover(plate, {0, 0, top_z}, {vx, 0, -0.75}));
         if (spin) {
             upper[0]->SetAngVelParent({0, 0, 0.5});
             upper[1]->SetAngVelParent({0, 0, -0.5});
@@ -462,6 +471,7 @@ int main(int argc, char** argv) {
         mode != "--mixed" && mode != "--mixed-spin" && mode != "--mixed-gravity" && mode != "--mixed-gravity-spin" &&
         mode != "--mixed-late" && mode != "--mixed-late-spin" &&
         mode != "--mixed-late-gravity" && mode != "--mixed-late-gravity-spin" &&
+        mode != "--interleaved" && mode != "--interleaved-spin" &&
         mode != "--trio" && mode != "--trio-spin" && mode != "--trio-late" && mode != "--trio-late-spin" &&
         mode != "--trio-floor" && mode != "--trio-floor-spin" &&
         mode != "--dual" && mode != "--dual-late" && mode != "--dual-split" && mode != "--dual-split-late" &&
