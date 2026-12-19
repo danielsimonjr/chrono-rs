@@ -117,8 +117,17 @@ impl Primitive {
         Some((core, margin))
     }
 
-    // Chrono registers no custom box-cylinder or cylinder-cylinder
-    // algorithm. Bullet retains up to four points between GJK calls.
+    // ChCollisionModelBullet::Populate sets the sphere's reporting
+    // margin to its radius and caps the NSC capsule safe margin.
+    fn report_margin(self, rounding: f32) -> f64 {
+        f64::from(match self {
+            Self::Capsule(c) => (0.2 * c.radius().min(c.height() * 0.5)).min(0.01) as f32,
+            Self::Sphere(s) => s.radius() as f32,
+            _ => rounding,
+        })
+    }
+
+    // Bullet retains up to four points between direct convex queries.
     pub(crate) fn scalar_direct(
         self,
         other: Self,
@@ -136,19 +145,15 @@ impl Primitive {
         }
         let [ea, eb] = envelopes.map(|x| x as f32);
         let [ma, mb] = margins.map(|x| x as f32);
-        let full = [ma + ea, mb + eb];
+        let (left, left_margin) = self.scalar_core(ea, ma)?;
+        let (right, right_margin) = other.scalar_core(eb, mb)?;
+        let cores = [left, right];
+        let full = [left_margin, right_margin];
         let threshold = 0.3 * full[0].min(full[1]);
         let limit = full[0] + full[1] + threshold;
         if !(limit * limit).is_finite() {
             return None;
         }
-        if ![self, other]
-            .iter()
-            .all(|s| matches!(s, Self::Cuboid(_) | Self::Cylinder(_)))
-        {
-            return None;
-        }
-        let cores = [self.scalar_core(ea, ma)?.0, other.scalar_core(eb, mb)?.0];
         let [a, b] = frames;
         for frame in frames {
             if !Transform::new(frame)?.origin.widened().is_finite() {
@@ -161,11 +166,19 @@ impl Primitive {
             [Core::Box(ha), Core::Box(hb)] => {
                 crate::geometry::box_detector::detect(frames, [ha, hb], full)?
             }
-            _ => {
+            // The dedicated sphere-box algorithm and Chrono's
+            // sphere-cylinder override are disabled in the vendored build.
+            [Core::Cylinder { .. }, _]
+            | [_, Core::Cylinder { .. }]
+            | [Core::Box(_), Core::Sphere]
+            | [Core::Sphere, Core::Box(_)] => {
                 crate::geometry::separated::detect_pair(cores, frames, full, true, threshold, true)
                     .into_iter()
                     .collect()
             }
+            // Sphere-sphere, capsule-sphere, capsule-capsule and
+            // capsule-box have their own specialized algorithms.
+            _ => return None,
         };
         for hit in candidates {
             if hit.distance > f64::from(threshold) {
@@ -181,7 +194,7 @@ impl Primitive {
             )?;
         }
         let mut contacts = Vec::new();
-        let report_margin = f64::from(ma) + f64::from(mb);
+        let report_margin = self.report_margin(ma) + other.report_margin(mb);
         for (n, hit) in next.report_pair(a, b, f64::from(threshold), report_margin)? {
             let normal = -n * n.norm_squared().sqrt().recip();
             contacts.push(Contact {
@@ -239,14 +252,7 @@ impl CollisionMesh {
         let mesh_margin = sweep + em;
         let (core, primitive_margin) = shape.scalar_core(ep, rounding)?;
         let threshold = 0.3 * mesh_margin.min(primitive_margin);
-        // ChCollisionModelBullet::Populate sets the sphere's reporting
-        // margin to its radius and caps the NSC capsule safe margin.
-        let safe = match shape {
-            Primitive::Capsule(c) => (0.2 * c.radius().min(c.height() * 0.5)).min(0.01) as f32,
-            Primitive::Sphere(s) => s.radius() as f32,
-            _ => rounding,
-        };
-        let report_margin = f64::from(sweep) + f64::from(safe);
+        let report_margin = f64::from(sweep) + shape.report_margin(rounding);
         let limit = mesh_margin + primitive_margin + threshold;
         let mesh = Transform::new(mesh_frame)?;
         let primitive = Transform::new(primitive_frame)?;
@@ -461,6 +467,84 @@ mod tests {
                 .is_none());
             assert_eq!(cache, original);
         }
+    }
+
+    #[test]
+    fn direct_rounded_gjk_pairs_keep_physical_witnesses_in_either_order() {
+        let [block, cylinder] = box_and_cylinder();
+        let sphere = Primitive::Sphere(crate::geometry::Sphere::new(0.25).unwrap());
+        let capsule = Primitive::Capsule(crate::geometry::Capsule::new(0.25, 0.5).unwrap());
+        for (base, height, shape, extent) in [
+            (block, 0.1875, sphere, 0.25),
+            (cylinder, 0.25, sphere, 0.25),
+            (cylinder, 0.25, capsule, 0.5),
+        ] {
+            for reverse in [false, true] {
+                let mut pair = [base, shape];
+                let mut frames = [
+                    Frame::IDENTITY,
+                    Frame::new(Vec3::Z * (height + extent - 1. / 64.), Quat::IDENTITY),
+                ];
+                let mut envelopes = [1. / 64., 1. / 128.];
+                let mut margins = [1. / 32., 0.25];
+                if reverse {
+                    pair.reverse();
+                    frames.reverse();
+                    envelopes.reverse();
+                    margins.reverse();
+                }
+                let mut cache = ContactManifold::default();
+                let query = |cache: &mut ContactManifold| {
+                    pair[0]
+                        .scalar_direct(pair[1], frames, envelopes, margins, cache)
+                        .unwrap()
+                };
+                let hits = query(&mut cache);
+                assert_eq!(hits.len(), 1);
+                let hit = hits[0];
+                let (p, q, n) = if reverse {
+                    (hit.point_b, hit.point_a, -hit.normal)
+                } else {
+                    (hit.point_a, hit.point_b, hit.normal)
+                };
+                assert!(n.z > 0.99999, "{hit:?}");
+                assert!((p.z - height).abs() < 1e-5, "{hit:?}");
+                assert!((q.z - height + 1. / 64.).abs() < 1e-5, "{hit:?}");
+                assert!((hit.depth + 1. / 64.).abs() < 1e-5, "{hit:?}");
+                assert_eq!(query(&mut cache), hits);
+                assert_eq!(cache.points().len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn direct_capsule_cylinder_uses_smaller_safe_margin_for_reporting() {
+        let capsule = Primitive::Capsule(crate::geometry::Capsule::new(0.25, 0.5).unwrap());
+        let cylinder = box_and_cylinder()[1];
+        let mut cache = ContactManifold::default();
+        // The cylinder envelope permits a Bullet breaking threshold of
+        // 0.0375 m while Chrono reports only gaps smaller than 0.01 m.
+        let query = |gap, cache: &mut ContactManifold| {
+            cylinder
+                .scalar_direct(
+                    capsule,
+                    [
+                        Frame::IDENTITY,
+                        Frame::new(Vec3::Z * (0.875 + gap), Quat::IDENTITY),
+                    ],
+                    [0.125, 0.],
+                    [0., 0.25],
+                    cache,
+                )
+                .unwrap()
+        };
+        assert!(query(1. / 64., &mut cache).is_empty());
+        assert_eq!(cache.points().len(), 1);
+        let hits = query(1. / 128., &mut cache);
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].depth - 0.125 - 1. / 128.).abs() < 1e-5);
+        assert!(query(0.1, &mut cache).is_empty());
+        assert!(cache.points().is_empty());
     }
 
     #[test]

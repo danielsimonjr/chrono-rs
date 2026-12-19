@@ -1040,8 +1040,7 @@ the capsule axis.
 
 ### Moving mesh with a sphere and a capsule
 
-The scalar BB tree accepts a sphere or capsule when every permitted
-partner is a mesh. The collision envelope expands the radius without
+The scalar BB tree accepts a sphere or capsule alongside a mesh. The collision envelope expands the radius without
 lengthening the capsule axis. For single triangles, a new contact
 requires overlapping proxy bounds. The breaking distance applies to
 retained contacts. For example, a 1/128 m axial gap with a 1/32 m mesh
@@ -1062,6 +1061,33 @@ bash src/tests/rust/mesh-rounded-repeat.sh build out/rounded
 diff -u rust/tests/mesh-rounded-repeat.csv out/rounded/rounded.csv
 bash src/tests/rust/mesh-sphere.sh build out/sphere dist-runtime
 bash src/tests/rust/mesh-capsule.sh build out/capsule dist-runtime
+```
+
+### Direct contacts with spheres and capsules
+
+In scalar BB scenes containing a mesh, the tree supports sphere–box,
+sphere–cylinder and capsule–cylinder contacts. The dispatcher keeps
+anchors in proxy order. The public contact lists the box or cylinder
+first. If both filters permit sphere–sphere, sphere–capsule,
+capsule–capsule or capsule–box contact, the scene uses approximate
+global order. Older readers can reject the new mixed proxy records.
+
+A distant four-face mesh selects the tree without touching either
+probe. The reference changes insertion order and envelopes, then
+prescribes 12 poses for each pair. The 144 calls include 30 empty
+passes and 122 contacts, including 14 positive gaps. Eight sphere–box
+passes retain two points. Both native Rust and Wasm match ordered C++
+witnesses, normals and gaps within 1e−14. For coincident sphere and
+cylinder centers the choice of normal depends on the 256-face EPA limit.
+Bullet counts the new faces before releasing the faces they replace.
+The tests restore after each call. Free motion with simultaneous mesh
+and primitive contacts remains unverified for these pairs.
+
+```sh
+bash src/tests/rust/mesh-direct-rounded.sh build out/direct-rounded
+cmp rust/tests/mesh-direct-rounded.csv out/direct-rounded/rounded.csv
+cargo test --locked --test mesh_direct_rounded
+node rust/tests/mesh_direct_rounded.mjs dist-runtime/chrono_rs.wasm
 ```
 
 ### Connected triangles against boxes

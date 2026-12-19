@@ -280,13 +280,21 @@ fn epa(pair: &Pair, seed: [Sample; 4], raw: bool) -> Option<(V, V, f32)> {
         // Walk the connected horizon in winding order. An unordered scan
         // can remove distant nearly coplanar faces and change support ties.
         let mut edges = vec![];
+        // Bullet's 256-face pool must accommodate the intermediate hull.
+        // An expanded face returns to the pool only after both recursive
+        // expansions succeed. None marks that postorder return.
+        let mut live = faces.len();
         let mut stack = vec![];
         let mut remove = vec![false; faces.len()];
         remove[faces.iter().position(|t| t.ids == f.ids)?] = true;
         for i in (0..3).rev() {
-            stack.push((f.ids[i], f.ids[(i + 1) % 3]))
+            stack.push(Some((f.ids[i], f.ids[(i + 1) % 3])))
         }
-        while let Some((a, b)) = stack.pop() {
+        while let Some(entry) = stack.pop() {
+            let Some((a, b)) = entry else {
+                live -= 1;
+                continue;
+            };
             let (k, t) = faces.iter().enumerate().find(|(_, t)| {
                 t.ids
                     .iter()
@@ -297,19 +305,24 @@ fn epa(pair: &Pair, seed: [Sample; 4], raw: bool) -> Option<(V, V, f32)> {
                 return Some(result());
             }
             if t.n.dot(s.p) - t.d < -PLANE_EPS {
+                if raw && live == 256 {
+                    return Some(result());
+                }
+                live += 1;
                 edges.push((a, b));
                 continue;
             }
             remove[k] = true;
             let c = *t.ids.iter().find(|&&q| q != a && q != b)?;
-            stack.push((c, b));
-            stack.push((a, c));
+            stack.push(None);
+            stack.push(Some((c, b)));
+            stack.push(Some((a, c)));
         }
         let mut remove = remove.into_iter();
         faces.retain(|_| remove.next() == Some(false));
         let k = v.len();
 
-        if edges.len() < 3 || (raw && faces.len() + edges.len() > 256) {
+        if edges.len() < 3 {
             return raw.then(result);
         }
         for (a, b) in edges {

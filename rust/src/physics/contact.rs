@@ -67,27 +67,30 @@ impl Body {
         }
     }
 
-    // A sphere centered at the COM needs no rotation for each neighbor.
-    pub(crate) fn primitive(&self) -> Option<(Primitive, Frame)> {
-        let shape = if let Some(s) = self.cuboid {
+    fn primitive_shape(&self) -> Option<Primitive> {
+        Some(if let Some(s) = self.cuboid {
             Primitive::Cuboid(s)
         } else if let Some(s) = self.capsule {
             Primitive::Capsule(s)
         } else if let Some(s) = self.cylinder {
             Primitive::Cylinder(s)
         } else {
-            let sphere = Primitive::Sphere(Sphere::new(self.radius)?);
-            if self.reference_to_com.position == Vec3::ZERO {
-                return Some((
-                    sphere,
-                    Frame {
-                        position: self.position,
-                        ..Frame::IDENTITY
-                    },
-                ));
-            }
-            sphere
-        };
+            Primitive::Sphere(Sphere::new(self.radius)?)
+        })
+    }
+
+    pub(crate) fn primitive(&self) -> Option<(Primitive, Frame)> {
+        let shape = self.primitive_shape()?;
+        // A sphere centered at the COM needs no rotation for each neighbor.
+        if matches!(shape, Primitive::Sphere(_)) && self.reference_to_com.position == Vec3::ZERO {
+            return Some((
+                shape,
+                Frame {
+                    position: self.position,
+                    ..Frame::IDENTITY
+                },
+            ));
+        }
         Some((shape, self.collision_frame()))
     }
 }
@@ -363,8 +366,8 @@ pub(super) fn detect(
             } else {
                 (j, i)
             };
-            let (first, fa) = bodies[a].primitive().ok_or(Error::InvalidBody)?;
-            let (second, fb) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
+            let first = bodies[a].primitive_shape().ok_or(Error::InvalidBody)?;
+            let second = bodies[b].primitive_shape().ok_or(Error::InvalidBody)?;
             let key = (a.min(b), a.max(b));
             let mut direct = previous
                 .get(&key)
@@ -374,7 +377,7 @@ pub(super) fn detect(
             let contacts = first
                 .scalar_direct(
                     second,
-                    [fa, fb],
+                    [bodies[a].collision_frame(), bodies[b].collision_frame()],
                     [envelope(a), envelope(b)],
                     [bodies[a].scalar_margin(), bodies[b].scalar_margin()],
                     &mut direct,
@@ -391,8 +394,15 @@ pub(super) fn detect(
             }
             if !(bodies[a].fixed && bodies[b].fixed) {
                 // A filter edit can reverse proxy order without changing
-                // the public cylinder-first, then lower-ID convention.
-                let swap = (bodies[a].cylinder.is_none(), a) > (bodies[b].cylinder.is_none(), b);
+                // the public cylinder, box, capsule, sphere ordering.
+                let rank = |id: usize| {
+                    (
+                        bodies[id].cylinder.is_none(),
+                        bodies[id].cuboid.is_none(),
+                        id,
+                    )
+                };
+                let swap = rank(a) > rank(b);
                 hits.extend(contacts.into_iter().map(|mut contact| {
                     if swap {
                         std::mem::swap(&mut contact.point_a, &mut contact.point_b);

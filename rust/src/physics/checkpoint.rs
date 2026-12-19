@@ -517,7 +517,7 @@ fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) 
 // (moving, fixed). MP02 adds (higher ID, lower ID) when both move. MP03
 // supports two faces, and MP04 carries pairs with larger meshes.
 // Legacy MP sections may cover a mesh subset of a larger unsupported scene.
-// A box or cylinder is a direct proxy only in a supported mixed tree.
+// A primitive pair has a direct proxy only in a supported mixed tree.
 fn valid_mesh_pair(bodies: &[Body], pair @ (a, b): (usize, usize), supported: bool) -> bool {
     let (Some(first), Some(second)) = (bodies.get(a), bodies.get(b)) else {
         return false;
@@ -4264,7 +4264,7 @@ mod tests {
     }
 
     #[test]
-    fn sphere_and_capsule_slots_require_mesh_only_filters_for_mixed_trees() {
+    fn sphere_and_capsule_slots_require_mutual_exclusion_for_mixed_trees() {
         let mut world = mixed_proxy_scene();
         world.bodies[0].mesh = Some(fan_mesh(2));
         world.bodies[1] = Body::new(1., Vec3::ZERO).unwrap();
