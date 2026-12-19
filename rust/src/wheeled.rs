@@ -5,10 +5,10 @@
 use crate::{
     antiroll::{AntirollBar, AntirollBarSpec},
     axle::{
-        DoubleAxle, DoubleSpec, GuidedAxle, GuidedSpec, LeafAxle, LeafSpec, MultiLinkAxle,
-        MultiLinkSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec, SemiAxle, SemiSpec,
-        SingleAxle, SingleSpec, SolidAxle, SolidSpec, StrutAxle, StrutSpec, ThreeLinkAxle,
-        ThreeLinkSpec, TruckAxle, TruckSpec,
+        DoubleAxle, DoubleSpec, GenericAxle, GenericSpec, GuidedAxle, GuidedSpec, LeafAxle,
+        LeafSpec, MultiLinkAxle, MultiLinkSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec,
+        SaeAxle, SaeSpec, SemiAxle, SemiSpec, SingleAxle, SingleSpec, SolidAxle, SolidSpec,
+        StrutAxle, StrutSpec, ThreeLinkAxle, ThreeLinkSpec, TruckAxle, TruckSpec,
     },
     brake::{BrakeSpec, ShaftBrake, SimpleBrakeSpec},
     chassis::{Chassis, ChassisSpec, ConnectorSpec},
@@ -76,7 +76,9 @@ pub enum SteeringSpec {
 pub enum SuspensionSpec {
     Rigid(RigidAxleSpec),
     Leaf(Box<LeafSpec>),
+    Generic(Box<GenericSpec>),
     Guided(Box<GuidedSpec>),
+    Sae(Box<SaeSpec>),
     Reduced(Box<ReducedSpec>),
     Double(Box<DoubleSpec>),
     Solid(Box<SolidSpec>),
@@ -166,7 +168,9 @@ impl Steering {
 pub enum Axle {
     Rigid(RigidAxle),
     Leaf(Box<LeafAxle>),
+    Generic(Box<GenericAxle>),
     Guided(Box<GuidedAxle>),
+    Sae(Box<SaeAxle>),
     Reduced(Box<ReducedAxle>),
     Double(Box<DoubleAxle>),
     Solid(Box<SolidAxle>),
@@ -182,9 +186,13 @@ impl Axle {
     /// Left and right bodies used by ChSuspension::GetAntirollBody.
     pub fn antiroll_supports(&self) -> Option<[usize; 2]> {
         match self {
-            Self::Rigid(_) | Self::Leaf(_) | Self::Guided(_) | Self::Solid(_) | Self::Truck(_) => {
-                None
-            }
+            Self::Rigid(_)
+            | Self::Leaf(_)
+            | Self::Guided(_)
+            | Self::Sae(_)
+            | Self::Solid(_)
+            | Self::Truck(_) => None,
+            Self::Generic(a) => a.antiroll,
             Self::Reduced(a) => Some(a.uprights),
             Self::Double(a) => Some(a.lower),
             Self::Strut(a) => Some(a.lower),
@@ -199,7 +207,9 @@ impl Axle {
         match self {
             Self::Rigid(a) => a.spindles,
             Self::Leaf(a) => a.spindles,
+            Self::Generic(a) => a.spindles,
             Self::Guided(a) => a.base.spindles,
+            Self::Sae(a) => a.base.spindles,
             Self::Reduced(a) => a.spindles,
             Self::Double(a) => a.spindles,
             Self::Strut(a) => a.spindles,
@@ -216,7 +226,9 @@ impl Axle {
         match self {
             Self::Rigid(a) => a.hubs,
             Self::Leaf(a) => a.hubs,
+            Self::Generic(a) => a.hubs,
             Self::Guided(a) => a.base.hubs,
+            Self::Sae(a) => a.base.hubs,
             Self::Reduced(a) => a.hubs,
             Self::Double(a) => a.hubs,
             Self::Strut(a) => a.hubs,
@@ -233,7 +245,9 @@ impl Axle {
         match self {
             Self::Rigid(a) => a.shafts,
             Self::Leaf(a) => a.shafts,
+            Self::Generic(a) => a.shafts,
             Self::Guided(a) => a.base.shafts,
+            Self::Sae(a) => a.base.shafts,
             Self::Reduced(a) => a.shafts,
             Self::Double(a) => a.shafts,
             Self::Strut(a) => a.shafts,
@@ -634,6 +648,12 @@ impl<B> AxleSpec<B> {
                 s.install(scene, shafts, links, body, origin, rates, link)?,
             )),
             SuspensionSpec::Truck(s) => Axle::Truck(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Generic(s) => Axle::Generic(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Sae(s) => Axle::Sae(Box::new(
                 s.install(scene, shafts, links, body, origin, rates, link)?,
             )),
             SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_) => {

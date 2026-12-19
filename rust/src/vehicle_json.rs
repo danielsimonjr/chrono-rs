@@ -16,6 +16,7 @@ enum Mode {
 
 enum Value {
     Text(String),
+    Strings([String; 2]),
     Boolean(bool),
     Number(f64),
     Object(Object),
@@ -48,6 +49,7 @@ impl Object {
 
     /// Suspension definitions mix hardpoint triples, scalar coefficients,
     /// boolean flags, line comments, force curves and rectangular shock maps.
+    /// Generic suspensions also contain component lists and sided body references.
     pub(crate) fn parse_suspension(text: &str) -> Option<Self> {
         Self::document(text, Mode::Suspension)
     }
@@ -146,6 +148,13 @@ impl Object {
         }
     }
 
+    pub(crate) fn strings(&self, key: &str) -> Option<&[String]> {
+        match self.0.get(key)? {
+            Value::Strings(pair) => Some(pair),
+            _ => None,
+        }
+    }
+
     pub(crate) fn number(&self, key: &str) -> Option<f64> {
         match self.0.get(key)? {
             Value::Number(v) => Some(*v),
@@ -192,7 +201,7 @@ impl Input<'_> {
                     Value::Vector(Vec3::new(x, y, z))
                 }
                 b'[' if matches!(self.mode, Mode::Tabulated | Mode::Suspension) => {
-                    self.array(&key)?
+                    self.array(&key, depth + 1)?
                 }
                 b'[' if self.mode == Mode::Vehicle => self.vehicle_array(depth + 1)?,
                 b't' if matches!(self.mode, Mode::Suspension | Mode::Vehicle) => {
@@ -251,13 +260,33 @@ impl Input<'_> {
         }
     }
 
-    // Choose the row type once. A table cannot mix scalars, pairs or
-    // longer rows and its entries never recurse through the object reader.
-    fn array(&mut self, key: &str) -> Option<Value> {
+    // Choose one element type per array. Only named component lists can
+    // recurse through the object reader, with the same limit as a manifest.
+    fn array(&mut self, key: &str, depth: usize) -> Option<Value> {
         self.take('[')?;
         self.space();
         if self.mode == Mode::Suspension {
             match key {
+                "Bodies" | "Joints" | "TSDAs" | "RSDAs" | "Distance Constraints" | "Primitives" => {
+                    if depth > MAX_OBJECT_DEPTH {
+                        return None;
+                    }
+                    if self.take(']').is_some() {
+                        return Some(Value::Objects(Vec::new()));
+                    }
+                    return Some(Value::Objects(self.items(|input| input.object(depth + 1))?));
+                }
+                "Rotation" => return Some(Value::Numbers(self.components::<4>()?.to_vec())),
+                "Body1" | "Body2" | "Attachment Body" | "Antiroll Body" => {
+                    let name = self.string()?;
+                    self.space();
+                    self.take(',')?;
+                    self.space();
+                    let side = self.string()?;
+                    self.space();
+                    self.take(']')?;
+                    return Some(Value::Strings([name, side]));
+                }
                 "Deformation" => return Some(Value::Numbers(self.items(Self::number)?)),
                 "Map Data" => {
                     let rows = self.items(|input| {
@@ -636,6 +665,34 @@ mod tests {
             let text = format!(r#"{{"v":[{values}]}}"#);
             assert!(Object::parse_nested(&text).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn suspension_component_arrays_are_typed_and_bounded() {
+        let text = r#"{"Joints":[{"Body1":"Chassis","Body2":["Knuckle", "Left"],"Rotation":[1,0,0,0]}],"Distance Constraints":[]}"#;
+        let root = Object::parse_suspension(text).unwrap();
+        assert!(root.objects("Distance Constraints").unwrap().is_empty());
+        let joint = &root.objects("Joints").unwrap()[0];
+        assert_eq!(joint.string("Body1"), Some("Chassis"));
+        assert_eq!(joint.strings("Body2").unwrap(), ["Knuckle", "Left"]);
+        assert_eq!(joint.numbers("Rotation").unwrap(), [1., 0., 0., 0.]);
+        assert!(Object::parse_vehicle(text).is_none());
+        for invalid in [
+            r#"{"Bodies":[{}, 0]}"#,
+            r#"{"TSDAs":[{},]}"#,
+            r#"{"RSDAs":[{"name":1,"name":2}]}"#,
+            r#"{"Primitives":[[1,2]]}"#,
+            r#"{"Rotation":[1,0,0]}"#,
+            r#"{"Body1":["A"]}"#,
+            r#"{"Body2":["A", 1]}"#,
+            r#"{"Body2":["A", "Left", "Right"]}"#,
+            r#"{"Other":[{}]}"#,
+        ] {
+            assert!(Object::parse_suspension(invalid).is_none(), "{invalid}");
+        }
+        let nested = |n| format!("{}{{}}{}", r#"{"Bodies":["#.repeat(n), "]}".repeat(n));
+        assert!(Object::parse_suspension(&nested((MAX_OBJECT_DEPTH - 1) / 2)).is_some());
+        assert!(Object::parse_suspension(&nested(MAX_OBJECT_DEPTH / 2)).is_none());
     }
 
     #[test]

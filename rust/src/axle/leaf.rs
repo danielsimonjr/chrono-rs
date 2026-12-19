@@ -78,6 +78,15 @@ pub struct ToeBar {
     pub actuated: usize,
 }
 
+// Most toe bars apply toe and camber to the knuckles. SAE applies them
+// to the spindles, and De Dion uses a spherical drag link connection.
+#[derive(Clone, Copy)]
+pub(super) enum ToeBarModel {
+    Standard,
+    DeDion,
+    Sae,
+}
+
 impl ToeBarSpec {
     fn install(
         &self,
@@ -202,7 +211,7 @@ impl LeafSpec {
             location,
             spin,
             steering,
-            false,
+            ToeBarModel::Standard,
             |mount, trial, tube| {
                 // ChLinkLock expresses translation in marker 2 (the axle tube).
                 // The guide rotates with the tube, so combined roll and heave
@@ -232,7 +241,7 @@ impl LeafSpec {
         location: Vec3,
         spin: [f64; 2],
         steering: Option<usize>,
-        spherical_draglink: bool,
+        model: ToeBarModel,
         add_guide: impl FnOnce(&Mount<'_>, &mut System, usize) -> Option<(usize, G)>,
     ) -> Option<(LeafAxle, G)> {
         if !self.valid()
@@ -263,27 +272,29 @@ impl LeafSpec {
                 * Quat::from_axis_angle(Vec3::Z, -side * self.toe)
                 * Quat::from_axis_angle(Vec3::X, -side * self.camber)
         });
+        let (knuckles, spindles) = match model {
+            ToeBarModel::Sae => ([rotation; 2], alignment),
+            ToeBarModel::Standard | ToeBarModel::DeDion => (alignment, [rotation; 2]),
+        };
         let steering = match &self.steering {
             Some(spec) => Some(spec.install(
                 &mount,
                 &mut trial,
                 support,
                 tube,
-                alignment,
-                spherical_draglink,
+                knuckles,
+                matches!(model, ToeBarModel::DeDion),
             )?),
             None => None,
         };
         let mut add_side = |i: usize, side: f64| {
             let hub = if let Some(bar) = steering {
-                // The toe-bar template aligns the knuckle and hinge, but
-                // initializes the spindle orientation parallel to the chassis.
                 let axis = alignment[i].rotate(-Vec3::Y);
                 mount.add_hub_with_axis(
                     &mut trial,
                     bar.knuckles[i],
                     side,
-                    rotation,
+                    spindles[i],
                     spin[i],
                     axis,
                 )?

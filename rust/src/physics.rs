@@ -650,6 +650,16 @@ impl System {
         Ok(id)
     }
 
+    /// Number of rotational springs installed in this system.
+    pub fn torsion_count(&self) -> usize {
+        self.torsion.len()
+    }
+
+    /// Look up a rotational spring by its insertion index.
+    pub fn torsion(&self, id: usize) -> Option<&crate::links::Link> {
+        self.torsion.get(id)
+    }
+
     /// Add a rotational spring with its rest angle at the current pose.
     /// The axis is in world space. Positive preload acts on the second body.
     pub fn add_torsion(

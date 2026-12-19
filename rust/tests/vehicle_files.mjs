@@ -12,7 +12,7 @@ const root = "data/vehicle";
 const engines = [], transmissions = [], brakes = [], wheels = [], tires = [], suspensions = [];
 const racks = [], pitmanArms = [], wishbones = [], doubleWishbones = [];
 const struts = [], multiLinks = [], singleWishbones = [], leafAxles = [], guidedAxles = [];
-const solidAxles = [], truckAxles = [];
+const solidAxles = [], truckAxles = [], saeAxles = [], genericAxles = [], primaxxAxles = [];
 const guidedTemplate = /^(?:ToeBar)?(?:PushPipe|RigidPanhard|DeDion)Axle$/;
 const chassisFiles = [], rotaryArms = [], threeLinks = [], semiArms = [], antirollBars = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
@@ -26,6 +26,9 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (template === "RotaryArm") rotaryArms.push(part);
     if (template === "SemiTrailingArm") semiArms.push(part);
     if (["ToeBarLeafspringAxle", "LeafspringAxle"].includes(template)) leafAxles.push(part);
+    if (["SAEToeBarLeafspringAxle", "SAELeafspringAxle"].includes(template)) saeAxles.push(part);
+    if (template === "GenericWheeledSuspension") genericAxles.push(part);
+    if (template === "HendricksonPRIMAXX") primaxxAxles.push(part);
     if (guidedTemplate.test(template)) guidedAxles.push(part);
     if (template === "SolidAxle") solidAxles.push(part);
     if (["SolidThreeLinkAxle", "SolidBellcrankThreeLinkAxle"].includes(template)) truckAxles.push(part);
@@ -49,6 +52,8 @@ assert.ok(rotaryArms.length >= 9 && threeLinks.length >= 3 && antirollBars.lengt
 assert.ok(doubleWishbones.length >= 18);
 assert.ok(struts.length >= 1 && multiLinks.length >= 3 && singleWishbones.length >= 1);
 assert.ok(leafAxles.length >= 8);
+assert.equal(new Set(saeAxles.map(a => a.template)).size, 2);
+assert.ok(genericAxles.length >= 2 && primaxxAxles.length >= 1);
 assert.ok(solidAxles.some(a => a.file === join("generic", "suspension", "SolidAxle.json")));
 assert.ok(truckAxles.length >= 9);
 assert.equal(new Set(guidedAxles.map(a => a.template)).size, 6);
@@ -91,11 +96,13 @@ assert.ok(contactCount >= 5);
 
 const gator = "gator/json/Gator_Vehicle.json";
 const bus = "citybus/vehicle/CityBus_Vehicle.json";
+const primaxx = "generic/vehicle/Vehicle_HendricksonPRIMAXX.json";
 const manifests = [
-    ...["", "_4WD", "_balanced", "_bushings", "_mapShock"].map(s => `hmmwv/vehicle/HMMWV_Vehicle${s}.json`),
+    ...["", "_4WD", "_balanced", "_bushings", "_mapShock", "_replica"].map(s => `hmmwv/vehicle/HMMWV_Vehicle${s}.json`),
     ...["DoubleWishbones", "RigidPinnedAxle", "RigidSuspension", "DoubleWishbones_ARB", "ThreeLinkIRS",
         "SemiTrailingArm", "MacPhersonStruts", "MultiLinks", "SolidAxles"].map(s => `generic/vehicle/Vehicle_${s}.json`),
-    "uaz/vehicle/UAZBUS_Vehicle.json", "uaz/vehicle/UAZ469_Vehicle.json", bus,
+    primaxx, "uaz/vehicle/UAZBUS_Vehicle.json", "uaz/vehicle/UAZ469_Vehicle.json", bus,
+    "uaz/vehicle/UAZBUS_SAEVehicle.json", "uaz/vehicle/UAZBUS_SAEVehicle_replica.json",
     "uaz/vehicle/UAZBUS_VehicleT.json", "gclass/vehicle/G500_Vehicle.json", "duro/vehicle/duro_vehicle.json",
     "VW_microbus/json/van_Vehicle.json", "articulated_chassis/ACV_Vehicle.json", gator,
     "fmi/wheeled_vehicle/Vehicle.json", "fmi/wheeled_vehicle_ptrain/Vehicle.json",
@@ -121,6 +128,9 @@ for (const file of manifests) {
     const arm = spec["Steering Subsystems"]?.[0];
     const steeringSpec = arm && part(arm["Input File"]);
     const rotary = steeringSpec?.Template === "RotaryArm";
+    const replica = file.endsWith("_replica.json");
+    const sae = file.includes("SAEVehicle");
+    const checkSteering = replica || sae || file === primaxx;
     const brakeSpecs = spec.Axles.flatMap(axle =>
         ["Left", "Right"].map(side => part(axle[side + " Brake Input File"])));
     const sim = await createShaftCoupledSystem(wasm);
@@ -129,6 +139,14 @@ for (const file of manifests) {
     world.addBody({ fixed: true });
     train.addShaft({ inertia: 1 });
     const options = {};
+    if (checkSteering) {
+        const before = sim.checkpoint();
+        for (const key of new Set(spec.Axles.map(axle => axle["Suspension Input File"]))) {
+            assert.throws(() => sim.addWheeledVehicle(text, { ...parts, [key]: "{}" }), RangeError, file);
+            assert.deepEqual(sim.checkpoint(), before, file);
+        }
+        options.spin = [1, 2, 3, 4];
+    }
     const articulated = !!spec["Rear Chassis"];
     if (articulated) {
         const before = sim.checkpoint();
@@ -206,9 +224,21 @@ for (const file of manifests) {
             assert.equal(new Set(brakes.map(brake => brake[field])).size, 4);
         }
     }
+    if (file === primaxx) {
+        for (const [i, axle] of [front, rear].entries()) {
+            checkPrimaxx(world, axle, spec.Axles[i]["Suspension Location"], file);
+        }
+    }
+    if (replica || sae) {
+        const [a, b] = spec.Axles;
+        const first = part(a["Suspension Input File"]);
+        if (replica) checkGenericAxle(world, front, first, a["Suspension Location"], file);
+        else checkSaeAxle(world, front, first, file);
+        if (sae) checkSaeAxle(world, rear, part(b["Suspension Input File"]), file);
+    }
     if (rotary) {
         const [frontSpec, rearSpec] = spec.Axles.map(a => part(a["Suspension Input File"]));
-        assert.equal(front.steering.actuated, Number(frontSpec.Knuckle["Location Draglink"][1] < 0), file);
+        if (!replica) assert.equal(front.steering.actuated, Number(frontSpec.Knuckle["Location Draglink"][1] < 0), file);
         assert.equal(rear.steering, null);
         if (guidedTemplate.test(frontSpec.Template)) {
             checkGuidance(world, front, frontSpec.Template, file);
@@ -277,13 +307,25 @@ for (const file of manifests) {
     } else {
         assert.equal(model.rearChassis, undefined);
     }
-    if (rotary) world.setSteering(steering.actuator, 0.0001);
+    if (rotary || checkSteering) world.setSteering(steering.actuator, 0.0001);
     const replay = await createShaftCoupledSystem(wasm);
     replay.restore(sim.checkpoint());
+    // Keep the PRIMAXX linkage under load after the initial steering transient.
+    const steps = file === primaxx ? 3 : 1;
     for (const system of [sim, replay]) {
         system.train.setTorque(line.drive, 10);
-        system.step(0.0001);
+        for (let i = 0; i < steps; i++) {
+            assert.doesNotThrow(() => system.step(0.0001), `${file}, step ${i + 1}`);
+        }
         assert.equal(system.spindleTorques(line).length, 2 * driven.length, file);
+    }
+    if (checkSteering) {
+        const { displacement, target } = world.steeringState(steering.actuator);
+        const pivot = steeringSpec[rotary ? "Pitman Arm" : "Revolute Joint"];
+        assert.ok(Math.abs(target + 0.0001 * pivot["Maximum Angle (deg)"] * Math.PI / 180) < 1e-12, file);
+        assert.ok(Math.abs(displacement - target) < 1e-7, file);
+        const torques = sim.spindleTorques(line);
+        assert.ok(torques.every(Number.isFinite) && torques.some(t => Math.abs(t) > 1e-6), file);
     }
     for (const [i, brake] of brakes.entries()) {
         if (brakeSpecs[i].Template === "BrakeShafts") {
@@ -709,22 +751,58 @@ function checkGuidance(world, axle, template, file) {
     assert.equal(new Set(joints).size, joints.length, file);
 }
 
-for (const { file, text, template } of [...leafAxles, ...guidedAxles]) {
+function checkSaeAxle(world, axle, spec, file) {
+    const bodies = [axle.tube, ...axle.spindles];
+    const joints = [...axle.hubs];
+    const torsions = [];
+    assert.equal(axle.guide, axle.sides[0].shackleHinge, file);
+    for (const [i, side] of axle.sides.entries()) {
+        const links = [side.shackle, ...side.leaves, ...side.clamps];
+        bodies.push(...links);
+        joints.push(side.shackleHinge, ...side.balls, ...side.leafHinges, ...side.clampHinges);
+        torsions.push(...side.vertical, ...side.lateral);
+        const y = (i ? -1 : 1) * spec.Leafspring["Location Clamp A"][1];
+        for (const id of links) assert.ok(Math.abs(world.state(id).position[1] - y) < 1e-10, file);
+        // Opposite preload moments bend the two leaf halves. Neither clamp has yaw preload.
+        for (const [j, clamp] of side.clamps.entries()) {
+            const vertical = world.torsionState(side.vertical[j]);
+            const lateral = world.torsionState(side.lateral[j]);
+            assert.deepEqual(vertical.bodies, [clamp, side.leaves[j]], file);
+            assert.deepEqual(lateral.bodies, [clamp, axle.tube], file);
+            assert.ok((j ? -1 : 1) * vertical.torques[1][1] > 0, file);
+            assert.ok(Math.hypot(...lateral.torques[1]) < 1e-12, file);
+        }
+    }
+    assert.equal(new Set(bodies).size, 13, file);
+    assert.equal(new Set(joints).size, 16, file);
+    assert.equal(new Set(torsions).size, 8, file);
+    assert.ok([...joints, ...torsions].every(id => Number.isInteger(id) && id >= 0), file);
+    // At rest the overlapping bump and rebound stops cancel each other.
+    for (const id of axle.springs) {
+        const { length, force } = world.springState(id);
+        assert.ok(Math.abs(length - spec["Auxiliary Spring"]["Free Length"]) < 1e-10, file);
+        assert.ok(Math.abs(force) < 1e-8, file);
+    }
+}
+
+for (const { file, text, template } of [...leafAxles, ...guidedAxles, ...saeAxles]) {
     const system = await createShaftCoupledSystem(wasm);
     const { world, train } = system;
     world.setJointSolver("bb");
     const chassis = world.addBody({ fixed: true });
     const link = world.addBody({ fixed: true });
-    const steered = template.startsWith("ToeBar");
+    const steered = template.includes("ToeBar");
     const guided = guidedTemplate.test(template);
-    const add = guided ? system.addGuidedAxle : system.addLeafspringAxle;
+    const sae = template.startsWith("SAE");
+    const add = sae ? system.addSaeAxle : guided ? system.addGuidedAxle : system.addLeafspringAxle;
     const spec = JSON.parse(text.replace(/\/\/.*$/gm, ""));
     const before = system.checkpoint();
     assert.throws(() => add(chassis, "{}"), RangeError);
     assert.throws(() => add(chassis, text, undefined, [0, NaN]), RangeError);
-    if (guided) {
+    if (sae || guided) {
         const bad = structuredClone(spec);
-        delete bad[template.endsWith("DeDionAxle") ? "Watt Mechanism" : "Panhard Rod"];
+        if (sae) delete bad.Leafspring["Half Clamp"];
+        else delete bad[template.endsWith("DeDionAxle") ? "Watt Mechanism" : "Panhard Rod"];
         assert.throws(() => add(chassis, JSON.stringify(bad)), RangeError, file);
         assert.throws(() => system.addLeafspringAxle(chassis, text), RangeError, file);
     }
@@ -734,6 +812,7 @@ for (const { file, text, template } of [...leafAxles, ...guidedAxles]) {
     assert.deepEqual(system.checkpoint(), before);
     const axle = add(chassis, text, [0, 0, 0.5], [2, -3], steered ? link : undefined);
     if (guided) checkGuidance(world, axle, template, file);
+    if (sae) checkSaeAxle(world, axle, spec, file);
     assert.equal(axle.track, 2 * spec.Spindle.COM[1], file);
     assert.deepEqual(axle.shafts.map(id => train.state(id).speed), [-2, 3], file);
     assert.equal(Boolean(axle.steering), steered, file);
@@ -748,12 +827,127 @@ for (const { file, text, template } of [...leafAxles, ...guidedAxles]) {
     for (const id of [...axle.springs, ...axle.shocks]) {
         assert.ok(Number.isFinite(world.springState(id).force), file);
     }
+    await checkAxleReplay(system, axle, file);
+}
+
+function checkGenericAxle(world, axle, spec, location, file) {
+    // Each mirrored entry expands to a left/right pair in declaration order.
+    const expand = entries => entries.flatMap(part => part.Mirrored ? [part, part] : [part]);
+    for (const [ids, parts] of [[axle.bodies, spec.Bodies], [axle.joints, spec.Joints],
+        [axle.distances, spec["Distance Constraints"]], [axle.springs, spec.TSDAs], [axle.torsions, spec.RSDAs ?? []]]) {
+        assert.equal(new Set(ids).size, expand(parts).length, file);
+        assert.ok(ids.every(id => Number.isInteger(id) && id >= 0), file);
+    }
+    let index = 0;
+    for (const part of spec.Bodies) {
+        if (part.Name === spec["Antiroll Body"]) assert.deepEqual(axle.antiroll, axle.bodies.slice(index, index + 2), file);
+        for (const sign of part.Mirrored ? [1, -1] : [1]) {
+            const [x, y, z] = part.Position;
+            const actual = world.state(axle.bodies[index++]).position;
+            [x, sign * y, z].forEach((v, j) => assert.ok(Math.abs(actual[j] - location[j] - v) < 1e-9, file));
+        }
+    }
+    if (!spec["Antiroll Body"]) assert.equal(axle.antiroll, null, file);
+    assert.equal(axle.track, 2 * spec.Spindle.COM[1], file);
+    for (const [i, part] of expand(spec.TSDAs).entries()) {
+        const length = Math.hypot(...part.Point1.map((v, j) => v - part.Point2[j]));
+        const state = world.springState(axle.springs[i]);
+        assert.ok(Math.abs(state.length - length) < 1e-10, file);
+        assert.ok(part["Spring Curve Data"] ? state.force > 0 : Math.abs(state.force) < 1e-8, file);
+    }
+    for (const [i, part] of expand(spec.RSDAs ?? []).entries()) {
+        const { angle, torques } = world.torsionState(axle.torsions[i]);
+        const preload = part.Preload ?? 0;
+        assert.ok(Math.abs(angle) < 1e-12, file);
+        assert.ok(Math.abs(Math.hypot(...torques[1]) - Math.abs(preload)) < 1e-9, file);
+        assert.ok(torques[0].every((v, j) => v === -torques[1][j]), file);
+    }
+}
+
+function checkPrimaxx(world, axle, location, file) {
+    const [housing, transverse] = axle.bodies;
+    assert.equal(new Set([...axle.bodies, ...axle.spindles]).size, 10, file);
+    assert.equal(new Set([...axle.joints, ...axle.hubs, ...axle.distances]).size, 14, file);
+    assert.equal(axle.distances.length, 2, file);
+    assert.equal(axle.antiroll, null, file);
+    assert.equal(axle.track, 1.82, file);
+    const point = (id, expected) => {
+        const actual = world.state(id).position;
+        expected.forEach((v, i) => assert.ok(Math.abs(actual[i] - location[i] - v) < 1e-9, file));
+    };
+    point(housing, [0, 0, 0]);
+    point(transverse, [-0.376, 0, -0.197]);
+    for (const [i, sign] of [1, -1].entries()) {
+        const [knuckle, rod, beam] = axle.bodies.slice(2 + 3 * i);
+        point(knuckle, [-0.006, sign * 0.834, 0.015]);
+        point(axle.spindles[i], [0, sign * 0.91, 0]);
+        for (const id of [rod, beam]) point(id, [0, sign * 0.65, 0]);
+        assert.ok(Math.abs(world.directionToWorld(rod, [0, 0, 1])[0] - 1) < 1e-10, file);
+        const rise = 0.197 / Math.hypot(0.629, 0.197);
+        assert.ok(Math.abs(world.directionToWorld(beam, [0, 0, 1])[2] - rise) < 1e-10, file);
+    }
+    // ChHendricksonPRIMAXX initializes both elements at their installed length.
+    for (const [i, length] of [0.25, 0.347, 0.25, 0.347].entries()) {
+        const state = world.springState(axle.springs[i]);
+        assert.ok(Math.abs(state.length - length) < 1e-10 && Math.abs(state.force) < 1e-7, file);
+    }
+}
+
+for (const { file, text, template } of [...genericAxles, ...primaxxAxles]) {
+    const system = await createShaftCoupledSystem(wasm);
+    const { world, train } = system;
+    world.setJointSolver("bb");
+    const chassis = world.addBody({ fixed: true });
+    const link = world.addBody({ fixed: true });
+    const location = [1, 0, 0.5];
+    const spec = JSON.parse(text.replace(/\/\/.*$/gm, ""));
+    const before = system.checkpoint();
+    const bad = structuredClone(spec);
+    const hendrickson = template === "HendricksonPRIMAXX";
+    if (hendrickson) {
+        delete bad["Transverse Beam"];
+        const tierod = { ...spec.Tierod, Mass: 1, Inertia: [1, 1, 1], Radius: 0.02 };
+        assert.throws(() => system.addGenericAxle(chassis, JSON.stringify({ ...spec, Tierod: tierod })), RangeError, file);
+    } else {
+        bad.Joints.at(-1).Body2 = "Unknown";
+        assert.throws(() => system.addGenericAxle(chassis, text), RangeError, file);
+    }
+    assert.throws(() => system.addGenericAxle(chassis, text, location, [0, NaN], link), RangeError, file);
+    assert.throws(() => system.addGenericAxle(chassis, JSON.stringify(bad), location, [0, 0], link), RangeError, file);
+    assert.deepEqual(system.checkpoint(), before, file);
+    const axle = system.addGenericAxle(chassis, text, location, [2, -3], hendrickson ? undefined : link);
+    assert.deepEqual(axle.shafts.map(id => train.state(id).speed), [-2, 3], file);
+    if (hendrickson) {
+        checkPrimaxx(world, axle, location, file);
+        // Both shocks act on the housing, including the one labelled Lower Beam.
+        const [housing, transverse] = axle.bodies;
+        world.setVelocity(housing, [0, 0, 1]);
+        for (const [i, id] of axle.springs.entries()) {
+            const { velocity, force } = world.springState(id);
+            assert.ok(Math.abs(velocity + 1) < 1e-10, file);
+            assert.ok(Math.abs(force - (i % 2 ? 0 : 22459)) < 1e-7, file);
+        }
+        world.setVelocity(housing, [0, 0, 0]);
+        // The C++ transverse beam is a free 1 kg body.
+        world.applyForce(transverse, [100, 0, 0]);
+        system.step(0.0001);
+        assert.ok(Math.abs(world.state(transverse).velocity[0] - 0.01) < 1e-10, file);
+        assert.ok(Math.abs(world.state(housing).velocity[0]) < 1e-10, file);
+    } else {
+        checkGenericAxle(world, axle, spec, location, file);
+        await checkAxleReplay(system, axle, file);
+    }
+}
+
+async function checkAxleReplay(system, axle, file) {
     const replay = await createShaftCoupledSystem(wasm);
     replay.restore(system.checkpoint());
     for (const scene of [system, replay]) {
         scene.world.applyForce(axle.spindles[0], [0, 0, 1000]);
         scene.step(0.0001);
     }
+    const [left, right] = axle.spindles.map(id => system.world.state(id).velocity[2]);
+    assert.ok(left > right, file);
     assert.deepEqual(system.checkpoint(), replay.checkpoint(), file);
 }
 
@@ -1021,6 +1215,8 @@ console.log("Checked", vehicles.length, "vehicle manifests,", chassisFiles.lengt
     struts.length, struts.length === 1 ? "MacPherson strut," : "MacPherson struts,", multiLinks.length, "multi-link suspensions,",
     threeLinks.length, "three-link suspensions,", antirollBars.length, "antiroll bars,",
     pitmanArms.length, "Pitman arms,", singleWishbones.length, "single wishbone,", leafAxles.length, "leaf spring axles,",
+    saeAxles.length, "SAE leaf spring axles,", genericAxles.length, "generic suspensions,",
+    primaxxAxles.length, "Hendrickson PRIMAXX suspension,",
     guidedAxles.length, "guided axles,", solidCount, solidCount === 1 ? "solid axle," : "solid axles,",
     truckCount, "solid three-link axles,",
     wishbones.length, "reduced and", doubleWishbones.length, "full double wishbone suspensions and",

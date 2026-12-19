@@ -23,6 +23,10 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/articulated_chassis/ACV_Driveline2WD.json \
     data/vehicle/articulated_chassis/ACV_RigidSuspension.json \
     data/vehicle/articulated_chassis/ACV_Wheel.json \
+    data/vehicle/hmmwv/vehicle/HMMWV_Vehicle.json \
+    data/vehicle/hmmwv/vehicle/HMMWV_Vehicle_replica.json \
+    data/vehicle/hmmwv/driveline/HMMWV_Driveline2WD.json \
+    data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront_replica.json \
     data/vehicle/hmmwv/vehicle/HMMWV_Vehicle_4WD.json \
     data/vehicle/hmmwv/driveline/HMMWV_Driveline4WD.json \
     data/vehicle/hmmwv/brake/HMMWV_BrakeSimple_Rear.json \
@@ -83,6 +87,11 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/uaz/suspension/UAZBUS_FrontLeafspringAxle.json \
     data/vehicle/uaz/suspension/UAZBUS_RearLeafspringAxle.json \
     data/vehicle/uaz/vehicle/UAZ469_Vehicle.json \
+    data/vehicle/uaz/vehicle/UAZBUS_SAEVehicle.json \
+    data/vehicle/uaz/vehicle/UAZBUS_SAEVehicle_replica.json \
+    data/vehicle/uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json \
+    data/vehicle/uaz/suspension/UAZBUS_FrontSAELeafspringAxle_replica.json \
+    data/vehicle/uaz/suspension/UAZBUS_RearSAELeafspringAxle.json \
     data/vehicle/uaz/vehicle/UAZBUS_Vehicle.json \
     data/vehicle/uaz/wheel/UAZBUS_Wheel.json \
     data/vehicle/gator/json/Gator_Vehicle.json \
@@ -95,6 +104,7 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/gator/json/Gator_Driveline2WD.json \
     data/vehicle/generic/vehicle/Vehicle_ThreeAxles.json \
     data/vehicle/generic/vehicle/Vehicle_SolidAxles.json \
+    data/vehicle/generic/vehicle/Vehicle_HendricksonPRIMAXX.json \
     data/vehicle/generic/vehicle_multisteer/Vehicle_DualFront_Independent.json \
     data/vehicle/generic/vehicle_multisteer/Vehicle_DualFront_Shared.json \
     data/vehicle/generic/chassis/Chassis.json \
@@ -104,6 +114,7 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/generic/driveline/Driveline2WD.json \
     data/vehicle/generic/steering/RackPinion.json \
     data/vehicle/generic/suspension/SolidAxle.json \
+    data/vehicle/generic/suspension/HendricksonPRIMAXX.json \
     data/vehicle/generic/suspension/MacPhersonStrut.json \
     data/vehicle/generic/suspension/MultiLink.json \
     data/vehicle/generic/steering/PitmanArm.json \

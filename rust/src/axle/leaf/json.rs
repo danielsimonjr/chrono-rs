@@ -81,6 +81,17 @@ impl LeafSpec {
     }
 
     pub(in crate::axle) fn read_tube(part: &Object, steered: bool) -> Option<Self> {
+        if part.contains("Leafspring") || part.contains("Auxiliary Spring") {
+            return None;
+        }
+        Self::read_tube_with_spring(part, steered, "Spring")
+    }
+
+    pub(in crate::axle) fn read_tube_with_spring(
+        part: &Object,
+        steered: bool,
+        spring: &str,
+    ) -> Option<Self> {
         let steering = if steered {
             Some(ToeBarSpec::from_object(part)?)
         } else if ["Knuckle", "Tierod", "Draglink"]
@@ -100,7 +111,7 @@ impl LeafSpec {
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,
             tube: Upright::from_object(part.object("Axle Tube")?)?,
-            spring: LeafElement::from_object(part.object("Spring")?)?,
+            spring: LeafElement::from_object(part.object(spring)?)?,
             shock: LeafElement::from_object(part.object("Shock")?)?,
             axle_inertia: part.object("Axle")?.number("Inertia")?,
             camber: part.number_or("Camber Angle (deg)", 0.)?.to_radians(),

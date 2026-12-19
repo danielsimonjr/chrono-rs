@@ -602,7 +602,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         addTorsion(a, b, axis, stiffness, damping, preload = 0) {
             check([stiffness, damping, preload].every(Number.isFinite));
+            // Previous modules support adding a spring but don't expose its ID.
+            const handle = wasm.torsion_count?.();
             check(wasm.torsion(id(a), id(b), ...vector(axis), stiffness, damping, preload));
+            return handle;
+        },
+        // Body-mounted spring angle in radians and world-space torques in N m.
+        torsionState(handle) {
+            check(typeof wasm.torsion_state === "function");
+            const size = wasm.torsion_state(index(handle, wasm.torsion_count()));
+            check(size === 9);
+            const data = Array.from(geometryResult(wasm, size));
+            return { angle: data[0], bodies: data.slice(1, 3), torques: [data.slice(3, 6), data.slice(6, 9)] };
         },
         addDistance(a, b, length, mode = "rod") {
             const kind = ["rod", "max", "min"].indexOf(mode);
@@ -1977,6 +1988,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [tube, pin, track] = data.slice(8);
             return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
+        if (data.length === 22) {
+            // Each group is contiguous in JSON order, excluding the spindles and hubs.
+            const ids = i => Array.from({ length: data[i + 1] }, (_, j) => data[i] + j);
+            return { ...axle, bodies: ids(8), joints: ids(10), distances: ids(12),
+                springs: ids(14), torsions: ids(16),
+                antiroll: data[18] === 0 ? null : data.slice(19, 21), track: data[21] };
+        }
         if (data.length === 38) {
             const steering = data[22] < 0 ? null : {
                 knuckles: data.slice(22, 24), kingpins: data.slice(24, 26), tierods: data.slice(26, 28),
@@ -2000,8 +2018,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 tierodBall: data[35], tierodUniversal: data[36], draglinkBall: data[37],
                 draglinkUniversal: data[38], bellHinge: data[39], bellPlane: data[40], track: data[41] };
         }
-        if (data.length === 26 || data.length === 36) {
-            const deDion = data[26] === 1;
+        if (data.length === 26 || data.length === 36 || data.length === 58) {
+            const deDion = data.length === 36 && data[26] === 1;
             const steering = data[14] < 0 ? null : {
                 knuckles: data.slice(14, 16), kingpins: data.slice(16, 18),
                 tierod: data[18], draglink: data[19], tierodBall: data[20], tierodUniversal: data[21],
@@ -2011,6 +2029,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const base = { ...axle, springs: data.slice(8, 10), shocks: data.slice(10, 12),
                 tube: data[12], guide: data[13], steering, track: data[25] };
             if (data.length === 26) return base;
+            if (data.length === 58) {
+                // SAE leaf assemblies are left/right with front/rear component pairs.
+                const side = i => ({
+                    shackle: data[i], shackleHinge: data[i + 1],
+                    leaves: data.slice(i + 2, i + 4), clamps: data.slice(i + 4, i + 6),
+                    balls: data.slice(i + 6, i + 8), leafHinges: data.slice(i + 8, i + 10),
+                    clampHinges: data.slice(i + 10, i + 12),
+                    vertical: data.slice(i + 12, i + 14), lateral: data.slice(i + 14, i + 16),
+                });
+                return { ...base, sides: [side(26), side(42)] };
+            }
             if (deDion) {
                 base.guidance = { kind: "deDion", center: data[27], sides: data.slice(28, 30),
                     pivot: data[30], centerBalls: data.slice(31, 33), chassisBalls: data.slice(33, 35) };
@@ -2114,6 +2143,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             rigid: [wasm.rigid_axle_add, 11, false],
             leaf: [wasm.leaf_axle_add, 26, true],
             guided: [wasm.guided_axle_add, 36, true],
+            sae: [wasm.sae_axle_add, 58, true],
+            generic: [wasm.generic_axle_add, 22, true],
             solid: [wasm.solid_axle_add, 42, true],
             truck: [wasm.truck_axle_add, 38, true],
             three: [wasm.three_axle_add, 29, false],
@@ -2308,6 +2339,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addGuidedAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "guided", steering);
+        },
+        addSaeAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            return installAxle(chassis, json, location, spin, "sae", steering);
+        },
+        addGenericAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            return installAxle(chassis, json, location, spin, "generic", steering);
         },
         addSolidAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "solid", steering);

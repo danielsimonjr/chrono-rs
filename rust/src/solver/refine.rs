@@ -44,7 +44,14 @@ pub(crate) fn refine(
             .map(|(i, &(diagonal, _))| (i, diagonal.sqrt()))
             .collect();
         if !unknown.is_empty() {
-            let values = free_step(inverse, constraints, &unknown, &velocity, &impulse)?;
+            let values = free_step(
+                inverse,
+                constraints,
+                &unknown,
+                &velocity,
+                &impulse,
+                tolerance,
+            )?;
             // Stop at the first bound on the path to the free minimizer.
             // Stepping all the way then clamping individual impulses would
             // leave the other rows unsatisfied.
@@ -116,6 +123,7 @@ fn free_step(
     unknown: &[(usize, f64)],
     velocity: &[f64],
     impulse: &[f64],
+    tolerance: f64,
 ) -> Option<Vec<f64>> {
     let n = unknown.len();
     // Scale to a unit diagonal before factoring. Bodies and shafts
@@ -141,10 +149,11 @@ fn free_step(
             delta[k] = 0.;
         }
     }
-    correction(&matrix, &rhs)
+    let max_scale = unknown.iter().map(|&(_, scale)| scale).fold(0., f64::max);
+    correction(&matrix, &rhs, tolerance / max_scale)
 }
 
-fn correction(matrix: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
+fn correction(matrix: &[f64], rhs: &[f64], scaled_tolerance: f64) -> Option<Vec<f64>> {
     let n = rhs.len();
     if let Ok(factor) = Cholesky::with_limit(matrix, MAX_ROWS) {
         // Reject tiny pivots that could yield large cancelling reactions.
@@ -160,9 +169,19 @@ fn correction(matrix: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
         .iter()
         .enumerate()
         .filter_map(|(i, &x)| (x != 0.).then_some((i / n, i % n, x)));
-    crate::linear::CsrMatrix::from_triplets(n, entries)
-        .ok()?
+    let system = crate::linear::CsrMatrix::from_triplets(n, entries).ok()?;
+    system
         .solve_minres(rhs, 1e-9, n * 2)
+        .or_else(|_| {
+            // Redundant joints can leave a roundoff-sized residual in the
+            // null space. A relative target can fall below that floor as
+            // the projected solve approaches the solution. Retry with more
+            // iterations and an absolute target in scaled coordinates.
+            // Every original row is still checked in unscaled units above.
+            let norm = rhs.iter().fold(0_f64, |r, &v| r.hypot(v));
+            let relative = (scaled_tolerance / norm).clamp(1e-9, 1.);
+            system.solve_minres(rhs, relative, n * 4)
+        })
         .ok()
 }
 
@@ -220,6 +239,29 @@ mod tests {
         let previous = rows.clone().map(|c| c.lambda);
         assert!(refine(&[1., 1.], &[2., 0.], &mut rows, 1e-10).is_none());
         assert_eq!(rows.map(|c| c.lambda), previous);
+    }
+
+    #[test]
+    fn redundant_rows_can_have_roundoff_below_the_absolute_tolerance() {
+        // A tiny correction with an irreducible 5e-13 velocity residual.
+        // The first MINRES pass asks for a relative accuracy of 1e-9.
+        let row = Constraint::bilateral(vec![(0, 1.)], -1e-6);
+        let mut rows = [row.clone(), row];
+        rows[1].bias += 1e-12;
+        let v = refine(&[1.], &[0.], &mut rows, 1e-10).unwrap();
+        assert!((v[0] - (1e-6 - 5e-13)).abs() < 1e-15);
+        assert!((rows[0].lambda - rows[1].lambda).abs() < 1e-12);
+    }
+
+    #[test]
+    fn redundant_rows_must_meet_the_original_unscaled_tolerance() {
+        // Scaled residuals are tiny, but the two velocity targets differ
+        // by more than twice the permitted error in the original units.
+        let row = Constraint::bilateral(vec![(0, 1e4)], -1.);
+        let mut rows = [row.clone(), row];
+        rows[1].bias += 3e-10;
+        assert!(refine(&[1.], &[0.], &mut rows, 1e-10).is_none());
+        assert_eq!(rows.map(|row| row.lambda), [0., 0.]);
     }
 
     #[test]

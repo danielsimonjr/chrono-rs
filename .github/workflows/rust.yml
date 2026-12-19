@@ -99,6 +99,8 @@ jobs:
           (cd .. && cargo run --locked --example tandem -- tandem.bin tandem.csv)
           node truck.mjs chrono_rs.wasm ../truck.bin > ../truck.csv
           (cd .. && cargo run --locked --example truck -- truck.bin truck.csv)
+          node replica.mjs chrono_rs.wasm ../replica.bin > ../replica.csv
+          (cd .. && cargo run --locked --example replica -- replica.bin replica.csv)
           node pivots.mjs > ../pivots.csv
           node steering.mjs chrono_rs.wasm ../steering.bin > ../steering.csv
           (cd .. && cargo run --locked --example steering -- steering.bin steering.csv)

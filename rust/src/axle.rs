@@ -11,6 +11,8 @@ use crate::{
 
 mod double;
 pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element, PivotSpec, Tierod, TierodSpec};
+mod generic;
+pub use generic::{GenericAxle, GenericSpec};
 mod guided;
 mod json;
 pub use guided::{
@@ -19,6 +21,8 @@ pub use guided::{
 };
 mod leaf;
 pub use leaf::{LeafAxle, LeafElement, LeafSpec, ToeBar, ToeBarSpec};
+mod sae;
+pub use sae::{SaeAxle, SaeBody, SaeSide, SaeSpec};
 mod multi;
 pub use multi::{MultiLinkAxle, MultiLinkRod, MultiLinkSpec};
 mod single;

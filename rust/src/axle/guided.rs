@@ -1,6 +1,6 @@
 //! Axle tubes guided by a Panhard rod or a Watt linkage. The two ends
 //! share a tube, with optional steering knuckles, a tie rod and a drag link.
-use super::{LeafAxle, LeafSpec};
+use super::{leaf::ToeBarModel, LeafAxle, LeafSpec};
 use crate::{
     coupled::Couplings, math::Vec3, physics::System, shaft::checkpoint::Train, vehicle_json::Object,
 };
@@ -99,7 +99,10 @@ impl GuidedSpec {
             location,
             spin,
             steering,
-            matches!(self.guidance, GuidanceSpec::DeDion(_)),
+            match self.guidance {
+                GuidanceSpec::DeDion(_) => ToeBarModel::DeDion,
+                GuidanceSpec::Panhard(_) => ToeBarModel::Standard,
+            },
             |mount, trial, tube| {
                 Some(match &self.guidance {
                     GuidanceSpec::Panhard(s) => {

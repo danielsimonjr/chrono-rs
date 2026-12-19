@@ -7,8 +7,9 @@ use super::{
 };
 use crate::{
     axle::{
-        AxleGuidance, GuidedAxle, GuidedSpec, LeafAxle, LeafSpec, ReducedAxle, ReducedSpec,
-        RigidAxle, RigidAxleSpec, SolidAxle, SolidSpec, TruckAxle, TruckSpec,
+        AxleGuidance, GenericAxle, GenericSpec, GuidedAxle, GuidedSpec, LeafAxle, LeafSpec,
+        ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec, SaeAxle, SaeSpec, SolidAxle, SolidSpec,
+        TruckAxle, TruckSpec,
     },
     joints::{Joint, Mode},
     math::Vec3,
@@ -189,6 +190,111 @@ pub(super) fn write_guided(data: &mut Vec<f64>, axle: GuidedAxle) {
     }
 }
 
+pub(super) const SAE_SIZE: usize = 26 + 2 * 16;
+
+/// Install an SAE leaf-spring axle, optionally with toe-bar steering.
+#[no_mangle]
+pub extern "C" fn sae_axle_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> usize {
+    super::independent::install(
+        SAE_SIZE,
+        steering,
+        SaeSpec::from_json,
+        |spec, world, train, couplings, link| {
+            spec.install(
+                world,
+                train,
+                couplings,
+                chassis,
+                Vec3::new(x, y, z),
+                [left, right],
+                link,
+            )
+        },
+        write_sae,
+    )
+}
+
+/// Common leaf axle followed by left and right assemblies, front ID first.
+pub(super) fn write_sae(data: &mut Vec<f64>, axle: SaeAxle) {
+    write_leaf(data, axle.base);
+    for side in axle.sides {
+        data.extend([side.shackle as f64, side.shackle_hinge as f64]);
+        for pair in [
+            side.leaves,
+            side.clamps,
+            side.balls,
+            side.leaf_hinges,
+            side.clamp_hinges,
+            side.vertical,
+            side.lateral,
+        ] {
+            data.extend(pair.map(|id| id as f64));
+        }
+    }
+}
+
+/// Install an explicit suspension graph. A steering reference needs a link.
+#[no_mangle]
+pub extern "C" fn generic_axle_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> usize {
+    super::independent::install(
+        22,
+        steering,
+        GenericSpec::from_json,
+        |spec, world, train, couplings, link| {
+            spec.install(
+                world,
+                train,
+                couplings,
+                chassis,
+                Vec3::new(x, y, z),
+                [left, right],
+                link,
+            )
+        },
+        write_generic,
+    )
+}
+
+/// The graph installer assigns consecutive IDs to each group in JSON order.
+/// A start and length per group keeps the record independent of graph size.
+pub(super) fn write_generic(data: &mut Vec<f64>, axle: GenericAxle) {
+    for pair in [axle.spindles, axle.hubs, axle.shafts, axle.couplings] {
+        data.extend(pair.map(|id| id as f64));
+    }
+    for ids in [
+        axle.bodies,
+        axle.joints,
+        axle.distances,
+        axle.springs,
+        axle.torsions,
+    ] {
+        debug_assert!(ids.windows(2).all(|p| p[1] == p[0] + 1));
+        data.extend([ids.first().copied().unwrap_or(0) as f64, ids.len() as f64]);
+    }
+    // Include an attachment count to distinguish this layout from single wishbones.
+    data.extend(match axle.antiroll {
+        Some([left, right]) => [2., left as f64, right as f64],
+        None => [0., -1., -1.],
+    });
+    data.push(axle.track);
+}
+
 /// Install a solid axle with a bell crank and track bar from INPUT JSON.
 #[no_mangle]
 pub extern "C" fn solid_axle_add(
@@ -219,7 +325,7 @@ pub extern "C" fn solid_axle_add(
     )
 }
 
-pub(super) const SOLID_SIZE: usize = 42;
+const SOLID_SIZE: usize = 42;
 
 /// Both installations use the same left/right pairs and joint ordering.
 pub(super) fn write_solid(data: &mut Vec<f64>, axle: SolidAxle) {
@@ -433,6 +539,37 @@ pub extern "C" fn spring_state(id: usize) -> usize {
             return 0;
         }
         data.extend([state.length, state.velocity, state.force]);
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn torsion_count() -> usize {
+    WORLD.with_borrow(|world| world.torsion_count())
+}
+
+/// Sample a body-mounted torsion spring without advancing its winding count.
+/// DATA receives the angle, two body IDs and their world-frame torques.
+#[no_mangle]
+pub extern "C" fn torsion_state(id: usize) -> usize {
+    let state = WORLD.with_borrow(|world| {
+        let link = world.torsion(id)?;
+        let bodies = world.bodies();
+        let angle = link.angle(bodies)?;
+        let [(a, _, ta), (b, _, tb)] = link.loads(bodies)?;
+        Some([
+            angle, a as f64, b as f64, ta.x, ta.y, ta.z, tb.x, tb.y, tb.z,
+        ])
+    });
+    let Some(values) = state else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        if data.try_reserve_exact(values.len()).is_err() {
+            return 0;
+        }
+        data.extend(values);
         data.len()
     })
 }

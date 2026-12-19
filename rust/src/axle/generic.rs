@@ -1,0 +1,296 @@
+//! GenericWheeledSuspension assemblies with named rigid bodies. The JSON reader
+//! expands mirrored parts and resolves their connections before installation.
+use super::{connect, positive, Mount, Spindle};
+use crate::{
+    coupled::Couplings,
+    joints::{Joint, Rotation},
+    math::{Frame, Quat, Vec3},
+    physics::{Body, System},
+    shaft::checkpoint::Train,
+    tsda::ForceLaw,
+};
+
+mod json;
+mod primaxx;
+
+#[cfg(test)]
+mod tests;
+
+/// GenericWheeledSuspension IDs follow file order, left then right for a
+/// mirrored part. PRIMAXX lists shared bodies first, then each side in turn.
+/// Each vector contains a contiguous range in the corresponding system.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenericAxle {
+    pub spindles: [usize; 2],
+    pub hubs: [usize; 2],
+    pub shafts: [usize; 2],
+    pub couplings: [usize; 2],
+    pub track: f64,
+    /// Body IDs for the ends of an optional antiroll bar.
+    pub antiroll: Option<[usize; 2]>,
+    /// Named suspension bodies, excluding the two spindles.
+    pub bodies: Vec<usize>,
+    /// Named joints, excluding distance constraints and spindle revolutes.
+    pub joints: Vec<usize>,
+    pub distances: Vec<usize>,
+    /// Translational elements queried with [System::spring_state].
+    pub springs: Vec<usize>,
+    /// Rotational elements queried with [System::torsion].
+    pub torsions: Vec<usize>,
+}
+
+/// Geometry and connections of a generic suspension in the chassis-aligned
+/// suspension frame. The body indices in a parsed definition are local to it.
+///
+/// Each mirrored definition describes the left side. The right side reflects
+/// local Y before mounting. For rotational springs this preserves Chrono's
+/// special axis transform `(x,y,z) -> (-x,0,-z)`. A purely lateral axis
+/// therefore becomes world +X on the right, as in the UAZ replica.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenericSpec {
+    pub spindle: Spindle,
+    pub axle_inertia: f64,
+    pub steerable: bool,
+    pub independent: bool,
+    /// Wheel alignment angles in radians.
+    pub toe: f64,
+    pub camber: f64,
+    attachments: [Target; 2],
+    antiroll: Option<[usize; 2]>,
+    bodies: Vec<Component>,
+    joints: Vec<Connection<(Kind, Frame)>>,
+    distances: Vec<Connection<[Vec3; 2]>>,
+    springs: Vec<Connection<Spring>>,
+    torsions: Vec<Connection<Torsion>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Component {
+    frame: Frame,
+    mass: f64,
+    inertia: Vec3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Chassis,
+    Steering,
+    SteeringOrChassis,
+    Body(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Connection<T> {
+    ends: [Target; 2],
+    element: T,
+}
+
+impl<T> Connection<T> {
+    fn steered(&self) -> bool {
+        self.ends.contains(&Target::Steering)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Lock,
+    Revolute,
+    Spherical,
+    Universal,
+    Prismatic,
+    Cylindrical,
+    PointLine,
+    PointPlane,
+}
+
+impl Kind {
+    fn joint(self, [a, b]: [usize; 2], frame: Frame, bodies: &[Body]) -> Option<Joint> {
+        let p = frame.position;
+        let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| frame.rotation.rotate(v));
+        match self {
+            Self::Lock => {
+                // A generic lock specifies its own point, unlike Joint::weld.
+                let mut joint = Joint::spherical(a, b, p, bodies)?;
+                let Joint::Anchored { rotation, .. } = &mut joint else {
+                    return None;
+                };
+                *rotation = Rotation::Locked(
+                    bodies[a].frame().rotation.conjugate() * bodies[b].frame().rotation,
+                );
+                Some(joint)
+            }
+            Self::Revolute => Joint::revolute(a, b, p, z, bodies),
+            Self::Spherical => Joint::spherical(a, b, p, bodies),
+            Self::Universal => Joint::universal(a, b, p, x, y, bodies),
+            // ChLinkLock evaluates the first marker in the second marker's
+            // frame. Rust's sliding guides follow the first argument.
+            Self::Prismatic => Joint::prismatic(b, a, p, z, bodies),
+            Self::Cylindrical => Joint::cylindrical(b, a, p, z, bodies),
+            Self::PointLine => Joint::point_line(b, a, p, x, bodies),
+            Self::PointPlane => Joint::point_plane(b, a, p, z, bodies),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Spring {
+    points: [Vec3; 2],
+    law: ForceLaw,
+    auto_length: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Torsion {
+    axis: Vec3,
+    stiffness: f64,
+    damping: f64,
+    preload: f64,
+}
+
+impl GenericSpec {
+    /// Whether a bar has a named attachment on each side.
+    pub fn supports_antiroll(&self) -> bool {
+        self.independent && self.antiroll.is_some()
+    }
+
+    /// A named Steering endpoint must resolve to an installed steering link.
+    pub fn requires_steering(&self) -> bool {
+        self.joints.iter().any(Connection::steered)
+            || self.distances.iter().any(Connection::steered)
+            || self.springs.iter().any(Connection::steered)
+            || self.torsions.iter().any(Connection::steered)
+    }
+
+    /// The private connection graph is validated when read. Recheck the
+    /// adjustable spindle and suspension parameters before installation.
+    pub fn valid(&self) -> bool {
+        self.spindle.valid()
+            && positive(&[self.axle_inertia])
+            && self.toe.is_finite()
+            && self.camber.is_finite()
+            && (self.independent || self.antiroll.is_none())
+            && (self.steerable || !self.requires_steering())
+    }
+
+    /// Install at a chassis-local origin. Supply spindle speeds about local
+    /// +Y in rad/s. A failed attachment leaves all three systems unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn install(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: usize,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<GenericAxle> {
+        if !self.valid()
+            || !location.is_finite()
+            || !spin.into_iter().all(f64::is_finite)
+            || (steering.is_some() && !self.steerable)
+        {
+            return None;
+        }
+        let base = world.body(chassis)?;
+        base.validate().ok()?;
+        if let Some(link) = steering {
+            world.body(link)?.validate().ok()?;
+        } else if self.requires_steering() {
+            return None;
+        }
+        let mount = Mount {
+            base,
+            location,
+            spindle: self.spindle,
+            axle_inertia: self.axle_inertia,
+        };
+        let origin = Frame::new(base.point_to_world(location), base.frame().rotation);
+        let mut trial = world.clone();
+        let mut bodies = Vec::with_capacity(self.bodies.len());
+        for part in &self.bodies {
+            let mut body = mount.component(part.mass, part.inertia, part.frame.position)?;
+            body.orientation = origin.rotation * part.frame.rotation;
+            body.validate().ok()?;
+            bodies.push(trial.add_body(body));
+        }
+        let resolve = |target| match target {
+            Target::Chassis => Some(chassis),
+            Target::Steering => steering,
+            Target::SteeringOrChassis => Some(steering.unwrap_or(chassis)),
+            Target::Body(i) => bodies.get(i).copied(),
+        };
+        let pair = |[a, b]: [Target; 2]| Some([resolve(a)?, resolve(b)?]);
+        let antiroll = self.antiroll.map(|indices| indices.map(|i| bodies[i]));
+        let mut joints = Vec::with_capacity(self.joints.len());
+        for connection in &self.joints {
+            let (kind, local) = connection.element;
+            let joint = kind.joint(pair(connection.ends)?, origin * local, trial.bodies())?;
+            joints.push(trial.joints.len());
+            trial.joints.push(joint);
+        }
+        let mut distances = Vec::with_capacity(self.distances.len());
+        for connection in &self.distances {
+            let [a, b] = pair(connection.ends)?;
+            distances.push(mount.rod(&mut trial, a, b, 1., connection.element)?);
+        }
+
+        let mut hub = |i: usize, side: f64| {
+            let support = resolve(self.attachments[i])?;
+            let orientation = origin.rotation
+                * Quat::from_axis_angle(Vec3::Z, -side * self.toe)
+                * Quat::from_axis_angle(Vec3::X, -side * self.camber);
+            mount.add_hub(&mut trial, support, side, orientation, spin[i], -1.)
+        };
+        let hubs = [hub(0, 1.)?, hub(1, -1.)?];
+
+        let mut springs = Vec::with_capacity(self.springs.len());
+        for connection in &self.springs {
+            let [a, b] = pair(connection.ends)?;
+            let spring = &connection.element;
+            // Point1 and Point2 are suspension hardpoints, even when an
+            // endpoint belongs to a rotated body or the steering subsystem.
+            let [p, q] = spring.points.map(|v| origin.transform_point(v));
+            let mut law = spring.law.clone();
+            if spring.auto_length {
+                law.rest_length = (p - q).norm();
+            }
+            let local_a = trial.body(a)?.point_to_local(p);
+            let local_b = trial.body(b)?.point_to_local(q);
+            let id = trial
+                .add_tsda_allowing_overlap(a, b, local_a, local_b, law)
+                .ok()?;
+            if trial.spring_state(id)?.length <= 0. {
+                return None;
+            }
+            springs.push(id);
+        }
+        let mut torsions = Vec::with_capacity(self.torsions.len());
+        for connection in &self.torsions {
+            let [a, b] = pair(connection.ends)?;
+            let t = connection.element;
+            // SetFromAxisX normalizes in world space. For the zero vector
+            // produced by Chrono's mirrored UAZ leaf axes this selects world X.
+            let axis = origin.rotation.rotate(t.axis).normalized();
+            torsions.push(trial.torsion_count());
+            trial
+                .add_torsion(a, b, axis, t.stiffness, t.damping, t.preload)
+                .ok()?;
+        }
+        *world = trial;
+        let (shafts, couplings) = connect(hubs, train, couplings);
+        Some(GenericAxle {
+            spindles: hubs.map(|h| h.spindle),
+            hubs: hubs.map(|h| h.joint),
+            shafts,
+            couplings,
+            track: 2. * self.spindle.com.y,
+            antiroll,
+            bodies,
+            joints,
+            distances,
+            springs,
+            torsions,
+        })
+    }
+}

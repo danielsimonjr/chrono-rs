@@ -797,6 +797,50 @@ console.log(speed, torques);
 
 Run `node truck.mjs chrono_rs.wasm truck.bin > truck.csv` from the package to steer both front axles under load and then coast. Use `cargo run --locked --example truck -- path/to/truck.bin path/to/truck.csv` from the Rust source tree to compare the native run and resume at 9.6 ms.
 
+### SAE leaf springs and generic suspensions
+
+The UAZ bus has two SAE vehicle files. `UAZBUS_SAEVehicle.json` builds each axle from hardpoints and spring rates. `UAZBUS_SAEVehicle_replica.json` defines the front axle as a graph of named components. Both use the same SAE rear suspension. This example reads the bending moment on the front half of the left rear leaf.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+const read = async name => {
+    const response = await fetch("./" + name.split("/").pop());
+    if (!response.ok) throw new Error(name);
+    return response.text();
+};
+const json = await read("UAZBUS_SAEVehicle_replica.json");
+const manifest = JSON.parse(json);
+const parts = Object.create(null);
+for (const part of [manifest.Chassis, ...manifest.Axles,
+                    ...manifest["Steering Subsystems"], manifest.Driveline]) {
+    for (const [key, name] of Object.entries(part)) {
+        if (key.endsWith("Input File")) parts[name] ??= await read(name);
+    }
+}
+const bus = system.addWheeledVehicle(json, parts);
+const link = bus.rear.sides[0].vertical[0];
+const { bodies, torques } = system.world.torsionState(link);
+console.log(bodies, torques[1]); // clamp and leaf IDs, torque on the leaf in N·m
+system.step(0.0001);
+```
+
+- Use `system.addSaeAxle(chassis, json, location, spin, steeringLink)` or Rust's `axle::SaeSpec` for `SAELeafspringAxle` and `SAEToeBarLeafspringAxle`. Omit the steering link on the plain axle. Each side has a shackle and two leaf halves, ordered front then rear. Each clamp has one vertical and one lateral rotational spring. Auxiliary springs can have overlapping bump and rebound stops, as in the UAZ files.
+- Use `system.addGenericAxle(chassis, json, location, spin, steeringLink)` or `axle::GenericSpec` for `GenericWheeledSuspension`. Supply a steering link if any element references `Steering`. The arrays `bodies`, `joints`, `distances`, `springs` and `torsions` follow file order with mirrored entries expanded left then right. The two spindles and their hinges have separate IDs in `spindles` and `hubs`.
+- `world.addTorsion` returns a rotational spring ID. `world.torsionState(id)` reports its unwrapped angle in radians, both body IDs and the two world-space torque vectors in N·m. In Rust, use `System::torsion` with `Link::angle` and `Link::loads`.
+- The generic model supports rigid joints, distance constraints, translational spring and damper laws and linear rotational elements. Bushings, subchassis attachments and nonlinear rotational laws are unsupported. Visualization primitives do not create collision shapes.
+- The UAZ replica follows the C++ generic suspension's axis reflection. Mirroring a purely lateral rotational spring produces a zero axis, which Chrono resolves to world X at assembly. This differs from the bending axis of the hardpoint model. Use the hardpoint file for symmetric leaf bending.
+
+Run `node replica.mjs chrono_rs.wasm replica.bin > replica.csv` from the package to compare the standard and generic HMMWV front suspensions under steering and a 9 kN spindle load. From the source tree, run `cargo run --locked --example replica -- path/to/replica.bin path/to/replica.csv` to check both traces against native Rust and restart the generic model at 9.6 ms.
+
+### Hendrickson PRIMAXX
+
+Load `Vehicle_HendricksonPRIMAXX.json` with `system.addWheeledVehicle` or use `system.addGenericAxle` for one axle. Rust callers can pass the suspension file to `axle::GenericSpec::from_json`. The tie rods connect to the steering link when supplied and otherwise to the chassis.
+
+The C++ template in this repository is incomplete. Its transverse beam is a free body. Both translational elements connect the chassis to the axle housing, including the one named `Shock Lower Beam`. Their installed lengths set the neutral lengths, 0.25 m and 0.347 m for the supplied part. The Rust model preserves those choices. Treat it as a test of the supplied mechanism.
+
+The first two `bodies` are the housing and transverse beam. The remaining six are the knuckle, torque rod and lower beam on the left and then the right. `springs` lists the housing and lower-beam elements on the left followed by the same pair on the right.
+
 ### Leaf springs and dual wheels
 
 The UAZ bus, UAZ 469 and CityBus use a rotary steering arm, a `ToeBarLeafspringAxle` in front and a `LeafspringAxle` at the rear. The axle tube rolls about the chassis X axis. Its slide follows the tube's local Z axis, so the tube can also shift sideways as it rolls and moves up or down. A drag link steers one knuckle and a tie rod connects it to the other. The UAZ 469 steers from the right. The buses steer from the left.
@@ -2068,7 +2112,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

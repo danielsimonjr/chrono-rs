@@ -7,8 +7,8 @@ use super::{
 use crate::{
     antiroll::AntirollBarSpec,
     axle::{
-        DoubleSpec, GuidedSpec, LeafSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec,
-        SingleSpec, SolidSpec, StrutSpec, ThreeLinkSpec, TruckSpec,
+        DoubleSpec, GenericSpec, GuidedSpec, LeafSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec,
+        SaeSpec, SemiSpec, SingleSpec, SolidSpec, StrutSpec, ThreeLinkSpec, TruckSpec,
     },
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::{ChassisSpec, ConnectorSpec},
@@ -104,6 +104,12 @@ impl SuspensionSpec {
     pub fn from_json(text: &str) -> Option<Self> {
         let part = Object::parse_suspension(text)?;
         Some(match part.part()? {
+            ("Suspension", "GenericWheeledSuspension" | "HendricksonPRIMAXX") => {
+                Self::Generic(Box::new(GenericSpec::from_object(&part)?))
+            }
+            ("Suspension", "SAELeafspringAxle" | "SAEToeBarLeafspringAxle") => {
+                Self::Sae(Box::new(SaeSpec::from_object(&part)?))
+            }
             ("Suspension", "DoubleWishbone") => {
                 Self::Double(Box::new(DoubleSpec::from_object(&part)?))
             }
@@ -192,10 +198,17 @@ fn axle<B>(
             SuspensionSpec::Leaf(spec) => spec.steering.is_none(),
             SuspensionSpec::Truck(spec) => spec.steering.is_none(),
             SuspensionSpec::Guided(spec) => spec.base.steering.is_none(),
+            SuspensionSpec::Sae(spec) => spec.base.steering.is_none(),
+            SuspensionSpec::Generic(spec) => !spec.steerable,
             _ => false,
         }
     {
         // A steered axle requires a tie rod or drag link.
+        return None;
+    }
+    if steering_index < 0.
+        && matches!(&suspension, SuspensionSpec::Generic(spec) if spec.requires_steering())
+    {
         return None;
     }
     let bar = if part.contains("Antirollbar Input File") || part.contains("Antirollbar Location") {
@@ -206,7 +219,9 @@ fn axle<B>(
                 | SuspensionSpec::Guided(_)
                 | SuspensionSpec::Solid(_)
                 | SuspensionSpec::Truck(_)
-        ) {
+                | SuspensionSpec::Sae(_)
+        ) || matches!(&suspension, SuspensionSpec::Generic(spec) if !spec.supports_antiroll())
+        {
             return None;
         }
         Some((
@@ -636,6 +651,105 @@ mod tests {
         }
         files.remove("Wheel.json");
         assert!(VehicleSpec::from_json(VEHICLE, &files).is_none());
+    }
+
+    #[test]
+    fn suspension_references_require_matching_steering_and_antiroll_mounts() {
+        let mut files = parts();
+        let generic = include_str!(
+            "../../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront_replica.json"
+        );
+        files.insert("DoubleWishboneFront.json", generic);
+        files.insert(
+            "Bar.json",
+            include_str!("../../../data/vehicle/generic/antirollbar/AntirollBarRSD.json"),
+        );
+        let with_bar = VEHICLE.replace(
+            r#""Steering Index": 0,"#,
+            r#""Steering Index": 0, "Antirollbar Input File": "Bar.json", "Antirollbar Location": [1, 0, 0],"#,
+        );
+        let car = VehicleSpec::from_json(&with_bar, &files).unwrap();
+        assert!(car.axles[0].bar.is_some());
+        // A named Steering endpoint cannot fall back to the unsteered rear axle.
+        let rear = files.insert("DoubleWishboneRear.json", generic).unwrap();
+        assert!(VehicleSpec::from_json(VEHICLE, &files).is_none());
+        files.insert("DoubleWishboneRear.json", rear);
+        for part in [
+            include_str!(
+                "../../../data/vehicle/uaz/suspension/UAZBUS_FrontSAELeafspringAxle_replica.json"
+            ),
+            include_str!("../../../data/vehicle/uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json"),
+        ] {
+            files.insert("DoubleWishboneFront.json", part);
+            assert!(VehicleSpec::from_json(VEHICLE, &files).is_some());
+            assert!(VehicleSpec::from_json(&with_bar, &files).is_none());
+        }
+        files.insert(
+            "DoubleWishboneFront.json",
+            include_str!("../../../data/vehicle/uaz/suspension/UAZBUS_RearSAELeafspringAxle.json"),
+        );
+        assert!(VehicleSpec::from_json(VEHICLE, &files).is_none());
+    }
+
+    #[test]
+    fn redundant_primaxx_links_hold_under_steering_and_drive_torque() {
+        use crate::{
+            coupled::Couplings,
+            joints::Solver,
+            math::Vec3,
+            physics::System,
+            shaft::checkpoint::Train,
+            steering::{set_steering, steering_state},
+        };
+        macro_rules! part {
+            ($name:literal) => {
+                (
+                    concat!("generic/", $name, ".json"),
+                    include_str!(concat!("../../../data/vehicle/generic/", $name, ".json")),
+                )
+            };
+        }
+        let files = BTreeMap::from([
+            part!("chassis/Chassis"),
+            part!("suspension/HendricksonPRIMAXX"),
+            part!("wheel/WheelSimple"),
+            part!("brake/BrakeSimple"),
+            part!("steering/PitmanArm"),
+            part!("driveline/Driveline2WD"),
+        ]);
+        let manifest =
+            include_str!("../../../data/vehicle/generic/vehicle/Vehicle_HendricksonPRIMAXX.json");
+        let spec = VehicleSpec::from_json(manifest, &files).unwrap();
+        for solver in [Solver::Psor, Solver::BarzilaiBorwein] {
+            let mut world = System::new(Vec3::ZERO);
+            world.joint_solver = solver;
+            let mut train = Train::default();
+            let mut links = Couplings::default();
+            let car = spec
+                .install(
+                    &mut world,
+                    &mut train,
+                    &mut links,
+                    Frame::IDENTITY,
+                    0.,
+                    [0.; 4],
+                )
+                .unwrap();
+            let actuator = car.steering.actuator();
+            assert!(set_steering(&mut world, actuator, 0.0001));
+            train.shafts[car.line.drive].torque = 10.;
+            // The mirror-symmetric rods introduce redundant constraint rows.
+            // Keep driving after the steering transient has settled.
+            for _ in 0..5 {
+                links.step(&mut world, &mut train, 0.0001).unwrap();
+            }
+            let state = steering_state(&world, actuator).unwrap();
+            assert!(state.target.abs() > 1e-6);
+            assert!((state.displacement - state.target).abs() < 1e-7);
+            let torques = car.line.spindle_torques(&train).unwrap();
+            assert_eq!(torques.len(), 2);
+            assert!(torques.iter().all(|x| x.is_finite() && x.abs() > 1e-6));
+        }
     }
 
     #[test]

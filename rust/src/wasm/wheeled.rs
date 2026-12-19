@@ -2,7 +2,8 @@
 use super::{
     antiroll::write_bar,
     axle::{
-        write_guided, write_leaf, write_reduced, write_rigid, write_solid, write_truck, SOLID_SIZE,
+        write_generic, write_guided, write_leaf, write_reduced, write_rigid, write_sae,
+        write_solid, write_truck, SAE_SIZE,
     },
     chassis::write_chassis,
     coupled::COUPLINGS,
@@ -74,10 +75,12 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
     match axle {
         Axle::Double(axle) => write_double(data, *axle),
         Axle::Reduced(axle) => write_reduced(data, *axle),
+        Axle::Generic(axle) => write_generic(data, *axle),
         Axle::Guided(axle) => write_guided(data, *axle),
         Axle::Leaf(axle) => write_leaf(data, *axle),
         Axle::Rigid(axle) => write_rigid(data, axle),
         Axle::Semi(axle) => write_semi(data, *axle),
+        Axle::Sae(axle) => write_sae(data, *axle),
         Axle::Solid(axle) => write_solid(data, *axle),
         Axle::Truck(axle) => write_truck(data, *axle),
         Axle::Single(axle) => write_single(data, *axle),
@@ -157,8 +160,8 @@ fn assemble<V>(
     })
 }
 
-// The longest axle record has 42 values plus its length prefix.
-const MAX_AXLE: usize = 1 + SOLID_SIZE;
+// The SAE axle has the longest record, including both leaf assemblies.
+const MAX_AXLE: usize = 1 + SAE_SIZE;
 const HEADER: usize = 2 + 23; // body count, wheelbase and chassis
 const COMMON: usize = HEADER + (1 + 25) + 2 * MAX_AXLE + 4 + 2 * 6 + 2 + 4;
 
