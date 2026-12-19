@@ -217,7 +217,9 @@ impl MeshTree {
                 tree.reinsert(id, &mut budget)?;
             }
             has_mover |= !b.fixed;
-            if b.fixed && (prior.is_some() || !has_mover) {
+            // A fixed body may be repositioned between steps. Query its
+            // updated proxy even if earlier movers have already run.
+            if b.fixed && !moved && (prior.is_some() || !has_mover) {
                 continue;
             }
             // Query before updating the next mover. Its reinsertion
@@ -232,9 +234,9 @@ impl MeshTree {
                 }
                 if tree.branch(i) {
                     stack.extend(node.children);
-                } else if i != id && !(b.fixed && bodies[i].fixed) {
+                } else if i != id {
                     callbacks += usize::from(moved);
-                    if Self::allowed(b, &bodies[i]) {
+                    if !(b.fixed && bodies[i].fixed) && Self::allowed(b, &bodies[i]) {
                         // Moving/fixed keys put the mover first. When both
                         // move, use the same descending IDs as the sweep.
                         let pair = if !b.fixed && (bodies[i].fixed || id > i) {
@@ -353,16 +355,38 @@ mod tests {
     use super::*;
     use crate::{geometry::CollisionMesh, surface::TriangleMesh};
 
-    #[test]
-    fn initial_proxy_pairs_follow_each_insertion_query() {
+    fn triangles(heights: [f64; 3]) -> [Body; 3] {
         let face = TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap();
         let mesh = CollisionMesh::new(face).unwrap();
-        let mut bodies = [0., 1., 2.].map(|i| {
-            let mut body = Body::new(1., Vec3::Z * (i / 64.)).unwrap();
+        heights.map(|z| {
+            let mut body = Body::new(1., Vec3::Z * z).unwrap();
             body.mesh = Some(mesh.clone());
             body.mesh_sweep_radius = 1. / 32.;
             body
-        });
+        })
+    }
+
+    #[test]
+    fn moved_fixed_proxy_queries_earlier_movers_on_the_same_step() {
+        let mut bodies = triangles([0., 3. / 32., 2.]);
+        bodies[2].fixed = true;
+        let mut previous = Vec::new();
+        let tree = MeshTree::advance(None, &bodies, &[], &mut previous, 0).unwrap();
+        assert!(previous.is_empty());
+
+        // Both movers are queried before the last leaf changes position.
+        // Bullet's setAabb queries that leaf on reinsertion. The first
+        // optimization pass put leaf 0 to the right of 1, so the stack
+        // visits 0 first. Both keys keep the moving body first.
+        bodies[2].position = Vec3::Z * (3. / 64.);
+        let mut order = Vec::new();
+        MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, 0).unwrap();
+        assert_eq!(order, [(0, 2), (1, 2)]);
+    }
+
+    #[test]
+    fn initial_proxy_pairs_follow_each_insertion_query() {
+        let mut bodies = triangles([0., 1. / 64., 2. / 64.]);
 
         // cbtDbvtBroadphase::createProxy runs collideTV after each insert.
         // Leaf 1 finds 0 first. Leaf 2 splits its nearer neighbor 1, so the

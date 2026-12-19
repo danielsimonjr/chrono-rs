@@ -491,6 +491,16 @@ The native test `initial_proxy_pairs_follow_each_insertion_query` and
 `rust/tests/mesh_contact_mode.mjs` check this sequence with a moving
 or fixed last body. The Wasm test also checks the saved `MP02` order.
 
+A second probe starts two movers at 0 and 3/32 m, then repositions
+the fixed triangle from 2 m to 3/64 m between steps. Bullet finds
+0–2 then 1–2 during the update. The native test
+`moved_fixed_proxy_queries_earlier_movers_on_the_same_step` checks
+both pairs immediately. The Wasm test repositions the body through
+`setReferenceToWorld` and restores the resulting `MP01` checkpoint.
+Run `bash src/tests/rust/mesh-proxies.sh BUILD OUT` with a shared
+single-precision Chrono build to verify both pair sequences directly.
+These probes check broadphase order only.
+
 Mixed primitive and mesh scenes use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
 The moving-body replays exercise up to three movers and up to four faces

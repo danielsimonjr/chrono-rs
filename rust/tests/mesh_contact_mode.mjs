@@ -727,9 +727,7 @@ for (const reverse of [false, true]) {
         reverse ? [0.007038462952001636, 0, 0] : [0.0010910034170756298, 0.0020100659398003175, -8.566136437230897e-9]);
 }
 
-// Bullet queries each proxy on insertion. For three initially overlapping
-// leaves, the third one finds its nearer neighbor before the first leaf.
-for (const fixedLast of [false, true]) {
+async function proxyScene(heights, fixedLast) {
     const world = await createSystem(module, [0, 0, 0]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
@@ -738,16 +736,37 @@ for (const fixedLast of [false, true]) {
         vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
         triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
     };
-    for (let i = 0; i < 3; i++) {
-        world.addBody({ mesh, position: [0, 0, i / 64], fixed: fixedLast && i === 2 });
-    }
+    heights.forEach((z, i) => {
+        world.addBody({ mesh, position: [0, 0, z], fixed: fixedLast && i === 2 });
+    });
     world.step(1 / 256);
+    return world;
+}
+
+function checkProxyOrder(world, tag, pairs) {
     const saved = world.checkpoint();
     const data = Buffer.from(saved);
-    const at = data.indexOf("MP02");
+    const at = data.indexOf(tag);
     assert.ok(at >= 0);
-    const order = Array.from({ length: 7 }, (_, i) => data.readUInt32LE(at + 4 + 4 * i));
-    assert.deepEqual(order, fixedLast ? [3, 1, 0, 1, 2, 0, 2] : [3, 1, 0, 2, 1, 2, 0]);
+    const expected = [pairs.length, ...pairs.flat()];
+    const order = expected.map((_, i) => data.readUInt32LE(at + 4 + 4 * i));
+    assert.deepEqual(order, expected);
     world.restore(saved);
     assert.deepEqual(world.checkpoint(), saved);
+}
+
+// Bullet queries each proxy on insertion. For three initially overlapping
+// leaves, the third one finds its nearer neighbor before the first leaf.
+for (const fixedLast of [false, true]) {
+    const world = await proxyScene([0, 1 / 64, 2 / 64], fixedLast);
+    checkProxyOrder(world, "MP02", fixedLast ? [[1, 0], [1, 2], [0, 2]] : [[1, 0], [2, 1], [2, 0]]);
+}
+
+// Reposition a fixed surface after the tree exists. Its new overlaps must
+// be cached on this step even when it follows both movers.
+{
+    const world = await proxyScene([0, 3 / 32, 2], true);
+    world.setReferenceToWorld(2, { position: [0, 0, 3 / 64] });
+    world.step(1 / 256);
+    checkProxyOrder(world, "MP01", [[0, 2], [1, 2]]);
 }
