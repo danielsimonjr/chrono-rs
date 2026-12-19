@@ -25,7 +25,7 @@ enum Kind {
         travel: f64,
         input: f64,
     },
-    Pitman {
+    AngularSteering {
         neutral: Quat,
         travel: f64,
         input: f64,
@@ -52,16 +52,16 @@ pub struct BrakeState {
     pub locked: bool,
 }
 
-/// Steering motion along the rack axis or about the Pitman arm pivot.
+/// Steering motion along the rack axis or about an angular steering pivot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SteeringState {
     /// Driver command in [-1, 1].
     pub input: f64,
-    /// Commanded displacement from neutral in metres (rack) or radians (Pitman).
+    /// Commanded displacement from neutral in metres (rack) or radians (angular).
     pub target: f64,
-    /// Actual displacement from neutral in metres (rack) or radians (Pitman).
+    /// Actual displacement from neutral in metres (rack) or radians (angular).
     pub displacement: f64,
-    /// Speed relative to the chassis in m/s (rack) or rad/s (Pitman).
+    /// Speed relative to the chassis in m/s (rack) or rad/s (angular).
     pub velocity: f64,
 }
 
@@ -167,12 +167,24 @@ impl Drive {
     /// The world axis follows A. Travel is the signed angle in radians
     /// from the initial orientation at full positive steering.
     pub fn pitman(a: usize, b: usize, axis: Vec3, travel: f64, bodies: &[Body]) -> Option<Self> {
+        Self::angular_steering(a, b, axis, travel, bodies)
+    }
+
+    /// Position body B relative to A about a moving revolute axis. Used
+    /// for both Pitman steering and articulated chassis connectors.
+    pub fn angular_steering(
+        a: usize,
+        b: usize,
+        axis: Vec3,
+        travel: f64,
+        bodies: &[Body],
+    ) -> Option<Self> {
         if !travel.is_finite() || travel == 0. || travel.abs() >= std::f64::consts::PI {
             return None;
         }
         let mut drive = Self::rotation(a, b, axis, 0., None, bodies)?;
         let neutral = bodies[a].frame().rotation.conjugate() * bodies[b].frame().rotation;
-        drive.kind = Kind::Pitman {
+        drive.kind = Kind::AngularSteering {
             neutral,
             travel,
             input: 0.,
@@ -183,7 +195,7 @@ impl Drive {
     /// Change the target for the next step without moving the mechanism immediately.
     pub fn set_steering(&mut self, input: f64) -> bool {
         let command = match &mut self.kind {
-            Kind::Steering { input, .. } | Kind::Pitman { input, .. } => input,
+            Kind::Steering { input, .. } | Kind::AngularSteering { input, .. } => input,
             _ => return false,
         };
         if !(-1.0..=1.).contains(&input) {
@@ -199,7 +211,7 @@ impl Drive {
         let link = &bodies[self.b];
         let axis = first.rotation.rotate(self.axis_a);
         let (input, travel, displacement, velocity) = match self.kind {
-            Kind::Pitman {
+            Kind::AngularSteering {
                 neutral,
                 travel,
                 input,
@@ -362,7 +374,10 @@ impl Drive {
         let (a, b) = (6 * self.a, 6 * self.b);
         let n = first.rotation.rotate(self.axis_a);
         let mut jac = Vec::with_capacity(12);
-        let speed = if matches!(self.kind, Kind::Steering { .. } | Kind::Pitman { .. }) {
+        let speed = if matches!(
+            self.kind,
+            Kind::Steering { .. } | Kind::AngularSteering { .. }
+        ) {
             let state = self.steering_state(previous).ok_or(())?;
             let speed = (state.target - state.displacement) / dt;
             if !speed.is_finite() {
@@ -395,7 +410,7 @@ impl Drive {
                 jac.extend(components(b, direction));
                 (angular_a, angular_b)
             }
-            Kind::Rotation | Kind::Brake { .. } | Kind::Pitman { .. } => {
+            Kind::Rotation | Kind::Brake { .. } | Kind::AngularSteering { .. } => {
                 (-self.axis_a, second.rotation.conjugate().rotate(n))
             }
             Kind::Linear { .. } | Kind::Steering { .. } => {

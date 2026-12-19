@@ -4,10 +4,11 @@
 use crate::{
     axle::{DoubleAxle, DoubleSpec, ReducedAxle, ReducedSpec},
     brake::SimpleBrakeSpec,
+    chassis::{Chassis, ChassisSpec},
     coupled::Couplings,
     driveline::Driveline4WD,
     math::{Frame, Quat, Vec3},
-    physics::{Body, System},
+    physics::System,
     powertrain::{ShaftPowertrain, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
     steering::{PitmanArm, PitmanSpec, Rack, RackSpec},
@@ -52,13 +53,14 @@ impl HmmwvReduced {
         speed: f64,
         spin: [f64; 4],
     ) -> Option<Self> {
-        let body = make_chassis(frame, speed, spin)?;
         let mut scene = world.clone();
         let mut shafts = train.clone();
         let mut links = couplings.clone();
-        let chassis = scene.add_body(body);
+        let mount_frame = install_chassis(&mut scene, frame, speed, spin)?;
+        let chassis = mount_frame.body;
+        let reference = mount_frame.reference;
         // Convert the original mounts in inches to chassis COM coordinates.
-        let mount = |x, z| 0.0254 * Vec3::new(x, 0., z) - Self::COM;
+        let mount = |x, z| reference.transform_point(0.0254 * Vec3::new(x, 0., z));
         let rack = RackSpec::from_json(part!("steering/HMMWV_RackPinion"))?.install(
             &mut scene,
             chassis,
@@ -140,17 +142,18 @@ impl HmmwvFull {
         speed: f64,
         spin: [f64; 4],
     ) -> Option<Self> {
-        let body = make_chassis(frame, speed, spin)?;
         let mut scene = world.clone();
         let mut shafts = train.clone();
         let mut links = couplings.clone();
-        let chassis = scene.add_body(body);
+        let mount_frame = install_chassis(&mut scene, frame, speed, spin)?;
+        let chassis = mount_frame.body;
+        let reference = mount_frame.reference;
         // HMMWV_Vehicle_4WD.json specifies mounts in the chassis reference frame.
         let pitman = PitmanSpec::from_json(part!("steering/HMMWV_PitmanArm"))?.install(
             &mut scene,
             chassis,
             Frame::new(
-                Vec3::new(1.24498, 0., 0.101322) - Self::COM,
+                reference.transform_point(Vec3::new(1.24498, 0., 0.101322)),
                 Quat::new(0.98699637, 0., 0.16074256, 0.),
             ),
         )?;
@@ -159,7 +162,7 @@ impl HmmwvFull {
             &mut shafts,
             &mut links,
             chassis,
-            Vec3::new(1.688965, 0., 0.) - Self::COM,
+            reference.transform_point(Vec3::new(1.688965, 0., 0.)),
             [spin[0], spin[1]],
             Some(pitman.link),
         )?;
@@ -168,7 +171,7 @@ impl HmmwvFull {
             &mut shafts,
             &mut links,
             chassis,
-            Vec3::new(-1.688965, 0., 0.) - Self::COM,
+            reference.transform_point(Vec3::new(-1.688965, 0., 0.)),
             [spin[2], spin[3]],
             None,
         )?;
@@ -197,22 +200,19 @@ impl HmmwvFull {
     }
 }
 
-fn make_chassis(frame: Frame, speed: f64, spin: [f64; 4]) -> Option<Body> {
-    if !speed.is_finite()
-        || !spin.iter().all(|v| v.is_finite())
-        || !frame.position.is_finite()
-        || !frame.rotation.is_finite()
-        || frame.rotation.norm() < f64::MIN_POSITIVE
-    {
+fn install_chassis(
+    world: &mut System,
+    frame: Frame,
+    speed: f64,
+    spin: [f64; 4],
+) -> Option<Chassis> {
+    if !spin.into_iter().all(f64::is_finite) {
         return None;
     }
-    let frame = Frame::new(frame.position, frame.rotation);
-    let mut body = Body::new(2086.52, frame.transform_point(HmmwvReduced::COM)).ok()?;
-    body.orientation = frame.rotation;
-    body.inertia = Vec3::new(1078.52, 2955.66, 3570.20);
-    body.velocity = frame.rotation.rotate(speed * Vec3::X);
-    body.validate().ok()?;
-    Some(body)
+    let spec = ChassisSpec::from_json(part!("chassis/HMMWV_Chassis"))?;
+    let chassis = spec.install(world, frame, speed, false)?;
+    // Suspension and driveline axes are aligned with the body for this model.
+    (chassis.reference.rotation == Quat::IDENTITY).then_some(chassis)
 }
 
 struct RunningGear {

@@ -705,8 +705,96 @@ async function vehiclePartFile(vehicle, folder, file) {
         return await readFile(new URL(file, import.meta.url), "utf8");
     } catch (error) {
         if (error.code !== "ENOENT") throw error;
-        return readFile(new URL(`../../data/vehicle/${vehicle}/${folder}/${file}`, import.meta.url), "utf8");
+        const path = [vehicle, folder, file].filter(Boolean).join("/");
+        return readFile(new URL(`../../data/vehicle/${path}`, import.meta.url), "utf8");
     }
+}
+
+{
+    const acv = file => vehiclePartFile("articulated_chassis", "", `ACV_${file}.json`);
+    const frontJSON = await acv("FrontChassis");
+    // A multibyte name checks that the two JSON files are split at a UTF-8 byte offset.
+    const rearJSON = (await acv("RearChassis")).replace("ACV Rear", "ACV Arrière");
+    const connectorJSON = await acv("Connector");
+    const world = await createSystem(module);
+    const front = world.addChassis(frontJSON, { fixed: true, position: [1, 2, 3],
+        rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2] });
+    const before = world.checkpoint();
+    for (const args of [[null, rearJSON, connectorJSON], [front, frontJSON, connectorJSON],
+                        [front, rearJSON, "{}"], [front, rearJSON, null],
+                        [{ ...front, rear: [0, NaN, 0] }, rearJSON, connectorJSON]]) {
+        assert.throws(() => world.addRearChassis(...args), RangeError);
+        assert.deepEqual(world.checkpoint(), before);
+    }
+    const { chassis, joint, actuator } = world.addRearChassis(front, rearJSON, connectorJSON);
+    assert.equal(chassis.body, 1);
+    assert.equal(chassis.driver, null);
+    assert.ok(Number.isInteger(actuator) && actuator !== joint);
+    const hitch = world.pointToWorld(front.body, front.rear);
+    const mounted = world.pointToWorld(chassis.body, chassis.front);
+    [1, 1, 3.1].forEach((v, i) => {
+        near(hitch[i], v);
+        near(mounted[i], v);
+    });
+    world.setSteering(actuator, 0.01);
+    const target = -0.01 * Math.PI / 6;
+    near(world.steeringState(actuator).target, target);
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    for (const scene of [world, copy]) {
+        scene.step(0.01);
+        const [x, y] = scene.directionToWorld(chassis.body, [1, 0, 0]);
+        assert.ok(Math.abs(Math.atan2(-x, y) - target) < 1e-7);
+    }
+    assert.deepEqual(copy.checkpoint(), world.checkpoint());
+
+    for (const kind of ["Hitch", "Torsion", "FifthWheel"]) {
+        const connector = { Name: kind, Type: "ChassisConnector", Template: "ChassisConnector" + kind };
+        if (kind === "Torsion") connector["Torsional Stiffness"] = 7085;
+        const link = world.addRearChassis(front, rearJSON, JSON.stringify(connector));
+        assert.equal(link.actuator, null);
+        assert.ok(Number.isInteger(link.joint) && link.joint > joint);
+        const point = world.pointToWorld(link.chassis.body, link.chassis.front);
+        point.forEach((v, i) => near(v, hitch[i]));
+    }
+}
+
+{
+    const json = await vehiclePartFile("hmmwv", "chassis", "HMMWV_Chassis.json");
+    const world = await createSystem(module);
+    const before = world.checkpoint();
+    for (const options of [null, { speed: Infinity }, { fixed: true, speed: 1 }, { fixed: 1 },
+        { omitContact: "yes" }, { position: [0, NaN, 0] }, { rotation: [1, 0] }, { rotation: [0, 0, 0, 0] }]) {
+        assert.throws(() => world.addChassis(json, options), RangeError);
+    }
+    assert.throws(() => world.addChassis("{}"), RangeError);
+    assert.deepEqual(world.checkpoint(), before);
+    const { body, reference, driver, front, rear } = world.addChassis(json, {
+        position: [1, 2, 3], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], speed: 4,
+    });
+    assert.equal(body, 0);
+    assert.equal(front, null);
+    near(world.massProperties().mass, 2086.52);
+    const checkPoint = (local, expected) => {
+        const actual = world.pointToWorld(body, local);
+        expected.forEach((value, i) => near(actual[i], value));
+    };
+    // The requested frame is yawed 90 degrees, with the COM offset in local X and Z.
+    checkPoint([0, 0, 0], [1, 2.056, 3.213]);
+    checkPoint(reference.position, [1, 2, 3]);
+    checkPoint(driver.position, [0.3, 2.87, 4.05]);
+    checkPoint(rear, [1, -0.5, 2.75]);
+    near(Math.hypot(...reference.rotation), 1);
+    near(Math.abs(driver.rotation.reduce((dot, x, i) => dot + x * reference.rotation[i], 0)), 1);
+    const fixed = world.addChassis(json, { fixed: true });
+    assert.equal(fixed.body, 1);
+    world.applyForce(fixed.body, [100, 0, 0]);
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    for (const scene of [world, copy]) scene.step(0.125);
+    checkPoint(reference.position, [1, 2.5, 3]);
+    near(world.state(fixed.body).velocity[0], 0);
+    assert.deepEqual(copy.checkpoint(), world.checkpoint());
 }
 
 {

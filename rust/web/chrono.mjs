@@ -205,6 +205,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const query = (i, kind, v = [0, 0, 0]) =>
         Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
+    function chassisRotation(rotation) {
+        check(rotation?.length === 4);
+        const q = Array.from(rotation);
+        check(q.length === 4 && q.every(Number.isFinite) && Math.hypot(...q) > 0);
+        return q;
+    }
+    function readChassis(data) {
+        counts.bodies++;
+        const frame = i => ({ position: data.slice(i, i + 3), rotation: data.slice(i + 3, i + 7) });
+        return { body: data[0], reference: frame(1), driver: data[8] ? frame(9) : null,
+            front: data[16] ? data.slice(17, 20) : null, rear: data.slice(20, 23) };
+    }
     function installSteering(chassis, json, location, rotation, pitman) {
         id(chassis);
         const point = vector(location);
@@ -234,6 +246,36 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             restore(bytes) { counts.bodies = loadCheckpoint(wasm, 0, bytes); },
         } : {}),
         get time() { return wasm.time(); },
+        // The supplied pose places the chassis reference frame. Returned
+        // frames and connector points are local to the body's principal axes.
+        addChassis(json, options = {}) {
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { position = [0, 0, 0], rotation = [1, 0, 0, 0], speed = 0,
+                fixed = false, omitContact = false } = options;
+            const p = vector(position);
+            const q = chassisRotation(rotation);
+            check(Number.isFinite(speed) && typeof fixed === "boolean" && typeof omitContact === "boolean");
+            check(!fixed || speed === 0);
+            writeText(wasm, json);
+            const size = wasm.chassis_add(...p, ...q, speed, fixed, omitContact);
+            check(size === 23);
+            return readChassis(Array.from(geometryResult(wasm, size)));
+        },
+        // Align the rear chassis front connector with the parent's rear connector.
+        addRearChassis(parent, rearJSON, connectorJSON) {
+            const body = id(parent?.body);
+            const p = vector(parent.reference?.position);
+            const q = chassisRotation(parent.reference.rotation);
+            const rear = vector(parent.rear);
+            check([rearJSON, connectorJSON].every(text => typeof text === "string" && text.length > 0));
+            const encoder = new TextEncoder();
+            const part = encoder.encode(rearJSON);
+            writeBytes(wasm, part, encoder.encode(connectorJSON));
+            const size = wasm.rear_chassis_add(body, ...p, ...q, ...rear, part.length);
+            check(size === 25);
+            const data = Array.from(geometryResult(wasm, size));
+            return { chassis: readChassis(data), joint: data[23], actuator: data[24] < 0 ? null : data[24] };
+        },
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box, capsule } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
             const p = vector(position);
@@ -2168,11 +2210,14 @@ function writeText(wasm, text) {
     writeBytes(wasm, new TextEncoder().encode(text));
 }
 
-function writeBytes(wasm, bytes) {
-    check(bytes.length <= 0xffffffff);
-    const offset = wasm.input_buffer(bytes.length) >>> 0;
+function writeBytes(wasm, bytes, suffix) {
+    const size = bytes.length + (suffix?.length ?? 0);
+    check(size <= 0xffffffff);
+    const offset = wasm.input_buffer(size) >>> 0;
     check(offset);
-    new Uint8Array(wasm.memory.buffer, offset, bytes.length).set(bytes);
+    const buffer = new Uint8Array(wasm.memory.buffer, offset, size);
+    buffer.set(bytes);
+    if (suffix) buffer.set(suffix, bytes.length);
 }
 
 function geometryResult(wasm, count) {

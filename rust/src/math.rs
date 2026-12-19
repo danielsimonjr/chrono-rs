@@ -155,6 +155,22 @@ impl Quat {
         Self::new(cos, v.x, v.y, v.z)
     }
 
+    /// Convert the columns of a right-handed orthonormal basis to a quaternion.
+    /// Pivot on a large component so 180-degree rotations remain well conditioned.
+    pub fn from_axes(x: Vec3, y: Vec3, z: Vec3) -> Self {
+        let trace = x.x + y.y + z.z;
+        let q = if trace > 0. {
+            Self::new(1. + trace, y.z - z.y, z.x - x.z, x.y - y.x)
+        } else if x.x >= y.y && x.x >= z.z {
+            Self::new(y.z - z.y, 1. + x.x - y.y - z.z, x.y + y.x, x.z + z.x)
+        } else if y.y >= z.z {
+            Self::new(z.x - x.z, x.y + y.x, 1. - x.x + y.y - z.z, y.z + z.y)
+        } else {
+            Self::new(x.y - y.x, x.z + z.x, y.z + z.y, 1. - x.x - y.y + z.z)
+        };
+        q.normalized()
+    }
+
     pub fn vector(self) -> Vec3 {
         Vec3::new(self.x, self.y, self.z)
     }
@@ -296,6 +312,20 @@ mod tests {
         near((x * z).rotate(Vec3::X), Vec3::Z);
         near((z * x).rotate(Vec3::X), Vec3::Y);
         near(z.conjugate().rotate(Vec3::Y), Vec3::X);
+    }
+
+    #[test]
+    fn reconstruct_basis_at_half_turns_and_oblique_angles() {
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(1., -2., 3.)] {
+            for angle in [0., 0.7, core::f64::consts::PI] {
+                let q = Quat::from_axis_angle(axis, angle);
+                let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| q.rotate(v));
+                let recovered = Quat::from_axes(x, y, z);
+                near(recovered.rotate(Vec3::X), x);
+                near(recovered.rotate(Vec3::Y), y);
+                near(recovered.rotate(Vec3::Z), z);
+            }
+        }
     }
 
     #[test]

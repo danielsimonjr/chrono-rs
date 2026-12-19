@@ -48,7 +48,7 @@ impl Drive {
                 w.f64(travel)?;
                 w.f64(input)
             }
-            Kind::Pitman {
+            Kind::AngularSteering {
                 neutral,
                 travel,
                 input,
@@ -169,7 +169,7 @@ impl Drive {
                 {
                     return None;
                 }
-                Kind::Pitman {
+                Kind::AngularSteering {
                     neutral,
                     travel,
                     input,
@@ -406,7 +406,7 @@ mod tests {
         let state = copy.steering_state(&bodies).unwrap();
         assert_eq!(state.target, -0.35);
         assert!((state.displacement + 0.2).abs() < 1e-12);
-        let kind = |neutral, travel, input| Kind::Pitman {
+        let kind = |neutral, travel, input| Kind::AngularSteering {
             neutral,
             travel,
             input,

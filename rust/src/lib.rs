@@ -7,6 +7,7 @@ pub mod beam;
 pub mod brake;
 mod broadphase;
 pub mod camera;
+pub mod chassis;
 pub mod cms;
 pub mod color;
 pub mod composite;

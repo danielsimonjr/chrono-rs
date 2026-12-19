@@ -67,22 +67,6 @@ struct Side {
     spring: usize,
 }
 
-// Convert the columns of a right-handed orthonormal basis to a quaternion.
-// Pivot on a large component so 180-degree rotations remain well conditioned.
-fn from_axes(x: Vec3, y: Vec3, z: Vec3) -> Quat {
-    let trace = x.x + y.y + z.z;
-    let q = if trace > 0. {
-        Quat::new(1. + trace, y.z - z.y, z.x - x.z, x.y - y.x)
-    } else if x.x >= y.y && x.x >= z.z {
-        Quat::new(y.z - z.y, 1. + x.x - y.y - z.z, x.y + y.x, x.z + z.x)
-    } else if y.y >= z.z {
-        Quat::new(z.x - x.z, x.y + y.x, 1. - x.x + y.y - z.z, y.z + z.y)
-    } else {
-        Quat::new(x.y - y.x, x.z + z.x, y.z + z.y, 1. - x.x - y.y + z.z)
-    };
-    q.normalized()
-}
-
 // ChJoint::REVOLUTE uses a separate rotational coefficient about local Z.
 fn pivot_matrix([linear, rotational, axial]: [f64; 3]) -> Matrix6 {
     let mut matrix = [[0.; 6]; 6];
@@ -120,7 +104,7 @@ impl TierodSpec {
         let x = y.cross(z);
         let center = (points[0] + points[1]) * 0.5;
         let mut rod = mount.component(self.mass, self.inertia, center)?;
-        rod.orientation = from_axes(x, y, z);
+        rod.orientation = Quat::from_axes(x, y, z);
         let body = trial.add_body(rod);
         let ball = trial.joints.len();
         let spherical = Joint::spherical(upright, body, outboard, trial.bodies())?;
@@ -162,13 +146,13 @@ impl ControlArm {
             return None;
         }
         let mut body = mount.component(self.mass, self.inertia, mirror(self.com, side))?;
-        body.orientation = from_axes(x, y, z);
+        body.orientation = Quat::from_axes(x, y, z);
         let arm = trial.add_body(body);
         let center = (front + back) * 0.5;
         let (hinge, bushing) = if let Some(spec) = &self.bushing {
             // The arm body uses X for the pivot axis and Z for the arm
             // plane normal. The joint uses Z and Y respectively.
-            let frame = Frame::new(center, from_axes(y, z, x));
+            let frame = Frame::new(center, Quat::from_axes(y, z, x));
             let pivot = Bushing::new(
                 chassis,
                 arm,

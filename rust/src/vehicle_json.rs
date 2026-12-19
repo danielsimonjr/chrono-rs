@@ -11,6 +11,7 @@ enum Mode {
     Nested,
     Tabulated,
     Suspension,
+    Vehicle,
 }
 
 enum Value {
@@ -18,6 +19,8 @@ enum Value {
     Boolean(bool),
     Number(f64),
     Object(Object),
+    Objects(Vec<Object>),
+    VehicleNumbers(Vec<f64>),
     Vector(Vec3),
     Numbers(Vec<f64>),
     Pairs(Vec<[f64; 2]>),
@@ -49,6 +52,19 @@ impl Object {
         Self::document(text, Mode::Suspension)
     }
 
+    /// Chassis and vehicle manifests contain homogeneous arrays of objects
+    /// or numbers, including hardpoint triples and WXYZ quaternions.
+    pub(crate) fn parse_vehicle(text: &str) -> Option<Self> {
+        Self::document(text, Mode::Vehicle)
+    }
+
+    pub(crate) fn objects(&self, key: &str) -> Option<&[Object]> {
+        match self.0.get(key)? {
+            Value::Objects(v) => Some(v),
+            _ => None,
+        }
+    }
+
     pub(crate) fn boolean(&self, key: &str) -> Option<bool> {
         match self.0.get(key)? {
             Value::Boolean(v) => Some(*v),
@@ -70,7 +86,7 @@ impl Object {
 
     pub(crate) fn numbers(&self, key: &str) -> Option<&[f64]> {
         match self.0.get(key)? {
-            Value::Numbers(v) => Some(v),
+            Value::Numbers(v) | Value::VehicleNumbers(v) => Some(v),
             _ => None,
         }
     }
@@ -99,6 +115,12 @@ impl Object {
     pub(crate) fn vector(&self, key: &str) -> Option<Vec3> {
         match self.0.get(key)? {
             Value::Vector(v) => Some(*v),
+            Value::VehicleNumbers(v) => {
+                let &[x, y, z] = v.as_slice() else {
+                    return None;
+                };
+                Some(Vec3::new(x, y, z))
+            }
             _ => None,
         }
     }
@@ -166,11 +188,12 @@ impl Input<'_> {
                 b'[' if matches!(self.mode, Mode::Tabulated | Mode::Suspension) => {
                     self.array(&key)?
                 }
-                b't' if self.mode == Mode::Suspension => {
+                b'[' if self.mode == Mode::Vehicle => self.vehicle_array(depth + 1)?,
+                b't' if matches!(self.mode, Mode::Suspension | Mode::Vehicle) => {
                     self.rest = self.rest.strip_prefix("true")?;
                     Value::Boolean(true)
                 }
-                b'f' if self.mode == Mode::Suspension => {
+                b'f' if matches!(self.mode, Mode::Suspension | Mode::Vehicle) => {
                     self.rest = self.rest.strip_prefix("false")?;
                     Value::Boolean(false)
                 }
@@ -205,6 +228,21 @@ impl Input<'_> {
         }
         self.take(']')?;
         Some(values)
+    }
+
+    fn vehicle_array(&mut self, depth: usize) -> Option<Value> {
+        // Count the array itself as a container. Each object inside also
+        // consumes a level, even if all of its fields are scalar.
+        if depth > MAX_OBJECT_DEPTH {
+            return None;
+        }
+        self.take('[')?;
+        self.space();
+        if self.rest.starts_with('{') {
+            Some(Value::Objects(self.items(|input| input.object(depth + 1))?))
+        } else {
+            Some(Value::VehicleNumbers(self.items(Self::number)?))
+        }
     }
 
     // Choose the row type once. A table cannot mix scalars, pairs or
@@ -258,8 +296,10 @@ impl Input<'_> {
     fn space(&mut self) {
         loop {
             self.rest = self.rest.trim_start_matches([' ', '\t', '\n', '\r']);
-            if !matches!(self.mode, Mode::Tabulated | Mode::Suspension)
-                || !self.rest.starts_with("//")
+            if !matches!(
+                self.mode,
+                Mode::Tabulated | Mode::Suspension | Mode::Vehicle
+            ) || !self.rest.starts_with("//")
             {
                 break;
             }
@@ -354,6 +394,77 @@ impl Input<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vehicle_components_and_mounts() {
+        let chassis = Object::parse_vehicle(include_str!(
+            "../../data/vehicle/Polaris/Polaris_Chassis.json"
+        ))
+        .unwrap();
+        let components = chassis.objects("Components").unwrap();
+        assert_eq!(components.len(), 1);
+        let body = &components[0];
+        assert_eq!(body.boolean("Void"), Some(false));
+        let frame = body.object("Centroidal Frame").unwrap();
+        assert_eq!(
+            frame.vector("Location"),
+            Some(Vec3::new(-1.6399537, 0., 0.7667115704))
+        );
+        assert_eq!(frame.numbers("Orientation").unwrap(), &[1., 0., 0., 0.]);
+        assert!(frame.vector("Orientation").is_none());
+        assert!(frame.objects("Location").is_none());
+
+        let vehicle = Object::parse_vehicle(include_str!(
+            "../../data/vehicle/hmmwv/vehicle/HMMWV_Vehicle_4WD.json"
+        ))
+        .unwrap();
+        let axles = vehicle.objects("Axles").unwrap();
+        assert_eq!(axles.len(), 2);
+        assert_eq!(
+            axles[0].vector("Suspension Location"),
+            Some(Vec3::X * 1.688965)
+        );
+        assert_eq!(
+            axles[1].numbers("Suspension Location").unwrap(),
+            &[-1.688965, 0., 0.]
+        );
+        let drive = vehicle.object("Driveline").unwrap();
+        assert_eq!(drive.numbers("Suspension Indexes").unwrap(), &[0., 1.]);
+        assert!(drive.vector("Suspension Indexes").is_none());
+    }
+
+    #[test]
+    fn vehicle_arrays_are_homogeneous_and_count_toward_depth() {
+        let text = r#"{"a":[{"v":[{"key":true}, // pair
+            {"key":false}]}]}"#;
+        let root = Object::parse_vehicle(text).unwrap();
+        let objects = root.objects("a").unwrap()[0].objects("v").unwrap();
+        assert_eq!(objects[0].boolean("key"), Some(true));
+        assert_eq!(objects[1].boolean("key"), Some(false));
+        for other in [
+            Object::parse,
+            Object::parse_nested,
+            Object::parse_tabulated,
+            Object::parse_suspension,
+        ] {
+            assert!(other(r#"{"x":[{}]}"#).is_none());
+        }
+        for bad in [
+            r#"{"a":[{"k":true,"\u006b":false}]}"#,
+            r#"{"a":[{}],"a":[1]}"#,
+            r#"{"a":[{},1]}"#,
+            r#"{"a":[1,{}]}"#,
+            r#"{"a":[[1,2]]}"#,
+            r#"{"a":[1,2,1e500]}"#,
+            r#"{"a":[{},]}"#,
+            r#"{"a":[false]}"#,
+        ] {
+            assert!(Object::parse_vehicle(bad).is_none(), "{bad}");
+        }
+        let nested = |n| format!("{}{{}}{}", r#"{"a":["#.repeat(n), "]}".repeat(n));
+        assert!(Object::parse_vehicle(&nested((MAX_OBJECT_DEPTH - 1) / 2)).is_some());
+        assert!(Object::parse_vehicle(&nested(MAX_OBJECT_DEPTH / 2)).is_none());
+    }
 
     #[test]
     fn rectangular_shock_maps_are_specific_to_suspensions() {

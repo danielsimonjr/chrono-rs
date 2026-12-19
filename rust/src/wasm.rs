@@ -141,6 +141,7 @@ mod assembly;
 mod axle;
 mod beam;
 mod brake;
+mod chassis;
 mod checkpoint;
 mod controller;
 mod coupled;

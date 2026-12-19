@@ -11,12 +11,14 @@ assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 const root = "data/vehicle";
 const engines = [], transmissions = [], brakes = [], wheels = [], tires = [], suspensions = [];
 const racks = [], pitmanArms = [], wishbones = [], doubleWishbones = [];
+const chassisFiles = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (!file.endsWith(".json")) continue;
     const text = await readFile(join(root, file), "utf8");
     // Use just the template for discovery. Some files contain line comments.
     const template = text.match(/"Template"\s*:\s*"([^"]+)"/)?.[1];
     const part = { file, text, template };
+    if (["RigidChassis", "RigidChassisRear"].includes(template)) chassisFiles.push(part);
     if (template === "RackPinion") racks.push(part);
     if (template === "PitmanArm") pitmanArms.push(part);
     if (template === "DoubleWishboneReduced") wishbones.push(part);
@@ -34,6 +36,38 @@ assert.ok(racks.length >= 7 && wishbones.length >= 2);
 assert.ok(pitmanArms.length >= 6);
 assert.ok(wheels.length >= 19 && tires.length >= 3);
 assert.ok(engines.length >= 9 && transmissions.length >= 10 && brakes.length >= 45);
+assert.ok(chassisFiles.length >= 31);
+
+let contactCount = 0;
+for (const { file, text, template } of chassisFiles) {
+    const world = await createSystem(wasm);
+    const spec = JSON.parse(text.replace(/\/\/.*$/gm, ""));
+    if (spec.Contact) {
+        contactCount++;
+        const before = world.checkpoint();
+        assert.throws(() => world.addChassis(text), RangeError, file);
+        assert.deepEqual(world.checkpoint(), before, file);
+    }
+    const { body, reference, driver, front, rear } = world.addChassis(text, { omitContact: !!spec.Contact });
+    assert.equal(body, 0, file);
+    const mass = spec.Components.reduce((sum, c) => sum + (c.Void ? -c.Mass : c.Mass), 0);
+    assert.ok(Math.abs(world.massProperties().mass - mass) < 1e-8, file);
+    // At the identity mount, transforming each body-local point recovers the JSON coordinates.
+    const point = (local, expected) => {
+        const actual = world.pointToWorld(body, local);
+        expected.forEach((v, i) => assert.ok(Math.abs(actual[i] - v) < 1e-8, file));
+    };
+    point(reference.position, [0, 0, 0]);
+    point(rear, spec["Rear Connector Location"] ?? [0, 0, 0]);
+    if (template === "RigidChassisRear") {
+        assert.equal(driver, null, file);
+        point(front, spec["Front Connector Location"]);
+    } else {
+        assert.equal(front, null, file);
+        point(driver.position, spec["Driver Position"].Location);
+    }
+}
+assert.ok(contactCount >= 5);
 
 // These combinations test assembly and deterministic restore, independent of
 // which engine and transmission a particular vehicle uses in service.
@@ -179,7 +213,7 @@ for (const tire of tires) {
         assert.ok(world.state(spindle).velocity[2] > 0);
     }
 }
-console.log("Checked", engines.length * transmissions.length, "shaft powertrain combinations,",
+console.log("Checked", chassisFiles.length, "chassis,", engines.length * transmissions.length, "shaft powertrain combinations,",
     brakes.length, "brakes,", suspensions.length, "rigid suspensions,", racks.length, "steering racks,",
     pitmanArms.length, "Pitman arms,", wishbones.length, "reduced and",
     doubleWishbones.length, "full double wishbone suspensions and",

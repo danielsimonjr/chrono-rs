@@ -407,6 +407,42 @@ Run `node crank.mjs > crank.csv` in the package for one complete revolution of a
 - Motors and gears return joint handles. Use `setMotorSpeed(handle, speed)` before stepping to change a motor target. After stepping, `driveReaction(handle)` reports the signed effort on B in N or N·m along its positive drive direction. Discard handles on reset.
 - `await createPid(source, kp, ki, kd)` provides `update(error, time)`, `terms()`, `setGains(kp, ki, kd)` and `reset()`. Supply absolute simulation time in seconds. Repeated times reuse the previous output, initially zero. A backward timestamp clears the history. The three weighted terms use trapezoidal integration and a backward difference. Apply actuator limits separately.
 
+### Rigid chassis and connectors
+
+Use `world.addChassis(json, options)` on a rigid system or the `world` of a shaft-coupled system. Supply the text of a Chrono `RigidChassis` or `RigidChassisRear` file. Components contribute their rotated inertia and parallel-axis terms. A void subtracts material. A non-diagonal total inertia rotates the simulation body into its principal axes while preserving the vehicle frame.
+
+- `position` and `rotation` place the vehicle reference frame, defaulting to the origin and an identity scalar-first quaternion. Initial `speed` in m/s is along reference X and defaults to zero. A fixed chassis requires zero speed.
+- The result contains a `body` ID and body-local mounts. The `reference` and `driver` frames each have `position` and `rotation`. The `front` and `rear` connectors are points. A primary chassis has no front connector and a rear chassis has no driver. Missing fields of these two kinds return `null`. A missing rear connector defaults to the reference origin.
+- Visualization assets are ignored. A part with a `Contact` object is rejected unless you set `omitContact: true` to load only its inertial properties and mounts. No collision shapes are added.
+- `world.addRearChassis(parent, rearJSON, connectorJSON)` places a dynamic rear section with aligned reference axes, coincident hitch points and zero initial relative motion. Supply the parent chassis result. The rear part must omit contact geometry. Keep the returned `chassis`, `joint` and optional `actuator` with your checkpoint.
+
+| Connector template | Relative motion |
+| --- | --- |
+| `ChassisConnectorHitch` | Spherical joint at the trailer hitch |
+| `ChassisConnectorFifthWheel` | Universal joint allowing yaw and pitch |
+| `ChassisConnectorTorsion` | Roll about reference X with linear stiffness K and damping K/100 |
+| `ChassisConnectorArticulated` | Driven yaw about reference Z. Positive input turns the rear clockwise relative to the front |
+
+The package includes an articulated vehicle example with two free chassis sections and no gravity.
+
+```js
+const world = await createSystem(source);
+const part = async name => (await fetch(`./ACV_${name}.json`)).text();
+const front = world.addChassis(await part("FrontChassis"));
+const { chassis: rear, actuator } = world.addRearChassis(
+    front, await part("RearChassis"), await part("Connector"));
+for (let i = 1; i <= 500; ++i) {
+    world.setSteering(actuator, 0.25 * (1 - Math.cos(Math.PI * i / 500)));
+    world.step(0.001);
+}
+const angle = world.steeringState(actuator).displacement; // radians
+const hitch = world.pointToWorld(rear.body, rear.front);
+```
+
+Rust callers use `chassis::ChassisSpec::from_json` and `spec.install(&mut world, frame, speed, fixed)`. Use `install_without_contact` to explicitly omit shapes. Query the vehicle pose with `chassis.reference_frame(&world)`. Pass a parsed `chassis::ConnectorSpec` to `rear_spec.attach(&mut world, &front, connector)` for a rear section.
+
+Run `node articulated.mjs chrono_rs.wasm articulated.bin > articulated.csv` with a new checkpoint filename. The sweep checks hitch alignment and conservation of the overall center of mass. From the repository root run `cargo run --locked --example articulated -- path/to/articulated.bin path/to/articulated.csv` to replay the last 61 samples.
+
 ### Wheels, Fiala tires and rigid terrain
 
 Use a rigid system or the `world` of a shaft-coupled system. The wheel and tire arguments are the text of Chrono `Wheel` and `FialaTire` files. The package includes both HMMWV definitions.
@@ -587,7 +623,7 @@ Run `node pitman.mjs chrono_rs.wasm pitman.bin > pitman.csv` to sweep through bo
 
 ### Full and reduced HMMWV in three dimensions
 
-`addHmmwvReduced` installs a free chassis with two reduced double wishbone suspensions, rack steering, Fiala tires, simple hub brakes, a four-wheel shaft driveline, an engine and an automatic transmission. It uses the chassis mass and attachment points from `HMMWV_Chassis.cpp` and `HMMWV_VehicleReduced.cpp`.
+`addHmmwvReduced` installs a free chassis with two reduced double wishbone suspensions, rack steering, Fiala tires, simple hub brakes, a four-wheel shaft driveline, an engine and an automatic transmission. It reads `HMMWV_Chassis.json` and uses the attachment points from `HMMWV_VehicleReduced.cpp`.
 
 `addHmmwvFull` uses 19 rigid bodies. It replaces the rack with a Pitman linkage and models the eight control arms as rigid bodies. The steering mount and suspension origins follow `HMMWV_Vehicle_4WD.json`. Both constructors embed component definitions and use the same drivetrain, brakes and Fiala tires. They do not load arbitrary vehicle manifests.
 
@@ -1683,7 +1719,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Full and reduced 3D HMMWV, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, rack and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, rack and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

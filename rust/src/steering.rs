@@ -121,7 +121,7 @@ pub fn set_steering(world: &mut System, actuator: usize, input: f64) -> bool {
     }
 }
 
-/// Measure rack travel (metres) or Pitman arm rotation (radians) relative to the chassis.
+/// Measure rack travel (metres) or steering rotation (radians) relative to the chassis.
 pub fn steering_state(world: &System, actuator: usize) -> Option<SteeringState> {
     match world.joints.get(actuator)? {
         Joint::Drive(drive) => drive.steering_state(world.bodies()),

@@ -1,7 +1,10 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Composite mass properties from `src/chrono/physics/ChMassProperties.cpp`.
 
-use crate::{math::Vec3, physics::Body};
+use crate::{
+    math::{Quat, Vec3},
+    physics::Body,
+};
 
 pub type Tensor = [[f64; 3]; 3];
 
@@ -94,6 +97,27 @@ pub fn with_voids(solids: &[Body], voids: &[Body]) -> Option<MassProperties> {
 }
 
 impl MassProperties {
+    /// Create a dynamic body at the center of mass, at rest. A diagonal
+    /// tensor retains the supplied axis order. Otherwise the body's local
+    /// axes are the principal directions in ascending order of inertia.
+    pub fn principal_body(&self) -> Option<Body> {
+        let mut body = Body::new(self.mass, self.com).ok()?;
+        let a = &self.inertia;
+        if [a[0][1], a[0][2], a[1][0], a[1][2], a[2][0], a[2][1]] == [0.; 6] {
+            body.inertia = Vec3::new(a[0][0], a[1][1], a[2][2]);
+        } else {
+            // Check definiteness before diagonalization: roundoff can
+            // turn a zero principal moment into a tiny positive value.
+            crate::dense::Cholesky::new(a.as_flattened()).ok()?;
+            let (moments, axes) = self.principal()?;
+            let [x, y, z] = [0, 1, 2].map(|j| Vec3::new(axes[0][j], axes[1][j], axes[2][j]));
+            body.orientation = Quat::from_axes(x, y, z);
+            body.inertia = moments;
+        }
+        body.validate().ok()?;
+        Some(body)
+    }
+
     /// Ascending principal moments and a right-handed orthonormal basis
     /// whose columns are their directions. Repeated moments admit many bases.
     /// Uses symmetric Jacobi rotations in place of Eigen's self-adjoint solver.
@@ -160,7 +184,6 @@ impl MassProperties {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::Quat;
     use std::f64::consts::PI;
 
     fn diagonal(p: MassProperties, mass: f64, center: Vec3, d: Vec3) {
@@ -241,6 +264,77 @@ mod tests {
             Vec3::new(j, j, j),
         );
         assert!(with_voids(&[sphere(s)], &[sphere(r)]).is_none());
+    }
+
+    #[test]
+    fn diagonal_body_preserves_axis_order_and_center() {
+        let p = MassProperties {
+            mass: 12.,
+            com: Vec3::new(2., 3., 4.),
+            inertia: [[4., 0., 0.], [0., 2., 0.], [0., 0., 3.]],
+        };
+        let b = p.principal_body().unwrap();
+        assert!(!b.fixed);
+        assert_eq!(b.mass(), p.mass);
+        assert_eq!(b.position, p.com);
+        assert_eq!(b.orientation, Quat::IDENTITY);
+        assert_eq!(b.inertia, Vec3::new(4., 2., 3.));
+    }
+
+    #[test]
+    fn principal_body_reproduces_the_tensor_with_an_offset_void() {
+        let mut solid = Body::cuboid(12., Vec3::Y, Vec3::new(2., 3., 4.)).unwrap();
+        solid.orientation = Quat::from_axis_angle(Vec3::new(1., 2., 3.), 0.7);
+        let hole =
+            Body::cuboid(0.125, Vec3::new(0.1, 1.2, -0.3), Vec3::new(0.5, 0.5, 0.5)).unwrap();
+        let p = with_voids(&[solid], &[hole]).unwrap();
+        let body = p.principal_body().unwrap();
+        let recovered = aggregate(&[body]).unwrap();
+        assert_eq!(recovered.mass, p.mass);
+        assert_eq!(recovered.com, p.com);
+        for (a, b) in recovered
+            .inertia
+            .as_flattened()
+            .iter()
+            .zip(p.inertia.as_flattened())
+        {
+            assert!((a - b).abs() < 1e-12, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn invalid_mass_properties_cannot_form_a_dynamic_body() {
+        let p = MassProperties {
+            mass: 1.,
+            com: Vec3::ZERO,
+            inertia: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        };
+        for mass in [0., -1., f64::NAN, f64::INFINITY] {
+            assert!(MassProperties { mass, ..p }.principal_body().is_none());
+        }
+        assert!(MassProperties {
+            com: Vec3::new(0., f64::NAN, 0.),
+            ..p
+        }
+        .principal_body()
+        .is_none());
+        for (i, j, value) in [
+            (0, 0, 0.),
+            (1, 1, -1.),
+            (2, 2, f64::INFINITY),
+            (2, 0, 0.1),
+            (0, 1, f64::NAN),
+        ] {
+            let mut bad = p;
+            bad.inertia[i][j] = value;
+            assert!(bad.principal_body().is_none());
+        }
+        for off_diagonal in [1., 2.] {
+            let mut bad = p;
+            bad.inertia[0][1] = off_diagonal;
+            bad.inertia[1][0] = off_diagonal;
+            assert!(bad.principal_body().is_none());
+        }
     }
 
     #[test]
