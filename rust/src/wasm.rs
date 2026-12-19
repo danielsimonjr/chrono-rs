@@ -4,7 +4,7 @@ use crate::{
     geometry::CollisionMesh,
     joints::{Joint, Mode},
     math::Vec3,
-    physics::{Body, System},
+    physics::{Body, MeshContactMode, System},
 };
 use std::cell::RefCell;
 
@@ -298,6 +298,27 @@ mod steering;
 mod urdf;
 mod wheel;
 mod wheeled;
+
+#[no_mangle]
+pub extern "C" fn set_mesh_contact_mode(mode: u32) -> bool {
+    let mode = match mode {
+        0 => MeshContactMode::Auto,
+        1 => MeshContactMode::Patch,
+        2 => MeshContactMode::PerTriangle,
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(|world| world.mesh_contact_mode = mode);
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_contact_mode() -> u32 {
+    WORLD.with_borrow(|world| match world.mesh_contact_mode {
+        MeshContactMode::Auto => 0,
+        MeshContactMode::Patch => 1,
+        MeshContactMode::PerTriangle => 2,
+    })
+}
 
 #[no_mangle]
 pub extern "C" fn set_bb_contact_solver() {

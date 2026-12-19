@@ -14,7 +14,7 @@ use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 use crate::tsda::ForceLaw;
-pub use contact::{ContactLoad, Hit};
+pub use contact::{ContactLoad, Hit, MeshContactMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -458,6 +458,7 @@ pub struct ContactSolveStats {
 pub struct System {
     contact_stats: Option<ContactSolveStats>,
     pub gravity: Vec3,
+    pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
@@ -499,6 +500,7 @@ impl System {
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
+            mesh_contact_mode: MeshContactMode::Auto,
             joint_solver: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
@@ -848,6 +850,7 @@ impl System {
             &self.bodies,
             &mut self.hits,
             self.nsc.as_ref().map(|_| self.joint_solver),
+            self.mesh_contact_mode,
         )?;
         Ok(&self.hits)
     }
@@ -1040,6 +1043,7 @@ impl System {
             &self.next,
             &mut self.hits,
             self.nsc.as_ref().map(|_| self.joint_solver),
+            self.mesh_contact_mode,
         )?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.

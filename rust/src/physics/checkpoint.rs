@@ -4,8 +4,8 @@
 mod hydraulic;
 
 use super::{
-    nonnegative, Body, ContactCompliance, Cuboid, HertzMaterial, Material, Nsc, Smc, SmcAdhesion,
-    SmcMaterial, SmcModel, Spring, System,
+    nonnegative, Body, ContactCompliance, Cuboid, HertzMaterial, Material, MeshContactMode, Nsc,
+    Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -33,6 +33,7 @@ const TSDA_TAG: [u8; 4] = *b"TS01";
 const SCM_TAG: [u8; 4] = *b"SC01";
 const HERTZ_TAG: [u8; 4] = *b"HZ01";
 const SMC_TAG: [u8; 4] = *b"SM01";
+const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -463,8 +464,8 @@ impl System {
     /// Capture the committed system, including pending loads, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
-    /// mounts, wheel mounts, tire curves, collision meshes, rigid terrain and spring force laws
-    /// are preserved.
+    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode,
+    /// rigid terrain and spring force laws are preserved.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -653,6 +654,18 @@ impl System {
                 }
             }
         }
+        // Auto is encoded by omission, even if the system has mesh colliders.
+        let mode = match self.mesh_contact_mode {
+            MeshContactMode::Auto => None,
+            MeshContactMode::Patch => Some(1),
+            MeshContactMode::PerTriangle => Some(2),
+        };
+        if let Some(code) = mode {
+            for byte in MESH_MODE_TAG {
+                w.u8(byte)?;
+            }
+            w.u8(code)?;
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -730,6 +743,7 @@ impl System {
             SCM_TAG,
             HERTZ_TAG,
             SMC_TAG,
+            MESH_MODE_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -883,6 +897,13 @@ impl System {
                         body.smc_material = material;
                         Some(())
                     })?;
+                }
+                MESH_MODE_TAG => {
+                    system.mesh_contact_mode = match r.u8()? {
+                        1 => MeshContactMode::Patch,
+                        2 => MeshContactMode::PerTriangle,
+                        _ => return None,
+                    };
                 }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -1277,6 +1298,53 @@ mod tests {
         let bytes = w.finish();
         let mut r = Reader::new(&bytes, TAG).unwrap();
         assert!(read_response(&mut r).is_none());
+    }
+
+    #[test]
+    fn mesh_contact_mode_is_sparse_and_independent_of_contact_material() {
+        let legacy = legacy_bodies(1).finish();
+        let mut system = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(system.mesh_contact_mode, MeshContactMode::Auto);
+        assert_eq!(system.checkpoint().unwrap(), legacy);
+        for custom in [false, true] {
+            if custom {
+                system.bodies[0].smc_material.kn = 1200.;
+                system.bodies[0].collision_envelope = 0.01;
+            }
+            let before = system.checkpoint().unwrap();
+            for (mode, code) in [
+                (MeshContactMode::Patch, 1),
+                (MeshContactMode::PerTriangle, 2),
+            ] {
+                system.mesh_contact_mode = mode;
+                let bytes = system.checkpoint().unwrap();
+                assert_eq!(bytes.len(), before.len() + 5);
+                assert_eq!(bytes[bytes.len() - 5], code);
+                let mut replay = System::from_checkpoint(&bytes).unwrap();
+                assert_eq!(replay.mesh_contact_mode, mode);
+                assert_eq!(replay.checkpoint().unwrap(), bytes);
+                replay.mesh_contact_mode = MeshContactMode::Auto;
+                assert_eq!(replay.checkpoint().unwrap(), before);
+                system = replay;
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_mesh_contact_mode_trailers_are_rejected() {
+        for tail in [
+            &b"MC01"[..],
+            b"MC01\x00",
+            b"MC01\x03",
+            b"MC01\x01MC01\x02",
+            b"MC01\x02HZ01\x01\0\0\0\0",
+        ] {
+            let mut w = legacy_bodies(1);
+            for &byte in tail {
+                w.u8(byte).unwrap();
+            }
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
     }
 
     #[test]

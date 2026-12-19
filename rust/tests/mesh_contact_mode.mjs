@@ -1,0 +1,125 @@
+// Mesh contact grouping can be selected independently of the contact law.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem, createShaftCoupledSystem } from "../web/chrono.mjs";
+
+const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
+const module = await WebAssembly.compile(bytes);
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + " != " + b);
+const modes = ["auto", "patch", "per-triangle"];
+const sheet = {
+    vertices: [[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]],
+    triangles: [[0, 1, 2], [0, 2, 3]],
+};
+const overlap = 1 / 64;
+
+{
+    const world = await createSystem(module);
+    assert.equal(world.meshContactMode(), "auto");
+    const legacy = world.checkpoint();
+    world.setMeshContactMode("patch");
+    const saved = world.checkpoint();
+    for (const bad of [undefined, null, 0, 1, true, {}, ["patch"], "Patch", "triangle", "perTriangle"]) {
+        assert.throws(() => world.setMeshContactMode(bad), RangeError);
+    }
+    assert.deepEqual(world.checkpoint(), saved);
+    world.setMeshContactMode("auto");
+    assert.deepEqual(world.checkpoint(), legacy);
+    world.restore(saved);
+    assert.equal(world.meshContactMode(), "patch");
+    world.reset();
+    assert.equal(world.meshContactMode(), "auto");
+
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    assert.equal(wasm.mesh_contact_mode(), 0);
+    for (const i of [1, 0, 2]) {
+        assert.equal(wasm.set_mesh_contact_mode(i), 1);
+        assert.equal(wasm.mesh_contact_mode(), i);
+    }
+    for (const bad of [3, -1, 256]) assert.equal(wasm.set_mesh_contact_mode(bad), 0);
+    assert.equal(wasm.mesh_contact_mode(), 2);
+}
+
+// On a diagonal seam, independent children return two contacts. A patch
+// gives one for the sphere or capsule and four for the flat face or cap.
+for (const [shape, patchCount, patchRadius] of [
+    [{ radius: 0.5 }, 1, 0.5],
+    [{ capsule: [0.25, 0.5] }, 1, 0.25],
+    [{ box: [0.5, 0.5, 1] }, 4, 0.1],
+    [{ cylinder: [0.25, 1] }, 4, 0.1],
+]) {
+    const world = await createSystem(module);
+    world.addBody({ fixed: true, mesh: sheet });
+    world.addBody({ ...shape, position: [0, 0, 0.5 - overlap] });
+    for (const mode of modes) {
+        world.setMeshContactMode(mode);
+        for (const solver of ["psor", "bb", "bb-contact"]) {
+            world.setJointSolver(solver);
+            for (const law of ["penalty", "smc", "nsc"]) {
+                world.setNsc(null);
+                world.setSmc(null);
+                if (law === "smc") world.setSmc();
+                if (law === "nsc") world.setNsc();
+                assert.equal(world.meshContactMode(), mode);
+                const each = mode === "per-triangle" || (mode === "auto" && solver === "bb-contact" && law === "nsc");
+                const hits = world.contacts();
+                assert.equal(hits.length, each ? 2 : patchCount, `${mode}, ${solver}, ${law}`);
+                for (const hit of hits) {
+                    near(hit.depth, -overlap);
+                    near(hit.effectiveRadius, each ? 0.1 : patchRadius);
+                }
+            }
+        }
+    }
+}
+
+// Direct Hertz coefficients scale each spring by R_eff * sqrt(overlap).
+// This distinguishes a changed effective radius from a changed hit count.
+for (const create of [createSystem, createShaftCoupledSystem]) {
+    for (const mode of modes) {
+        const sim = await create(module);
+        sim.train?.addShaft({ inertia: 1 });
+        const world = sim.world ?? sim;
+        const a = world.addBody({ fixed: true, mesh: sheet });
+        const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.5 - overlap] });
+        world.setMeshContactMode(mode);
+        world.setJointSolver("bb-contact");
+        world.setSmc({ model: "hertz", useMaterialProperties: false });
+        for (const id of [a, b]) world.setSmcMaterial(id, { kn: 4096 });
+        const copy = await create(module);
+        copy.restore(sim.checkpoint());
+        const expected = mode === "per-triangle" ? 2 * 8 * 0.1 : 8 * 0.5;
+        for (const instance of [sim, copy]) {
+            const rigid = instance.world ?? instance;
+            assert.equal(rigid.meshContactMode(), mode);
+            instance.step(0.001);
+            near(rigid.contactLoad(b).force[2], expected);
+            near(rigid.contactLoad(a).force[2], -expected);
+            near(rigid.state(b).velocity[2], 0.001 * expected / 2);
+        }
+        assert.deepEqual(copy.checkpoint(), sim.checkpoint());
+    }
+}
+
+// The NSC manifold can retain a tangent or a small gap at the edge of a
+// swept sheet. Smooth force laws require strict penetration in every mode.
+for (const position of [[0, 0, 0.625], [0, -2 - 0.6 * 0.64, 0.8 * 0.64]]) {
+    const world = await createSystem(module);
+    world.addBody({ fixed: true, mesh: {
+        vertices: [[-2, -2, 0], [2, -2, 0], [0, 2, 0]], triangles: [[0, 1, 2]], sweepRadius: 0.125,
+    } });
+    const b = world.addBody({ radius: 0.5, position });
+    world.setMeshContactMode("per-triangle");
+    world.setNsc();
+    assert.equal(world.contacts().length, 1);
+    world.setNsc(null);
+    for (const smc of [null, {}]) {
+        world.setSmc(smc);
+        for (const mode of modes) {
+            world.setMeshContactMode(mode);
+            assert.deepEqual(world.contacts(), []);
+            world.step(0.001);
+            near(world.contactLoad(b).force[2], 0);
+        }
+    }
+}

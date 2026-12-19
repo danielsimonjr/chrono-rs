@@ -186,7 +186,7 @@ const rows=(await readFile(out+"/mesh-box.csv","utf8")).trim().split(/\r?\n/).sl
 assert.equal(rows.length,2880);
 const csv=["pose,reverse,sweep,em,eb,bare,cppMargin,wasmMargin,cppTarget,wasmTarget,cppCount,wasmCount,cppGap,wasmGap,cppJ,wasmJ,deltaJ,deltaSpeed,deltaSpin,deltaNormal,deltaGap,cppMesh,wasmMesh,cppBox,wasmBox,cppNormals,wasmNormals,cppSpin,wasmSpin"];
 const margins={},poses={},order={},previous=new Map(),max={},failures={};
-const checked={offCutoff:0,parallelWitnesses:0};
+const checked={offCutoff:0,thresholdBand:0,parallelWitnesses:0};
 function check(key,value,tolerance,label) {
     max[key]=Math.max(max[key]??0,value);
     if(!(value<=tolerance)) {
@@ -295,12 +295,17 @@ for(const line of rows){
     const state=world.state(c);
     const j=dt*dot(world.contactLoad(c).force,n), v=dot(state.velocity,n);
     const w=distance(omega,state.angularVelocity);
-    // Exact cutoff decisions vary with Bullet's contact-breaking
-    // threshold. Record them without asserting a particular convention.
+    // Rotated bounds can overlap even when the rounded surfaces lie
+    // beyond the envelope sum. Bullet accepts eight such tilted cases
+    // within the relative breaking threshold. Keep exact ties diagnostic.
+    const extra=.3*Math.min(sweep+em,wasmMargin+eb);
     if(wasmTarget!==cutoff) {
         checked.offCutoff++;
-        check("wasmDetection",Number(!!hits.length!==(wasmTarget<cutoff)),0,label);
-        if(wasmTarget<cutoff) check("wasmCount",Math.abs(hits.length-(1+seam)),0,label);
+        const inBand=wasmTarget>cutoff && wasmTarget<=cutoff+extra;
+        if(inBand) checked.thresholdBand++;
+        const active=wasmTarget<cutoff || inBand;
+        check("wasmDetection",Number(!!hits.length!==active),0,label);
+        if(active) check("wasmCount",Math.abs(hits.length-(1+seam)),0,label);
     }
     validate("wasm",hits,j,v,state.angularVelocity);
     const both=ref.length&&hits.length;
@@ -335,6 +340,7 @@ if(world) {
     // 9 poses x 32 combinations have bare - sweep == cutoff. When
     // the box is rounded, 2 tilted poses x 16 of those move outside it.
     assert.equal(checked.offCutoff,2592+(canRound?32:0));
+    assert.equal(checked.thresholdBand,canRound?8:0);
     assert.ok(checked.parallelWitnesses>0);
     await writeFile(out+"/mesh-box-comparison.csv",csv.join("\n")+"\n");
     console.log(canRound?"Wasm uses the C++ box safe margin":"Wasm uses sharp boxes throughout");

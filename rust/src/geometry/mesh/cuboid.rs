@@ -216,6 +216,7 @@ impl CollisionMesh {
         let mesh_radius = sweep + mesh_envelope;
         let box_radius = rounding + primitive_envelope;
         let limit = mesh_radius + box_radius;
+        let threshold = 0.3 * mesh_radius.min(box_radius);
         if !tol.is_normal() || !limit.is_finite() {
             return None;
         }
@@ -235,6 +236,8 @@ impl CollisionMesh {
             let plane = if let Some(n) = penetration {
                 n
             } else {
+                // Child bounds use the sweep and envelopes. Bullet's
+                // contact breaking threshold applies only after this cull.
                 if limit == 0.
                     || AXES.iter().any(|&axis| {
                         let bound = axis.dot(h) + limit + tol;
@@ -268,7 +271,11 @@ impl CollisionMesh {
                 if !distance.is_finite() {
                     return None;
                 }
-                if distance > limit + tol || (mesh_first.is_none() && distance >= limit - tol) {
+                if mesh_first.is_some() {
+                    if distance > limit + threshold + tol {
+                        continue;
+                    }
+                } else if distance >= limit - tol {
                     continue;
                 }
                 if distance > tol {
@@ -385,6 +392,54 @@ mod tests {
             "{contact:?}"
         );
         assert!((contact.point_b - contact.point_a + d * n).norm() < 1e-10);
+    }
+
+    #[test]
+    fn tilted_child_uses_smaller_margin_after_bounds_cull() {
+        let triangle = mesh(
+            vec![Vec3::ZERO, Vec3::X * 2., Vec3::Y * 2.],
+            vec![[0, 1, 2]],
+        );
+        let shape = Cuboid::new(Vec3::new(0.5, 0.25, 0.375)).unwrap();
+        let angle = 0.52_f64;
+        let (s, c) = angle.sin_cos();
+        let sweep = 1. / 32.;
+        let rounding = 0.01;
+        let envelope = 1. / 64.;
+        let pose = Frame::new(
+            Vec3::new(0.5, 0.5, 0.25 * s + 0.1875 * c + sweep + envelope),
+            Quat::from_axis_angle(Vec3::Y, angle),
+        );
+        let query = |mesh_first, mesh_envelope| {
+            triangle
+                .box_query(
+                    Frame::IDENTITY,
+                    pose,
+                    shape,
+                    MeshContactOptions {
+                        sweep,
+                        rounding,
+                        mesh_envelope,
+                        primitive_envelope: envelope - mesh_envelope,
+                        mesh_first,
+                    },
+                )
+                .unwrap()
+        };
+        // Rounding lifts the contact by 0.003647 m beyond the envelope.
+        // Assigning all the envelope to the mesh leaves only 0.003 m
+        // of breaking threshold on the box. The physical gap never changes.
+        let gap = envelope + rounding * (s + c - 1.);
+        for first in [Some(false), Some(true)] {
+            for em in [0., envelope * 0.25] {
+                let hits = query(first, em);
+                assert_eq!(hits.len(), 1);
+                assert!((hits[0].depth - gap).abs() < 1e-13);
+                assert!((hits[0].point_b - hits[0].point_a - Vec3::Z * gap).norm() < 1e-13);
+                assert!(query(None, em).is_empty());
+            }
+            assert!(query(first, envelope).is_empty());
+        }
     }
 
     #[test]

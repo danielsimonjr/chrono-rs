@@ -29,6 +29,7 @@ impl Sweep {
         bodies: &[Body],
         nsc: bool,
         bullet: bool,
+        per_triangle: bool,
     ) -> Option<&[(usize, usize)]> {
         self.intervals.clear();
         self.pairs.clear();
@@ -110,6 +111,7 @@ impl Sweep {
                 let x = first.bounds;
                 let y = second.bounds;
                 let overlaps = if bullet
+                    || nsc && per_triangle && a.mesh.is_some() != b.mesh.is_some()
                     || nsc && (a.collision_envelope > 0.0 || b.collision_envelope > 0.0)
                 {
                     x.min.x <= y.max.x
@@ -133,7 +135,7 @@ impl Sweep {
 
     #[cfg(test)]
     fn candidates(&mut self, bodies: &[Body]) -> &[(usize, usize)] {
-        self.try_candidates(bodies, false, false).unwrap()
+        self.try_candidates(bodies, false, false, false).unwrap()
     }
 }
 

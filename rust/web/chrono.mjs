@@ -58,6 +58,7 @@ function nscParameters(material) {
 
 const smcModels = [null, "hooke", "hertz", "plainCoulomb"];
 const smcAdhesions = ["constant", "dmt"];
+const meshContactModes = ["auto", "patch", "per-triangle"];
 
 function smcParameters(options) {
     if (options === null) return [0, 0, 0, 0, 0, 0, 0];
@@ -426,6 +427,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             }
             check(["psor", "bb"].includes(name));
             wasm.set_solver(name === "bb");
+        },
+        setMeshContactMode(name) {
+            const mode = meshContactModes.indexOf(name);
+            check(mode >= 0 && wasm.set_mesh_contact_mode?.(mode));
+        },
+        meshContactMode() {
+            const mode = wasm.mesh_contact_mode?.();
+            check(Number.isInteger(mode) && mode >= 0 && mode < meshContactModes.length);
+            return meshContactModes[mode];
         },
         setOrientation(i, q) {
             check(q?.length === 4 && Array.from(q).every(Number.isFinite));
