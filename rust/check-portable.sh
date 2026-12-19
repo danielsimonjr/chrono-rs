@@ -120,5 +120,22 @@ await chamber.step(0.01);
 assert.deepEqual(chamber.cylinder(0).force, [25, -8, 0]);
 assert.deepEqual(chamber.cone(0).force, [15, 0, -20]);
 chamber.dispose();
+const impact = await createDem(wasm, {
+    radius: 1, mass: 2, stiffness: 200, damping: 0, gravity: [0, 0, 0],
+    min: [-10, -10, -10], max: [10, 10, 10],
+    spheres: [{ center: [0, 0, 0], radius: 3, mass: 6 }],
+    particles: [{ position: [3.5, 0, 0] }],
+});
+await impact.step(0.01);
+const speed = impact.particle(0).velocity[0];
+const first = impact.sphere(0);
+await impact.step(0.01);
+const next = impact.sphere(0);
+impact.dispose();
+assert.equal(speed, 0.25);
+assert.equal(first.force[0], -50);
+assert.equal(first.velocity[0], 0);
+assert.ok(Math.abs(next.velocity[0] + 1 / 12) < 1e-12);
+assert.ok(Math.abs(next.center[0] + 1 / 1200) < 1e-12);
 console.log("Offline native and Wasm builds passed, with no Cargo dependencies or Wasm imports.");
 JS

@@ -6,16 +6,20 @@
 //! Wall contacts are compliant. Choose a step small enough to resolve each
 //! collision, since a large step can tunnel through neighboring particles.
 
+mod contact;
 mod curved;
 mod integration;
 mod material;
 mod plane;
+mod sphere;
 use crate::{math::Vec3, neighbors::NeighborGrid};
+use contact::ContactSolver;
 pub use curved::{Cone, Cylinder};
 use integration::Acceleration;
 pub use integration::Integrator;
 pub use material::Material;
 pub use plane::Plane;
+pub use sphere::Sphere;
 use std::collections::BTreeMap;
 
 // Matches the capacity of the optional WebGPU boundary array.
@@ -53,6 +57,7 @@ enum Contact {
     Pair(usize, usize),
     Wall(usize, usize),
     Cylinder(usize, usize),
+    Sphere(usize, usize),
 }
 
 struct ContactGeometry {
@@ -63,65 +68,6 @@ struct ContactGeometry {
     // Rotating boundary speed at the projected point contributes to slip
     // only. Including it in normal damping would amplify roundoff.
     surface_rotation: Vec3,
-}
-
-struct ContactLoad {
-    force: Vec3,
-    shear_torque: Vec3,
-    rolling_torque: Vec3,
-}
-
-// Schwartz resistance from ChDemHelpers.cuh::computeRollingAngAcc. The
-// double cross product removes relative twist about the contact normal.
-fn rolling_torque(
-    coefficient: f64,
-    load: f64,
-    arm: Vec3,
-    relative_spin: Vec3,
-) -> Result<Vec3, Error> {
-    if coefficient == 0. {
-        return Ok(Vec3::ZERO);
-    }
-    let velocity = relative_spin.cross(arm);
-    let speed = velocity.norm();
-    if !speed.is_finite() {
-        return Err(Error::NonFinite);
-    }
-    if speed < 1e-4 {
-        return Ok(Vec3::ZERO);
-    }
-    Ok(arm.cross(velocity / speed) * (coefficient * load.abs()))
-}
-
-impl Friction {
-    // ChDemHelpers.cuh projects the spring onto the current contact plane.
-    // Sliding resets its extension to match the capped total force.
-    fn multi_step(
-        self,
-        displacement: &mut Vec3,
-        normal: Vec3,
-        slip: Vec3,
-        effective_mass: f64,
-        hertz: f64,
-        load: f64,
-    ) -> Result<Vec3, Error> {
-        *displacement -= normal * displacement.dot(normal);
-        let damper = slip * (self.damping * effective_mass);
-        let mut force = -hertz * (*displacement * self.stiffness + damper);
-        let magnitude = force.norm();
-        let limit = self.coefficient * load.abs();
-        if !magnitude.is_finite() || !limit.is_finite() {
-            return Err(Error::NonFinite);
-        }
-        if magnitude > limit {
-            force *= limit / magnitude;
-            *displacement = -(force / hertz + damper) / self.stiffness;
-        }
-        if !displacement.is_finite() {
-            return Err(Error::NonFinite);
-        }
-        Ok(force)
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -157,6 +103,10 @@ pub struct Dem {
     cylinder_forces: Vec<Vec3>,
     cones: Vec<Cone>,
     cone_forces: Vec<Vec3>,
+    spheres: Vec<Sphere>,
+    sphere_forces: Vec<Vec3>,
+    sphere_torques: Vec<Vec3>,
+    trial_spheres: Vec<Sphere>,
     trial_boundary_forces: Vec<Vec3>,
     grid: NeighborGrid,
     positions: Vec<Vec3>,
@@ -222,6 +172,10 @@ impl Dem {
             cylinder_forces: Vec::new(),
             cones: Vec::new(),
             cone_forces: Vec::new(),
+            spheres: Vec::new(),
+            sphere_forces: Vec::new(),
+            sphere_torques: Vec::new(),
+            trial_spheres: Vec::new(),
             trial_boundary_forces: Vec::new(),
             grid: NeighborGrid::default(),
             positions: Vec::new(),
@@ -261,7 +215,7 @@ impl Dem {
             if fixed {
                 self.history.retain(|&key, _| match key {
                     Contact::Pair(a, b) => !(self.fixed[a] && self.fixed[b]),
-                    Contact::Wall(..) | Contact::Cylinder(..) => true,
+                    Contact::Wall(..) | Contact::Cylinder(..) | Contact::Sphere(..) => true,
                 });
             }
         }
@@ -357,7 +311,7 @@ impl Dem {
     }
 
     fn boundary_count(&self) -> usize {
-        self.planes.len() + self.cylinders.len() + self.cones.len()
+        self.planes.len() + self.cylinders.len() + self.cones.len() + self.spheres.len()
     }
 
     /// Forces on the lower and upper X, Y and Z walls, in that order, from
@@ -366,8 +320,9 @@ impl Dem {
         &self.wall_forces
     }
 
-    /// Advance using the selected [Integrator] with all forces evaluated
-    /// at the start of the step. Failed steps preserve particle states,
+    /// Advance free boundary spheres using their pending reactions. Evaluate
+    /// contacts against the initial grain positions and integrate grains
+    /// using the selected [Integrator]. Failed steps preserve particle states,
     /// contact and acceleration history, boundary positions, time and reactions.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         let time = self.time + dt;
@@ -376,6 +331,15 @@ impl Dem {
         }
         let radius = self.radius;
         let diameter = 2. * radius;
+        self.trial_spheres.clear();
+        for (i, sphere) in self.spheres.iter().enumerate() {
+            self.trial_spheres.push(sphere.advance(
+                dt,
+                self.gravity,
+                self.sphere_forces[i],
+                self.sphere_torques[i],
+            )?);
+        }
         self.positions.clear();
         self.positions
             .extend(self.particles.iter().map(|p| p.position));
@@ -399,77 +363,25 @@ impl Dem {
             self.attraction
                 .map(|ratio| if ratio == 0. { 0. } else { ratio * weight })
         };
-        let mut contact = |key: Contact, geometry: ContactGeometry| {
-            let ContactGeometry {
-                normal,
-                overlap,
-                relative,
-                arm,
-                surface_rotation,
-            } = geometry;
-            let (grain, other) = match key {
-                Contact::Pair(i, j) => (i, self.spins[j]),
-                Contact::Wall(i, _) | Contact::Cylinder(i, _) => (i, Vec3::ZERO),
-            };
-            let mine = self.spins[grain];
-            // The cylinder surface speed is already in surface_rotation.
-            // Its angular velocity is needed separately for rolling.
-            let rolling_spin = match key {
-                Contact::Cylinder(_, id) => Vec3::Z * self.cylinders[id].spin,
-                _ => other,
-            };
-            let wall = !matches!(key, Contact::Pair(..));
-            let (effective_mass, effective_radius, attraction) = if wall {
-                (self.mass, radius, adhesion)
-            } else {
-                (self.mass / 2., radius / 2., cohesion)
-            };
-            let coefficient = self.rolling[usize::from(wall)];
-            let speed = relative.dot(normal);
-            let (load, friction, hertz) =
-                if let (Some(properties), Some((_, mu))) = (self.effective, self.materials) {
-                    let law = properties[usize::from(wall)];
-                    let (load, friction) =
-                        law.response(effective_radius, effective_mass, overlap, speed, mu)?;
-                    (load, friction, 1.)
-                } else {
-                    let scale = (overlap / radius).sqrt();
-                    let load =
-                        scale * (self.stiffness * overlap - self.damping * effective_mass * speed);
-                    (load, self.friction, scale)
-                };
-            // Only the signed normal force includes attraction. Coulomb
-            // friction and rolling resistance both use the original load.
-            let mut result = ContactLoad {
-                force: normal * (load - attraction),
-                shear_torque: Vec3::ZERO,
-                rolling_torque: rolling_torque(coefficient, load, arm, rolling_spin - mine)?,
-            };
-            let Some(f) = friction.filter(|f| f.coefficient > 0.) else {
-                return Ok(result);
-            };
-            let slip = relative - normal * speed + (mine + other).cross(arm) - surface_rotation;
-            let tangent = if self.multi_step {
-                let mut displacement =
-                    self.history.get(&key).copied().unwrap_or(Vec3::ZERO) + slip * dt;
-                let tangent =
-                    f.multi_step(&mut displacement, normal, slip, effective_mass, hertz, load)?;
-                next_history.insert(key, displacement);
-                tangent
-            } else {
-                let magnitude = slip.norm();
-                if !magnitude.is_finite() {
-                    return Err(Error::NonFinite);
-                }
-                if magnitude == 0. {
-                    return Ok(result);
-                }
-                let resistance = hertz * (f.stiffness * dt + f.damping * effective_mass);
-                -slip * resistance.min(f.coefficient * load.abs() / magnitude)
-            };
-            result.force += tangent;
-            result.shear_torque = arm.cross(tangent);
-            Ok(result)
+        let mut solver = ContactSolver {
+            radius,
+            mass: self.mass,
+            stiffness: self.stiffness,
+            damping: self.damping,
+            friction: self.friction,
+            multi_step: self.multi_step,
+            rolling: self.rolling,
+            attraction: [cohesion, adhesion],
+            materials: self
+                .effective
+                .zip(self.materials)
+                .map(|(laws, (_, mu))| (laws, mu)),
+            dt,
+            spins: &self.spins,
+            cylinders: &self.cylinders,
+            spheres: &self.trial_spheres,
+            history: &self.history,
+            next_history: &mut next_history,
         };
         for &(i, j) in pairs {
             if self.fixed[i] && self.fixed[j] {
@@ -491,7 +403,7 @@ impl Dem {
             };
             // Opposite arms and opposite forces give the same torque on
             // both spheres. Use their common contact point at the midpoint.
-            let pair = contact(
+            let pair = solver.contact(
                 Contact::Pair(i, j),
                 ContactGeometry {
                     normal,
@@ -513,9 +425,11 @@ impl Dem {
         let mut reactions = [Vec3::ZERO; 6];
         self.trial_boundary_forces.clear();
         self.trial_boundary_forces
-            .resize(self.boundary_count(), Vec3::ZERO);
+            .resize(self.boundary_count() + self.spheres.len(), Vec3::ZERO);
         let (planes, curved) = self.trial_boundary_forces.split_at_mut(self.planes.len());
-        let (cylinders, cones) = curved.split_at_mut(self.cylinders.len());
+        let (cylinders, rest) = curved.split_at_mut(self.cylinders.len());
+        let (cones, loads) = rest.split_at_mut(self.cones.len());
+        let (sphere_forces, sphere_torques) = loads.split_at_mut(self.spheres.len());
         for (i, (p, &pair_force)) in self.particles.iter().zip(&self.forces).enumerate() {
             let lower = p.position - self.min;
             let upper = self.max - p.position;
@@ -529,7 +443,7 @@ impl Dem {
             ];
             let mut force = pair_force;
             let mut apply = |key, geometry, reaction: &mut Vec3| -> Result<(), Error> {
-                let wall = contact(key, geometry)?;
+                let wall = solver.contact(key, geometry)?;
                 self.trial_spins[i] += wall.shear_torque + wall.rolling_torque;
                 force += wall.force;
                 *reaction -= wall.force;
@@ -589,6 +503,15 @@ impl Dem {
                 force += load;
                 *reaction -= load;
             }
+            for (id, sphere) in self.trial_spheres.iter().enumerate() {
+                if let Some((geometry, arm)) = sphere.contact(*p, radius)? {
+                    let hit = solver.contact(Contact::Sphere(i, id), geometry)?;
+                    force += hit.force;
+                    self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
+                    sphere_forces[id] -= hit.force;
+                    sphere_torques[id] -= arm.cross(hit.tangent) + hit.rolling_torque;
+                }
+            }
             let torque = self.trial_spins[i];
             if !force.is_finite() || !torque.is_finite() {
                 return Err(Error::NonFinite);
@@ -629,6 +552,8 @@ impl Dem {
             .chain(planes.iter())
             .chain(cylinders.iter())
             .chain(cones.iter())
+            .chain(sphere_forces.iter())
+            .chain(sphere_torques.iter())
             .any(|r| !r.is_finite())
             || self
                 .planes
@@ -659,6 +584,9 @@ impl Dem {
         self.plane_forces.copy_from_slice(planes);
         self.cylinder_forces.copy_from_slice(cylinders);
         self.cone_forces.copy_from_slice(cones);
+        self.sphere_forces.copy_from_slice(sphere_forces);
+        self.sphere_torques.copy_from_slice(sphere_torques);
+        std::mem::swap(&mut self.spheres, &mut self.trial_spheres);
         std::mem::swap(&mut self.particles, &mut self.next);
         Ok(())
     }

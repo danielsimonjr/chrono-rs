@@ -1,6 +1,6 @@
 use super::geometry::DATA;
 use crate::{
-    dem::{Cone, Cylinder, Dem, Friction, Integrator, Material, Plane},
+    dem::{Cone, Cylinder, Dem, Friction, Integrator, Material, Plane, Sphere},
     math::Vec3,
 };
 use std::cell::RefCell;
@@ -117,7 +117,7 @@ pub extern "C" fn dem_plane_count() -> usize {
     SYSTEM.with_borrow(|slot| slot.as_ref().map_or(0, |sim| sim.planes().len()))
 }
 
-// All extra boundaries report their moving origin, geometry, translational
+// Prescribed boundaries report their moving origin, geometry, translational
 // velocity, optional axial spin and the reaction from the last accepted step.
 fn boundary<const N: usize>(
     origin: Vec3,
@@ -257,6 +257,71 @@ pub extern "C" fn dem_cone(id: usize) -> usize {
             None,
             sim.cone_forces()[id],
         )
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_add_sphere(
+    x: f64,
+    y: f64,
+    z: f64,
+    radius: f64,
+    mass: f64,
+    outward: u32,
+    fixed: u32,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    wx: f64,
+    wy: f64,
+    wz: f64,
+) -> i32 {
+    if outward > 1 || fixed > 1 {
+        return -1;
+    }
+    let sphere = Sphere {
+        center: Vec3::new(x, y, z),
+        radius,
+        mass,
+        outward: outward == 1,
+        fixed: fixed == 1,
+        velocity: Vec3::new(vx, vy, vz),
+        angular_velocity: Vec3::new(wx, wy, wz),
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|sim| sim.add_sphere(sphere))
+            .map_or(-1, |id| id as i32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_sphere_count() -> usize {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(0, |sim| sim.spheres().len()))
+}
+
+/// Sphere geometry and flags, linear and angular velocity, force and torque.
+#[no_mangle]
+pub extern "C" fn dem_sphere(id: usize) -> usize {
+    SYSTEM.with_borrow(|slot| {
+        let Some(sim) = slot else { return 0 };
+        let Some(s) = sim.spheres().get(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([s.center.x, s.center.y, s.center.z, s.radius, s.mass]);
+            out.extend([f64::from(s.outward), f64::from(s.fixed)]);
+            for v in [
+                s.velocity,
+                s.angular_velocity,
+                sim.sphere_forces()[id],
+                sim.sphere_torques()[id],
+            ] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.len()
+        })
     })
 }
 

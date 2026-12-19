@@ -2,7 +2,7 @@
 //! force accumulators and trial particles are rebuilt on the next step.
 
 use super::{
-    Acceleration, Cone, Contact, Cylinder, Dem, Friction, Integrator, Material, Plane,
+    Acceleration, Cone, Contact, Cylinder, Dem, Friction, Integrator, Material, Plane, Sphere,
     MAX_BOUNDARIES,
 };
 use crate::archive::{Reader, Writer};
@@ -17,6 +17,8 @@ const CYLINDER_TAG: [u8; 4] = *b"DY01";
 const CYLINDER_BYTES: usize = 11 * size_of::<f64>() + 1;
 const CONE_TAG: [u8; 4] = *b"DC01";
 const CONE_BYTES: usize = 12 * size_of::<f64>() + 1;
+const SPHERE_TAG: [u8; 4] = *b"DS01";
+const SPHERE_BYTES: usize = 17 * size_of::<f64>() + 2;
 const FRICTION_TAG: [u8; 4] = *b"DF01";
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
@@ -44,8 +46,9 @@ impl Dem {
     /// Material mode stores sphere and wall properties independently.
     /// Chung integration stores each particle's previous linear and angular
     /// acceleration. Fixed particles are listed in ascending order by ID.
-    /// Prescribed planes, cylinders and cones each store geometry, motion
-    /// and last reaction in ID order. Omitting boundaries, fixed particles and
+    /// Each boundary stores geometry, motion and last reaction in ID order.
+    /// Spheres retain both force and torque for the start of the next step.
+    /// Omitting boundaries, fixed particles and
     /// nondefault integrators preserves earlier formats.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -131,6 +134,7 @@ impl Dem {
                         Contact::Pair(i, j) => (0, *i, *j),
                         Contact::Wall(i, wall) => (1, *i, *wall),
                         Contact::Cylinder(i, id) => (2, *i, *id),
+                        Contact::Sphere(i, id) => (3, *i, *id),
                     };
                     w.u8(kind)?;
                     w.usize(a)?;
@@ -206,6 +210,10 @@ impl Dem {
         }
         if tag == Some(CONE_TAG) {
             dem.read_cones(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(SPHERE_TAG) {
+            dem.read_spheres(&mut r)?;
             tag = next_tag(&mut r)?;
         }
         if let Some(tag) = tag {
@@ -307,20 +315,28 @@ impl Dem {
         if self.boundary_count() > MAX_BOUNDARIES {
             return None;
         }
-        self.write_section(w, PLANE_TAG, &self.planes, &self.plane_forces, |w, p| {
-            if (p.normal.norm() - 1.).abs() > 1e-12 {
-                return None;
-            }
-            w.vec3(p.position)?;
-            w.vec3(p.normal)?;
-            w.vec3(p.velocity)?;
-            w.f64(p.spin)
-        })?;
+        self.write_section(
+            w,
+            PLANE_TAG,
+            &self.planes,
+            &self.plane_forces,
+            None,
+            |w, p| {
+                if (p.normal.norm() - 1.).abs() > 1e-12 {
+                    return None;
+                }
+                w.vec3(p.position)?;
+                w.vec3(p.normal)?;
+                w.vec3(p.velocity)?;
+                w.f64(p.spin)
+            },
+        )?;
         self.write_section(
             w,
             CYLINDER_TAG,
             &self.cylinders,
             &self.cylinder_forces,
+            None,
             |w, c| {
                 if c.radius <= 0. {
                     return None;
@@ -332,7 +348,7 @@ impl Dem {
                 w.f64(c.spin)
             },
         )?;
-        self.write_section(w, CONE_TAG, &self.cones, &self.cone_forces, |w, c| {
+        self.write_section(w, CONE_TAG, &self.cones, &self.cone_forces, None, |w, c| {
             if c.slope == 0. || c.hmin >= c.hmax {
                 return None;
             }
@@ -342,7 +358,26 @@ impl Dem {
             w.f64(c.hmax)?;
             w.bool(c.outward)?;
             w.vec3(c.velocity)
-        })
+        })?;
+        self.write_section(
+            w,
+            SPHERE_TAG,
+            &self.spheres,
+            &self.sphere_forces,
+            Some(&self.sphere_torques),
+            |w, s| {
+                if s.radius <= 0. || s.mass <= 0. {
+                    return None;
+                }
+                w.vec3(s.center)?;
+                w.f64(s.radius)?;
+                w.f64(s.mass)?;
+                w.vec3(s.velocity)?;
+                w.vec3(s.angular_velocity)?;
+                w.bool(s.outward)?;
+                w.bool(s.fixed)
+            },
+        )
     }
 
     fn write_section<T>(
@@ -351,9 +386,10 @@ impl Dem {
         tag: [u8; 4],
         shapes: &[T],
         forces: &[Vec3],
+        torques: Option<&[Vec3]>,
         write: impl Fn(&mut Writer, &T) -> Option<()>,
     ) -> Option<()> {
-        if shapes.len() != forces.len() {
+        if shapes.len() != forces.len() || torques.is_some_and(|t| t.len() != shapes.len()) {
             return None;
         }
         if shapes.is_empty() {
@@ -363,12 +399,18 @@ impl Dem {
             w.u8(byte)?;
         }
         w.usize(shapes.len())?;
-        for (shape, &force) in shapes.iter().zip(forces) {
+        for (id, (shape, &force)) in shapes.iter().zip(forces).enumerate() {
             if !self.valid_reaction(force) {
                 return None;
             }
             write(w, shape)?;
             w.vec3(force)?;
+            if let Some(torques) = torques {
+                if !self.valid_reaction(torques[id]) {
+                    return None;
+                }
+                w.vec3(torques[id])?;
+            }
         }
         Some(())
     }
@@ -442,6 +484,32 @@ impl Dem {
         Some(())
     }
 
+    fn read_spheres(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let count = r.count(SPHERE_BYTES)?;
+        if !(1..=MAX_BOUNDARIES - self.boundary_count()).contains(&count) {
+            return None;
+        }
+        for _ in 0..count {
+            let id = self.add_sphere(Sphere {
+                center: r.vec3()?,
+                radius: r.f64()?,
+                mass: r.f64()?,
+                velocity: r.vec3()?,
+                angular_velocity: r.vec3()?,
+                outward: r.bool()?,
+                fixed: r.bool()?,
+            })?;
+            let force = r.vec3()?;
+            let torque = r.vec3()?;
+            if !self.valid_reaction(force) || !self.valid_reaction(torque) {
+                return None;
+            }
+            self.sphere_forces[id] = force;
+            self.sphere_torques[id] = torque;
+        }
+        Some(())
+    }
+
     fn valid_motion_history(&self) -> bool {
         if self.fixed.len() != self.particles.len() {
             return false;
@@ -455,6 +523,7 @@ impl Dem {
                 Contact::Wall(i, w)
                     if i < self.fixed.len() && w < self.wall_forces.len() + self.planes.len() => {}
                 Contact::Cylinder(i, id) if i < self.fixed.len() && id < self.cylinders.len() => {}
+                Contact::Sphere(i, id) if i < self.fixed.len() && id < self.spheres.len() => {}
                 _ => return false,
             }
         }
@@ -510,12 +579,12 @@ impl Dem {
     fn read_history(&mut self, r: &mut Reader<'_>) -> Option<()> {
         let count = r.count(CONTACT_BYTES)?;
         let n = self.particles.len();
-        // Cylinders have separate shear slots. Cones store no shear history.
+        // Cylinders and spheres have separate shear slots. Cones store no shear history.
         let walls = self.wall_forces.len() + self.planes.len();
         // Archive counts are u32. Widen before multiplying on wasm32.
         let particles = n as u64;
         let limit = particles * particles.saturating_sub(1) / 2
-            + (walls + self.cylinders.len()) as u64 * particles;
+            + (walls + self.cylinders.len() + self.spheres.len()) as u64 * particles;
         if count as u64 > limit || (self.time == 0. && count != 0) {
             return None;
         }
@@ -527,6 +596,7 @@ impl Dem {
                 0 if a < b && b < n => Contact::Pair(a, b),
                 1 if a < n && b < walls => Contact::Wall(a, b),
                 2 if a < n && b < self.cylinders.len() => Contact::Cylinder(a, b),
+                3 if a < n && b < self.spheres.len() => Contact::Sphere(a, b),
                 _ => return None,
             };
             // Require the writer's strict BTreeMap order, including across
@@ -1038,7 +1108,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_curved_boundaries_and_noncanonical_sections() {
-        for tag in [CYLINDER_TAG, CONE_TAG] {
+        for tag in [CYLINDER_TAG, CONE_TAG, SPHERE_TAG] {
             for count in [0, 1] {
                 let mut w = legacy_particle();
                 boundary_header(&mut w, tag, count);
@@ -1109,6 +1179,85 @@ mod tests {
                 w.vec3(Vec3::Y).unwrap();
             }
             assert_eq!(Dem::from_checkpoint(&w.finish()).is_some(), valid);
+        }
+    }
+
+    #[test]
+    fn sphere_replay_preserves_pending_reactions_and_history() {
+        for fixed in [false, true] {
+            let mut dem = setup();
+            assert!(dem.set_multi_step_friction(CONTACT));
+            dem.add_particle(Vec3::X * 1.75, Vec3::Y).unwrap();
+            dem.add_sphere(Sphere {
+                center: Vec3::ZERO,
+                radius: 1.,
+                mass: 5.,
+                velocity: Vec3::ZERO,
+                angular_velocity: Vec3::ZERO,
+                outward: false,
+                fixed,
+            })
+            .unwrap();
+            dem.step(0.001).unwrap();
+            assert_ne!(dem.history[&Contact::Sphere(0, 0)], Vec3::ZERO);
+            assert_ne!(dem.sphere_forces[0], Vec3::ZERO);
+            assert_ne!(dem.sphere_torques[0], Vec3::ZERO);
+            let bytes = dem.checkpoint().unwrap();
+            let mut copy = Dem::from_checkpoint(&bytes).unwrap();
+            assert_eq!(copy.sphere_forces, dem.sphere_forces);
+            assert_eq!(copy.sphere_torques, dem.sphere_torques);
+            assert_eq!(copy.history, dem.history);
+            assert_eq!(copy.checkpoint().unwrap(), bytes);
+            for _ in 0..3 {
+                dem.step(0.001).unwrap();
+                copy.step(0.001).unwrap();
+                assert_eq!(copy.checkpoint().unwrap(), dem.checkpoint().unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_sphere_geometry_flags_and_pending_reactions() {
+        let record = |w: &mut Writer, radius, mass, outward, fixed, force, torque| {
+            boundary_header(w, SPHERE_TAG, 1);
+            w.vec3(Vec3::ZERO).unwrap();
+            w.f64(radius).unwrap();
+            w.f64(mass).unwrap();
+            w.vec3(Vec3::Y).unwrap();
+            w.vec3(Vec3::Z).unwrap();
+            w.u8(outward).unwrap();
+            w.u8(fixed).unwrap();
+            w.vec3(force).unwrap();
+            w.vec3(torque).unwrap();
+        };
+        let zero = Vec3::ZERO;
+        for (radius, mass, outward, fixed, force, torque) in [
+            (0., 1., 0, 0, zero, zero),
+            (1., -1., 1, 0, zero, zero),
+            (1., 0., 1, 1, zero, zero),
+            (1., 1., 2, 0, zero, zero),
+            (1., 1., 0, 2, zero, zero),
+            (1., 1., 0, 0, Vec3::X, zero),
+            (1., 1., 1, 0, zero, Vec3::Y),
+        ] {
+            let mut w = legacy(1, 0.);
+            record(&mut w, radius, mass, outward, fixed, force, torque);
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+        for planes in [MAX_BOUNDARIES - 2, MAX_BOUNDARIES - 1] {
+            let mut w = plane_record(1, 1., planes, Vec3::Z, zero);
+            cone_record(&mut w, 1., [0., 1.], zero);
+            record(&mut w, 2., 1., 1, 1, Vec3::X, Vec3::Y);
+            let bytes = w.finish();
+            let restored = Dem::from_checkpoint(&bytes);
+            if planes == MAX_BOUNDARIES - 2 {
+                let dem = restored.unwrap();
+                assert_eq!(dem.sphere_forces, [Vec3::X]);
+                assert_eq!(dem.sphere_torques, [Vec3::Y]);
+                assert_eq!(dem.checkpoint().unwrap(), bytes);
+            } else {
+                assert!(restored.is_none());
+            }
         }
     }
 

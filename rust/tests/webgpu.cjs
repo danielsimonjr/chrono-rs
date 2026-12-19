@@ -593,6 +593,73 @@ const assert = require("node:assert/strict");
                 }
             }
 
+            // Three contacts, one per workgroup. Gravity stops the sphere's
+            // initial upward motion before contact is evaluated. The three
+            // grains share its X velocity, so only sphere spin drives shear.
+            const sphereGrains = Array.from({ length: 129 }, (_, i) => ({
+                fixed: true, position: [(i % 13 - 6) / 4, (Math.floor(i / 13) - 5) / 4, 2.5],
+            }));
+            const distance = 7 / 16;
+            for (const [id, x, y] of [[0, distance, 0], [64, 0, distance], [128, -distance, 0]]) {
+                sphereGrains[id] = { fixed: true, position: [0.5 + x, y, 1], velocity: [0.125, 0, 0] };
+            }
+            // The isolated free grain overflows against the box in the failed trial.
+            sphereGrains.push({ position: [0, 0, 2] });
+            const sphereSettings = {
+                ...curvedOptions, gravity: [0, 0, -8], particles: sphereGrains,
+                rollingResistance: { pair: 1 / 256, wall: 1 / 1024 },
+                cylinders: [{ center: [0, 0, 0], radius: 1, spin: 0.5 }],
+                cones: [{ tip: [0, 0, 0.25], slope: 0.75, hmin: 0.8, hmax: 1.2 }],
+                spheres: [{
+                    center: [0.5 - dt * 0.125, 0, 1], radius: 0.375, mass: 4,
+                    velocity: [0.125, 0, 8 * dt], angularVelocity: [0, 0, 1],
+                }],
+            };
+            function sphereState(sim) {
+                const {center, velocity, angularVelocity, force, torque} = sim.sphere(0);
+                return [...center, ...velocity, ...angularVelocity, ...force, ...torque,
+                    ...sim.plane(0).force, ...sim.cylinder(0).force, ...sim.cone(0).force];
+            }
+            const sphereCpu = await createDem(source, sphereSettings);
+            const sphereBatch = await createDem(source, { ...sphereSettings, backend: "webgpu", device });
+            const sphereSingles = await createDem(source, { ...sphereSettings, backend: "webgpu", device });
+            try {
+                const sims = [sphereCpu, sphereBatch, sphereSingles];
+                const grainArm = distance / 4, boundaryArm = 3 * distance / 4;
+                const tangent = 0.5 * 128 * dt * boundaryArm;
+                const moment = -3 * (boundaryArm * tangent + grainArm * 64 / 1024);
+                for (const sim of sims) {
+                    if (sim.sphereCount !== 1) throw new Error("Missing moving sphere");
+                    checkValues("Initial sphere load", sphereState(sim).slice(9, 15), [0, 0, 0, 0, 0, 0], 0);
+                    await sim.step(dt);
+                    checkValues("First sphere advance", sphereState(sim).slice(0, 15), [
+                        0.5, 0, 1, 0.125, 0, 0, 0, 0, 1, tangent, -64, 0, 0, 0, moment,
+                    ]);
+                    await sim.step(dt);
+                    const vx = 0.125 + dt * tangent / 4, vy = -dt * 64 / 4, vz = -8 * dt;
+                    checkValues("Lagged sphere load", sphereState(sim).slice(0, 9), [
+                        0.5 + dt * vx, dt * vy, 1 + dt * vz, vx, vy, vz,
+                        0, 0, 1 + dt * moment / (0.4 * 4 * 0.375 ** 2),
+                    ]);
+                }
+                for (const n of [3, 4]) {
+                    await Promise.all([sphereCpu.step(dt, n), sphereBatch.step(dt, n)]);
+                    for (let i = 0; i < n; i++) await sphereSingles.step(dt);
+                    checkValues("Sphere parity", sphereState(sphereBatch), sphereState(sphereCpu), 0.001);
+                    checkValues("Sphere grouping", sphereState(sphereBatch), sphereState(sphereSingles), 1e-5);
+                    if (n === 3) {
+                        const before = sphereState(sphereBatch), time = sphereBatch.time;
+                        const rejected = await sphereBatch.step(1e12, 2).then(() => false, () => true);
+                        if (!rejected || sphereBatch.time !== time) throw new Error("Sphere rollback failed");
+                        checkValues("Restored sphere motion and loads", sphereState(sphereBatch), before, 0);
+                    }
+                }
+            } finally {
+                sphereCpu.dispose();
+                sphereBatch.dispose();
+                sphereSingles.dispose();
+            }
+
             let historyError = 0;
             try {
                 for (const n of [1, 3, 4, 2]) {
@@ -671,6 +738,48 @@ const assert = require("node:assert/strict");
             const compliance = m => (1 - m.poisson ** 2) / m.young;
             const hertz = (other, radius) => 4 / 3 * Math.sqrt(radius * overlap) * overlap /
                 (compliance(material) + compliance(other));
+            // A prescribed sphere still contributes its finite mass to the
+            // material damper. Outward reverses only the elastic load. The
+            // second, concentric contact uses the fallback +X normal.
+            const fixedSpheres = [
+                { center: [-1, 0, 1], radius: 0.375, mass: 1.5, fixed: true,
+                    velocity: [1, 0, 0], angularVelocity: [0, 0, 3], outward: true },
+                { center: [1, 0, 1], radius: 0.375, mass: 1.5, fixed: true },
+            ];
+            const sn = 2 * Math.sqrt(options.radius * overlap) / (compliance(material) + compliance(wallMaterial));
+            const logE = Math.log(Math.min(material.restitution, wallMaterial.restitution));
+            const beta = logE / Math.hypot(logE, Math.PI);
+            const reduced = options.mass * 1.5 / (options.mass + 1.5);
+            const materialReaction = hertz(wallMaterial, options.radius) + 2 * beta * Math.sqrt(5 / 6 * reduced * sn);
+            const scale = Math.sqrt(2 * overlap / 0.5);
+            const coefficientReaction = scale * (2048 * overlap - 8 * options.mass);
+            for (const backend of ["wasm", "webgpu"]) {
+                for (const useMaterial of [false, true]) {
+                    const law = useMaterial ? { material, wallMaterial } : { stiffness: 2048, damping: 8 };
+                    const sim = await createDem(source, {
+                        ...options, stiffness: undefined, damping: undefined, ...law,
+                        gravity: [0, 0, 0], spheres: fixedSpheres, backend, device,
+                        particles: [{ position: [-0.5 - overlap, 0, 1] }, { position: [1, 0, 1], fixed: true }],
+                    });
+                    try {
+                        await sim.step(materialDt);
+                        if (sim.sphereCount !== 2) throw new Error("Missing prescribed sphere");
+                        const a = sim.sphere(0), b = sim.sphere(1);
+                        const reaction = useMaterial ? materialReaction : coefficientReaction;
+                        const concentric = useMaterial ? 4 / 3 * Math.sqrt(options.radius * 0.5) * 0.5 /
+                            (compliance(material) + compliance(wallMaterial)) : Math.SQRT2 * 2048 * 0.5;
+                        checkValues("Fixed sphere state", [...a.center, ...a.velocity, ...a.angularVelocity],
+                            [-1, 0, 1, 1, 0, 0, 0, 0, 3], 0);
+                        checkValues("Outward sphere", a.force, [reaction, 0, 0], 1e-5 * Math.abs(reaction));
+                        checkValues("Coincident sphere", b.force, [-concentric, 0, 0], 1e-5 * concentric);
+                        checkValues("Sphere momentum", sim.particle(0).velocity,
+                            [-reaction * materialDt / options.mass, 0, 0]);
+                    } finally {
+                        sim.dispose();
+                    }
+                }
+            }
+
             const materialError = await materialRun({
                 particles: historyOptions.particles, wallMaterial, friction: { coefficient: 0.6 },
             }, materialDt, [1, 3, 5], 1e-4, (sim, n) => {
