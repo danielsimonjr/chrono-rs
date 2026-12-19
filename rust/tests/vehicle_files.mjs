@@ -10,12 +10,15 @@ assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 
 const root = "data/vehicle";
 const engines = [], transmissions = [], brakes = [], wheels = [], tires = [], suspensions = [];
+const racks = [], wishbones = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (!file.endsWith(".json")) continue;
     const text = await readFile(join(root, file), "utf8");
     // Use just the template for discovery. Some files contain line comments.
     const template = text.match(/"Template"\s*:\s*"([^"]+)"/)?.[1];
     const part = { file, text, template };
+    if (template === "RackPinion") racks.push(part);
+    if (template === "DoubleWishboneReduced") wishbones.push(part);
     if (["RigidSuspension", "RigidPinnedAxle"].includes(template)) suspensions.push(part);
     if (template === "Wheel") wheels.push(part);
     if (template === "FialaTire") tires.push(part);
@@ -24,6 +27,7 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (/^(Track)?Brake(Simple|Shafts)$/.test(template)) brakes.push(part);
 }
 assert.ok(suspensions.length >= 4);
+assert.ok(racks.length >= 7 && wishbones.length >= 2);
 assert.ok(wheels.length >= 19 && tires.length >= 3);
 assert.ok(engines.length >= 9 && transmissions.length >= 10 && brakes.length >= 45);
 
@@ -79,6 +83,36 @@ for (const { file, text, template } of suspensions) {
     assert.ok(system.world.state(axle.spindles[0]).angularVelocity[1] > 10, file);
 }
 
+for (const { file, text } of racks) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    const chassis = world.addBody({ fixed: true });
+    const rack = world.addSteering(chassis, text);
+    const { Pinion: pinion } = JSON.parse(text);
+    // CityBus reverses the direction of travel with a negative pinion radius.
+    const input = 0.5;
+    const travel = -input * pinion.Radius * pinion["Maximum Angle (deg)"] * Math.PI / 180;
+    const start = world.state(rack.link).position[1];
+    world.setSteering(rack.actuator, input);
+    world.step(0.125);
+    const { target, displacement } = world.steeringState(rack.actuator);
+    assert.ok(Math.abs(target - travel) < 1e-12, file);
+    assert.ok(Math.abs(displacement - travel) < 1e-12, file);
+    assert.ok(Math.abs(world.state(rack.link).position[1] - start - travel) < 1e-12, file);
+}
+
+for (const { file, text } of wishbones) {
+    const system = await createShaftCoupledSystem(wasm);
+    const chassis = system.world.addBody({ fixed: true });
+    const axle = system.addReducedAxle(chassis, text);
+    const { Spindle, Upright } = JSON.parse(text);
+    for (const [ids, part] of [[axle.spindles, Spindle], [axle.uprights, Upright]]) {
+        const [x, y, z] = part.COM;
+        assert.deepEqual(system.world.state(ids[0]).position, [x, y, z], file);
+        assert.deepEqual(system.world.state(ids[1]).position, [x, -y, z], file);
+    }
+    assert.equal(axle.track, 2 * Spindle.COM[1], file);
+}
+
 for (const tire of tires) {
     const radius = Number(tire.text.match(/"Unloaded Radius"\s*:\s*([.\d]+)/)?.[1]);
     for (const rim of wheels) {
@@ -92,4 +126,5 @@ for (const tire of tires) {
     }
 }
 console.log("Checked", engines.length * transmissions.length, "shaft powertrain combinations,",
-    brakes.length, "brakes,", suspensions.length, "rigid suspensions and", wheels.length * tires.length, "wheel and tire combinations");
+    brakes.length, "brakes,", suspensions.length, "rigid suspensions,", racks.length, "steering racks,",
+    wishbones.length, "reduced wishbone suspensions and", wheels.length * tires.length, "wheel and tire combinations");

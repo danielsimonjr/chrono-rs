@@ -490,6 +490,32 @@ const { length, velocity, force } = world.springState(axle.shocks[0]);
 
 Run `node wishbone.mjs chrono_rs.wasm wishbone.bin > wishbone.csv` in the package with a new checkpoint filename. The example applies a 2 kN pulse at the left spindle and checks all ten rod lengths. From the repository root, run `cargo run --locked --example wishbone -- path/to/wishbone.bin path/to/wishbone.csv` to replay the final 51 samples in native Rust.
 
+### Rack-and-pinion steering
+
+Mount a Chrono `RackPinion` steering link before attaching a reduced front suspension. The example uses the front suspension origin as the chassis origin. Both the rack position and its optional scalar-first quaternion are chassis-local.
+
+```js
+const system = await createShaftCoupledSystem(source);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const part = async name => (await fetch(`./HMMWV_${name}.json`)).text();
+const rack = world.addSteering(chassis, await part("RackPinion"), [-0.25, 0, 0.054]);
+const front = await part("DoubleWishboneReducedFront");
+const axle = system.addReducedAxle(chassis, front, [0, 0, 0], [0, 0], rack.link);
+for (let i = 1; i <= 100; ++i) {
+    world.setSteering(rack.actuator, 0.05 * (1 - Math.cos(Math.PI * i / 100)));
+    system.step(0.00025);
+}
+const { input, target, displacement, velocity } = world.steeringState(rack.actuator);
+```
+
+- The rack returns a `link` body, a prismatic `guide` and an `actuator` joint. Command a value from −1 to 1. The ideal actuator tries to reach its target in one step. Ramp commands smoothly to avoid large forces.
+- Travel along the mount’s local Y axis equals the negative of input times the signed pinion radius times the maximum angle in radians. The parser converts degrees. The CityBus model uses a negative radius. Read target and actual displacement in metres, speed in m/s and `world.driveReaction(rack.actuator)` in newtons.
+- In Rust call `steering::RackSpec::from_json`, then `spec.install(&mut world, chassis, frame)`. Pass `Some(rack.link)` when installing the front axle. Use `steering::set_steering` and `steering::steering_state` with the actuator ID. Checkpoints preserve the neutral position and any pending command.
+
+Run `node steering.mjs chrono_rs.wasm steering.bin > steering.csv` with a new checkpoint filename. The test sweeps the rack in both directions and records the two spindle headings. Run `cargo run --locked --example steering -- path/to/steering.bin path/to/steering.csv` from the repository root to check the last 61 samples against native Rust.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use
@@ -1555,7 +1581,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, reduced double wishbones, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Full control arm bodies and deformable terrain interaction remain external. |
+| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, reduced double wishbones, rack steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Full control arm bodies and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

@@ -38,6 +38,16 @@ impl Drive {
                 w.u8(1)?;
                 w.vec3(local_b)
             }
+            Kind::Steering {
+                neutral,
+                travel,
+                input,
+            } => {
+                w.u8(6)?;
+                w.vec3(neutral)?;
+                w.f64(travel)?;
+                w.f64(input)
+            }
             Kind::Gear { axis_b, ratio } => {
                 w.u8(2)?;
                 w.vec3(axis_b)?;
@@ -123,6 +133,19 @@ impl Drive {
                     max_torque,
                     modulation,
                     can_lock: r.bool()?,
+                }
+            }
+            6 if speed == 0. && limit.is_none() => {
+                let neutral = r.vec3()?;
+                let travel = r.f64()?;
+                let input = r.f64()?;
+                if travel == 0. || !(-1.0..=1.).contains(&input) {
+                    return None;
+                }
+                Kind::Steering {
+                    neutral,
+                    travel,
+                    input,
                 }
             }
             _ => return None,
@@ -296,6 +319,48 @@ mod tests {
             },
         ] {
             assert!(restore(invalid, &bodies).is_none());
+        }
+    }
+
+    #[test]
+    fn steering_preserves_neutral_and_rejects_invalid_commands() {
+        let mut bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::X).unwrap(),
+        ];
+        let mut drive = Drive::steering(0, 1, Vec3::Y, -0.25, &bodies).unwrap();
+        assert!(drive.set_steering(-1.));
+        bodies[1].position += 0.125 * Vec3::Y;
+        let copy = restore(drive, &bodies).unwrap();
+        assert_eq!(drive, copy);
+        let state = copy.steering_state(&bodies).unwrap();
+        assert_eq!(state.target, 0.25);
+        assert_eq!(state.displacement, 0.125);
+        let kind = |travel, input| Kind::Steering {
+            neutral: Vec3::X,
+            travel,
+            input,
+        };
+        for invalid in [
+            Drive { speed: 1., ..drive },
+            Drive {
+                limit: Some(0.),
+                ..drive
+            },
+            Drive {
+                kind: kind(0., 0.),
+                ..drive
+            },
+            Drive {
+                kind: kind(1., -1.1),
+                ..drive
+            },
+            Drive {
+                kind: kind(-1., 1.1),
+                ..drive
+            },
+        ] {
+            assert_eq!(restore(invalid, &bodies), None);
         }
     }
 

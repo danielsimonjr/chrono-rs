@@ -20,6 +20,11 @@ enum Kind {
     Linear {
         local_b: Vec3,
     },
+    Steering {
+        neutral: Vec3,
+        travel: f64,
+        input: f64,
+    },
     Gear {
         axis_b: Vec3,
         ratio: f64,
@@ -40,6 +45,19 @@ pub struct BrakeState {
     pub capacity: f64,
     /// A locked brake may exert more than the sliding torque.
     pub locked: bool,
+}
+
+/// Steering rack motion along the steering frame's positive Y axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SteeringState {
+    /// Driver command in [-1, 1].
+    pub input: f64,
+    /// Commanded displacement from neutral in metres.
+    pub target: f64,
+    /// Actual displacement from neutral in metres.
+    pub displacement: f64,
+    /// Rack speed relative to the chassis in m/s.
+    pub velocity: f64,
 }
 
 /// Motor axes follow body A. Gear axes follow their respective bodies.
@@ -121,6 +139,74 @@ impl Drive {
         }
         drive.kind = Kind::Linear { local_b };
         Some(drive)
+    }
+
+    /// Position the centre of rack B relative to chassis A. The initial
+    /// position is neutral. The supplied world axis follows A, and travel
+    /// is the signed displacement in metres at full positive steering.
+    pub fn steering(a: usize, b: usize, axis: Vec3, travel: f64, bodies: &[Body]) -> Option<Self> {
+        let mut drive = Self::rotation(a, b, axis, 0., None, bodies)?;
+        let neutral = bodies[a].point_to_local(bodies[b].position);
+        if !neutral.is_finite() || !travel.is_finite() || travel == 0. {
+            return None;
+        }
+        drive.kind = Kind::Steering {
+            neutral,
+            travel,
+            input: 0.,
+        };
+        Some(drive)
+    }
+
+    /// Change the target for the next step without teleporting the rack.
+    pub fn set_steering(&mut self, input: f64) -> bool {
+        let Kind::Steering { input: command, .. } = &mut self.kind else {
+            return false;
+        };
+        if !(-1.0..=1.).contains(&input) {
+            return false;
+        }
+        *command = input;
+        true
+    }
+
+    pub fn steering_state(&self, bodies: &[Body]) -> Option<SteeringState> {
+        let Kind::Steering {
+            neutral,
+            travel,
+            input,
+        } = self.kind
+        else {
+            return None;
+        };
+        let (first, second) = frames(self.a, self.b, bodies)?;
+        let chassis = &bodies[self.a];
+        let rack = &bodies[self.b];
+        let displacement = self
+            .axis_a
+            .dot(first.inverse_transform_point(second.position) - neutral);
+        // Subtract chassis velocity at the current rack centre so rotating
+        // the entire assembly rigidly gives zero steering speed.
+        let base_velocity = if chassis.fixed {
+            Vec3::ZERO
+        } else {
+            chassis.velocity_at(second.position)
+        };
+        let rack_velocity = if rack.fixed {
+            Vec3::ZERO
+        } else {
+            rack.velocity
+        };
+        let velocity = first
+            .rotation
+            .rotate(self.axis_a)
+            .dot(rack_velocity - base_velocity);
+        (displacement.is_finite() && velocity.is_finite()).then_some(SteeringState {
+            input,
+            target: travel * input,
+            displacement,
+            velocity,
+        })
     }
 
     /// Signed speed relation ω_B = ratio × ω_A along the supplied axes.
@@ -223,6 +309,7 @@ impl Drive {
         let (a, b) = (6 * self.a, 6 * self.b);
         let n = first.rotation.rotate(self.axis_a);
         let mut jac = Vec::with_capacity(12);
+        let mut speed = self.speed;
         // The joint solver stores angular velocity in principal coordinates.
         let (angular_a, angular_b) = match self.kind {
             Kind::Gear { axis_b, ratio } => (-self.axis_a * ratio, axis_b),
@@ -249,7 +336,17 @@ impl Drive {
             Kind::Rotation | Kind::Brake { .. } => {
                 (-self.axis_a, second.rotation.conjugate().rotate(n))
             }
-            Kind::Linear { local_b } => {
+            Kind::Linear { .. } | Kind::Steering { .. } => {
+                let local_b = if let Kind::Linear { local_b } = self.kind {
+                    local_b
+                } else {
+                    let state = self.steering_state(previous).ok_or(())?;
+                    speed = (state.target - state.displacement) / dt;
+                    if !speed.is_finite() {
+                        return Err(());
+                    }
+                    Vec3::ZERO
+                };
                 jac.extend(components(a, -n));
                 jac.extend(components(b, n));
                 // Differentiate n_A · (p_B - p_A), including n_A's rotation.
@@ -291,9 +388,9 @@ impl Drive {
             if !bound.is_finite() {
                 return Err(());
             }
-            Constraint::bounded(jac, -self.speed, -bound, bound)
+            Constraint::bounded(jac, -speed, -bound, bound)
         } else {
-            Constraint::bilateral(jac, -self.speed)
+            Constraint::bilateral(jac, -speed)
         };
         constraints.push(row);
         Ok(())
@@ -391,9 +488,56 @@ mod tests {
     }
 
     #[test]
+    fn steering_tracks_signed_travel_and_holds_the_target() {
+        let mut system = setup();
+        let origin = Vec3::new(1., 0.25, 0.3);
+        system.body_mut(1).unwrap().position = origin;
+        let mut drive = Drive::steering(0, 1, 2. * Vec3::Y, -0.2, system.bodies()).unwrap();
+        assert!(drive.set_steering(0.5));
+        assert!(!drive.set_speed(1.));
+        for invalid in [-1.1, 1.1, f64::NAN] {
+            assert!(!drive.set_steering(invalid));
+        }
+        system.joints.push(Joint::Drive(drive));
+        for velocity in [-2., 0.] {
+            system.step(0.05).unwrap();
+            let state = drive.steering_state(system.bodies()).unwrap();
+            assert_eq!(state.input, 0.5);
+            assert_eq!(state.target, -0.1);
+            assert!((state.displacement + 0.1).abs() < 1e-10);
+            assert!((state.velocity - velocity).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn rotating_chassis_carries_the_rack_without_steering() {
+        let mut system = setup();
+        system.body_mut(0).unwrap().fixed = false;
+        system.body_mut(1).unwrap().position = 2. * Vec3::X;
+        let drive = Drive::steering(0, 1, Vec3::Y, 0.1, system.bodies()).unwrap();
+        let chassis = system.body_mut(0).unwrap();
+        chassis.orientation = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
+        chassis.position = Vec3::X;
+        chassis.velocity = Vec3::X;
+        chassis.angular_velocity = 2. * Vec3::Z;
+        let rack = system.body_mut(1).unwrap();
+        rack.position = Vec3::X + 2. * Vec3::Y;
+        rack.velocity = -3. * Vec3::X;
+        let state = drive.steering_state(system.bodies()).unwrap();
+        assert!(state.displacement.abs() < 1e-12);
+        assert!(state.velocity.abs() < 1e-12);
+        system.joints.push(Joint::Drive(drive));
+        system.step(0.01).unwrap();
+        assert!((system.bodies()[1].velocity + 3. * Vec3::X).norm() < 1e-10);
+    }
+
+    #[test]
     fn rejects_invalid_motors() {
         let system = setup();
         let bodies = system.bodies();
+        for travel in [0., f64::INFINITY, f64::NAN] {
+            assert!(Drive::steering(0, 1, Vec3::Y, travel, bodies).is_none());
+        }
         assert!(Drive::rotation(0, 1, Vec3::ZERO, 1.0, None, bodies).is_none());
         assert!(Drive::rotation(0, 1, Vec3::X, 1.0, Some(-1.0), bodies).is_none());
         assert!(Drive::gear(0, 1, Vec3::X, Vec3::X, 0.0, bodies).is_none());

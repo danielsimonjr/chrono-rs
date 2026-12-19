@@ -89,6 +89,25 @@ const fs = require("node:fs");
             }
             testRig.step(0.0005);
             if (!(bench.state(axle.tube).angularVelocity[0] > 0)) throw Error("axle did not roll");
+            // Rear-mounted tie rods turn both front wheels left as the rack moves right.
+            const steering = await (await fetch("./HMMWV_RackPinion.json")).text();
+            const front = await (await fetch("./HMMWV_DoubleWishboneReducedFront.json")).text();
+            const rig = await createShaftCoupledSystem(source);
+            rig.world.setJointSolver("bb");
+            const frame = rig.world.addBody({ fixed: true, mass: 1200 });
+            const rack = rig.world.addSteering(frame, steering, [-0.25, 0, 0.054]);
+            const pair = rig.addReducedAxle(frame, front, [0, 0, 0], [0, 0], rack.link);
+            for (let i = 1; i <= 40; i++) {
+                rig.world.setSteering(rack.actuator, i * 0.0005);
+                rig.step(0.0001);
+            }
+            const travel = rig.world.steeringState(rack.actuator).displacement;
+            const expected = -0.02 * 0.1 * 50 * Math.PI / 180;
+            if (!(Math.abs(travel - expected) < 1e-7)) throw Error(`unexpected HMMWV rack travel ${travel}`);
+            const headings = pair.spindles.map(id => rig.world.directionToWorld(id, [0, 1, 0])[0]);
+            if (headings.length !== 2 || !headings.every(x => x < -0.001)) {
+                throw Error(`unexpected HMMWV front spindle directions ${headings}`);
+            }
             const cylinder = await createHydraulic(source);
             const motion = cylinder.step(cylinder.initial(), 0.6, 0.0001, { mass: 150 });
             if (!(motion.spool > 0 && motion.speed < 0)) throw Error("invalid hydraulic step");

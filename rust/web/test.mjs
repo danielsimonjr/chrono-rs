@@ -710,6 +710,59 @@ async function vehiclePartFile(vehicle, folder, file) {
 }
 
 {
+    const spec = await vehiclePartFile("hmmwv", "steering", "HMMWV_RackPinion.json");
+    const travel = -0.1 * 50 * Math.PI / 180;
+    const world = await createSystem(module);
+    const base = world.addBody({ fixed: true });
+    const before = world.checkpoint();
+    for (const args of [[base, "{}"], [base + 1, spec], [base, spec, [0, NaN, 0]],
+                        [base, spec, undefined, [0, 0, 0, 0]]]) {
+        assert.throws(() => world.addSteering(...args), RangeError);
+        assert.deepEqual(world.checkpoint(), before);
+    }
+    const rotated = world.addSteering(base, spec, [1, 2, 3], [Math.SQRT1_2, Math.SQRT1_2, 0, 0]);
+    assert.equal(rotated.link, 1);
+    world.setSteering(rotated.actuator, -1);
+    const pending = world.steeringState(rotated.actuator);
+    near(pending.input, -1);
+    near(pending.target, -travel);
+    near(pending.displacement, 0);
+    const saved = world.checkpoint();
+    for (const input of [NaN, -1.01, 1.01]) {
+        assert.throws(() => world.setSteering(rotated.actuator, input), RangeError);
+    }
+    assert.throws(() => world.setSteering(rotated.guide, 0), RangeError);
+    assert.throws(() => world.steeringState(rotated.guide), RangeError);
+    assert.deepEqual(world.checkpoint(), saved);
+    const replay = await createSystem(module);
+    replay.restore(saved);
+    for (const scene of [world, replay]) {
+        scene.step(0.125);
+        const state = scene.steeringState(rotated.actuator);
+        near(state.displacement, -travel);
+        near(state.velocity, -travel / 0.125);
+        near(scene.state(rotated.link).position[2], 3 - travel);
+    }
+    assert.deepEqual(replay.checkpoint(), world.checkpoint());
+
+    const sim = await createShaftCoupledSystem(module);
+    sim.world.setJointSolver("bb");
+    const chassis = sim.world.addBody({ fixed: true, mass: 1200 });
+    const rack = sim.world.addSteering(chassis, spec, [-0.25, 0, 0.054]);
+    const front = await vehiclePartFile("hmmwv", "suspension", "HMMWV_DoubleWishboneReducedFront.json");
+    const axle = sim.addReducedAxle(chassis, front, [0, 0, 0], [0, 0], rack.link);
+    for (let i = 1; i <= 40; i++) {
+        sim.world.setSteering(rack.actuator, i * 0.0005);
+        sim.step(0.0001);
+    }
+    assert.ok(Math.abs(sim.world.steeringState(rack.actuator).displacement - 0.02 * travel) < 1e-7);
+    // Both rear-mounted tie rods steer the spindles left as the rack moves right.
+    for (const spindle of axle.spindles) {
+        assert.ok(sim.world.directionToWorld(spindle, [0, 1, 0])[0] < -0.001);
+    }
+}
+
+{
     const world = await createSystem(module);
     const base = world.addBody({ fixed: true });
     const body = world.addBody({ position: [2, 0, 0] });

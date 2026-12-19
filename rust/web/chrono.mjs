@@ -442,6 +442,28 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         addPrismatic(a, b, point, axis) {
             check(wasm.anchored_joint(3, id(a), id(b), ...vector(point), ...vector(axis)));
         },
+        // Chassis-local mounting frame. The rack translates along its local Y axis.
+        addSteering(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
+            id(chassis);
+            const point = vector(location);
+            check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+            writeText(wasm, json);
+            const size = wasm.steering_add(chassis, ...point, ...rotation);
+            check(size === 3);
+            const [link, guide, actuator] = geometryResult(wasm, size);
+            counts.bodies++;
+            return { link, guide, actuator };
+        },
+        setSteering(actuator, input) {
+            check(Number.isFinite(input) && input >= -1 && input <= 1);
+            check(wasm.steering_set(index(actuator, wasm.joint_count()), input));
+        },
+        steeringState(actuator) {
+            const size = wasm.steering_read(index(actuator, wasm.joint_count()));
+            check(size === 4);
+            const [input, target, displacement, velocity] = geometryResult(wasm, size);
+            return { input, target, displacement, velocity };
+        },
         addRotationMotor: (a, b, axis, speed, maxTorque) =>
             drive(0, a, b, axis, [0, 0, 0], speed, maxTorque),
         addLinearMotor: (a, b, point, axis, speed, maxForce) =>

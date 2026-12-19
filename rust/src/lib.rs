@@ -60,6 +60,7 @@ pub mod soil;
 pub mod solid_modes;
 pub mod solver;
 pub mod sph;
+pub mod steering;
 pub mod surface;
 pub mod suspension;
 pub mod terrain;

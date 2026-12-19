@@ -208,6 +208,7 @@ mod driving;
 mod sensors;
 mod shaft_powertrain;
 mod shafts;
+mod steering;
 mod urdf;
 mod wheel;
 
