@@ -3,10 +3,64 @@
 
 use super::{components, pair, perpendiculars};
 use crate::{
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::{Body, ContactLoad, Hit, Nsc},
     solver::Constraint,
 };
+
+// Six-row contacts also use the tangents for direct rolling torques.
+// Preserve their existing basis and the disk solver's common-point rows.
+fn sliding_frame(coupled: bool, friction: [f64; 3]) -> bool {
+    coupled && friction[0] > 0. && !has_resistance(friction)
+}
+
+// ChContact sets the contact plane from the normal and global Y.
+fn axes(n: Vec3, sliding: bool) -> [Vec3; 3] {
+    if !sliding {
+        let [u, v] = perpendiculars(n);
+        return [n, u, v];
+    }
+    let n = n * n.norm_squared().sqrt().recip();
+    let mut z = n.cross(Vec3::Y);
+    if z.norm_squared() == 0. {
+        z = n.cross(Vec3::X + Vec3::Y);
+    }
+    let z = z * z.norm_squared().sqrt().recip();
+    [n, z.cross(n), z]
+}
+
+// ChBody forms the rotational rows in local coordinates. For sliding
+// contacts rotate both vectors before crossing them, using the entries
+// of ChMatrix33::SetFromQuaternion with the world-to-body rotation.
+fn angular_row(q: Quat, arm: Vec3, n: Vec3, local: bool) -> Vec3 {
+    if !local {
+        return q.rotate(arm.cross(n));
+    }
+    let Quat { w, x, y, z } = q;
+    let transform = |v: Vec3| {
+        Vec3::new(
+            Vec3::new(
+                2. * (w * w + x * x) - 1.,
+                2. * (x * y - w * z),
+                2. * (x * z + w * y),
+            )
+            .dot(v),
+            Vec3::new(
+                2. * (x * y + w * z),
+                2. * (w * w + y * y) - 1.,
+                2. * (y * z - w * x),
+            )
+            .dot(v),
+            Vec3::new(
+                2. * (x * z - w * y),
+                2. * (y * z + w * x),
+                2. * (w * w + z * z) - 1.,
+            )
+            .dot(v),
+        )
+    };
+    transform(arm).cross(transform(n))
+}
 
 fn point_velocity(body: &Body, arm: Vec3) -> Vec3 {
     if body.fixed {
@@ -126,14 +180,19 @@ pub(super) fn append(
     // must be expressed in the principal axes of the previous pose.
     let to_a = a.frame().rotation.conjugate();
     let to_b = b.frame().rotation.conjugate();
+    let sliding = sliding_frame(coupled, friction);
     let jacobian = |n: Vec3| {
         let mut jac = Vec::with_capacity(12);
         jac.extend(components(6 * hit.a, -n));
-        jac.extend(components(6 * hit.a + 3, to_a.rotate(ra.cross(-n))));
+        jac.extend(components(
+            6 * hit.a + 3,
+            angular_row(to_a, ra, -n, sliding),
+        ));
         jac.extend(components(6 * hit.b, n));
-        jac.extend(components(6 * hit.b + 3, to_b.rotate(rb.cross(n))));
+        jac.extend(components(6 * hit.b + 3, angular_row(to_b, rb, n, sliding)));
         jac
     };
+    let [normal, u, v] = axes(normal, sliding);
     let mut row = if cohesion > 0. {
         Constraint::bounded(
             jacobian(normal),
@@ -146,7 +205,7 @@ pub(super) fn append(
     };
     row.compliance = normal_c;
     constraints.push(row);
-    let [u, v] = perpendiculars(normal);
+
     for tangent in [u, v] {
         let mut row = Constraint::bilateral(jacobian(tangent), 0.0);
         row.compliance = tangent_c;
@@ -182,8 +241,7 @@ pub(super) fn accumulate(
         return Err(());
     }
     for (hit, &coefficients) in hits.iter().zip(friction) {
-        let n = hit.contact.normal;
-        let [u, v] = perpendiculars(n);
+        let [n, u, v] = axes(hit.contact.normal, sliding_frame(coupled, coefficients));
         let load = |[normal, first, second]: &[Constraint; 3]| {
             (n * normal.lambda + u * first.lambda + v * second.lambda) / dt
         };

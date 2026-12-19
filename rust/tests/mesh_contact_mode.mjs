@@ -242,3 +242,20 @@ for (const [reverse, friction, x, z, spin] of [
     near(world.state(id).position[2], z);
     near(world.state(id).angularVelocity[1], spin);
 }
+
+// Without an envelope the box impact reaches the 300-iteration limit.
+// Compare against the best iterate from mesh-flight.sh --seam-friction.
+for (const reverse of [false, true]) {
+    const probe = { box: [0.5, 0.25, 0.375], position: [1, 1, 0.28125] };
+    const { world, id } = await flight(reverse, 0.5, probe, true);
+    world.setCollisionEnvelope(id, 0);
+    for (let step = 0; step < 30; step++) world.step(1 / 256);
+    const stats = world.contactSolveStats();
+    assert.equal(stats.iterations, 300);
+    assert.equal(stats.converged, false);
+    assert.ok(Math.abs(stats.relativeResidual - 1.1094406364413317e-7) < 1e-15);
+    const { velocity, angularVelocity } = world.state(id);
+    assert.ok(Math.abs(velocity[2] - 0.6508565463428652) < 1e-13);
+    assert.ok(Math.abs(angularVelocity[0] + 0.17213893613049683) < 1e-13);
+    assert.ok(Math.abs(angularVelocity[1] + 0.0953978853804672) < 1e-13);
+}

@@ -344,7 +344,7 @@ The same eight scenes run at two nonzero Coulomb coefficients. The replay recons
 | Coefficient | Reported steps | Loaded steps | At friction limit | Peak position error (m) | Peak tangential impulse component error (N·s) |
 |---|---:|---:|---:|---:|---:|
 | 0.5 | 1,245 | 1,208 | 4 | < 6.84e-15 | < 8.36e-15 |
-| 0.03125 | 1,176 | 1,146 | 1,132 | < 5.24e-13 | < 1.36e-11 |
+| 0.03125 | 1,176 | 1,146 | 1,132 | < 1.38e-12 | < 1.36e-11 |
 
 Both targets matched contact presence on all 4,096 free-running steps and on all 4,096 restarts from C++ states. The table reports the worst free-running component errors across native Rust and Wasm. The two settings exercise different parts of the cone. The higher coefficient mostly permits impulses inside the cone. At the lower coefficient the tangential impulse reaches the bound on nearly every loaded step.
 
@@ -382,10 +382,14 @@ The same shared-edge drops at two friction settings reproduce all 4,828 ordered 
 
 | Coefficient | C++ contacts | Free count differences, native / Wasm | Peak free position component error (m) | Steps at limit, C++ / native / Wasm |
 |---|---:|---:|---:|---:|
-| 1/32 | 2,350 | 0 / 0 | < 7.53e-5 | 66 / 70 / 70 |
-| 0.5 | 2,478 | 92 / 92 | < 1.46e-4 | 198 / 196 / 196 |
+| 1/32 | 2,350 | 0 / 0 | < 3.16e-10 | 66 / 68 / 68 |
+| 0.5 | 2,478 | 50 / 50 | < 1.61e-4 | 198 / 184 / 184 |
 
-At 1/32, the restarts also meet the dynamics tolerance. At 0.5, the largest restarted angular velocity component error is about 6.29e-7 rad/s on both targets. The C++ fixture checks each contact's friction cone independently. The port replays check combined impulses against momentum.
+At 1/32, the restarts meet the dynamics tolerance. The only free-running witness differences above 1e-12 occur on the last step of the positive-envelope cylinder in both insertion orders. At 0.5, the largest restarted angular velocity component error is about 1.56e-6 rad/s on both targets. The C++ fixture checks each contact's friction cone independently. The port replays check combined impulses against momentum.
+
+For the zero-envelope box at step 29 with friction 0.5, the reference solver hits its 300-iteration limit. It selects iteration 208 (zero-based) with a relative projected residual of about 1.10944e-7. Both targets now reproduce this residual and the resulting velocity. The regression checks that the solver still reports nonconvergence. Matching this impact required constructing the tangent axes from the global Y direction, forming both moment arms and contact directions in local coordinates, and matching the different summation orders Eigen uses for a six-component rigid-body row and a dynamic solver vector.
+
+Compared with `9f93fda`, free-running count differences at 0.5 dropped from 92 to 50 per target, and the number of steps with a position component error above 1e-9 m dropped from 1,320 to 750. Some extremes increased. The largest free position error was previously 1.45e-4 m, and the largest restarted angular velocity error was 6.29e-7 rad/s. The zero-envelope box at step 213 is a remaining restart discrepancy.
 
 Run the geometry check after building the native replay above. Omit `--geometry-only` to run the full comparison, which currently exits unsuccessfully for both settings. It reports all scenes before exiting.
 
@@ -402,7 +406,7 @@ done
 
 The six drop variants above cover 48 trajectories at 256 Hz. Across all 12,288 continuous steps and 12,288 independent restarts, native Rust and Wasm produced exactly equal numeric CSV values for body state, contact count, depth, witness coordinates and normals. Use `--cross-exact` to check these fields after generating the two replays. The two impulse summary columns are checked against momentum separately because the JavaScript reporter uses its own length calculation. The default comparison still checks the dynamics against C++.
 
-Previously, different implementations of `hypot` rounded the same raw cylinder normal differently at step 25. On the frictional seam this also affected tangent directions and the BB iterate chosen after projection. Vector and quaternion lengths now use the same corrected hypotenuse calculation on both targets. Native frictional seam CSVs remained byte-identical in this build. This check covers the recorded scenes and does not establish deterministic execution for arbitrary systems.
+Previously, different implementations of `hypot` rounded the same raw cylinder normal differently at step 25. On the frictional seam this also affected tangent directions and the BB iterate chosen after projection. Vector and quaternion lengths now use the same corrected hypotenuse calculation on both targets. The norm change alone preserved the native frictional seam CSVs at revision `9f93fda`. This check covers the recorded scenes and does not establish deterministic execution for arbitrary systems.
 
 ### Smooth contact on a shared edge
 

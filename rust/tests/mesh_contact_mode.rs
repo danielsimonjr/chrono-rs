@@ -478,3 +478,28 @@ fn scalar_cylinder_drop_matches_chrono_in_both_orders() {
         assert!((result.angular_velocity.y - spin).abs() < 1e-9);
     }
 }
+
+// mesh-flight.sh --seam-friction, zero envelope, step 29. Chrono reaches
+// the iteration cap and returns the best projected iterate (index 208).
+#[test]
+fn coupled_box_impact_recovers_best_iterate() {
+    let plate = seam_floor();
+    let mut body =
+        Body::cuboid(2., Vec3::new(1., 1., 0.28125), Vec3::new(0.5, 0.25, 0.375)).unwrap();
+    body.velocity = Vec3::new(0.25, -0.25, 0.);
+    body.inertia = Vec3::new(1., 1., 1.);
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&plate, &body, reverse, 0.5);
+        for _ in 0..30 {
+            world.step(1. / 256.).unwrap();
+        }
+        let stats = world.contact_solve_stats().unwrap();
+        assert_eq!(stats.iterations, 300);
+        assert!(!stats.converged);
+        assert!((stats.relative_residual - 1.1094406364413317e-7).abs() < 1e-15);
+        let probe = world.body(id).unwrap();
+        assert!((probe.velocity.z - 0.6508565463428652).abs() < 1e-13);
+        assert!((probe.angular_velocity.x + 0.17213893613049683).abs() < 1e-13);
+        assert!((probe.angular_velocity.y + 0.0953978853804672).abs() < 1e-13);
+    }
+}

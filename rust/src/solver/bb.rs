@@ -29,22 +29,39 @@ impl Default for Bb {
 // Eigen reduces a dynamic double vector in two alternating pairs on the
 // reference SSE2 build. Preserve that order even on Wasm. A one-bit change
 // in the BB2 denominator can change a later single-precision support point.
-fn squared_norm(values: &[f64]) -> f64 {
+fn dot(values: &[f64], other: &[f64]) -> f64 {
+    debug_assert_eq!(values.len(), other.len());
     let mut lanes = [0.; 4];
     let (groups, mut tail) = values.as_chunks::<4>();
-    for group in groups {
-        for (lane, x) in lanes.iter_mut().zip(group) {
-            *lane += x * x;
+    let (rhs, mut rest) = other.as_chunks::<4>();
+    for (group, r) in groups.iter().zip(rhs) {
+        for ((lane, x), y) in lanes.iter_mut().zip(group).zip(r) {
+            *lane += x * y;
         }
     }
     let mut even = lanes[0] + lanes[2];
     let mut odd = lanes[1] + lanes[3];
-    if let [a, b, rest @ ..] = tail {
-        even += a * a;
-        odd += b * b;
-        tail = rest;
+    if tail.len() >= 2 {
+        even += tail[0] * rest[0];
+        odd += tail[1] * rest[1];
+        tail = &tail[2..];
+        rest = &rest[2..];
     }
-    tail.iter().fold(even + odd, |sum, x| sum + x * x)
+    tail.iter()
+        .zip(rest)
+        .fold(even + odd, |sum, (x, y)| sum + x * y)
+}
+
+// Each rigid body contributes a fixed-size six-component row. Eigen
+// reduces these in pairs with a different order from a dynamic vector.
+fn rigid_product(c: &Constraint, velocity: &[f64]) -> f64 {
+    let (blocks, tail) = c.jacobian.as_chunks::<6>();
+    let mut result = 0.;
+    for block in blocks {
+        let [a, b, c, d, e, f] = block.map(|(i, j)| velocity[i] * j);
+        result += (a + (c + e)) + (b + (d + f));
+    }
+    result + tail.iter().map(|&(i, j)| velocity[i] * j).sum::<f64>()
 }
 
 impl Bb {
@@ -163,16 +180,37 @@ impl Bb {
         let cohesive = constraints[joint_rows..]
             .iter()
             .any(|c| c.lower.is_finite() && c.lower < 0.);
-        // ChSolverBB computes N*lambda and the free right-hand side
-        // separately. In frictionless contact, cancellation in J*v can
-        // otherwise change the selected iterate and later scalar witnesses.
-        let frictionless =
-            coupled && joint_rows == 0 && !cohesive && friction.iter().all(|f| *f == [0.; 3]);
-        let difference_gradients = cohesive || frictionless;
+        // ChSolverBB forms the free right-hand side separately from
+        // N*lambda. Cancellation in J*v can change the best iterate.
+        // Use the rigid-body reduction for coupled sliding rows and keep
+        // the scalar reduction for normal-only systems.
+        let split = coupled
+            && joint_rows == 0
+            && !cohesive
+            && friction
+                .iter()
+                .all(|&[_, roll, spin]| roll == 0. && spin == 0.);
+        let sliding = split && friction.iter().any(|f| f[0] > 0.);
+        let product = |c: &Constraint, v: &[f64]| {
+            if sliding {
+                rigid_product(c, v)
+            } else {
+                c.jacobian.iter().map(|&(j, k)| k * v[j]).sum::<f64>()
+            }
+        };
+        let difference_gradients = cohesive || split;
+        let mut change = vec![
+            0.;
+            if difference_gradients {
+                constraints.len()
+            } else {
+                0
+            }
+        ];
         let mut free_gradient = Vec::new();
-        if frictionless {
+        if split {
             for c in constraints.iter() {
-                free_gradient.push(c.residual(free_velocity, 0.)?);
+                free_gradient.push(finite(product(c, free_velocity) + c.bias)?);
             }
         }
         let mut initial_norm = 1.0;
@@ -180,7 +218,11 @@ impl Bb {
             let mut violation = 0.0_f64;
             if !difference_gradients || iterations == 0 {
                 for (i, c) in constraints.iter().enumerate() {
-                    gradient[i] = c.residual(&velocity, lambda[i])?;
+                    gradient[i] = if split && !self.warm_start {
+                        free_gradient[i]
+                    } else {
+                        c.residual(&velocity, lambda[i])?
+                    };
                     if !coupled {
                         violation = violation.max(c.violation(gradient[i], diagonal[i], lambda[i]));
                     }
@@ -192,8 +234,7 @@ impl Bb {
                 // this distance can change which iterate is retained.
                 const GDIFF: f64 = 1e-6;
                 if iterations == 0 {
-                    initial_norm =
-                        finite(gradient.iter().map(|g| g * g).sum::<f64>().sqrt())?.max(1e-10);
+                    initial_norm = finite(dot(&gradient, &gradient).sqrt())?.max(1e-10);
                 }
                 for (i, c) in constraints.iter().enumerate() {
                     let trial = finite(lambda[i] - GDIFF * gradient[i])?;
@@ -204,11 +245,10 @@ impl Bb {
                     };
                 }
                 project_contacts(&mut direction)?;
-                let squared = direction
-                    .iter()
-                    .zip(&lambda)
-                    .map(|(p, x)| ((p - x) / GDIFF).powi(2))
-                    .sum::<f64>();
+                for (p, x) in direction.iter_mut().zip(&lambda) {
+                    *p = (*p - x) / GDIFF;
+                }
+                let squared = dot(&direction, &direction);
                 violation = finite(squared.sqrt() / initial_norm)?;
             }
             if (!coupled || iterations > 0 || self.warm_start) && violation < max_violation {
@@ -269,7 +309,7 @@ impl Bb {
 
             // Reconstruct the primal velocity at each trial to avoid
             // accumulating drift when an impulse lands exactly at a bound.
-            if frictionless {
+            if split {
                 velocity.fill(0.);
             } else {
                 velocity.copy_from_slice(free_velocity);
@@ -291,36 +331,20 @@ impl Bb {
                 // ChSolverBB differences the accepted iterates and their
                 // gradients. Applying the Schur matrix to the direction
                 // instead can choose a different branch at the cone tip.
-                d_metric_d = 0.;
-                curvature = 0.;
-                y_inverse_metric_y = 0.;
                 for (i, c) in constraints.iter().enumerate() {
-                    let next = if frictionless {
-                        let product = c
-                            .jacobian
-                            .iter()
-                            .map(|&(j, k)| k * velocity[j])
-                            .sum::<f64>()
-                            + c.compliance * lambda[i];
-                        finite(product + free_gradient[i])?
+                    let next = if split {
+                        let schur = product(c, &velocity) + c.compliance * lambda[i];
+                        finite(schur + free_gradient[i])?
                     } else {
                         c.residual(&velocity, lambda[i])?
                     };
                     let y = finite(next - gradient[i])?;
                     gradient[i] = next;
-                    let s = direction[i];
-                    d_metric_d += s * s;
-                    curvature += s * y;
-                    if frictionless {
-                        // The accepted step is no longer needed.
-                        direction[i] = y;
-                    } else {
-                        y_inverse_metric_y += y * y;
-                    }
+                    change[i] = y;
                 }
-                if frictionless {
-                    y_inverse_metric_y = squared_norm(&direction);
-                }
+                d_metric_d = dot(&direction, &direction);
+                curvature = dot(&direction, &change);
+                y_inverse_metric_y = dot(&change, &change);
                 finite(curvature)?;
             }
             alpha = if iterations % 2 == 0 {
