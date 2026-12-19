@@ -21,11 +21,18 @@ fn mesh_body(points: Vec<Vec3>, faces: Vec<[usize; 3]>, fixed: bool) -> Body {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+enum Upper {
+    Standard,
+    Wide,
+    Offset,
+    Raised,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
     Seam,
-    SplitFloor,
-    SplitReversed,
+    SplitFloor { upper: Upper, reversed: bool },
     Fan,
     OffsetFan,
     Crossing,
@@ -44,6 +51,23 @@ enum Scene {
 }
 
 impl Scene {
+    fn split_floor(mode: &str) -> Option<Self> {
+        let (shape, order) = mode.strip_prefix("--")?.split_once('-')?;
+        let upper = match shape {
+            "split" => Upper::Standard,
+            "wide" => Upper::Wide,
+            "offset" => Upper::Offset,
+            "raised" => Upper::Raised,
+            _ => return None,
+        };
+        let reversed = match order {
+            "floor" => false,
+            "reversed" => true,
+            _ => return None,
+        };
+        Some(Self::SplitFloor { upper, reversed })
+    }
+
     /// Narrow strip variants (floor sweep, plate sweep, shared envelope).
     fn edge_parameters(self) -> Option<(f64, f64, f64)> {
         const SWEEP: f64 = 1. / 32.;
@@ -62,7 +86,6 @@ impl Scene {
 
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
     let seam = scene != Scene::Single;
-    let split_floor = matches!(scene, Scene::SplitFloor | Scene::SplitReversed);
     let double_fan = matches!(scene, Scene::DoubleFan | Scene::TiltedFan);
     let edge_crossing = scene.edge_parameters().is_some();
     let plate_crossing = double_fan || edge_crossing || scene == Scene::PlateCrossing;
@@ -104,7 +127,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     } else if seam {
         let (x, y) = (2. * Vec3::X, 2. * Vec3::Y);
         let mut faces = vec![[0, 1, 2]];
-        if !split_floor {
+        if !matches!(scene, Scene::SplitFloor { .. }) {
             faces.push([1, 3, 2]);
         }
         mesh_body(vec![Vec3::ZERO, x, y, x + y], faces, true)
@@ -164,10 +187,16 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     }
     // The selected floor order stays fixed when the moving body changes sides.
     let mut floors = vec![floor];
-    if split_floor {
-        let (x, y) = (2. * Vec3::X, 2. * Vec3::Y);
-        floors.push(mesh_body(vec![x, x + y, y], vec![[0, 1, 2]], true));
-        if scene == Scene::SplitReversed {
+    if let Scene::SplitFloor { upper, reversed } = scene {
+        let z = if upper == Upper::Raised { 1. / 64. } else { 0. };
+        let corner = match upper {
+            Upper::Wide => Vec3::new(3., 2.5, z),
+            Upper::Offset => Vec3::new(2.25, 2., z),
+            Upper::Standard | Upper::Raised => Vec3::new(2., 2., z),
+        };
+        let vertices = vec![Vec3::new(2., 0., z), corner, Vec3::new(0., 2., z)];
+        floors.push(mesh_body(vertices, vec![[0, 1, 2]], true));
+        if reversed {
             floors.reverse();
         }
     }
@@ -186,6 +215,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     };
     let mut touched = false;
     for step in 0..256 {
+        if step == 248
+            && matches!(
+                scene,
+                Scene::SplitFloor {
+                    upper: Upper::Offset,
+                    ..
+                }
+            )
+        {
+            world = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        }
         let hits = world.contacts().unwrap().to_vec();
         touched |= !hits.is_empty();
         world.step(1. / 256.).unwrap();
@@ -237,8 +277,6 @@ fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
         [mode] if mode == "--seam" => Scene::Seam,
-        [mode] if mode == "--split-floor" => Scene::SplitFloor,
-        [mode] if mode == "--split-reversed" => Scene::SplitReversed,
         [mode] if mode == "--fan" => Scene::Fan,
         [mode] if mode == "--offset-fan" => Scene::OffsetFan,
         [mode] if mode == "--crossing" => Scene::Crossing,
@@ -256,6 +294,9 @@ fn main() -> std::io::Result<()> {
         [mode] if mode == "--tilted-fan" => Scene::TiltedFan,
         [mode] if mode == "--square" => Scene::Square,
         [mode] if mode == "--tilt" => Scene::Tilt,
+        [mode] => {
+            Scene::split_floor(mode).unwrap_or_else(|| panic!("unknown mesh-drop mode: {mode}"))
+        }
         _ => panic!("usage: mesh-drop-native [one mesh-drop.sh mode]"),
     };
     let mut out = BufWriter::new(File::create("native.csv")?);

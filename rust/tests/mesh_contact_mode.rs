@@ -1330,9 +1330,7 @@ fn parallel_plate_does_not_retain_a_vertex_beyond_the_floor() {
     }
 }
 
-// mesh-drop.sh --split-floor. The seam belongs to both fixed bodies.
-#[test]
-fn scalar_floor_pairs_follow_insertion_order_across_a_checkpoint() {
+fn independent_floor_drop(moving_first: bool, upper_x: f64) -> System {
     let x = 2. * Vec3::X;
     let y = 2. * Vec3::Y;
     let floor = |vertices| {
@@ -1341,22 +1339,57 @@ fn scalar_floor_pairs_follow_insertion_order_across_a_checkpoint() {
         body.mesh = Some(CollisionMesh::new(mesh).unwrap());
         body
     };
+    let mut world = System::new(-9.81 * Vec3::Z);
+    world.mesh_contact_mode = Scalar;
+    world.joint_solver = Solver::BarzilaiBorweinContact;
+    assert!(world.set_nsc(Some(Nsc {
+        friction: 0.,
+        restitution: 0.,
+        recovery: 1.,
+        max_recovery_speed: 8.,
+        ..Nsc::default()
+    })));
+    let mut bodies = [
+        floor(vec![Vec3::ZERO, x, y]),
+        floor(vec![x, upper_x * Vec3::X + y, y]),
+        moving_triangle(Vec3::new(0.875, 1., 0.125)),
+    ];
+    if moving_first {
+        bodies.rotate_right(1);
+    }
+    for body in bodies {
+        world.add_body(body);
+    }
+    world
+}
+
+// mesh-drop.sh --offset-floor. At step 248 the upper floor center is
+// closer, but the lower triangle still occupies the first dispatch slot.
+#[test]
+fn offset_floor_retains_dispatch_order_after_passing_the_midpoint() {
+    let mut world = independent_floor_drop(false, 2.25);
+    for _ in 0..248 {
+        world.step(1. / 256.).unwrap();
+    }
+    assert!(world.body(2).unwrap().position.x > 1.0625);
+    let saved = world.checkpoint().unwrap();
+    let mut restored = System::from_checkpoint(&saved).unwrap();
+    assert!(restored.step(-1.).is_err());
+    for sim in [&mut world, &mut restored] {
+        let ids: Vec<_> = sim.contacts().unwrap().iter().map(|hit| hit.b).collect();
+        assert_eq!(ids, [0, 1, 1]);
+        assert_eq!(sim.checkpoint().unwrap(), saved);
+        sim.step(1. / 256.).unwrap();
+        assert_eq!(sim.contact_solve_stats().unwrap().iterations, 14);
+    }
+    assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}
+
+// mesh-drop.sh --split-floor. The seam belongs to both fixed bodies.
+#[test]
+fn scalar_floor_pairs_follow_insertion_order_across_a_checkpoint() {
     for moving_first in [false, true] {
-        let mut world = System::new(-9.81 * Vec3::Z);
-        world.mesh_contact_mode = Scalar;
-        world.joint_solver = Solver::BarzilaiBorweinContact;
-        assert!(world.set_nsc(Some(Nsc::default())));
-        let mut bodies = [
-            floor(vec![Vec3::ZERO, x, y]),
-            floor(vec![x, x + y, y]),
-            moving_triangle(Vec3::new(0.875, 1., 0.125)),
-        ];
-        if moving_first {
-            bodies.rotate_right(1);
-        }
-        for body in bodies {
-            world.add_body(body);
-        }
+        let mut world = independent_floor_drop(moving_first, 2.);
         for _ in 0..29 {
             world.step(1. / 256.).unwrap();
         }

@@ -21,12 +21,13 @@ struct Interval {
 pub(crate) struct Sweep {
     intervals: Vec<Interval>,
     pairs: Vec<(usize, usize)>,
-    fixed_mesh_groups: Vec<usize>,
+    pub(crate) mesh_order: Vec<(usize, usize)>,
+    trial_order: Vec<(usize, usize)>,
 }
 
 impl Sweep {
     /// Return (higher ID, lower ID) independently of the chosen sweep axis.
-    /// Scalar mesh pairs use Bullet's tie order for coincident fixed bounds.
+    /// Single-triangle scalar mesh contacts retain fixed-body dispatch order.
     pub(crate) fn try_candidates(
         &mut self,
         bodies: &[Body],
@@ -37,6 +38,7 @@ impl Sweep {
     ) -> Option<&[(usize, usize)]> {
         self.intervals.clear();
         self.pairs.clear();
+        self.trial_order.clear();
         let mut bounds = Aabb::default();
         let mut vertices_left = 1usize << 24;
         for (id, body) in bodies.iter().enumerate() {
@@ -105,29 +107,24 @@ impl Sweep {
         if self.intervals.len() < 2 {
             return Some(&self.pairs);
         }
-        // Before axis sorting, intervals are in body insertion order.
-        // Bullet visits the newest leaf first when a later mesh overlaps
-        // fixed triangles with identical bounds. Record just those ties.
-        self.fixed_mesh_groups.clear();
-        if scalar && bullet {
-            let fixed_triangle = |i: usize| {
-                bodies[i].fixed
-                    && bodies[i]
-                        .mesh
-                        .as_ref()
-                        .is_some_and(|m| m.faces().len() == 1)
-            };
-            for group in self.intervals.chunk_by(|a, b| {
-                a.bounds == b.bounds && fixed_triangle(a.id) && fixed_triangle(b.id)
-            }) {
-                if group.len() > 1 {
-                    self.fixed_mesh_groups.resize(bodies.len(), usize::MAX);
-                    for interval in group {
-                        self.fixed_mesh_groups[interval.id] = group[0].id;
-                    }
-                }
-            }
-        }
+        let triangle = |id: usize| {
+            bodies[id]
+                .mesh
+                .as_ref()
+                .is_some_and(|m| m.faces().len() == 1)
+        };
+        let track = scalar
+            && bullet
+            && self
+                .intervals
+                .iter()
+                .filter(|i| bodies[i.id].fixed && triangle(i.id))
+                .nth(1)
+                .is_some();
+        // Bullet's default contact threshold plus the dynamic tree proxy
+        // margin. This expands the order cache only, never the physical hits.
+        const PROXY_PAD: f64 = 0.004 + 0.05;
+        let mut proxies = Vec::new();
         let span = bounds.size();
         let project: fn(Vec3) -> f64 = if span.x >= span.y && span.x >= span.z {
             |p| p.x
@@ -138,7 +135,10 @@ impl Sweep {
         };
         for interval in &mut self.intervals {
             // Half the sum bounds the minimum used by the pair test.
-            let pad = interval.scalar_pad + 0.5 * interval.breaking;
+            let mut pad = interval.scalar_pad + 0.5 * interval.breaking;
+            if track && triangle(interval.id) {
+                pad = pad.max(PROXY_PAD);
+            }
             interval.min = project(interval.bounds.min) - pad;
             interval.max = project(interval.bounds.max) + pad;
         }
@@ -186,6 +186,20 @@ impl Sweep {
                 } else {
                     x.overlaps(y)
                 };
+                if track && a.fixed != b.fixed && triangle(first.id) && triangle(second.id) {
+                    let pad = Vec3::new(PROXY_PAD, PROXY_PAD, PROXY_PAD);
+                    if overlaps || x.inflate(pad).overlaps(y.inflate(pad)) {
+                        let (moving, fixed) = if a.fixed {
+                            (second.id, first.id)
+                        } else {
+                            (first.id, second.id)
+                        };
+                        // cbtDbvt::Proximity compares the L1 distances of box centers.
+                        let delta = x.center() - y.center();
+                        let distance = delta.x.abs() + delta.y.abs() + delta.z.abs();
+                        proxies.push((moving, fixed, distance, overlaps));
+                    }
+                }
                 if overlaps {
                     self.pairs
                         .push((first.id.max(second.id), first.id.min(second.id)));
@@ -193,24 +207,61 @@ impl Sweep {
             }
         }
         self.pairs.sort_unstable();
-        let groups = &self.fixed_mesh_groups;
-        if !groups.is_empty() {
-            // Reverse only the tied lower IDs. A moving mesh inserted
-            // first encounters the floor bodies in their original order.
-            for run in self.pairs.chunk_by_mut(|&(i, a), &(j, b)| {
-                i == j && groups[a] != usize::MAX && groups[a] == groups[b]
-            }) {
-                if run.len() > 1
-                    && bodies[run[0].0]
-                        .mesh
-                        .as_ref()
-                        .is_some_and(|m| m.faces().len() == 1)
-                {
-                    run.reverse();
-                }
-            }
+        if !proxies.is_empty() {
+            self.order_mesh_pairs(&mut proxies)?;
         }
         Some(&self.pairs)
+    }
+
+    // Keep surviving proxies ahead of new ones, including those that
+    // temporarily report no hits. Only exchange slots of the same moving
+    // body, so unrelated candidates keep their original sweep order.
+    fn order_mesh_pairs(&mut self, proxies: &mut [(usize, usize, f64, bool)]) -> Option<()> {
+        let ranks: std::collections::BTreeMap<_, _> = self
+            .mesh_order
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(rank, pair)| (pair, rank))
+            .collect();
+        let key = |&(moving, fixed, distance, _): &(usize, usize, f64, bool)| {
+            // Equal proximity selects the newer leaf if the moving
+            // triangle was inserted last, otherwise use insertion order.
+            let tie = if fixed < moving {
+                moving - 1 - fixed
+            } else {
+                fixed
+            };
+            (
+                *ranks.get(&(moving, fixed)).unwrap_or(&usize::MAX),
+                distance.to_bits(),
+                tie,
+            )
+        };
+        proxies.sort_by_cached_key(|p| (p.0, key(p)));
+        // Resolve every slot before mutating the sorted candidate list.
+        let mut slots = Vec::new();
+        let mut ordered = Vec::new();
+        for group in proxies.chunk_by(|a, b| a.0 == b.0) {
+            let start = slots.len();
+            for &(moving, fixed, _, active) in group {
+                self.trial_order.push((moving, fixed));
+                if active && group.len() > 1 {
+                    let pair = (moving.max(fixed), moving.min(fixed));
+                    slots.push(self.pairs.binary_search(&pair).ok()?);
+                    ordered.push(pair);
+                }
+            }
+            slots[start..].sort_unstable();
+        }
+        for (slot, pair) in slots.into_iter().zip(ordered) {
+            self.pairs[slot] = pair;
+        }
+        Some(())
+    }
+
+    pub(crate) fn commit_order(&mut self) {
+        std::mem::swap(&mut self.mesh_order, &mut self.trial_order);
     }
 
     #[cfg(test)]

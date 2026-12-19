@@ -338,11 +338,35 @@ on each triangle. The connected seam reports only three.
 With the moving triangle inserted last, Bullet reports the newer fixed
 body first. With the moving triangle inserted first, it reports the
 fixed bodies in insertion order. Both ports reproduce this order under
-both friction settings. The scalar coupled solver groups consecutive
-fixed single-triangle bodies with identical expanded world bounds to
-resolve this tie. Checkpoint tests restore just before the first impact.
+both friction settings. Checkpoint tests restore just before the first impact.
 
-All twenty-one drop replays compare the iteration count on every step.
+Six further replays vary the upper triangle’s bounds. Each row gives
+counts for one floor insertion order. Swapping the two floor bodies
+produced byte-identical C++ trajectory files for each geometry.
+
+| Upper triangle change | Modes | Active steps | Contacts | At limit |
+| --- | --- | ---: | ---: | ---: |
+| Outer corner at (3, 2.5, 0) | `--wide-floor`, `--wide-reversed` | 639 | 2,888 | 237 |
+| Outer corner at (2.25, 2, 0) | `--offset-floor`, `--offset-reversed` | 639 | 2,888 | 237 |
+| Raise all vertices by 1/64 m | `--raised-floor`, `--raised-reversed` | 494 | 597 | 16 |
+
+In both coplanar variants the lower triangle reports first. The raised
+triangle touches first at step 25 and stays first when the lower triangle
+joins at step 97 without friction or step 72 with friction. The offset
+case restores the ports at step 248 and compares with uninterrupted C++.
+By then the frictionless moving body is nearer the upper bounds center,
+yet the lower triangle still reports first.
+
+For these single-face meshes, scalar coupled contact orders new pairs by
+the sum of absolute differences between bounds centers, breaking ties
+by insertion order as above. It retains the order over accepted steps
+while the expanded bounds overlap. Each body gets 0.054 m of padding
+for order tracking only, from Bullet’s default 0.004 m contact threshold
+and 0.05 m tree margin. This approximates the dynamic tree traversal.
+It does not extend physical contact distances. The optional `MP01`
+checkpoint section stores moving and fixed body IDs in dispatch order.
+
+All twenty-seven drop replays compare the iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and unchanged free velocity.
@@ -351,7 +375,7 @@ The scalar path rebuilds the spatial trees on each query while preserving
 the order and witnesses of overlapping children across accepted steps.
 Skewed trees can exhaust the mesh work budget. The general compound path
 limits dispatched and retained pairs to 65,536 each per body pair.
-Ordering for unequal bounds, larger groups and multiple moving meshes
+Ordering for larger groups and multiple moving meshes
 remains unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
@@ -373,7 +397,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in split-floor split-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

@@ -38,7 +38,13 @@ def square_order(rows, step, centers=False):
 
 
 def compare(folder, mode):
-    if mode == "split-floor":
+    if mode in ("wide-floor", "wide-reversed", "offset-floor", "offset-reversed"):
+        max_hits = 8
+        expected = [(158, 720, 38), (155, 744, 44), (164, 722, 82), (162, 702, 73)]
+    elif mode in ("raised-floor", "raised-reversed"):
+        max_hits = 8
+        expected = [(122, 139, 0), (122, 142, 0), (130, 160, 10), (120, 156, 6)]
+    elif mode == "split-floor":
         max_hits = 8
         expected = [(149, 706, 34), (155, 744, 44), (164, 744, 78), (162, 702, 73)]
     elif mode == "split-reversed":
@@ -113,6 +119,7 @@ def compare(folder, mode):
         assert max(abs(a[j] - ref[j]) for j in range(6, 10)) < 1e-14, (i, "orientation")
     impact = {
         "tilted-fan": 19, "tilt": 24, "edge-envelope": 25,
+        "raised-floor": 25, "raised-reversed": 25,
         "bare-floor": 35, "bare-plate": 35, "bare-envelope": 38,
     }.get(mode, 29)
     for scene, target in enumerate(expected):
@@ -127,14 +134,28 @@ def compare(folder, mode):
                 assert abs(row[5] - z) < 1e-12, (scene, n, "free fall")
             continue
         assert active[0][2] == impact, (scene, "first contact")
-        if mode in ("split-floor", "split-reversed"):
+        if mode in ("raised-floor", "raised-reversed"):
+            assert active[0][21::10] == [3 / 64] * 4
+            # The upper triangle makes contact first. When the lower
+            # triangle joins, its witnesses follow those on the upper one.
+            both = []
+            for row in active:
+                upper = [z > 5 / 128 for z in row[21::10]]
+                if any(upper) and not all(upper):
+                    assert upper == sorted(upper, reverse=True)
+                    both.append(row[2])
+            assert both[0] == (97 if scene < 2 else 72), (scene, both)
+        elif mode in ("split-floor", "split-reversed", "wide-floor", "wide-reversed",
+                      "offset-floor", "offset-reversed"):
             # Both independent triangles own the seam. Each reports both
             # edge crossings in addition to its own vertex contacts.
             x = rows[impact - 1][3]
             seam = [(0.841992199420929, 1.1580078601837158), (1.125, 0.875)]
             lower = [(x - 0.25, 0.875)] + seam
             upper = [(x, 1.25), (x + 0.25, 0.875)] + seam
-            lower_first = bool(scene % 2) != (mode == "split-reversed")
+            lower_first = not mode.startswith("split-") or bool(scene % 2) != (mode == "split-reversed")
+            if mode.startswith("offset-") and scene < 2:
+                assert rows[247][3] > 1.0625 and rows[248][16] == (3 if scene == 0 else 6)
             points = list(zip(active[0][19::10], active[0][20::10]))
             assert points == (lower + upper if lower_first else upper + lower), (scene, "floor order")
         elif mode == "parallel-crossing":
@@ -292,6 +313,12 @@ if __name__ == "__main__":
         ("plate-crossing", "check a two-triangle plate moving across the centered fan at 1 m/s"),
         ("double-fan", "check a four-triangle plate moving across the centered fan at 1 m/s"),
         ("tilted-fan", "check the four-triangle plate tilted about both X and Y"),
+        ("wide-floor", "widen the upper triangle of the independent floor"),
+        ("wide-reversed", "insert the wider upper triangle first"),
+        ("raised-floor", "raise the upper triangle by 1/64 m"),
+        ("raised-reversed", "insert the raised triangle first"),
+        ("offset-floor", "move past the midpoint of the floor bounds centers"),
+        ("offset-reversed", "insert the offset upper triangle first"),
         ("split-floor", "put the two floor triangles on independent fixed bodies"),
         ("split-reversed", "insert the upper floor body before the lower one"),
         ("parallel-crossing", "align the plate edges with the strip boundaries"),

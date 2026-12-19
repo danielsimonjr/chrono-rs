@@ -4,6 +4,9 @@
 # --seam starts the moving triangle across the shared edge of two floor faces.
 # --split-floor gives each of those faces its own fixed body and independent edges.
 # --split-reversed inserts those fixed bodies in the opposite order.
+# --wide-floor and --wide-reversed move the far corner of the second face to (3, 2.5, 0).
+# --offset-floor and --offset-reversed put that corner at (2.25, 2, 0).
+# --raised-floor and --raised-reversed lift the original second face by 1/64 m.
 # --square drops a two-face plate on the same split floor.
 # --tilt rotates the two-face plate 0.08 radians around Y before release.
 # --fan drops a single triangle on four floor faces sharing a center vertex.
@@ -29,6 +32,7 @@
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
 modes='seam|split-floor|split-reversed|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan'
+modes+='|wide-floor|wide-reversed|offset-floor|offset-reversed|raised-floor|raised-reversed'
 modes+='|edge-crossing|edge-envelope'
 modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
 modes+='|parallel-crossing|shallow-crossing|micro-crossing'
@@ -152,11 +156,17 @@ void run(double friction, bool reverse, std::string_view mode) {
 
     auto ground = std::make_shared<ChTriangleMeshConnected>();
     std::shared_ptr<ChTriangleMeshConnected> second;
-    if (mode == "--split-floor" || mode == "--split-reversed") {
+    const bool wide = mode == "--wide-floor" || mode == "--wide-reversed";
+    const bool offset_floor = mode == "--offset-floor" || mode == "--offset-reversed";
+    const bool raised = mode == "--raised-floor" || mode == "--raised-reversed";
+    if (wide || offset_floor || raised || mode == "--split-floor" || mode == "--split-reversed") {
         ground->AddTriangle({0, 0, 0}, {2, 0, 0}, {0, 2, 0});
         second = std::make_shared<ChTriangleMeshConnected>();
-        second->AddTriangle({2, 0, 0}, {2, 2, 0}, {0, 2, 0});
-        if (mode == "--split-reversed")
+        const double z = raised ? 1. / 64. : 0.;
+        const V corner = wide ? V(3, 2.5, z) : V(offset_floor ? 2.25 : 2., 2, z);
+        second->AddTriangle({2, 0, z}, corner, {0, 2, z});
+        if (mode == "--split-reversed" || mode == "--wide-reversed" || mode == "--offset-reversed" ||
+            mode == "--raised-reversed")
             ground.swap(second);
     } else if (strip) {
         const double dy = equal_width ? 0.125 : 0.0625;
@@ -258,7 +268,8 @@ void run(double friction, bool reverse, std::string_view mode) {
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (argc != 1 && mode != "--seam" && mode != "--split-floor" && mode != "--split-reversed" &&
-        mode != "--square" && mode != "--tilt" &&
+        mode != "--wide-floor" && mode != "--wide-reversed" && mode != "--raised-floor" && mode != "--raised-reversed" &&
+        mode != "--offset-floor" && mode != "--offset-reversed" && mode != "--square" && mode != "--tilt" &&
         mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing" &&
         mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing" && mode != "--edge-envelope" &&
         mode != "--bare-floor" && mode != "--bare-plate" && mode != "--bare-envelope" && mode != "--bare-crossing" &&

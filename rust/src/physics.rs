@@ -1248,6 +1248,7 @@ impl System {
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         self.reactions = reactions;
         self.child_pairs = child_pairs;
+        self.sweep.commit_order();
         self.contact_stats = contact_stats;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {

@@ -47,6 +47,7 @@ const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
 const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
 const SINGLE_CHILD_TAG: [u8; 4] = *b"CS01";
 const MULTIPLE_CHILD_TAG: [u8; 4] = *b"CC01";
+const MESH_ORDER_TAG: [u8; 4] = *b"MP01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -481,6 +482,62 @@ fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) 
     Some(())
 }
 
+// Unlike the compound child caches, each pair is ordered by body role,
+// and the order of the pairs themselves affects the next contact solve.
+fn valid_mesh_pair(bodies: &[Body], (moving, fixed): (usize, usize)) -> bool {
+    [(moving, false), (fixed, true)]
+        .into_iter()
+        .all(|(id, expected)| {
+            bodies.get(id).is_some_and(|body| {
+                body.fixed == expected
+                    && body
+                        .mesh
+                        .as_ref()
+                        .is_some_and(|mesh| mesh.faces().len() == 1)
+            })
+        })
+}
+
+fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
+    // Body edits can replace either surface or change its fixed status.
+    let pairs = system
+        .sweep
+        .mesh_order
+        .iter()
+        .copied()
+        .filter(|&pair| valid_mesh_pair(&system.bodies, pair));
+    let count = pairs.clone().count();
+    if count != 0 {
+        for byte in MESH_ORDER_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(count)?;
+        for (moving, fixed) in pairs {
+            w.usize(moving)?;
+            w.usize(fixed)?;
+        }
+    }
+    Some(())
+}
+
+fn read_mesh_order(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let count = r.count(2 * 4)?;
+    let fixed = system.bodies.iter().filter(|body| body.fixed).count();
+    if count == 0 || count > fixed.saturating_mul(system.bodies.len() - fixed) {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    system.sweep.mesh_order.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let pair = (r.usize()?, r.usize()?);
+        if !valid_mesh_pair(&system.bodies, pair) || !seen.insert(pair) {
+            return None;
+        }
+        system.sweep.mesh_order.push(pair);
+    }
+    Some(())
+}
+
 impl Body {
     // MO01 stores only deviations from legacy body defaults. A disabled
     // limiter still remembers its thresholds for later reactivation.
@@ -734,8 +791,9 @@ impl System {
     /// Capture the committed system, including pending loads, accumulator slots, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
-    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode, child pair order and manifolds,
-    /// rigid terrain, spring force laws, speed limits and gyroscopic torque settings are preserved.
+    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode, mesh pair dispatch
+    /// order, child pair order and manifolds, rigid terrain, spring force laws, speed limits
+    /// and gyroscopic torque settings are preserved.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
@@ -1050,6 +1108,7 @@ impl System {
         write_child_history(&mut w, self)?;
         write_dispatch_history(&mut w, self, SINGLE_CHILD_TAG)?;
         write_dispatch_history(&mut w, self, MULTIPLE_CHILD_TAG)?;
+        write_mesh_order(&mut w, self)?;
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1137,6 +1196,7 @@ impl System {
             CHILD_MANIFOLDS_TAG,
             SINGLE_CHILD_TAG,
             MULTIPLE_CHILD_TAG,
+            MESH_ORDER_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1407,6 +1467,7 @@ impl System {
                 SINGLE_CHILD_TAG | MULTIPLE_CHILD_TAG => {
                     read_dispatch_history(&mut r, &mut system, tag)?
                 }
+                MESH_ORDER_TAG => read_mesh_order(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -2556,6 +2617,94 @@ mod tests {
             .collect();
         let oversized = record(&[(a, b)], &slots, None);
         assert!(System::from_checkpoint(&oversized).is_none());
+    }
+
+    fn mesh_order_scene() -> System {
+        let mut world = System {
+            mesh_contact_mode: MeshContactMode::Scalar,
+            joint_solver: Solver::BarzilaiBorweinContact,
+            ..System::default()
+        };
+        assert!(world.set_nsc(Some(Nsc::default())));
+        let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+        plate.mesh = Some(fan_mesh(1));
+        plate.mesh_sweep_radius = 0.01;
+        for fixed in [true, false, true, false] {
+            plate.fixed = fixed;
+            world.add_body(plate.clone());
+        }
+        plate.fixed = true;
+        plate.mesh = Some(fan_mesh(2));
+        world.add_body(plate);
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        world
+    }
+
+    #[test]
+    fn mesh_order_keeps_dispatch_sequence_and_skips_invalidated_pairs() {
+        let mut world = mesh_order_scene();
+        let old = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&old)
+            .unwrap()
+            .sweep
+            .mesh_order
+            .is_empty());
+        world.sweep.mesh_order = vec![(3, 2), (1, 0), (1, 2), (3, 0)];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(saved.len(), old.len() + 8 + 4 * 8);
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        world.body_mut(0).unwrap().fixed = false;
+        world.sweep.mesh_order.push((usize::MAX, 2));
+        let partial = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        assert_eq!(partial.sweep.mesh_order, [(3, 2), (1, 2)]);
+        world.body_mut(2).unwrap().mesh = Some(fan_mesh(2));
+        let stale = world.checkpoint().unwrap();
+        world.sweep.mesh_order.clear();
+        assert_eq!(world.checkpoint().unwrap(), stale);
+    }
+
+    #[test]
+    fn mesh_order_rejects_empty_duplicate_or_invalid_pairs() {
+        let base = mesh_order_scene().checkpoint().unwrap();
+        let record = |prefix: &[u8], pairs: &[(usize, usize)]| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in MESH_ORDER_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(pairs.len()).unwrap();
+            for &(moving, fixed) in pairs {
+                w.usize(moving).unwrap();
+                w.usize(fixed).unwrap();
+            }
+            w.finish()
+        };
+        let valid = record(&base, &[(1, 2)]);
+        assert_eq!(
+            System::from_checkpoint(&valid)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            valid
+        );
+        for bytes in [
+            record(&base, &[]),
+            record(&base, &[(1, 2), (3, 2), (1, 2)]),
+            record(&base, &[(1, 1)]),
+            record(&base, &[(2, 1)]),
+            record(&base, &[(2, 0)]),
+            record(&base, &[(1, 3)]),
+            record(&base, &[(1, 4)]),
+            record(&base, &[(5, 0)]),
+            record(&base, &[(6, 0)]),
+            record(&base, &[(1, 6)]),
+            record(&valid, &[(3, 0)]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
     }
 
     #[test]

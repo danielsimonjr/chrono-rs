@@ -30,8 +30,8 @@ const square = plateCrossing || tilt || mode === "--square";
 const offsetFan = mode === "--offset-fan";
 const crossing = plateCrossing || mode === "--crossing";
 const fan = (crossing && !edgeCrossing) || offsetFan || mode === "--fan";
-const splitFloor = mode === "--split-floor" || mode === "--split-reversed";
-const seam = fan || square || splitFloor || mode === "--seam";
+const splitFloor = /^--(split|wide|offset|raised)-(floor|reversed)$/.exec(mode);
+const seam = fan || square || splitFloor !== null || mode === "--seam";
 assert.equal(process.argv.length, seam ? 4 : 3, "expected a runtime directory and one optional mesh-drop.sh mode");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
@@ -75,10 +75,13 @@ moving.mesh.sweepRadius = plateSweep;
 const floors = [floor];
 if (splitFloor) {
     floor.mesh.triangles = [[0, 1, 2]];
-    const upper = mesh([[2, 0, 0], [2, 2, 0], [0, 2, 0]]);
+    const [, shape, order] = splitFloor;
+    const z = shape === "raised" ? 1 / 64 : 0;
+    const corner = { wide: [3, 2.5, z], offset: [2.25, 2, z] }[shape] ?? [2, 2, z];
+    const upper = mesh([[2, 0, z], corner, [0, 2, z]]);
     upper.sweepRadius = floorSweep;
     floors.push({ fixed: true, mesh: upper });
-    if (mode === "--split-reversed") floors.reverse();
+    if (order === "reversed") floors.reverse();
 }
 function addFloor() {
     for (const body of floors) world.setCollisionEnvelope(world.addBody(body), envelope);
@@ -107,6 +110,7 @@ for (const friction of [0, 0.5]) {
         world.setVelocity(id, [crossing ? 1 : 0.25, 0, 0]);
         let touched = false;
         for (let step = 0; step < 256; step++) {
+            if (step === 248 && splitFloor?.[1] === "offset") world.restore(world.checkpoint());
             const contacts = world.contacts();
             const before = world.state(id);
             world.step(dt);
