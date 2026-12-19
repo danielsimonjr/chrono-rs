@@ -443,6 +443,31 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         setVelocity: (i, v) => set(i, 0, v),
         setAngularVelocity: (i, v) => set(i, 1, v),
+        // Limits on speed magnitudes (m/s and rad/s) are stored as float32.
+        // Configure them here, then call clampSpeed for an immediate update.
+        setSpeedLimits(body, options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { enabled = true, linear = 0.5, angular = Math.fround(2 * Math.PI), ...unknown } = options;
+            check(Object.keys(unknown).length === 0 && typeof enabled === "boolean" &&
+                Number.isFinite(linear) && Number.isFinite(angular));
+            check(wasm.set_speed_limits?.(id(body), enabled, linear, angular));
+        },
+        speedLimits(body) {
+            check(wasm.speed_limits?.(id(body)) === 3);
+            const [enabled, linear, angular] = geometryResult(wasm, 3);
+            return { enabled: Boolean(enabled), linear, angular };
+        },
+        clampSpeed(body) {
+            check(wasm.clamp_speed?.(id(body)));
+        },
+        setUseGyroTorque(body, enabled) {
+            check(typeof enabled === "boolean" && wasm.set_use_gyro_torque?.(id(body), enabled));
+        },
+        usesGyroTorque(body) {
+            const enabled = wasm.uses_gyro_torque?.(id(body));
+            check(enabled === 0 || enabled === 1);
+            return Boolean(enabled);
+        },
         applyForce: (i, v) => set(i, 2, v),
         applyTorque: (i, v) => set(i, 3, v),
         setInertia: (i, v) => set(i, 4, v),

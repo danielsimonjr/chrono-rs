@@ -78,6 +78,64 @@ pub extern "C" fn set_vector(id: usize, kind: u32, x: f64, y: f64, z: f64) -> bo
 }
 
 #[no_mangle]
+pub extern "C" fn set_speed_limits(id: usize, enabled: u32, linear: f64, angular: f64) -> bool {
+    // A positive limit rounded to zero would stop that motion entirely.
+    let valid = |v: f64| v == 0.0 || ((v as f32).is_finite() && v as f32 > 0.0);
+    if enabled > 1 || !valid(linear) || !valid(angular) {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.limit_speed = enabled != 0;
+        body.max_linear_speed = linear as f32;
+        body.max_angular_speed = angular as f32;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn speed_limits(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        geometry::DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                f64::from(body.limit_speed),
+                f64::from(body.max_linear_speed),
+                f64::from(body.max_angular_speed),
+            ]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn clamp_speed(id: usize) -> bool {
+    WORLD.with_borrow_mut(|world| world.body_mut(id).is_some_and(Body::clamp_speed))
+}
+
+#[no_mangle]
+pub extern "C" fn set_use_gyro_torque(id: usize, enabled: u32) -> bool {
+    if enabled > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.use_gyro_torque = enabled != 0;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn uses_gyro_torque(id: usize) -> i32 {
+    WORLD.with_borrow(|world| world.body(id).map_or(-1, |b| i32::from(b.use_gyro_torque)))
+}
+
+#[no_mangle]
 pub extern "C" fn spring(a: usize, b: usize, length: f64, k: f64, d: f64) -> bool {
     WORLD.with_borrow_mut(|w| w.add_spring(a, b, length, k, d).is_ok())
 }

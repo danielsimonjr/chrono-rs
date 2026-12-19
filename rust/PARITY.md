@@ -241,3 +241,13 @@ Run `bash src/tests/rust/smc-mesh-slide.sh build out/mesh-slide dist-runtime` to
 - Contact counts matched ChSystemSMC at all 1,600 steps. Two triangles supported the sphere for 188 steps per initially sliding trial and 128 per initially rolling trial. Native Rust and Wasm agreed on force components within 4.87 × 10⁻¹³ N.
 - Maximum component differences against C++ were below 0.00347 N in force, 1.34 × 10⁻⁷ m in position, 2.05 × 10⁻⁶ m/s in velocity and 3.05 × 10⁻⁶ rad/s in spin. Depth agreed within 7.23 × 10⁻⁸ m.
 - `ChContactContainer::SumAllContactForces` uses the updated body center when queried after stepping. Rust accumulates moments at the start of the step. Translating the C++ torque to the starting center reduced the maximum difference from 0.04121 N m to below 2.70 × 10⁻⁵ N m. Both CSVs retain the original torque readings.
+
+## Rigid-body speed limits and gyroscopic torque
+
+Run `bash src/tests/rust/body-speed.sh build out/body-speed dist-runtime` with the shared Chrono_core build. The 16 trials compare unconstrained rigid bodies in ChSystemSMC with initial speeds above the limits, sustained force and torque, a rotated asymmetric inertia tensor, and an explicit clamp before stepping. Each trial varies both the speed limiter and the gyroscopic term. ChBody clamps on update, including after integrating the pose. With 1.95 m/s initial speed, 20 m/s² acceleration, a 2 m/s limit and a 0.01 s step, the body travels 0.0215 m and finishes at 2 m/s.
+
+Across 1,856 samples the maximum component errors against C++ were below 2.78 × 10⁻¹⁷ m in position, 2.23 × 10⁻¹⁶ m/s in linear velocity, 1.10 × 10⁻¹² in quaternion components and 1.96 × 10⁻¹¹ rad/s in angular velocity. Native replay with 16 midpoint restarts matched Wasm angular velocity within 3.11 × 10⁻¹⁵ rad/s. A separate NSC check on all three axes in both body orders produced a 6 N s impulse and 1 m/s rebound for a 2 kg ball approaching at 10 m/s with a 2 m/s cap and 0.5 restitution. The tests do not establish constraint consistency when stored speeds are capped after solving a driven mechanism.
+
+## Stiff smooth contact status
+
+In this checkout, `ChContactSMC::CreateJacobians`, `CalculateJacobians` and `ContKRMmatricesLoad` in `src/chrono/physics/ChContactSMC.cpp` have their implementations commented out. The C++ stiffness flag therefore supplies no active contact Jacobian reference here. The Rust solver does not expose this flag or assemble implicit contact stiffness blocks.

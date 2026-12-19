@@ -34,6 +34,7 @@ const SCM_TAG: [u8; 4] = *b"SC01";
 const HERTZ_TAG: [u8; 4] = *b"HZ01";
 const SMC_TAG: [u8; 4] = *b"SM01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
+const MOTION_TAG: [u8; 4] = *b"MO01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -84,16 +85,16 @@ fn read_smc(r: &mut Reader<'_>) -> Option<Smc> {
     (settings.valid() && settings != Smc::default()).then_some(settings)
 }
 
-// Material records have strictly increasing body IDs. An empty section
+// Sparse overrides have strictly increasing body IDs. An empty section
 // is only meaningful when it selects a contact law.
-fn read_materials(
+fn read_body_overrides(
     r: &mut Reader<'_>,
     bodies: &mut [Body],
     enabled: bool,
-    fields: usize,
+    min_payload: usize,
     read: impl Fn(&mut Reader<'_>, &mut Body) -> Option<()>,
 ) -> Option<()> {
-    let count = r.count(4 + fields * 8)?;
+    let count = r.count(4 + min_payload)?;
     if (!enabled && count == 0) || count > bodies.len() {
         return None;
     }
@@ -246,6 +247,36 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<CollisionMesh> {
 }
 
 impl Body {
+    // MO01 stores only deviations from legacy body defaults. A disabled
+    // limiter still remembers its thresholds for later reactivation.
+    fn motion_flags(&self) -> u8 {
+        u8::from(self.limit_speed)
+            | (u8::from(!self.use_gyro_torque) << 1)
+            | (u8::from(self.max_linear_speed != 0.5) << 2)
+            | (u8::from(self.max_angular_speed != std::f32::consts::TAU) << 3)
+    }
+
+    fn read_motion(r: &mut Reader<'_>, body: &mut Body) -> Option<()> {
+        let flags = r.u8()?;
+        if !(1..=0x0f).contains(&flags) {
+            return None;
+        }
+        body.limit_speed = flags & 1 != 0;
+        body.use_gyro_torque = flags & 2 == 0;
+        for (bit, field) in [
+            (4, &mut body.max_linear_speed),
+            (8, &mut body.max_angular_speed),
+        ] {
+            if flags & bit != 0 {
+                *field = f32::from_le_bytes([r.u8()?, r.u8()?, r.u8()?, r.u8()?]);
+                if !field.is_finite() || *field < 0. {
+                    return None;
+                }
+            }
+        }
+        (body.motion_flags() == flags).then_some(())
+    }
+
     fn has_contact_overrides(&self) -> bool {
         self.family != 0
             || self.mask != u16::MAX
@@ -469,7 +500,7 @@ impl System {
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
     /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode,
-    /// rigid terrain and spring force laws are preserved.
+    /// rigid terrain, spring force laws, speed limits and gyroscopic torque settings are preserved.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -670,6 +701,30 @@ impl System {
             }
             w.u8(code)?;
         }
+        let overrides = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.motion_flags() != 0);
+        let count = overrides.clone().count();
+        if count != 0 {
+            for byte in MOTION_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, body) in overrides {
+                let flags = body.motion_flags();
+                w.usize(id)?;
+                w.u8(flags)?;
+                for (bit, speed) in [(4, body.max_linear_speed), (8, body.max_angular_speed)] {
+                    if flags & bit != 0 {
+                        for byte in speed.to_le_bytes() {
+                            w.u8(byte)?;
+                        }
+                    }
+                }
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -748,6 +803,7 @@ impl System {
             HERTZ_TAG,
             SMC_TAG,
             MESH_MODE_TAG,
+            MOTION_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -866,7 +922,7 @@ impl System {
                         }
                         system.smc = Some(Smc::default());
                     }
-                    read_materials(&mut r, &mut system.bodies, enabled, 2, |r, body| {
+                    read_body_overrides(&mut r, &mut system.bodies, enabled, 2 * 8, |r, body| {
                         let material = HertzMaterial {
                             young: r.f64()?,
                             poisson: r.f64()?,
@@ -886,7 +942,7 @@ impl System {
                         }
                         system.smc = Some(read_smc(&mut r)?);
                     }
-                    read_materials(&mut r, &mut system.bodies, enabled, 6, |r, body| {
+                    read_body_overrides(&mut r, &mut system.bodies, enabled, 6 * 8, |r, body| {
                         let material = SmcMaterial {
                             kn: r.f64()?,
                             kt: r.f64()?,
@@ -908,6 +964,9 @@ impl System {
                         2 => MeshContactMode::PerTriangle,
                         _ => return None,
                     };
+                }
+                MOTION_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 1, Body::read_motion)?;
                 }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -1302,6 +1361,78 @@ mod tests {
         let bytes = w.finish();
         let mut r = Reader::new(&bytes, TAG).unwrap();
         assert!(read_response(&mut r).is_none());
+    }
+
+    #[test]
+    fn motion_overrides_preserve_legacy_bytes_and_dormant_limits() {
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        for body in &world.bodies {
+            assert!(!body.limit_speed && body.use_gyro_torque);
+            assert_eq!(body.max_linear_speed, 0.5);
+            assert_eq!(body.max_angular_speed, std::f32::consts::TAU);
+        }
+        world.bodies[0].limit_speed = true;
+        world.bodies[2].use_gyro_torque = false;
+        world.bodies[2].max_linear_speed = 0.;
+        world.bodies[2].max_angular_speed = f32::from_bits(1);
+        let bytes = world.checkpoint().unwrap();
+        // Tag and count, two id/flags records, and two f32 limits.
+        assert_eq!(bytes.len(), legacy.len() + 8 + 2 * 5 + 2 * 4);
+        let mut restored = System::from_checkpoint(&bytes).unwrap();
+        assert!(restored.bodies[0].limit_speed);
+        assert_eq!(restored.bodies[1].motion_flags(), 0);
+        let b = &restored.bodies[2];
+        assert!(!b.limit_speed && !b.use_gyro_torque);
+        assert_eq!(b.max_linear_speed, 0.);
+        assert_eq!(b.max_angular_speed.to_bits(), 1);
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        restored.bodies[0].limit_speed = false;
+        restored.bodies[2] = restored.bodies[1].clone();
+        assert_eq!(restored.checkpoint().unwrap(), legacy);
+    }
+
+    #[test]
+    fn motion_overrides_reject_invalid_and_redundant_records() {
+        let record = |ids: &[usize], flags: u8, limit: Option<f32>| {
+            let mut w = legacy_bodies(2);
+            for byte in MOTION_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                w.u8(flags).unwrap();
+                if let Some(value) = limit {
+                    for byte in value.to_le_bytes() {
+                        w.u8(byte).unwrap();
+                    }
+                }
+            }
+            w.finish()
+        };
+        for ids in [&[][..], &[2], &[1, 0], &[0, 0]] {
+            assert!(System::from_checkpoint(&record(ids, 1, None)).is_none());
+        }
+        for (flags, limit) in [
+            (0, None),
+            (16, None),
+            (4, None),
+            (4, Some(0.5)),
+            (8, Some(std::f32::consts::TAU)),
+            (12, Some(1.)),
+        ] {
+            assert!(System::from_checkpoint(&record(&[0], flags, limit)).is_none());
+        }
+        for bad in [-1., f32::NAN, f32::INFINITY] {
+            for flags in [4, 8] {
+                assert!(System::from_checkpoint(&record(&[0], flags, Some(bad))).is_none());
+            }
+            let mut world = System::from_checkpoint(&legacy_bodies(1).finish()).unwrap();
+            world.bodies[0].max_angular_speed = bad;
+            assert!(world.checkpoint().is_none());
+        }
     }
 
     #[test]

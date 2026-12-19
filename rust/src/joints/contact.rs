@@ -12,7 +12,8 @@ fn point_velocity(body: &Body, arm: Vec3) -> Vec3 {
     if body.fixed {
         Vec3::ZERO
     } else {
-        body.velocity + body.angular_velocity.cross(arm)
+        let (v, w) = body.limited_velocities();
+        v + w.cross(arm)
     }
 }
 

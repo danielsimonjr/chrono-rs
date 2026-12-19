@@ -57,6 +57,14 @@ pub struct Body {
     /// Rotation from local principal axes to world axes.
     pub orientation: Quat,
     pub angular_velocity: Vec3,
+    /// Apply linear and angular speed limits when updating the body.
+    pub limit_speed: bool,
+    /// Linear speed limit in m/s, stored as a float as in ChBody.
+    pub max_linear_speed: f32,
+    /// Angular speed limit in rad/s.
+    pub max_angular_speed: f32,
+    /// Include the gyroscopic term in the rigid-body equations of motion.
+    pub use_gyro_torque: bool,
     /// Positive moments of inertia in the local frame.
     pub inertia: Vec3,
     pub fixed: bool,
@@ -117,6 +125,10 @@ impl Body {
             velocity: Vec3::ZERO,
             orientation: Quat::IDENTITY,
             angular_velocity: Vec3::ZERO,
+            limit_speed: false,
+            max_linear_speed: 0.5,
+            max_angular_speed: std::f32::consts::TAU,
+            use_gyro_torque: true,
             inertia: Vec3::new(1.0, 1.0, 1.0),
             fixed: false,
             radius: 0.0,
@@ -236,11 +248,49 @@ impl Body {
                     .is_some_and(|shape| margin < shape.radius().min(0.5 * shape.height())))
     }
 
+    fn valid_speeds(&self) -> bool {
+        self.velocity.is_finite()
+            && self.angular_velocity.is_finite()
+            && nonnegative(self.max_linear_speed.into())
+            && nonnegative(self.max_angular_speed.into())
+    }
+
+    /// Apply enabled limits to vector magnitudes without changing directions.
+    /// Returns false without mutation on invalid velocities or limits.
+    pub fn clamp_speed(&mut self) -> bool {
+        if !self.valid_speeds() {
+            return false;
+        }
+        if self.limit_speed {
+            self.limit_velocities();
+        }
+        true
+    }
+
+    fn limit_velocities(&mut self) {
+        (self.velocity, self.angular_velocity) = self.limited_velocities();
+    }
+
+    // NSC restitution reads the committed state, so it needs the same
+    // incoming speeds as the trial body without mutating that state.
+    pub(crate) fn limited_velocities(&self) -> (Vec3, Vec3) {
+        let limit = |v: Vec3, cap: f32| {
+            if self.limit_speed && v.norm() > f64::from(cap) {
+                v.normalized() * f64::from(cap)
+            } else {
+                v
+            }
+        };
+        (
+            limit(self.velocity, self.max_linear_speed),
+            limit(self.angular_velocity, self.max_angular_speed),
+        )
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let norm = self.orientation.norm();
         if self.position.is_finite()
-            && self.velocity.is_finite()
-            && self.angular_velocity.is_finite()
+            && self.valid_speeds()
             && self.inertia.is_finite()
             && self.inertia.x > 0.0
             && self.inertia.y > 0.0
@@ -285,8 +335,11 @@ impl Body {
             let q = self.orientation;
             let w = q.conjugate().rotate(self.angular_velocity);
             let i = self.inertia;
-            let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
-            let torque = q.conjugate().rotate(self.torque) - w.cross(momentum);
+            let mut torque = q.conjugate().rotate(self.torque);
+            if self.use_gyro_torque {
+                let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+                torque -= w.cross(momentum);
+            }
             let alpha = Vec3::new(torque.x / i.x, torque.y / i.y, torque.z / i.z);
             self.angular_velocity += q.rotate(alpha) * dt;
             let speed = self.angular_velocity.norm();
@@ -1000,6 +1053,8 @@ impl System {
             if body.fixed {
                 body.velocity = Vec3::ZERO;
                 body.angular_velocity = Vec3::ZERO;
+            } else if body.limit_speed {
+                body.limit_velocities();
             }
         }
         apply(&mut self.next);
@@ -1084,6 +1139,13 @@ impl System {
             } else {
                 (Vec::new(), None)
             };
+        // ChBody::IntStateScatter updates the pose before ClampSpeed.
+        // Keep solved displacements and impulses, then cap the stored rates.
+        for body in &mut self.next {
+            if body.limit_speed {
+                body.limit_velocities();
+            }
+        }
         // Constraints or a large acceleration can push a cylinder beyond its
         // valid chamber lengths even if the prescribed-speed RK4 stages passed.
         for mount in &self.trial_hydraulics {
