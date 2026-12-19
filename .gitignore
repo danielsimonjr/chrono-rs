@@ -132,3 +132,4 @@ contrib/docker/data/*
 
 # Cargo workspace
 /target/
+/dist-runtime/

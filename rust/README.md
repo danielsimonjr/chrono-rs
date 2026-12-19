@@ -4,7 +4,7 @@ This experimental port runs the same Rust simulation on native platforms and in 
 
 ## Build and verify
 
-To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the Rust and WebAssembly workflow. Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. The `chrono-wasm` artifact contains the ready-to-run browser and Node.js package.
+To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the [Rust and WebAssembly workflow](https://github.com/danielsimonjr/chrono_rs/actions/workflows/rust.yml). Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. Choose `chrono-wasm-runtime` for the [JavaScript API](#javascript-users) alone or `chrono-wasm` for the API with the browser viewer, examples and sample data.
 
 On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, height maps, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
@@ -13,11 +13,13 @@ From the repository root, with Rust installed through rustup and Node.js 20 or n
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo test --locked
-cargo build --locked --release --target wasm32-unknown-unknown
+sh rust/package.sh --runtime
+node rust/tests/runtime.mjs dist-runtime
 node rust/web/test.mjs
 node rust/tests/image.mjs
 node rust/tests/scm.mjs
 node rust/tests/scm_heights.mjs
+node rust/tests/scm_terrain.mjs
 node rust/tests/particles.mjs
 node rust/tests/fluid_options.mjs
 node rust/tests/fluid_shifting.mjs
@@ -32,7 +34,7 @@ node rust/tests/vehicle_files.mjs
 cargo doc --no-deps
 ```
 
-The build embeds the original palette CSV files in `data/colormaps` and HMMWV component files in `data/vehicle/hmmwv`. Native tests read the cube, beam, plate, torus, tire and vehicle path fixtures under `data`. Keep the repository layout when building from source.
+The build embeds the original palette CSV files in `data/colormaps` and HMMWV component files in `data/vehicle/hmmwv`. Native tests read the cube, beam, plate, torus, tire, terrain and vehicle path fixtures under `data`. Keep the repository layout when building from source.
 
 ## Browser viewer
 
@@ -48,7 +50,18 @@ With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to
 
 ## JavaScript users
 
-Copy `rust/web/chrono.mjs`, `rust/web/loads.mjs`, `target/wasm32-unknown-unknown/release/chrono_rs.wasm` and the repository license into your static application. Serve the files over HTTP. In an ES module in the same directory, run
+Extract the `chrono-wasm-runtime` artifact into your application, or build it from the workspace root with the Wasm target installed. The optional output directory defaults to `dist-runtime`. Use a fresh directory to keep the deployment separate from examples and data.
+
+```sh
+sh rust/package.sh --runtime dist-runtime
+node rust/tests/runtime.mjs dist-runtime
+```
+
+Deploy the eight files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs`. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+
+With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
+
+Serve the directory over HTTP. In an ES module in the same directory, run
 
 ```js
 import { createSystem } from "./chrono.mjs";
@@ -429,7 +442,7 @@ Use distinct bodies and nonzero directions. Universal joint axes must start perp
 
 ### Particle emission
 
-Copy `emitter.mjs` alongside `chrono.mjs` when using `createEmitter` outside the package. Run `node emission.mjs > emission.csv` from the package to drop a seeded mixture of spheres and boxes through a rectangular counter. The demo checks particle counts, masses and orientations.
+Both packages include `emitter.mjs`. Run `node emission.mjs > emission.csv` from the full example package to drop a seeded mixture of spheres and boxes through a rectangular counter. The demo checks particle counts, masses and orientations.
 
 ```js
 const emitter = await createEmitter(source, {

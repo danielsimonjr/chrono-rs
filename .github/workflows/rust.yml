@@ -33,7 +33,14 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
-      - run: cargo build --locked --release --target wasm32-unknown-unknown
+      - name: Build and test the application runtime
+        run: |
+          sh rust/package.sh --runtime
+          node rust/tests/runtime.mjs dist-runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrono-wasm-runtime
+          path: dist-runtime/
       - run: node rust/web/test.mjs
       - run: node rust/tests/image.mjs
       - run: node rust/tests/scm.mjs

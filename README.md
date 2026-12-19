@@ -15,7 +15,17 @@ cargo run --locked --example periodic -- periodic.csv
 
 The example sends a compression pulse through a periodic channel. The native solver compares all 41 samples against the Wasm output. Serve the contents of `dist` over HTTP to open the browser viewer. For a native build alone, run `cargo build --locked --release`.
 
-The [Rust and WebAssembly workflow](.github/workflows/rust.yml) produces two downloads. Use `chrono-rust-source` for the standalone workspace and example data or `chrono-wasm` for the browser viewer, JavaScript API and examples. See the [build and verification guide](rust/README.md#build-and-verify) and [Rust integration example](rust/README.md#rust-users).
+## Downloads
+
+Open a successful [Rust and WebAssembly run](https://github.com/danielsimonjr/chrono_rs/actions/workflows/rust.yml) and choose an artifact.
+
+| Artifact | Contents | Build from source |
+| --- | --- | --- |
+| `chrono-wasm-runtime` | [JavaScript API](rust/README.md#javascript-users), WebAssembly module and license | `sh rust/package.sh --runtime` |
+| `chrono-wasm` | Runtime, browser viewer, examples and sample data | `sh rust/package.sh dist` |
+| `chrono-rust-source` | Standalone Cargo workspace with tests and required assets | `sh rust/package-source.sh > chrono-rust-src.tar.gz` |
+
+See the [build and verification guide](rust/README.md#build-and-verify) and [Rust integration example](rust/README.md#rust-users).
 
 ## Project Chrono
 

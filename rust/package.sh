@@ -1,13 +1,31 @@
 #!/bin/sh
-# Run from the repository root. The viewer and Node examples share this layout.
+# From the workspace root, use --runtime to omit the viewer and examples.
 set -eu
-out=${1:-dist}
+if [ "${1:-}" = --runtime ]; then
+    runtime=true
+    shift
+    out=${1:-dist-runtime}
+else
+    runtime=false
+    out=${1:-dist}
+fi
+if [ "$#" -gt 1 ]; then
+    echo "Usage: sh rust/package.sh [--runtime] [output-directory]" >&2
+    exit 2
+fi
 target=${CARGO_TARGET_DIR:-target}
-cargo build --locked --release --target wasm32-unknown-unknown
+cargo build --locked --offline --lib --release --target wasm32-unknown-unknown --target-dir "$target"
 mkdir -p "$out"
-cargo run --locked --example checkpoint -- save "$out/native.bin"
-cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
-    data/vehicle/hmmwv/powertrain/HMMWV_EngineShafts.json \
+cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" LICENSE "$out/"
+if [ "$runtime" = true ]; then
+    # Static imports, plus the lazy particle emitter and WebGPU solver.
+    cp rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs \
+        rust/web/emitter.mjs rust/web/dem-gpu.mjs rust/web/dem-shader.mjs "$out/"
+    exit 0
+fi
+
+cargo run --locked --offline --example checkpoint -- save "$out/native.bin"
+cp data/vehicle/hmmwv/powertrain/HMMWV_EngineShafts.json \
     data/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionShafts.json \
     data/vehicle/sedan/powertrain/Sedan_ManualTransmissionShafts.json \
     data/vehicle/hmmwv/powertrain/HMMWV_EngineSimpleMap.json \
@@ -174,7 +192,6 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp \
     data/fea/beam.node \
     data/fea/beam.ele \
-    LICENSE \
     data/vehicle/paths/ISO_double_lane_change.txt \
     rust/README.md \
     rust/web/*.mjs \
