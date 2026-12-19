@@ -939,6 +939,31 @@ for (const { file, text, template } of [...genericAxles, ...primaxxAxles]) {
     }
 }
 
+// A spherical joint lets the arm tilt away from the torsion spring's Z axis.
+{
+    const system = await createShaftCoupledSystem(wasm);
+    const chassis = system.world.addBody({ fixed: true });
+    const mount = { Mirrored: false, Position: [0, 0, 0], Rotation: [1, 0, 0, 0] };
+    const link = { Mirrored: false, Position: mount.Position, Body1: "Chassis", Body2: "Arm" };
+    const axle = system.addGenericAxle(chassis, JSON.stringify({
+        Name: "Tilt", Type: "Suspension", Template: "GenericWheeledSuspension", Independent: false, Steerable: false,
+        Spindle: { "Attachment Body": "Arm", Mass: 1, COM: [0, 1, 0], Inertia: [1, 1, 1], Radius: 0.1, Width: 0.1 },
+        Axle: { Inertia: 0.4 },
+        Bodies: [{ ...mount, Name: "Arm", Mass: 1, "Moments of Inertia": [1, 1, 1], "Products of Inertia": [0, 0, 0] }],
+        Joints: [{ ...link, Name: "Pivot", Type: "Spherical", Rotation: mount.Rotation }],
+        RSDAs: [{ ...link, Name: "Spring", Axis: [0, 0, 1], "Spring Coefficient": 100, "Free Angle": 0 }],
+    }));
+    const s = Math.sin(0.25) * Math.SQRT1_2;
+    system.world.setOrientation(axle.bodies[0], [Math.cos(0.25), s, s, 0]);
+    const expected = Math.asin((1 - Math.cos(0.5)) / 2);
+    const state = system.world.torsionState(axle.torsions[0]);
+    assert.ok(Math.abs(state.angle - expected) < 1e-12, `tilted spring angle ${state.angle}`);
+    assert.ok(Math.abs(state.torques[1][2] + 100 * expected) < 1e-10);
+    const replay = await createShaftCoupledSystem(wasm);
+    replay.restore(system.checkpoint());
+    assert.deepEqual(replay.world.torsionState(axle.torsions[0]), state);
+}
+
 async function checkAxleReplay(system, axle, file) {
     const replay = await createShaftCoupledSystem(wasm);
     replay.restore(system.checkpoint());

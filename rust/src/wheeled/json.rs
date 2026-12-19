@@ -199,7 +199,7 @@ fn axle<B>(
             SuspensionSpec::Truck(spec) => spec.steering.is_none(),
             SuspensionSpec::Guided(spec) => spec.base.steering.is_none(),
             SuspensionSpec::Sae(spec) => spec.base.steering.is_none(),
-            SuspensionSpec::Generic(spec) => !spec.steerable,
+            SuspensionSpec::Generic(spec) => !spec.supports_steering(),
             _ => false,
         }
     {
@@ -670,6 +670,16 @@ mod tests {
         );
         let car = VehicleSpec::from_json(&with_bar, &files).unwrap();
         assert!(car.axles[0].bar.is_some());
+        let disconnected = generic.replace(r#""Body1": "Steering""#, r#""Body1": "Chassis""#);
+        let duplicate = generic.replace(
+            r#""Antiroll Body": "LCA""#,
+            r#""Antiroll Body": ["LCA", "Left"]"#,
+        );
+        for bad in [&disconnected, &duplicate] {
+            files.insert("DoubleWishboneFront.json", bad);
+            assert!(VehicleSpec::from_json(&with_bar, &files).is_none());
+        }
+        files.insert("DoubleWishboneFront.json", generic);
         // A named Steering endpoint cannot fall back to the unsteered rear axle.
         let rear = files.insert("DoubleWishboneRear.json", generic).unwrap();
         assert!(VehicleSpec::from_json(VEHICLE, &files).is_none());

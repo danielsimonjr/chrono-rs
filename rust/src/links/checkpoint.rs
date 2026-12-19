@@ -1,14 +1,21 @@
 //! Preserve the captured rest frames and winding history. Reinitializing a
 //! link from the current body poses would silently unload the spring.
-use super::Link;
+use super::{AngleConvention, Link};
 use crate::{
     archive::{Reader, Writer},
     physics::Body,
 };
 use std::f64::consts::PI;
 
+// A u32 body count cannot include this index. Older readers reject the
+// marker as an invalid body, and coaxial links keep their original layout.
+const SUSPENSION: usize = u32::MAX as usize;
+
 impl Link {
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
+        if self.convention == AngleConvention::Suspension {
+            w.usize(SUSPENSION)?;
+        }
         w.usize(self.a)?;
         w.usize(self.b)?;
         w.vec3(self.axis_a)?;
@@ -22,8 +29,13 @@ impl Link {
     }
 
     pub(crate) fn read(r: &mut Reader<'_>, bodies: &[Body]) -> Option<Self> {
+        let (convention, a) = match r.usize()? {
+            SUSPENSION => (AngleConvention::Suspension, r.usize()?),
+            id => (AngleConvention::Coaxial, id),
+        };
         let link = Self {
-            a: r.usize()?,
+            convention,
+            a,
             b: r.usize()?,
             axis_a: r.vec3()?,
             reference_a: r.vec3()?,

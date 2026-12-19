@@ -678,6 +678,32 @@ impl System {
         Ok(())
     }
 
+    /// Generic suspension springs use the Chrono RSDA angle convention
+    /// even if the joint permits the two spring frames to tilt.
+    pub(crate) fn add_suspension_rsda(
+        &mut self,
+        a: usize,
+        b: usize,
+        axis: Vec3,
+        stiffness: f64,
+        damping: f64,
+        preload: f64,
+    ) -> Option<usize> {
+        let link = crate::links::Link::with_convention(
+            a,
+            b,
+            axis,
+            stiffness,
+            damping,
+            &self.bodies,
+            crate::links::AngleConvention::Suspension,
+        )?
+        .with_preload(preload)?;
+        let id = self.torsion.len();
+        self.torsion.push(link);
+        Some(id)
+    }
+
     /// Recompute contact geometry at the committed pose, including any
     /// edits to body shapes or filters. No forces are applied. The returned
     /// slice borrows the same scratch storage as the integrator.

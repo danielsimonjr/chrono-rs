@@ -8,11 +8,18 @@ use crate::{
 };
 use std::f64::consts::{PI, TAU};
 
-/// Coaxial rotational spring with a reference frame on each body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AngleConvention {
+    Coaxial,
+    Suspension,
+}
+
+/// Rotational spring with a reference frame on each body.
 #[derive(Clone, Copy, Debug)]
 pub struct Link {
     a: usize,
     b: usize,
+    convention: AngleConvention,
     axis_a: Vec3,
     reference_a: Vec3,
     reference_b: Vec3,
@@ -39,6 +46,26 @@ impl Link {
         damping: f64,
         bodies: &[Body],
     ) -> Option<Self> {
+        Self::with_convention(
+            a,
+            b,
+            axis_world,
+            stiffness,
+            damping,
+            bodies,
+            AngleConvention::Coaxial,
+        )
+    }
+
+    pub(crate) fn with_convention(
+        a: usize,
+        b: usize,
+        axis_world: Vec3,
+        stiffness: f64,
+        damping: f64,
+        bodies: &[Body],
+        convention: AngleConvention,
+    ) -> Option<Self> {
         if a == b
             || !axis_world.is_finite()
             || axis_world.norm() < f64::MIN_POSITIVE
@@ -51,12 +78,26 @@ impl Link {
         let qa = orientation(bodies.get(a)?)?.conjugate();
         let qb = orientation(bodies.get(b)?)?.conjugate();
         let axis = axis_world.normalized();
-        // Build a common transverse reference with a well-conditioned cross product.
-        let basis = if axis.x.abs() < 0.8 { Vec3::X } else { Vec3::Y };
-        let reference = axis.cross(basis).normalized();
+        let reference = match convention {
+            AngleConvention::Coaxial => {
+                let basis = if axis.x.abs() < 0.8 { Vec3::X } else { Vec3::Y };
+                axis.cross(basis).normalized()
+            }
+            AngleConvention::Suspension => {
+                // ChGenericWheeledSuspension uses SetFromAxisX(axis) * Ry(pi/2).
+                // Its local X is the negative of the original frame's Z.
+                let x = Vec3::Y.cross(axis);
+                if x.norm() < f64::MIN_POSITIVE {
+                    (Vec3::Y + Vec3::X).cross(axis).normalized()
+                } else {
+                    x.normalized()
+                }
+            }
+        };
         Some(Self {
             a,
             b,
+            convention,
             axis_a: qa.rotate(axis),
             reference_a: qa.rotate(reference),
             reference_b: qb.rotate(reference),
@@ -84,10 +125,26 @@ impl Link {
         let y = axis.cross(x);
         let reference = qb.rotate(self.reference_b);
         let (s, c) = (reference.dot(y), reference.dot(x));
-        if s.hypot(c) < 1e-12 {
-            return None;
-        }
-        let angle = s.atan2(c);
+        let angle = match self.convention {
+            AngleConvention::Coaxial => {
+                if s.hypot(c) < 1e-12 {
+                    return None;
+                }
+                s.atan2(c)
+            }
+            AngleConvention::Suspension => {
+                // ChLinkRSDA::CalcAngle uses the sine directly. When a ball joint
+                // permits tilt, normalizing the projection would change the torque.
+                let a = s.clamp(-1., 1.).asin();
+                if c >= 0. {
+                    a
+                } else if s >= 0. {
+                    PI - a
+                } else {
+                    -PI - a
+                }
+            }
+        };
         let delta = angle - self.last_angle;
         let turns = if delta > PI {
             self.turns.checked_sub(1)?

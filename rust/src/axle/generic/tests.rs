@@ -451,3 +451,80 @@ fn failed_install_keeps_preexisting_bodies_shafts_and_couplings() {
     spec.axle_inertia = 0.;
     reject(&spec, Vec3::ZERO, [0.; 2], Some(1));
 }
+
+#[test]
+fn spherical_joint_rsda_preserves_tilted_angles_and_torques_on_restore() {
+    use std::f64::consts::{FRAC_PI_3, PI};
+
+    // A spherical joint lets the arm tilt out of the spring's XY plane.
+    // For a +Z RSDA, SetFromAxisX(axis) * Ry(pi/2) gives the identity.
+    const ARM: &str = r#"{
+        "Type":"Suspension", "Template":"GenericWheeledSuspension",
+        "Independent":false, "Steerable":false,
+        "Spindle":{"Attachment Body":"Chassis", "Mass":1, "COM":[0,1,0],
+                   "Inertia":[1,1,1], "Radius":0.1, "Width":0.1},
+        "Axle":{"Inertia":1},
+        "Bodies":[{"Name":"Arm", "Mirrored":false, "Mass":1, "Position":[0,0,0],
+                   "Rotation":[1,0,0,0], "Moments of Inertia":[1,1,1],
+                   "Products of Inertia":[0,0,0]}],
+        "Joints":[{"Name":"Pivot", "Type":"Spherical", "Mirrored":false,
+                   "Body1":"Chassis", "Body2":"Arm", "Position":[0,0,0],
+                   "Rotation":[1,0,0,0]}],
+        "RSDAs":[{"Name":"Spring", "Mirrored":false, "Body1":"Chassis", "Body2":"Arm",
+                  "Position":[0,0,0], "Axis":[0,0,1], "Spring Coefficient":100,
+                  "Damping Coefficient":2, "Free Angle":0.01, "Preload":5}]
+    }"#;
+    let spec = GenericSpec::from_json(ARM).unwrap();
+    // ChLinkRSDA::CalcAngle uses asin of the *unscaled* Y projection
+    // of the moving X axis. Negative X requires a quadrant correction.
+    let diagonal = Quat::from_axis_angle((Vec3::X + Vec3::Y).normalized(), 0.5);
+    let tilt = Quat::from_axis_angle(Vec3::Y, FRAC_PI_3);
+    let behind = PI - (3_f64.sqrt() / 4.).asin();
+    for (rotation, angle) in [
+        (diagonal, ((1. - 0.5_f64.cos()) * 0.5).asin()),
+        (
+            Quat::from_axis_angle(Vec3::Z, 2. * FRAC_PI_3) * tilt,
+            behind,
+        ),
+        (
+            Quat::from_axis_angle(Vec3::Z, -2. * FRAC_PI_3) * tilt,
+            -behind,
+        ),
+    ] {
+        let (mut world, mut train, mut links) = setup();
+        let axle = spec
+            .install(
+                &mut world,
+                &mut train,
+                &mut links,
+                0,
+                Vec3::ZERO,
+                [0.; 2],
+                None,
+            )
+            .unwrap();
+        let arm = axle.bodies[0];
+        let body = world.body_mut(arm).unwrap();
+        body.orientation = rotation;
+        body.angular_velocity = Vec3::new(0.3, -0.2, 0.4);
+        let check = |scene: &System| {
+            let spring = scene.torsion(axle.torsions[0]).unwrap();
+            let measured = spring.angle(scene.bodies()).unwrap();
+            assert!((measured - angle).abs() < 1e-12, "{measured} vs {angle}");
+            let [(a, _, ta), (b, _, tb)] = spring.loads(scene.bodies()).unwrap();
+            assert_eq!((a, b), (0, arm));
+            near(ta, -tb);
+            near(tb, (5. - 100. * (angle - 0.01) - 2. * 0.4) * Vec3::Z);
+        };
+        check(&world);
+        let bytes = links.checkpoint(&world, &train).unwrap();
+        let (mut replay, mut scene, mut shafts) = Couplings::restore(&bytes).unwrap();
+        check(&scene);
+        links.step(&mut world, &mut train, 1e-5).unwrap();
+        replay.step(&mut scene, &mut shafts, 1e-5).unwrap();
+        assert_eq!(
+            links.checkpoint(&world, &train).unwrap(),
+            replay.checkpoint(&scene, &shafts).unwrap()
+        );
+    }
+}

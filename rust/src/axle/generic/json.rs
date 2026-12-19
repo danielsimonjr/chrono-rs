@@ -353,7 +353,12 @@ impl GenericSpec {
                 Target::Body(id) => Some(id),
                 _ => None,
             };
-            Some([body(Side::Left)?, body(Side::Right)?])
+            let left = body(Side::Left)?;
+            let right = body(Side::Right)?;
+            if left == right {
+                return None;
+            }
+            Some([left, right])
         };
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,

@@ -85,12 +85,6 @@ struct Connection<T> {
     element: T,
 }
 
-impl<T> Connection<T> {
-    fn steered(&self) -> bool {
-        self.ends.contains(&Target::Steering)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Lock,
@@ -153,12 +147,21 @@ impl GenericSpec {
         self.independent && self.antiroll.is_some()
     }
 
+    fn has_endpoint(&self, target: Target) -> bool {
+        self.joints.iter().any(|c| c.ends.contains(&target))
+            || self.distances.iter().any(|c| c.ends.contains(&target))
+            || self.springs.iter().any(|c| c.ends.contains(&target))
+            || self.torsions.iter().any(|c| c.ends.contains(&target))
+    }
+
+    /// Whether an installed steering link can attach to this suspension.
+    pub fn supports_steering(&self) -> bool {
+        self.steerable && (self.requires_steering() || self.has_endpoint(Target::SteeringOrChassis))
+    }
+
     /// A named Steering endpoint must resolve to an installed steering link.
     pub fn requires_steering(&self) -> bool {
-        self.joints.iter().any(Connection::steered)
-            || self.distances.iter().any(Connection::steered)
-            || self.springs.iter().any(Connection::steered)
-            || self.torsions.iter().any(Connection::steered)
+        self.has_endpoint(Target::Steering)
     }
 
     /// The private connection graph is validated when read. Recheck the
@@ -188,7 +191,7 @@ impl GenericSpec {
         if !self.valid()
             || !location.is_finite()
             || !spin.into_iter().all(f64::is_finite)
-            || (steering.is_some() && !self.steerable)
+            || (steering.is_some() && !self.supports_steering())
         {
             return None;
         }
@@ -272,10 +275,14 @@ impl GenericSpec {
             // SetFromAxisX normalizes in world space. For the zero vector
             // produced by Chrono's mirrored UAZ leaf axes this selects world X.
             let axis = origin.rotation.rotate(t.axis).normalized();
-            torsions.push(trial.torsion_count());
-            trial
-                .add_torsion(a, b, axis, t.stiffness, t.damping, t.preload)
-                .ok()?;
+            torsions.push(trial.add_suspension_rsda(
+                a,
+                b,
+                axis,
+                t.stiffness,
+                t.damping,
+                t.preload,
+            )?);
         }
         *world = trial;
         let (shafts, couplings) = connect(hubs, train, couplings);
