@@ -3,7 +3,10 @@
 
 mod hydraulic;
 
-use super::{nonnegative, Body, Cuboid, HertzMaterial, Material, Nsc, Spring, System};
+use super::{
+    nonnegative, Body, Cuboid, HertzMaterial, Material, Nsc, Smc, SmcAdhesion, SmcMaterial,
+    SmcModel, Spring, System,
+};
 use crate::{
     archive::{Reader, Writer},
     geometry::{Capsule, CollisionMesh, Cylinder},
@@ -29,6 +32,77 @@ const TERRAIN_TAG: [u8; 4] = *b"TR01";
 const TSDA_TAG: [u8; 4] = *b"TS01";
 const SCM_TAG: [u8; 4] = *b"SC01";
 const HERTZ_TAG: [u8; 4] = *b"HZ01";
+const SMC_TAG: [u8; 4] = *b"SM01";
+
+// HZ01 already represents the default Hertz law. SM01 stores only a
+// nondefault law and/or per-body spring, damping and adhesion coefficients.
+fn write_smc(w: &mut Writer, settings: Smc) -> Option<()> {
+    w.u8(match settings.model {
+        SmcModel::Hooke => 0,
+        SmcModel::Hertz => 1,
+        SmcModel::PlainCoulomb => 2,
+    })?;
+    w.bool(settings.use_material_properties)?;
+    w.bool(settings.one_step)?;
+    w.u8(match settings.adhesion {
+        SmcAdhesion::Constant => 0,
+        SmcAdhesion::Dmt => 1,
+    })?;
+    w.f64(settings.slip_threshold)?;
+    w.f64(settings.impact_velocity)?;
+    w.bool(settings.effective_radius.is_some())?;
+    if let Some(radius) = settings.effective_radius {
+        w.f64(radius)?;
+    }
+    Some(())
+}
+
+fn read_smc(r: &mut Reader<'_>) -> Option<Smc> {
+    let settings = Smc {
+        model: match r.u8()? {
+            0 => SmcModel::Hooke,
+            1 => SmcModel::Hertz,
+            2 => SmcModel::PlainCoulomb,
+            _ => return None,
+        },
+        use_material_properties: r.bool()?,
+        one_step: r.bool()?,
+        adhesion: match r.u8()? {
+            0 => SmcAdhesion::Constant,
+            1 => SmcAdhesion::Dmt,
+            _ => return None,
+        },
+        slip_threshold: r.f64()?,
+        impact_velocity: r.f64()?,
+        effective_radius: if r.bool()? { Some(r.f64()?) } else { None },
+    };
+    (settings.valid() && settings != Smc::default()).then_some(settings)
+}
+
+// Material records have strictly increasing body IDs. An empty section
+// is only meaningful when it selects a contact law.
+fn read_materials(
+    r: &mut Reader<'_>,
+    bodies: &mut [Body],
+    enabled: bool,
+    fields: usize,
+    read: impl Fn(&mut Reader<'_>, &mut Body) -> Option<()>,
+) -> Option<()> {
+    let count = r.count(4 + fields * 8)?;
+    if (!enabled && count == 0) || count > bodies.len() {
+        return None;
+    }
+    let mut previous = None;
+    for _ in 0..count {
+        let id = r.usize()?;
+        if previous.is_some_and(|p| id <= p) {
+            return None;
+        }
+        read(r, bodies.get_mut(id)?)?;
+        previous = Some(id);
+    }
+    Some(())
+}
 
 fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
     match response {
@@ -292,7 +366,7 @@ impl Body {
 impl System {
     /// Capture the committed system, including pending loads, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
-    /// offsets, NSC and Hertz settings, body materials, collision filters and hydraulic
+    /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
     /// mounts, wheel mounts, tire curves, collision meshes, rigid terrain and spring force laws
     /// are preserved.
     /// Returns None for an invalid state.
@@ -445,16 +519,41 @@ impl System {
             .enumerate()
             .filter(|(_, body)| body.hertz_material != HertzMaterial::default());
         let count = materials.clone().count();
-        if self.hertz || count != 0 {
+        let hertz = self.smc == Some(Smc::default());
+        if hertz || count != 0 {
             for byte in HERTZ_TAG {
                 w.u8(byte)?;
             }
-            w.bool(self.hertz)?;
+            w.bool(hertz)?;
             w.usize(count)?;
             for (id, body) in materials {
                 w.usize(id)?;
                 w.f64(body.hertz_material.young)?;
                 w.f64(body.hertz_material.poisson)?;
+            }
+        }
+        let custom = self.smc.filter(|_| !hertz);
+        let coefficients = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.smc_material != SmcMaterial::default());
+        let count = coefficients.clone().count();
+        if custom.is_some() || count != 0 {
+            for byte in SMC_TAG {
+                w.u8(byte)?;
+            }
+            w.bool(custom.is_some())?;
+            if let Some(settings) = custom {
+                write_smc(&mut w, settings)?;
+            }
+            w.usize(count)?;
+            for (id, body) in coefficients {
+                w.usize(id)?;
+                let m = body.smc_material;
+                for value in [m.kn, m.kt, m.gn, m.gt, m.adhesion, m.adhesion_dmt] {
+                    w.f64(value)?;
+                }
             }
         }
         let bytes = w.finish();
@@ -532,6 +631,7 @@ impl System {
             TSDA_TAG,
             SCM_TAG,
             HERTZ_TAG,
+            SMC_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -643,30 +743,48 @@ impl System {
                     }
                 }
                 HERTZ_TAG => {
-                    system.hertz = r.bool()?;
-                    let count = r.count(4 + 2 * 8)?;
-                    if (system.hertz && system.nsc.is_some())
-                        || (!system.hertz && count == 0)
-                        || count > system.bodies.len()
-                    {
-                        return None;
+                    let enabled = r.bool()?;
+                    if enabled {
+                        if system.nsc.is_some() {
+                            return None;
+                        }
+                        system.smc = Some(Smc::default());
                     }
-                    let mut previous = None;
-                    for _ in 0..count {
-                        let id = r.usize()?;
+                    read_materials(&mut r, &mut system.bodies, enabled, 2, |r, body| {
                         let material = HertzMaterial {
                             young: r.f64()?,
                             poisson: r.f64()?,
                         };
-                        if previous.is_some_and(|p| id <= p)
-                            || !material.valid()
-                            || material == HertzMaterial::default()
-                        {
+                        if !material.valid() || material == HertzMaterial::default() {
                             return None;
                         }
-                        system.bodies.get_mut(id)?.hertz_material = material;
-                        previous = Some(id);
+                        body.hertz_material = material;
+                        Some(())
+                    })?;
+                }
+                SMC_TAG => {
+                    let enabled = r.bool()?;
+                    if enabled {
+                        if system.nsc.is_some() || system.smc.is_some() {
+                            return None;
+                        }
+                        system.smc = Some(read_smc(&mut r)?);
                     }
+                    read_materials(&mut r, &mut system.bodies, enabled, 6, |r, body| {
+                        let material = SmcMaterial {
+                            kn: r.f64()?,
+                            kt: r.f64()?,
+                            gn: r.f64()?,
+                            gt: r.f64()?,
+                            adhesion: r.f64()?,
+                            adhesion_dmt: r.f64()?,
+                        };
+                        if !material.valid() || material == SmcMaterial::default() {
+                            return None;
+                        }
+                        body.smc_material = material;
+                        Some(())
+                    })?;
                 }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -1203,37 +1321,173 @@ mod tests {
     fn hertz_preserves_legacy_layout_and_dormant_materials() {
         let legacy = legacy_bodies(3).finish();
         let mut world = System::from_checkpoint(&legacy).unwrap();
-        assert!(!world.hertz);
+        assert_eq!(world.smc, None);
         assert!(world
             .bodies
             .iter()
             .all(|b| b.hertz_material == HertzMaterial::default()));
         assert_eq!(world.checkpoint().unwrap(), legacy);
 
-        world.hertz = true;
+        world.smc = Some(Smc::default());
         let enabled = world.checkpoint().unwrap();
         let end = legacy.len() - 4;
         assert_eq!(&enabled[..end], &legacy[..end]);
         assert_eq!(&enabled[end..end + 9], b"HZ01\x01\0\0\0\0");
-        assert!(System::from_checkpoint(&enabled).unwrap().hertz);
+        assert_eq!(
+            System::from_checkpoint(&enabled).unwrap().smc,
+            Some(Smc::default())
+        );
 
         world.bodies[0].hertz_material.young = 6e5;
         world.bodies[1].material.friction = Some(0.4);
         world.bodies[2].hertz_material.poisson = 0.17;
         for (enabled, nsc) in [(true, None), (false, None), (false, Some(MATERIAL))] {
-            world.hertz = enabled;
+            world.smc = enabled.then(Smc::default);
             world.nsc = nsc;
             let saved = world.checkpoint().unwrap();
             let restored = System::from_checkpoint(&saved).unwrap();
-            assert_eq!(restored.hertz, enabled);
+            assert_eq!(restored.smc, world.smc);
             assert_eq!(restored.nsc, nsc);
             assert_eq!(restored.checkpoint().unwrap(), saved);
             for (a, b) in world.bodies.iter().zip(&restored.bodies) {
                 assert_eq!(a.hertz_material, b.hertz_material);
             }
         }
-        world.hertz = true;
+        world.smc = Some(Smc::default());
         assert!(world.checkpoint().is_none());
+    }
+
+    #[test]
+    fn smc_coefficients_are_independent_of_the_active_model() {
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        let hooke = Smc {
+            model: SmcModel::Hooke,
+            use_material_properties: false,
+            one_step: false,
+            adhesion: SmcAdhesion::Dmt,
+            slip_threshold: 0.001,
+            impact_velocity: 3.,
+            effective_radius: Some(0.025),
+        };
+        world.bodies[0].hertz_material.young = 4e5;
+        world.bodies[1].material.restitution = Some(0.1);
+        world.bodies[0].smc_material = SmcMaterial {
+            kn: 1e5,
+            kt: 9e4,
+            gn: 2.,
+            gt: 1.,
+            adhesion: 1.5,
+            adhesion_dmt: 0.75,
+        };
+        world.bodies[2].smc_material.adhesion = 3.;
+        for settings in [
+            None,
+            Some(Smc::default()),
+            Some(hooke),
+            Some(Smc {
+                model: SmcModel::Hertz,
+                ..hooke
+            }),
+            Some(Smc {
+                model: SmcModel::PlainCoulomb,
+                ..Smc::default()
+            }),
+        ] {
+            world.smc = settings;
+            let bytes = world.checkpoint().unwrap();
+            let restored = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.smc, settings);
+            for (a, b) in world.bodies.iter().zip(&restored.bodies) {
+                assert_eq!(a.smc_material, b.smc_material);
+                assert_eq!(a.hertz_material, b.hertz_material);
+            }
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+        }
+        world.nsc = Some(MATERIAL);
+        assert!(world.checkpoint().is_none());
+        world.smc = None;
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(
+            System::from_checkpoint(&saved)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            saved
+        );
+    }
+
+    #[test]
+    fn smc_rejects_noncanonical_or_conflicting_settings() {
+        let record = |hertz: bool, flags: [u8; 4], threshold: f64, radius: Option<f64>| {
+            let mut w = legacy_bodies(0);
+            if hertz {
+                for byte in HERTZ_TAG {
+                    w.u8(byte).unwrap();
+                }
+                w.bool(true).unwrap();
+                w.usize(0).unwrap();
+            }
+            for byte in SMC_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.bool(true).unwrap();
+            for byte in flags {
+                w.u8(byte).unwrap();
+            }
+            w.f64(threshold).unwrap();
+            w.f64(1.).unwrap();
+            w.bool(radius.is_some()).unwrap();
+            if let Some(radius) = radius {
+                w.f64(radius).unwrap();
+            }
+            w.usize(0).unwrap();
+            w.finish()
+        };
+        let hooke = [0, 1, 1, 0];
+        assert!(System::from_checkpoint(&record(false, hooke, 1e-4, None)).is_some());
+        for bytes in [
+            record(true, hooke, 1e-4, None),
+            record(false, [1, 1, 1, 0], 1e-4, None), // Hertz defaults belong in HZ01
+            record(false, [3, 1, 1, 0], 1e-4, None),
+            record(false, [0, 2, 1, 0], 1e-4, None),
+            record(false, [0, 1, 1, 2], 1e-4, None),
+            record(false, hooke, 0., None),
+            record(false, hooke, 1e-4, Some(-1.)),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn smc_rejects_invalid_sparse_coefficients() {
+        let record = |count, ids: &[usize], kn: f64| {
+            let mut w = legacy_bodies(2);
+            for byte in SMC_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.bool(false).unwrap();
+            w.usize(count).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                for value in [kn, 2e5, 40., 20., 0., 0.] {
+                    w.f64(value).unwrap();
+                }
+            }
+            w.finish()
+        };
+        for bytes in [
+            record(0, &[], 1.),
+            record(1, &[], 1.),
+            record(1, &[2], 1.),
+            record(1, &[0], 2e5),
+            record(1, &[0], -1.),
+            record(1, &[0], f64::MAX),
+            record(2, &[0, 0], 1.),
+            record(2, &[1, 0], 1.),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
     }
 
     #[test]

@@ -90,10 +90,35 @@ const reaction = impact.contactLoad(right).force[0];
 
 - Use `hertz()` and `hertzMaterial(id)` to inspect the model. In Rust use `System::set_hertz`, `System::hertz` and `Body::hertz_material` of type `physics::HertzMaterial`. Disable NSC before enabling Hertz and vice versa. Disable both to use the original linear penalty settings.
 - Young's modulus defaults to 200,000 Pa and must be positive. Poisson's ratio defaults to 0.3 and must lie strictly between −1 and 0.5. Chrono combines material properties at single precision. Each surface defaults to friction 0.6 and restitution 0.4 in this mode. The lower value of each pair applies. Linear penalty stiffness, damping and global sliding parameters do not enter the Hertz law.
-- The solver uses the geometry's `effectiveRadius`, both declared masses (including fixed bodies) and velocities at the witnesses. The normal force is clipped at zero during unloading. The OneStep tangential law uses the current timestep and slip speed, with a 0.0001 m/s threshold and Coulomb limit. Adhesion and rolling resistance are absent.
+- The solver uses the geometry's `effectiveRadius`, both declared masses (including fixed bodies) and velocities at the witnesses. The normal force is clipped at zero during unloading. The OneStep tangential law uses the current timestep and slip speed, with a 0.0001 m/s threshold and Coulomb limit. The Hertz shortcut uses zero adhesion and no rolling resistance.
 - The restitution input sets damping. The measured rebound can differ because the normal force cannot become tensile. Reduce the timestep to check convergence. Checkpoints include enabled Hertz mode and nondefault elastic properties. Default worlds preserve their previous checkpoint layout.
 
 Run `node hertz.mjs chrono_rs.wasm hertz.bin > hertz.csv` from the viewer directory with fresh output filenames. Two 1 kg spheres approach at 1 m/s each. Compare the 41 samples and restart during compression from the source root with `cargo run --locked --example hertz -- path/to/hertz.bin path/to/hertz.csv`. With a reduced radius of 0.25 m and 30 µs steps, the input restitution of 0.5 gives a rebound speed of about 0.55014 m/s per sphere.
+
+### Choosing a smooth contact law
+
+Use `setSmc` for smooth rigid contact. The similarly named `setScm` configures deformable soil. The following two spheres have a geometric overlap of 0.0625 m. Under the prescribed Hooke law their normal spring contributes 62.5 N, damping adds 6 N and adhesion subtracts 2 N.
+
+```js
+const smooth = await createSystem(source, [0, 0, 0]);
+const support = smooth.addBody({ mass: 2, fixed: true, radius: 0.5 });
+const slider = smooth.addBody({ mass: 6, position: [0, 0, 0.9375], radius: 0.5 });
+smooth.setSmc({ model: "hooke", useMaterialProperties: false });
+for (const id of [support, slider]) {
+    smooth.setSmcMaterial(id, { kn: 1000, kt: 500, gn: 16, gt: 4, adhesion: 2 });
+}
+smooth.setVelocity(slider, [0.125, 0, -0.25]);
+smooth.step(0.01);
+const load = smooth.contactLoad(slider); // force [-1.375, 0, 66.5] N
+```
+
+- `setSmc()` selects the default Hertz settings, equivalent to `setHertz(true)`. `smc()` returns all settings or `null`. Use `setSmc(null)` or `setHertz(false)` to clear smooth contact before enabling NSC. When both are off the legacy linear law applies.
+- `model` accepts `"hooke"`, `"hertz"` and `"plainCoulomb"`. With `useMaterialProperties: true` (default), set the elastic constants with `setHertzMaterial` and restitution with `setMaterial`. The Hooke model uses a characteristic `impactVelocity` of 1 m/s by default.
+- With `useMaterialProperties: false`, use `setSmcMaterial(id, values)` to replace a surface's coefficients. Unspecified fields use defaults. Read them with `smcMaterial(id)`. Each pair averages its stiffness coefficients `kn` and `kt` (both default to 200,000) and damping coefficients `gn` and `gt` (40 and 20). Hooke scales damping by reduced mass. Hertz also scales stiffness and damping by effective radius times the square root of overlap. Plain Coulomb scales the normal coefficients by the square root of overlap and ignores the tangential coefficients.
+- `oneStep` defaults to true. Turning it off removes the tangential spring displacement and retains damping. Plain Coulomb always scales friction by `tanh(5 × slip speed)` and the repulsive normal force before adhesion. Sliding begins at `slipThreshold`, default 0.0001 m/s.
+- Pick `adhesion: "constant"` (default) for constant attraction in N or `"dmt"` for attraction proportional to the square root of effective radius. Each pair takes the smaller surface value of `adhesion` or `adhesionDmt` respectively. Both default to zero. Attraction acts only during penetration.
+- `effectiveRadius` defaults to `null` for the radius reported by geometry. Supply a positive radius in metres to override it for force calculations only. Impacts can differ across collision backends that choose different radii.
+- In Rust use `System::set_smc(Some(settings))` with `physics::Smc`, `SmcModel` and `SmcAdhesion`. Assign `physics::SmcMaterial` to `Body::smc_material`. Checkpoints with custom settings or coefficients require an SMC-aware reader.
 
 ### Non-smooth rigid contact
 
@@ -2891,7 +2916,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty, Hertz or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
+| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |

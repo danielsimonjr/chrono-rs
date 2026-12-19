@@ -115,4 +115,19 @@ From the full checkout run `sh rust/package.sh --runtime` followed by `bash src/
 
 The original force law clips the tensile part of the damping force on unloading. In the scalar reference, restitution inputs of 0, 0.25, 0.5, 0.75 and 1 give outgoing speeds of 0.13570, 0.36052, 0.55014, 0.76260 and 1 m/s. The first four exceed the original test's tolerance against nominal restitution. The regression compares the actual force law and the resulting trajectory. Rounding the logarithm to single precision after evaluation in double precision keeps native and Wasm results consistent for these inputs. Other platform math libraries can differ by one rounding unit.
 
-Remaining work includes comparison with the full C++ collision pipeline, coefficient-based material laws, adhesion, rolling and spinning friction, and implicit stiff contact.
+## Smooth contact and full-system comparisons
+
+Run `bash src/tests/rust/smc.sh dist-runtime` to compare 24 combinations of Hooke, Hertz and PlainCoulomb with material or explicit coefficients, tangential displacement settings and constant or DMT adhesion. The 100,800 prescribed contacts differed by at most 1.83 × 10⁻¹² N. The scalar impact comparison covers another 250,005 steps.
+
+For full simulations, use a Linux shared-library CMake build of the original Chrono_core with Bullet's default single precision. From the checkout run the following with separate output directories.
+
+```sh
+bash src/tests/rust/smc-triangle.sh build out/triangle dist-runtime
+bash src/tests/rust/smc-rebound.sh build out/rebound dist-runtime
+```
+
+The swept triangle simulation retained three contacts for all 400 steps. The maximum load difference was 3.14 × 10⁻⁵ N. Replaying the C++ contact depth and velocity reduced it to 7.11 × 10⁻¹⁵ N. Bullet's single-precision geometry accounts for the depth differences in this scene.
+
+The rebound check runs five restitution settings with each force law at Bullet's default effective radius (0.1 m) and the sphere pair's geometric radius (0.25 m). Across 500,010 steps both implementations recorded 29,138 contacts. The maximum difference in measured restitution was below 2.59 × 10⁻⁷. Only restitution 1 met the original nominal tolerance across all three laws. Replaying the C++ gaps and incoming velocities reduced the maximum force difference from 0.0274 N to below 5.69 × 10⁻¹⁴ N.
+
+Remaining work includes rolling and spinning friction, implicit stiff contact and broader full-system comparisons.

@@ -3,8 +3,8 @@
 //! sliding friction. Quantities are in world coordinates unless noted.
 
 mod contact;
-mod hertz;
-pub use hertz::HertzMaterial;
+mod smc;
+pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 mod material;
 pub use material::Material;
 
@@ -74,6 +74,8 @@ pub struct Body {
     pub material: Material,
     /// Elastic constants used by the Hertz smooth contact law.
     pub hertz_material: HertzMaterial,
+    /// Prescribed smooth contact coefficients and adhesion parameters.
+    pub smc_material: SmcMaterial,
     /// Collision family in 0..=15.
     pub family: u8,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
@@ -104,6 +106,7 @@ impl Body {
             mesh_sweep_radius: 0.,
             material: Material::default(),
             hertz_material: HertzMaterial::default(),
+            smc_material: SmcMaterial::default(),
             family: 0,
             mask: u16::MAX,
             force: Vec3::ZERO,
@@ -205,6 +208,7 @@ impl Body {
             && self.family < 16
             && self.material.valid()
             && self.hertz_material.valid()
+            && self.smc_material.valid()
             && nonnegative(self.radius)
             && nonnegative(self.mesh_sweep_radius)
             && (self.mesh_sweep_radius == 0. || self.mesh.is_some())
@@ -422,7 +426,7 @@ pub struct System {
     contact_loads: Vec<ContactLoad>,
     trial_contact_loads: Vec<ContactLoad>,
     pub(crate) nsc: Option<Nsc>,
-    hertz: bool,
+    smc: Option<Smc>,
 }
 
 impl Default for System {
@@ -460,7 +464,7 @@ impl System {
             contact_loads: Vec::new(),
             trial_contact_loads: Vec::new(),
             nsc: None,
-            hertz: false,
+            smc: None,
         }
     }
 
@@ -468,21 +472,32 @@ impl System {
     /// Disable hard contact with `set_nsc(None)` before enabling this law.
     /// With both modes disabled, the original linear penalty law applies.
     pub fn set_hertz(&mut self, enabled: bool) -> bool {
-        if enabled && self.nsc.is_some() {
+        self.set_smc(enabled.then(Smc::default))
+    }
+
+    /// Whether the active smooth contact law uses Hertz normal forces.
+    pub fn hertz(&self) -> bool {
+        self.smc.is_some_and(|s| s.model == SmcModel::Hertz)
+    }
+
+    /// Select a smooth contact law. Clear NSC before enabling SMC.
+    /// Invalid settings leave the active law unchanged.
+    pub fn set_smc(&mut self, settings: Option<Smc>) -> bool {
+        if settings.is_some_and(|s| self.nsc.is_some() || !s.valid()) {
             return false;
         }
-        self.hertz = enabled;
+        self.smc = settings;
         true
     }
 
-    pub fn hertz(&self) -> bool {
-        self.hertz
+    pub fn smc(&self) -> Option<Smc> {
+        self.smc
     }
 
     /// Use hard contact impulses. Passing None restores the existing penalty
     /// settings. Invalid material values leave the current model unchanged.
     pub fn set_nsc(&mut self, material: Option<Nsc>) -> bool {
-        if material.is_some_and(|m| self.hertz || !m.valid()) {
+        if material.is_some_and(|m| self.smc.is_some() || !m.valid()) {
             return false;
         }
         self.nsc = material;
@@ -831,12 +846,12 @@ impl System {
             );
             // Without friction sphere spin cannot affect the normal force.
             // Use the full witness arms for sliding, including rolling spheres.
-            let ra = if self.hertz || friction > 0.0 || a.radius == 0. {
+            let ra = if self.smc.is_some() || friction > 0.0 || a.radius == 0. {
                 c.point_a - a.position
             } else {
                 Vec3::ZERO
             };
-            let rb = if self.hertz || friction > 0.0 || b.radius == 0. {
+            let rb = if self.smc.is_some() || friction > 0.0 || b.radius == 0. {
                 c.point_b - b.position
             } else {
                 Vec3::ZERO
@@ -844,8 +859,8 @@ impl System {
             let va = a.velocity + a.angular_velocity.cross(ra);
             let vb = b.velocity + b.angular_velocity.cross(rb);
             let relative = vb - va;
-            let force = if self.hertz {
-                hertz::force(a, b, c, relative, dt).ok_or(Error::InvalidBody)?
+            let force = if let Some(settings) = self.smc {
+                smc::force(settings, a, b, c, relative, dt).ok_or(Error::InvalidBody)?
             } else {
                 let speed = c.normal.dot(relative);
                 let magnitude = -stiffness * c.depth - damping * speed;

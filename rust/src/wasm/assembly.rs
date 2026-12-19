@@ -2,7 +2,7 @@
 use super::{geometry::DATA, Joint, Vec3, WORLD};
 use crate::{
     drive::Drive,
-    physics::{HertzMaterial, Spring, System},
+    physics::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System},
 };
 
 /// Refresh JavaScript body handles after installing a variable-size assembly.
@@ -369,6 +369,111 @@ pub extern "C" fn hertz_material(id: usize) -> usize {
         DATA.with_borrow_mut(|out| {
             out.clear();
             out.extend([m.young, m.poisson]);
+            out.len()
+        })
+    })
+}
+
+/// Model 0 disables SMC. A radius of zero uses each contact's geometric radius.
+#[no_mangle]
+pub extern "C" fn set_smc(
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> bool {
+    if use_material_properties > 1 || one_step > 1 || adhesion > 1 {
+        return false;
+    }
+    let model = match model {
+        0 => return WORLD.with_borrow_mut(|system| system.set_smc(None)),
+        1 => SmcModel::Hooke,
+        2 => SmcModel::Hertz,
+        3 => SmcModel::PlainCoulomb,
+        _ => return false,
+    };
+    let settings = Smc {
+        model,
+        use_material_properties: use_material_properties == 1,
+        one_step: one_step == 1,
+        adhesion: if adhesion == 0 {
+            SmcAdhesion::Constant
+        } else {
+            SmcAdhesion::Dmt
+        },
+        slip_threshold,
+        impact_velocity,
+        effective_radius: (effective_radius != 0.).then_some(effective_radius),
+    };
+    WORLD.with_borrow_mut(|system| system.set_smc(Some(settings)))
+}
+
+/// Return the seven set_smc arguments in order, or zero values when disabled.
+#[no_mangle]
+pub extern "C" fn smc() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(s) = world.smc() else { return 0 };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                match s.model {
+                    SmcModel::Hooke => 1.,
+                    SmcModel::Hertz => 2.,
+                    SmcModel::PlainCoulomb => 3.,
+                },
+                f64::from(s.use_material_properties),
+                f64::from(s.one_step),
+                f64::from(s.adhesion == SmcAdhesion::Dmt),
+                s.slip_threshold,
+                s.impact_velocity,
+                s.effective_radius.unwrap_or(0.),
+            ]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_smc_material(
+    id: usize,
+    kn: f64,
+    kt: f64,
+    gn: f64,
+    gt: f64,
+    adhesion: f64,
+    adhesion_dmt: f64,
+) -> bool {
+    let material = SmcMaterial {
+        kn,
+        kt,
+        gn,
+        gt,
+        adhesion,
+        adhesion_dmt,
+    };
+    if !material.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.smc_material = material;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn smc_material(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let m = body.smc_material;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([m.kn, m.kt, m.gn, m.gt, m.adhesion, m.adhesion_dmt]);
             out.len()
         })
     })

@@ -56,6 +56,23 @@ function nscParameters(material) {
     return args;
 }
 
+const smcModels = [null, "hooke", "hertz", "plainCoulomb"];
+const smcAdhesions = ["constant", "dmt"];
+
+function smcParameters(options) {
+    if (options === null) return [0, 0, 0, 0, 0, 0, 0];
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { model = "hertz", useMaterialProperties = true, oneStep = true, adhesion = "constant",
+        slipThreshold = 1e-4, impactVelocity = 1, effectiveRadius = null, ...unknown } = options;
+    check(Object.keys(unknown).length === 0);
+    const code = smcModels.indexOf(model);
+    const law = smcAdhesions.indexOf(adhesion);
+    check(code > 0 && law >= 0 && typeof useMaterialProperties === "boolean" && typeof oneStep === "boolean");
+    check([slipThreshold, impactVelocity].every(x => Number.isFinite(x) && x > 0));
+    check(effectiveRadius === null || (Number.isFinite(effectiveRadius) && effectiveRadius > 0));
+    return [code, useMaterialProperties, oneStep, law, slipThreshold, impactVelocity, effectiveRadius ?? 0];
+}
+
 function lidarFrame(wasm, data, geometry, returnsPerBeam) {
     const [width, height] = geometry;
     return {
@@ -468,7 +485,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             check(wasm.body_material(id(body), fields, ...values));
         },
-        // Hertz uses Young's modulus (Pa) and Poisson's ratio alongside
+        // Material-based SMC uses Young's modulus (Pa) and Poisson's ratio alongside
         // the friction and restitution coefficients set by setMaterial.
         setHertzMaterial(body, material) {
             check(material && typeof material === "object" && !Array.isArray(material));
@@ -481,6 +498,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.hertz_material?.(id(body)) === 2);
             const [young, poisson] = geometryResult(wasm, 2);
             return { young, poisson };
+        },
+        // Direct SMC stiffness and damping coefficients, plus adhesion for either mode.
+        setSmcMaterial(body, material = {}) {
+            check(Object.prototype.toString.call(material) === "[object Object]");
+            const { kn = 2e5, kt = 2e5, gn = 40, gt = 20, adhesion = 0, adhesionDmt = 0, ...unknown } = material;
+            const values = [kn, kt, gn, gt, adhesion, adhesionDmt];
+            check(Object.keys(unknown).length === 0 && values.every(Number.isFinite));
+            check(wasm.set_smc_material?.(id(body), ...values));
+        },
+        smcMaterial(body) {
+            check(wasm.smc_material?.(id(body)) === 6);
+            const [kn, kt, gn, gt, adhesion, adhesionDmt] = geometryResult(wasm, 6);
+            return { kn, kt, gn, gt, adhesion, adhesionDmt };
         },
         setCollisionFilter(body, family = 0, mask = 0xffff) {
             check(Number.isInteger(family) && family >= 0 && family < 16);
@@ -585,6 +615,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         hertz() {
             check(typeof wasm.hertz === "function");
             return Boolean(wasm.hertz());
+        },
+        setSmc(options = {}) {
+            check(wasm.set_smc?.(...smcParameters(options)));
+        },
+        smc() {
+            const count = wasm.smc?.();
+            if (count === 0) return null;
+            check(count === 7);
+            const [model, properties, step, adhesion, slipThreshold, impactVelocity, radius] = geometryResult(wasm, count);
+            return { model: smcModels[model], useMaterialProperties: Boolean(properties), oneStep: Boolean(step),
+                adhesion: smcAdhesions[adhesion], slipThreshold, impactVelocity, effectiveRadius: radius || null };
         },
         setFriction(coefficient, slipSpeed = 0.2) {
             check([coefficient, slipSpeed].every(Number.isFinite) && wasm.friction(coefficient, slipSpeed));
