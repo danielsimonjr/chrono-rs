@@ -3,6 +3,39 @@
 
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
+// Platform hypot implementations can differ by one bit. That changes
+// normalized contact directions and can select a different BB iterate.
+// Use Borges' corrected hypotenuse algorithm with the same operation order
+// on native and Wasm. Scale by powers of two to keep squares in range.
+fn hypot(x: f64, y: f64) -> f64 {
+    if !x.is_finite() || !y.is_finite() {
+        return x.hypot(y);
+    }
+    let (a, b) = (x.abs().max(y.abs()), x.abs().min(y.abs()));
+    if b == 0. || b <= a * (0.5 * f64::EPSILON) {
+        return a;
+    }
+    const SCALE: f64 = f64::from_bits((1023 + 600) << 52);
+    let scale = if a > f64::from_bits((1023 + 500) << 52) {
+        1. / SCALE
+    } else if a < f64::from_bits((1023 - 450) << 52) {
+        SCALE
+    } else {
+        1.
+    };
+    let (a, b) = (a * scale, b * scale);
+    let h = (a * a + b * b).sqrt();
+    // Evaluate h² - a² - b² with a small, exact subtraction first.
+    let error = if h <= 2. * b {
+        let d = h - b;
+        a * (2. * d - a) + (d - 2. * (a - b)) * d
+    } else {
+        let d = h - a;
+        (4. * d - b) * b + d * d + 2. * d * (a - 2. * b)
+    };
+    (h - error / (2. * h)) / scale
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec3 {
     pub x: f64,
@@ -41,7 +74,7 @@ impl Vec3 {
     }
 
     pub fn norm(self) -> f64 {
-        self.x.hypot(self.y).hypot(self.z)
+        hypot(hypot(self.x, self.y), self.z)
     }
 
     /// Chrono uses the positive x axis for a vector of zero length.
@@ -180,7 +213,7 @@ impl Quat {
     }
 
     pub fn norm(self) -> f64 {
-        self.w.hypot(self.x).hypot(self.y.hypot(self.z))
+        hypot(hypot(self.w, self.x), hypot(self.y, self.z))
     }
 
     /// Chrono uses the identity rotation for a quaternion of zero length.
@@ -292,6 +325,22 @@ mod tests {
         assert_eq!(a.norm(), 5.);
         assert_eq!(a.cross(Vec3::Z).dot(a), 0.);
         near(a.normalized(), Vec3::new(-0.6, 0.8, 0.));
+    }
+
+    #[test]
+    fn corrected_norm_preserves_contact_bits_and_scale() {
+        // Raw Bullet cylinder normal at mesh-flight --seam-slide step 25.
+        let n = Vec3::new(1.3215766330176848e-6, 2.6431532660353696e-6, 1.);
+        assert_eq!(n.norm(), 1.0000000000043665);
+        assert_eq!(n.normalized().x, 1.3215766330119142e-6);
+        for unit in [f64::from_bits(1), f64::MIN_POSITIVE, 1., f64::MAX / 8.] {
+            assert_eq!(hypot(3. * unit, -4. * unit), 5. * unit);
+            assert_eq!(hypot(-4. * unit, 3. * unit), 5. * unit);
+        }
+        assert_eq!(hypot(-0., 0.).to_bits(), 0);
+        assert_eq!(hypot(f64::MAX, f64::MIN_POSITIVE), f64::MAX);
+        assert_eq!(hypot(f64::INFINITY, f64::NAN), f64::INFINITY);
+        assert!(hypot(f64::NAN, 1.).is_nan());
     }
 
     #[test]

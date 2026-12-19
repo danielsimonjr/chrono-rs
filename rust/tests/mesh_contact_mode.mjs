@@ -187,6 +187,9 @@ for (const [shape, z, depths, impulseZ, spin] of [
             assert.equal(hits.length, step < 25 ? 0 : 2, `compound seam step ${step}`);
             if (step === 25) {
                 assert.deepEqual(hits.map(h => h.depth).sort((a, b) => a - b), depths);
+                // A one-bit change in this component used to distinguish
+                // Wasm from native before either solver applied an impulse.
+                if (shape.cylinder) assert.equal(hits[0].normal[0], 1.3215766330119142e-6);
                 // The witnesses lie on opposite sides of x + y = 2.
                 const side = hits.map(h => h.pointA[0] + h.pointA[1] - 2);
                 assert.ok(side[0] * side[1] < 0);

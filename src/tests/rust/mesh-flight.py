@@ -89,7 +89,7 @@ def compare(ref, data, label, driven):
     return failures
 
 
-def main(folder, mu, seam, geometry_only):
+def main(folder, mu, seam, geometry_only, cross_exact):
     ref = read(folder / "flight.csv", mu, seam)
     counts = {
         0: [34, 232, 47, 232, 110, 232, 136, 232],
@@ -115,12 +115,22 @@ def main(folder, mu, seam, geometry_only):
         assert 0 < capped < len(loaded)
         if mu == 1/32:
             assert capped > 0.9 * len(loaded)
-    print("run scene contacts count_diffs first_diff position rotation velocity spin witness impulse",
-          "net_xyz" if seam else "tangent")
+    if not cross_exact:
+        print("run scene contacts count_diffs first_diff position rotation velocity spin witness impulse",
+              "net_xyz" if seam else "tangent")
     failures = []
     for mode in (["step"] if geometry_only else ["step", "free"]):
         native = read(folder / f"native-{mode}.csv", mu, seam)
         wasm = read(folder / f"wasm-{mode}.csv", mu, seam)
+        if cross_exact:
+            # The last two fields are load summaries. In particular the JS
+            # reporter uses Math.hypot, independent of the Wasm simulation.
+            for i, (a, b) in enumerate(zip(native, wasm)):
+                if a[:-2] != b[:-2]:
+                    column = next(j for j, (x, y) in enumerate(zip(a, b)) if x != y)
+                    raise SystemExit(f"{mode} row {i} field {column}: {a[column]} != {b[column]}")
+            print(f"{mode}: {len(native)} identical state and contact records across targets")
+            continue
         for name, data in [("native", native), ("wasm", wasm)]:
             failures.extend(compare(ref, data, f"{name}-{mode}", mode == "step"))
         failures.extend(compare(native, wasm, f"cross-{mode}", mode == "step"))
@@ -134,7 +144,10 @@ def main(folder, mu, seam, geometry_only):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
-    parser.add_argument("--geometry-only", action="store_true",
+    check = parser.add_mutually_exclusive_group()
+    check.add_argument("--cross-exact", action="store_true",
+                       help="compare native and Wasm state and geometry exactly, independently of C++ dynamics")
+    check.add_argument("--geometry-only", action="store_true",
                         help="check ordered witnesses at C++ poses without asserting solver parity")
     mode = parser.add_mutually_exclusive_group()
     for flag, friction, shared in [
@@ -143,4 +156,4 @@ if __name__ == "__main__":
     ]:
         mode.add_argument(flag, dest="scene", action="store_const", const=(friction, shared))
     args = parser.parse_args()
-    main(args.folder, *(args.scene or (0, False)), args.geometry_only)
+    main(args.folder, *(args.scene or (0, False)), args.geometry_only, args.cross_exact)

@@ -382,10 +382,10 @@ The same shared-edge drops at two friction settings reproduce all 4,828 ordered 
 
 | Coefficient | C++ contacts | Free count differences, native / Wasm | Peak free position component error (m) | Steps at limit, C++ / native / Wasm |
 |---|---:|---:|---:|---:|
-| 1/32 | 2,350 | 0 / 4 | < 7.53e-5 | 66 / 70 / 70 |
-| 0.5 | 2,478 | 92 / 118 | < 2.09e-4 | 198 / 196 / 196 |
+| 1/32 | 2,350 | 0 / 0 | < 7.53e-5 | 66 / 70 / 70 |
+| 0.5 | 2,478 | 92 / 92 | < 1.46e-4 | 198 / 196 / 196 |
 
-At 1/32, the restarts also meet the dynamics tolerance. At 0.5, the largest restarted angular velocity component errors are about 6.29e-7 rad/s in native Rust and 2.67e-6 rad/s in Wasm. Inspect the box without an envelope at step 220 for a case where the Wasm solve reaches the iteration limit. The C++ fixture checks each contact's friction cone independently. The port replays check combined impulses against momentum.
+At 1/32, the restarts also meet the dynamics tolerance. At 0.5, the largest restarted angular velocity component error is about 6.29e-7 rad/s on both targets. The C++ fixture checks each contact's friction cone independently. The port replays check combined impulses against momentum.
 
 Run the geometry check after building the native replay above. Omit `--geometry-only` to run the full comparison, which currently exits unsuccessfully for both settings. It reports all scenes before exiting.
 
@@ -394,8 +394,15 @@ for mode in seam-slide seam-friction; do
     bash src/tests/rust/mesh-flight.sh build "out/$mode" dist-runtime "--$mode"
     (cd "out/$mode" && ../flight/native flight.csv "--$mode")
     python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --geometry-only
+    python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --cross-exact
 done
 ```
+
+### Native and Wasm reproducibility
+
+The six drop variants above cover 48 trajectories at 256 Hz. Across all 12,288 continuous steps and 12,288 independent restarts, native Rust and Wasm produced exactly equal numeric CSV values for body state, contact count, depth, witness coordinates and normals. Use `--cross-exact` to check these fields after generating the two replays. The two impulse summary columns are checked against momentum separately because the JavaScript reporter uses its own length calculation. The default comparison still checks the dynamics against C++.
+
+Previously, different implementations of `hypot` rounded the same raw cylinder normal differently at step 25. On the frictional seam this also affected tangent directions and the BB iterate chosen after projection. Vector and quaternion lengths now use the same corrected hypotenuse calculation on both targets. Native frictional seam CSVs remained byte-identical in this build. This check covers the recorded scenes and does not establish deterministic execution for arbitrary systems.
 
 ### Smooth contact on a shared edge
 
