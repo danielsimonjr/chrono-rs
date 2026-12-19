@@ -68,7 +68,7 @@ fn columns([x, y, z]: [V; 3]) -> [V; 3] {
 /// Already recentered input transforms. Both witnesses are in centered
 /// world space, but Bullet's cached axis is in the first shape's frame.
 pub(in crate::geometry) fn penetration(
-    tri: [V; 3],
+    left: Core,
     mesh: &Transform,
     primitive: &Transform,
     core: Core,
@@ -83,7 +83,7 @@ pub(in crate::geometry) fn penetration(
     };
     let delta = second.origin - first.origin;
     let pair = Pair {
-        tri,
+        left,
         core,
         primitive_first: !mesh_first,
         shift: first.inverse_rotate(delta),
@@ -338,8 +338,16 @@ mod tests {
             origin: shift,
             rows: [X, Y, Z],
         };
-        let (a, b, axis, inside) =
-            penetration(TRI, &mesh, &body, Core::Box(HALF), true, 0., 0.).unwrap();
+        let (a, b, axis, inside) = penetration(
+            Core::Triangle(TRI),
+            &mesh,
+            &body,
+            Core::Box(HALF),
+            true,
+            0.,
+            0.,
+        )
+        .unwrap();
         assert!(inside);
         assert_eq!((a - V(0.23888889, 0.30555558, -0.07421875)).sq(), 0.);
         assert_eq!((b - V(0.23888889, 0.30555558, -0.11328125)).sq(), 0.);
@@ -361,8 +369,16 @@ mod tests {
                 rows: [X, Y, Z],
             };
             for mesh_first in [true, false] {
-                let (a, b, axis, inside) =
-                    penetration(TRI, &mesh, &body, Core::Box(HALF), mesh_first, 0., 0.).unwrap();
+                let (a, b, axis, inside) = penetration(
+                    Core::Triangle(TRI),
+                    &mesh,
+                    &body,
+                    Core::Box(HALF),
+                    mesh_first,
+                    0.,
+                    0.,
+                )
+                .unwrap();
                 assert_eq!(inside, gap < 0.);
                 let (sheet, block, expected) = if mesh_first { (a, b, -Z) } else { (b, a, X) };
                 assert!((sheet.0 + shift.0).abs() < 1e-6);

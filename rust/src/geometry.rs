@@ -12,9 +12,11 @@ mod cylinder;
 mod intersection;
 mod manifold;
 
-/// Persistent scalar slots for one ordered pair involving a mesh.
+/// Persistent scalar slots for one ordered pair in the mesh dispatcher.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ChildHistory {
+    /// Box and cylinder witnesses in Bullet proxy order.
+    pub(crate) direct: ContactManifold,
     /// Primitive slots and single-triangle slots survive different shape tests.
     pub(crate) primitive: bool,
     /// Compound against a single face or primitive, in dispatcher order.

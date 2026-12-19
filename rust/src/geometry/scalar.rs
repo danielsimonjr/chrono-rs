@@ -79,6 +79,7 @@ impl V {
 
 #[derive(Clone, Copy)]
 pub(super) enum Core {
+    Triangle([V; 3]),
     Box(V),
     Cylinder { radius: f32, half_height: f32 },
 }
@@ -87,6 +88,15 @@ impl Core {
     pub(super) fn support(self, d: V) -> V {
         let sign = |x: f32, y: f32| if x >= 0. { y } else { -y };
         match self {
+            Self::Triangle([mut p, b, c]) => {
+                // cbtChTriangleShape selects the last tied vertex.
+                for q in [b, c] {
+                    if q.dot(d) >= p.dot(d) {
+                        p = q;
+                    }
+                }
+                p
+            }
             Self::Box(h) => V(sign(d.0, h.0), sign(d.1, h.1), sign(d.2, h.2)),
             Self::Cylinder {
                 radius,

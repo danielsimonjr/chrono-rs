@@ -97,11 +97,13 @@ pub struct Body {
     /// Additional NSC collision detection distance in metres.
     pub collision_envelope: f64,
     /// Internal Bullet rounding margin in metres for box contacts with
-    /// triangle meshes. Must be smaller than every box half-length.
+    /// triangle meshes and scalar BB mesh-tree box–cylinder pairs.
+    /// Must be smaller than every box half-length.
     /// Zero disables rounding and is required on other shapes.
     pub mesh_box_margin: f64,
     /// Internal Bullet rounding margin in metres for cylinder contacts with
-    /// triangle meshes. Must be smaller than the radius and half-height.
+    /// triangle meshes and scalar BB mesh-tree box–cylinder pairs.
+    /// Must be smaller than the radius and half-height.
     /// Zero disables rounding and is required on other shapes.
     pub mesh_cylinder_margin: f64,
     /// Per-surface overrides of the world's contact parameters.

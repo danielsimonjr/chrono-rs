@@ -745,7 +745,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
-        // Rounding radius in metres for box contacts with triangle meshes.
+        // Rounding radius in metres for boxes against meshes and scalar mesh-tree cylinders.
         setMeshBoxMargin(body, metres) {
             check(Number.isFinite(metres) && wasm.set_mesh_box_margin?.(id(body), metres));
         },
@@ -754,7 +754,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
-        // Rounding radius in metres for cylinder rims against triangle meshes.
+        // Rounding radius in metres for cylinders against meshes and scalar mesh-tree boxes.
         setMeshCylinderMargin(body, metres) {
             check(Number.isFinite(metres) && wasm.set_mesh_cylinder_margin?.(id(body), metres));
         },

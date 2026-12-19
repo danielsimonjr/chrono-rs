@@ -22,8 +22,8 @@ misrepresented as being the original software.
 /*
 GJK-EPA collision solver by Nathanael Presson, 2008
 */
-//! Altered Rust implementation of cbtGjkEpa2.cpp for a single triangle and
-//! box or Z cylinder with optional support radii. Provides raw scalar witnesses and
+//! Altered Rust implementation of cbtGjkEpa2.cpp for triangles, boxes and
+//! Z cylinders with optional support radii. Provides raw scalar witnesses and
 //! a separate tie-break for the geometric SAT manifold.
 //! The final EPA face (and therefore the torque arm) depends on rounding,
 //! support ties and traversal order. Retain Bullet's single precision here.
@@ -44,7 +44,7 @@ struct Sample {
     b: V,
 }
 struct Pair {
-    tri: [V; 3],
+    left: Core,
     core: Core,
     shift: V,
     r: [V; 3],
@@ -77,13 +77,7 @@ impl Pair {
         } else {
             (t, b)
         };
-        // cbtChTriangleShape chooses the last tied vertex.
-        let mut p = self.tri[0];
-        for &q in &self.tri[1..] {
-            if q.dot(t) >= p.dot(t) {
-                p = q
-            }
-        }
+        let mut p = self.left.support(t);
         let mut q = self.core.support(b);
         if margins {
             p = p + t * self.mesh_radius;
@@ -394,6 +388,7 @@ fn core_witness(
     let wide = |p: V| Vec3::new(p.0.into(), p.1.into(), p.2.into());
     let center = V::narrow(frame.position);
     let half = match core {
+        Core::Triangle(_) => return None,
         Core::Box(half) => half,
         Core::Cylinder {
             radius,
@@ -424,7 +419,7 @@ fn core_witness(
     let r = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| V::narrow(qt.rotate(axis)));
 
     let mut pair = Pair {
-        tri,
+        left: Core::Triangle(tri),
         shift: center,
         core,
         r,

@@ -5,7 +5,7 @@ use crate::broadphase::Sweep;
 use crate::geometry::{Contact, MeshContactOptions, Primitive, Sphere};
 use crate::math::{Frame, Vec3};
 
-/// Contact generation for rigid meshes. Primitive pairs are unaffected.
+/// Contact generation for rigid meshes and their shared scalar dispatcher.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MeshContactMode {
     /// Use per-triangle contacts for coupled BB with NSC and patches otherwise.
@@ -16,7 +16,8 @@ pub enum MeshContactMode {
     /// Test independent triangle children with Chrono's 0.1 m effective radius.
     PerTriangle,
     /// Refresh scalar Bullet witnesses for mesh pairs and for boxes and
-    /// cylinders against meshes. Other primitives use the per-triangle path.
+    /// cylinders against meshes. The coupled BB mesh tree also refreshes
+    /// box-cylinder pairs. Other primitives use the per-triangle path.
     Scalar,
 }
 
@@ -360,6 +361,66 @@ pub(super) fn detect(
                     .filter(|contact| nsc || contact.depth < 0.)
                     .map(|contact| Hit { a, b, contact }),
             );
+            continue;
+        }
+        if candidates.uses_mesh_tree() {
+            // The only direct pair admitted by the scalar mesh tree is
+            // box-cylinder. Bullet stores anchors in proxy creation order.
+            let (a, b) = if candidates.proxy_precedes(i, j) {
+                (i, j)
+            } else {
+                (j, i)
+            };
+            let (first, fa) = bodies[a].primitive().ok_or(Error::InvalidBody)?;
+            let (second, fb) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
+            let margin = |id: usize| {
+                if bodies[id].cylinder.is_some() {
+                    bodies[id].mesh_cylinder_margin
+                } else {
+                    bodies[id].mesh_box_margin
+                }
+            };
+            let key = (a.min(b), a.max(b));
+            let mut direct = previous
+                .get(&key)
+                .filter(|_| !rebound(a) && !rebound(b))
+                .map(|state| state.direct.clone())
+                .unwrap_or_default();
+            let contacts = first
+                .scalar_direct(
+                    second,
+                    [fa, fb],
+                    [envelope(a), envelope(b)],
+                    [margin(a), margin(b)],
+                    &mut direct,
+                )
+                .ok_or(Error::InvalidBody)?;
+            if !direct.points().is_empty() {
+                active.insert(
+                    key,
+                    crate::geometry::ChildHistory {
+                        direct,
+                        ..Default::default()
+                    },
+                );
+            }
+            if !(bodies[a].fixed && bodies[b].fixed) {
+                // Keep the public cylinder-first convention.
+                let swap = bodies[b].cylinder.is_some();
+                hits.extend(contacts.into_iter().map(|mut contact| {
+                    if swap {
+                        std::mem::swap(&mut contact.point_a, &mut contact.point_b);
+                        contact.normal = -contact.normal;
+                        Hit {
+                            a: b,
+                            b: a,
+                            contact,
+                        }
+                    } else {
+                        Hit { a, b, contact }
+                    }
+                }));
+            }
             continue;
         }
         // Cylinder, box, capsule, sphere. For two cylinders or two boxes,

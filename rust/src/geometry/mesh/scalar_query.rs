@@ -1,6 +1,6 @@
-//! Scalar Bullet contact generation for box and cylinder children.
+//! Scalar Bullet contact generation for direct and compound box and cylinder pairs.
 use super::{mesh_pair, Aabb, CollisionMesh};
-use crate::geometry::scalar::{Transform, V};
+use crate::geometry::scalar::{Core, Transform, V};
 use crate::geometry::{
     CachedContact, ChildHistory, Contact, ContactManifold, ManifoldPoint, MeshContactOptions,
     TrianglePair,
@@ -55,6 +55,98 @@ fn primitive_core(half: Vec3, envelope: f32, margin: f32) -> V {
 }
 
 impl crate::geometry::Primitive {
+    fn core_half(self, envelope: f32, margin: f32) -> Option<V> {
+        let half = match self {
+            Self::Cuboid(shape) => shape.lengths() * 0.5,
+            Self::Cylinder(shape) => {
+                Vec3::new(shape.radius(), shape.radius(), shape.height() * 0.5)
+            }
+            _ => return None,
+        };
+        Some(primitive_core(half, envelope, margin))
+    }
+
+    // Chrono registers no custom box-cylinder or cylinder-cylinder
+    // algorithm. Bullet retains up to four points between GJK calls.
+    pub(crate) fn scalar_direct(
+        self,
+        other: Self,
+        frames: [Frame; 2],
+        envelopes: [f64; 2],
+        margins: [f64; 2],
+        manifold: &mut ContactManifold,
+    ) -> Option<Vec<Contact>> {
+        // Box-box has its own clipping algorithm.
+        if matches!((self, other), (Self::Cuboid(_), Self::Cuboid(_)))
+            || envelopes
+                .into_iter()
+                .chain(margins)
+                .any(|x| x < 0. || !(x as f32).is_finite())
+        {
+            return None;
+        }
+        let [ea, eb] = envelopes.map(|x| x as f32);
+        let [ma, mb] = margins.map(|x| x as f32);
+        let full = [ma + ea, mb + eb];
+        let threshold = 0.3 * full[0].min(full[1]);
+        let limit = full[0] + full[1] + threshold;
+        if !(limit * limit).is_finite() {
+            return None;
+        }
+        let core = |shape: Self, i: usize| {
+            let half = shape.core_half(envelopes[i] as f32, full[i])?;
+            if ![half.0, half.1, half.2]
+                .into_iter()
+                .all(|s| s > 0. && s.is_normal())
+            {
+                return None;
+            }
+            Some(match shape {
+                Self::Cuboid(_) => Core::Box(half),
+                Self::Cylinder(_) => Core::Cylinder {
+                    radius: half.0,
+                    half_height: half.2,
+                },
+                _ => return None,
+            })
+        };
+        let cores = [core(self, 0)?, core(other, 1)?];
+        let [a, b] = frames;
+        for frame in frames {
+            if !Transform::new(frame)?.origin.widened().is_finite() {
+                return None;
+            }
+        }
+        let mut next = manifold.clone();
+        // Insert against stored depths before refreshing the old slots.
+        if let Some(hit) =
+            crate::geometry::separated::detect_pair(cores, frames, full, true, threshold, true)
+        {
+            let point = ManifoldPoint::from_world(a, b, hit.point_a, hit.point_b, hit.normal_on_b)?;
+            next.insert(
+                CachedContact {
+                    point,
+                    distance: hit.distance,
+                },
+                threshold * threshold,
+            )?;
+        }
+        let mut contacts = Vec::new();
+        let report_margin = f64::from(ma) + f64::from(mb);
+        for (n, hit) in next.report_pair(a, b, f64::from(threshold), report_margin)? {
+            let normal = -n * n.norm_squared().sqrt().recip();
+            contacts.push(Contact {
+                normal,
+                point_a: hit.point_a - normal * f64::from(ea),
+                point_b: hit.point_b + normal * f64::from(eb),
+                depth: hit.distance + f64::from(ea) + f64::from(eb),
+                effective_radius: 0.1,
+            });
+        }
+        *manifold = next;
+        Some(contacts)
+    }
+
     // cbtCylinderShape uses the same transformed box as cbtBoxShape,
     // including for rotations where the true cylinder bounds are tighter.
     pub(crate) fn scalar_proxy_bounds(
@@ -63,15 +155,8 @@ impl crate::geometry::Primitive {
         envelope: f32,
         rounding: f32,
     ) -> Option<Aabb> {
-        let half = match self {
-            Self::Cuboid(shape) => shape.lengths() * 0.5,
-            Self::Cylinder(shape) => {
-                Vec3::new(shape.radius(), shape.radius(), shape.height() * 0.5)
-            }
-            _ => return None,
-        };
         let margin = envelope + rounding;
-        let outer = primitive_core(half, envelope, margin) + V(margin, margin, margin);
+        let outer = self.core_half(envelope, margin)? + V(margin, margin, margin);
         let bounds = Bounds::primitive(&Transform::new(frame)?, outer).aabb();
         (bounds.min.is_finite() && bounds.max.is_finite()).then_some(bounds)
     }
@@ -242,6 +327,83 @@ impl CollisionMesh {
 mod tests {
     use super::*;
     use crate::math::Quat;
+
+    fn box_and_cylinder() -> [crate::geometry::Primitive; 2] {
+        use crate::geometry::{Cuboid, Cylinder, Primitive};
+        [
+            Primitive::Cuboid(Cuboid::new(Vec3::new(0.5, 0.25, 0.375)).unwrap()),
+            Primitive::Cylinder(Cylinder::new(0.1875, 0.5).unwrap()),
+        ]
+    }
+
+    #[test]
+    fn direct_box_cylinder_keeps_then_replaces_bullet_witnesses() {
+        // mesh-mixed-direct.csv, calls 6 to 8. The first contact survives
+        // the slide into deep overlap. The next call reuses both slots.
+        for reverse in [false, true] {
+            let mut shapes = box_and_cylinder();
+            if reverse {
+                shapes.reverse();
+            }
+            let mut cache = ContactManifold::default();
+            let query = |x, y, cache: &mut ContactManifold| {
+                let mut frames = [
+                    Frame::new(Vec3::new(x, 0.5, 0.1875 + 15. / 512.), Quat::IDENTITY),
+                    Frame::new(Vec3::new(y, 0.5, 0.25 + 15. / 512.), Quat::IDENTITY),
+                ];
+                if reverse {
+                    frames.reverse();
+                }
+                shapes[0]
+                    .scalar_direct(shapes[1], frames, [0.; 2], [1. / 128.; 2], cache)
+                    .unwrap()
+            };
+            let initial = query(0.75, 0.31640625, &mut cache);
+            assert_eq!(initial.len(), 1);
+            assert_eq!(initial[0].depth, -0.0038329369854182005);
+            let hits = query(0.5, 0.5, &mut cache);
+            assert_eq!(hits.len(), 2, "{hits:?}");
+            assert_eq!(hits[0].depth, -0.4374265968799591);
+            assert_eq!(
+                hits[1].depth,
+                if reverse {
+                    -0.3124845325946808
+                } else {
+                    -0.3124845623970032
+                }
+            );
+            let sign = if reverse { 1. } else { -1. };
+            assert!(hits[0].normal.x * sign > 0.999);
+            assert!(hits[1].normal.y * sign < -0.999);
+            assert_eq!(query(0.5, 0.5, &mut cache), hits);
+            assert!(query(0.5, 0., &mut cache).is_empty());
+            assert!(cache.points().is_empty());
+        }
+    }
+
+    #[test]
+    fn direct_zero_threshold_and_invalid_input() {
+        let [block, cylinder] = box_and_cylinder();
+        let mut cache = ContactManifold::default();
+        let frames = [Frame::IDENTITY, Frame::new(Vec3::Z, Quat::IDENTITY)];
+        assert!(block
+            .scalar_direct(cylinder, frames, [0.; 2], [0.; 2], &mut cache)
+            .unwrap()
+            .is_empty());
+        let frames = [Frame::IDENTITY, Frame::new(Vec3::Z * 0.42, Quat::IDENTITY)];
+        let hits = block
+            .scalar_direct(cylinder, frames, [0.03125; 2], [0.; 2], &mut cache)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!((hits[0].depth + 0.0175).abs() < 1e-4);
+        let original = cache.clone();
+        for margin in [-1., f64::NAN, 1.] {
+            assert!(block
+                .scalar_direct(cylinder, frames, [0.; 2], [0., margin], &mut cache)
+                .is_none());
+            assert_eq!(cache, original);
+        }
+    }
 
     #[test]
     fn scalar_box_follows_square_fan_tree_order() {

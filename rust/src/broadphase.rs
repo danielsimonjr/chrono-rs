@@ -35,6 +35,10 @@ pub(crate) struct Sweep {
 }
 
 impl Sweep {
+    pub(crate) fn uses_mesh_tree(&self) -> bool {
+        self.trial_tree.is_some()
+    }
+
     pub(crate) fn proxy_precedes(&self, a: usize, b: usize) -> bool {
         self.trial_tree
             .as_ref()
@@ -187,6 +191,11 @@ impl Sweep {
                 if a.mask & second.family_bit == 0 || b.mask & first.family_bit == 0 {
                     continue;
                 }
+                // Direct convex manifolds follow the tree's persistent
+                // proxies, including empty and fixed slots.
+                if use_tree && MeshTree::direct_pair(a, b) {
+                    continue;
+                }
                 // Compound algorithms own child manifolds before either
                 // body becomes active. Single faces need only a proxy slot.
                 if a.fixed
@@ -250,13 +259,19 @@ impl Sweep {
         }
         self.pairs.sort_unstable();
         if use_tree {
-            self.trial_tree = Some(MeshTree::advance(
+            let tree = MeshTree::advance(
                 self.mesh_tree.as_ref(),
                 bodies,
                 &self.mesh_order,
                 &mut self.trial_order,
                 &mut self.trial_removed,
-            )?);
+            )?;
+            self.pairs.extend(
+                tree.retained_pairs(bodies, &self.trial_order)
+                    .filter(|&(a, b)| MeshTree::direct_pair(&bodies[a], &bodies[b]))
+                    .map(|(a, b)| (a.max(b), a.min(b))),
+            );
+            self.trial_tree = Some(tree);
             let ranks: std::collections::BTreeMap<_, _> = self
                 .trial_order
                 .iter()

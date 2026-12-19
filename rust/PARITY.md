@@ -481,8 +481,8 @@ orientation check uses unit quaternions within 1e−15 and bounds raw
 C++ norm drift separately at 1.25e−14.
 
 The global tree runs in scalar `bb-contact` scenes with at least two
-bodies, even if all are fixed. Every body must have a nonempty
-collision mesh. Face counts can differ. A zero collision mask excludes
+bodies, even if all are fixed. Each body in the mesh-only case has a nonempty
+collision mesh. [Mixed scenes](#a-box-and-cylinder-sharing-one-mesh) can also include boxes and cylinders. Face counts can differ. A zero collision mask excludes
 the mesh from contact generation while retaining its tree leaf.
 
 In `mesh-proxies.sh`, two fixed unit triangles sit at x = 0 and 1/8 m,
@@ -728,7 +728,7 @@ frictionless, floor-first run without spin. It checks the final heights
 against C++ and compares the uninterrupted and restored checkpoints
 byte for byte.
 
-Mixed scenes outside the [filtered box and cylinder case](#a-box-and-cylinder-sharing-one-mesh)
+Mixed scenes outside the [box and cylinder cases](#a-box-and-cylinder-sharing-one-mesh)
 use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
 The moving-body replays exercise up to three movers and up to four faces
@@ -1245,13 +1245,47 @@ They do not measure long-term motion or primitive-to-primitive impacts.
 
 For scalar BB contact, the global tree accepts mixed scenes with at least
 three bodies when every body has a nonempty mesh, box or cylinder, at
-least one has a mesh, and the masks rule out every primitive pair.
+least one has a mesh, and the masks rule out box–box and cylinder–cylinder pairs.
 A cylinder uses the rotated bounds of its enclosing box in the tree.
 This preserves empty triangle slots that a tighter bound could discard.
 
 ```sh
 bash src/tests/rust/mesh-mixed-repeat.sh build out/fan-mixed
 diff -u rust/tests/mesh-mixed-repeat.csv out/fan-mixed/mixed.csv
+```
+
+### Direct box–cylinder contacts on the fan
+
+With all masks enabled and 1/128 m rounding on both probes, Chrono
+reports 570 contacts over six insertion orders and 11 placements each.
+The box and cylinder account for 264 and 246 floor contacts respectively.
+The other 60 contacts are between the probes. The comparison checks the
+ordered body IDs, signed gaps, both witnesses and normals at the same
+tolerance as the filtered scene, including checkpoint restarts.
+
+For example, after approaching the box from the left, moving both centers
+to the middle of the fan produces two direct points. The earlier point
+survives with a gap near −0.43743 m and the new point has a gap near
+−0.31248 m. Repeating that pose after separating the bodies produces
+only the second point. The convex algorithm refreshes old points after
+inserting the new candidate. The optional `PD01` checkpoint record keeps
+these points in proxy order. The public hit always lists the cylinder
+first. The test prescribes poses, so it does not establish free-motion
+agreement for these impacts.
+
+A separate jump fixture compares 228 more ordered contacts across 30
+passes. Moving the cylinder from x = 0.5 m to x = 4 m after deep overlap
+can leave a stale point with a signed gap of −3.93743 m. The old normal
+still points into the box and the broadphase checks only part of the
+proxy cache on an update. In the two floor-last orders, cleanup reaches
+the separated pair immediately. The other four orders keep the point
+through both checks at x = 4 m. Both targets reproduce this C++ behavior.
+The prescribed jump is unsuitable for physical impact calculations.
+
+```sh
+bash src/tests/rust/mesh-mixed-direct.sh build out/fan-direct
+diff -u rust/tests/mesh-mixed-direct.csv out/fan-direct/direct.csv
+diff -u rust/tests/mesh-mixed-jump.csv out/fan-direct/jump.csv
 ```
 
 ### Sliding along a shared edge

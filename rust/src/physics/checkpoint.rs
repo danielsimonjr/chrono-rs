@@ -62,6 +62,7 @@ const PARTIAL_MESH_TREE_TAG: [u8; 4] = *b"MT03";
 const MESH_FILTER_TAG: [u8; 4] = *b"MF01";
 const MESH_FILTER_EDITS_TAG: [u8; 4] = *b"MF02";
 const MESH_BINDING_TAG: [u8; 4] = *b"MB01";
+const DIRECT_PAIR_TAG: [u8; 4] = *b"PD01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -526,7 +527,7 @@ fn valid_mesh_pair(bodies: &[Body], pair @ (a, b): (usize, usize), supported: bo
         && MeshTree::pair_key(bodies, a, b) == pair
         && match (first.mesh.is_some(), second.mesh.is_some()) {
             (true, true) => true,
-            (false, false) => false,
+            (false, false) => supported && MeshTree::direct_pair(first, second),
             _ => supported,
         }
 }
@@ -567,6 +568,92 @@ fn current_dispatch_key(system: &System, (a, b): (usize, usize)) -> Option<(usiz
     system.bodies.get(a)?;
     system.bodies.get(b)?;
     Some(MeshTree::pair_key(&system.bodies, a, b))
+}
+
+// PD01 follows proxy, tree and binding records. Keys are ascending body
+// IDs, but the local witnesses remain in the original binding order. A
+// fixed/fixed proxy can keep its points until one body moves again.
+fn direct_proxies(system: &System) -> std::collections::BTreeSet<(usize, usize)> {
+    let bodies = &system.bodies;
+    let sweep = &system.sweep;
+    let direct = |(a, b): (usize, usize)| {
+        MeshTree::direct_pair(&bodies[a], &bodies[b]).then_some((a.min(b), a.max(b)))
+    };
+    if let Some(tree) = sweep
+        .mesh_tree
+        .as_ref()
+        .filter(|t| t.compatible(bodies) || t.can_extend(bodies))
+    {
+        tree.retained_pairs(bodies, &sweep.mesh_order)
+            .filter_map(direct)
+            .collect()
+    } else if MeshTree::supports(bodies) {
+        sweep
+            .mesh_order
+            .iter()
+            .copied()
+            .filter(|&pair| valid_mesh_pair(bodies, pair, true))
+            .filter_map(direct)
+            .collect()
+    } else {
+        Default::default()
+    }
+}
+
+fn write_direct_history(w: &mut Writer, system: &System) -> Option<()> {
+    if !system
+        .child_pairs
+        .values()
+        .any(|h| !h.direct.points().is_empty())
+    {
+        return Some(());
+    }
+    let proxies = direct_proxies(system);
+    let records = system
+        .child_pairs
+        .iter()
+        .filter(|&(key, h)| proxies.contains(key) && !h.direct.points().is_empty());
+    let count = records.clone().count();
+    if count != 0 {
+        for byte in DIRECT_PAIR_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(count)?;
+        for (&(a, b), h) in records {
+            w.usize(a)?;
+            w.usize(b)?;
+            write_manifold(w, h.direct.points())?;
+        }
+    }
+    Some(())
+}
+
+fn read_direct_history(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let count = r.count(3 * 4 + POINT_BYTES)?;
+    let proxies = direct_proxies(system);
+    if count == 0 || count > proxies.len() {
+        return None;
+    }
+    let mut previous = None;
+    for _ in 0..count {
+        let key = (r.usize()?, r.usize()?);
+        if previous.is_some_and(|p| key <= p) || !proxies.contains(&key) {
+            return None;
+        }
+        let direct = read_manifold(r)?;
+        if direct.points().is_empty() {
+            return None;
+        }
+        system.child_pairs.insert(
+            key,
+            ChildHistory {
+                direct,
+                ..ChildHistory::default()
+            },
+        );
+        previous = Some(key);
+    }
+    Some(())
 }
 
 fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
@@ -1050,7 +1137,9 @@ fn read_fixed_slots(
             || a >= b
             || !bodies.get(a)?.fixed
             || !bodies.get(b)?.fixed
-            || (bodies[a].mesh.is_none() && bodies[b].mesh.is_none())
+            || (bodies[a].mesh.is_none()
+                && bodies[b].mesh.is_none()
+                && !MeshTree::direct_pair(&bodies[a], &bodies[b]))
             || !seen.insert((a, b))
         {
             return None;
@@ -1711,6 +1800,7 @@ impl System {
         write_dispatch_history(&mut w, self, PRIMITIVE_CHILD_TAG)?;
         write_mesh_order(&mut w, self)?;
         write_mesh_tree(&mut w, self)?;
+        write_direct_history(&mut w, self)?;
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1812,6 +1902,7 @@ impl System {
             MESH_FILTER_TAG,
             MESH_FILTER_EDITS_TAG,
             MESH_BINDING_TAG,
+            DIRECT_PAIR_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -2097,6 +2188,7 @@ impl System {
                 MESH_FILTER_TAG => read_mesh_filters(&mut r, &mut system)?,
                 MESH_FILTER_EDITS_TAG => read_mesh_filter_edits(&mut r, &mut system)?,
                 MESH_BINDING_TAG => read_mesh_bindings(&mut r, &mut system)?,
+                DIRECT_PAIR_TAG => read_direct_history(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -4168,9 +4260,109 @@ mod tests {
         }
     }
 
-    #[test]
-    fn mixed_tree_rejects_primitive_pairs_and_incompatible_filters() {
+    fn direct_scene() -> System {
         let mut world = mixed_proxy_scene();
+        world.bodies[1].mask = u16::MAX;
+        world.bodies[2].mask = u16::MAX;
+        world.sweep.mesh_order = vec![(1, 2)];
+        let tree = world.sweep.mesh_tree.as_mut().unwrap();
+        tree.fixed_slots.clear();
+        tree.binding_ranks = vec![0, 2, 1, 3];
+        world
+    }
+
+    fn direct_points() -> [CachedContact; 4] {
+        std::array::from_fn(|i| CachedContact {
+            point: ManifoldPoint {
+                local_a: Vec3::X * (i as f64 + 1.),
+                local_b: Vec3::Y,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -0.125,
+        })
+    }
+
+    #[test]
+    fn direct_manifold_keeps_binding_order_across_role_changes() {
+        let mut world = direct_scene();
+        world.child_pairs.entry((1, 2)).or_default();
+        let legacy = world.checkpoint().unwrap();
+        let direct = ContactManifold::from_points(&direct_points()).unwrap();
+        world.child_pairs.get_mut(&(1, 2)).unwrap().direct = direct;
+        let saved = world.checkpoint().unwrap();
+        let end = legacy.len() - 4;
+        assert_eq!(saved[..end], legacy[..end]);
+        assert_eq!(&saved[end..end + 4], b"PD01");
+        world = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), saved);
+        world.bodies[0].mesh = Some(fan_mesh(2));
+        world.sweep.dispatch_order = vec![(1, 2)];
+        world.sweep.manifold_order = vec![((1, 2), 0)];
+        for fixed in [true, false] {
+            world.bodies[1].fixed = fixed;
+            world.bodies[2].fixed = fixed;
+            let bytes = world.checkpoint().unwrap();
+            world = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(world.checkpoint().unwrap(), bytes);
+            let key = if fixed { (1, 2) } else { (2, 1) };
+            assert_eq!(world.sweep.manifold_order, [(key, 0)]);
+            assert_eq!(world.child_pairs[&(1, 2)].direct.points(), direct_points());
+        }
+        world.sweep.mesh_order.clear();
+        let stale = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&stale)
+            .unwrap()
+            .child_pairs
+            .is_empty());
+    }
+
+    #[test]
+    fn direct_manifolds_require_matching_proxies_and_canonical_points() {
+        let mut world = direct_scene();
+        let record = |base: &[u8], pair: (usize, usize), points: &[CachedContact]| {
+            let mut w = append_to_checkpoint(base);
+            for b in DIRECT_PAIR_TAG {
+                w.u8(b).unwrap();
+            }
+            for v in [1, pair.0, pair.1] {
+                w.usize(v).unwrap();
+            }
+            write_manifold(&mut w, points).unwrap();
+            w.finish()
+        };
+        let base = world.checkpoint().unwrap();
+        let points = direct_points();
+        let key = (1, 2);
+        let valid = record(&base, key, &points[..1]);
+        assert_eq!(
+            System::from_checkpoint(&valid)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            valid
+        );
+        let mut bad = points;
+        bad[0].distance = 0.1;
+        for bytes in [
+            record(&base, (2, 1), &points),
+            record(&base, (0, 1), &points),
+            record(&base, key, &[]),
+            record(&base, key, &[points[0]; 5]),
+            record(&base, key, &bad),
+            record(&valid, key, &points),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+        world.sweep.mesh_order.clear();
+        let missing = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&record(&missing, key, &points)).is_none());
+    }
+
+    #[test]
+    fn mixed_tree_rejects_same_shape_pairs_and_incompatible_filters() {
+        let mut world = mixed_proxy_scene();
+        world.bodies[2] = world.bodies[1].clone();
+        world.bodies[2].fixed = true;
         let bytes = world.checkpoint().unwrap();
         let restored = System::from_checkpoint(&bytes).unwrap();
         assert_eq!(restored.sweep.mesh_order, [(1, 0), (1, 3)]);

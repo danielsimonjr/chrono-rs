@@ -87,6 +87,10 @@ impl MeshTree {
         )
     }
 
+    pub(crate) fn direct_pair(a: &Body, b: &Body) -> bool {
+        (a.cuboid.is_some() && b.cylinder.is_some()) || (a.cylinder.is_some() && b.cuboid.is_some())
+    }
+
     pub(crate) fn supports(bodies: &[Body]) -> bool {
         Self::supported_scene(bodies, bodies.iter().map(|b| (b.family, b.mask)))
     }
@@ -96,10 +100,10 @@ impl MeshTree {
     }
 
     fn supported_scene(bodies: &[Body], filters: impl Iterator<Item = (u8, u16)>) -> bool {
-        // A primitive may interact with meshes only. For each family, the
+        // Only same-shape primitive pairs are unsupported. For each family, the
         // union of prior primitive masks tells whether any member would
         // accept the current primitive if its own mask permits that family.
-        let mut accepted = [0u16; 16];
+        let mut masks = [[0u16; 16]; 2];
         let mut meshes = 0;
         for (body, (family, permitted)) in bodies.iter().zip(filters) {
             if family >= 16 || Self::order_faces(body) == 0 {
@@ -110,6 +114,7 @@ impl MeshTree {
                 continue;
             }
             let family = usize::from(family);
+            let accepted = &mut masks[usize::from(body.cylinder.is_some())];
             if accepted
                 .iter()
                 .enumerate()
@@ -314,10 +319,10 @@ impl MeshTree {
                 Some(&(_, a, b)) => (a, b),
                 None => moving.next()?,
             };
-            // A mesh may have been replaced by a second primitive. No
-            // primitive/primitive proxy can survive in a supported scene.
+            // Drop pairs invalidated by collider replacements.
             let (first, second) = (bodies.get(a)?, bodies.get(b)?);
-            (first.mesh.is_some() || second.mesh.is_some()).then(|| Self::pair_key(bodies, a, b))
+            (first.mesh.is_some() || second.mesh.is_some() || Self::direct_pair(first, second))
+                .then(|| Self::pair_key(bodies, a, b))
         })
     }
 
@@ -672,7 +677,7 @@ mod tests {
         let mut bodies = triangles([0.; 3]).to_vec();
         let tree = MeshTree::advance(None, &bodies, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
         bodies[1] = primitive(false);
-        bodies[2] = primitive(true);
+        bodies[2] = primitive(false);
         assert!(MeshTree::supports(&bodies));
         assert!(!tree.compatible(&bodies));
         bodies.push(bodies[0].clone());
