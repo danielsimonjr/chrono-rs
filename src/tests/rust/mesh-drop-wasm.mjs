@@ -1,0 +1,62 @@
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime
+// Write wasm.csv with one post-step state and all pre-step contacts per row.
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+assert.equal(process.argv.length, 3, "expected a Wasm runtime directory");
+const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
+const { createSystem } = await import(new URL("chrono.mjs", runtime));
+const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
+const dt = 1 / 256;
+const gravity = [0, 0, -9.81];
+const world = await createSystem(module, gravity);
+const triangle = vertices => ({ vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 });
+const floor = { fixed: true, mesh: triangle([[0, 0, 0], [4, 0, 0], [0, 4, 0]]) };
+const moving = {
+    mass: 2, position: [0.75, 0.75, 0.125],
+    mesh: triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
+};
+
+const rows = [];
+for (const friction of [0, 0.5]) {
+    for (const reverse of [0, 1]) {
+        world.reset(gravity);
+        world.setJointSolver("bb-contact");
+        world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+        world.setMeshContactMode("scalar");
+        if (!reverse) world.addBody(floor);
+        const id = world.addBody(moving);
+        if (reverse) world.addBody(floor);
+        world.setCollisionEnvelope(id, 0);
+        world.setCollisionEnvelope(1 - id, 0);
+        world.setInertia(id, [1, 1, 1]);
+        world.setVelocity(id, [0.25, 0, 0]);
+        let touched = false;
+        for (let step = 0; step < 256; step++) {
+            const contacts = world.contacts();
+            const before = world.state(id);
+            world.step(dt);
+            const { position, orientation, velocity, angularVelocity } = world.state(id);
+            const row = [friction, reverse, step, ...position, ...orientation, ...velocity,
+                ...angularVelocity, contacts.length, world.contactSolveStats()?.iterations ?? 0];
+            const { force } = world.contactLoad(id);
+            for (let i = 0; i < 3; i++) {
+                const impulse = moving.mass * (velocity[i] - before.velocity[i] - gravity[i] * dt);
+                assert.ok(Math.abs(impulse - dt * force[i]) < 1e-10);
+            }
+            // Always report the floor witness first and the normal toward the moving body.
+            for (const hit of contacts) {
+                touched = true;
+                if (hit.b === id) row.push(hit.depth, ...hit.pointA, ...hit.pointB, ...hit.normal);
+                else row.push(hit.depth, ...hit.pointB, ...hit.pointA, ...hit.normal.map(x => -x));
+            }
+            assert.equal(row.length, 18 + 10 * contacts.length);
+            assert.ok(row.every(Number.isFinite));
+            rows.push(row.join(","));
+        }
+        assert.ok(touched, "moving triangle never reached the floor");
+    }
+}
+await writeFile("wasm.csv", rows.join("\n") + "\n");

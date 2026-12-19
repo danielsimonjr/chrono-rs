@@ -228,7 +228,7 @@ fn tangency_and_nearby_separated_witnesses_are_reserved_for_nsc() {
 }
 
 #[test]
-fn grouping_does_not_change_mesh_pairs_or_primitive_pairs() {
+fn grouping_preserves_exactly_representable_mesh_tip_and_sphere_pair() {
     let mut world = System::default();
     world.add_body(sheet());
     let face =
@@ -594,5 +594,75 @@ fn sliding_seam_resumes_retained_spin_until_public_edit() {
         edited.step(DT).unwrap();
         clean.step(DT).unwrap();
         assert_eq!(edited.checkpoint().unwrap(), clean.checkpoint().unwrap());
+    }
+}
+
+// mesh-drop.sh, mu=0.5. At step 69 a one-ulp change in a witness
+// coordinate determines which contacts survive the next step.
+#[test]
+fn moving_triangle_drop_preserves_order_dependent_scalar_gaps() {
+    let triangle = |vertices| {
+        Some(CollisionMesh::new(TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap()).unwrap())
+    };
+    let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+    floor.fixed = true;
+    floor.mesh = triangle(vec![Vec3::ZERO, 4. * Vec3::X, 4. * Vec3::Y]);
+    floor.mesh_sweep_radius = 1. / 32.;
+    let mut moving = Body::new(2., Vec3::new(0.75, 0.75, 0.125)).unwrap();
+    moving.mesh = triangle(vec![
+        Vec3::new(-0.25, -0.125, 0.),
+        Vec3::new(0., 0.25, 0.),
+        Vec3::new(0.25, -0.125, 0.),
+    ]);
+    moving.mesh_sweep_radius = 1. / 32.;
+    moving.inertia = Vec3::new(1., 1., 1.);
+    moving.velocity = 0.25 * Vec3::X;
+    for (reverse, gaps, position, velocity) in [
+        (
+            false,
+            [-8.147209882736206e-6, -7.1283429861068726e-6, 0.],
+            Vec3::new(0.7783197163040979, 0.7500003991923565, 0.06250318055544873),
+            Vec3::new(
+                8.465049367093315e-5,
+                4.260518253044162e-5,
+                0.0029490805714132047,
+            ),
+        ),
+        (
+            true,
+            [
+                -8.147209882736206e-6,
+                -7.126480340957642e-6,
+                -1.862645149230957e-9,
+            ],
+            Vec3::new(0.7783218425145908, 0.7500010211802205, 0.06250814017221518),
+            Vec3::new(
+                -0.0003559785747299318,
+                -0.0005473059424293159,
+                0.026710654824094026,
+            ),
+        ),
+    ] {
+        let (mut world, id) = scalar_drop(&floor, &moving, reverse, 0.5);
+        for step in 0..256 {
+            if matches!(step, 29 | 69 | 70) {
+                let mut depths: Vec<_> = world
+                    .contacts()
+                    .unwrap()
+                    .iter()
+                    .map(|hit| hit.contact.depth)
+                    .collect();
+                depths.sort_by(f64::total_cmp);
+                match step {
+                    29 => assert_eq!(depths, [-0.0026145949959754944; 3]),
+                    69 => assert_eq!(depths, gaps),
+                    _ => assert_eq!(depths.len(), if reverse { 1 } else { 2 }),
+                }
+            }
+            world.step(1. / 256.).unwrap();
+        }
+        let body = world.body(id).unwrap();
+        assert!((body.position - position).norm() < 1e-9);
+        assert!((body.velocity - velocity).norm() < 1e-9);
     }
 }

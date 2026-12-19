@@ -2,6 +2,10 @@
 //! Each vertex and undirected edge belongs to its first triangle, with
 //! the neighboring triangle's opposite vertex defining the edge's wing.
 use super::{checked_frame, patch, Aabb, CollisionMesh, Contact, Frame, Vec3};
+use crate::geometry::{
+    scalar::{Transform, V},
+    CachedContact, ContactManifold, ManifoldPoint,
+};
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -121,10 +125,74 @@ fn replacement(cache: &[Contact], new: &Contact) -> usize {
     slot
 }
 
+// Connected triangles use double vertices with the individual entries of
+// Bullet's scalar world transform widened before matrix multiplication.
+fn world_faces(mesh: &CollisionMesh, frame: Frame) -> Option<Vec<Face>> {
+    let transform = Transform::new(frame)?;
+    let [x, y, z] = transform.rows.map(V::widened);
+    let vertices: Vec<_> = mesh
+        .vertices()
+        .iter()
+        .map(|&v| transform.origin.widened() + Vec3::new(x.dot(v), y.dot(v), z.dot(v)))
+        .collect();
+    prepare(mesh, &vertices)
+}
+
+struct ScalarPair {
+    frames: [Frame; 2],
+    threshold: f32,
+    margin: f64,
+    manifold: ContactManifold,
+}
+
+impl ScalarPair {
+    // _add_contact narrows the unswept B witness before offsetting it.
+    // Bullet reconstructs A from B and the scalar gap, not from vertex A.
+    fn insert(&mut self, a: Vec3, b: Vec3, offset_b: f64, depth: f64) -> Option<()> {
+        let delta = a - b;
+        let length = delta.norm_squared().sqrt();
+        let normal = V::narrow(if length < f64::MIN_POSITIVE {
+            Vec3::X
+        } else {
+            delta * length.recip()
+        });
+        let pb = V::narrow(b) + normal * offset_b as f32;
+        let distance = depth as f32;
+        let pa = pb + normal * distance;
+        let [fa, fb] = self.frames;
+        let point =
+            ManifoldPoint::from_world(fa, fb, pa.widened(), pb.widened(), normal.widened())?;
+        self.manifold.insert(
+            CachedContact {
+                point,
+                distance: distance.into(),
+            },
+            self.threshold * self.threshold,
+        )
+    }
+
+    fn drain(&mut self, hits: &mut Vec<Contact>) -> Option<()> {
+        let [a, b] = self.frames;
+        let threshold = self.threshold.into();
+        for (normal_on_b, hit) in self.manifold.drain_pair(a, b, threshold, self.margin)? {
+            let n = -normal_on_b;
+            hits.push(Contact {
+                point_a: hit.point_a,
+                point_b: hit.point_b,
+                normal: n * n.norm_squared().sqrt().recip(),
+                depth: hit.distance,
+                effective_radius: 0.1,
+            });
+        }
+        Some(())
+    }
+}
+
 struct Contacts {
     radius: f64,
     other_radius: f64,
     cache: Vec<Contact>,
+    scalar: Option<ScalarPair>,
 }
 
 impl Contacts {
@@ -133,10 +201,19 @@ impl Contacts {
             radius,
             other_radius,
             cache: Vec::with_capacity(4),
+            scalar: None,
         }
     }
 
     fn push(&mut self, a: Vec3, b: Vec3, normal: Vec3, distance: f64) -> Option<()> {
+        if let Some(scalar) = &mut self.scalar {
+            return scalar.insert(
+                a,
+                b,
+                self.other_radius,
+                distance - (self.radius + self.other_radius),
+            );
+        }
         let new = Contact {
             normal,
             point_a: a + normal * self.radius,
@@ -378,6 +455,24 @@ impl CollisionMesh {
         other_radius: f64,
         remaining: &mut usize,
     ) -> Option<Vec<Contact>> {
+        self.mesh_pair_query(
+            other,
+            [frame, other_frame],
+            [radius, other_radius],
+            None,
+            remaining,
+        )
+    }
+
+    pub(crate) fn mesh_pair_query(
+        &self,
+        other: &CollisionMesh,
+        frames: [Frame; 2],
+        [radius, other_radius]: [f64; 2],
+        scalar_margin: Option<f64>,
+        remaining: &mut usize,
+    ) -> Option<Vec<Contact>> {
+        let [frame, other_frame] = frames;
         let frame = checked_frame(frame)?;
         let other_frame = checked_frame(other_frame)?;
         let reach = radius + other_radius;
@@ -394,9 +489,23 @@ impl CollisionMesh {
                 + self.faces().len()
                 + other.faces().len(),
         )?;
-        let vertices = patch::local_vertices(other, other_frame, frame)?;
-        let first = prepare(self, self.vertices())?;
-        let second = prepare(other, &vertices)?;
+        let mut pair = Contacts::new(radius, other_radius);
+        let (first, second) = if let Some(margin) = scalar_margin {
+            let threshold = 0.3 * radius.min(other_radius) as f32;
+            if !(threshold * threshold).is_finite() || !margin.is_finite() {
+                return None;
+            }
+            pair.scalar = Some(ScalarPair {
+                frames: [frame, other_frame],
+                threshold,
+                margin,
+                manifold: ContactManifold::default(),
+            });
+            (world_faces(self, frame)?, world_faces(other, other_frame)?)
+        } else {
+            let vertices = patch::local_vertices(other, other_frame, frame)?;
+            (prepare(self, self.vertices())?, prepare(other, &vertices)?)
+        };
         let margin = Vec3::new(reach, reach, reach);
         // Direct scanning costs less for small inputs. Keep the tree on B
         // for large queries so we never transpose Bullet's local-A cache.
@@ -410,7 +519,6 @@ impl CollisionMesh {
             }
             Some(tree)
         };
-        let mut pair = Contacts::new(radius, other_radius);
         let mut hits = Vec::new();
         let mut candidates = Vec::new();
         for a in &first {
@@ -438,6 +546,9 @@ impl CollisionMesh {
                 pair.edge_edge(a, b)?;
                 // Bullet clears the manifold for each triangle pair.
                 // Separate pairs may contribute identical seam contacts.
+                if let Some(scalar) = &mut pair.scalar {
+                    scalar.drain(&mut hits)?;
+                }
                 if hits.len() + pair.cache.len() > Self::MAX_ELEMENTS {
                     *remaining = 0;
                     return None;

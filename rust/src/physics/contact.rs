@@ -5,8 +5,7 @@ use crate::broadphase::Sweep;
 use crate::geometry::{Contact, MeshContactOptions, Primitive, Sphere};
 use crate::math::{Frame, Vec3};
 
-/// How rigid mesh–primitive contacts are grouped. This does not change
-/// mesh–mesh or primitive–primitive contacts.
+/// Contact generation for rigid meshes. Primitive pairs are unaffected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MeshContactMode {
     /// Use per-triangle contacts for coupled BB with NSC and patches otherwise.
@@ -16,8 +15,8 @@ pub enum MeshContactMode {
     Patch,
     /// Test independent triangle children with Chrono's 0.1 m effective radius.
     PerTriangle,
-    /// Rebuild scalar Bullet witnesses and refresh box and cylinder contacts
-    /// each step. Other primitives use the per-triangle path.
+    /// Refresh scalar Bullet witnesses for mesh pairs and for boxes and
+    /// cylinders against meshes. Other primitives use the per-triangle path.
     Scalar,
 }
 
@@ -134,20 +133,48 @@ pub(super) fn detect(
                 if total == 0. && first.mesh_sweep_radius == 0. && second.mesh_sweep_radius == 0. {
                     continue;
                 }
-                let contacts = mesh
-                    .mesh_contacts_with_budget(
+                // The sweep gives the higher body ID first. Bullet constructs
+                // witnesses in insertion order, then derives A from B and the
+                // scalar gap. Restore the public sweep order after refresh.
+                let scalar = mesh_mode == MeshContactMode::Scalar;
+                let (ea, eb) = if scalar {
+                    (f64::from(envelope(a) as f32), f64::from(envelope(b) as f32))
+                } else {
+                    (envelope(a), envelope(b))
+                };
+                let ra = first.mesh_sweep_radius + ea;
+                let rb = second.mesh_sweep_radius + eb;
+                let contacts = if scalar {
+                    let margin = f64::from(first.mesh_sweep_radius as f32)
+                        + f64::from(second.mesh_sweep_radius as f32);
+                    other.mesh_pair_query(
+                        mesh,
+                        [second.collision_frame(), first.collision_frame()],
+                        [rb, ra],
+                        Some(margin),
+                        &mut remaining,
+                    )
+                } else {
+                    mesh.mesh_contacts_with_budget(
                         first.collision_frame(),
                         other,
                         second.collision_frame(),
-                        first.mesh_sweep_radius + envelope(a),
-                        second.mesh_sweep_radius + envelope(b),
+                        ra,
+                        rb,
                         &mut remaining,
                     )
-                    .ok_or(Error::InvalidBody)?;
-                hits.extend(contacts.into_iter().map(|contact| Hit {
-                    a,
-                    b,
-                    contact: physical(contact, envelope(a), envelope(b)),
+                }
+                .ok_or(Error::InvalidBody)?;
+                hits.extend(contacts.into_iter().map(|mut contact| {
+                    if scalar {
+                        std::mem::swap(&mut contact.point_a, &mut contact.point_b);
+                        contact.normal = -contact.normal;
+                    }
+                    Hit {
+                        a,
+                        b,
+                        contact: physical(contact, ea, eb),
+                    }
                 }));
                 continue;
             }

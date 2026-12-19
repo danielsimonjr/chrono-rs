@@ -140,7 +140,8 @@ impl Sweep {
                 let x = first.bounds;
                 let y = second.bounds;
                 let scalar_pair = scalar
-                    && ((a.mesh.is_some() && (b.cuboid.is_some() || b.cylinder.is_some()))
+                    && ((a.mesh.is_some()
+                        && (b.mesh.is_some() || b.cuboid.is_some() || b.cylinder.is_some()))
                         || (b.mesh.is_some() && (a.cuboid.is_some() || a.cylinder.is_some())));
                 let overlaps = if scalar_pair
                     || bullet

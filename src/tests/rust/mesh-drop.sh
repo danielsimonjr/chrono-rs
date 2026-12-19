@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Drop one connected mesh on another with a single-precision Bullet build.
+#   bash src/tests/rust/mesh-drop.sh BUILD OUT
+# drop.csv has no header. Each row contains
+#   friction, reverse insertion, zero-based step, post-step position (3),
+#   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
+#   then one group per hit in Chrono's reporting order.
+# Each group is the pre-step signed gap, floor point (3), moving point (3)
+# and normal from floor to moving body (3), independent of insertion order.
+set -euo pipefail
+build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
+mkdir -p "${2:?Provide a scratch output directory}"
+out=$(realpath "$2")
+cache=$build/CMakeCache.txt
+if [[ ! -r "$build/lib/libChrono_core.so" || ! -r "$cache" ]]; then
+    echo "Expected a shared Chrono_core build with CMakeCache.txt under $build" >&2
+    exit 1
+fi
+setting() { sed -n "s/^$1:[^=]*=//p" "$cache"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+if [[ ! -r "$eigen/Eigen/Core" ]]; then
+    for inc in /usr/include/eigen3 /usr/local/include/eigen3; do
+        if [[ -r "$inc/Eigen/Core" ]]; then eigen=$inc; break; fi
+    done
+fi
+if [[ ! -r "$eigen/Eigen/Core" ]]; then
+    echo "Set EIGEN3_INCLUDE_DIR to the Eigen include directory used by Chrono_core" >&2
+    exit 1
+fi
+cat > "$out/mesh-drop.cpp" <<'CPP'
+#include "chrono/collision/ChCollisionShapeTriangleMesh.h"
+#include "chrono/geometry/ChTriangleMeshConnected.h"
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChContactContainer.h"
+#include "chrono/physics/ChContactMaterialNSC.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "BulletCollision/NarrowPhaseCollision/cbtPersistentManifold.h"
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+using namespace chrono;
+using V = ChVector3d;
+constexpr double dt = 1. / 256.;
+static_assert(sizeof(cbtScalar) == 4, "This test requires single-precision Bullet");
+
+struct Hit {
+    double gap;
+    V floor, moving, normal;
+};
+
+struct Report : ChContactContainer::ReportContactCallback {
+    ChBody* moving;
+    double friction;
+    std::vector<Hit> hits;
+
+    Report(ChBody* body, double mu) : moving(body), friction(mu) {}
+
+    bool OnReportContact(const V& p, const V& q, const ChMatrix33<>& plane,
+                         double d, double, const V& reaction, const V&,
+                         ChContactable* a, ChContactable* b, int) override {
+        if ((a != moving && b != moving) || hits.size() >= 4)
+            throw std::runtime_error("Unexpected triangle pair or manifold size");
+        const double normal = dt * reaction.x();
+        const double tangent = dt * std::hypot(reaction.y(), reaction.z());
+        if (!(normal >= -1e-9 && tangent <= friction * normal + 1e-9))
+            throw std::runtime_error("Impulse outside friction cone");
+        if (b == moving)
+            hits.push_back({d, p, q, plane.GetAxisX()});
+        else
+            hits.push_back({d, q, p, -plane.GetAxisX()});
+        return true;
+    }
+};
+
+std::shared_ptr<ChBody> triangle(std::shared_ptr<ChContactMaterialNSC> material, bool fixed,
+                                 const V& a, const V& b, const V& c) {
+    auto mesh = std::make_shared<ChTriangleMeshConnected>();
+    mesh->AddTriangle(a, b, c);
+    auto body = std::make_shared<ChBody>();
+    body->SetFixed(fixed);
+    body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, fixed, false, 1. / 32.));
+    body->GetCollisionModel()->SetEnvelope(0);
+    body->EnableCollision(true);
+    return body;
+}
+
+void xyz(const V& v) {
+    std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+}
+
+void run(double friction, bool reverse) {
+    ChSystemNSC sys;
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    const V gravity(0, 0, -9.81);
+    sys.SetGravitationalAcceleration(gravity);
+    sys.SetMaxPenetrationRecoverySpeed(8.);
+    sys.SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
+    auto solver = sys.GetSolver()->AsIterative();
+    solver->EnableDiagonalPreconditioner(false);
+    solver->SetMaxIterations(300);
+    solver->SetTolerance(1e-11);
+    auto material = std::make_shared<ChContactMaterialNSC>();
+    material->SetFriction(friction);
+    material->SetRestitution(0);
+
+    auto floor = triangle(material, true, {0, 0, 0}, {4, 0, 0}, {0, 4, 0});
+    auto body = triangle(material, false, {-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
+    body->SetMass(2.);
+    body->SetInertiaXX({1, 1, 1});
+    body->SetPos({0.75, 0.75, 0.125});
+    body->SetPosDt({0.25, 0, 0});
+    sys.AddBody(reverse ? body : floor);
+    sys.AddBody(reverse ? floor : body);
+
+    int contacts = 0, at_limit = 0;
+    for (int step = 0; step < 256; ++step) {
+        const V velocity = body->GetPosDt();
+        if (!sys.DoStepDynamics(dt))
+            throw std::runtime_error("Integration failed");
+        auto report = std::make_shared<Report>(body.get(), friction);
+        sys.GetContactContainer()->ReportAllContacts(report);
+        const V impulse = dt * body->GetContactForce();
+        const V momentum = body->GetMass() * (body->GetPosDt() - velocity - dt * gravity);
+        if (!((momentum - impulse).Length() < 1e-9))
+            throw std::runtime_error("Contact impulse failed momentum check");
+        contacts += report->hits.size();
+        if (solver->GetIterations() == 300)
+            ++at_limit;
+
+        std::cout << friction << ',' << reverse << ',' << step;
+        xyz(body->GetPos());
+        const auto& q = body->GetRot();
+        std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+        xyz(body->GetPosDt());
+        xyz(body->GetAngVelParent());
+        std::cout << ',' << report->hits.size() << ',' << solver->GetIterations();
+        for (const auto& hit : report->hits) {
+            std::cout << ',' << hit.gap;
+            xyz(hit.floor);
+            xyz(hit.moving);
+            xyz(hit.normal);
+        }
+        std::cout << '\n';
+    }
+    if (!contacts)
+        throw std::runtime_error("No mesh contacts during drop");
+    std::cerr << "C++ mu=" << friction << " reverse=" << reverse << " contacts=" << contacts
+              << " steps at iteration limit=" << at_limit << '\n';
+}
+
+int main() {
+    std::cout << std::setprecision(17);
+    for (double friction : {0., 0.5})
+        for (bool reverse : {false, true})
+            run(friction, reverse);
+}
+CPP
+
+"${CXX:-$compiler}" -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -std=c++17 \
+    -I"$root/src" -I"$build" -I"$root/src/chrono/collision/bullet" -isystem "$eigen" \
+    "$out/mesh-drop.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/mesh-drop"
+"$out/mesh-drop" > "$out/drop.csv"

@@ -183,21 +183,54 @@ impl ContactManifold {
                 next.insert(candidate, t * t)?;
             }
         }
-        // Reverse traversal makes swap_remove safe: the moved point has
-        // already been refreshed, and its position in the cache matters.
-        for i in (0..next.points.len()).rev() {
-            let hit = next.points[i].point.refresh(a, b, threshold, 0.)?;
-            if hit.retained {
-                next.points[i].distance = hit.distance;
-            } else {
-                next.points.swap_remove(i);
-            }
-        }
+        next.refresh_slots(a, b, threshold, 0.)?;
         *self = next;
         Some(())
     }
 
-    fn insert(&mut self, candidate: CachedContact, mut shortest: f32) -> Option<()> {
+    // Reverse traversal makes swap_remove safe. Keep the corresponding
+    // refreshed witnesses in the same slot order for immediate reporting.
+    fn refresh_slots(
+        &mut self,
+        a: Frame,
+        b: Frame,
+        threshold: f64,
+        margin: f64,
+    ) -> Option<[Option<RefreshedPoint>; 4]> {
+        let mut slots = [None; 4];
+        for i in (0..self.points.len()).rev() {
+            let hit = self.points[i].point.refresh(a, b, threshold, margin)?;
+            if hit.retained {
+                self.points[i].distance = hit.distance;
+                slots[i] = Some(hit);
+            } else {
+                self.points.swap_remove(i);
+                slots.swap(i, self.points.len());
+            }
+        }
+        Some(slots)
+    }
+
+    // Connected triangles clear their manifold after each face pair. Drain
+    // the slots without allocating a new buffer for the next pair.
+    pub(super) fn drain_pair(
+        &mut self,
+        a: Frame,
+        b: Frame,
+        threshold: f64,
+        margin: f64,
+    ) -> Option<impl Iterator<Item = (Vec3, RefreshedPoint)> + '_> {
+        let slots = self.refresh_slots(a, b, threshold, margin)?;
+        Some(
+            self.points
+                .drain(..)
+                .zip(slots.into_iter().flatten())
+                .filter(|(_, hit)| hit.reported)
+                .map(|(entry, hit)| (entry.point.normal_on_b, hit)),
+        )
+    }
+
+    pub(super) fn insert(&mut self, candidate: CachedContact, mut shortest: f32) -> Option<()> {
         let anchor = |p: CachedContact| V::narrow(p.point.local_a);
         let p = anchor(candidate);
         let mut nearest = None;
@@ -264,6 +297,28 @@ mod tests {
             },
             distance,
         }
+    }
+
+    #[test]
+    fn draining_a_triangle_pair_preserves_swapped_slots_and_filters_margin() {
+        let mut points = [entry(Vec3::ZERO, 0.); 4];
+        for (i, p) in points.iter_mut().enumerate() {
+            p.point.local_a = Vec3::X * i as f64;
+            p.point.local_b = p.point.local_a;
+        }
+        // Remove slot 0 for transverse slip. Slot 3 moves to the front.
+        // Slot 2 survives the cache threshold but fails the strict margin.
+        points[0].point.local_a += Vec3::Y;
+        points[2].point.local_a += Vec3::Z * 0.125;
+        points[3].point.normal_on_b = Vec3::Y;
+        let mut m = ContactManifold::from_points(&points).unwrap();
+        let hits: Vec<_> = m
+            .drain_pair(Frame::IDENTITY, Frame::IDENTITY, 0.25, 0.125)
+            .unwrap()
+            .map(|(n, p)| (n, p.point_a))
+            .collect();
+        assert_eq!(hits, [(Vec3::Y, 3. * Vec3::X), (Vec3::Z, Vec3::X)]);
+        assert!(m.points().is_empty());
     }
 
     #[test]

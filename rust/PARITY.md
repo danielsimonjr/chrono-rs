@@ -107,7 +107,51 @@ From the full checkout, build the runtime with `sh rust/package.sh --runtime`, t
 
 The reference extracts the connected triangle algorithm from Chrono's Bullet backend in double precision with a zero envelope. It checks both body orders, strict distance cutoffs, winding, edge ownership and shared features. Compare the reduced contacts per triangle pair, including distinct seam contacts. Track solver impulses and multi-step trajectories separately.
 
-In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contacts after 1,540 proximity merges and 3,076 slot replacements. The maximum depth difference was below 1.6 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. Rust retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.
+In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contacts after 1,540 proximity merges and 3,076 slot replacements. The maximum depth difference was below 1.6 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. The double-precision Rust query retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.
+
+### Continuous mesh-pair impacts
+
+The scalar rigid path uses Bullet's rounded collision transforms with
+double-precision mesh vertices. It builds the second witness first, then
+reconstructs the first from the scalar normal and signed distance. A fresh
+four-slot manifold per triangle pair handles merging, replacement, refresh
+and the strict reporting margin. The public witnesses follow the solver's
+body order.
+
+The full-system reference drops a moving triangle onto a fixed triangle
+under gravity. Both meshes have a 1/32 m sweep radius and zero envelope.
+The moving body starts with a horizontal velocity of 0.25 m/s. Each run
+uses the coupled BB solver at 256 Hz for one second.
+
+| Friction | First body added | Active steps | Contacts | Steps at 300 iterations |
+|---|---|---:|---:|---:|
+| 0 | Floor | 97 | 291 | 0 |
+| 0 | Moving | 97 | 291 | 0 |
+| 0.5 | Floor | 162 | 336 | 60 |
+| 0.5 | Moving | 155 | 323 | 39 |
+
+Across 1,024 uninterrupted steps, the two ports matched the C++ positions,
+linear and angular velocities, ordered witness points, depths, normals and
+active iteration counts exactly. Quaternion components differed by less
+than 9e-16 after normalization. All four runs first touched on step 29.
+With friction 0.5, one contact at step 69 has depth zero in floor-first
+order and about −1.86e-9 m in moving-first order. Step 70 then has two
+contacts and one respectively. Both orders occur in the regression suite.
+
+The fixture covers single-face meshes. It leaves compound child ordering,
+general edge impacts and zero-sweep trajectories unverified. The direct
+double-precision query above remains available independently of scalar mode.
+
+With a shared Chrono_core build using single-precision Bullet, run
+
+```sh
+cargo build --locked -p chrono_rs
+sh rust/package.sh --runtime dist-runtime
+bash src/tests/rust/mesh-drop.sh build out/drop
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-drop-native.rs -o out/drop/native
+(cd out/drop && ./native && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime)
+python3 src/tests/rust/mesh-drop.py out/drop
+```
 
 ### Large mesh pairs
 

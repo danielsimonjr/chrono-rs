@@ -367,3 +367,41 @@ for (const reverse of [false, true]) {
         assert.deepEqual(world.checkpoint(), resumed.checkpoint());
     }
 }
+
+// mesh-drop.sh, mu=0.5. The two insertion orders give different exact
+// scalar gaps at step 69 and different contact counts one step later.
+for (const [reverse, gaps, position, velocity] of [
+    [false, [-8.147209882736206e-6, -7.1283429861068726e-6, 0],
+        [0.7783197163040979, 0.7500003991923565, 0.06250318055544873],
+        [8.465049367093315e-5, 4.260518253044162e-5, 0.0029490805714132047]],
+    [true, [-8.147209882736206e-6, -7.126480340957642e-6, -1.862645149230957e-9],
+        [0.7783218425145908, 0.7500010211802205, 0.06250814017221518],
+        [-0.0003559785747299318, -0.0005473059424293159, 0.026710654824094026]],
+]) {
+    const world = await createSystem(module, [0, 0, -9.81]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0.5, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    const triangle = vertices => ({ vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 });
+    const floor = { fixed: true, mesh: triangle([[0, 0, 0], [4, 0, 0], [0, 4, 0]]) };
+    if (!reverse) world.addBody(floor);
+    const id = world.addBody({
+        mass: 2, position: [0.75, 0.75, 0.125],
+        mesh: triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
+    });
+    if (reverse) world.addBody(floor);
+    world.setInertia(id, [1, 1, 1]);
+    world.setVelocity(id, [0.25, 0, 0]);
+    for (let step = 0; step < 256; step++) {
+        if (step === 29 || step === 69) {
+            const depths = world.contacts().map(hit => hit.depth).sort((a, b) => a - b);
+            assert.equal(depths.length, 3);
+            depths.forEach((d, i) => assert.ok(d === (step === 29 ? -0.0026145949959754944 : gaps[i])));
+        }
+        if (step === 70) assert.equal(world.contacts().length, reverse ? 1 : 2);
+        world.step(1 / 256);
+    }
+    const end = world.state(id);
+    position.forEach((x, i) => near(end.position[i], x));
+    velocity.forEach((v, i) => near(end.velocity[i], v));
+}
