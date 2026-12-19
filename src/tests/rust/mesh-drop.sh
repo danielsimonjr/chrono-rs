@@ -2,6 +2,8 @@
 # Collide connected meshes with a single-precision Bullet build.
 #   bash src/tests/rust/mesh-drop.sh BUILD OUT [MODE]
 # --seam starts the moving triangle across the shared edge of two floor faces.
+# --fixed-append steps two fixed floors once before adding a touching mover.
+# The reverse flag swaps only the floor insertion order in this mode.
 # --split-floor gives each of those faces its own fixed body and independent edges.
 # --split-reversed inserts those fixed bodies in the opposite order.
 # --wide-floor and --wide-reversed move the far corner of the second face to (3, 2.5, 0).
@@ -75,7 +77,7 @@
 # Trio runs record all three moving states from bottom to top. Hit IDs count
 # from the lowest triangle, including the fixed floor when present.
 set -euo pipefail
-modes='seam|split-floor|split-reversed|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan'
+modes='fixed-append|seam|split-floor|split-reversed|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan'
 modes+='|fan-bodies|fan-bodies-reversed'
 modes+='|fan-bodies-crossing|fan-bodies-crossing-reversed'
 modes+='|wide-floor|wide-reversed|offset-floor|offset-reversed|raised-floor|raised-reversed'
@@ -218,6 +220,7 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool plates_offset = mode == "--plates-offset" || mode == "--plates-offset-spin";
     const bool plates = plates_offset || mode == "--plates" || mode == "--plates-spin";
     const bool square = crossing_plate || plates || mode == "--square" || mode == "--tilt";
+    const bool fixed_append = mode == "--fixed-append";
     const bool dual_append = mode == "--dual-append" || mode == "--dual-append-late";
     const bool dual_split = dual_append || mode == "--dual-split" || mode == "--dual-split-late";
     const bool dual = dual_split || mode == "--dual" || mode == "--dual-late";
@@ -293,7 +296,7 @@ void run(double friction, bool reverse, std::string_view mode) {
             ground->AddTriangle({-0.25, 0.125, 0}, {0, -0.25, 0}, {0.25, 0.125, 0});
         else
             ground->AddTriangle({-0.5, -0.25, 0}, {0.5, -0.25, 0}, {0, 0.5, 0});
-    } else if (dual_split || wide || offset_floor || raised || mode == "--split-floor" || mode == "--split-reversed") {
+    } else if (fixed_append || dual_split || wide || offset_floor || raised || mode == "--split-floor" || mode == "--split-reversed") {
         ground->AddTriangle({0, 0, 0}, {2, 0, 0}, {0, 2, 0});
         second = std::make_shared<ChTriangleMeshConnected>();
         const double z = raised ? 1. / 64. : 0.;
@@ -399,7 +402,7 @@ void run(double friction, bool reverse, std::string_view mode) {
         if (!dual_append)
             upper.push_back(second_mover());
     } else {
-        const V start = seam ? V(crossing ? 0.5 : 0.875, 1, 0.125) : V(0.75, 0.75, 0.125);
+        const V start = seam ? V(crossing ? 0.5 : 0.875, 1, fixed_append ? 0.0625 : 0.125) : V(0.75, 0.75, 0.125);
         upper.push_back(make_mover(plate, start, {crossing ? 1. : 0.25, 0, 0}));
     }
     if (equal_width) {
@@ -428,6 +431,13 @@ void run(double friction, bool reverse, std::string_view mode) {
         // Each supported contact pairs lower[i] with upper[i].
         lower.assign(layers.begin(), layers.end() - 1);
         upper.assign(layers.begin() + 1, layers.end());
+    } else if (fixed_append) {
+        sys.AddBody(lower[reverse ? 1 : 0]);
+        sys.AddBody(lower[reverse ? 0 : 1]);
+        if (!sys.DoStepDynamics(dt))
+            throw std::runtime_error("Fixed-only warm-up failed");
+        sys.AddBody(upper.front());
+        sys.GetCollisionSystem()->BindItem(upper.front());
     } else {
         for (const auto& body : reverse ? upper : lower)
             sys.AddBody(body);
@@ -519,7 +529,7 @@ void run(double friction, bool reverse, std::string_view mode) {
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
-    if (argc != 1 && mode != "--seam" && mode != "--split-floor" && mode != "--split-reversed" &&
+    if (argc != 1 && mode != "--fixed-append" && mode != "--seam" && mode != "--split-floor" && mode != "--split-reversed" &&
         mode != "--dual-append" && mode != "--dual-append-late" &&
         mode != "--impact" && mode != "--impact-spin" && mode != "--impact-edge" && mode != "--impact-edge-spin" &&
         mode != "--plates" && mode != "--plates-spin" && mode != "--plates-offset" && mode != "--plates-offset-spin" &&

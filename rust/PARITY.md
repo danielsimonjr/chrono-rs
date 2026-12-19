@@ -481,7 +481,7 @@ orientation check uses unit quaternions within 1e−15 and bounds raw
 C++ norm drift separately at 1.25e−14.
 
 The global tree runs in scalar `bb-contact` scenes with at least two
-bodies, including at least one mover. Every body must have a nonempty
+bodies, even if all are fixed. Every body must have a nonempty
 collision mesh and a nonzero collision mask. Face counts can differ.
 On initial insertion, each mesh proxy queries the tree before the next
 leaf enters it. For three identical triangle bounds at heights 0, 1/64
@@ -567,6 +567,29 @@ checks their order, the final positions against C++, and byte-identical
 final checkpoints with and without the restart. The full replays check
 both moving bodies, ordered witnesses and iteration counts against C++.
 The two movers contact separate regions of the same floor.
+
+### Adding the first mover to fixed meshes
+
+Chrono optimizes its tree during collision passes with only fixed
+bodies. After one pass with two coincident fixed triangles, a new
+mover visits leaves 0 then 1. With three fixed triangles it visits
+0, 2, 1. The `mesh-proxies.sh` probe checks both sequences against
+Bullet. The Wasm test restores before and after adding the mover.
+The old fixed pairs retain their slots and produce no solver rows.
+
+In `mesh-drop.sh --fixed-append`, two independent triangles form a
+square floor. After one fixed-only step, a triangle starts at
+(0.875, 1, 0.0625) m and moves along X at 0.25 m/s under gravity.
+The two sweep radii are each 1/32 m. At exact tangency, recorded
+step 0 has no contacts. Step 1 has six, three from each floor body.
+Reversing the floor insertion order reverses the two witness groups.
+
+The ports restore the fixed-only `MT02` checkpoint, the pending
+insertion `MT03` checkpoint and the state before recorded step 100.
+Across both floor orders and friction coefficients 0 and 0.5, the
+1,024 recorded steps include 851 active solves, 3,431 contacts and
+264 solves at the 300-iteration limit. Older readers that required a
+moving body cannot restore a tree saved during the fixed-only phase.
 
 ### Starting with two mesh bodies
 
@@ -783,10 +806,10 @@ checks that replacing the mesh discards stale child slots.
 
 ### Reproducing the mesh replays
 
-The 77 C++ reference modes cover 78,848 steps and 132,045 ordered
-contacts. Of those steps, 36,443 report contacts and 42,405 are empty.
-The solver uses 2,712,859 iterations in total and reaches 300 iterations
-on 6,996 steps. The replays compare iteration counts on every step.
+The 78 C++ reference modes cover 79,872 steps and 135,476 ordered
+contacts. Of those steps, 37,294 report contacts and 42,578 are empty.
+The solver uses 2,810,065 iterations in total and reaches 300 iterations
+on 7,260 steps. The replays compare iteration counts on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and no contact impulse.
@@ -810,7 +833,7 @@ rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests
 (cd out/drop && ./native && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime)
 python3 src/tests/rust/mesh-drop.py out/drop
 for mode in \
-    seam split-floor split-reversed square tilt fan offset-fan crossing plate-crossing double-fan tilted-fan \
+    seam split-floor split-reversed fixed-append square tilt fan offset-fan crossing plate-crossing double-fan tilted-fan \
     fan-bodies fan-bodies-reversed \
     fan-bodies-crossing fan-bodies-crossing-reversed \
     wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed \

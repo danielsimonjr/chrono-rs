@@ -31,6 +31,7 @@ enum Upper {
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
+    FixedAppend,
     FanStack {
         plate: bool,
         crossing: bool,
@@ -125,10 +126,19 @@ impl Scene {
     }
 }
 
+fn roundtrip(world: &mut System, tag: &[u8; 4]) {
+    let saved = world.checkpoint().unwrap();
+    assert!(saved.windows(4).any(|bytes| bytes == tag));
+    *world = System::from_checkpoint(&saved).unwrap();
+    assert_eq!(world.checkpoint().unwrap(), saved);
+}
+
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
+    let fixed_append = scene == Scene::FixedAppend;
     let append = matches!(
         scene,
-        Scene::Dual { append: true, .. }
+        Scene::FixedAppend
+            | Scene::Dual { append: true, .. }
             | Scene::Trio { append: true, .. }
             | Scene::Stack { append: true, .. }
     );
@@ -153,7 +163,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             mixed: true,
             spin,
         },
-        Scene::Dual { split: true, .. } => Scene::SplitFloor {
+        Scene::FixedAppend | Scene::Dual { split: true, .. } => Scene::SplitFloor {
             upper: Upper::Standard,
             reversed: false,
         },
@@ -332,6 +342,9 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         moving.orientation =
             Quat::from_axis_angle(Vec3::Y, 0.08) * Quat::from_axis_angle(Vec3::X, 0.12);
     }
+    if fixed_append {
+        moving.position.z = 1. / 16.;
+    }
     moving.velocity = if crossing { Vec3::X } else { 0.25 * Vec3::X };
     if let Scene::Impact { spin, .. } | Scene::Plates { spin, .. } = scene {
         for (body, sign) in [(&mut floor, 1.), (&mut moving, -1.)] {
@@ -471,7 +484,10 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     if stack && reverse {
         movers.reverse();
     }
-    let (mut mover_ids, ground) = if reverse {
+    if fixed_append && reverse {
+        floors.reverse();
+    }
+    let (mut mover_ids, mut ground) = if reverse {
         (add(&mut world, movers), add(&mut world, floors))
     } else {
         let ground = add(&mut world, floors);
@@ -480,16 +496,21 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     if stack && reverse {
         mover_ids.reverse();
     }
+    if fixed_append && reverse {
+        ground.reverse();
+    }
     if let Some(body) = pending {
-        for _ in 0..32 {
+        if fixed_append {
             world.step(1. / 256.).unwrap();
+            roundtrip(&mut world, b"MT02");
+        } else {
+            for _ in 0..32 {
+                world.step(1. / 256.).unwrap();
+            }
         }
         mover_ids.push(world.add_body(body));
         // The new leaf joins the existing tree on the next step.
-        let saved = world.checkpoint().unwrap();
-        assert!(saved.windows(4).any(|tag| tag == b"MT03"));
-        world = System::from_checkpoint(&saved).unwrap();
-        assert_eq!(world.checkpoint().unwrap(), saved);
+        roundtrip(&mut world, b"MT03");
     }
     let levels = [ground.as_slice(), mover_ids.as_slice()].concat();
     // State rows and witnesses both use lower then upper order in impacts.
@@ -501,6 +522,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     let mut touched = false;
     for step in 0..256 {
         let restart = match scene {
+            _ if fixed_append => step == 100,
             _ if fan_stack => matches!(step, 10 | 14 | 100),
             _ if interleaved => matches!(step, 45 | 50 | 54 | 100),
             Scene::Trio { .. } => matches!(step, 10 | 45 | 125),
@@ -611,6 +633,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
 fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
+        [mode] if mode == "--fixed-append" => Scene::FixedAppend,
         [mode]
             if matches!(
                 mode.as_str(),

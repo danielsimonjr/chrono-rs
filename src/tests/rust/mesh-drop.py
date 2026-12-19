@@ -640,6 +640,32 @@ def check_dual(rows, mode, scene):
     assert together and together[0] == first, (scene, "first joint solve")
 
 
+def check_fixed_append(rows, scene):
+    # Initial tangency does not report a contact on the first step after
+    # insertion. The mover advances under gravity before either floor hits.
+    start, first = rows[:2]
+    x = 0.875 + 0.25 / 256
+    assert start[3:6] == [x, 1, 1 / 16 - 9.81 / 256**2] and start[16:18] == [0, 1]
+    assert start[10:13] == [0.25, 0, -9.81 / 256]
+    # Each floor owns one vertex and both seam crossings. The order along
+    # the seam reverses on the upper triangle.
+    seam = [(0.8255859613418579, 1.174414038658142), (1.125, 0.875)]
+    lower = [(x - 0.25, 0.875)] + seam
+    upper = [(x, 1.25)] + seam[::-1]
+    points = list(zip(first[19::10], first[20::10]))
+    assert points == (upper + lower if scene % 2 else lower + upper), (scene, "appended floor order")
+    assert first[18::10] == [-0.00014968961477279663] * 6
+    assert first[21::10] == [1 / 32] * 6 and first[17] == (18 if scene < 2 else 33)
+    if scene < 2:
+        assert rows[2][16:19] == [1, 1, 0] and rows[2][19:21] == [x - 0.25 + 1 / 1024, 0.875]
+    else:
+        assert not any(r[16] for r in rows[2:8]) and rows[8][16] == 6
+    for previous, row in zip(rows, rows[1:]):
+        impulse = 2 * (row[12] - previous[12] + 9.81 / 256)
+        assert impulse >= -1e-9 and (row[16] or abs(impulse) < 1e-9), (scene, row[2], "floor impulse")
+    assert sum(r[17] for r in rows) == (21812, 15133, 31065, 29196)[scene], (scene, "iterations")
+
+
 def square_order(rows, step, centers=False):
     # The plate stays almost horizontal. Identify its corners by quadrant
     # relative to the pre-step center, using the moving witness coordinates.
@@ -697,6 +723,9 @@ def compare(folder, mode):
     elif mode == "split-reversed":
         max_hits = 8
         expected = [(158, 720, 38), (163, 723, 53), (164, 722, 82), (163, 722, 74)]
+    elif mode == "fixed-append":
+        max_hits = 8
+        expected = [(216, 911, 52), (209, 882, 32), (215, 825, 93), (211, 813, 87)]
     elif mode == "parallel-crossing":
         max_hits = 16
         expected = [(75, 136, 1), (57, 118, 0), (175, 359, 0), (87, 183, 6)]
@@ -757,6 +786,8 @@ def compare(folder, mode):
     reference = read(folder / "drop.csv", max_hits, count)
     native = read(folder / "native.csv", max_hits, count)
     wasm = read(folder / "wasm.csv", max_hits, count)
+    normalize = (mode in STACK_COUNTS or mode in TRIO_COUNTS or mode == "fixed-append"
+                 or (mode and mode.startswith(("plates", "dual-append"))))
     for i, (ref, a, b) in enumerate(zip(reference, native, wasm)):
         assert a == b, (i, "native and Wasm differ")
         assert a[count + 1] == ref[count + 1], (i, "iterations")
@@ -767,7 +798,7 @@ def compare(folder, mode):
             # Chrono exports the raw quaternion, the ports expose a unit rotation.
             q = ref[start + 3:start + 7]
             tolerance = 1e-14
-            if mode in STACK_COUNTS or mode in TRIO_COUNTS or (mode and mode.startswith(("plates", "dual-append"))):
+            if normalize:
                 norm = math.hypot(*q)
                 drift = 1.25e-14 if mode in TRIO_COUNTS else 1.2e-14
                 assert abs(norm - 1) < drift, (i, start, "raw quaternion drift")
@@ -775,6 +806,7 @@ def compare(folder, mode):
                 tolerance = 1e-15
             assert max(abs(a[start + 3 + j] - q[j]) for j in range(4)) < tolerance, (i, start, "orientation")
     impact = {
+        "fixed-append": 1,
         "dual-append-late": 32,
         "tilted-fan": 19, "tilt": 24, "edge-envelope": 25,
         "raised-floor": 25, "raised-reversed": 25,
@@ -809,6 +841,8 @@ def compare(folder, mode):
             check_impact(rows, mode, scene)
         elif mode in DUAL_COUNTS:
             check_dual(rows, mode, scene)
+        elif mode == "fixed-append":
+            check_fixed_append(rows, scene)
         elif mode in ("fan-bodies", "fan-bodies-reversed"):
             first = active[0]
             assert first[16] == 15
@@ -1060,6 +1094,7 @@ if __name__ == "__main__":
         ("offset-reversed", "insert the offset upper triangle first"),
         ("split-floor", "put the two floor triangles on independent fixed bodies"),
         ("split-reversed", "insert the upper floor body before the lower one"),
+        ("fixed-append", "step the two fixed floors once before adding a touching triangle"),
         ("parallel-crossing", "align the plate edges with the strip boundaries"),
         ("shallow-crossing", "yaw the aligned plate by 1/1024 radian"),
         ("micro-crossing", "yaw the aligned plate by 1/1048576 radian"),

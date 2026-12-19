@@ -77,7 +77,6 @@ fn expand(bounds: Aabb) -> Aabb {
 impl MeshTree {
     pub(super) fn supports(bodies: &[Body]) -> bool {
         bodies.len() >= 2
-            && bodies.iter().any(|b| !b.fixed)
             && bodies
                 .iter()
                 .all(|b| b.mask != 0 && b.mesh.as_ref().is_some_and(|m| !m.faces().is_empty()))

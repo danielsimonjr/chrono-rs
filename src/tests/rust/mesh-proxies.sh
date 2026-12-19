@@ -107,13 +107,13 @@ void teleport(bool append) {
     scene.sample(append ? "appended-returned" : "returned");
 }
 
-void appendThirdMover() {
+void appendToScene(int count, bool fixed, const char* before, const char* after) {
     MeshScene scene;
-    scene.add(false);
-    scene.add(false);
-    scene.sample("two-movers");
+    for (int i = 0; i < count; ++i)
+        scene.add(fixed);
+    scene.sample(before);
     scene.appendMover();
-    scene.sample("third-mover");
+    scene.sample(after);
 }
 
 int main() {
@@ -121,7 +121,9 @@ int main() {
     probe(true);
     teleport(false);
     teleport(true);
-    appendThirdMover();
+    appendToScene(2, false, "two-movers", "third-mover");
+    appendToScene(2, true, "two-fixed", "two-fixed-plus-mover");
+    appendToScene(3, true, "three-fixed", "three-fixed-plus-mover");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -isystem "$eigen" \
@@ -140,4 +142,8 @@ appended-away 1,3 1,2 0,2 0,3 2,3
 appended-returned 1,3 1,2 0,2 0,3 2,3 0,1
 two-movers 0,1
 third-mover 0,1 0,2 1,2
+two-fixed 0,1
+two-fixed-plus-mover 0,1 0,2 1,2
+three-fixed 0,1 1,2 0,2
+three-fixed-plus-mover 0,1 1,2 0,2 0,3 2,3 1,3
 EXPECTED

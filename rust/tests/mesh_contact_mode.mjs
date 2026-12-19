@@ -823,3 +823,21 @@ for (const fixedLast of [false, true]) {
     world.step(1 / 256);
     checkProxyOrder(world, "MP02", [[1, 0], [2, 0], [2, 1]]);
 }
+
+// Chrono runs the broadphase even before the first moving mesh is added.
+// Its optimized tree determines which fixed leaf the mover encounters first.
+for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {
+    const world = await proxyScene(Array(count).fill(0), 0);
+    const fixed = world.checkpoint();
+    assert.ok(Buffer.from(fixed).includes("MT02"));
+    world.restore(fixed);
+    world.addBody({ mesh: {
+        vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
+    } });
+    const pending = world.checkpoint();
+    assert.ok(Buffer.from(pending).includes("MT03"));
+    world.restore(pending);
+    world.step(1 / 256);
+    checkProxyOrder(world, "MP01", neighbors.map(id => [count, id]));
+}

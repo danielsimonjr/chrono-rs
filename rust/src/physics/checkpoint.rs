@@ -3464,6 +3464,57 @@ mod tests {
     }
 
     #[test]
+    fn fixed_only_tree_keeps_its_slot_before_appending_the_first_mover() {
+        let mut world = mesh_tree_scene();
+        let mover = world.bodies.swap_remove(1);
+        world.gravity = Vec3::ZERO;
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        assert!(world.sweep.mesh_order.is_empty());
+        let tree = world.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(tree.fixed_slots, [(0, 0, 1)]);
+        let snapshot = tree.snapshot();
+        assert_eq!(snapshot.0, 1);
+
+        let saved = world.checkpoint().unwrap();
+        // Tree header, one tag per node, leaf records and a single fixed slot.
+        let tree_bytes = |n: usize| 16 + (2 * n - 1) + n * (4 + 6 * 8) + 4 + 12;
+        let start = saved.len() - 4 - tree_bytes(2);
+        assert_eq!(&saved[start..start + 4], b"MT02");
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        assert!(replay.sweep.mesh_order.is_empty());
+
+        world.add_body(mover.clone());
+        replay.add_body(mover);
+        let pending = replay.checkpoint().unwrap();
+        let at = pending.len() - 4 - tree_bytes(2);
+        assert_eq!(&pending[at..at + 4], b"MT03");
+        assert_eq!(
+            pending[at + 4..pending.len() - 4],
+            saved[start + 4..saved.len() - 4]
+        );
+        assert_eq!(world.checkpoint().unwrap(), pending);
+        let mut resumed = System::from_checkpoint(&pending).unwrap();
+        let prior = resumed.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(prior.snapshot(), snapshot);
+        assert_eq!(prior.fixed_slots, [(0, 0, 1)]);
+
+        // Optimization on the fixed-only step reinserted leaf 0 to the
+        // right of leaf 1. The new mover therefore visits 0 before 1.
+        world.step(dt).unwrap();
+        resumed.step(dt).unwrap();
+        assert_eq!(resumed.sweep.mesh_order, [(2, 0), (2, 1)]);
+        let grown = resumed.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(grown.leaf_count(), 3);
+        assert_eq!(grown.fixed_slots, [(0, 0, 1)]);
+        let after = resumed.checkpoint().unwrap();
+        let order = after.len() - 4 - tree_bytes(3) - (8 + 2 * 8);
+        assert_eq!(&after[order..order + 4], b"MP01");
+        assert_eq!(after, world.checkpoint().unwrap());
+    }
+
+    #[test]
     fn two_leaf_tree_rejects_nonzero_cursor_and_one_leaf_prefix() {
         let mut world = mesh_tree_scene();
         let third = world.bodies.pop().unwrap();

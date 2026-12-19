@@ -17,8 +17,9 @@ const stack = fanStack ?? trio ?? mixed ?? /^--stack(-gravity|-append)?(-spin)?$
 const plates = /^--plates(-offset)?(-spin)?$/.exec(process.argv[3]);
 const impact = plates ?? /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
 const dual = /^--dual(-split|-append)?(-late)?$/.exec(process.argv[3]);
-const append = dual?.[1] === "-append" || stack?.[1] === "-append";
-const mode = dual ? (dual[1] ? "--split-floor" : undefined) : process.argv[3];
+const fixedAppend = process.argv[3] === "--fixed-append";
+const append = fixedAppend || dual?.[1] === "-append" || stack?.[1] === "-append";
+const mode = fixedAppend || dual?.[1] ? "--split-floor" : dual ? undefined : process.argv[3];
 // Narrow strip variants (floor sweep, plate sweep, shared envelope).
 const edge = new Map([
     ["--edge-crossing", [1 / 32, 1 / 32, 0]],
@@ -113,6 +114,7 @@ if (doubleFan) {
     moving.mesh.triangles = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
 }
 
+if (fixedAppend) moving.position[2] = 1 / 16;
 const [floorSweep, plateSweep, envelope] = edge ?? [1 / 32, 1 / 32, 0];
 floor.mesh.sweepRadius = floorSweep;
 moving.mesh.sweepRadius = plateSweep;
@@ -132,12 +134,20 @@ if (splitFloor) {
     floors.push({ fixed: true, mesh: upper });
     if (order === "reversed") floors.reverse();
 }
-function addFloor() {
-    return floors.map(body => {
+function roundtrip(tag) {
+    const saved = world.checkpoint();
+    assert.ok(Buffer.from(saved).includes(tag));
+    world.restore(saved);
+    assert.deepEqual(world.checkpoint(), saved);
+}
+function addFloor(reverse = false) {
+    const order = reverse ? [...floors].reverse() : floors;
+    const ids = order.map(body => {
         const id = world.addBody(body);
         world.setCollisionEnvelope(id, envelope);
         return id;
     });
+    return reverse ? ids.reverse() : ids;
 }
 
 const movers = dual ? [
@@ -184,7 +194,7 @@ for (const friction of [0, 0.5]) {
         if (stack && reverse) order.reverse();
         const moverIds = order.map(body => world.addBody(body));
         if (stack && reverse) moverIds.reverse();
-        if (reverse) ground = addFloor();
+        if (reverse) ground = addFloor(fixedAppend);
         function initializeMover(id) {
             world.setCollisionEnvelope(id, envelope);
             world.setInertia(id, [1, 1, 1]);
@@ -203,15 +213,17 @@ for (const friction of [0, 0.5]) {
         for (const id of moverIds) initializeMover(id);
         if (impact) initializeMover(ground[0]);
         if (pending) {
-            for (let step = 0; step < 32; step++) world.step(dt);
+            if (fixedAppend) {
+                world.step(dt);
+                roundtrip("MT02");
+            } else {
+                for (let step = 0; step < 32; step++) world.step(dt);
+            }
             const added = world.addBody(pending);
             moverIds.push(added);
             initializeMover(added);
             // Preserve the partial tree before its first query with the new body.
-            const saved = world.checkpoint();
-            assert.ok(Buffer.from(saved).includes("MT03"));
-            world.restore(saved);
-            assert.deepEqual(world.checkpoint(), saved);
+            roundtrip("MT03");
         }
         const levels = [...ground, ...moverIds];
         const ids = impact ? levels : moverIds;
@@ -226,6 +238,7 @@ for (const friction of [0, 0.5]) {
         }
         let touched = false;
         for (let step = 0; step < 256; step++) {
+            if (fixedAppend && step === 100) world.restore(world.checkpoint());
             if (stack && stackRestarts.includes(step)) world.restore(world.checkpoint());
             if (impact && (step === 22 || step === 23 || step === 100)) world.restore(world.checkpoint());
             if ((dual || fanBodies) && (step === (crossing ? 12 : 24) || step === 100)) world.restore(world.checkpoint());
