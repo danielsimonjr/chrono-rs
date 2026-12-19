@@ -1,0 +1,1539 @@
+//! Rigid bodies with principal-axis inertia, translational spring dampers and
+//! sphere, capsule, cylinder, cuboid and triangle mesh contacts with optional
+//! sliding friction. Quantities are in world coordinates unless noted.
+
+mod accumulator;
+pub use accumulator::BodyAccumulator;
+mod contact;
+mod smc;
+pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
+mod material;
+pub use material::{ContactCompliance, ContactResistance, Material};
+
+use crate::broadphase::Sweep;
+use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
+use crate::hydraulic::{Actuator, Mount, Response, State};
+use crate::loads::{BodyLoad, Bushing};
+use crate::math::{Frame, Quat, Vec3};
+use crate::tsda::ForceLaw;
+pub use contact::{ContactLoad, Hit, MeshContactMode};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidBody,
+    InvalidSpring,
+    InvalidHydraulic,
+    InvalidStep,
+    InvalidEnvironment,
+    ConstraintFailure,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidBody => "invalid body state or load",
+            Self::InvalidHydraulic => "invalid hydraulic actuator state or mounting geometry",
+            Self::InvalidSpring => "invalid spring endpoints or coefficients",
+            Self::InvalidStep => "time step must advance time by a finite positive amount",
+            Self::InvalidEnvironment => "invalid gravity or contact coefficients",
+            Self::ConstraintFailure => "joint or contact constraint projection failed",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+fn nonnegative(value: f64) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
+pub(crate) fn valid_nsc_coefficient(x: f64) -> bool {
+    nonnegative(x) && (x as f32).is_finite() && (x == 0. || x as f32 > 0.)
+}
+
+#[derive(Clone, Debug)]
+pub struct Body {
+    mass: f64,
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// Rotation from local principal axes to world axes.
+    pub orientation: Quat,
+    /// Rigid pose of the collision reference frame in mass-center axes.
+    /// Use a unit rotation. Identity makes REF and COM coincide.
+    pub reference_to_com: Frame,
+    pub angular_velocity: Vec3,
+    /// Center acceleration in world axes (m/s²), updated on each accepted step.
+    pub acceleration: Vec3,
+    /// Angular acceleration in world axes (rad/s²) at the updated pose.
+    pub angular_acceleration: Vec3,
+    /// Apply linear and angular speed limits when updating the body.
+    pub limit_speed: bool,
+    /// Linear speed limit in m/s, stored as a float as in ChBody.
+    pub max_linear_speed: f32,
+    /// Angular speed limit in rad/s.
+    pub max_angular_speed: f32,
+    /// Include the gyroscopic term in the rigid-body equations of motion.
+    pub use_gyro_torque: bool,
+    /// Positive moments of inertia in the local frame.
+    pub inertia: Vec3,
+    pub fixed: bool,
+    /// Radius of a sphere centered at REF. Zero disables the sphere.
+    pub radius: f64,
+    /// Collision box centered and aligned with REF. Requires zero radius.
+    pub cuboid: Option<Cuboid>,
+    /// Capsule centered on REF along its Z axis. Exclusive with other shapes.
+    pub capsule: Option<Capsule>,
+    /// Flat-ended cylinder centered on REF along its Z axis. Exclusive with other shapes.
+    pub cylinder: Option<Cylinder>,
+    /// Two-sided surface in the local reference frame. Supports contact
+    /// with every primitive. Exclusive with other shapes.
+    pub mesh: Option<CollisionMesh>,
+    /// Sweep radius in metres against spheres, boxes, capsules, cylinders and other meshes. A zero sum
+    /// leaves two triangle surfaces without a penetrating contact band.
+    pub mesh_sweep_radius: f64,
+    /// Additional NSC collision detection distance in metres.
+    pub collision_envelope: f64,
+    /// Internal Bullet rounding margin in metres for box contacts with
+    /// triangle meshes. Must be smaller than every box half-length.
+    /// Zero disables rounding and is required on other shapes.
+    pub mesh_box_margin: f64,
+    /// Internal Bullet rounding margin in metres for cylinder contacts with
+    /// triangle meshes. Must be smaller than the radius and half-height.
+    /// Zero disables rounding and is required on other shapes.
+    pub mesh_cylinder_margin: f64,
+    /// Per-surface overrides of the world's contact parameters.
+    pub material: Material,
+    /// Rolling and spinning resistance for non-smooth rigid contact.
+    pub resistance: ContactResistance,
+    /// Optional deformation of non-smooth contacts. Zero is rigid.
+    pub compliance: ContactCompliance,
+    /// Cohesion per detected NSC contact in N s. For a given tensile
+    /// force, multiply by the step duration. The smaller surface value wins.
+    pub cohesion_impulse: f64,
+    /// Elastic constants used by the Hertz smooth contact law.
+    pub hertz_material: HertzMaterial,
+    /// Prescribed smooth contact coefficients and adhesion parameters.
+    pub smc_material: SmcMaterial,
+    /// Collision family in 0..=15.
+    pub family: u8,
+    /// Allowed partner families, one bit per family. Both masks must admit a pair.
+    pub mask: u16,
+    accumulators: Vec<BodyAccumulator>,
+    force: Vec3,
+    torque: Vec3,
+}
+
+impl Body {
+    /// Create a stationary body with unit principal moments and no collision shape.
+    pub fn new(mass: f64, position: Vec3) -> Result<Self, Error> {
+        if !mass.is_finite() || mass <= 0.0 || !position.is_finite() {
+            return Err(Error::InvalidBody);
+        }
+        Ok(Self {
+            mass,
+            position,
+            velocity: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            reference_to_com: Frame::IDENTITY,
+            angular_velocity: Vec3::ZERO,
+            acceleration: Vec3::ZERO,
+            angular_acceleration: Vec3::ZERO,
+            limit_speed: false,
+            max_linear_speed: 0.5,
+            max_angular_speed: std::f32::consts::TAU,
+            use_gyro_torque: true,
+            inertia: Vec3::new(1.0, 1.0, 1.0),
+            fixed: false,
+            radius: 0.0,
+            cuboid: None,
+            capsule: None,
+            cylinder: None,
+            mesh: None,
+            mesh_sweep_radius: 0.,
+            collision_envelope: 0.,
+            mesh_box_margin: 0.,
+            mesh_cylinder_margin: 0.,
+            material: Material::default(),
+            resistance: ContactResistance::default(),
+            compliance: ContactCompliance::default(),
+            cohesion_impulse: 0.,
+            hertz_material: HertzMaterial::default(),
+            smc_material: SmcMaterial::default(),
+            family: 0,
+            mask: u16::MAX,
+            accumulators: Vec::new(),
+            force: Vec3::ZERO,
+            torque: Vec3::ZERO,
+        })
+    }
+
+    /// Homogeneous solid with full local side lengths. Sphere–box contacts
+    /// require the sphere center to be outside the solid.
+    pub fn cuboid(mass: f64, position: Vec3, lengths: Vec3) -> Result<Self, Error> {
+        let shape = Cuboid::new(lengths).ok_or(Error::InvalidBody)?;
+        let mut body = Self::new(mass, position)?;
+        body.cuboid = Some(shape);
+        body.inertia = shape.gyration() * mass;
+        body.validate()?;
+        Ok(body)
+    }
+
+    /// Uniform-density solid with hemispherical ends. Height measures the
+    /// straight portion between the centers of the two caps.
+    pub fn capsule(mass: f64, position: Vec3, radius: f64, height: f64) -> Result<Self, Error> {
+        let shape = Capsule::new(radius, height).ok_or(Error::InvalidBody)?;
+        let mut body = Self::new(mass, position)?;
+        body.inertia = shape.gyration() * mass;
+        body.capsule = Some(shape);
+        body.validate()?;
+        Ok(body)
+    }
+
+    /// Homogeneous cylinder with two flat faces at ±height/2 on local Z.
+    pub fn cylinder(mass: f64, position: Vec3, radius: f64, height: f64) -> Result<Self, Error> {
+        let shape = Cylinder::new(radius, height).ok_or(Error::InvalidBody)?;
+        let mut body = Self::new(mass, position)?;
+        body.inertia = shape.gyration() * mass;
+        body.cylinder = Some(shape);
+        body.validate()?;
+        Ok(body)
+    }
+
+    pub(crate) fn frame(&self) -> Frame {
+        Frame::new(self.position, self.orientation)
+    }
+
+    pub fn mass(&self) -> f64 {
+        self.mass
+    }
+
+    /// Add inertia in this body's principal axes, leaving its frame unchanged.
+    pub(crate) fn add_mass_properties(&mut self, mass: f64, inertia: Vec3) -> Option<()> {
+        self.validate().ok()?;
+        let total = self.mass + mass;
+        let moments = self.inertia + inertia;
+        if !total.is_finite()
+            || mass <= 0.
+            || !moments.is_finite()
+            || inertia.x <= 0.
+            || inertia.y <= 0.
+            || inertia.z <= 0.
+        {
+            return None;
+        }
+        self.mass = total;
+        self.inertia = moments;
+        Some(())
+    }
+
+    /// Accumulate a force through the center of mass for the next successful step.
+    pub fn apply_force(&mut self, force: Vec3) {
+        self.force += force;
+    }
+
+    pub fn apply_torque(&mut self, torque: Vec3) {
+        self.torque += torque;
+    }
+
+    pub fn apply_force_at(&mut self, force: Vec3, world_point: Vec3) {
+        self.apply_force(force);
+        self.apply_torque((world_point - self.position).cross(force));
+    }
+
+    /// Clear one-step loads. Indexed accumulators persist until emptied.
+    pub fn clear_loads(&mut self) {
+        self.force = Vec3::ZERO;
+        self.torque = Vec3::ZERO;
+    }
+
+    pub(crate) fn valid_mesh_box_margin(&self, margin: f64) -> bool {
+        margin == 0.
+            || (nonnegative(margin)
+                && self.cuboid.is_some_and(|shape| {
+                    let lengths = shape.lengths();
+                    margin < 0.5 * lengths.x.min(lengths.y).min(lengths.z)
+                }))
+    }
+
+    pub(crate) fn valid_mesh_cylinder_margin(&self, margin: f64) -> bool {
+        margin == 0.
+            || (nonnegative(margin)
+                && self
+                    .cylinder
+                    .is_some_and(|shape| margin < shape.radius().min(0.5 * shape.height())))
+    }
+
+    fn valid_speeds(&self) -> bool {
+        self.velocity.is_finite()
+            && self.angular_velocity.is_finite()
+            && nonnegative(self.max_linear_speed.into())
+            && nonnegative(self.max_angular_speed.into())
+    }
+
+    /// Apply enabled limits to vector magnitudes without changing directions.
+    /// Returns false without mutation on invalid velocities or limits.
+    pub fn clamp_speed(&mut self) -> bool {
+        if !self.valid_speeds() {
+            return false;
+        }
+        if self.limit_speed {
+            self.limit_velocities();
+        }
+        true
+    }
+
+    fn limit_velocities(&mut self) {
+        (self.velocity, self.angular_velocity) = self.limited_velocities();
+    }
+
+    // NSC restitution reads the committed state, so it needs the same
+    // incoming speeds as the trial body without mutating that state.
+    pub(crate) fn limited_velocities(&self) -> (Vec3, Vec3) {
+        let limit = |v: Vec3, cap: f32| {
+            if self.limit_speed && v.norm() > f64::from(cap) {
+                v.normalized() * f64::from(cap)
+            } else {
+                v
+            }
+        };
+        (
+            limit(self.velocity, self.max_linear_speed),
+            limit(self.angular_velocity, self.max_angular_speed),
+        )
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        let norm = self.orientation.norm();
+        if self.position.is_finite()
+            && self.reference_to_com.position.is_finite()
+            && (self.reference_to_com.rotation.norm() - 1.).abs() <= 1e-12
+            && self.valid_speeds()
+            && self.acceleration.is_finite()
+            && self.angular_acceleration.is_finite()
+            && self.inertia.is_finite()
+            && self.inertia.x > 0.0
+            && self.inertia.y > 0.0
+            && self.inertia.z > 0.0
+            && norm.is_finite()
+            && norm > 0.0
+            && self.force.is_finite()
+            && self.torque.is_finite()
+            && self.family < 16
+            && self.material.valid()
+            && self.resistance.valid()
+            && self.compliance.valid()
+            && valid_nsc_coefficient(self.cohesion_impulse)
+            && self.hertz_material.valid()
+            && self.smc_material.valid()
+            && nonnegative(self.radius)
+            && nonnegative(self.mesh_sweep_radius)
+            && nonnegative(self.collision_envelope)
+            && self.valid_mesh_box_margin(self.mesh_box_margin)
+            && self.valid_mesh_cylinder_margin(self.mesh_cylinder_margin)
+            && (self.mesh_sweep_radius == 0. || self.mesh.is_some())
+            && u8::from(self.radius > 0.)
+                + u8::from(self.cuboid.is_some())
+                + u8::from(self.capsule.is_some())
+                + u8::from(self.cylinder.is_some())
+                + u8::from(self.mesh.is_some())
+                <= 1
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidBody)
+        }
+    }
+
+    fn advance(&mut self, gravity: Vec3, dt: f64) -> Result<(), Error> {
+        if !self.fixed {
+            // ChBody::IntLoadResidual_F sums world forces and local torques.
+            let q = self.orientation;
+            let mut force = self.force;
+            let mut torque = q.conjugate().rotate(self.torque);
+            for slot in &self.accumulators {
+                force += slot.force;
+                torque += slot.torque;
+            }
+            self.velocity += (gravity + force / self.mass) * dt;
+            self.position += self.velocity * dt;
+
+            // ChBody::ComputeGyro and IntLoadResidual_F evaluate Euler's equation
+            // in the body frame, where the inertia tensor stays constant.
+            let w = q.conjugate().rotate(self.angular_velocity);
+            let i = self.inertia;
+            if self.use_gyro_torque {
+                let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+                torque -= w.cross(momentum);
+            }
+            let alpha = Vec3::new(torque.x / i.x, torque.y / i.y, torque.z / i.z);
+            self.angular_velocity += q.rotate(alpha) * dt;
+            let speed = self.angular_velocity.norm();
+            let angle = speed * dt;
+            if !angle.is_finite() {
+                return Err(Error::InvalidBody);
+            }
+            if angle > 0.0 {
+                let delta = Quat::from_axis_angle(self.angular_velocity / speed, angle);
+                self.orientation = (delta * q).normalized();
+            }
+        }
+        self.validate()?;
+        self.clear_loads();
+        Ok(())
+    }
+}
+
+/// ChLinkTSDA with linear stiffness, viscous damping and no preload.
+#[derive(Clone, Debug)]
+pub struct Spring {
+    pub a: usize,
+    pub b: usize,
+    /// Attachment points in the respective body frames.
+    pub local_a: Vec3,
+    pub local_b: Vec3,
+    pub rest_length: f64,
+    pub stiffness: f64,
+    pub damping: f64,
+}
+
+// Keep the public linear Spring API and the common anchor geometry.
+// A configured force law replaces the linear stiffness and damping terms.
+#[derive(Clone, Debug)]
+struct SpringLink {
+    geometry: Spring,
+    law: Option<ForceLaw>,
+}
+
+/// Instantaneous state of a translational spring and damper at its two anchors.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpringState {
+    /// Distance between the anchors in metres.
+    pub length: f64,
+    /// Rate of change of length in m/s, positive during extension.
+    pub velocity: f64,
+    /// Total axial force in N, positive in compression and negative in tension.
+    pub force: f64,
+}
+
+impl SpringLink {
+    // Step already normalizes all body rotations. A query normalizes just
+    // the two endpoint orientations, which may have been edited by the user.
+    fn evaluate(&self, bodies: &[Body], [qa, qb]: [Quat; 2]) -> (SpringState, [Vec3; 2], Vec3) {
+        let a = &bodies[self.geometry.a];
+        let b = &bodies[self.geometry.b];
+        let ra = qa.rotate(self.geometry.local_a);
+        let rb = qb.rotate(self.geometry.local_b);
+        let pa = a.position + ra;
+        let pb = b.position + rb;
+        let length = (pb - pa).norm();
+        if length == 0.0 {
+            return (SpringState::default(), [pa, pb], Vec3::ZERO);
+        }
+        let axis = (pb - pa) / length;
+        let speed = |body: &Body, arm: Vec3| {
+            if body.fixed {
+                Vec3::ZERO
+            } else {
+                body.velocity + body.angular_velocity.cross(arm)
+            }
+        };
+        let velocity = axis.dot(speed(b, rb) - speed(a, ra));
+        let force = match &self.law {
+            Some(law) => law.force(length, velocity),
+            None => {
+                self.geometry.stiffness * (self.geometry.rest_length - length)
+                    - self.geometry.damping * velocity
+            }
+        };
+        (
+            SpringState {
+                length,
+                velocity,
+                force,
+            },
+            [pa, pb],
+            axis,
+        )
+    }
+
+    fn apply(&self, bodies: &mut [Body]) {
+        let rotations = [
+            bodies[self.geometry.a].orientation,
+            bodies[self.geometry.b].orientation,
+        ];
+        let (state, [pa, pb], axis) = self.evaluate(bodies, rotations);
+        if state.length == 0.0 {
+            return;
+        }
+        let force = axis * state.force;
+        bodies[self.geometry.a].apply_force_at(-force, pa);
+        bodies[self.geometry.b].apply_force_at(force, pb);
+    }
+}
+
+/// Non-smooth rigid contact parameters shared by all collision pairs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Nsc {
+    /// Coulomb coefficient for both sticking and sliding.
+    pub friction: f64,
+    /// Fraction of incident normal speed restored on impact.
+    pub restitution: f64,
+    /// Minimum incident speed for restitution, in metres per second.
+    pub bounce_threshold: f64,
+    /// Fraction of penetration corrected per step.
+    pub recovery: f64,
+    /// Limit on the separation speed used for penetration correction.
+    pub max_recovery_speed: f64,
+}
+impl Default for Nsc {
+    fn default() -> Self {
+        Self {
+            friction: 0.5,
+            restitution: 0.,
+            bounce_threshold: 0.1,
+            recovery: 0.2,
+            max_recovery_speed: 0.6,
+        }
+    }
+}
+impl Nsc {
+    /// Target normal velocity for rigid and particle contacts. Allow a
+    /// micrometer of overlap to avoid repeatedly losing resting contacts.
+    pub(crate) fn separation_speed(self, speed: f64, penetration: f64, dt: f64) -> Option<f64> {
+        if !speed.is_finite() || !penetration.is_finite() || !dt.is_finite() || dt <= 0. {
+            return None;
+        }
+        let bounce = if speed < -self.bounce_threshold {
+            -speed * self.restitution
+        } else {
+            0.
+        };
+        let overlap = (penetration - 1e-6).max(0.);
+        let recovery = (overlap * self.recovery / dt).min(self.max_recovery_speed);
+        let target = bounce.max(recovery);
+        target.is_finite().then_some(target)
+    }
+
+    pub fn valid(&self) -> bool {
+        nonnegative(self.friction)
+            && (0.0..=1.0).contains(&self.restitution)
+            && nonnegative(self.bounce_threshold)
+            && (0.0..=1.0).contains(&self.recovery)
+            && nonnegative(self.max_recovery_speed)
+    }
+}
+
+/// Diagnostics from the last coupled Barzilai–Borwein contact solve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactSolveStats {
+    pub iterations: usize,
+    /// Best projected gradient norm relative to the initial gradient norm.
+    pub relative_residual: f64,
+    pub converged: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct System {
+    contact_stats: Option<ContactSolveStats>,
+    pub gravity: Vec3,
+    pub mesh_contact_mode: MeshContactMode,
+    pub joint_solver: crate::joints::Solver,
+    pub joints: Vec<crate::joints::Joint>,
+    reactions: Vec<f64>,
+    /// Normal Hooke penalty coefficients in N/m and N s/m.
+    pub contact_stiffness: f64,
+    pub contact_damping: f64,
+    friction: f64,
+    slip_speed: f64,
+    bodies: Vec<Body>,
+    springs: Vec<SpringLink>,
+    torsion: Vec<crate::links::Link>,
+    pub(crate) loads: Vec<BodyLoad>,
+    pub(crate) bushings: Vec<Bushing>,
+    // Plastic history is committed only after the constraint solve succeeds.
+    trial_plastic: Vec<Vec3>,
+    scm: Option<crate::scm::Grid>,
+    pub(crate) wheels: Vec<crate::wheel::Wheel>,
+    pub(crate) wheel_terrain: crate::terrain::Terrain,
+    pub(crate) hydraulics: Vec<Mount>,
+    trial_hydraulics: Vec<Mount>,
+    time: f64,
+    // Reused so a failed step cannot consume loads or partially advance the system.
+    next: Vec<Body>,
+    sweep: Sweep,
+    hits: Vec<Hit>,
+    contact_loads: Vec<ContactLoad>,
+    trial_contact_loads: Vec<ContactLoad>,
+    pub(crate) nsc: Option<Nsc>,
+    smc: Option<Smc>,
+}
+
+impl Default for System {
+    fn default() -> Self {
+        Self::new(Vec3::ZERO)
+    }
+}
+
+impl System {
+    pub fn new(gravity: Vec3) -> Self {
+        Self {
+            gravity,
+            mesh_contact_mode: MeshContactMode::Auto,
+            joint_solver: Default::default(),
+            joints: Vec::new(),
+            reactions: Vec::new(),
+            contact_stats: None,
+            contact_stiffness: 1e4,
+            contact_damping: 10.0,
+            friction: 0.0,
+            slip_speed: 0.2,
+            bodies: Vec::new(),
+            springs: Vec::new(),
+            torsion: Vec::new(),
+            loads: Vec::new(),
+            bushings: Vec::new(),
+            trial_plastic: Vec::new(),
+            scm: None,
+            wheels: Vec::new(),
+            wheel_terrain: crate::terrain::Terrain::default(),
+            hydraulics: Vec::new(),
+            trial_hydraulics: Vec::new(),
+            time: 0.0,
+            next: Vec::new(),
+            sweep: Sweep::default(),
+            hits: Vec::new(),
+            contact_loads: Vec::new(),
+            trial_contact_loads: Vec::new(),
+            nsc: None,
+            smc: None,
+        }
+    }
+
+    /// Enable material-based Hertz forces with one-step tangential slip.
+    /// Disable hard contact with `set_nsc(None)` before enabling this law.
+    /// With both modes disabled, the original linear penalty law applies.
+    pub fn set_hertz(&mut self, enabled: bool) -> bool {
+        self.set_smc(enabled.then(Smc::default))
+    }
+
+    /// Whether the active smooth contact law uses Hertz normal forces.
+    pub fn hertz(&self) -> bool {
+        self.smc.is_some_and(|s| s.model == SmcModel::Hertz)
+    }
+
+    /// Select a smooth contact law. Clear NSC before enabling SMC.
+    /// Invalid settings leave the active law unchanged.
+    pub fn set_smc(&mut self, settings: Option<Smc>) -> bool {
+        if settings.is_some_and(|s| self.nsc.is_some() || !s.valid()) {
+            return false;
+        }
+        self.smc = settings;
+        true
+    }
+
+    pub fn smc(&self) -> Option<Smc> {
+        self.smc
+    }
+
+    /// Use hard contact impulses. Passing None restores the existing penalty
+    /// settings. Invalid material values leave the current model unchanged.
+    pub fn set_nsc(&mut self, material: Option<Nsc>) -> bool {
+        if material.is_some_and(|m| self.smc.is_some() || !m.valid()) {
+            return false;
+        }
+        self.nsc = material;
+        true
+    }
+
+    pub fn nsc(&self) -> Option<Nsc> {
+        self.nsc
+    }
+
+    /// Set global sliding friction for penalty contacts (disabled by default).
+    /// Each witness applies a force opposing surface slip with magnitude
+    /// `coefficient * normal_force * tanh(slip / slip_speed)`. The default
+    /// scale of 0.2 m/s matches the ChContactSMC PlainCoulomb friction curve.
+    /// There is no static friction history. Invalid values leave settings intact.
+    pub fn set_friction(&mut self, coefficient: f64, slip_speed: f64) -> bool {
+        if !nonnegative(coefficient) || !slip_speed.is_finite() || slip_speed <= 0.0 {
+            return false;
+        }
+        self.friction = coefficient;
+        self.slip_speed = slip_speed;
+        true
+    }
+
+    /// Motor effort, gear torque or rack force on body B at the last successful
+    /// step, indexed by joint. Joint indices assume insertion order.
+    pub fn drive_reaction(&self, id: usize) -> Option<f64> {
+        let crate::joints::Joint::Drive(_) = self.joints.get(id)? else {
+            return None;
+        };
+        self.reactions.get(id).copied()
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    pub fn add_body(&mut self, body: Body) -> usize {
+        let id = self.bodies.len();
+        self.bodies.push(body);
+        id
+    }
+
+    /// Register a persistent force or torque evaluated at the start of each step.
+    pub fn add_load(&mut self, load: BodyLoad) -> Option<usize> {
+        if !load.valid(&self.bodies) {
+            return None;
+        }
+        self.loads.push(load);
+        Some(self.loads.len() - 1)
+    }
+
+    /// Connect two distinct bodies at local anchors (m). Their current distance
+    /// defines zero stroke. The valve command starts at zero.
+    pub fn add_hydraulic(
+        &mut self,
+        a: usize,
+        b: usize,
+        anchor_a: Vec3,
+        anchor_b: Vec3,
+        actuator: Actuator,
+        state: State,
+    ) -> Option<usize> {
+        let mount = Mount::new(a, b, anchor_a, anchor_b, actuator, state, &self.bodies)?;
+        self.hydraulics.push(mount);
+        Some(self.hydraulics.len() - 1)
+    }
+
+    /// Hold a finite valve command until changed. The valve saturates at ±1.
+    pub fn set_hydraulic_command(&mut self, id: usize, command: f64) -> bool {
+        let Some(mount) = self.hydraulics.get_mut(id) else {
+            return false;
+        };
+        if !command.is_finite() {
+            return false;
+        }
+        mount.command = command;
+        true
+    }
+
+    /// Sample the current fluid state, stroke (m), extension speed (m/s) and response.
+    pub fn hydraulic_state(&self, id: usize) -> Option<(State, f64, f64, Response)> {
+        let mount = self.hydraulics.get(id)?;
+        let (stroke, speed, response) = mount.sample(&self.bodies)?;
+        Some((mount.state, stroke, speed, response))
+    }
+
+    /// Register a mount with its current plastic deformation.
+    pub fn add_bushing(&mut self, mount: Bushing) -> Option<usize> {
+        if !mount.valid(&self.bodies) {
+            return None;
+        }
+        self.bushings.push(mount);
+        Some(self.bushings.len() - 1)
+    }
+
+    /// Look up a mount to inspect its committed state or evaluate its response.
+    pub fn bushing(&self, id: usize) -> Option<&Bushing> {
+        self.bushings.get(id)
+    }
+
+    /// Consume the system and release its bodies in insertion order.
+    pub fn into_bodies(self) -> Vec<Body> {
+        self.bodies
+    }
+
+    /// Bodies in stable insertion order, indexed by body ID.
+    pub fn bodies(&self) -> &[Body] {
+        &self.bodies
+    }
+
+    pub fn body(&self, id: usize) -> Option<&Body> {
+        self.bodies.get(id)
+    }
+
+    pub fn body_mut(&mut self, id: usize) -> Option<&mut Body> {
+        self.bodies.get_mut(id)
+    }
+
+    /// Number of translational springs, including [Self::add_tsda] links.
+    pub fn spring_count(&self) -> usize {
+        self.springs.len()
+    }
+
+    /// Sample a translational spring by zero-based insertion order without applying loads.
+    /// Fixed anchors are stationary. Coincident anchors have no defined axis,
+    /// so their speed and force are zero. Unknown IDs or invalid states return None.
+    pub fn spring_state(&self, id: usize) -> Option<SpringState> {
+        let spring = self.springs.get(id)?;
+        let a = &self.bodies[spring.geometry.a];
+        let b = &self.bodies[spring.geometry.b];
+        a.validate().ok()?;
+        b.validate().ok()?;
+        let rotations = [a.orientation.normalized(), b.orientation.normalized()];
+        let (state, _, _) = spring.evaluate(&self.bodies, rotations);
+        (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
+            .then_some(state)
+    }
+
+    /// Connect two centers of mass.
+    pub fn add_spring(
+        &mut self,
+        a: usize,
+        b: usize,
+        rest_length: f64,
+        stiffness: f64,
+        damping: f64,
+    ) -> Result<(), Error> {
+        self.add_link(Spring {
+            a,
+            b,
+            local_a: Vec3::ZERO,
+            local_b: Vec3::ZERO,
+            rest_length,
+            stiffness,
+            damping,
+        })
+    }
+
+    /// Connect two local anchors with a linear spring and viscous damper.
+    pub fn add_link(&mut self, link: Spring) -> Result<(), Error> {
+        self.push_spring(link, None).map(|_| ())
+    }
+
+    /// Connect two body-local anchors with a translational spring-damper
+    /// force law. The returned ID shares insertion order with linear springs
+    /// and can be passed to [Self::spring_state].
+    pub fn add_tsda(
+        &mut self,
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        law: ForceLaw,
+    ) -> Result<usize, Error> {
+        if law.stops_overlap() {
+            return Err(Error::InvalidSpring);
+        }
+        self.add_tsda_allowing_overlap(a, b, local_a, local_b, law)
+    }
+
+    // Some Chrono leaf springs engage both stops at the same time.
+    pub(crate) fn add_tsda_allowing_overlap(
+        &mut self,
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        law: ForceLaw,
+    ) -> Result<usize, Error> {
+        let geometry = Spring {
+            a,
+            b,
+            local_a,
+            local_b,
+            rest_length: law.rest_length,
+            stiffness: 0.,
+            damping: 0.,
+        };
+        self.push_spring(geometry, Some(law))
+    }
+
+    fn push_spring(&mut self, link: Spring, law: Option<ForceLaw>) -> Result<usize, Error> {
+        if link.a == link.b
+            || link.a >= self.bodies.len()
+            || link.b >= self.bodies.len()
+            || !link.local_a.is_finite()
+            || !link.local_b.is_finite()
+            || !nonnegative(link.rest_length)
+            || !nonnegative(link.stiffness)
+            || !nonnegative(link.damping)
+            || law.as_ref().is_some_and(|law| !law.valid_with_overlap())
+        {
+            return Err(Error::InvalidSpring);
+        }
+        let id = self.springs.len();
+        self.springs.push(SpringLink {
+            geometry: link,
+            law,
+        });
+        Ok(id)
+    }
+
+    /// Number of rotational springs installed in this system.
+    pub fn torsion_count(&self) -> usize {
+        self.torsion.len()
+    }
+
+    /// Look up a rotational spring by its insertion index.
+    pub fn torsion(&self, id: usize) -> Option<&crate::links::Link> {
+        self.torsion.get(id)
+    }
+
+    /// Add a rotational spring with its rest angle at the current pose.
+    /// The axis is in world space. Positive preload acts on the second body.
+    pub fn add_torsion(
+        &mut self,
+        a: usize,
+        b: usize,
+        axis: Vec3,
+        stiffness: f64,
+        damping: f64,
+        preload: f64,
+    ) -> Result<(), Error> {
+        let link = crate::links::Link::torsion(a, b, axis, stiffness, damping, &self.bodies)
+            .and_then(|l| l.with_preload(preload))
+            .ok_or(Error::InvalidSpring)?;
+        self.torsion.push(link);
+        Ok(())
+    }
+
+    /// Generic suspension springs use the Chrono RSDA angle convention
+    /// even if the joint permits the two spring frames to tilt.
+    pub(crate) fn add_suspension_rsda(
+        &mut self,
+        a: usize,
+        b: usize,
+        axis: Vec3,
+        stiffness: f64,
+        damping: f64,
+        preload: f64,
+    ) -> Option<usize> {
+        let link = crate::links::Link::with_convention(
+            a,
+            b,
+            axis,
+            stiffness,
+            damping,
+            &self.bodies,
+            crate::links::AngleConvention::Suspension,
+        )?
+        .with_preload(preload)?;
+        let id = self.torsion.len();
+        self.torsion.push(link);
+        Some(id)
+    }
+
+    /// Recompute contact geometry at the committed pose, including any
+    /// edits to body shapes or filters. No forces are applied. The returned
+    /// slice borrows the same scratch storage as the integrator.
+    pub fn contacts(&mut self) -> Result<&[Hit], Error> {
+        for body in &self.bodies {
+            body.validate()?;
+        }
+        contact::detect(
+            &mut self.sweep,
+            &self.bodies,
+            &mut self.hits,
+            self.nsc.as_ref().map(|_| self.joint_solver),
+            self.mesh_contact_mode,
+        )?;
+        Ok(&self.hits)
+    }
+
+    /// Coupled BB diagnostics for the last successful step, absent on
+    /// other steps and after restoring a checkpoint.
+    pub fn contact_solve_stats(&self) -> Option<ContactSolveStats> {
+        self.contact_stats
+    }
+
+    /// Net rigid contact force and torque on a body, including fixed supports,
+    /// during the last successful step. NSC impulses are divided by the step
+    /// duration. Penalty contacts use the forces applied at the two witnesses.
+    /// A newly added or restored body reports zero until it takes a step.
+    /// Returns `None` for an unknown body. Calling [Self::contacts] has no effect.
+    pub fn contact_load(&self, id: usize) -> Option<ContactLoad> {
+        self.bodies.get(id)?;
+        Some(self.contact_loads.get(id).copied().unwrap_or_default())
+    }
+
+    /// Install a deformable soil grid, or pass `None` to remove it. The grid
+    /// must select at least one existing body with a primitive or SCM mesh.
+    /// A rejected replacement leaves the current grid and history intact.
+    pub fn set_scm(&mut self, grid: Option<crate::scm::Grid>) -> bool {
+        if grid.as_ref().is_some_and(|g| !g.valid_for(&self.bodies)) {
+            return false;
+        }
+        self.scm = grid;
+        true
+    }
+
+    /// Terrain and node diagnostics, if a grid is installed.
+    pub fn scm(&self) -> Option<&crate::scm::Grid> {
+        self.scm.as_ref()
+    }
+
+    /// Replace the installed grid's soil parameters between steps while
+    /// preserving deformation. Pass None to restore the original uniform soil.
+    /// Returns false if there is no grid or the number of nodes differs.
+    pub fn set_scm_soil_map(&mut self, map: Option<crate::scm::SoilMap>) -> bool {
+        self.scm.as_mut().is_some_and(|grid| grid.set_soil_map(map))
+    }
+
+    /// Soil force and torque during the last accepted step, separate from
+    /// [Self::contact_load]. Returns zero for bodies outside the grid or
+    /// immediately after restore, and `None` for a missing grid or body.
+    pub fn scm_load(&self, id: usize) -> Option<ContactLoad> {
+        self.bodies.get(id)?;
+        Some(self.scm()?.load(id))
+    }
+
+    fn apply_contacts(&mut self, dt: f64) -> Result<(), Error> {
+        for &Hit {
+            a: i,
+            b: j,
+            contact: c,
+        } in &self.hits
+        {
+            let [a, b] = self
+                .next
+                .get_disjoint_mut([i, j])
+                .expect("sweep pairs refer to distinct bodies");
+            let (friction, stiffness, damping) = a.material.penalty(
+                b.material,
+                self.friction,
+                self.contact_stiffness,
+                self.contact_damping,
+            );
+            // Only a COM-centered sphere can ignore spin for normal forces.
+            // Use the full witness arms for sliding, including rolling spheres.
+            let ra = if self.smc.is_some()
+                || friction > 0.0
+                || a.radius == 0.
+                || a.reference_to_com.position != Vec3::ZERO
+            {
+                c.point_a - a.position
+            } else {
+                Vec3::ZERO
+            };
+            let rb = if self.smc.is_some()
+                || friction > 0.0
+                || b.radius == 0.
+                || b.reference_to_com.position != Vec3::ZERO
+            {
+                c.point_b - b.position
+            } else {
+                Vec3::ZERO
+            };
+            let va = a.velocity + a.angular_velocity.cross(ra);
+            let vb = b.velocity + b.angular_velocity.cross(rb);
+            let relative = vb - va;
+            let force = if let Some(settings) = self.smc {
+                smc::force(settings, a, b, c, relative, dt).ok_or(Error::InvalidBody)?
+            } else {
+                let speed = c.normal.dot(relative);
+                let magnitude = -stiffness * c.depth - damping * speed;
+                if magnitude <= 0. {
+                    continue;
+                }
+                let mut force = c.normal * magnitude;
+                if friction > 0.0 {
+                    let tangent = relative - c.normal * speed;
+                    let slip = tangent.norm();
+                    if slip > 0.0 {
+                        let scale = (slip / self.slip_speed).tanh();
+                        force -= (tangent / slip) * (friction * scale * magnitude);
+                    }
+                }
+                force
+            };
+            a.force -= force;
+            a.torque -= ra.cross(force);
+            b.force += force;
+            b.torque += rb.cross(force);
+            self.trial_contact_loads[i].add(-force, ra);
+            self.trial_contact_loads[j].add(force, rb);
+        }
+        Ok(())
+    }
+
+    /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
+    /// fastest spring or contact oscillation. Errors leave the state unchanged.
+    pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.step_with_loads(dt, |_| {})
+    }
+
+    // Apply transient coupling loads to the trial buffer only.
+    pub(crate) fn step_with_loads(
+        &mut self,
+        dt: f64,
+        apply: impl FnOnce(&mut [Body]),
+    ) -> Result<(), Error> {
+        self.step_inner(dt, apply, None)
+    }
+    pub(crate) fn step_inner(
+        &mut self,
+        dt: f64,
+        apply: impl FnOnce(&mut [Body]),
+        shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+    ) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        if !self.gravity.is_finite()
+            || !nonnegative(self.contact_stiffness)
+            || !nonnegative(self.contact_damping)
+        {
+            return Err(Error::InvalidEnvironment);
+        }
+        self.next.clone_from(&self.bodies);
+        for body in &mut self.next {
+            body.validate()?;
+            body.orientation = body.orientation.normalized();
+            if body.fixed {
+                body.velocity = Vec3::ZERO;
+                body.angular_velocity = Vec3::ZERO;
+            } else if body.limit_speed {
+                body.limit_velocities();
+            }
+        }
+        apply(&mut self.next);
+        for load in &self.loads {
+            load.apply(&mut self.next, self.time)
+                .ok_or(Error::InvalidBody)?;
+        }
+        for wheel in &self.wheels {
+            wheel
+                .apply(&mut self.next, &self.wheel_terrain)
+                .ok_or(Error::InvalidBody)?;
+        }
+        self.trial_hydraulics.clone_from(&self.hydraulics);
+        for mount in &mut self.trial_hydraulics {
+            mount.state = mount
+                .apply(&mut self.next, dt)
+                .ok_or(Error::InvalidHydraulic)?;
+        }
+        self.trial_plastic.clear();
+        for mount in &self.bushings {
+            let plastic = mount.apply(&mut self.next).ok_or(Error::InvalidBody)?;
+            self.trial_plastic.push(plastic);
+        }
+        for spring in &self.springs {
+            spring.apply(&mut self.next);
+        }
+        for link in &self.torsion {
+            let loads = link.loads(&self.next).ok_or(Error::InvalidSpring)?;
+            for (id, force, torque) in loads {
+                self.next[id].apply_force(force);
+                self.next[id].apply_torque(torque);
+            }
+        }
+        let soil = self
+            .scm
+            .as_ref()
+            .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
+            .transpose()?;
+        contact::detect(
+            &mut self.sweep,
+            &self.next,
+            &mut self.hits,
+            self.nsc.as_ref().map(|_| self.joint_solver),
+            self.mesh_contact_mode,
+        )?;
+        // Most mechanisms have no collision geometry. Use an empty load
+        // buffer in contact-free steps, including the first after separation.
+        self.trial_contact_loads.clear();
+        if !self.hits.is_empty() {
+            self.trial_contact_loads
+                .resize(self.bodies.len(), ContactLoad::default());
+        }
+        if self.nsc.is_none() {
+            self.apply_contacts(dt)?;
+        }
+        for body in &mut self.next {
+            body.advance(self.gravity, dt)?;
+        }
+        let contacts = self.nsc.filter(|_| !self.hits.is_empty()).map(|m| {
+            (
+                m,
+                self.hits.as_slice(),
+                self.trial_contact_loads.as_mut_slice(),
+            )
+        });
+        let (reactions, contact_stats) =
+            if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
+                let reactions = crate::joints::project(
+                    self.joint_solver,
+                    (&self.joints, &self.reactions),
+                    shafts,
+                    contacts,
+                    &self.bodies,
+                    &mut self.next,
+                    dt,
+                )
+                .map_err(|_| Error::ConstraintFailure)?;
+                for body in &self.next {
+                    body.validate()?;
+                }
+                reactions
+            } else {
+                (Vec::new(), None)
+            };
+        // ChBody::IntStateScatter updates the pose before ClampSpeed.
+        // Keep solved displacements and impulses, then cap the stored rates.
+        for (body, old) in self.next.iter_mut().zip(&self.bodies) {
+            if body.fixed {
+                body.acceleration = Vec3::ZERO;
+                body.angular_acceleration = Vec3::ZERO;
+                continue;
+            }
+            // Chrono differences generalized speeds before the outgoing cap.
+            // The rotational increment is expressed in the original principal
+            // axes, then scattered as local acceleration at the updated pose.
+            let (v, w) = old.limited_velocities();
+            body.acceleration = (body.velocity - v) / dt;
+            let alpha = (body.angular_velocity - w) / dt;
+            body.angular_acceleration = if alpha == Vec3::ZERO {
+                Vec3::ZERO
+            } else {
+                body.direction_to_world(old.direction_to_local(alpha))
+            };
+            if !body.acceleration.is_finite() || !body.angular_acceleration.is_finite() {
+                return Err(Error::InvalidBody);
+            }
+            if body.limit_speed {
+                body.limit_velocities();
+            }
+        }
+        // Constraints or a large acceleration can push a cylinder beyond its
+        // valid chamber lengths even if the prescribed-speed RK4 stages passed.
+        for mount in &self.trial_hydraulics {
+            mount.sample(&self.next).ok_or(Error::InvalidHydraulic)?;
+        }
+        if self
+            .trial_contact_loads
+            .iter()
+            .any(|load| !load.force.is_finite() || !load.torque.is_finite())
+        {
+            return Err(Error::InvalidBody);
+        }
+        if let (Some(grid), Some(trial)) = (&mut self.scm, soil) {
+            grid.commit(trial);
+        }
+        std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
+        self.reactions = reactions;
+        self.contact_stats = contact_stats;
+        std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
+        for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
+            mount.plastic = plastic;
+        }
+        for link in &mut self.torsion {
+            link.track(&self.next);
+        }
+        std::mem::swap(&mut self.bodies, &mut self.next);
+        self.time = time;
+        Ok(())
+    }
+}
+
+mod checkpoint;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const X: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+    const Y: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    const Z: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+
+    fn close(actual: Vec3, expected: Vec3) {
+        assert!(
+            (actual - expected).norm() < 1e-12,
+            "{actual:?} vs {expected:?}"
+        );
+    }
+
+    #[test]
+    fn gravity_and_off_center_force() {
+        let mut system = System::new(Y * -10.0);
+        let mut body = Body::new(2.0, X).unwrap();
+        body.inertia = Vec3::new(1.0, 1.0, 2.0);
+        body.apply_force_at(Y * 4.0, X * 2.0);
+        let id = system.add_body(body);
+        system.step(0.5).unwrap();
+        let body = system.body(id).unwrap();
+        close(body.velocity, Y * -4.0);
+        close(body.position, X - Y * 2.0);
+        close(body.angular_velocity, Z);
+        close(
+            body.orientation.rotate(X),
+            X * 0.5_f64.cos() + Y * 0.5_f64.sin(),
+        );
+        system.step(0.5).unwrap();
+        let body = system.body(id).unwrap();
+        close(body.velocity, Y * -9.0);
+        close(body.angular_velocity, Z);
+    }
+
+    #[test]
+    fn gyroscopic_acceleration_in_rotated_principal_axes() {
+        let mut system = System::default();
+        let mut body = Body::new(1.0, Vec3::ZERO).unwrap();
+        body.inertia = Vec3::new(2.0, 3.0, 4.0);
+        let q = Quat::from_axis_angle(X, std::f64::consts::FRAC_PI_2);
+        body.orientation = q;
+        body.angular_velocity = q.rotate(X + Y);
+        let id = system.add_body(body);
+        system.step(0.1).unwrap();
+        close(
+            system.body(id).unwrap().angular_velocity,
+            q.rotate(X + Y - Z * 0.025),
+        );
+    }
+
+    #[test]
+    fn damped_link_between_fixed_and_moving_anchors() {
+        let mut system = System::default();
+        let mut base = Body::new(1.0, Vec3::ZERO).unwrap();
+        base.fixed = true;
+        let a = system.add_body(base);
+        let mut moving = Body::new(2.0, X * 2.0).unwrap();
+        moving.velocity = X;
+        let b = system.add_body(moving);
+        system
+            .add_link(Spring {
+                a,
+                b,
+                local_a: Y,
+                local_b: Y,
+                rest_length: 1.0,
+                stiffness: 10.0,
+                damping: 2.0,
+            })
+            .unwrap();
+        system.step(0.1).unwrap();
+        close(system.body(a).unwrap().position, Vec3::ZERO);
+        close(system.body(b).unwrap().velocity, X * 0.4);
+        close(system.body(b).unwrap().angular_velocity, Z * 1.2);
+    }
+
+    #[test]
+    fn sphere_contact_conserves_momentum_and_cannot_pull() {
+        let mut system = System::default();
+        let mut left = Body::new(1.0, Vec3::ZERO).unwrap();
+        left.radius = 1.0;
+        let mut right = Body::new(2.0, X * 1.9).unwrap();
+        right.radius = 1.0;
+        let a = system.add_body(left);
+        let b = system.add_body(right);
+        system.step(0.001).unwrap();
+        close(system.body(a).unwrap().velocity, X * -1.0);
+        close(system.body(b).unwrap().velocity, X * 0.5);
+        system.contact_damping = 1e4;
+        system.step(0.001).unwrap();
+        close(system.body(a).unwrap().velocity, X * -1.0);
+        close(system.body(b).unwrap().velocity, X * 0.5);
+    }
+
+    #[test]
+    fn failed_step_preserves_time_state_and_loads() {
+        assert!(Body::new(0.0, Vec3::ZERO).is_err());
+        let mut system = System::default();
+        let a = system.add_body(Body::new(1.0, Vec3::ZERO).unwrap());
+        let b = system.add_body(Body::new(1.0, Y).unwrap());
+        assert_eq!(
+            system.add_spring(a, b + 1, 1.0, 1.0, 0.0),
+            Err(Error::InvalidSpring)
+        );
+        assert_eq!(system.step(f64::NAN), Err(Error::InvalidStep));
+        system.body_mut(a).unwrap().apply_force(X);
+        system.body_mut(b).unwrap().apply_force(Y * f64::MAX);
+        assert_eq!(system.step(2.0), Err(Error::InvalidBody));
+        assert_eq!(system.time(), 0.0);
+        close(system.body(a).unwrap().position, Vec3::ZERO);
+        system.body_mut(b).unwrap().clear_loads();
+        system.step(1.0).unwrap();
+        close(system.body(a).unwrap().velocity, X);
+    }
+
+    #[test]
+    fn spinning_cuboid_contact_uses_witness_velocity_and_moment_arm() {
+        for box_first in [true, false] {
+            let mut system = System {
+                contact_stiffness: 100.,
+                contact_damping: 5.,
+                ..System::default()
+            };
+            let mut block = Body::cuboid(3., Vec3::ZERO, Vec3::new(4., 2., 2.)).unwrap();
+            close(block.inertia, Vec3::new(2., 5., 5.));
+            block.angular_velocity = Z * 2.;
+            let mut ball = Body::new(2., Vec3::new(1., 1.4, 0.)).unwrap();
+            ball.radius = 0.5;
+            ball.angular_velocity = X * 4.;
+            let (a, b) = if box_first {
+                (system.add_body(block), system.add_body(ball))
+            } else {
+                let b = system.add_body(ball);
+                (system.add_body(block), b)
+            };
+            system.step(0.01).unwrap();
+            let block = system.body(a).unwrap();
+            let ball = system.body(b).unwrap();
+            // 0.1 m compression + 2 m/s closing speed gives 20 N.
+            close(ball.velocity, Y * 0.1);
+            close(block.velocity, -Y * (0.2 / 3.));
+            close(ball.angular_velocity, X * 4.);
+            close(block.angular_velocity, Z * 1.96);
+        }
+    }
+
+    #[test]
+    fn rotated_fixed_ramp_deflects_ball_along_its_normal() {
+        let mut system = System::default();
+        let mut ramp = Body::cuboid(1., X, Vec3::new(8., 0.2, 1.)).unwrap();
+        ramp.fixed = true;
+        ramp.orientation = Quat::from_axis_angle(Z, std::f64::consts::FRAC_PI_4);
+        let normal = ramp.orientation.rotate(Y);
+        let center = ramp.frame().transform_point(Vec3::new(3., 0.5, 0.));
+        let mut ball = Body::new(1., center).unwrap();
+        ball.radius = 0.5;
+        system.add_body(ramp);
+        system.add_body(ball);
+        system.step(0.001).unwrap();
+        close(system.body(1).unwrap().velocity, normal);
+        close(system.body(0).unwrap().position, X);
+    }
+
+    #[test]
+    fn rejects_invalid_dimensions_and_ambiguous_collision_shape() {
+        assert!(Body::cuboid(1., Vec3::ZERO, X).is_err());
+        let mut block = Body::cuboid(1., Vec3::ZERO, X + Y + Z).unwrap();
+        block.radius = 0.5;
+        let mut system = System::default();
+        system.add_body(block);
+        assert_eq!(system.step(0.01), Err(Error::InvalidBody));
+        assert_eq!(system.time(), 0.);
+    }
+
+    #[test]
+    fn box_face_manifold_conserves_momentum_and_spins_both_bodies() {
+        let mut system = System {
+            contact_stiffness: 100.0,
+            contact_damping: 0.0,
+            ..System::default()
+        };
+        let lengths = Vec3::new(2.0, 2.0, 2.0);
+        let i = system.add_body(Body::cuboid(1.0, Vec3::ZERO, lengths).unwrap());
+        let j = system.add_body(Body::cuboid(1.0, Vec3::new(1.9, 1.0, 0.0), lengths).unwrap());
+        system.step(0.01).unwrap();
+        let a = system.body(i).unwrap();
+        let b = system.body(j).unwrap();
+        // Four 10-N witnesses at mean lever arm 0.5 m.
+        close(a.velocity, -X * 0.4);
+        close(b.velocity, X * 0.4);
+        close(a.angular_velocity, Z * 0.3);
+        close(b.angular_velocity, Z * 0.3);
+    }
+
+    #[test]
+    fn box_contact_damping_resists_spin_on_fixed_floor() {
+        let mut system = System {
+            contact_stiffness: 0.0,
+            contact_damping: 2.0,
+            ..System::default()
+        };
+        let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(6., 6., 2.)).unwrap();
+        floor.fixed = true;
+        let mut moving = Body::cuboid(1.0, Z * 1.9, Vec3::new(2., 2., 2.)).unwrap();
+        moving.angular_velocity = X;
+        let id = system.add_body(moving);
+        system.add_body(floor);
+        system.step(0.01).unwrap();
+        let body = system.body(id).unwrap();
+        close(body.velocity, Z * 0.04);
+        close(body.angular_velocity, X * 0.94);
+    }
+
+    #[test]
+    fn sliding_ball_spins_up_and_rolling_ball_has_no_slip() {
+        let mut system = System {
+            contact_stiffness: 100.0,
+            ..System::default()
+        };
+        let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(4.0, 4.0, 1.0)).unwrap();
+        floor.fixed = true;
+        system.add_body(floor);
+        let mut ball = Body::new(1.0, Z * 0.9).unwrap();
+        ball.radius = 0.5;
+        ball.velocity = X * 0.2;
+        let id = system.add_body(ball);
+
+        let mut free = system.clone();
+        free.step(0.01).unwrap();
+        close(free.body(id).unwrap().velocity, X * 0.2 + Z * 0.1);
+        close(free.body(id).unwrap().angular_velocity, Vec3::ZERO);
+
+        assert!(system.set_friction(0.5, 0.2));
+        for (mu, speed) in [
+            (-1.0, 0.2),
+            (0.4, 0.0),
+            (f64::NAN, 1.0),
+            (1.0, f64::INFINITY),
+        ] {
+            assert!(!system.set_friction(mu, speed));
+        }
+        let mut rolling = system.clone();
+        rolling.body_mut(id).unwrap().angular_velocity = Y * 0.4;
+        rolling.step(0.01).unwrap();
+        close(rolling.body(id).unwrap().velocity, X * 0.2 + Z * 0.1);
+        close(rolling.body(id).unwrap().angular_velocity, Y * 0.4);
+
+        system.step(0.01).unwrap();
+        // 10 N normal load and slip equal to the regularization speed.
+        let impulse = 0.05 * 1.0_f64.tanh();
+        close(
+            system.body(id).unwrap().velocity,
+            X * (0.2 - impulse) + Z * 0.1,
+        );
+        close(
+            system.body(id).unwrap().angular_velocity,
+            Y * (impulse * 0.5),
+        );
+    }
+
+    #[test]
+    fn spinning_sphere_transfers_tangential_momentum() {
+        let mut system = System {
+            contact_stiffness: 100.0,
+            ..System::default()
+        };
+        assert!(system.set_friction(0.3, 0.01));
+        let mut a = Body::new(1.0, Vec3::ZERO).unwrap();
+        a.radius = 1.0;
+        a.angular_velocity = Z;
+        let mut b = Body::new(1.0, X * 1.9).unwrap();
+        b.radius = 1.0;
+        system.add_body(a);
+        system.add_body(b);
+        system.step(0.01).unwrap();
+        let a = system.body(0).unwrap();
+        let b = system.body(1).unwrap();
+        close(a.velocity + b.velocity, Vec3::ZERO);
+        close(b.velocity, X * 0.1 + Y * 0.03);
+        close(a.angular_velocity, Z * 0.97);
+        close(b.angular_velocity, -Z * 0.03);
+    }
+
+    #[test]
+    fn sliding_friction_opposes_box_twist_at_each_witness() {
+        let mut system = System {
+            contact_stiffness: 100.0,
+            ..System::default()
+        };
+        assert!(system.set_friction(0.5, 0.01));
+        let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(6., 6., 2.)).unwrap();
+        floor.fixed = true;
+        let mut moving = Body::cuboid(1.0, Z * 1.9, Vec3::new(2., 2., 2.)).unwrap();
+        moving.angular_velocity = Z;
+        let id = system.add_body(moving);
+        system.add_body(floor);
+        system.step(0.01).unwrap();
+        let body = system.body(id).unwrap();
+        close(body.velocity, Z * 0.4);
+        // Four 5 N forces at radius sqrt(2), with Izz = 2/3.
+        close(body.angular_velocity, Z * (1.0 - 0.3 * 2.0_f64.sqrt()));
+    }
+}

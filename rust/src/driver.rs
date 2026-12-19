@@ -1,0 +1,374 @@
+// Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
+//! Chrono vehicle inputs and planar path following, ported from
+//! `src/chrono_vehicle/driver/{ChDataDriver,ChPathFollowerDriver}.cpp` and
+//! `src/chrono_vehicle/utils/{ChSpeedController,ChSteeringController}.cpp`.
+
+use crate::{curve::BezierCurve, math::Vec3};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DriverInputs {
+    /// Normalized steering between -1 and 1, positive to the left.
+    pub steering: f64,
+    pub throttle: f64,
+    pub brake: f64,
+    pub clutch: f64,
+}
+
+impl DriverInputs {
+    fn valid(self) -> bool {
+        (-1.0..=1.0).contains(&self.steering)
+            && [self.throttle, self.brake, self.clutch]
+                .into_iter()
+                .all(|v| (0.0..=1.0).contains(&v))
+    }
+}
+
+/// Time series of normalized driver commands. Values outside the recorded
+/// interval are held at the nearest endpoint.
+#[derive(Clone, Debug)]
+pub struct DataDriver {
+    samples: Vec<(f64, DriverInputs)>,
+}
+
+impl DataDriver {
+    /// Sort the data, rejecting empty sets, duplicate times and invalid inputs.
+    pub fn new(mut samples: Vec<(f64, DriverInputs)>) -> Option<Self> {
+        if samples.is_empty() || samples.iter().any(|(t, u)| !t.is_finite() || !u.valid()) {
+            return None;
+        }
+        samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        if samples.windows(2).any(|s| s[0].0 == s[1].0) {
+            return None;
+        }
+        Some(Self { samples })
+    }
+
+    /// Read whitespace-separated time, steering, throttle, brake and optional clutch.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut samples = Vec::new();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let mut words = line.split_whitespace();
+            let time = words.next()?.parse().ok()?;
+            let controls = DriverInputs {
+                steering: words.next()?.parse().ok()?,
+                throttle: words.next()?.parse().ok()?,
+                brake: words.next()?.parse().ok()?,
+                clutch: words.next().unwrap_or("0").parse().ok()?,
+            };
+            if words.next().is_some() {
+                return None;
+            }
+            samples.push((time, controls));
+        }
+        Self::new(samples)
+    }
+
+    pub fn sample(&self, time: f64) -> Option<DriverInputs> {
+        if !time.is_finite() {
+            return None;
+        }
+        let i = self.samples.partition_point(|&(t, _)| t <= time);
+        if i == 0 || i == self.samples.len() {
+            return Some(self.samples[i.saturating_sub(1)].1);
+        }
+        let (t0, a) = self.samples[i - 1];
+        let (t1, b) = self.samples[i];
+        let fraction = (time - t0) / (t1 - t0);
+        let lerp = |x: f64, y: f64| x + fraction * (y - x);
+        Some(DriverInputs {
+            steering: lerp(a.steering, b.steering),
+            throttle: lerp(a.throttle, b.throttle),
+            brake: lerp(a.brake, b.brake),
+            clutch: lerp(a.clutch, b.clutch),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Pid {
+    previous: f64,
+    integral: f64,
+}
+
+impl Pid {
+    // Backward difference and trapezoidal integration as in both Chrono controllers.
+    fn advance(&mut self, error: f64, dt: f64, [kp, ki, kd]: [f64; 3]) -> Option<f64> {
+        let derivative = (error - self.previous) / dt;
+        self.integral += (error + self.previous) * dt * 0.5;
+        self.previous = error;
+        let output = kp * error + ki * self.integral + kd * derivative;
+        output.is_finite().then(|| output.clamp(-1., 1.))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct State {
+    time: f64,
+    segment: Option<usize>,
+    throttle: f64,
+    steering: Pid,
+    speed: Pid,
+}
+
+/// PID path follower with Chrono's throttle-to-brake transition and optional
+/// startup hold and ramp. Cloning shares the path and copies the controller state.
+#[derive(Clone, Debug)]
+pub struct PathFollower {
+    path: Arc<BezierCurve>,
+    target_speed: f64,
+    lookahead: f64,
+    steering_gains: [f64; 3],
+    speed_gains: [f64; 3],
+    hold: f64,
+    ramp: f64,
+    state: State,
+}
+
+impl PathFollower {
+    /// Gains are [Kp, Ki, Kd]. The generic vehicle files use a 5 m lookahead
+    /// with [0.5, 0, 0] for steering and [0.4, 0, 0] for speed.
+    pub fn new(
+        path: BezierCurve,
+        target_speed: f64,
+        lookahead: f64,
+        steering_gains: [f64; 3],
+        speed_gains: [f64; 3],
+    ) -> Option<Self> {
+        if !target_speed.is_finite()
+            || !lookahead.is_finite()
+            || lookahead <= 0.
+            || !steering_gains
+                .into_iter()
+                .chain(speed_gains)
+                .all(f64::is_finite)
+        {
+            return None;
+        }
+        Some(Self {
+            path: Arc::new(path),
+            target_speed,
+            lookahead,
+            steering_gains,
+            speed_gains,
+            hold: 0.,
+            ramp: 0.,
+            state: State::default(),
+        })
+    }
+
+    /// Clear PID history and path tracking and restart elapsed time at zero.
+    pub fn reset(&mut self) {
+        self.state = State::default();
+    }
+
+    pub fn set_target_speed(&mut self, speed: f64) -> bool {
+        if !speed.is_finite() {
+            return false;
+        }
+        self.target_speed = speed;
+        true
+    }
+
+    /// Initial full-brake interval followed by a linear throttle and steering ramp.
+    /// Both durations are in seconds and default to zero.
+    pub fn set_startup(&mut self, hold: f64, ramp: f64) -> bool {
+        if !hold.is_finite() || !ramp.is_finite() || hold < 0. || ramp < 0. {
+            return false;
+        }
+        self.hold = hold;
+        self.ramp = ramp;
+        true
+    }
+
+    /// Advance by dt seconds. Yaw is measured counterclockwise from +X in
+    /// radians and forward speed in m/s. Invalid steps leave history unchanged.
+    pub fn advance(
+        &mut self,
+        position: Vec3,
+        yaw: f64,
+        forward_speed: f64,
+        dt: f64,
+    ) -> Option<DriverInputs> {
+        let mut next = self.state;
+        let time = next.time;
+        next.time += dt;
+        if !position.is_finite()
+            || !yaw.is_finite()
+            || !forward_speed.is_finite()
+            || dt <= 0.
+            || !next.time.is_finite()
+        {
+            return None;
+        }
+        if time < self.hold {
+            next.throttle = 0.;
+            self.state = next;
+            return Some(DriverInputs {
+                brake: 1.,
+                ..DriverInputs::default()
+            });
+        }
+
+        let (sin, cos) = yaw.sin_cos();
+        let sentinel = position + Vec3::new(cos, sin, 0.) * self.lookahead;
+        let target = self.path.track_from(next.segment, sentinel)?;
+        next.segment = Some(target.segment);
+        let mut offset = target.position - sentinel;
+        // At an open endpoint the closest point can be far behind the
+        // sentinel. Continue the tangent so along-track distance cannot
+        // dominate the steering command for a tiny lateral error.
+        let start = target.segment == 0 && target.t == 0.;
+        let end = target.segment + 1 == self.path.segment_count() && target.t == 1.;
+        if !self.path.is_closed() && (start || end) {
+            let d = target.derivative;
+            let norm = d.x.hypot(d.y);
+            if norm > 0. {
+                let tangent = Vec3::new(d.x / norm, d.y / norm, 0.);
+                let along = tangent.dot(offset);
+                if (start && along > 0.) || (end && along < 0.) {
+                    offset -= tangent * along;
+                }
+            }
+        }
+        let cross = (sentinel - position).cross(offset).z;
+        if !cross.is_finite() {
+            return None;
+        }
+        let error = if cross == 0. {
+            0.
+        } else {
+            offset.x.hypot(offset.y).copysign(cross)
+        };
+        let steering = next.steering.advance(error, dt, self.steering_gains)?;
+        let speed = next
+            .speed
+            .advance(self.target_speed - forward_speed, dt, self.speed_gains)?;
+
+        // ChClosedLoopDriver first reduces throttle when the previous command
+        // exceeded 0.2. Only the next low-throttle step can engage the brakes.
+        let (throttle, brake) = if self.target_speed * speed > 0. {
+            (speed.abs(), 0.)
+        } else if next.throttle > 0.2 {
+            (1.0 - speed.abs(), 0.)
+        } else {
+            (0., speed.abs())
+        };
+        let alpha = if self.ramp > 0. {
+            ((time - self.hold) / self.ramp).min(1.)
+        } else {
+            1.
+        };
+        next.throttle = throttle * alpha;
+        self.state = next;
+        Some(DriverInputs {
+            steering: steering * alpha,
+            throttle: next.throttle,
+            brake,
+            clutch: 0.,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn follower() -> PathFollower {
+        let path = BezierCurve::new(vec![-Vec3::X * 50., Vec3::X * 50.], false).unwrap();
+        PathFollower::new(path, 10., 5., [0.5, 0., 0.], [0.4, 0., 0.]).unwrap()
+    }
+
+    #[test]
+    fn tiny_offset_beyond_endpoint_does_not_saturate_steering() {
+        let mut d = follower();
+        let command = d.advance(Vec3::new(51., 0.001, 0.), 0., 6., 0.01).unwrap();
+        assert!((command.steering + 0.0005).abs() < 1e-10);
+    }
+
+    #[test]
+    fn recorded_maneuver() {
+        let data = DataDriver::parse(include_str!(
+            "../../data/vehicle/generic/driver/Sample_Maneuver.txt"
+        ))
+        .unwrap();
+        assert_eq!(data.sample(-1.).unwrap(), DriverInputs::default());
+        assert_eq!(
+            data.sample(4.).unwrap(),
+            DriverInputs {
+                steering: 0.25,
+                throttle: 0.45,
+                ..DriverInputs::default()
+            }
+        );
+        assert_eq!(data.sample(10.).unwrap().brake, 1.);
+    }
+
+    #[test]
+    fn unsorted_times_and_optional_clutch() {
+        let data = DataDriver::parse("2 1 0 1 1\n\n0 -1 1 0").unwrap();
+        assert_eq!(
+            data.sample(1.).unwrap(),
+            DriverInputs {
+                steering: 0.,
+                throttle: 0.5,
+                brake: 0.5,
+                clutch: 0.5
+            }
+        );
+        assert!(DataDriver::parse("0 0 0 0\n0 1 1 0").is_none());
+        assert!(DataDriver::parse("0 0 NaN 1").is_none());
+        assert!(DataDriver::parse("").is_none());
+    }
+
+    #[test]
+    fn pid_uses_backward_differences_and_trapezoids() {
+        let mut pid = Pid::default();
+        let gains = [0.1, 0.2, 0.05];
+        let first = pid.advance(1., 0.5, gains).unwrap();
+        let second = pid.advance(0.5, 0.5, gains).unwrap();
+        assert!((first - 0.25).abs() < 1e-14);
+        assert!((second - 0.125).abs() < 1e-14);
+    }
+
+    #[test]
+    fn left_positive_and_throttle_brake_transition() {
+        let mut driver = follower();
+        let u = driver.advance(-Vec3::Y, 0., 5., 0.1).unwrap();
+        assert!((u.steering - 0.5).abs() < 1e-10);
+        assert_eq!((u.throttle, u.brake), (1., 0.));
+        let u = driver.advance(Vec3::Y, 0., 13., 0.1).unwrap();
+        assert!((u.steering + 0.5).abs() < 1e-10);
+        assert_eq!((u.throttle, u.brake), (0., 0.));
+        let u = driver
+            .advance(Vec3::ZERO, std::f64::consts::FRAC_PI_4, 13., 0.1)
+            .unwrap();
+        assert_eq!((u.steering, u.throttle, u.brake), (-1., 0., 1.));
+        // Straight beyond the path end has zero signed steering error.
+        assert_eq!(
+            driver
+                .advance(Vec3::X * 60., 0., 10., 0.1)
+                .unwrap()
+                .steering,
+            0.
+        );
+    }
+
+    #[test]
+    fn startup_reset_and_invalid_step_rollback() {
+        let mut driver = follower();
+        assert!(driver.set_startup(0.5, 1.));
+        let step = |d: &mut PathFollower| d.advance(-Vec3::Y, 0., 0., 0.5).unwrap();
+        assert_eq!(step(&mut driver).brake, 1.);
+        assert_eq!(step(&mut driver).throttle, 0.);
+        let mut checkpoint = driver.clone();
+        assert!(driver.advance(Vec3::ZERO, 0., f64::NAN, 0.5).is_none());
+        let half = step(&mut driver);
+        assert_eq!(half, step(&mut checkpoint));
+        assert_eq!(half.throttle, 0.5);
+        assert!((half.steering - 0.25).abs() < 1e-10);
+        assert_eq!(step(&mut driver).throttle, 1.);
+        driver.reset();
+        assert_eq!(step(&mut driver).brake, 1.);
+    }
+}

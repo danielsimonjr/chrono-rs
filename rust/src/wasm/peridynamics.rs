@@ -1,0 +1,496 @@
+//! One bond network per Wasm instance. All particle and bond data cross the
+//! ABI in the shared f64 buffer. Negative results indicate failure.
+mod fill;
+use super::geometry::DATA;
+use crate::{
+    math::{Quat, Vec3},
+    peridynamics::{
+        Contact, Error, Implicit, LinearElastic, Liquid, Material, Node, Normalization, Obstacle,
+        Springs, System,
+    },
+    physics::Nsc,
+};
+use std::cell::RefCell;
+
+thread_local! {
+    static MODEL: RefCell<Option<System>> = const {RefCell::new(None)};
+}
+
+fn flag(value: f64) -> Option<bool> {
+    match value {
+        0. => Some(false),
+        1. => Some(true),
+        _ => None,
+    }
+}
+
+fn xyz(values: &[f64]) -> Vec3 {
+    Vec3::new(values[0], values[1], values[2])
+}
+
+/// Read [x, y, z, vx, vy, vz, volume, fixed] per node. Install a new
+/// network only after its entire reference bond set has been constructed.
+#[no_mangle]
+pub extern "C" fn peri_new(
+    young: f64,
+    density: f64,
+    horizon: f64,
+    damping: f64,
+    max_stretch: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+) -> i32 {
+    let material = Material {
+        young,
+        density,
+        damping,
+        max_stretch,
+    };
+    create(|nodes| System::new(nodes, material, horizon, Vec3::new(gx, gy, gz)))
+}
+
+/// Use the same node layout as peri_new with a separate final break limit.
+#[no_mangle]
+pub extern "C" fn peri_new_implicit(
+    young: f64,
+    density: f64,
+    horizon: f64,
+    damping: f64,
+    max_stretch: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+    break_stretch: f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> i32 {
+    let material = Material {
+        young,
+        density,
+        damping,
+        max_stretch,
+    };
+    let implicit = Implicit {
+        break_stretch,
+        tolerance,
+        max_iterations,
+    };
+    create(|nodes| System::new_implicit(nodes, material, horizon, Vec3::new(gx, gy, gz), implicit))
+}
+
+/// Use the same node layout as peri_new with a linear elastic material.
+#[no_mangle]
+pub extern "C" fn peri_new_linear(
+    young: f64,
+    density: f64,
+    horizon: f64,
+    poisson: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+) -> i32 {
+    let material = LinearElastic {
+        young,
+        density,
+        poisson,
+    };
+    create(|nodes| System::new_linear(nodes, material, horizon, Vec3::new(gx, gy, gz)))
+}
+
+/// Use the same node layout as peri_new. A limit of -1 disables fracture.
+#[no_mangle]
+pub extern "C" fn peri_new_springs(
+    density: f64,
+    horizon: f64,
+    stiffness: f64,
+    damping: f64,
+    limit: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+) -> i32 {
+    let material = Springs {
+        density,
+        stiffness,
+        damping,
+        max_stretch: (limit != -1.).then_some(limit),
+    };
+    create(|nodes| System::new_springs(nodes, material, horizon, Vec3::new(gx, gy, gz)))
+}
+
+/// Initialize a liquid with the same particle rows as peri_new and no bonds.
+#[no_mangle]
+pub extern "C" fn peri_new_liquid(
+    density: f64,
+    horizon: f64,
+    viscosity: f64,
+    pressure_stiffness: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+) -> i32 {
+    let material = Liquid {
+        density,
+        viscosity,
+        pressure_stiffness,
+    };
+    create(|nodes| System::new_liquid(nodes, material, horizon, Vec3::new(gx, gy, gz)))
+}
+
+fn create(build: impl FnOnce(Vec<Node>) -> Result<System, Error>) -> i32 {
+    let model = DATA.with_borrow(|data| {
+        if data.is_empty() || data.len() > 8 * 100_000 || !data.len().is_multiple_of(8) {
+            return None;
+        }
+        let mut nodes = Vec::new();
+        nodes.try_reserve_exact(data.len() / 8).ok()?;
+        for row in data.as_chunks::<8>().0 {
+            nodes.push(Node {
+                position: xyz(row),
+                velocity: xyz(&row[3..]),
+                volume: row[6],
+                fixed: flag(row[7])?,
+                boundary: false,
+            });
+        }
+        build(nodes).ok()
+    });
+    let Some(model) = model else {
+        return -1;
+    };
+    let count = model.bonds().len() as i32;
+    MODEL.with(|slot| slot.replace(Some(model)));
+    count
+}
+
+/// Write weighted volume, dilatation and elastic energy for each linear node.
+#[no_mangle]
+pub extern "C" fn peri_linear_state() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        node_rows(model.response().fields.iter().map(|field| {
+            [
+                field.weighted_volume,
+                field.dilatation,
+                field.elastic_energy,
+            ]
+        }))
+    })
+}
+
+/// Write density, pressure and current volume for each liquid particle.
+#[no_mangle]
+pub extern "C" fn peri_liquid_state() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        node_rows(
+            model
+                .response()
+                .liquid
+                .iter()
+                .map(|field| [field.density, field.pressure, field.volume]),
+        )
+    })
+}
+
+fn node_rows(rows: impl ExactSizeIterator<Item = [f64; 3]>) -> i32 {
+    if rows.len() == 0 {
+        return -1;
+    }
+    DATA.with_borrow_mut(|out| {
+        let size = 3 * rows.len();
+        if out
+            .try_reserve_exact(size.saturating_sub(out.len()))
+            .is_err()
+        {
+            return -1;
+        }
+        out.clear();
+        for row in rows {
+            out.extend(row);
+        }
+        out.len() as i32
+    })
+}
+
+/// Select normalization by intact bonds (0) or the reference network (1).
+#[no_mangle]
+pub extern "C" fn peri_normalization(mode: u32) -> i32 {
+    let normalization = match mode {
+        0 => Normalization::Intact,
+        1 => Normalization::Reference,
+        _ => return -1,
+    };
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        model.set_normalization(normalization).map_or(-1, |()| 0)
+    })
+}
+
+/// Return translational, rotational, potential, elastic and total energy.
+#[no_mangle]
+pub extern "C" fn peri_energy() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        let Ok(energy) = model.energy() else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                energy.translation,
+                energy.rotation,
+                energy.potential,
+                energy.elastic,
+                energy.total,
+            ]);
+            out.len() as i32
+        })
+    })
+}
+
+/// Supply one boundary flag per node and a common sphere contact material.
+#[no_mangle]
+pub extern "C" fn peri_contact(
+    radius: f64,
+    friction: f64,
+    restitution: f64,
+    bounce_threshold: f64,
+    recovery: f64,
+    max_recovery_speed: f64,
+) -> i32 {
+    let contact = Contact {
+        radius,
+        material: Nsc {
+            friction,
+            restitution,
+            bounce_threshold,
+            recovery,
+            max_recovery_speed,
+        },
+    };
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow(|data| {
+            if data.len() != model.nodes().len() {
+                return -1;
+            }
+            let Some(flags) = data.iter().copied().map(flag).collect::<Option<Vec<_>>>() else {
+                return -1;
+            };
+            model.set_contact(contact, &flags).map_or(-1, |()| 0)
+        })
+    })
+}
+
+/// Replace all obstacles using 12 doubles per record. The first field
+/// selects a moving sphere (0) or a fixed oriented box (1).
+#[no_mangle]
+pub extern "C" fn peri_obstacles() -> i32 {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow(|data| {
+            if data.len() > 12 * 256 || !data.len().is_multiple_of(12) {
+                return -1;
+            }
+            let count = data.len() / 12;
+            let mut obstacles = Vec::with_capacity(count);
+            for row in data.as_chunks::<12>().0 {
+                let position = xyz(&row[1..]);
+                obstacles.push(match row[0] {
+                    0. => Obstacle::Sphere {
+                        position,
+                        velocity: xyz(&row[4..]),
+                        spin: xyz(&row[7..]),
+                        radius: row[10],
+                        mass: row[11],
+                    },
+                    1. if row[11] == 0. => Obstacle::Box {
+                        position,
+                        lengths: xyz(&row[4..]),
+                        rotation: Quat::new(row[7], row[8], row[9], row[10]),
+                    },
+                    _ => return -1,
+                });
+            }
+            model.set_obstacles(obstacles).map_or(-1, |()| count as i32)
+        })
+    })
+}
+
+/// Write current obstacle poses and sphere velocities in input order.
+#[no_mangle]
+pub extern "C" fn peri_obstacle_state() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            if out.try_reserve_exact(12 * model.obstacles().len()).is_err() {
+                return -1;
+            }
+            for obstacle in model.obstacles() {
+                match obstacle {
+                    Obstacle::Sphere {
+                        position,
+                        velocity,
+                        spin,
+                        radius,
+                        mass,
+                    } => {
+                        out.push(0.);
+                        for v in [position, velocity, spin] {
+                            out.extend([v.x, v.y, v.z]);
+                        }
+                        out.extend([*radius, *mass]);
+                    }
+                    Obstacle::Box {
+                        position,
+                        lengths,
+                        rotation,
+                    } => {
+                        out.push(1.);
+                        for v in [position, lengths] {
+                            out.extend([v.x, v.y, v.z]);
+                        }
+                        out.extend([rotation.w, rotation.x, rotation.y, rotation.z, 0.]);
+                    }
+                }
+            }
+            out.len() as i32
+        })
+    })
+}
+
+/// Write [a, b, nx, ny, nz, jx, jy, jz, penetration] per impact.
+#[no_mangle]
+pub extern "C" fn peri_impacts() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            let impacts = model.impacts();
+            let size = 9 * impacts.len();
+            if out
+                .try_reserve_exact(size.saturating_sub(out.len()))
+                .is_err()
+            {
+                return -1;
+            }
+            out.clear();
+            for hit in impacts {
+                let n = hit.normal;
+                let j = hit.impulse;
+                out.extend([
+                    hit.a as f64,
+                    hit.b as f64,
+                    n.x,
+                    n.y,
+                    n.z,
+                    j.x,
+                    j.y,
+                    j.z,
+                    hit.penetration,
+                ]);
+            }
+            out.len() as i32
+        })
+    })
+}
+
+/// Read one external XYZ load per node, or an empty buffer for no loads.
+/// Return the number of bonds broken by this step.
+#[no_mangle]
+pub extern "C" fn peri_step(dt: f64) -> i32 {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow(|data| {
+            if !data.is_empty() && data.len() != 3 * model.nodes().len() {
+                return -1;
+            }
+            let loads: Vec<_> = data.as_chunks::<3>().0.iter().map(|row| xyz(row)).collect();
+            match model.step(dt, &loads) {
+                Ok(count) => count as i32,
+                Err(Error::NonConvergence) => -2,
+                Err(_) => -1,
+            }
+        })
+    })
+}
+
+/// Write time, stored elastic energy and pending fracture count, then
+/// ten values per node and four per bond in the original index order.
+#[no_mangle]
+pub extern "C" fn peri_state() -> i32 {
+    state(false)
+}
+
+/// Append the pending break count to the header and a fracture flag to
+/// each bond row. The node layout remains unchanged.
+#[no_mangle]
+pub extern "C" fn peri_state_implicit() -> i32 {
+    state(true)
+}
+
+fn state(extended: bool) -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        let response = model.response();
+        DATA.with_borrow_mut(|out| {
+            let extra = usize::from(extended);
+            let size = 3 + extra + 10 * model.nodes().len() + (4 + extra) * model.bonds().len();
+            if out
+                .try_reserve_exact(size.saturating_sub(out.len()))
+                .is_err()
+            {
+                return -1;
+            }
+            out.clear();
+            out.extend([
+                model.time(),
+                response.elastic_energy,
+                response.fractures.len() as f64,
+            ]);
+            if extended {
+                out.push(response.breaks.len() as f64);
+            }
+            for (node, force) in model.nodes().iter().zip(response.forces.iter().copied()) {
+                for v in [node.position, node.velocity, force] {
+                    out.extend([v.x, v.y, v.z]);
+                }
+                out.push(u8::from(node.boundary) as f64);
+            }
+            for bond in model.bonds() {
+                out.extend([
+                    bond.a as f64,
+                    bond.b as f64,
+                    bond.rest,
+                    u8::from(bond.broken) as f64,
+                ]);
+                if extended {
+                    out.push(u8::from(bond.fractured) as f64);
+                }
+            }
+            out.len() as i32
+        })
+    })
+}

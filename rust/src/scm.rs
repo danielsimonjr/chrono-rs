@@ -1,0 +1,597 @@
+//! Rigid bodies on a finite Soil Contact Model grid. Local +Z is up.
+//! Use [Grid::with_reference_frame] to orient and place the grid in the world.
+//! Combines the SCM ray and force kernels with the four-connected contact
+//! patches of SCMLoader. Each selected body uses its collision primitive or
+//! a local triangle mesh. Use [SoilMap] for position-dependent parameters.
+//! Enable [Bulldozing] to displace soil into berms next to loaded nodes.
+//!
+//! Configure a flat [Grid] or use [Grid::from_heights], [Grid::from_height_map]
+//! or [Grid::from_mesh] for uneven ground. Call [Grid::add_body] for each participant, then
+//! install it with [crate::physics::System::set_scm]. Each accepted step
+//! updates terrain history and [crate::physics::System::scm_load] together.
+
+mod bulldozing;
+mod checkpoint;
+mod elevation;
+mod mesh;
+mod patch;
+mod primitive;
+mod terrain;
+
+use crate::{
+    math::{Frame, Vec3},
+    physics::{Body, ContactLoad},
+    soil::{Contact, Node, Soil, Stress},
+};
+pub use bulldozing::{Bulldozing, SoilMovement};
+pub use elevation::{HeightMap, Surface, WorldSurface};
+pub use mesh::Mesh;
+use std::{collections::BTreeMap, ops::Range};
+
+const MAX_NODES: usize = 1 << 18;
+const MAX_TESTS: usize = 1 << 24;
+
+/// Soil parameters sampled on the SCM lattice. Each index selects a full
+/// parameter record, starting with zero. Store indices in rows from low to
+/// high Y, with X increasing fastest. Multiple soils can share a contact patch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoilMap {
+    soils: Vec<Soil>,
+    indices: Vec<usize>,
+}
+
+impl SoilMap {
+    /// Accept up to 262,144 soils and 262,144 node indices. Every soil
+    /// must be valid, including records which are currently unused.
+    pub fn new(soils: Vec<Soil>, indices: Vec<usize>) -> Option<Self> {
+        if !(1..=MAX_NODES).contains(&soils.len())
+            || !(1..=MAX_NODES).contains(&indices.len())
+            || !soils.iter().all(Soil::valid)
+            || indices.iter().any(|&i| i >= soils.len())
+        {
+            return None;
+        }
+        Some(Self { soils, indices })
+    }
+
+    pub fn soils(&self) -> &[Soil] {
+        &self.soils
+    }
+
+    pub fn indices(&self) -> &[usize] {
+        &self.indices
+    }
+}
+
+/// Optional contactable material. Blend the material and soil shear stresses
+/// in proportion to the fraction of the nominal patch covered by the material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Material {
+    /// Cohesion in pascals.
+    pub cohesion: f64,
+    /// Friction angle in degrees, from zero up to but excluding 90.
+    pub friction_deg: f64,
+    /// Positive Janosi shear displacement scale in metres.
+    pub janosi: f64,
+    /// Material area fraction in the range `0..=1`.
+    pub area_ratio: f64,
+}
+
+impl Material {
+    fn valid(self) -> bool {
+        self.cohesion.is_finite()
+            && self.cohesion >= 0.
+            && (0.0..90.0).contains(&self.friction_deg)
+            && self.janosi.is_finite()
+            && self.janosi > 0.
+            && (0.0..=1.0).contains(&self.area_ratio)
+    }
+
+    fn blend(self, stress: Stress, displacement: f64) -> f64 {
+        if self.area_ratio == 0. {
+            return stress.shear;
+        }
+        let limit = self.cohesion + stress.pressure * self.friction_deg.to_radians().tan();
+        let shear = limit * -(-displacement / self.janosi).exp_m1();
+        (1. - self.area_ratio) * stress.shear + self.area_ratio * shear
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cell {
+    /// Current terrain-local Z, including sinkage and displaced soil.
+    pub level: f64,
+    /// Persistent plastic and shear history, including after separation.
+    pub history: Node,
+    /// Last step's stresses, including the optional material shear blend.
+    pub stress: Stress,
+    /// Body loading this node on the last successful step, if any.
+    pub body: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Number of nodes with a ray hit, including hits above the surface.
+    pub hits: usize,
+    /// Four-connected components of hit nodes, independent of body ID.
+    pub patches: usize,
+    /// Nodes passing the unilateral contact test.
+    pub active: usize,
+}
+
+#[derive(Clone, Debug)]
+struct Collider {
+    mesh: Option<Mesh>,
+    material: Option<Material>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Hit {
+    body: usize,
+    level: f64,
+    patch: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct State {
+    cells: Vec<Cell>,
+    active: Vec<usize>,
+    loads: Vec<ContactLoad>,
+    stats: Stats,
+}
+
+// Contact history is sparse. Only the optional bulldozing pass needs a
+// second set of levels, because it can move soil outside the footprint.
+pub(crate) struct Trial {
+    updates: Vec<(usize, Cell)>,
+    erosion: Option<bulldozing::Erosion>,
+    loads: Vec<ContactLoad>,
+    stats: Stats,
+}
+
+/// A stationary local XY lattice of up to 262,144 soil nodes. The origin sets
+/// the XY position of node (0, 0) and the reference Z for height offsets.
+/// Columns run along +X, rows along +Y. All distances are metres.
+#[derive(Clone, Debug)]
+pub struct Grid {
+    reference: Frame,
+    origin: Vec3,
+    columns: usize,
+    rows: usize,
+    spacing: f64,
+    soil: Soil,
+    soil_map: Option<SoilMap>,
+    bulldozing: Option<Bulldozing>,
+    movement: Vec<SoilMovement>,
+    erosion_nodes: usize,
+    // Terrain-local starting levels. None preserves Chrono's flat-patch
+    // behavior, which always returns +Z even after a rut has formed.
+    initial: Option<Vec<f64>>,
+    colliders: BTreeMap<usize, Collider>,
+    vertices: usize,
+    triangles: usize,
+    state: State,
+}
+
+impl Grid {
+    pub fn new(
+        origin: Vec3,
+        columns: usize,
+        rows: usize,
+        spacing: f64,
+        soil: Soil,
+    ) -> Option<Self> {
+        let n = columns.checked_mul(rows)?;
+        if !(1..=MAX_NODES).contains(&n)
+            || !soil.valid()
+            || !origin.is_finite()
+            || spacing <= 0.
+            || !(spacing * spacing).is_normal()
+        {
+            return None;
+        }
+        // Each grid line must have a distinct, finite local coordinate.
+        for (base, count) in [(origin.x, columns), (origin.y, rows)] {
+            let mut prev = base;
+            for i in 1..count {
+                let p = base + i as f64 * spacing;
+                if !p.is_finite() || p <= prev {
+                    return None;
+                }
+                prev = p;
+            }
+        }
+        let mut cells = Vec::new();
+        cells.try_reserve_exact(n).ok()?;
+        cells.resize(
+            n,
+            Cell {
+                level: origin.z,
+                ..Cell::default()
+            },
+        );
+        Some(Self {
+            reference: Frame::IDENTITY,
+            origin,
+            columns,
+            rows,
+            spacing,
+            soil,
+            soil_map: None,
+            bulldozing: None,
+            movement: Vec::new(),
+            erosion_nodes: 0,
+            initial: None,
+            colliders: BTreeMap::new(),
+            vertices: 0,
+            triangles: 0,
+            state: State {
+                cells,
+                ..State::default()
+            },
+        })
+    }
+
+    /// Place this terrain in the world, as in SCMTerrain::SetReferenceFrame.
+    /// Grid coordinates, heights and normals remain local. The position must
+    /// be finite and the rotation must be a unit quaternion within 1e-10.
+    /// Moving a previously loaded grid preserves its deformation and clears
+    /// diagnostics that belonged to the previous placement.
+    pub fn with_reference_frame(mut self, frame: Frame) -> Option<Self> {
+        if !frame.position.is_finite()
+            || !frame.rotation.is_finite()
+            || (frame.rotation.norm() - 1.).abs() > 1e-10
+        {
+            return None;
+        }
+        if self.reference != frame {
+            self.reference = frame;
+            let pose = self.placement();
+            for (i, cell) in self.state.cells.iter().enumerate() {
+                let p = self.point(i);
+                for z in [self.initial_level(i), self.reference_level(i), cell.level] {
+                    if !pose.transform_point(Vec3 { z, ..p }).is_finite() {
+                        return None;
+                    }
+                }
+            }
+            self.commit(Trial {
+                updates: Vec::new(),
+                erosion: None,
+                loads: Vec::new(),
+                stats: Stats::default(),
+            });
+        }
+        Some(self)
+    }
+
+    /// Terrain-to-world transform, initially the identity.
+    pub fn reference_frame(&self) -> Frame {
+        self.reference
+    }
+
+    // Preserve the input bits for checkpoint round trips. Use a normalized
+    // quaternion for all geometry, including the inverse transformation.
+    fn placement(&self) -> Frame {
+        Frame::new(self.reference.position, self.reference.rotation)
+    }
+
+    fn local_pose(&self, body: Frame) -> Frame {
+        if self.reference == Frame::IDENTITY {
+            return body;
+        }
+        let frame = self.placement();
+        Frame::new(
+            frame.inverse_transform_point(body.position),
+            frame.rotation.conjugate() * body.rotation,
+        )
+    }
+
+    /// Set the soil for subsequent steps, retaining all node history and
+    /// last-step diagnostics. A map needs exactly one index per node.
+    /// Pass None to return to the original uniform soil.
+    pub fn set_soil_map(&mut self, map: Option<SoilMap>) -> bool {
+        if map
+            .as_ref()
+            .is_some_and(|m| m.indices.len() != self.state.cells.len())
+        {
+            return false;
+        }
+        self.soil_map = map;
+        true
+    }
+
+    pub fn soil_map(&self) -> Option<&SoilMap> {
+        self.soil_map.as_ref()
+    }
+
+    fn node_soil(&self, i: usize) -> &Soil {
+        match &self.soil_map {
+            Some(map) => &map.soils[map.indices[i]],
+            None => &self.soil,
+        }
+    }
+
+    /// Configured parameters before the contact law floors elastic
+    /// stiffness at the Bekker frictional modulus.
+    pub fn soil_at(&self, column: usize, row: usize) -> Option<Soil> {
+        (column < self.columns && row < self.rows)
+            .then(|| *self.node_soil(row * self.columns + column))
+    }
+
+    /// Select a body once. An explicit mesh replaces the body shape for SCM only.
+    /// Its vertices use the center-of-mass frame. Otherwise the rigid body's
+    /// own geometry is evaluated in its collision reference frame.
+    /// Rigid collision masks do not affect this selection. Meshes together
+    /// may contain up to 262,144 vertices and 262,144 triangles per grid.
+    pub fn add_body(
+        &mut self,
+        id: usize,
+        mesh: Option<Mesh>,
+        material: Option<Material>,
+    ) -> Option<()> {
+        if self.colliders.len() >= MAX_NODES
+            || self.colliders.contains_key(&id)
+            || material.is_some_and(|m| !m.valid())
+        {
+            return None;
+        }
+        if let Some(m) = &mesh {
+            let vertices = self.vertices + m.vertices().len();
+            let triangles = self.triangles + m.triangles().len();
+            if vertices > MAX_NODES || triangles > MAX_NODES {
+                return None;
+            }
+            self.vertices = vertices;
+            self.triangles = triangles;
+        }
+        self.colliders.insert(id, Collider { mesh, material });
+        Some(())
+    }
+
+    pub(crate) fn valid_for(&self, bodies: &[Body]) -> bool {
+        // The body surface can change after the grid is installed. Include
+        // implicit surfaces in the same aggregate limits as mesh overrides.
+        let (mut vertices, mut triangles) = (self.vertices, self.triangles);
+        !self.colliders.is_empty()
+            && self.colliders.iter().all(|(&id, collider)| {
+                let Some(body) = bodies.get(id) else {
+                    return false;
+                };
+                if body.validate().is_err() {
+                    return false;
+                }
+                if collider.mesh.is_some() {
+                    return true;
+                }
+                if let Some(mesh) = &body.mesh {
+                    vertices += mesh.vertices().len();
+                    triangles += mesh.faces().len();
+                    vertices <= MAX_NODES && triangles <= MAX_NODES
+                } else {
+                    body.primitive().is_some()
+                }
+            })
+    }
+
+    /// Terrain-local reference position of the first node before loading.
+    pub fn origin(&self) -> Vec3 {
+        self.origin
+    }
+
+    /// Number of columns and rows in this order.
+    pub fn dimensions(&self) -> [usize; 2] {
+        [self.columns, self.rows]
+    }
+
+    /// Horizontal distance between adjacent nodes in metres.
+    pub fn spacing(&self) -> f64 {
+        self.spacing
+    }
+
+    /// Read the committed history and last step's stresses at one node.
+    pub fn node(&self, column: usize, row: usize) -> Option<Cell> {
+        if column >= self.columns || row >= self.rows {
+            return None;
+        }
+        Some(self.state.cells[row * self.columns + column])
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.state.stats
+    }
+
+    pub(crate) fn load(&self, id: usize) -> ContactLoad {
+        self.state.loads.get(id).copied().unwrap_or_default()
+    }
+
+    fn point(&self, i: usize) -> Vec3 {
+        self.origin
+            + Vec3::new(
+                (i % self.columns) as f64 * self.spacing,
+                (i / self.columns) as f64 * self.spacing,
+                0.,
+            )
+    }
+
+    fn range(&self, min: Vec3, max: Vec3) -> Option<[Range<usize>; 2]> {
+        if !min.is_finite() || !max.is_finite() || min.x > max.x || min.y > max.y {
+            return None;
+        }
+        // Round outward so intersections on a projected edge are still
+        // tested. Saturating casts clip endpoints outside the finite grid.
+        let bounds = |lo: f64, hi: f64, base: f64, n: usize| {
+            if hi < base || lo > base + (n - 1) as f64 * self.spacing {
+                return 0..0;
+            }
+            let start = ((lo - base) / self.spacing).floor() as usize;
+            let end = (((hi - base) / self.spacing).ceil() + 1.) as usize;
+            start.min(n)..end.min(n)
+        };
+        Some([
+            bounds(min.x, max.x, self.origin.x, self.columns),
+            bounds(min.y, max.y, self.origin.y, self.rows),
+        ])
+    }
+
+    fn hits(&self, bodies: &[Body]) -> Option<Vec<Option<Hit>>> {
+        let n = self.state.cells.len();
+        let mut hits = vec![None; n];
+        let mut nearest = vec![f64::INFINITY; n];
+        let mut remaining = MAX_TESTS;
+        // Sorted IDs and strict comparisons give ties to the lowest body ID.
+        for (&id, collider) in &self.colliders {
+            let body = bodies.get(id)?;
+            let mut consider = |index: usize, raw: f64, level: f64| {
+                // SCMLoader's default half-metre ray ends 10 cm above
+                // the current surface. Apply mesh margins after choosing
+                // the first intersection along the ray.
+                let top = self.state.cells[index].level + 0.1;
+                if raw >= top - 0.5 && raw <= top && raw < nearest[index] {
+                    nearest[index] = raw;
+                    hits[index] = Some(Hit {
+                        body: id,
+                        level,
+                        patch: usize::MAX,
+                    });
+                }
+            };
+            if let Some(mesh) = &collider.mesh {
+                mesh.rasterize(
+                    self.local_pose(body.frame()),
+                    self,
+                    &mut remaining,
+                    consider,
+                )?;
+            } else if let Some(mesh) = &body.mesh {
+                mesh::rasterize_surface(
+                    mesh.vertices(),
+                    mesh.faces(),
+                    0.,
+                    self.local_pose(body.collision_frame()),
+                    self,
+                    &mut remaining,
+                    consider,
+                )?;
+            } else {
+                primitive::rasterize(body, self, &mut remaining, |i, z| consider(i, z, z))?;
+            }
+        }
+        Some(hits)
+    }
+
+    pub(crate) fn trial(&self, bodies: &mut [Body], dt: f64) -> Option<Trial> {
+        if !self.valid_for(bodies) {
+            return None;
+        }
+        let mut hits = self.hits(bodies)?;
+        let patches = patch::cluster(&mut hits, self.columns, self.spacing)?;
+        let mut stats = Stats {
+            patches: patches.len(),
+            ..Stats::default()
+        };
+        let mut loads = vec![ContactLoad::default(); bodies.len()];
+        let mut updates = Vec::new();
+        let placement = self.placement();
+        for (i, hit) in hits.iter().enumerate() {
+            let Some(hit) = hit else { continue };
+            stats.hits += 1;
+            let mut cell = self.state.cells[i];
+            // Project the vertical hit offset onto the undeformed surface
+            // normal. The evolving surface determines the next ray origin.
+            let normal = self.normal(i, true)?;
+            let sinkage = normal.z * (self.reference_level(i) - hit.level);
+            if !sinkage.is_finite() {
+                return None;
+            }
+            if sinkage < 0. || sinkage < cell.history.plastic_sinkage {
+                continue;
+            }
+            // Chrono takes the velocity and moment arm at the OLD level.
+            let body = &bodies[hit.body];
+            let point = Vec3 {
+                z: cell.level,
+                ..self.point(i)
+            };
+            // Subtract in local coordinates before rotating to avoid adding
+            // the world translation to a short lever arm. Rigid velocities,
+            // normals used for slip, forces and moments are world vectors.
+            let (arm, normal) = if self.reference == Frame::IDENTITY {
+                (point - body.position, normal)
+            } else {
+                let local = placement.inverse_transform_point(body.position);
+                (
+                    placement.rotation.rotate(point - local),
+                    placement.rotation.rotate(normal).normalized(),
+                )
+            };
+            let v = body.velocity + body.angular_velocity.cross(arm);
+            let (normal_speed, slip, tangent) = elevation::velocities(normal, v);
+            let patch = patches[hit.patch];
+            let contact = Contact {
+                sinkage,
+                normal_speed,
+                slip_speed: slip,
+                patch_area: patch.area,
+                patch_perimeter: patch.perimeter,
+            };
+            // SCMLoader selects the soil after grouping connected hits.
+            // Neighbors across a soil boundary still share the patch width.
+            let mut stress = cell.history.step(self.node_soil(i), contact, dt).ok()?;
+            if let Some(m) = self.colliders[&hit.body].material {
+                stress.shear = m.blend(stress, cell.history.shear_displacement);
+                if !stress.shear.is_finite() {
+                    return None;
+                }
+            }
+            let force =
+                (normal * stress.pressure + tangent * stress.shear) * (self.spacing * self.spacing);
+            loads[hit.body].add(force, arm);
+            cell.body = Some(hit.body);
+            cell.level = hit.level;
+            cell.stress = stress;
+            updates.push((i, cell));
+        }
+        for &id in self.colliders.keys() {
+            let load = loads[id];
+            if !load.force.is_finite() || !load.torque.is_finite() {
+                return None;
+            }
+            bodies[id].apply_force(load.force);
+            bodies[id].apply_torque(load.torque);
+        }
+        stats.active = updates.len();
+        // Even with no load, lifting a collider can release stored material.
+        let erosion = match self.bulldozing {
+            Some(_)
+                if !updates.iter().any(|(_, cell)| cell.stress.pressure > 0.)
+                    && !self.movement.iter().any(|m| m.remainder > 0.) =>
+            {
+                None
+            }
+            Some(settings) => Some(settings.erode(self, &hits, &updates, stats.patches, dt)?),
+            None => None,
+        };
+        Some(Trial {
+            updates,
+            erosion,
+            loads,
+            stats,
+        })
+    }
+
+    pub(crate) fn commit(&mut self, trial: Trial) {
+        for i in self.state.active.drain(..) {
+            let cell = &mut self.state.cells[i];
+            cell.stress = Stress::default();
+            cell.body = None;
+        }
+        for (i, cell) in trial.updates {
+            self.state.cells[i] = cell;
+            self.state.active.push(i);
+        }
+        self.erosion_nodes = trial.erosion.map_or(0, |erosion| erosion.commit(self));
+        self.state.loads = trial.loads;
+        self.state.stats = trial.stats;
+    }
+}

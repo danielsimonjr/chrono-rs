@@ -1,0 +1,374 @@
+//! Shared collision detection for the rigid-body contact models.
+
+use super::{Body, Error};
+use crate::broadphase::Sweep;
+use crate::geometry::{Contact, MeshContactOptions, Primitive, Sphere};
+use crate::math::{Frame, Vec3};
+
+/// How rigid mesh–primitive contacts are grouped. This does not change
+/// mesh–mesh or primitive–primitive contacts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MeshContactMode {
+    /// Use per-triangle contacts for coupled BB with NSC and patches otherwise.
+    #[default]
+    Auto,
+    /// Merge shared supports and reduce coplanar patches.
+    Patch,
+    /// Test independent triangle children with Chrono's 0.1 m effective radius.
+    PerTriangle,
+}
+
+/// Resultant rigid contact load in world axes over one accepted step.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContactLoad {
+    /// Total force in newtons, including sliding or static friction.
+    pub force: Vec3,
+    /// Moment in N·m about the center of mass at the start of the step.
+    pub torque: Vec3,
+}
+
+impl ContactLoad {
+    pub(crate) fn add(&mut self, force: Vec3, arm: Vec3) {
+        self.force += force;
+        self.torque += arm.cross(force);
+    }
+}
+
+/// Body IDs are ordered to match the witness points and A-to-B normal.
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub a: usize,
+    pub b: usize,
+    pub contact: Contact,
+}
+
+impl Body {
+    pub(crate) fn active_envelope(&self, nsc: bool) -> f64 {
+        if nsc {
+            self.collision_envelope
+        } else {
+            0.
+        }
+    }
+
+    // A sphere centered at the COM needs no rotation for each neighbor.
+    pub(crate) fn primitive(&self) -> Option<(Primitive, Frame)> {
+        let shape = if let Some(s) = self.cuboid {
+            Primitive::Cuboid(s)
+        } else if let Some(s) = self.capsule {
+            Primitive::Capsule(s)
+        } else if let Some(s) = self.cylinder {
+            Primitive::Cylinder(s)
+        } else {
+            let sphere = Primitive::Sphere(Sphere::new(self.radius)?);
+            if self.reference_to_com.position == Vec3::ZERO {
+                return Some((
+                    sphere,
+                    Frame {
+                        position: self.position,
+                        ..Frame::IDENTITY
+                    },
+                ));
+            }
+            sphere
+        };
+        Some((shape, self.collision_frame()))
+    }
+}
+
+// Undo the collision-only offsets, leaving physical sweep radii intact.
+fn physical(mut c: Contact, a: f64, b: f64) -> Contact {
+    if a > 0. || b > 0. {
+        c.point_a -= c.normal * a;
+        c.point_b += c.normal * b;
+        c.depth += a + b;
+    }
+    c
+}
+
+/// Preserve sweep order between pairs and narrow-phase order within a manifold.
+pub(super) fn detect(
+    sweep: &mut Sweep,
+    bodies: &[Body],
+    hits: &mut Vec<Hit>,
+    solver: Option<crate::joints::Solver>,
+    mesh_mode: MeshContactMode,
+) -> Result<(), Error> {
+    let nsc = solver.is_some();
+    let bullet = solver == Some(crate::joints::Solver::BarzilaiBorweinContact);
+    let per_triangle = match mesh_mode {
+        MeshContactMode::Auto => bullet,
+        MeshContactMode::Patch => false,
+        MeshContactMode::PerTriangle => true,
+    };
+    hits.clear();
+    // Limit narrow-phase mesh work even if many bodies share one surface.
+    let mut remaining = 1usize << 24;
+    for &(i, j) in sweep
+        .try_candidates(bodies, nsc, bullet, per_triangle)
+        .ok_or(Error::InvalidBody)?
+    {
+        let envelope = |id: usize| bodies[id].active_envelope(nsc);
+        let total = envelope(i) + envelope(j);
+        if !total.is_finite() {
+            return Err(Error::InvalidBody);
+        }
+        if bodies[i].mesh.is_some() || bodies[j].mesh.is_some() {
+            let (a, b) = if bodies[i].mesh.is_some() {
+                (i, j)
+            } else {
+                (j, i)
+            };
+            let mesh = bodies[a].mesh.as_ref().ok_or(Error::InvalidBody)?;
+            if let Some(other) = &bodies[b].mesh {
+                let (first, second) = (&bodies[a], &bodies[b]);
+                if total == 0. && first.mesh_sweep_radius == 0. && second.mesh_sweep_radius == 0. {
+                    continue;
+                }
+                let contacts = mesh
+                    .mesh_contacts_with_budget(
+                        first.collision_frame(),
+                        other,
+                        second.collision_frame(),
+                        first.mesh_sweep_radius + envelope(a),
+                        second.mesh_sweep_radius + envelope(b),
+                        &mut remaining,
+                    )
+                    .ok_or(Error::InvalidBody)?;
+                hits.extend(contacts.into_iter().map(|contact| Hit {
+                    a,
+                    b,
+                    contact: physical(contact, envelope(a), envelope(b)),
+                }));
+                continue;
+            }
+            remaining = remaining
+                .checked_sub(mesh.faces().len() + mesh.vertices().len())
+                .ok_or(Error::InvalidBody)?;
+            let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
+            let frame = bodies[a].collision_frame();
+            let sweep = bodies[a].mesh_sweep_radius;
+            // cbtCollisionDispatcher takes the smaller of the two
+            // cbtCollisionShape contact breaking thresholds.
+            let threshold = |radius: f64| {
+                per_triangle.then(|| 0.3 * (sweep + envelope(a)).min(radius + envelope(b)))
+            };
+            let contacts = match shape {
+                Primitive::Sphere(s) => mesh.sphere_query(
+                    frame,
+                    other.position,
+                    s.radius(),
+                    sweep,
+                    total,
+                    threshold(s.radius()),
+                ),
+                Primitive::Capsule(c) => mesh.capsule_query(
+                    frame,
+                    other,
+                    c,
+                    sweep,
+                    total,
+                    threshold(c.radius()).map(|extra| (extra, a < b)),
+                ),
+                Primitive::Cuboid(c) => mesh.box_query(
+                    frame,
+                    other,
+                    c,
+                    MeshContactOptions {
+                        sweep,
+                        rounding: bodies[b].mesh_box_margin,
+                        mesh_envelope: envelope(a),
+                        primitive_envelope: envelope(b),
+                        mesh_first: per_triangle.then_some(a < b),
+                    },
+                ),
+                Primitive::Cylinder(c) => mesh.cylinder_query(
+                    frame,
+                    other,
+                    c,
+                    MeshContactOptions {
+                        sweep,
+                        rounding: bodies[b].mesh_cylinder_margin,
+                        mesh_envelope: envelope(a),
+                        primitive_envelope: envelope(b),
+                        mesh_first: per_triangle.then_some(a < b),
+                    },
+                ),
+            }
+            .ok_or(Error::InvalidBody)?;
+            // A Bullet manifold may retain separated witnesses. Smooth
+            // force laws only accept actual overlap, even at a seam.
+            hits.extend(
+                contacts
+                    .into_iter()
+                    .filter(|contact| nsc || contact.depth < 0.)
+                    .map(|contact| Hit { a, b, contact }),
+            );
+            continue;
+        }
+        // Cylinder, box, capsule, sphere. For two cylinders or two boxes,
+        // use the lower ID first. Preserve the historic sweep order otherwise.
+        let (i, j) = if bodies[j].cylinder.is_some()
+            || (bodies[i].cylinder.is_none() && bodies[j].cuboid.is_some())
+            || (bodies[i].radius > 0. && bodies[j].capsule.is_some())
+        {
+            (j, i)
+        } else {
+            (i, j)
+        };
+        let (a, b) = (&bodies[i], &bodies[j]);
+        let (Some((first, fa)), Some((second, fb))) = (a.primitive(), b.primitive()) else {
+            continue;
+        };
+        if let Primitive::Sphere(sphere) = second {
+            if let Some(contact) = first.sphere_with_margin(fa, sphere, fb, total, bullet) {
+                hits.push(Hit {
+                    a: i,
+                    b: j,
+                    contact,
+                });
+            }
+            continue;
+        }
+        let first = first.expanded(envelope(i)).ok_or(Error::InvalidBody)?;
+        let second = second.expanded(envelope(j)).ok_or(Error::InvalidBody)?;
+        first.contacts(fa, second, fb, &mut |contact| {
+            hits.push(Hit {
+                a: i,
+                b: j,
+                contact: physical(contact, envelope(i), envelope(j)),
+            });
+        });
+    }
+    if nsc
+        && hits.iter().any(|hit| {
+            let c = hit.contact;
+            !c.point_a.is_finite() || !c.point_b.is_finite() || !c.depth.is_finite()
+        })
+    {
+        return Err(Error::InvalidBody);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+
+    fn ball(position: Vec3) -> Body {
+        let mut b = Body::new(1., position).unwrap();
+        b.radius = 1.;
+        b
+    }
+
+    fn block(position: Vec3) -> Body {
+        Body::cuboid(1., position, Vec3::new(2., 2., 2.)).unwrap()
+    }
+
+    fn capsule(position: Vec3) -> Body {
+        Body::capsule(1., position, 1., 1.).unwrap()
+    }
+
+    fn cylinder(position: Vec3) -> Body {
+        Body::cylinder(1., position, 1., 1.).unwrap()
+    }
+
+    #[test]
+    fn cylinder_dimensions_and_exclusive_shape_checks() {
+        use crate::physics::System;
+        for (mass, radius, height) in [(0., 1., 1.), (1., 0., 1.), (1., 1., 0.), (1., f64::MAX, 1.)]
+        {
+            assert!(Body::cylinder(mass, Vec3::ZERO, radius, height).is_err());
+        }
+        let mut world = System::default();
+        let id = world.add_body(cylinder(Vec3::ZERO));
+        for mut b in [ball(Vec3::X), block(Vec3::X), capsule(Vec3::X)] {
+            b.cylinder = world.bodies()[id].cylinder;
+            *world.body_mut(id).unwrap() = b;
+            assert!(world.contacts().is_err());
+            assert!(world.checkpoint().is_none());
+            assert!(world.step(0.01).is_err());
+            assert_eq!(world.time(), 0.);
+        }
+    }
+
+    #[test]
+    fn mixed_contacts_keep_shape_orientation_in_either_insertion_order() {
+        let mut sweep = Sweep::default();
+        let mut hits = Vec::new();
+        let offset = Vec3::X * 1.75;
+        for [a, b] in [
+            [block(Vec3::ZERO), ball(offset)],
+            [capsule(Vec3::ZERO), ball(offset)],
+            [block(Vec3::ZERO), capsule(offset)],
+            [cylinder(Vec3::ZERO), ball(offset)],
+            [cylinder(Vec3::ZERO), block(offset)],
+            [cylinder(Vec3::ZERO), capsule(offset)],
+        ] {
+            for bodies in [[a.clone(), b.clone()], [b, a]] {
+                detect(&mut sweep, &bodies, &mut hits, None, MeshContactMode::Auto).unwrap();
+                assert!(!hits.is_empty());
+                for hit in &hits {
+                    assert_eq!(bodies[hit.a].position, Vec3::ZERO);
+                    assert_eq!(bodies[hit.b].position, offset);
+                    assert_eq!(hit.contact.normal, Vec3::X);
+                    assert_eq!(hit.contact.depth, -0.25);
+                    assert_eq!(hit.contact.point_a.x, 1.);
+                    assert_eq!(hit.contact.point_b.x, 0.75);
+                }
+            }
+        }
+        detect(&mut sweep, &[], &mut hits, None, MeshContactMode::Auto).unwrap();
+        assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn ordered_pairs_and_box_manifold_match_direct_query() {
+        let bodies = [
+            ball(Vec3::ZERO),
+            ball(Vec3::X),
+            ball(Vec3::Y),
+            block(Vec3::Z * 6.),
+            block(Vec3::Z * 7.5),
+            capsule(Vec3::Z * 13.),
+            capsule(Vec3::Z * 15.5),
+        ];
+        let mut hits = Vec::new();
+        detect(
+            &mut Sweep::default(),
+            &bodies,
+            &mut hits,
+            None,
+            MeshContactMode::Auto,
+        )
+        .unwrap();
+        let ids: Vec<_> = hits.iter().map(|h| (h.a, h.b)).collect();
+        assert_eq!(
+            ids,
+            [
+                (1, 0),
+                (2, 0),
+                (2, 1),
+                (3, 4),
+                (3, 4),
+                (3, 4),
+                (3, 4),
+                (6, 5)
+            ]
+        );
+        let (a, b) = (&bodies[3], &bodies[4]);
+        let expected = a
+            .cuboid
+            .unwrap()
+            .contact_cuboid(a.frame(), b.cuboid.unwrap(), b.frame());
+        assert_eq!(
+            hits[3..7].iter().map(|h| h.contact).collect::<Vec<_>>(),
+            expected
+        );
+        for hit in hits {
+            let delta = bodies[hit.b].position - bodies[hit.a].position;
+            assert!(hit.contact.normal.dot(delta) > 0.);
+        }
+    }
+}

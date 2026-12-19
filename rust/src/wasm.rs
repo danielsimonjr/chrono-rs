@@ -1,0 +1,413 @@
+//! One isolated system per WebAssembly instance. Only numbers cross the ABI.
+use crate::{
+    functions,
+    geometry::CollisionMesh,
+    joints::{Joint, Mode},
+    math::Vec3,
+    physics::{Body, MeshContactMode, System},
+};
+use std::cell::RefCell;
+
+thread_local! {
+    static WORLD: RefCell<System> = RefCell::new(System::default());
+}
+
+#[no_mangle]
+pub extern "C" fn reset(x: f64, y: f64, z: f64) -> bool {
+    let gravity = Vec3::new(x, y, z);
+    if !gravity.is_finite() {
+        return false;
+    }
+    WORLD.with(|w| w.replace(System::new(gravity)));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn time() -> f64 {
+    WORLD.with_borrow(System::time)
+}
+
+#[no_mangle]
+pub extern "C" fn add_body(mass: f64, x: f64, y: f64, z: f64, fixed: bool, radius: f64) -> i32 {
+    let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
+        return -1;
+    };
+    if radius < 0.0 || !radius.is_finite() {
+        return -1;
+    }
+    body.fixed = fixed;
+    body.radius = radius;
+    WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
+
+#[no_mangle]
+pub extern "C" fn state(id: usize, index: usize) -> f64 {
+    WORLD.with_borrow(|w| {
+        let Some(b) = w.body(id) else { return f64::NAN };
+        let (p, v, q, r) = (b.position, b.velocity, b.orientation, b.angular_velocity);
+        [
+            p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, r.x, r.y, r.z,
+        ]
+        .get(index)
+        .copied()
+        .unwrap_or(f64::NAN)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_vector(id: usize, kind: u32, x: f64, y: f64, z: f64) -> bool {
+    let v = Vec3::new(x, y, z);
+    if !v.is_finite() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|w| {
+        let Some(b) = w.body_mut(id) else {
+            return false;
+        };
+        match kind {
+            0 => b.velocity = v,
+            1 => b.angular_velocity = v,
+            2 => b.apply_force(v),
+            3 => b.apply_torque(v),
+            5 => b.clear_loads(),
+            4 if x > 0.0 && y > 0.0 && z > 0.0 => b.inertia = v,
+            6 => b.acceleration = v,
+            7 => b.angular_acceleration = v,
+            _ => return false,
+        }
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_speed_limits(id: usize, enabled: u32, linear: f64, angular: f64) -> bool {
+    // A positive limit rounded to zero would stop that motion entirely.
+    let valid = |v: f64| v == 0.0 || ((v as f32).is_finite() && v as f32 > 0.0);
+    if enabled > 1 || !valid(linear) || !valid(angular) {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.limit_speed = enabled != 0;
+        body.max_linear_speed = linear as f32;
+        body.max_angular_speed = angular as f32;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn speed_limits(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        geometry::DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                f64::from(body.limit_speed),
+                f64::from(body.max_linear_speed),
+                f64::from(body.max_angular_speed),
+            ]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn clamp_speed(id: usize) -> bool {
+    WORLD.with_borrow_mut(|world| world.body_mut(id).is_some_and(Body::clamp_speed))
+}
+
+#[no_mangle]
+pub extern "C" fn set_use_gyro_torque(id: usize, enabled: u32) -> bool {
+    if enabled > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.use_gyro_torque = enabled != 0;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn uses_gyro_torque(id: usize) -> i32 {
+    WORLD.with_borrow(|world| world.body(id).map_or(-1, |b| i32::from(b.use_gyro_torque)))
+}
+
+#[no_mangle]
+pub extern "C" fn spring(a: usize, b: usize, length: f64, k: f64, d: f64) -> bool {
+    WORLD.with_borrow_mut(|w| w.add_spring(a, b, length, k, d).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn distance(a: usize, b: usize, length: f64, kind: u32) -> bool {
+    let mode = match kind {
+        0 => Mode::Rod,
+        1 => Mode::MaxDistance,
+        2 => Mode::MinDistance,
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(|w| {
+        if a == b
+            || w.body(a).is_none()
+            || w.body(b).is_none()
+            || !length.is_finite()
+            || length <= 0.0
+        {
+            return false;
+        }
+        w.joints.push(Joint::Distance { a, b, length, mode });
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn guide(body: usize, x: f64, y: f64, z: f64) -> bool {
+    let axis = Vec3::new(x, y, z);
+    WORLD.with_borrow_mut(|w| {
+        let Some(b) = w.body(body) else { return false };
+        if b.fixed || !axis.norm().is_finite() || axis.norm() == 0.0 {
+            return false;
+        }
+        let origin = b.position;
+        w.joints.push(Joint::Guide { body, origin, axis });
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn step(dt: f64) -> bool {
+    WORLD.with_borrow_mut(|w| w.step(dt).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn sine(
+    x: f64,
+    amplitude: f64,
+    hz: f64,
+    phase: f64,
+    shift: f64,
+    order: usize,
+) -> f64 {
+    functions::sine(x, amplitude, hz, phase, shift)
+        .get(order)
+        .copied()
+        .unwrap_or(f64::NAN)
+}
+
+mod antiroll;
+mod assembly;
+mod axle;
+mod beam;
+mod brake;
+mod chassis;
+mod checkpoint;
+mod controller;
+mod coupled;
+mod double;
+mod emitter;
+mod fluid;
+mod geometry;
+mod hmmwv;
+mod hydraulic;
+mod image;
+mod independent;
+mod linear;
+mod loads;
+mod mesh;
+mod mesh_io;
+mod models;
+mod nonlinear;
+mod peridynamics;
+mod plasticity;
+mod points;
+mod powertrain;
+mod semi;
+mod shell;
+mod thermal;
+mod three;
+
+#[no_mangle]
+pub extern "C" fn colormap(id: usize, x: f64) -> u32 {
+    crate::color::Colormap::ALL
+        .get(id)
+        .map_or(0, |m| m.sample(x).rgb24())
+}
+
+#[no_mangle]
+pub extern "C" fn add_box(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+) -> i32 {
+    let Ok(mut b) = Body::cuboid(mass, Vec3::new(x, y, z), Vec3::new(lx, ly, lz)) else {
+        return -1;
+    };
+    b.fixed = fixed;
+    WORLD.with_borrow_mut(|w| w.add_body(b) as i32)
+}
+
+#[no_mangle]
+pub extern "C" fn add_capsule(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    radius: f64,
+    height: f64,
+) -> i32 {
+    let Ok(mut body) = Body::capsule(mass, Vec3::new(x, y, z), radius, height) else {
+        return -1;
+    };
+    body.fixed = fixed;
+    WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
+
+/// A flat-ended cylinder, centered at the body origin and aligned with local Z.
+#[no_mangle]
+pub extern "C" fn add_cylinder(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    radius: f64,
+    height: f64,
+) -> i32 {
+    let Ok(mut body) = Body::cylinder(mass, Vec3::new(x, y, z), radius, height) else {
+        return -1;
+    };
+    body.fixed = fixed;
+    WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
+
+/// Body-local vertex positions followed by zero-based triangle indices in DATA.
+/// Arbitrary open surfaces require independent principal moments of inertia.
+#[no_mangle]
+pub extern "C" fn add_mesh_body(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    ix: f64,
+    iy: f64,
+    iz: f64,
+    nv: usize,
+    nt: usize,
+) -> i32 {
+    add_mesh_body_with_sweep(mass, x, y, z, fixed, ix, iy, iz, nv, nt, 0.)
+}
+
+/// The sweep radius applies to contacts with spheres, boxes, capsules, cylinders and other triangle meshes.
+/// Keep the original entry point for clients that supply no radius.
+#[no_mangle]
+pub extern "C" fn add_mesh_body_with_sweep(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    ix: f64,
+    iy: f64,
+    iz: f64,
+    nv: usize,
+    nt: usize,
+    sweep_radius: f64,
+) -> i32 {
+    let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
+        return -1;
+    };
+    let Some(mesh) = geometry::DATA.with_borrow(|values| {
+        let mut data = values.as_slice();
+        let surface = geometry::read_surface(&mut data, nv, nt, CollisionMesh::MAX_ELEMENTS)?;
+        if !data.is_empty() {
+            return None;
+        }
+        CollisionMesh::new(surface)
+    }) else {
+        return -1;
+    };
+    body.mesh = Some(mesh);
+    body.mesh_sweep_radius = sweep_radius;
+    body.fixed = fixed;
+    body.inertia = Vec3::new(ix, iy, iz);
+    if body.validate().is_err() {
+        return -1;
+    }
+    WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
+
+mod dem;
+mod driveline;
+mod driving;
+mod scm;
+mod sensors;
+mod shaft_powertrain;
+mod shafts;
+mod steering;
+mod urdf;
+mod wheel;
+mod wheeled;
+
+#[no_mangle]
+pub extern "C" fn set_mesh_contact_mode(mode: u32) -> bool {
+    let mode = match mode {
+        0 => MeshContactMode::Auto,
+        1 => MeshContactMode::Patch,
+        2 => MeshContactMode::PerTriangle,
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(|world| world.mesh_contact_mode = mode);
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_contact_mode() -> u32 {
+    WORLD.with_borrow(|world| match world.mesh_contact_mode {
+        MeshContactMode::Auto => 0,
+        MeshContactMode::Patch => 1,
+        MeshContactMode::PerTriangle => 2,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_bb_contact_solver() {
+    WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::BarzilaiBorweinContact);
+}
+
+#[no_mangle]
+pub extern "C" fn set_solver(bb: bool) {
+    use crate::joints::Solver;
+    WORLD.with_borrow_mut(|s| {
+        s.joint_solver = if bb {
+            Solver::BarzilaiBorwein
+        } else {
+            Solver::Psor
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn orientation(id: usize, w: f64, x: f64, y: f64, z: f64) -> bool {
+    let q = crate::math::Quat::new(w, x, y, z);
+    if !q.norm().is_finite() || q.norm() < f64::MIN_POSITIVE {
+        return false;
+    }
+    WORLD.with_borrow_mut(|s| {
+        let Some(b) = s.body_mut(id) else {
+            return false;
+        };
+        b.orientation = q.normalized();
+        true
+    })
+}

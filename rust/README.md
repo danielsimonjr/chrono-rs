@@ -1,0 +1,3078 @@
+# Chrono in Rust and WebAssembly
+
+This experimental port runs the same Rust simulation on native platforms and in a browser or Node.js. It builds without third-party Rust dependencies, CUDA, CMake, a C++ compiler or a JavaScript build step. Existing CMake builds and bindings are unchanged.
+
+## Build and verify
+
+To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the [Rust and WebAssembly workflow](https://github.com/danielsimonjr/chrono_rs/actions/workflows/rust.yml). Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. Choose `chrono-wasm-runtime` for the [JavaScript API](#javascript-users) alone or `chrono-wasm` for the API with the browser viewer, examples and sample data.
+
+On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, height maps, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
+
+From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test --locked
+sh rust/package.sh --runtime
+sh rust/check-wasm.sh dist-runtime
+cargo doc --no-deps
+```
+
+The Wasm checks run the runtime smoke test and the JavaScript suites against the module in the specified package. This works with a custom `CARGO_TARGET_DIR`. To run one suite, pass that module directly, for example `node rust/tests/scm_bulldozing.mjs dist-runtime/chrono_rs.wasm`.
+
+The build embeds the original palette CSV files in `data/colormaps` and HMMWV component files in `data/vehicle/hmmwv`. Native tests read the cube, beam, plate, torus, tire, terrain and vehicle path fixtures under `data`. Keep the repository layout when building from source.
+
+## Browser viewer
+
+Serve the extracted package with `python3 -m http.server 3000 --bind 127.0.0.1` and open [the viewer](http://127.0.0.1:3000/). The standalone viewer uses WebGL 2 to draw a 512-triangle shell simulated by Rust in WebAssembly. It opens paused at 0.220 s. Reset returns to the undeformed panel. Drag or use arrow keys to orbit. Play advances three 1 ms steps per display frame, so simulation time can differ from wall time.
+
+Build the standalone package from the repository root with the Wasm target installed. The script compiles the module, creates a native checkpoint and copies the viewer, examples, license and data files into the selected directory.
+
+```sh
+sh rust/package.sh dist
+```
+
+With Playwright and Chromium installed, run `node rust/tests/viewer.cjs dist` to check the viewer. Set `CHROMIUM_PATH` to use a system Chromium. The test serves files through Playwright routing without starting a public server.
+
+## JavaScript users
+
+Extract the `chrono-wasm-runtime` artifact into your application, or build it from the workspace root with the Wasm target installed. The optional output directory defaults to `dist-runtime`. Use a fresh directory to keep the deployment separate from examples and data.
+
+```sh
+sh rust/package.sh --runtime dist-runtime
+node rust/tests/runtime.mjs dist-runtime
+```
+
+Deploy the eight files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs`. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+
+With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
+
+Serve the directory over HTTP. In an ES module in the same directory, run
+
+```js
+import { createSystem } from "./chrono.mjs";
+const response = await fetch(new URL("./chrono_rs.wasm", import.meta.url));
+if (!response.ok) throw new Error(response.statusText);
+const system = await createSystem(await response.arrayBuffer(), [0, -9.81, 0]);
+const anchor = system.addBody({ fixed: true });
+const bob = system.addBody({ mass: 2, position: [0, -1, 0] });
+system.addSpring(anchor, bob, 1, 100, 4);
+for (let i = 0; i < 1000; i++) system.step(0.001);
+console.log(system.time, system.state(bob).position);
+```
+
+Each call to `createSystem` instantiates an independent world. A compiled `WebAssembly.Module` can be shared. Node.js can pass the result of `readFile` directly. Body indices start at zero and are reused after `reset(gravity)`. Discard old indices on reset.
+
+- `addBody({ mass, position, fixed, radius })` defaults to a unit mass at the origin with collision disabled. A positive radius enables sphere contacts. Use `box: [lengthX, lengthY, lengthZ]` instead for a centered cuboid with solid inertia. Box contact supports oriented boxes and external spheres, excluding spheres whose centers are embedded in the box. Sphere inertia defaults to unit principal moments independently of radius.
+- `setOrientation(id, [w, x, y, z])` normalizes the quaternion. Select projected Barzilai–Borwein with `setJointSolver("bb")` or use the default `"psor"`.
+- `state(id)` returns position, velocity, orientation in scalar-first quaternion order and angularVelocity. Use `setVelocity`, `setAngularVelocity` and `setInertia` with three-component arrays.
+- `setSpeedLimits(id, { enabled: true, linear: 2, angular: 3 })` limits the magnitudes of linear velocity in m/s and angular velocity in rad/s. `speedLimits(id)` returns all three settings. New bodies have limits disabled. Calling the setter enables them by default and replaces omitted thresholds with 0.5 m/s and 2π rad/s. Limits must be finite, nonnegative and representable at single precision. Zero stops the corresponding stored motion.
+- Call `clampSpeed(id)` to apply enabled limits immediately. Otherwise a step limits incoming velocities before computing loads and caps outgoing velocities after advancing the pose. Acceleration and constraints can therefore produce a displacement larger than the speed limit times the time step. Limits can remove energy and alter joint motion.
+- `setUseGyroTorque(id, false)` disables the gyroscopic term in Euler’s equations. Applied torques remain active. `usesGyroTorque(id)` defaults to true. Rust exposes `Body::clamp_speed()` and the fields `limit_speed`, `max_linear_speed`, `max_angular_speed` and `use_gyro_torque`. Checkpoints preserve these choices even when limits are disabled.
+- `applyForce(id, vector)` and `applyTorque(id, vector)` accumulate world-space loads until the next successful step or `clearLoads(id)`.
+- `addSpring(a, b, restLength, stiffness, damping)` connects centers. Spring constructors return an ID. Read `springState(id)` for length (m), extension velocity (m/s) and force (N, positive in compression). `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addDistanceAt(a, b, pointA, pointB, length, mode)` takes two world points at assembly and keeps each anchor fixed in its own body frame. `addGuide(id, axis)` constrains translation along a line through the current center.
+- `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
+- Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
+
+### Persistent force and torque accumulators
+
+Give each load source its own slot on the body. For example, apply a 10 N force along local X at a point 0.2 m along local Y. This adds −2 N m about local Z. The second slot adds 1 N m about local Z independently.
+
+```js
+const world = await createSystem(source);
+const body = world.addBody({ mass: 2 });
+const thrust = world.addAccumulator(body);
+const motor = world.addAccumulator(body);
+world.accumulateForce(body, thrust, [10, 0, 0], [0, 0.2, 0], true);
+world.accumulateTorque(body, motor, [0, 0, 1], true);
+world.step(0.001);
+world.emptyAccumulator(body, thrust);
+world.step(0.001); // The motor torque remains active.
+```
+
+- The last argument selects body coordinates for both force and application point, or for a pure torque. Omit it or pass `false` for world coordinates. A local point is relative to the center of mass.
+- `world.accumulator(body, slot)` returns `{ force, torque }`. As in ChBodyFrame, the force is stored in world axes and the moment about the center of mass in body axes. Conversion happens when the load is added. If the body rotates, the stored force keeps its world direction and the stored moment rotates with the body. For a thrust that follows the body, empty and refill the slot each step.
+- Steps and `clearLoads(body)` leave the slots intact. `emptyAccumulator` zeros a slot for reuse. `accumulatorCount(body)` includes empty slots. Each body supports 65,536 slots with zero-based indices. Rust and Wasm checkpoints preserve all slots and indices.
+- Rust callers use `Body::add_accumulator`, `accumulate_force`, `accumulate_torque`, `accumulator`, `empty_accumulator` and `accumulator_count`. Invalid additions leave the slot unchanged.
+
+### Hertz smooth contact
+
+Use `setHertz(true)` to calculate the elastic response from material properties and effective radius. Two spheres with radii 0.5 m, equal elastic constants and 1 cm overlap have a reduced radius of 0.25 m. With no initial motion and Poisson's ratio zero, these settings give a 100 N reaction on each sphere.
+
+```js
+const impact = await createSystem(source, [0, 0, 0]);
+const left = impact.addBody({ radius: 0.5 });
+const right = impact.addBody({ radius: 0.5, position: [0.99, 0, 0] });
+for (const id of [left, right]) {
+    impact.setHertzMaterial(id, { young: 300000, poisson: 0 });
+    impact.setMaterial(id, { friction: 0.3, restitution: 0.5 });
+}
+impact.setHertz(true);
+impact.step(0.00003);
+const reaction = impact.contactLoad(right).force[0];
+```
+
+- Use `hertz()` and `hertzMaterial(id)` to inspect the model. In Rust use `System::set_hertz`, `System::hertz` and `Body::hertz_material` of type `physics::HertzMaterial`. Disable NSC before enabling Hertz and vice versa. Disable both to use the original linear penalty settings.
+- Young's modulus defaults to 200,000 Pa and must be positive. Poisson's ratio defaults to 0.3 and must lie strictly between −1 and 0.5. Chrono combines material properties at single precision. Each surface defaults to friction 0.6 and restitution 0.4 in this mode. The lower value of each pair applies. Linear penalty stiffness, damping and global sliding parameters do not enter the Hertz law.
+- The solver uses the geometry's `effectiveRadius`, both declared masses (including fixed bodies) and velocities at the witnesses. The normal force is clipped at zero during unloading. The OneStep tangential law uses the current timestep and slip speed, with a 0.0001 m/s threshold and Coulomb limit. Adhesion defaults to zero and rolling resistance is inactive in Hertz mode.
+- The restitution input sets damping. The measured rebound can differ because the normal force cannot become tensile. Reduce the timestep to check convergence. Checkpoints include enabled Hertz mode and nondefault elastic properties. Default worlds preserve their previous checkpoint layout.
+
+Run `node hertz.mjs chrono_rs.wasm hertz.bin > hertz.csv` from the viewer directory with fresh output filenames. Two 1 kg spheres approach at 1 m/s each. Compare the 41 samples and restart during compression from the source root with `cargo run --locked --example hertz -- path/to/hertz.bin path/to/hertz.csv`. With a reduced radius of 0.25 m and 30 µs steps, the input restitution of 0.5 gives a rebound speed of about 0.55014 m/s per sphere.
+
+### Choosing a smooth contact law
+
+Use `setSmc` for smooth rigid contact. The similarly named `setScm` configures deformable soil. The following two spheres have a geometric overlap of 0.0625 m. Under the prescribed Hooke law their normal spring contributes 62.5 N, damping adds 6 N and adhesion subtracts 2 N.
+
+```js
+const smooth = await createSystem(source, [0, 0, 0]);
+const support = smooth.addBody({ mass: 2, fixed: true, radius: 0.5 });
+const slider = smooth.addBody({ mass: 6, position: [0, 0, 0.9375], radius: 0.5 });
+smooth.setSmc({ model: "hooke", useMaterialProperties: false });
+for (const id of [support, slider]) {
+    smooth.setSmcMaterial(id, { kn: 1000, kt: 500, gn: 16, gt: 4, adhesion: 2 });
+}
+smooth.setVelocity(slider, [0.125, 0, -0.25]);
+smooth.step(0.01);
+const load = smooth.contactLoad(slider); // force [-1.375, 0, 66.5] N
+```
+
+- `setSmc()` selects the default Hertz settings, equivalent to `setHertz(true)`. `smc()` returns all settings or `null`. Use `setSmc(null)` or `setHertz(false)` to clear smooth contact before enabling NSC. When both are off the legacy linear law applies.
+- `model` accepts `"hooke"`, `"hertz"`, `"plainCoulomb"` and `"flores"`. With `useMaterialProperties: true` (default), set the elastic constants with `setHertzMaterial` and restitution with `setMaterial`. The Hooke model uses a characteristic `impactVelocity` of 1 m/s by default.
+- With `useMaterialProperties: false`, use `setSmcMaterial(id, values)` to replace a surface's coefficients. Unspecified fields use defaults. Read them with `smcMaterial(id)`. Each pair averages its stiffness coefficients `kn` and `kt` (both default to 200,000) and damping coefficients `gn` and `gt` (40 and 20). Hooke scales damping by reduced mass. Hertz also scales stiffness and damping by effective radius times the square root of overlap. Plain Coulomb scales the normal coefficients by the square root of overlap and ignores the tangential coefficients.
+- `oneStep` defaults to true. Turning it off removes the tangential spring displacement and retains damping. Plain Coulomb always scales friction by `tanh(5 × slip speed)` and the repulsive normal force before adhesion. Sliding begins at `slipThreshold`, default 0.0001 m/s.
+- Pick `adhesion: "constant"` (default) for constant attraction in N or `"dmt"` for attraction proportional to the square root of effective radius. Each pair takes the smaller surface value of `adhesion` or `adhesionDmt` respectively. Both default to zero. Attraction acts only during penetration.
+- The original sequential Chrono solver evaluates `model: "flores"` with Hooke coefficients and `adhesion: "perko"` with constant attraction. The port preserves these settings when reading them back or restoring a checkpoint. These are compatibility options. They do not implement distinct physical laws. For the C++ `MultiStep` fallback use `oneStep: true`. It retains no tangential history.
+- `effectiveRadius` defaults to `null` for the radius reported by geometry. Supply a positive radius in metres to override it for force calculations only. Impacts can differ across collision backends that choose different radii.
+- In Rust use `System::set_smc(Some(settings))` with `physics::Smc`, `SmcModel` and `SmcAdhesion`. Assign `physics::SmcMaterial` to `Body::smc_material`. Checkpoints with custom settings or coefficients require an SMC-aware reader.
+
+### Non-smooth rigid contact
+
+The default contact model uses springs and dampers. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
+
+```js
+world.setNsc({
+    friction: 0.5, restitution: 0, bounceThreshold: 0.1,
+    recovery: 0.2, maxRecoverySpeed: 0.6
+});
+```
+
+- `setNsc()` uses the defaults above. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
+- These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a closing speed above the bounce threshold activates restitution. Recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance. The solver uses the larger of the bounce speed and the capped recovery speed. All speeds are in m/s.
+- Each active contact adds a normal impulse and two tangential components. Without cohesion the solver limits their combined tangential magnitude to the friction coefficient times the normal impulse. The default `"psor"` and `"bb"` modes both use projected Gauss–Seidel for steps with active NSC contacts. They use their respective joint solvers on other steps. The projected Gauss–Seidel solver targets a maximum projected velocity residual of 1e-9 and accepts up to 1e-7 after 4,096 sweeps. Larger residuals fail the step without committing changes.
+- Collision detection checks overlap at the beginning of a step. With zero envelopes the default solver requires overlap. Coupled NSC (`bb-contact`) accepts exact sphere tangency against spheres, boxes and triangle meshes. Choose small steps to avoid missing fast impacts. Deep stacks and redundant constraints can converge slowly.
+- Set rolling and spinning resistance on **both** bodies with `world.setContactResistance(id, { rolling: 0.01, spinning: 0.002 })` or Rust's `body.resistance = ContactResistance { rolling: 0.01, spinning: 0.002 };`. Read back the values with `world.contactResistance(id)`. Each setting is a length in metres. An omitted field resets to zero, and the smaller value on the two bodies applies independently to each mode. Checkpoints store nonzero settings even while NSC is disabled.
+- Rolling resistance limits the magnitude of the torque in the tangent plane. Spinning resistance limits the absolute torque around the contact normal. Each limit equals its length times the normal force. Contact loads include the direct torque and the moment of the contact force. The default solver holds the normal impulse fixed during each torque projection. Chrono's coupled projection can increase that impulse when a torque reaches its limit, so saturated impacts can give different velocities.
+- To use Chrono's coupled projection, select `world.setJointSolver("bb-contact")` or `world.joint_solver = chrono_rs::joints::Solver::BarzilaiBorweinContact;`. This runs unpreconditioned Barzilai–Borwein on active NSC contacts and joint rows together. Sliding, spinning and rolling projections can change the normal impulse. This can cause separation even with zero restitution. The mode also reproduces Chrono's special case when rolling resistance is positive and spinning resistance is zero. The spin impulse is then unrestricted and can stop spin entirely. Use the default solver to keep spin free in that situation. Older checkpoints keep their solver selection. Older readers reject the new solver identifier.
+- In `"bb-contact"` the threshold applies to rebound speed (approach speed times restitution). A qualifying rebound replaces penetration recovery. Otherwise recovery uses the full overlap, with the configured fraction and speed limit. Set `recovery: 1` for Chrono's full correction or `recovery: 0` to disable correction.
+- **Check convergence after each coupled step.** As in Chrono, `"bb-contact"` retains the best iterate even if all 300 iterations run without reaching the relative tolerance of 1e-11. Simultaneous rolling and spinning near their friction limits can leave a large residual. Inspect `world.contactSolveStats()` for `iterations`, `relativeResidual` and `converged`. Native Rust exposes `System::contact_solve_stats()` with `relative_residual`. The result is absent before stepping, after restoring a checkpoint or when the last successful step did not use coupled contact. A failed step preserves previous diagnostics.
+
+### NSC collision envelopes
+
+Use `world.setCollisionEnvelope(id, metres)` and `world.collisionEnvelope(id)` or set `Body::collision_envelope` in Rust. Each body defaults to zero. Checkpoints preserve this finite, nonnegative distance even when NSC is disabled. Penalty contact ignores it.
+
+The two distances add. For a positive sum, sphere–sphere and sphere–box pairs include the outer limit. Connected triangle pairs require a gap strictly smaller than the sum. Mesh sweep radii still define the physical surface. Witnesses and signed depth exclude the envelope. A stationary, noncohesive pair at a positive gap experiences no repulsion. A closing pair can receive an impulse before overlap to limit closure during this step. Fast bodies can still cross the entire detection range between steps.
+
+#### Cohesion in non-smooth contacts
+
+Set the tensile impulse on both surfaces. For a force limit in newtons, multiply by the step duration in seconds and update the setting when the duration changes. For example, a 25 N limit per contact at 0.01 s gives 0.25 N s.
+
+```js
+const dt = 0.01;
+for (const id of [floor, ball]) world.setCohesionImpulse(id, 25 * dt);
+world.step(dt);
+```
+
+Use `world.cohesionImpulse(id)` to read the value or `Body::cohesion_impulse` in Rust. Both use N s, matching the quantity passed into Chrono's contact projection. Values must be finite, nonnegative and representable in single precision. The smaller surface value applies at each detected contact. Zero disables cohesion. A positive collision envelope can sustain attraction across a small gap. Checkpoints store the value even with NSC off.
+
+For normal impulse N and cohesion C, the sliding disk has radius μ(N + C). The default solver caps tensile impulses at −C and uses only positive normal impulses for rolling and spinning resistance. The optional `"bb-contact"` mode follows Chrono's coupled projection. Excessive tension can reset the normal impulse to zero and rolling or spinning rows can remove a tensile response. Check `contactSolveStats()` for convergence when a bond breaks.
+
+#### Non-smooth contact compliance
+
+To model a flexible surface, set compliance on either or both bodies. The default is zero. This example gives a 20 N resting load a total displacement of about 1.22 mm.
+
+```js
+world.setNsc({ friction: 0.5, recovery: 1 });
+for (const id of [floor, ball]) {
+    world.setContactCompliance(id, { normal: 1 / 32768, damping: 1 / 64 });
+}
+```
+
+Read the coefficients with `world.contactCompliance(id)`. In Rust use `Body::compliance` and `chrono_rs::physics::ContactCompliance`. Each setter call replaces all five values. Omitted fields become zero. Values must be nonnegative and finite in single precision. Positive inputs must remain positive after conversion. The original double-precision inputs persist in checkpoints, even when NSC is off.
+
+| Setting | Units | Pair rule |
+| --- | --- | --- |
+| `normal`, `tangential` | m/N | Add the two surfaces |
+| `rolling`, `spinning` | rad/(N m) | Add the two surfaces |
+| `damping` | s | Use the smaller time constant |
+
+Both NSC solvers combine coefficients in single precision as Chrono does. For timestep h and damping time α, an active compliance C contributes C / [h(h + α)] to its constraint diagonal. Positive normal compliance replaces fractional penetration recovery with overlap / (h + α), capped at `maxRecoverySpeed`. Tangential compliance also requires positive normal compliance. A rebound above the speed threshold disables both linear terms for that step. Angular compliance requires angular resistance rows and remains active during rebound.
+
+Run `node incline.mjs > incline.csv` to compare 15° and 35° inclines with friction coefficient 0.5. The first block should stick. The second should accelerate downhill at about 1.609 m/s². The example starts with a 10 µm overlap and disables recovery to isolate friction.
+
+### Surface materials and collision filters
+
+Run `node materials.mjs > materials.csv` to slide three blocks over a common floor with friction coefficients 0.1, 0.3 and 0.6. The example compares each speed and stopping distance to the constant-deceleration solution.
+
+```js
+world.setNsc({ friction: 1 });
+world.setMaterial(block, { friction: 0.3, restitution: 0.2 });
+world.setMaterial(floor, { restitution: 0.6 });
+world.setCollisionFilter(block, 1, 1 << 0);
+world.setCollisionFilter(floor, 0, 1 << 1);
+console.log(world.surfaceSettings(block), world.contacts());
+```
+
+- `setMaterial(id, options)` replaces all overrides on a body. Omit the options to clear them. Each omitted coefficient uses the current world setting. The pair takes the lower friction coefficient and, for impulse and Hertz contacts, the lower restitution. To enable bounce, both surfaces need a positive restitution, either explicitly or through the default.
+- For linear penalty contacts, `stiffness` in N/m and `damping` in N·s/m combine by arithmetic mean. Defaults are 10,000 and 10 respectively. Use `setFriction` for the penalty friction default. All coefficients must be finite and nonnegative. Restitution cannot exceed one.
+- `setCollisionFilter(id, family = 0, mask = 65535)` assigns one family from 0 to 15 and a 16-bit mask. A pair is eligible only if each mask includes the bit for the other family. A zero mask disables rigid collisions while leaving the shape visible to lidar. Filters do not disable joints or loads.
+- `surfaceSettings(id)` returns the family, mask and explicit material overrides. Checkpoints only add records for bodies that differ from defaults. Files with overrides require a reader with support for this feature.
+- `contacts()` returns an array of current geometric contacts, excluding fixed–fixed pairs. Each entry has body IDs `a` and `b`, a world `normal` from A toward B, witness points `pointA` and `pointB`, signed `depth` (negative during penetration, positive across a detected gap) and `effectiveRadius`. Multiple points can belong to one pair. Queries recompute geometry without stepping or applying forces.
+
+Rust callers can set `Body::material`, `family` and `mask` directly. Use `physics::Material::default()` to inherit all coefficients. `System::contacts()` returns a borrowed slice of `physics::Hit` records on success.
+
+### Measuring contact forces and torques
+
+To measure the load on a fixed support, step the world and query the support body. Here a 1 kg ball hits a floor 0.25 m from its center at 2 m/s. With restitution 0.5 the impulse on the floor is −3 N·s along Z. Over a 1 ms step that gives a force of −3000 N and a moment of +750 N·m about Y.
+
+```js
+const world = await createSystem(source);
+world.setNsc({ friction: 0, recovery: 0, restitution: 0.5 });
+const floor = world.addBody({ fixed: true, position: [0, 0, -0.5], box: [2, 2, 1] });
+const ball = world.addBody({ mass: 1, radius: 0.1, position: [0.25, 0, 0.099] });
+world.setVelocity(ball, [0, 0, -2]);
+world.step(0.001);
+const { force, torque } = world.contactLoad(floor);
+console.log(force, torque);
+```
+
+- `System::contact_load(id)` returns `Option<physics::ContactLoad>` in Rust. JavaScript's `world.contactLoad(id)` returns two three-component arrays and throws a `RangeError` for an unknown body.
+- Both vectors use world axes. Torque is about the body's center of mass at the start of the step. Results sum rigid contacts, including friction. They exclude gravity, joints, applied loads and tire forces.
+- For a moving rigid body, Chrono’s `GetContactTorque()` after a smooth-contact step uses the updated center. To compare with Rust, add `(positionAfter - positionBefore) × force` to that C++ torque. Use world coordinates for all three vectors.
+- The penalty model reports the forces applied at each body's surface point. NSC divides impulses by the step duration. The default solver uses the midpoint between witnesses. The coupled solver uses each body's surface point for both the contact Jacobian and the force moment, matching Chrono. Compare total torque with the C++ contact callback, including its direct torque.
+- The last successful step determines the reading. A failed step or a fresh `contacts()` query leaves it intact. A step without contact resets it to zero. The reading is diagnostic and omitted from checkpoints. New and restored bodies start with zero readings.
+
+Run `node contact-load.mjs > contact-load.csv` in the package to measure a tilted cylinder and its support under both contact models. Compare the results with native Rust using `cargo run --locked --example contact_load -- path/to/contact-load.csv` from the source tree.
+
+### Capsule collisions
+
+Use `world.addBody({ mass: 0.5, capsule: [0.1, 0.4] })` to create a solid with a radius of 0.1 m and a straight section of 0.4 m along local Z. The hemispherical ends bring the total length to 0.6 m. Radius must be positive. A zero straight length gives the inertia of a solid sphere. Choose only one collision shape per body. The native constructor is `Body::capsule(mass, position, radius, height)`.
+
+Capsules interact with spheres, oriented boxes, flat-ended cylinders, other capsules and triangle meshes. Parallel contact can produce two contact points, each receiving a separate force or impulse. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
+
+Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
+
+### Triangle mesh collisions
+
+In a rigid system, a fixed or moving mesh can contact spheres, oriented boxes, capsules and flat-ended cylinders. By default this square gives one contact on its shared diagonal. With the default penalty law, 0.125 m of penetration produces 1,250 N on the ball during the first step.
+
+```js
+const shellWorld = await createSystem(source, [0, 0, 0]);
+const floorMesh = shellWorld.addBody({
+    fixed: true,
+    mesh: {
+        vertices: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+        triangles: [[0, 1, 2], [0, 2, 3]],
+    },
+});
+const testBall = shellWorld.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.375] });
+const meshHits = shellWorld.contacts();
+shellWorld.step(0.001);
+const meshReaction = shellWorld.contactLoad(testBall).force[2];
+```
+
+- Supply body-local XYZ vertices and zero-based triangles as above, flat `positions` and `indices`, or the result of `await parseObj(source, text)`. The limit is 65,536 input vertices and 65,536 faces per mesh. Vertices at exactly equal coordinates are welded. For a moving mesh, set `mass` and `inertia` in its principal frame. The defaults are 1 kg and three unit moments in kg·m². The triangles do not determine mass.
+- Choose how a rigid mesh contacts spheres, boxes, capsules and cylinders with `world.setMeshContactMode("auto")`, `"patch"` or `"per-triangle"`. Read the choice with `world.meshContactMode()`. In Rust set `System.mesh_contact_mode` to `physics::MeshContactMode::{Auto, Patch, PerTriangle}`. The default `auto` selects per-triangle contacts for coupled NSC (`bb-contact`) and patches otherwise. An explicit choice persists across solver changes and checkpoints. Mesh pairs, primitive pairs and URDF link queries are unaffected.
+- For smooth contact with Chrono’s independent triangle children, use `world.setMeshContactMode("per-triangle")`. Each penetrating triangle contributes a force with a reported effective radius of 0.1 m. The SMC radius override still takes precedence for forces. A sphere centered over a shared edge can receive two forces. Use `patch` to merge shared supports. Only NSC admits contacts at zero or positive gaps.
+- Against a primitive, both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. By default a box or cylinder can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. The mesh witness is offset from the triangle by any applicable physical sweep.
+- For spheres, `sweepRadius` offsets both sides of the mesh and rounds the perimeter. Patch mode merges shared witnesses and uses the sphere radius as the effective radius. Per-triangle mode tests each triangle independently, includes exact tangency under NSC, and uses Chrono’s default effective radius of 0.1 m. A square split into two triangles can give two contacts on the diagonal in that mode. With overlapping triangle and sphere bounds, per-triangle NSC can also admit oblique contacts beyond the nominal detection range. Bullet’s extra distance is 30% of the smaller of the mesh sweep plus its envelope and the sphere radius plus its envelope.
+- For boxes the mesh sweep offsets the physical triangle, and the NSC envelope extends detection without enlarging the box. Per-triangle mode selects one contact per active triangle. Its choice of contact point on a flat face can depend on body order. With a positive sweep or envelope, per-triangle NSC admits exact tangency at the outer limit. If child bounds overlap, the extra breaking distance is 30% of the smaller of the mesh sweep plus its envelope and the box rounding plus its envelope.
+- Use `world.setMeshBoxMargin(boxId, metres)` to round a box’s edges and corners for mesh contact. Read it with `world.meshBoxMargin(boxId)` or use `Body::mesh_box_margin` in Rust. The default is zero. The radius must be finite, nonnegative and smaller than the shortest half-length. Rounding shrinks the inner box by this distance on each face and adds a spherical layer of the same radius. This preserves the overall dimensions and moves tilted corner contacts inward. It applies to both penalty and NSC mesh contacts. Checkpoints preserve the setting. Primitive pairs, inertia, rendering and sensor geometry retain the original box.
+- Use `world.setMeshCylinderMargin(cylinderId, metres)` to round a cylinder’s rims for mesh contact. Read it with `world.meshCylinderMargin(cylinderId)` or use `Body::mesh_cylinder_margin` in Rust. The default is zero. The value must be finite, nonnegative and smaller than both the radius and half-height. The solver reduces the core radius and half-height by the margin and adds a spherical layer of that thickness. Checkpoints preserve this setting. Inertia, rendering, sensors and primitive pairs retain the original cylinder.
+- Fixed pairs and collision masks are respected. Each detection pass allows 2²⁴ mesh vertices for bounds and 2²⁴ units of mesh work across candidate pairs. Primitive queries charge vertices and faces. Swept mesh pairs charge surface preparation, spatial searches and candidate triangle tests. Box, capsule and cylinder queries also limit adjacency and sorting work to 2²² operations per pair.
+- LiDAR, radar and cameras see the same surface from either side. Triangle winding determines shading normals. Soil contact uses the surface unless you supply a separate SCM mesh. The granular DEM solver has its own prescribed mesh API.
+- Rust callers construct `geometry::CollisionMesh::new(surface)` from a `surface::TriangleMesh` and assign it to `Body.mesh` with no primitive shape. `Body::new` initializes `mesh` to `None`. Clones share the immutable geometry. Checkpoints store welded meshes in a new body record (tag 4). Older readers reject this record. Primitive records retain their original format.
+
+Run `node mesh-contact.mjs chrono_rs.wasm mesh-contact.bin > mesh-contact.csv` in the example package to roll a sphere along a six-panel channel. Compare all 41 samples and the restart from the source tree with `cargo run --locked --example mesh_contact -- path/to/mesh-contact.bin path/to/mesh-contact.csv`.
+
+### Refreshing a cached contact
+
+Use `geometry::ManifoldPoint::from_world` and `refresh` or the corresponding Wasm queries to replay a single Bullet contact. Pass the collision frames in manifold order. The unit normal points from B toward A and stays in world axes. Positions, the breaking threshold and the sum of both safe margins are in metres.
+
+```js
+const a = { position: [0, 0, 0] };
+const b = { position: [0, 0, 1] };
+const cached = world.manifoldPointFromWorld(
+    [0, 0, 0.49], [0, 0, 0.5], [0, 0, 1], a, b);
+const moved = { position: [0.002, 0, 1] };
+const hit = world.refreshManifoldPoint(cached, a, moved, 0.005, 0);
+console.log(hit.distance, hit.transverseSquared, hit.retained, hit.reported);
+```
+
+The cache stores `localA`, `localB` and `normalOnB`. Refresh returns the new world points, signed normal distance and squared sideways displacement. Bullet retains a point when both normal distance and sideways displacement are at most the breaking threshold. Chrono reports a retained contact only when its signed distance is strictly below the combined safe margin. A zero threshold can discard a penetrating contact due to single-precision rounding. Supply the original witness coordinates and normal for replay. These queries leave the system and its normal collision detection unchanged.
+
+### Mesh-to-mesh collision
+
+By default, give one or both meshes a nonnegative `sweepRadius` in metres. The triangle winding defines the outward face for this query. Orient the faces toward each other. A positive gap smaller than the sum of the radii produces a negative contact depth. Two zero-radius surfaces can pass through each other without a contact. Each triangle pair retains up to four contacts. A shared edge can contribute contacts from both of its triangles. Prefer two positive radii when comparing with Bullet. With only one positive radius, Rust retains contacts that Bullet can drop due to roundoff during zero-tolerance refresh. Use small enough timesteps to resolve the contact band before the underlying triangles cross.
+
+```js
+const pair = await createSystem(source, [0, 0, 0]);
+pair.addBody({ fixed: true, mesh: {
+    vertices: [[-8, -8, 0], [8, -8, 0], [0, 8, 0]],
+    triangles: [[0, 1, 2]], sweepRadius: 0.125,
+} });
+pair.addBody({ position: [0, 0, 0.15625], mesh: {
+    vertices: [[0, 0, 0], [0, 1, 1], [1, 0, 1]],
+    triangles: [[0, 1, 2]], sweepRadius: 0.0625,
+} });
+const contact = pair.contacts()[0]; // depth = -0.03125 m
+```
+
+In Rust set `Body.mesh_sweep_radius` or call `CollisionMesh::mesh_contacts` with the two frames and radii. The sweep radius applies to mesh pairs, spheres, boxes, capsules and cylinders. Sensor geometry and soil rays still use the original surface. A positive sweep radius uses checkpoint tag 5. Zero preserves the previous mesh record.
+
+Run `node mesh-pair.mjs chrono_rs.wasm mesh-pair.bin > mesh-pair.csv` in the viewer directory with fresh filenames. From the source root compare the trace and midpoint restart using `cargo run --locked --example mesh_pair -- path/to/mesh-pair.bin path/to/mesh-pair.csv`.
+
+### Rolling on a triangle mesh
+
+Lay a cylinder and a capsule across the shared diagonal of two triangles. The dimensions are the radius and the length of the straight section. Local Z runs along each body. The quarter turn about X places both axes parallel to the surface.
+
+```js
+const rollers = await createSystem(source, [0, 0, 0]);
+rollers.addBody({
+    fixed: true,
+    mesh: {
+        vertices: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+        triangles: [[0, 1, 2], [0, 2, 3]],
+    },
+});
+const wheelId = rollers.addBody({ cylinder: [0.25, 0.75], position: [-0.3125, 0, 0.1875] });
+const pillId = rollers.addBody({ capsule: [0.25, 0.75], position: [0.3125, 0, 0.1875] });
+for (const id of [wheelId, pillId]) {
+    rollers.setOrientation(id, [Math.SQRT1_2, Math.SQRT1_2, 0, 0]);
+}
+const supports = rollers.contacts();
+rollers.step(0.001);
+const loads = [wheelId, pillId].map(id => rollers.contactLoad(id));
+```
+
+Each body has two contacts, one at either end of the straight section. Each contact contributes 625 N at the default stiffness, for 1,250 N total upward force and zero net torque on each body. You can inspect the individual points in `supports` and the resultant forces and torques in `loads`.
+
+- In Rust, use `CollisionMesh::cylinder_contacts(mesh_frame, body_frame, cylinder)` and `CollisionMesh::capsule_contacts(mesh_frame, body_frame, capsule)`. The mesh is body A in both cases. These direct geometry queries group coplanar triangles so shared edges do not add extra supports.
+- Rigid capsules include the mesh sweep on both sides of a triangle. Patch mode keeps both extremes of a parallel support interval. Per-triangle mode handles each triangle separately with an effective radius of 0.1 m and includes exact tangency under NSC. For a parallel interval it uses Bullet’s support search to locate a single contact. Insertion order can change this point and the resulting spin on a single triangle. Multi-triangle meshes dispatch each child mesh-first.
+- Rigid cylinders use the physical mesh sweep on the cap, barrel and rim. Per-triangle mode tests triangles separately with an effective radius of 0.1 m. With overlapping child bounds the extra NSC detection distance is 30% of the smaller of the mesh sweep plus its envelope and the cylinder rim margin plus its envelope.
+- A capsule with zero straight length behaves like a sphere. For a capsule axis that crosses a triangle, the solver selects one penetration exit. A cylinder has flat circular ends and can rest on an end with up to four contacts on a broad planar patch.
+- Mesh contact uses a length tolerance of 128 times double-precision machine epsilon times the larger of radius and half the straight length. Avoid extreme aspect ratios and relying on exact tangency after a transform. A nonzero-length capsule with radius at or below this tolerance is rejected by the mesh query.
+- Run `node rolling-mesh.mjs chrono_rs.wasm rolling-mesh.bin > rolling-mesh.csv` in the full package to compare two bodies with the same mass, radius and overall length on a slope. The capsule has less inertia about its axis and accelerates faster. From the source tree, run `cargo run --locked --example rolling_mesh -- path/to/rolling-mesh.bin path/to/rolling-mesh.csv` to check the restart and all 41 samples against native Rust.
+
+### Flat-ended cylinders
+
+Use `world.addBody({ cylinder: [radius, height] })` or `Body::cylinder(mass, position, radius, height)`. The height spans the two flat ends along local Z. Both dimensions must be finite and positive. The principal moments are `m(3r² + h²)/12` across the axis and `mr²/2` about it. `geometry::Cylinder` also provides volume, unit-mass inertia, rotated bounds and contact queries in Rust.
+
+This example puts a small sphere 10 mm into the tread of a wheel with the dimensions of a RoboSimian wheel. The sphere starts at rest and moves outward after one penalty step.
+
+```js
+const world = await createSystem(source);
+const wheel = world.addBody({ fixed: true, cylinder: [0.12, 0.123] });
+const ball = world.addBody({ mass: 1, position: [0.13, 0, 0], radius: 0.02 });
+const [hit] = world.contacts();
+world.step(0.0001);
+console.log(hit.depth, hit.pointA, hit.pointB, world.state(ball).velocity);
+```
+
+- The cylinder touches the sphere along +X. The two surface points are at X = 0.12 m and 0.11 m. For a sphere centered inside the cylinder, Rust chooses the nearest exit, favoring a flat end on a tie. The C++ primitive query skips embedded centers.
+- Parallel cylinders and capsules, and cylinders parallel to a box axis, use analytical contacts. A wheel resting on a plane can have two contacts, and a disk resting on a flat face can have four. Other orientations of these primitive pairs use a bounded expanding polytope algorithm with a single contact. This differs from Chrono’s Minkowski portal refinement. Deep overlaps and nearly degenerate geometry can reduce accuracy. Start solids separated and use a small step.
+- Sensors see the cylindrical wall and both flat ends. Cylinders use a new body record in checkpoints. Older readers reject these records. Existing sphere, box and capsule records keep their original layout.
+
+Run `node cylinder.mjs chrono_rs.wasm cylinder.bin > cylinder.csv` in the package to compare a rolling wheel and a disk on its flat face. Both start 10 mm above the floor. Friction slows the wheel from 1.5 m/s to a rolling speed of 1 m/s. From the Rust source tree run `cargo run --locked --example cylinder -- path/to/cylinder.bin path/to/cylinder.csv` to compare all 201 samples and resume the checkpoint at 0.25 s.
+
+### Hydraulic cylinders and valves
+
+Run `node hydraulic.mjs > hydraulic.csv` in the package to extend and retract a cylinder lifting a 150 kg mass. The command reverses at 0.12 s. The script checks the spool response against the exact first-order solution, compares two time steps and checks the load impulse against the change in momentum.
+
+```js
+import { createHydraulic } from "./chrono.mjs";
+const actuator = await createHydraulic(source);
+const load = { mass: 150, force: -150 * 9.81, stiffness: 1e5, damping: 4000 };
+let state = actuator.initial();
+for (let i = 0; i < 1200; ++i) {
+    state = actuator.step(state, 0.6, 0.0001, load);
+}
+console.log(state.stroke, state.speed, actuator.evaluate(state, 0.6).force);
+```
+
+- `initial()` returns an independent state. Stroke and speed start at zero. Positive motion extends the rod. The normalized spool starts at zero and the piston, rod and optional line pressures start at 3.3 MPa, 4.4 MPa and zero. Supply all three pressure entries in pascals even when the line is inactive.
+- `evaluate(state, command)` returns cylinder force in N, two valve flows and throttle flow in m³/s, spool rate in 1/s and three pressure rates in Pa/s. A positive first flow enters the piston chamber. A positive second flow leaves the rod chamber. Commands are clamped to the interval from −1 to 1.
+- `step(state, command, dt)` advances stroke in metres at the supplied constant speed in m/s and integrates the pressures and spool. Passing a fourth argument couples a translating mass in kg. External force in N is positive for extension. A spring in N/m opposes displacement from zero stroke and a damper in N·s/m opposes velocity. All three load terms default to zero.
+- Set `pump`, `tank`, `oilBulk`, `hoseBulk` and `cylinderBulk` in Pa and `hoses` as three volumes in m³. The optional `cylinder` object accepts `pistonDiameter`, `rodDiameter` and two initial chamber `lengths` in metres. The last 8 mm of travel engage the end dampers. Steps that close either chamber completely are rejected.
+- The `valve` object accepts `frequency` in Hz, normalized `deadZone`, `nominalFlow` in m³/s, `nominalDrop` and linearization `limit` in Pa. The default is a 35 Hz valve rated at 24 L/min at 35 bar. The dead zone uses the C++ constructor value of 0.000001.
+- The default model follows `ChHydraulicActuator2`. Set `throttle: true` for `ChHydraulicActuator3` or pass an object with `diameter` in metres, oil `density` in kg/m³, pressure `limit` in Pa and dimensionless `discharge`. As in the C++ equations, the third pressure responds to the valve and throttle flow imbalance without changing the first two pressure rates.
+- Both modes use explicit fourth-order Runge–Kutta with a constant command during each step. Stiff hydraulic lines may require very small steps. Check convergence by halving the time step. The model has no cavitation or pressure relief and can produce negative pressures.
+
+Native Rust exposes `hydraulic::Actuator`, `State`, `Load`, `Cylinder`, `Valve` and `Throttle`. Pass stroke and speed separately to `evaluate`, `step` and `step_mass`. The prescribed-speed method returns only the hydraulic state. The coupled method returns the updated hydraulic state, stroke and speed. The native integration tests use eight C++ reference cases for each actuator variant.
+
+#### Hydraulic actuation of rigid bodies
+
+Run `node crane.mjs > crane.csv` to lift and lower a 100 kg payload with a hinged 500 kg boom. This adapts the geometry and loading of `demo_MBS_hydraulic_crane.cpp` to a shorter valve cycle. The script checks joint alignment, angular impulse, spool motion and cylinder kinematics.
+
+```js
+const world = await createSystem(source, [0, 0, -9.81]);
+const base = world.addBody({ fixed: true });
+const piston = world.addBody({ mass: 150, position: [0, 0, 1] });
+const lift = world.addHydraulic(base, piston, {
+    anchorA: [0, 0, 0.2], anchorB: [0, 0, 0],
+    pressure: [4.163e6, 3.461e6, 0], spool: 0,
+});
+world.setHydraulicCommand(lift, 0.35);
+world.step(0.0001);
+const { stroke, speed, force, pressure, spool } = world.hydraulicState(lift);
+```
+
+Each anchor is a local offset in metres from its body's center of mass. Defaults are zero. Use distinct bodies and separated anchors. The initial separation defines zero stroke. Positive force pushes the anchors apart. Both hydraulic APIs accept the same circuit options, initial `spool` and three-entry `pressure` array. A mounted actuator holds its command until changed, starting at zero.
+
+Rust provides `System::add_hydraulic`, `set_hydraulic_command` and `hydraulic_state`. Each step applies equal and opposite forces at the anchors using the initial pressure and speed, including the moments about both centers of mass. The circuit advances by RK4 at that speed while the rigid solver handles gravity, contacts and joints. This explicit coupling is first-order overall. Halve the time step to check convergence. A failed step preserves the previous state, including when the resulting pose would empty a chamber. Standalone rigid checkpoints preserve the anchor geometry, reference length, circuit, command and fluid state. Older readers cannot load checkpoints containing hydraulic mounts.
+
+
+### URDF robot kinematics and dynamics
+
+Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.
+
+```js
+import { parseUrdf } from "./chrono.mjs";
+const xml = await (await fetch("./rs.urdf")).text();
+const robot = await parseUrdf(source, xml);
+const q = new Map([["limb1_joint1", 0.2]]);
+const state = robot.forward(q, { position: [0, 0, 1], rotation: [1, 0, 0, 0] });
+console.log(state.poses.get("limb1_link8"), state.mass, state.com);
+const columns = state.jacobian("limb1_link8", [0, 0, 0.1]);
+console.log(columns.get("limb1_joint1"));
+```
+
+- `source` is the Wasm module or its bytes. The result includes the robot name, root link name, and maps of links and joints in declaration order. A joint reports its parent, child, kind, origin, local axis, positional limits, effort and speed limits, damping and friction. The reader accepts fixed, continuous, revolute and prismatic joints. Revolute and prismatic joints require explicit lower and upper limits.
+- `forward` takes a map of joint names to radians or metres, with missing coordinates set to zero. Fixed joints require zero. Values outside positional limits fail. The optional root pose defaults to identity. Rotations use unit quaternions in wxyz order. Only the time stepper enforces speed and effort limits.
+- Poses use link frames. The combined center of mass and row-major 3×3 inertia about it use world axes, including each inertial frame’s offset, rotation and products of inertia. Massless links contribute zero. If the whole tree is massless, JavaScript returns null for the center and inertia.
+- `jacobian(linkName, localPoint)` returns one column per joint. Multiply each column by its joint speed and sum to get world linear XYZ and angular XYZ velocity. The point defaults to the link origin. A saved evaluation remains usable after later calls to `forward`.
+- The reader supports element-only UTF-8 XML with ASCII element and attribute names. Limits are 8 MiB, 100,000 elements and 64 nested levels. DTDs, external entities, mimic joints and disconnected trees are rejected. Visuals and transmissions are ignored. No external resources are opened automatically.
+
+Native Rust provides `urdf::Robot::parse`, `forward`, `jacobian` and `mass_properties`. Pass a coordinate for every joint in declaration order, including fixed joints. Use the returned poses in link order for mass properties and Jacobians. Native mass aggregation returns an error for a massless robot.
+
+#### Fixed-base dynamics
+
+Run `node gravity.mjs > gravity.csv` to compute RoboSimian holding torques in four poses. The example checks each torque against the change in gravitational potential per radian of joint rotation.
+
+```js
+const velocity = new Map([["limb1_joint1", 0.4]]);
+const acceleration = new Map([["limb1_joint1", 1.2]]);
+const effort = state.inverseDynamics({ velocity, acceleration });
+const recovered = state.accelerations({ velocity, effort });
+console.log(recovered.get("limb1_joint1")); // approximately 1.2 rad/s²
+```
+
+The root stays stationary at its supplied pose. Velocities, accelerations and efforts use maps keyed by joint name. Omitted entries default to zero and fixed joints require zero. Gravity defaults to `[0, 0, -9.81]` in world axes (m/s²). Use radians for rotations and metres for translations.
+
+- `inverseDynamics({ velocity, acceleration, gravity })` uses recursive Newton–Euler dynamics to return the required net torque (N·m) or force (N) per joint. Calling it with no arguments gives gravity compensation.
+- `massMatrix()` returns a row-major Float64Array in declaration order with zero rows and columns for fixed joints. The dense matrix supports up to 512 total joints.
+- `accelerations({ velocity, effort, gravity })` solves for joint accelerations using the moving rows and columns of that matrix. It supports up to 256 moving joints and rejects singular systems.
+- `passiveEffort(velocity)` returns viscous damping and sliding friction, both zero at rest. Add these values to actuator efforts before solving for accelerations, or subtract them from inverse dynamics to get the actuator command. Neither solver automatically applies passive loads, contact forces or joint stops.
+
+Native Rust exposes the same calculations through `Robot::inverse_dynamics(root, q, qd, qdd, gravity)`, `mass_matrix(root, q)`, `accelerations(root, q, qd, effort, gravity)` and `passive_effort(qd)`. Use full slices in declaration order.
+
+#### Simulating robot motion
+
+Run `node servo.mjs > servo.csv` to move a RoboSimian shoulder through 0.4 radians and hold it under a disturbance. The controller uses inverse dynamics for gravity and motion compensation, plus feedback from measured position and speed.
+
+```js
+let motion = { position: new Map(), velocity: new Map() };
+for (let i = 0; i < 100; ++i) {
+    const pose = robot.forward(motion.position);
+    const command = pose.inverseDynamics(); // support against gravity
+    const joint = "limb1_joint2";
+    command.set(joint, command.get(joint) + 12);
+    motion = pose.step(0.001, { velocity: motion.velocity, effort: command });
+}
+const energy = robot.forward(motion.position).energy({ velocity: motion.velocity });
+console.log(energy.kinetic, energy.potential);
+```
+
+- `step(dt, { velocity, effort, gravity })` takes a positive time step in seconds and returns new position and velocity maps. Each call starts from the saved pose. Pass the same stationary root to every `forward` call. Omitted speeds and commands default to zero.
+- Supply actuator commands directly. The solver caps each command at the joint effort limit and applies damping and Coulomb friction implicitly. Avoid adding `passiveEffort` again. Friction can hold a stationary joint up to its sliding friction magnitude.
+- Semi-implicit Euler updates position with the new speed. The solver bounds that speed by both the joint speed limit and the remaining travel divided by the time step. Stops affect coupled joints through the mass matrix. The solver does not locate impacts within a step or model rebound. Use small steps and check convergence by halving the step size.
+- `energy({ velocity, gravity })` returns kinetic and gravitational potential energy in joules. Potential includes the fixed root and uses the world origin as its zero.
+- Rust provides `Robot::step(root, q, qd, effort, gravity, dt)` returning a `JointState` and `Robot::energy(root, q, qd, gravity)` returning a pair of energies. Stepping has the same size and inertia requirements as `accelerations`. Invalid inputs or failure of the coupled velocity solve return an error and leave the input state unchanged.
+
+#### Floating-base motion
+
+Run `node freefall.mjs > freefall.csv` to launch RoboSimian with a moving shoulder. The example checks that the base reacts to the actuator while the center of mass follows the discrete free-fall trajectory. It records the error in linear velocity and the angular momentum about the center of mass. Semi-implicit Euler uses the updated velocity for displacement, so the reference gravity term after time `t` is `g t (t + dt) / 2`.
+
+```js
+let flight = {
+    root: { position: [0, 0, 3] }, linear: [1, 0, 0], angular: [0, 0, 0],
+    position: new Map(), velocity: new Map(),
+};
+for (let i = 0; i < 100; ++i) {
+    const pose = robot.forward(flight.position, flight.root);
+    flight = pose.stepFloating(0.005, {
+        linear: flight.linear, angular: flight.angular, velocity: flight.velocity,
+        effort: new Map([["limb1_joint2", i < 40 ? 14 : 0]]),
+    });
+}
+console.log(flight.root, flight.position.get("limb1_joint2"));
+```
+
+- `stepFloating` takes the same commands, joint velocities and gravity as `step`. Supply world linear velocity at the root link origin in m/s and world angular velocity in rad/s. Both default to zero. The result includes the updated root pose, both base velocities and both joint maps. Pass all five fields into the next evaluation as shown above.
+- `floatingMassMatrix()` is row-major. Its first six rows and columns correspond to world linear XYZ and angular XYZ at the root origin. All joints follow in declaration order. The first six entries of the matrix times the velocity vector give linear momentum and angular momentum about the root origin. The fixed-base `energy` calculation omits base motion.
+- The solver eliminates the six base velocities, solves the constrained joint problem and recovers base motion from the joint impulses. It requires nonsingular base and reduced joint inertia. A massless base with a single movable child may be singular. Gravity is uniform. Ground contact and self-collision are optional. Arbitrary external wrenches are unsupported.
+- Native Rust exposes `urdf::FloatingState` with `root`, `linear`, `angular` and `joints: JointState`. Use `Robot::step_floating(&state, effort, gravity, dt)`, `floating_mass_matrix(root, q)` and `floating_bias(root, q, qd, angular, gravity)`. The bias contains the base force and moment followed by joint efforts at zero generalized acceleration.
+
+#### Landing on a compliant plane
+
+Run `node landing.mjs > landing.csv` to drop RoboSimian from a clearance of about 31 mm. The example checks impact timing, ground force, penetration and vertical momentum over 400 one-millisecond steps.
+
+```js
+const ground = { height: 0, stiffness: 30000, damping: 800, friction: 0.4, slipSpeed: 0.1 };
+const low = robot.forward(new Map(), { position: [0, 0, 1.21] });
+const loads = low.groundLoads({ ground });
+console.log(loads.contacts, loads.maxDepth, loads.force);
+const lifted = low.stepFloating(0.001, { ground });
+```
+
+- Each link's `collisions` array lists local origins and shapes in XML order. A sphere has a radius, a box has full XYZ side lengths in `size`, and a cylinder has a radius and length along local Z. Dimensions are in metres. Mesh references have kind `mesh`. Unresolved meshes and shapes marked `unsupported` contribute no contact. All collision groups participate.
+- Pass `ground` to `stepFloating` to enable the plane. Omitting it preserves free flight. The required positive `stiffness` is in N/m per sample. World Z height in metres, damping in N·s/m and the friction coefficient default to zero. The positive slip speed defaults to 0.01 m/s.
+- `groundLoads({ ground, velocity, linear, angular })` evaluates the current pose without stepping. It returns world `force` and `torque` about the root origin, joint `effort`, the count of penetrating samples and maximum depth in metres. The stepper applies these forces separately from actuator limits. Avoid adding them to the command.
+- Contact samples are the sphere bottom, all eight box vertices and eight points per cylinder rim including the lowest point. Each penetrating sample contributes an upward force of `max(0, stiffness * depth - damping * verticalSpeed)`. Sliding friction opposes horizontal motion, increasing linearly up to the Coulomb limit at `slipSpeed`. Penetrating samples count even when separating with zero force.
+- These explicit forces depend on sample count and allow some penetration. Reduce the time step for stiff contact, high damping or light links. Check step convergence before interpreting peak forces. The query limits the number of penetrating samples times the link count to four million.
+- Rust provides `Robot::ground_loads(&state, ground)` and `Robot::step_ground(&state, effort, gravity, dt, ground)`. Supply a `urdf::Ground` with all five parameters, using `slip_speed` for slip speed. The first six entries of `GroundLoads::effort` give the root force and moment, followed by joint efforts.
+
+#### Contact between robot links
+
+Run `node self-contact.mjs > self-contact.csv` to collide two unequal sliders on a rail. The example checks momentum conservation and rebound speed against the analytical spring and damper response, including the point where the force falls to zero during separation.
+
+```js
+const selfContact = { pairs: robot.selfPairs(), stiffness: 100, damping: 2, friction: 0.1 };
+const folded = robot.forward(new Map([["limb1_joint2", -1]]));
+const internal = folded.selfLoads({ selfContact });
+console.log(internal.contacts, internal.maxDepth, internal.effort.get("limb1_joint2"));
+const moved = folded.stepFloating(0.001, { selfContact });
+```
+
+The packaged RoboSimian starts with no self-contact. At the folded pose above, the wheel on limb 1 overlaps all three cylinders on link 6 of limb 2. The adjacent link on limb 1 adds one more contact. The deepest penetration is about 80.6 mm. This deliberately overlapping pose exercises collision queries.
+
+- `robot.selfPairs()` returns candidate link-name pairs in declaration order. It skips links without geometry, links with any mesh or unsupported collider, rigidly connected links and clusters joined by just one moving joint. It includes siblings. Inspect the candidates for intended overlaps before enabling contact. A custom array of pairs can include neighbors. Repeated pairs in either order and pairs with identical names are rejected.
+- `selfLoads({ selfContact, velocity })` returns the number of penetrating contact points, maximum depth in metres and a map of joint efforts. Each point contributes equal and opposite forces at the midpoint of the two surface points. Common rigid motion cancels. The penalty stiffness, damping, friction and slip speed use the same units and defaults as the ground model.
+- Pass `selfContact` to `step` or `stepFloating` to apply those loads separately from actuator effort. Floating steps can also include `ground`. Omitting `selfContact` disables internal contact. Resolve impacts with small time steps. There is no continuous collision detection.
+- Spheres, oriented boxes and flat-ended cylinders share the rigid-body contact routines. Short cylinders keep their full radius and both flat ends. This changes self-contact results for some robot models that previously used inscribed capsules. Ground contact still uses sampled support points. Coincident centers may lack a unique normal. Two mesh colliders cannot contact one another.
+- Candidate generation accepts up to 707 eligible links. A load query allows 250,000 link pairs and 250,000 collider combinations, with a four-million-link budget for contact Jacobians.
+- In Rust, `Robot::self_pairs()` returns link indices. Supply a `urdf::SelfContact` to `self_loads(root, q, qd, &config)`, `step_self(root, &joints, effort, gravity, dt, &config)` or `step_contacts(&state, effort, gravity, dt, ground, &config)`. The last method takes an optional ground plane.
+
+#### Supplying collision meshes
+
+Run `node sled.mjs > sled.csv` to lower RoboSimian onto its sled with the limbs raised. The demo compares the primitive-only model and the model with the sled attached, then checks the contact forces and moments against an independent reading of the binary STL.
+
+```js
+const sled = await (await fetch("./robosim_sled_coll.stl")).arrayBuffer();
+const assets = new Map([["./stl/robosim_sled_coll.stl", sled]]);
+const equipped = await parseUrdf(source, xml, assets);
+console.log(equipped.links.get("sled").collisions);
+```
+
+- The optional third argument maps **exact collision filenames** in the XML to OBJ, STL or COLLADA (.dae) data. Pass a string for text or use a Uint8Array or ArrayBuffer. The JavaScript loader selects the format by extension and accepts up to 8 MiB per supplied asset. It rejects unknown keys, unsupported formats and invalid geometry. It does no path resolution or network access.
+- A mesh entry reports `filename`, local `origin`, XYZ `scale` and `vertexCount`. An omitted asset has zero vertices. Repeated references share the same input, each with its own nonzero scale applied before the local transform. Negative components mirror the geometry.
+- Ground contact samples each distinct position referenced by a triangle once per instance. The robot supports 250,000 mesh samples in total. Finer tessellation can increase the total force at a given penetration. For contact between links, use the triangle surfaces described below.
+- Native Rust accepts `robot.attach_mesh(filename, &mesh)` with a `surface::TriangleMesh` from `from_obj(text)`, `from_stl(bytes)`, `from_collada(text)` or `new(vertices, faces)`. Replacement affects all matching references and validation errors leave the previous samples intact.
+
+#### Mesh contact between robot links
+
+After supplying the collision files to `parseUrdf`, use `robot.selfPairs({ meshes: true })` to include links with attached triangle meshes. The default `robot.selfPairs()` keeps the primitive-only selection. You can also name specific link pairs directly in `selfContact.pairs`. The contact routines accept a mesh on either link against a sphere, box or flat-ended cylinder on the other.
+
+This static load example places a sphere over the shared diagonal of a square. A penetration of 0.125 m produces one contact. The `bottom` joint carries −125 N and `top` carries +125 N. Add inertial properties before using a moving model.
+
+```js
+const plate = "v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3 4";
+const press = await parseUrdf(source, `<robot name="press">
+  <link name="rail"/>
+  <link name="pad"><collision><geometry><mesh filename="pad.obj"/></geometry></collision></link>
+  <link name="ball"><collision><geometry><sphere radius="0.5"/></geometry></collision></link>
+  <joint name="bottom" type="prismatic">
+    <parent link="rail"/><child link="pad"/><axis xyz="0 0 1"/>
+    <limit lower="-1" upper="1"/>
+  </joint>
+  <joint name="top" type="prismatic">
+    <parent link="rail"/><child link="ball"/><axis xyz="0 0 1"/>
+    <origin xyz="0 0 0.375"/><limit lower="-1" upper="1"/>
+  </joint>
+</robot>`, new Map([["pad.obj", plate]]));
+const pressPairs = press.selfPairs({ meshes: true });
+const jawLoad = press.forward().selfLoads({
+    selfContact: { pairs: pressPairs, stiffness: 1000 },
+});
+```
+
+- Each mesh uses its declared scale, including reflections, followed by its collision origin and link pose. Both sides of a triangle can contact a primitive. Connected coplanar triangles share contact points. A closed shell has no solid interior. Contacts are discrete in time.
+- For mesh pairs and mesh contacts with spheres, boxes or cylinders, pass a fourth argument to `parseUrdf`, for example `{ meshSweepRadii: new Map([["left_jaw", 0.002], ["right_jaw", 0.002]]) }`. Each radius applies to every collision mesh on that link and is measured in metres after mesh scaling. These link contacts use the swept surface. Ground samples use the original surface. In Rust use `Robot::set_mesh_sweep_radius(link_index, radius)` and `Robot::mesh_sweep_radius(link_index)`.
+- Automatic selection skips a link if any of its colliders is unsupported or missing its rigid collision surface. For meshes on both links, automatic selection requires a positive combined sweep radius. Explicit requests for two unswept link meshes still raise an error. An explicit pair requiring unsupported geometry fails, even when those colliders are far apart. Reversing a valid pair gives the same joint efforts.
+- A surface may use up to 65,536 distinct referenced positions and 65,536 faces. Equal filenames and scales share the surface. Each robot can retain 250,000 vertices and 250,000 faces across distinct surfaces. The loader processes scales in declaration order when attaching a file. An oversized asset, a degenerate scaled triangle or exhausted surface capacity can leave only ground samples available. The number of samples in `vertexCount` describes ground contact. Each self-contact query allows 2²⁴ units of mesh work. Count both vertex lists even when bounds are disjoint. Overlapping swept meshes also charge surface preparation, spatial searches and candidate triangle tests.
+- In Rust, call `Robot::attach_mesh` before `Robot::self_pairs_with_meshes()`. Replacing a file refreshes all matching instances. If you directly change a collider's scale or sampled positions, attach the file again so its surface matches. The public `Shape::Mesh` fields are unchanged.
+- Run `node mesh-gripper.mjs > mesh-gripper.csv` in the full package. Two jaws close a 1 mm gap under opposing 10 N drives. The script checks the force against a critically damped spring, momentum balance and energy dissipation. From the source tree, compare 41 samples with `cargo run --locked --example mesh_gripper -- path/to/mesh-gripper.csv`.
+
+#### COLLADA gripper example
+
+Run `node gripper.mjs > gripper.csv` to point R2D2’s gripper at the ground and measure the load as both jaws open. Each DAE mesh is used twice. The example checks the force and joint torques against a separate calculation using the transformed vertices.
+
+```js
+const r2d2 = await (await fetch("./r2d2.urdf")).text();
+const fingers = new Map();
+for (const file of ["l_finger.dae", "l_finger_tip.dae"]) {
+    fingers.set("meshes/" + file, await (await fetch("./" + file)).arrayBuffer());
+}
+const gripper = await parseUrdf(source, r2d2, fingers);
+```
+
+The static COLLADA reader resolves local triangle geometry in the selected visual scene. It applies nested translations, rotations in degrees, scales and affine matrices, then converts the declared units and up axis to metres with Z up. Defaults are metres and Y up. A reflection reverses triangle winding. With no scene the reader imports each library geometry once. URDF mesh scaling and link placement follow the scene conversion.
+
+The loader accepts UTF-8 XML up to 8 MiB, with at most 250,000 vertices and 250,000 triangles after instancing. Triangulate polygons before import. Skinning, animation playback, external geometry references and instance nodes are unsupported. Materials and textures are ignored.
+
+### Rigid assemblies
+
+Run `node pendulum.mjs > pendulum.csv` in the package to reproduce the double pendulum from `utest_CH_double_pend.cpp`. Two 1 kg bodies pivot about parallel Z axes. The output records positions, velocity, mechanical energy and the gap at the moving hinge every 2 ms. The native integration test checks both joint solvers against an independent two-angle model over 5,000 steps.
+
+```js
+const world = await createSystem(source, [0, -10, 0]);
+const support = world.addBody({ fixed: true });
+const arm = world.addBody({ position: [0.5, 0, 0] });
+world.addRevolute(support, arm, [0, 0, 0], [0, 0, 1]);
+world.addTorsion(support, arm, [0, 0, 1], 5, 0.1);
+world.step(0.0002);
+console.log(world.pointToWorld(arm, [0.5, 0, 0]));
+```
+
+- `addSpherical(a, b, point)` keeps two anchors coincident. `addRevolute(a, b, point, axis)` also restricts rotation to the hinge axis. Specify both point and axis in world coordinates at assembly. `addWeld(a, b)` locks the current relative pose. Use small steps to limit drift from linearized projection.
+- `addLockRevolute(a, b, point, orientation)` follows Chrono's `ChLinkLockRevolute`. The scalar-first quaternion sets the world orientation of both markers. Their local Z axis is free to turn. For a hinge along world Y, use `[Math.SQRT1_2, -Math.SQRT1_2, 0, 0]`. Rust takes the same world pose as `Joint::lock_revolute(a, b, frame, world.bodies())`.
+- Use `addRevolute` for `ChLinkRevolute`. The direct joint measures pivot separation in world axes. The Lock formulation measures it in marker B's rotating axes, so keep the original body order when reproducing a model. Both accept simple brakes. Checkpoints with a Lock hinge store both local marker rotations and require a reader that supports anchored subtag 4.
+- `addSpringAt(a, b, localA, localB, length, stiffness, damping)` uses attachment points in each body's local frame. `addTorsion(a, b, axis, stiffness, damping, preload = 0)` uses a world axis that subsequently follows A and takes the current angle as rest. Positive preload applies torque to B along the axis. Pair it with a hinge for coaxial motion. Keep relative rotation below π per step for turn counting.
+- `setFriction(coefficient, slipSpeed = 0.2)` enables sliding friction for the penalty model. Tangential force magnitude is proportional to the normal force and tanh of tangential speed divided by slip speed in m/s. The default coefficient is zero. There is no static friction history.
+- `applyForceAt(id, force, point)` accumulates a load for the next step. `applyImpulseAt(id, impulse, point)` immediately changes velocities. Both take world coordinates. Constraints are enforced at the next step.
+- Use `pointToWorld`, `pointToLocal`, `directionToWorld` and `directionToLocal` with a body ID and vector. `velocityAt(id, point)` takes a world point. `linearMomentum(id)`, `angularMomentum(id)` about the body center and `kineticEnergy(id)` use the current velocities.
+- `massProperties()` combines every body including fixed supports. It returns total mass, center, world inertia about that center, ascending principal moments and corresponding axes as matrix columns. Rust's `composite::with_voids` also supports subtracting components.
+
+### Accelerations and moving points
+
+- `acceleration(id)` and `angularAcceleration(id)` return world vectors in m/s² and rad/s². In Rust read `Body.acceleration` and `Body.angular_acceleration`. New bodies start at zero. `setAcceleration(id, vector)` and `setAngularAcceleration(id, vector)` set the values for queries. They do not apply loads.
+- Each successful step replaces both values. The solver differences incoming and solved velocities, including contact and constraint impulses, before limiting outgoing speeds. It computes angular acceleration in principal axes and reports it at the updated orientation. Fixed bodies return zero after stepping. Failed steps preserve previous readings.
+- `pointVelocity(id, localPoint)` and `pointAcceleration(id, localPoint)` return world vectors for a point fixed on the body. `velocityAt(id, worldPoint)` and `accelerationAt(id, worldPoint)` take a world position instead.
+- For a moving point use `velocityToWorld(id, p, v)` and `accelerationToWorld(id, p, v, a)` with local position, velocity and acceleration. The inverse methods `velocityToLocal` and `accelerationToLocal` take all inputs in world coordinates. Acceleration includes the tangential, centripetal and Coriolis terms. The equivalent Rust methods on `Body` use snake case.
+- Checkpoints include nonzero accelerations in an optional `AA01` section. Earlier checkpoints load with zero acceleration until the next step. Older runtimes cannot read the new section.
+
+### Moving frames
+
+A moving frame describes a pose plus linear and angular velocity and acceleration. Each vector uses the parent axes. For example, a camera mounted on a spinning arm has an offset from the arm center. If the camera also pans, its spin axis turns with the arm.
+
+```js
+const armMotion = world.movingFrame(arm);
+const camera = world.frameToWorld(arm, {
+    position: [0.5, 0, 0.1],
+    angularVelocity: [0, 0, 1.2]
+});
+const localCamera = world.frameToLocal(arm, camera);
+const armInSupport = world.relativeFrame(support, arm);
+```
+
+- `movingFrame(id)` returns a snapshot with `position`, `orientation` (scalar-first quaternion), `velocity`, `angularVelocity`, `acceleration` and `angularAcceleration`. These queries leave the simulation unchanged.
+- `frameToWorld(id, local)` composes a relative motion with the body. Omitted vectors default to zero and orientation to identity. An offset alone describes a rigid attachment. Inputs also accept `rotation` in place of `orientation`, so a chassis mount works directly with `world.frameToWorld(chassis.body, chassis.reference)`. The transformation includes Coriolis acceleration and the change of the relative spin axis as the parent turns.
+- `frameToLocal(id, worldFrame)` reverses that transformation. `relativeFrame(referenceId, targetId)` expresses the target body’s motion in the reference body’s axes. Use `frameToLocal(id, {})` for the motion of the world origin and axes relative to that body.
+- In Rust, `Body::moving_frame()` returns a `kinematics::MovingFrame`. Use `to_world`, `to_local` and `inverse` to compose and invert motion. Convert a static `math::Frame` with `MovingFrame::from`. A chassis also provides `reference_moving_frame(&world)` and `driver_moving_frame(&world)` for its mounts.
+
+### Auxiliary body reference frames
+
+The simulation evolves each body at its center of mass (COM). Collision shapes use a rigid reference frame (REF), initially coincident with COM. This lets a mesh keep its authored origin while the solver applies forces and torques about COM.
+
+```js
+// Place the mass center 25 cm above the mesh origin in REF axes.
+world.setComToReference(body, { position: [0, 0, 0.25] });
+world.setReferenceToWorld(body, { position: [1, 2, 0] });
+const mount = world.referenceToCom(body); // REF pose in COM coordinates
+const motion = world.referenceFrame(body); // REF motion in world coordinates
+```
+
+- `setComToReference` relocates COM and preserves REF pose, velocity and acceleration. `setReferenceToCom` moves the shape while keeping COM motion fixed. Each takes the pose of the first frame expressed in the second. Omitted positions default to zero and rotations to identity.
+- `setReferenceToWorld` places REF while preserving COM velocities and accelerations in world axes. C++ pose setters preserve raw quaternion derivatives, which can change reported angular rates when you replace a rotation.
+- Configure the offset before attaching joints, local loads or sensors. These stay COM-local, as do explicit SCM mesh overrides. Supply principal moments about COM. Changing the offset leaves inertia and previously saved chassis mounts unchanged.
+- Rust exposes `Body::reference_to_com`, `collision_frame()`, `reference_moving_frame()` and the corresponding snake-case setters. Nonidentity offsets add an optional `RF01` checkpoint section. Older readers reject this section. Legacy checkpoints load with identity offsets and retain any chassis geometry previously transformed into COM axes.
+
+### Persistent loads and bushings
+
+Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation mount with the analytical displacement and transmitted force over five cycles.
+
+- `system.addLoad(body, { force, local, point, pointLocal, modulation })` registers a force in newtons sampled at the start of every step. The vector uses world axes unless `local: true`. The application point defaults to the body origin and uses body coordinates unless `pointLocal: false`. For a torque, supply `torque` in N·m instead of `force`. An optional `reaction` body receives the opposite torque.
+- `modulation` multiplies the vector. Supply a constant number (default 1), `{ type: "ramp", intercept, slope }`, `{ type: "sine", amplitude, frequencyHz, phase, shift }` or `{ type: "sineStep", start, end, from, to }`. Times are seconds. Sine phase in radians and vertical shift default to zero.
+- `system.addBushing(a, b, { position, rotation, stiffness, damping, neutralPosition, neutralRotation, preload, yieldForce })` captures a common world attachment frame and returns its index. Rotations are quaternions in wxyz order. Each matrix accepts a six-entry diagonal or 36 row-major entries ordered translation XYZ then rotation XYZ. Optional neutral offsets adjust relative displacement. The six-component preload is subtracted from the spring and damping wrench.
+- `yieldForce: [fx, fy, fz]` enables perfectly plastic translations with positive yield limits. Use positive translational stiffness, nonnegative translational damping, and zero rotational terms, coupling terms and preload torques.
+- `system.bushingState(index)` returns copies of `displacement`, `rate`, `wrench` and accumulated translational `plastic` deformation. The wrench contains force and torque on B in B's attachment frame.
+
+The mount measures A relative to B in B’s attachment axes. It adds the neutral translation and postmultiplies the relative rotation by the neutral rotation. The last three displacement components use the shortest rotation vector. The corresponding rates are relative angular velocities. Use small rotations and a time step that resolves the stiffest mode. The explicit solver accepts arbitrary finite linear matrices and leaves stability and passivity checks to the caller.
+
+Native Rust exposes `loads::BodyLoad`, `Modulation` and `Bushing` through `System::add_load`, `add_bushing` and `bushing`. Querying a mount leaves its plastic history unchanged. A successful step commits that history. Rigid checkpoints include these load definitions and history in an optional section. Older readers can still open new files when no persistent loads or bushings are present.
+
+### Sliding and compound joints
+
+Run `node cardan.mjs > cardan.csv` from the package to drive two shafts through a universal joint at a 30° bend. The input turns at 1 rad/s. For input angle θ and bend β, the expected ratio of output to input speed is cos(β) / (1 − sin²(β) sin²(θ)). The example checks the ratio, the separation of the shaft ends and the perpendicularity of their pins at every step over one revolution.
+
+Joint geometry uses world coordinates at assembly. Each point or direction then follows its own body. The native constructors take the same arguments as their JavaScript counterparts plus a final slice of bodies, available through `system.bodies()`.
+
+| JavaScript method | Rust constructor | Relative motion of B with respect to A |
+| --- | --- | --- |
+| `addPointLine(a, b, point, axis)` | `Joint::point_line` | A point on B moves along a line on A. Rotation is free. |
+| `addPointPlane(a, b, point, normal)` | `Joint::point_plane` | A point on B stays in a plane on A. Rotation is free. |
+| `addCylindrical(a, b, point, axis)` | `Joint::cylindrical` | Translation along the axis and rotation about it. |
+| `addScrew(a, b, point, axis, lead)` | `Joint::screw` | Couple axial travel to rotation. The signed lead gives metres per revolution. |
+| `addPlanar(a, b, point, normal)` | `Joint::planar` | Translation in the plane and rotation about its normal. |
+| `addRevolutePrismatic(a, b, point, slide, hinge)` | `Joint::revolute_prismatic` | Translation along the slide and rotation about a perpendicular hinge. Both directions follow A. |
+| `addUniversal(a, b, point, axisA, axisB)` | `Joint::universal` | Rotation around two perpendicular axes at a shared point. |
+| `addRevoluteSpherical(a, b, pivot, axis, ball)` | `Joint::revolute_spherical` | A massless link holds a ball on B at a fixed radius from a pivot on A. The ball travels in a circle and B can spin freely. |
+
+Use distinct bodies and nonzero directions. Universal joint axes must start perpendicular. For a revolute-spherical joint, the initial pivot-to-ball vector must be nonzero and perpendicular to the pivot axis. When A rotates, the Rust implementation differentiates the moving axis in the plane constraint. Its angular Jacobian differs from the expression in `ChLinkRevoluteSpherical.cpp`, so moving-base results can differ. All six joints support rigid checkpoints. Older readers cannot load the new joint tags.
+
+### Particle emission
+
+Both packages include `emitter.mjs`. Run `node emission.mjs > emission.csv` from the full example package to drop a seeded mixture of spheres and boxes through a rectangular counter. The demo checks particle counts, masses and orientations.
+
+```js
+const emitter = await createEmitter(source, {
+    seed: 42, rate: 20, countLimit: 24, position: [0, 0, 1],
+    source: { shape: "rectangle", size: [0.6, 0.6] },
+    velocity: { direction: [0, 0, -1], speed: [1, 2] },
+    families: [
+        { shape: "sphere", radius: 0.012, density: 7800, weight: 2 },
+        { shape: "box", size: [0.02, 0.016, 0.024], density: 2700 },
+    ],
+    trigger: { shape: "rectangle", size: [1, 1], remove: true },
+});
+const snapshot = emitter.step(0.001);
+```
+
+The first argument accepts Wasm bytes or a compiled module. Each instance has a separate random stream and rigid-body system. Use SI units, full side lengths and quaternions in `[w,x,y,z]` order.
+
+- `source.shape` accepts `point` (default), `rectangle` (XY size), `disk` (XY radius) and `box` (XYZ size). The source pose stays fixed at `position` and `rotation`. Gravity defaults to `[0,0,-9.81]`.
+- Supply a local velocity vector, a direction and speed interval, or just a speed interval for isotropic motion. Local `angularVelocity` is in rad/s. Particles inherit world `ownerVelocity` and `ownerAngularVelocity` at birth. Set `uniformRotation` for random alignment or `jitter` for a randomized offset along the velocity during emission.
+- Set `rateMode` to `count` (particles/s) or `mass` (kg/s). Optional `countLimit` and `massLimit` stop emission when either is reached. One whole particle can overshoot the mass limit. A step permits up to 2,048 active bodies before removal.
+- Supply one to four families with nonnegative selection weights, density in kg/m³ and optional uniform `scale: [min, max]`. For capsules use `{ shape: "capsule", radius, height }`. Flat-ended cylinders use `{ shape: "cylinder", radius, height }` with positive height. Their axis follows local Z. Chrono’s C++ particle generator uses local Y. Scaling multiplies both dimensions. The default family is a 0.01 m radius sphere of density 1,000 kg/m³.
+- An optional trigger has its own `position`, `rotation` and `size`. A `rectangle` detects crossings toward negative local Z. `insideBox` and `outsideBox` test each step. Set `remove: true` to discard matching particles.
+- `step(dt)` returns `time`, cumulative `totalCount`, `totalMass`, `eventCount`, `eventMass`, and a copied array of active `particles`. Each particle has `mass`, `position`, `velocity`, `orientation`, `angularVelocity`, `shape` and `radius` for spheres, `size` for boxes or `radius` and `height` for capsules and cylinders.
+
+Native Rust exposes `particle::Emitter`, `Config` and a separate `event::MassDistribution` histogram for rectangular detectors. Seeded sampling uses SplitMix64 and uniform orientations. Results are repeatable within a build but differ from Chrono’s C++ random sequence. Use a small time step for the explicit penalty contacts, particularly with light particles. An oversized batch fails without advancing time or consuming random samples.
+
+### Motors and sliders
+
+Run `node lead-screw.mjs > lead-screw.csv` to back-drive two frictionless screws with 100 N of axial thrust. The screws have leads of +20 and −20 mm per revolution. They travel the same distance and spin in opposite directions. The example compares spin and travel against constant-acceleration motion, accounting for the position error from the 1 ms semi-implicit Euler step.
+
+The initial pose sets zero travel and twist. A positive turn follows the right-hand rule about the supplied axis on A. The solver corrects drift to the nearest thread, so a displacement jump exceeding half a lead can change which turn the joint follows. Use a nonzero lead and keep steps small enough to resolve rotation. The joint models an ideal thread without friction, backlash or end stops.
+
+Run `node crank.mjs > crank.csv` in the package for one complete revolution of a slider crank. The crank starts from rest and an ideal motor immediately imposes π rad/s. The first torque sample therefore includes the startup impulse divided by the 1 ms step. The script compares the piston position and speed to an analytical solution throughout the cycle.
+
+- `addPrismatic(a, b, point, axis)` fixes relative orientation and allows sliding along an axis attached to A. Enter the point and axis in world coordinates at assembly.
+- `addRotationMotor(a, b, axis, speed, maxTorque)` controls B relative to A in rad/s. Pair it with a revolute joint for a supported shaft. `addLinearMotor(a, b, point, axis, speed, maxForce)` sets the rate of separation along A’s axis in m/s. Pair it with a prismatic joint for a guided slide. Each motor enforces only one velocity component. Omit the final argument for unlimited effort. With a limit, the motor can fall short of its target.
+- `addGear(a, b, axisA, axisB, ratio)` on a rigid system constrains projected angular velocities to ωB = ratio × ωA. Use world axes at assembly. The signed ratio represents an ideal transmission with no tooth geometry or phase correction.
+- `addRackPinion(a, b, shaft, direction, radius, pressure = 0, helix = 0)` couples pinion A to rack B at the pitch point. Use the body origins for the pinion center and a point on the rack line. Supply world directions at assembly and a positive pitch radius in metres. With shaft +Z and rack direction +X, a rack below the pinion (−Y) moves at +radius × ω, while one above moves at −radius × ω. The rack direction must have a component perpendicular to the shaft and the rack must lie on a definite side of the shaft. Add a revolute bearing and prismatic guide separately. The ideal model enforces velocity only and reports tangential force on B in newtons. Run `node rack-pinion.mjs > rack-pinion.csv` to check a loaded drive through a reversal.
+- Motors and gears return joint handles. Use `setMotorSpeed(handle, speed)` before stepping to change a motor target. After stepping, `driveReaction(handle)` reports the signed effort on B in N or N·m along its positive drive direction. Discard handles on reset.
+- `await createPid(source, kp, ki, kd)` provides `update(error, time)`, `terms()`, `setGains(kp, ki, kd)` and `reset()`. Supply absolute simulation time in seconds. Repeated times reuse the previous output, initially zero. A backward timestamp clears the history. The three weighted terms use trapezoidal integration and a backward difference. Apply actuator limits separately.
+
+### Rigid chassis and connectors
+
+Use `world.addChassis(json, options)` on a rigid system or the `world` of a shaft-coupled system. Supply the text of a Chrono `RigidChassis` or `RigidChassisRear` file. Components contribute their rotated inertia and parallel-axis terms. A void subtracts material. A non-diagonal total inertia rotates the simulation body into its principal axes while preserving the vehicle frame.
+
+- `position` and `rotation` place the vehicle reference frame, defaulting to the origin and an identity scalar-first quaternion. Initial `speed` in m/s is along reference X and defaults to zero. A fixed chassis requires zero speed.
+- The result contains a `body` ID and body-local mounts. The `reference` and `driver` frames each have `position` and `rotation`. The `front` and `rear` connectors are points. A primary chassis has no front connector and a rear chassis has no driver. Missing fields of these two kinds return `null`. A missing rear connector defaults to the reference origin.
+- For a single `MESH` contact shape, supply OBJ text under the exact collision filename, for example `world.addChassis(json, { parts: { "vehicle/VW_microbus/van_chassis_col.obj": objText } })`. The loader applies `Location` in the reference frame. It supports one material at index 0, zero contact radius and no separate shape rotation. Visualization files are ignored. Missing geometry and unsupported collision layouts fail unless you set `omitContact: true` to load just inertia and mounts.
+- The rigid solvers use friction and restitution, with normal stiffness and damping for penalty contact (defaults 200,000 N/m and 40 N·s/m). The loader validates optional elastic properties and tangential coefficients. These values do not enter the current force law.
+- `world.addRearChassis(parent, rearJSON, connectorJSON)` places a dynamic rear section with aligned reference axes, coincident hitch points and zero initial relative motion. Supply the parent chassis result. The rear part must omit contact geometry. Keep the returned `chassis`, `joint` and optional `actuator` with your checkpoint.
+
+| Connector template | Relative motion |
+| --- | --- |
+| `ChassisConnectorHitch` | Spherical joint at the trailer hitch |
+| `ChassisConnectorFifthWheel` | Universal joint allowing yaw and pitch |
+| `ChassisConnectorTorsion` | Roll about reference X with linear stiffness K and damping K/100 |
+| `ChassisConnectorArticulated` | Driven yaw about reference Z. Positive input turns the rear clockwise relative to the front |
+
+The package includes an articulated vehicle example with two free chassis sections and no gravity.
+
+```js
+const world = await createSystem(source);
+const part = async name => (await fetch(`./ACV_${name}.json`)).text();
+const front = world.addChassis(await part("FrontChassis"));
+const { chassis: rear, actuator } = world.addRearChassis(
+    front, await part("RearChassis"), await part("Connector"));
+for (let i = 1; i <= 500; ++i) {
+    world.setSteering(actuator, 0.25 * (1 - Math.cos(Math.PI * i / 500)));
+    world.step(0.001);
+}
+const angle = world.steeringState(actuator).displacement; // radians
+const hitch = world.pointToWorld(rear.body, rear.front);
+```
+
+Rust callers use `chassis::ChassisSpec::from_json_with_parts(text, &parts)` with a `BTreeMap<&str, &str>` to resolve collision geometry. The original `from_json` reads the inertial description only. Existing literals need `contact: None` and callers that copied specs by value must now clone them. Use `spec.install(&mut world, frame, speed, fixed)`. Use `install_without_contact` to explicitly omit shapes. Query the vehicle pose with `chassis.reference_frame(&world)`. Pass a parsed `chassis::ConnectorSpec` to `rear_spec.attach(&mut world, &front, connector)` for a rear section.
+
+Run `node articulated.mjs chrono_rs.wasm articulated.bin > articulated.csv` with a new checkpoint filename. The sweep checks hitch alignment and conservation of the overall center of mass. From the repository root run `cargo run --locked --example articulated -- path/to/articulated.bin path/to/articulated.csv` to replay the last 61 samples.
+
+### Wheels, Fiala tires and rigid terrain
+
+Use a rigid system or the `world` of a shaft-coupled system. The wheel and tire arguments are the text of Chrono `Wheel` and `FialaTire` files. The package includes both HMMWV definitions.
+
+```js
+const world = await createSystem(source, [0, 0, -9.81]);
+const rim = await (await fetch("./HMMWV_Wheel.json")).text();
+const tire = await (await fetch("./HMMWV_FialaTire.json")).text();
+const spindle = world.addBody({ mass: 343.6, position: [0, 0, 0.45] });
+world.setVelocity(spindle, [4.5, 0, 0]);
+world.setAngularVelocity(spindle, [0, 10, 0]);
+const wheel = world.addWheel(spindle, rim, tire);
+world.addWheelPatch([2, 0, 0], 1, 3, 0.25);
+console.log(world.wheelState(wheel).force[2]); // 3477 N at 20 mm compression
+world.step(0.00025);
+```
+
+- `addWheel(spindle, rim, tire, offset = 0)` adds mass and principal inertias to the spindle once, leaving its center of mass fixed. Multiple wheels may share a spindle. The signed offset in metres follows its local Y axis, positive to the left. Omit the tire or pass `undefined` for a bare wheel. Mounting a wheel creates no rigid collision shape.
+- `wheelState(wheel)` returns the wheel center's position, orientation, velocity, angular velocity (`angularVelocity`), local Y spin (`omega`, rad/s), penetration (`depth`, m), force (N) and moment about the wheel center (N·m). Vectors use world coordinates. Queries have no side effects. Each step samples the loads once and transfers them to the spindle.
+- The tire uses Chrono’s one-point disc projection, sampling terrain below the lowest point and again at the projection for friction, normal and contact location. The contact axes are normalized for camber. Horizontal discs and centers at or below the first terrain sample have no contact. The vertical force table takes precedence over linear stiffness and continues with the last segment's slope. The patch clamps friction to 0.1–1.
+- The model uses instantaneous slip. Mounted tires treat longitudinal speeds up to 1e-10 m/s in magnitude as stationary to suppress residual joint motion. At rest, slip is zero even for a spinning wheel. Start a driven test with some forward speed and use small time steps, particularly near rest. The HMMWV JSON specifies a different vertical force curve and damping from the built-in `tireContact` calibration.
+
+All fitted tires initially sample the same terrain. These surfaces apply only to the wheel model. Rigid and shaft-coupled checkpoints preserve the surfaces, overrides and tire definitions.
+
+| Method on `world` | Effect |
+| --- | --- |
+| `resetWheelTerrain(height = 0, friction = 0.8)` | Clear shared patches and set the horizontal fallback surface. |
+| `addWheelPlane(point, normal, friction = 0.8)` | Add an infinite plane with an upward normal. |
+| `addWheelPatch(center, length, width, friction, rotation)` | Add a rectangle. The optional quaternion uses wxyz order. |
+| `addWheelHeightfield(center, length, width, friction, columns, heights)` | Add a triangulated grid with at least two rows and columns. Enter heights relative to center Z, starting at the −X, −Y corner with X varying fastest. |
+| `wheelTerrain(x, y)` | Return height, friction and normal of the highest matching patch. The first wins ties. The fallback applies only outside all patches. |
+| `setWheelRoad(wheel, point, normal, friction)` | Override one tire with a stationary plane. Defaults are the origin, +Z and 0.8. |
+| `useWheelTerrain(wheel)` | Remove that tire’s override. |
+
+Native Rust provides `wheel::WheelSpec::from_json`, `wheel::FialaTire::from_json` and `System::add_wheel(spindle, spec, offset, Some(tire))`. Use `wheel_terrain_mut()` to edit shared terrain, `set_wheel_road` and `use_wheel_terrain` for overrides, and `wheel_state` for the current response.
+
+Run these examples from the extracted package.
+
+- `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
+- `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
+
+### Rigid suspensions and pivoting axles
+
+On a shaft-coupled system, `addRigidAxle` reads a Chrono `RigidSuspension` or `RigidPinnedAxle` definition and installs both sides together. The first attaches two spindle hinges directly to the chassis. The second connects them to a tube that rolls about a longitudinal pin on the chassis. Both models omit steering, springs, dampers and collision shapes.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const chassis = system.world.addBody({ fixed: true, position: [0, 0, 0.45] });
+const json = await (await fetch("./RigidPinnedAxle.json")).text();
+const axle = system.addRigidAxle(chassis, json, [0, 0, 0], [0, 0]);
+const wheels = axle.spindles.map(id => system.world.addWheel(id, rim, tire));
+system.world.addWheelPatch([0, axle.track / 2, 0.01], 2, 1, 0.8);
+system.step(0.0005);
+```
+
+- Use the wheel and tire file text from the preceding example. The last two axle arguments default to zero. Supply the suspension origin in chassis coordinates and relative left and right wheel speeds about local +Y in rad/s. The assembly inherits chassis motion at each center. Each shaft follows its spindle’s absolute angular velocity about local −Y.
+- `track` is the separation of the spindle centers in metres. `spindles`, `hubs`, `shafts` and `couplings` hold IDs in left, right order. Use the hub joint IDs for simple brakes, shaft IDs for shaft brakes and drivelines, and coupling IDs for reaction torques. `tube` and `pin` identify the pivoting body and joint, or are both `null` for a direct mount. Keep the IDs alongside the system checkpoint.
+- Native Rust uses `axle::RigidAxleSpec::from_json` followed by `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin)`. The resulting parts advance with `Couplings::step`.
+
+Run `node articulation.mjs chrono_rs.wasm articulation.bin > articulation.csv` in the package with a new checkpoint filename. The left tire starts on a 10 mm step. Follow the axle roll and the load at each tire for 0.3 s. From the repository root, run `cargo run --locked --example articulation -- path/to/articulation.bin path/to/articulation.csv` to resume the moving axle in native Rust and compare the remaining samples.
+
+### Reduced double wishbone suspension
+
+Use a Chrono `DoubleWishboneReduced` definition with a linear spring and damper. Each side has an upright, a spindle, a revolute hub, a shaft and five massless rods. Two rods represent each control arm. The fifth connects the upright to the chassis or a steering link. The package includes the HMMWV front and rear definitions.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const front = await (await fetch("./HMMWV_DoubleWishboneReducedFront.json")).text();
+const axle = system.addReducedAxle(chassis, front);
+world.applyForce(axle.spindles[0], [0, 0, 2000]);
+system.step(0.00025);
+const { length, velocity, force } = world.springState(axle.shocks[0]);
+```
+
+- The optional arguments after the JSON text are the chassis-local suspension origin, initial left and right wheel speeds in rad/s and the steering link body ID. The first two default to zero. Install the suspension with the link at its neutral position.
+- `spindles`, `hubs`, `shafts`, `couplings` and `track` follow the rigid axle conventions. Use `uprights` as shaft brake supports. Each side of `rods` lists the upper front, upper rear, lower front, lower rear and tie rod joint IDs. `shocks` holds two spring IDs. Supply collision geometry or tires separately.
+- In Rust use `axle::ReducedSpec::from_json`, then `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. Use `None` for chassis-mounted tie rods. Read spring loads with `world.spring_state(id)`.
+
+Run `node wishbone.mjs chrono_rs.wasm wishbone.bin > wishbone.csv` in the package with a new checkpoint filename. The example applies a 2 kN pulse at the left spindle and checks all ten rod lengths. From the repository root, run `cargo run --locked --example wishbone -- path/to/wishbone.bin path/to/wishbone.csv` to replay the final 51 samples in native Rust.
+
+### Double wishbones with rigid control arms
+
+`system.addDoubleWishbone(chassis, json, location, spin, steering)` uses the same optional arguments as `addReducedAxle`. Each arm has its own mass and inertia. The two inner hardpoints define the pivot axis on the chassis, and the outer hardpoint defines a ball joint on the upright. The spring and shock attach separately to the lower arm.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const json = await (await fetch("./HMMWV_DoubleWishboneFront.json")).text();
+const axle = system.addDoubleWishbone(chassis, json);
+system.step(0.00025);
+const spring = world.springState(axle.springs[0]);
+const damper = world.springState(axle.shocks[0]);
+```
+
+- Read `upper`, `lower` and `uprights` for body IDs. Each pair is in left, right order. For `hinges`, `bushings` and `balls`, select the side first and then the arm, upper first. Each chassis pivot has either a hinge or a bushing ID. The other is `null`. Read a bushing with `world.bushingState(id)`. Spindles, hub joints, shafts, couplings and track use the reduced axle conventions.
+- Native Rust uses `axle::DoubleSpec::from_json` and `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. The model assumes diagonal inertia in each body frame. Arm pivots can use revolute bushings. Tie rod bushings and inertia specified in the vehicle frame are unsupported.
+- Massless tie rods use distance joints in `tierods`, with `links` set to `null`. With mass, inertia and radius specified, each rod has a body, an inboard universal joint and an outboard ball joint. Use `links[side].body`, `links[side].universal` and `links[side].ball`. In this case both `tierods` entries are `null`.
+- Stiff bushings can require much shorter steps than hinges. Run `node pivots.mjs > pivots.csv` in the package to compare 10 µs and 5 µs steps over a 20 ms steering ramp. The file reports left spindle motion, damper load and upper pivot displacement for the HMMWV bushing and shock map variants. The last column measures the distance between spindle positions at matching times.
+- Run `node double-wishbone.mjs chrono_rs.wasm double-wishbone.bin > double-wishbone.csv` in the package. A 6 kN pulse acts on the left spindle. The example checks tie rod lengths and computes the expected spring and damper loads from the original curves. Replay with `cargo run --locked --example double_wishbone -- path/to/double-wishbone.bin path/to/double-wishbone.csv` from the repository root.
+
+### Spring and damper curves
+
+Use `world.addTsda(a, b, localA, localB, json)` to attach a translational spring and damper between two body-local anchors. Supply JSON text for a single Chrono spring, shock or combined force law. The ID works with `world.springState(id)`. In Rust, pass the result of `tsda::ForceLaw::from_json` to `world.add_tsda`.
+
+```js
+const law = JSON.stringify({
+    "Free Length": 0.4, "Minimum Length": 0.3, "Maximum Length": 0.5,
+    "Spring Curve Data": [[-0.1, -1200], [0, 0], [0.1, 900]],
+    "Damping Curve Data": [[-1, -150], [0, 0], [1, 250]]
+});
+const shock = world.addTsda(a, b, [0, 0, 0], [0, 0, 0], law);
+```
+
+Each row gives extension from free length in metres or extension speed in m/s, followed by force in newtons. Curves interpolate linearly and hold the nearest endpoint outside the table. Total force is preload minus the two curve values plus the bump or rebound stop force. Stops use absolute lengths and Chrono’s standard force curve. For a linear law supply `Spring Coefficient` or `Damping Coefficient` or both. A spring needs `Free Length` and may include `Preload` and both stop lengths. The parser rejects mixed coefficient and curve fields.
+
+- For a degressive damper supply `Damping Coefficient`, `Degressivity Compression` and `Degressivity Expansion`. The force opposes extension speed and is divided by one plus the stroke’s degressivity times the absolute speed.
+- For a shock map, supply `Deformation` as increasing lengths in metres and `Map Data` as rows of increasing velocity in m/s followed by one force in newtons per length. Each axis needs at least two entries. The map uses bilinear interpolation and extrapolates from edge cells. The JSON convention sets the free length to zero, so the map uses the actual length. The force equals `Preload` (default zero) minus the mapped value. Omit free length, stop lengths and other force laws for a map.
+
+### MacPherson struts and multi-link suspensions
+
+Use either suspension on the front or rear axle. Both take the chassis body ID, a JSON string, the chassis-local suspension offset, two initial spindle rates in rad/s, and an optional steering link. If you omit the steering link the tie rods attach to the chassis. Both models use rigid pivots, diagonal inertias and massless tie rods.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const part = async name => (await fetch("./" + name + ".json")).text();
+const mount = world.addBody({ fixed: true });
+const arm = world.addPitmanArm(mount, await part("PitmanArm"),
+    [1.1, 0, -0.4], [0.98699637, 0, 0.16074256, 0]);
+const front = system.addMacPhersonStrut(mount, await part("MacPhersonStrut"),
+    [1.25, 0, -0.21], [0, 0], arm.link);
+const rear = system.addMultiLink(mount, await part("MultiLink"), [-1.25, 0, -0.21]);
+for (let i = 1; i <= 80; ++i) {
+    world.setSteering(arm.actuator, 0.02 * (i / 80) ** 2);
+    system.step(0.0001);
+}
+const springForces = [front, rear].map(axle => world.springState(axle.springs[0]).force);
+```
+
+- The MacPherson strut slides and rotates in a cylindrical guide on the upright. A universal joint anchors its top to the chassis. Read the body IDs in `struts`, the guide IDs in `cylinders` and the lower control arms in `lower`.
+- The multi-link model uses an upper arm and separate lateral and trailing links. Read their IDs in `upper`, `lateral` and `trailing`. Both the spring and damper attach to the trailing link. Their hardpoints may differ.
+- Read `springs`, `shocks`, `tierods` and `spindles` in left and right order. Use `lower` for the strut's anti-roll bar supports and `trailing` for the multi-link axle.
+- Native Rust provides `axle::StrutSpec` and `axle::MultiLinkSpec` with the same `from_json` and `install` arguments as `DoubleSpec`. To select the suspension by the file's template, use `wheeled::SuspensionSpec::from_json`.
+
+Run `node independent.mjs chrono_rs.wasm independent.bin > independent.csv` in the package to compare two front axles under the same steering command and 3,500 N left spindle load. From the repository, run `cargo run --locked --example independent -- path/to/independent.bin path/to/independent.csv` to verify the steering angles, left-right height differences and suspension forces across a checkpoint.
+
+### Independent rear suspensions and anti-roll bars
+
+Use `system.addThreeLinkIRS(chassis, json, location, spin)` or `system.addSemiTrailingArm(chassis, json, location, spin)` on a shaft-coupled system. The mounting location is relative to the chassis body. Both the location and the pair of initial spindle rates in rad/s default to zero. Each suspension returns left and right `spindles`, `hubs`, `shafts`, `couplings`, `arms`, `springs` and `shocks`, plus the track width in metres.
+
+- A three-link suspension has a trailing arm, an upper link and a lower link per wheel. The `upper` and `lower` arrays hold body IDs. Each side has three `balls` at the arm and two `universals` at the chassis.
+- A semi-trailing arm pivots around the line through its inner and outer chassis mounts. Use `hinges` for the two revolute joint IDs. Both models support initial toe and camber, separate spring and damper forces, and rigid pivots.
+- `world.addAntirollBar(chassis, supports, json, location)` installs an `AntirollBarRSD` with two rigid half arms, a central torsional spring and damper, and two massless droplinks. Pass the two trailing arms, lower control arms for full wishbones, or uprights for reduced wishbones. The result contains `arms`, `hinges` (chassis and center), and `droplinks`. Signed width and height locate the rods relative to the bar mount.
+
+The packaged Polaris example uses the vehicle reference origin as the fixed chassis origin and loads the left wheel.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const part = async name => (await fetch(`./Polaris_${name}.json`)).text();
+const rear = system.addThreeLinkIRS(chassis, await part("Rear_TrailingArm"), [0, 0, 0.07]);
+const bar = world.addAntirollBar(chassis, rear.arms, await part("Antirollbar"),
+    [-1.999488, 0, 0.4318]);
+for (let i = 0; i < 240; ++i) {
+    if (i >= 80) world.applyForce(rear.spindles[0], [0, 0, 2500]);
+    system.step(0.0001);
+}
+const loads = rear.springs.map(id => world.springState(id).force);
+```
+
+In Rust parse the part with `axle::ThreeLinkSpec::from_json` or `axle::SemiSpec::from_json`. Call `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin)`. Use `antiroll::AntirollBarSpec::from_json` and `bar.install(&mut world, chassis, supports, location)` for a bar.
+
+Run `node three-link.mjs chrono_rs.wasm three-link.bin > three-link.csv` in the package to measure the bar twist and suspension forces. Run `cargo run --locked --example three_link -- path/to/three-link.bin path/to/three-link.csv` in the repository to check the results in native Rust.
+
+### Rack-and-pinion steering
+
+Mount a Chrono `RackPinion` steering link before attaching a reduced front suspension. The example uses the front suspension origin as the chassis origin. Both the rack position and its optional scalar-first quaternion are chassis-local.
+
+```js
+const system = await createShaftCoupledSystem(source);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const part = async name => (await fetch(`./HMMWV_${name}.json`)).text();
+const rack = world.addSteering(chassis, await part("RackPinion"), [-0.25, 0, 0.054]);
+const front = await part("DoubleWishboneReducedFront");
+const axle = system.addReducedAxle(chassis, front, [0, 0, 0], [0, 0], rack.link);
+for (let i = 1; i <= 100; ++i) {
+    world.setSteering(rack.actuator, 0.05 * (1 - Math.cos(Math.PI * i / 100)));
+    system.step(0.00025);
+}
+const { input, target, displacement, velocity } = world.steeringState(rack.actuator);
+```
+
+- The rack returns a `link` body, a prismatic `guide` and an `actuator` joint. Command a value from −1 to 1. The ideal actuator tries to reach its target in one step. Ramp commands smoothly to avoid large forces.
+- Travel along the mount’s local Y axis equals the negative of input times the signed pinion radius times the maximum angle in radians. The parser converts degrees. The CityBus model uses a negative radius. Read target and actual displacement in metres, speed in m/s and `world.driveReaction(rack.actuator)` in newtons.
+- In Rust call `steering::RackSpec::from_json`, then `spec.install(&mut world, chassis, frame)`. Pass `Some(rack.link)` when installing the front axle. Use `steering::set_steering` and `steering::steering_state` with the actuator ID. Checkpoints preserve the neutral position and any pending command.
+
+Run `node steering.mjs chrono_rs.wasm steering.bin > steering.csv` with a new checkpoint filename. The test sweeps the rack in both directions and records the two spindle headings. Run `cargo run --locked --example steering -- path/to/steering.bin path/to/steering.csv` from the repository root to check the last 61 samples against native Rust.
+
+### Pitman arm steering
+
+Use `world.addPitmanArm(chassis, json, location, rotation)` with a Chrono `PitmanArm` file. The mount is chassis-local and defaults to the identity frame. The arm pivots on the chassis, a universal joint connects the arm to the steering link and a revolute-spherical joint constrains the opposite end to the circle traced by the massless idler. Both rigid parts require diagonal inertias in their own frames.
+
+This example puts the front suspension origin at the chassis origin. The steering mount uses the difference between the two locations in `HMMWV_Vehicle_4WD.json`.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const part = async name => (await fetch(`./HMMWV_${name}.json`)).text();
+const pitman = world.addPitmanArm(chassis, await part("PitmanArm"),
+    [1.24498 - 1.688965, 0, 0.101322], [0.98699637, 0, 0.16074256, 0]);
+const front = system.addDoubleWishbone(chassis, await part("DoubleWishboneFront"),
+    [0, 0, 0], [0, 0], pitman.link);
+for (let i = 1; i <= 100; ++i) {
+    world.setSteering(pitman.actuator, 0.1 * (1 - Math.cos(Math.PI * i / 100)));
+    system.step(0.0002);
+}
+const { target, displacement, velocity } = world.steeringState(pitman.actuator);
+```
+
+- The result contains two body IDs, `link` and `arm`, and four joint IDs, `hinge`, `actuator`, `universal` and `idler`. Install the suspension when steering is neutral. Its tie rod hardpoints define the physical attachment locations.
+- The actuator takes normalized input from −1 to 1. Positive input turns the HMMWV wheels left. Chrono prescribes the chassis angle relative to the arm. The reported arm angle relative to the chassis therefore equals the negative of the input times the maximum angle. Target and displacement are in radians, speed in rad/s and drive reaction in N·m. Ramp the input smoothly.
+- In Rust use `steering::PitmanSpec::from_json` and `spec.install(&mut world, chassis, frame)`. The steering functions and checkpoint API are shared with the rack.
+
+Run `node pitman.mjs chrono_rs.wasm pitman.bin > pitman.csv` to sweep through both steering directions. Run `cargo run --locked --example pitman -- path/to/pitman.bin path/to/pitman.csv` from the repository root to compare all 101 samples with Rust, including a restart during the sweep.
+
+### Rotary-arm steering
+
+`world.addRotaryArm(chassis, json, location, rotation)` reads a `RotaryArm` file and returns `link`, `hinge`, `actuator` and `draglink`. The position and scalar-first orientation are chassis-local. The arm center lies midway between the pivot and the drag link connection. Use `world.pointToWorld(arm.link, arm.draglink)` to locate that connection in world coordinates. The drag link itself belongs to the suspension.
+
+Use the same normalized steering commands and angular readout as for Pitman steering. The model supports signed off-diagonal inertia in the steering frame. Native callers use `steering::RotarySpec::from_json` and `spec.install(&mut world, chassis, frame)`.
+
+### Assemble a vehicle from JSON files
+
+`system.addWheeledVehicle(manifest, parts, options)` loads a two-axle Chrono `WheeledVehicle` in a shaft-coupled system. Supply the manifest as JSON text and a JavaScript object mapping each exact input filename to its JSON text. The loader never opens files or fetches URLs from the manifest. A missing part or rejected assembly leaves the world, train and couplings unchanged.
+
+This example loads the packaged 4WD vehicle. The package stores all files in a single directory. Keys in the catalog preserve the original paths from the manifest.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+system.world.setJointSolver("bb");
+async function read(name) {
+    const response = await fetch("./" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+}
+const names = [
+    "chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm",
+    "suspension/HMMWV_DoubleWishboneFront", "suspension/HMMWV_DoubleWishboneRear",
+    "brake/HMMWV_BrakeSimple_Front", "brake/HMMWV_BrakeSimple_Rear",
+    "wheel/HMMWV_Wheel", "driveline/HMMWV_Driveline4WD",
+];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`hmmwv/${name}.json`, await read(name.split("/")[1])])));
+const car = system.addWheeledVehicle(await read("HMMWV_Vehicle_4WD"), parts, {
+    position: [0, 0, 0.466], speed: 4.5, spin: Array(4).fill(4.5 / 0.44),
+    tire: await read("HMMWV_FialaTire"),
+});
+const power = system.addShaftPowertrain(car.chassis.body, car.line.drive,
+    await read("HMMWV_EngineShafts"), await read("HMMWV_AutomaticTransmissionShafts"));
+system.controlShaftPowertrain(power, 1, "auto");
+system.step(0.00025);
+```
+
+- Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to every wheel, including both rims on a shared spindle.
+- The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. When the manifest omits `Wheelbase`, `wheelbase` defaults to the difference in the local suspension X coordinates in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
+- Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack, rotary or Pitman steering subsystem, one or two rims and a hub or shaft brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept single wishbones, reduced or full double wishbones, MacPherson struts, multi-link suspensions, bell-crank solid axles and solid axles with a toe bar. The rear can also use an unsteered leaf-spring, push-pipe, Panhard or De Dion axle, a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
+- Put the chassis collision OBJ text in the same parts catalog as the JSON. For the VW bus use `parts["vehicle/VW_microbus/van_chassis_col.obj"] = objText`. To exclude the chassis shape, pass `omitContact: true`. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
+- Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::ShaftVehicleSpec::from_json(manifest, &parts)` for either brake type. The original `wheeled::VehicleSpec` returns integer brake handles and accepts only hub brakes. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
+
+Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
+
+### Multi-axle vehicles and shared steering
+
+Use `system.addMultiAxleVehicle(manifest, parts, options)` to install two to four axles on one rigid chassis. One rack can steer several axles. A separate entry in `Steering Subsystems` creates a separate actuator, even if two entries use the same part file. This example loads the independent dual-front model from the package and moves its two racks in opposite directions.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+const read = async name => {
+    const response = await fetch("./" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+};
+const names = ["chassis/Chassis", "suspension/SolidAxle", "steering/RackPinion",
+    "wheel/WheelSimple", "brake/BrakeSimple", "driveline/Driveline2WD"];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`generic/${name}.json`, await read(name.split("/")[1])])));
+const car = system.addMultiAxleVehicle(await read("Vehicle_DualFront_Independent"), parts);
+for (const [i, rack] of car.steering.entries()) {
+    system.world.setSteering(rack.actuator, i === 0 ? 0.0001 : -0.0001);
+}
+system.step(0.0001);
+const travel = car.steering.map(rack => system.world.steeringState(rack.actuator).displacement);
+console.log(car.steeringIndices, car.driven, travel);
+```
+
+- `Vehicle_DualFront_Independent` reports `[0, 1, null]` in `steeringIndices`. Switch to `Vehicle_DualFront_Shared` for one rack and `[0, 0, null]`. Both drive only the third axle. Their declared wheelbase is 3.25 m, with 4.25 m between the first and last axles. When omitted, the wheelbase defaults to the first suspension X coordinate minus the last.
+- List axles from front to back in descending X order. The shaft driveline drives one or two axles in ascending index order. Every steering entry must serve at least one axle. This loader excludes rear chassis, subchassis and analytical drivelines.
+- `axles`, `bars` and `outerWheels` follow manifest order. Supply two `spin` values per axle, left then right, or omit the array for zero spin. The `wheels` and `brakes` arrays follow the same order. The Rust equivalents are `wheeled::MultiAxleSpec::from_json` and `install`, with a slice of spindle speeds.
+- For a standalone `SolidAxle`, use `system.addSolidAxle(chassis, json, location, spin, steeringLink)` or `axle::SolidSpec` in Rust. Four longitudinal links and a transverse trackbar guide the tube. A bell crank couples the drag link to the tie rod. Omit the steering link to attach the drag link to the chassis. The two legacy CityBus solid-axle files lack a required trackbar. The CityBus vehicle uses leaf springs.
+
+Run `node tandem.mjs chrono_rs.wasm tandem.bin > tandem.csv` for three MacPherson axles under drive torque. The first two receive power and the third rolls freely. From the Rust source directory, run `cargo run --locked --example tandem -- path/to/tandem.bin path/to/tandem.csv` to compare the native and Wasm traces across a checkpoint.
+
+### Three-link truck axles and XWD drivelines
+
+The MAN 5t vehicle uses a weighted four-wheel split through `addSimpleVehicle`. For the MAN 7t, MAN 10t and generic 6×4 truck use `addXwdVehicle`. Their `SimpleDrivelineXWD` sends the same fraction of the torque command to each selected axle. Each axle's differential then favors its slower wheel. The two systems use different rules for small commands. Every XWD command, including zero, replaces the previous loads.
+
+This example loads the MAN 10t from the package. Different wheel speeds on the first two axles show how the differential bias works.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+const read = async name => {
+    const response = await fetch("./" + name.split("/").pop());
+    if (!response.ok) throw new Error(name);
+    return response.text();
+};
+const json = await read("MAN_10t_Vehicle_8WD.json");
+const manifest = JSON.parse(json);
+const parts = Object.create(null);
+for (const part of [manifest.Chassis, ...manifest.Axles,
+                    ...manifest["Steering Subsystems"], manifest.Driveline]) {
+    for (const [key, name] of Object.entries(part)) {
+        if (key.endsWith("Input File")) parts[name] ??= await read(name);
+    }
+}
+const car = system.addXwdVehicle(json, parts, { spin: [2, 4, 4, 2, 3, 3, 3, 3] });
+const { speed, torques } = system.applyXwdDrive(car.line, 2400);
+system.step(0.0002);
+system.releaseXwdDrive(car.line);
+console.log(speed, torques);
+```
+
+- The initial drive speed is −3 rad/s because the shaft and wheel axes point in opposite directions. Each axle receives 600 N·m. The initial spindle torques from front to back are `[400, 200, 200, 400, 300, 300, 300, 300]` N·m. Reapply the command before each step to account for changing shaft speeds. `releaseXwdDrive` clears the loads only on driven shafts.
+- The MAN 7t file is labeled 6×4, but its `Suspension Indexes` select all three axles. The generic `truck_Vehicle.json` selects only axles 1 and 2. Supply `parts["vehicle/truck/truck_chassis_col.obj"]` for that truck to load its collision surface. The three MAN files load with default options.
+- Use `addTruckAxle(chassis, json, location, spin, steeringLink)` for a standalone `SolidThreeLinkAxle` or `SolidBellcrankThreeLinkAxle`. A triangular guide and two longitudinal links locate the axle tube. Omit the steering link on the plain axle. The bell-crank model returns its steering joints and bodies in `steering`. The standalone loader rejects the invalid spindle inertias in the two MTV rear axle files.
+- Rust callers can use `axle::TruckSpec`, `wheeled::XwdVehicleSpec` and `wheeled::XwdDrive`. The multi-axle interfaces share their assembly code. The `line` field of the XWD specification holds the maximum differential bias. Keep the installed drive handle with the checkpoint to continue applying commands after a restore.
+
+Run `node truck.mjs chrono_rs.wasm truck.bin > truck.csv` from the package to steer both front axles under load and then coast. Use `cargo run --locked --example truck -- path/to/truck.bin path/to/truck.csv` from the Rust source tree to compare the native run and resume at 9.6 ms.
+
+### Walking-beam suspension on the MTV
+
+The MTV has a steered leaf-spring axle on the main chassis. A torsion connector lets the rear chassis roll. The two driven axles share a pair of walking beams. Each beam pivots independently up to ±0.14 rad. The springs move with the beam on their own side, while the dampers attach to the rear chassis.
+
+The two rear suspension files list spindle moments of [0, 1.035, 0] kg·m², which would give singular inertia tensors. The default loader rejects them. This example explicitly supplies the moments used in Chrono's `MTV_Solid3LinkAxle1.cpp` and `MTV_Solid3LinkAxle2.cpp`. The option applies only when both plain three-link axles have zero X and Z moments and a positive Y moment. Omit it for a catalog with valid inertia.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+const read = async name => {
+    const response = await fetch("./" + name.split("/").pop());
+    if (!response.ok) throw new Error(name);
+    return response.text();
+};
+const json = await read("MTV_Vehicle_WalkingBeam.json");
+const manifest = JSON.parse(json.replace(/\/\/.*$/gm, ""));
+const parts = Object.create(null);
+for (const part of [manifest.Chassis, ...manifest["Rear Chassis"],
+                    ...manifest.Subchassis, ...manifest.Axles,
+                    ...manifest["Steering Subsystems"], manifest.Driveline]) {
+    for (const [key, name] of Object.entries(part)) {
+        if (key.endsWith("Input File")) parts[name] ??= await read(name);
+    }
+}
+const car = system.addWalkingBeamVehicle(json, parts, {
+    rearSpindleInertia: [0.2700752, 0.4822912, 0.2700752],
+});
+system.train.setTorque(car.line.drive, 600);
+system.world.applyForce(car.axles[1].spindles[0], [0, 0, 50000]);
+system.step(0.0002);
+const roll = system.world.torsionState(car.connector.torsion).angle;
+console.log(roll, car.balancer.beams);
+```
+
+- Keep the `rearChassis`, `connector` and `balancer` handles with the other vehicle IDs. Beam, hinge and pitch limit IDs are ordered left then right. The 4.1 m wheelbase runs to the tandem midpoint. The first and last axle centers are 4.8 m apart.
+- Rust exposes `wheeled::WalkingBeamSpec::from_json`, `from_json_with_spindle_inertia` and the standalone `wheeled::BalancerSpec`. The vehicle loader requires a torsion connector, two rigidly pinned beams and a shaft driveline driving axles 1 and 2. Chassis collision geometry and compliant balancer pins are unsupported.
+- Three mounting choices differ from the C++ implementation in this tree. `ChSolidThreeLinkAxle.cpp` passes the left beam for both sides. Rust attaches the right spring to the right beam. `ChBalancer.cpp` rotates an already transformed pin direction during hinge placement. Rust applies the chassis reference rotation once. The walking-beam axles also use the rear chassis transverse axis to orient the longitudinal link joints. The C++ world Y reference becomes parallel to these links at a 90° heading.
+
+Run `node walking-beam.mjs chrono_rs.wasm walking-beam.bin > walking-beam.csv` from the package to steer under drive torque and pulse the left spindle of the middle axle. Use `cargo run --locked --example walking_beam -- path/to/walking-beam.bin path/to/walking-beam.csv` from the Rust source tree to compare the native results and resume at 9.6 ms.
+
+### SAE leaf springs and generic suspensions
+
+The UAZ bus has two SAE vehicle files. `UAZBUS_SAEVehicle.json` builds each axle from hardpoints and spring rates. `UAZBUS_SAEVehicle_replica.json` defines the front axle as a graph of named components. Both use the same SAE rear suspension. This example reads the bending moment on the front half of the left rear leaf.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+const read = async name => {
+    const response = await fetch("./" + name.split("/").pop());
+    if (!response.ok) throw new Error(name);
+    return response.text();
+};
+const json = await read("UAZBUS_SAEVehicle_replica.json");
+const manifest = JSON.parse(json);
+const parts = Object.create(null);
+for (const part of [manifest.Chassis, ...manifest.Axles,
+                    ...manifest["Steering Subsystems"], manifest.Driveline]) {
+    for (const [key, name] of Object.entries(part)) {
+        if (key.endsWith("Input File")) parts[name] ??= await read(name);
+    }
+}
+const bus = system.addWheeledVehicle(json, parts);
+const link = bus.rear.sides[0].vertical[0];
+const { bodies, torques } = system.world.torsionState(link);
+console.log(bodies, torques[1]); // clamp and leaf IDs, torque on the leaf in N·m
+system.step(0.0001);
+```
+
+- Use `system.addSaeAxle(chassis, json, location, spin, steeringLink)` or Rust's `axle::SaeSpec` for `SAELeafspringAxle` and `SAEToeBarLeafspringAxle`. Omit the steering link on the plain axle. Each side has a shackle and two leaf halves, ordered front then rear. Each clamp has one vertical and one lateral rotational spring. Auxiliary springs can have overlapping bump and rebound stops, as in the UAZ files.
+- Use `system.addGenericAxle(chassis, json, location, spin, steeringLink)` or `axle::GenericSpec` for `GenericWheeledSuspension`. Supply a steering link when an element references `Steering`. An unused steering link or two identical antiroll supports are rejected. The arrays `bodies`, `joints`, `distances`, `springs` and `torsions` follow file order with mirrored entries expanded left then right. The two spindles and their hinges have separate IDs in `spindles` and `hubs`.
+- `world.addTorsion` returns a rotational spring ID. `world.torsionState(id)` reports its unwrapped angle in radians, both body IDs and the two world-space torque vectors in N·m. In Rust, use `System::torsion` with `Link::angle` and `Link::loads`.
+- Generic suspension rotational springs use the reference frame and signed angle of `ChLinkRSDA`, including when a spherical joint lets the bodies tilt. Their checkpoints store this angle convention. Earlier readers reject these new records. The current reader preserves the original convention when restoring older coaxial links.
+- The generic model supports rigid joints, distance constraints, translational spring and damper laws and linear rotational elements. Bushings, subchassis attachments and nonlinear rotational laws are unsupported. Visualization primitives do not create collision shapes.
+- The UAZ replica follows the C++ generic suspension's axis reflection. Mirroring a purely lateral rotational spring produces a zero axis, which Chrono resolves to world X at assembly. This differs from the bending axis of the hardpoint model. Use the hardpoint file for symmetric leaf bending.
+
+Run `node replica.mjs chrono_rs.wasm replica.bin > replica.csv` from the package to compare the standard and generic HMMWV front suspensions under steering and a 9 kN spindle load. From the source tree, run `cargo run --locked --example replica -- path/to/replica.bin path/to/replica.csv` to check both traces against native Rust and restart the generic model at 9.6 ms.
+
+### Hendrickson PRIMAXX
+
+Load `Vehicle_HendricksonPRIMAXX.json` with `system.addWheeledVehicle` or use `system.addGenericAxle` for one axle. Rust callers can pass the suspension file to `axle::GenericSpec::from_json`. The tie rods connect to the steering link when supplied and otherwise to the chassis.
+
+The C++ template in this repository is incomplete. Its transverse beam is a free body. Both translational elements connect the chassis to the axle housing, including the one named `Shock Lower Beam`. Their installed lengths set the neutral lengths, 0.25 m and 0.347 m for the supplied part. The Rust model preserves those choices. Treat it as a test of the supplied mechanism.
+
+The first two `bodies` are the housing and transverse beam. The remaining six are the knuckle, torque rod and lower beam on the left and then the right. `springs` lists the housing and lower-beam elements on the left followed by the same pair on the right.
+
+### Leaf springs and dual wheels
+
+The UAZ bus, UAZ 469 and CityBus use a rotary steering arm, a `ToeBarLeafspringAxle` in front and a `LeafspringAxle` at the rear. The axle tube rolls about the chassis X axis. Its slide follows the tube's local Z axis, so the tube can also shift sideways as it rolls and moves up or down. A drag link steers one knuckle and a tie rod connects it to the other. The UAZ 469 steers from the right. The buses steer from the left.
+
+Load the packaged CityBus files and measure the gap between the left rear wheel centers.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+const read = async name => {
+    const response = await fetch("./CityBus_" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+};
+const entries = [
+    ["chassis", "Chassis"], ["steering", "RotaryArm"], ["wheel", "Wheel"],
+    ["suspension", "ToeLeafspringAxle"], ["suspension", "LeafspringAxle"],
+    ["brake", "BrakeSimple"], ["driveline", "Driveline2WD"],
+];
+const parts = Object.fromEntries(await Promise.all(entries.map(async ([folder, name]) =>
+    [`citybus/${folder}/CityBus_${name}.json`, await read(name)])));
+const bus = system.addWheeledVehicle(await read("Vehicle"), parts);
+const y = id => system.world.wheelState(id).position[1];
+const separation = y(bus.outerWheels[1][0]) - y(bus.wheels[2]);
+system.world.setSteering(bus.steering.actuator, 0.0001);
+system.step(0.0001);
+const spring = system.world.springState(bus.front.springs[0]);
+```
+
+- CityBus has six rims on four spindles. Each pair sits 0.33528 m apart, with offsets of ±0.16764 m along spindle-local Y. The two rims share spin and a brake. Each contributes its own mass, inertia and optional tire load.
+- `wheels` holds the single or inside rims. `outerWheels` contains front and rear entries, each either `null` or a left and right pair. Rust uses `AxleSpec::dual` for the optional `DualWheels` definition and `VehicleAssembly::outer_wheels` for the IDs.
+- Build a standalone axle with `system.addLeafspringAxle(chassis, json, location, spin, steeringLink)` or Rust's `axle::LeafSpec::from_json` and `install`. Omit the link for a plain axle. A toe bar without a link anchors its drag link on the chassis. Read the tube, guide, spring and shock IDs on the axle. The optional `steering` record includes the knuckles and the actuated side (0 left, 1 right).
+- Some leaf spring files specify a minimum length above the maximum. Chrono applies bump and rebound forces independently where the ranges overlap. At the UAZ bus's initial length of 0.20 m, these forces cancel. The standalone force-law JSON parser still requires increasing limits.
+
+Run `node uaz.mjs chrono_rs.wasm uaz.bin > uaz.csv` in the package to apply a 9 kN upward pulse to the left front spindle while steering. From a Rust checkout, `cargo run --locked --example uaz -- path/to/uaz.bin path/to/uaz.csv` compares steering, spring travel and forces across 41 samples and resumes the checkpoint at step 64.
+
+### Panhard rods and Watt linkages
+
+The package includes three more two-axle vehicles. Each uses a rotary steering arm and a toe bar at the front. Their rear axles use the same guidance mechanisms without steering.
+
+| Manifest | Lateral guidance | Other connections |
+| --- | --- | --- |
+| `UAZBUS_VehicleT.json` | Panhard rod with a ball at each end | A push pipe pivots on the chassis. |
+| `G500_Vehicle.json` | Panhard rod with a ball at each end | A planar guide allows roll and motion in the transverse plane. Two anti-roll arms connect through a torsional spring and damper. |
+| `duro_vehicle.json` | Watt linkage with two side links and a central rocker | A De Dion tube pivots on the chassis. Both ends of the front drag link use spherical joints. |
+
+To test a single axle, fix the chassis and apply an upward force to the left spindle. In this example `height` is the difference in height between the G500 rear spindles, in metres.
+
+```js
+const system = await createShaftCoupledSystem(source);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const response = await fetch("./G500_RearAxle.json");
+if (!response.ok) throw new Error("G500 rear axle unavailable");
+const axle = system.addGuidedAxle(chassis, await response.text());
+const [left, right] = axle.spindles;
+for (let i = 1; i <= 128; ++i) {
+    if (i > 32) world.applyForce(left, [0, 0, 9000]);
+    system.step(0.0001);
+}
+const height = world.state(left).position[2] - world.state(right).position[2];
+const armIds = axle.guidance.bar.arms;
+```
+
+- `system.addGuidedAxle(chassis, json, location, spin, steeringLink)` uses the same mount, spin and optional link conventions as `addLeafspringAxle`. For a Panhard rod, `guidance` holds `rod`, `balls` and an optional `bar`. The G500's built-in bar belongs to the axle. Separate anti-roll bars stay in the vehicle's `bars` array.
+- A De Dion axle exposes `center`, `sides`, `pivot`, `centerBalls` and `chassisBalls` in `guidance`. Its steering record uses `draglinkKnuckleBall` in place of `draglinkUniversal`. Like the C++ templates, the model uses a world-X rocker hinge and an off-center pivot for the rear axle. The optional stabilizer point does not attach another linkage.
+- Rust callers use `axle::GuidedSpec::from_json` and `install`. The result groups common handles in `base` and linkage IDs in `guidance`. The Rust toe-bar joint ID is now `draglink_knuckle` (formerly `draglink_universal`) to cover both joint types.
+
+Run `node guided.mjs chrono_rs.wasm guided.bin > guided.csv` in the package. This compares the three rear suspensions under the same 9 kN pulse. In a Rust checkout, `cargo run --locked --example guided -- path/to/guided.bin path/to/guided.csv` checks all 41 samples and resumes the checkpoint after step 64.
+
+### Single wishbones and shaft brakes
+
+The Gator combines rack steering, single front wishbones, a rigid rear suspension and rear-wheel drive. Each wishbone pivots about a longitudinal hinge. A second hinge lets the upright steer. The spring and damper share a single force element between the chassis and the arm.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+async function read(name) {
+    const response = await fetch("./Gator_" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+}
+const names = ["Chassis", "SingleWishboneFront", "RigidSuspensionRear",
+               "Wheel", "BrakeShafts", "RackPinion", "Driveline2WD"];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`gator/json/Gator_${name}.json`, await read(name)])));
+const car = system.addWheeledVehicle(await read("Vehicle"), parts);
+system.train.setTorque(car.line.drive, 160);
+for (let i = 0; i < 120; i++) system.step(0.00025);
+system.train.setTorque(car.line.drive, 0);
+for (const brake of car.brakes) system.train.setModulation(brake.clutch, 0.06);
+system.step(0.00025);
+const rearTorque = system.brakeTorque(car.brakes[2]);
+```
+
+This zero-gravity example spins the bare rear wheels. The Gator's 800 N·m shaft brakes give 48 N·m each at 6% modulation while slipping. The manifest declares a 2.776 m wheelbase and places the axles 1.94 m apart.
+
+- A shaft brake returns `{shaft, clutch, coupling}`. The brake shaft reacts against the chassis supporting that axle. A hub brake returns a number for `system.world.setBraking`. The two types can coexist. In Rust match `WheelBrake::Shaft` and `WheelBrake::Hub`.
+- For a standalone axle use `system.addSingleWishbone(chassis, json, location, spin, steeringLink)` or `axle::SingleSpec::from_json` and `install`. Read `arms`, inner `hinges`, outer `kingpins`, `tierods` and `shocks` in left-right order. This model supports rigid pivots and massless tie rods. The physical spring force and damping force are combined in `world.springState(id).force`.
+
+Run `node gator.mjs chrono_rs.wasm gator.bin > gator.csv` in the package to drive, coast and brake while steering. From a Rust checkout, use `cargo run --locked --example gator -- path/to/gator.bin path/to/gator.csv` to check the recorded response and resume the checkpoint.
+
+### Articulated vehicles with two rigid axles
+
+The same `addWheeledVehicle` loader can attach a single rear chassis to the main chassis. In the ACV manifest the front axle belongs to chassis index -1 and the rear axle to index 0. Each suspension origin is relative to its own section. An omitted axle chassis, steering or subchassis index defaults to -1, meaning main chassis, no steering linkage or no subchassis respectively. The declared `wheelbase` is 1 m. The two chassis origins are 2 m apart, so the spindle centers on the same side are 3 m apart at zero yaw.
+
+```js
+const system = await createShaftCoupledSystem(source);
+async function read(name) {
+    const response = await fetch("./ACV_" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+}
+const names = ["FrontChassis", "RearChassis", "Connector", "RigidSuspension",
+               "Wheel", "BrakeSimple", "Driveline2WD"];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`articulated_chassis/ACV_${name}.json`, await read(name)])));
+const car = system.addWheeledVehicle(await read("Vehicle"), parts);
+system.train.setTorque(car.line.drive, 60);
+for (let i = 1; i <= 120; i++) {
+    system.world.setSteering(car.steering.actuator, 0.25 * Math.sin(Math.PI * i / 240) ** 3);
+    system.step(0.001);
+}
+const yaw = system.world.steeringState(car.steering.actuator).displacement;
+```
+
+The connector sets the steering limit to 30°. At quarter input the rear chassis rotates clockwise by 7.5° relative to the front. Use `car.rearChassis` for its body and local mounts, `car.steering.joint` for the hinge and `car.steering.actuator` for the prescribed angle. Native Rust returns `car.rear_chassis` and `wheeled::Steering::Articulated` from `VehicleSpec::install`.
+
+Run `node acv.mjs chrono_rs.wasm acv.bin > acv.csv` in the package to sweep the joint while driving the front wheels in zero gravity. Check the hitch gap, wheel speeds and differential torques in native Rust with `cargo run --locked --example acv -- path/to/acv.bin path/to/acv.csv`.
+
+### Simple driveline vehicles
+
+For a two-axle `SimpleDriveline` with both axles driven, use `system.addSimpleVehicle(manifest, parts, options)`. The same catalog and initial conditions apply. Supply drive torque directly at each step. The model splits it between four wheel shafts using the front fraction, gear ratios and differential bias from the input file.
+
+This example spins up the packaged Polaris in zero gravity with bare wheels, releases the drive load and applies the four shaft brakes.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+async function read(name) {
+    const response = await fetch("./" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+}
+const names = ["Chassis", "Front_DoubleWishbone", "Rear_TrailingArm", "Antirollbar",
+               "PitmanArm", "Wheel", "BrakeShafts", "DrivelineSimple"];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`Polaris/Polaris_${name}.json`, await read("Polaris_" + name)])));
+const car = system.addSimpleVehicle(await read("Polaris"), parts);
+for (let i = 0; i < 96; i++) {
+    system.applySimpleTorque(car.line, 180);
+    system.step(0.0001);
+}
+system.releaseSimpleTorque(car.line);
+for (const brake of car.brakes) system.train.setModulation(brake.clutch, 0.04);
+system.step(0.0001);
+```
+
+- `applySimpleTorque` returns the signed drive speed in rad/s and four spindle torques in N·m as `{speed, torques}`. Forward wheel spin gives negative shaft speeds. **Any command below 20 N·m in magnitude, including zero, keeps the previous shaft loads** and returns `torques: null`. Use `releaseSimpleTorque` to coast.
+- Shaft brakes return handles with a `clutch` field. For the simple HMMWV's hub brakes, pass each integer handle to `system.world.setBraking(handle, fraction)`. Keep the returned handles and line parameters with your checkpoint.
+- The Polaris manifest omits the wheelbase. Chrono's fallback uses the difference between the two suspension mount X coordinates, which is zero here. The actual spindle spacing is 2.71526 m.
+- In Rust use `wheeled::SimpleVehicleSpec::from_json` and `install` as above, then `car.line.apply(&mut train, torque)` or `car.line.release(&mut train)`. Match each brake against `wheeled::WheelBrake::Shaft` or `Hub`.
+
+Run `node polaris.mjs chrono_rs.wasm polaris.bin > polaris.csv` in the package. From a Rust checkout, run `cargo run --locked --example polaris -- path/to/polaris.bin path/to/polaris.csv` to check the recorded spin and brake response after the checkpoint.
+
+### Full and reduced HMMWV in three dimensions
+
+`addHmmwvReduced` installs a free chassis with two reduced double wishbone suspensions, rack steering, Fiala tires, simple hub brakes, a four-wheel shaft driveline, an engine and an automatic transmission. It reads `HMMWV_Chassis.json` and uses the attachment points from `HMMWV_VehicleReduced.cpp`.
+
+`addHmmwvFull` uses 19 rigid bodies. It replaces the rack with a Pitman linkage and models the eight control arms as rigid bodies. The steering mount and suspension origins follow `HMMWV_Vehicle_4WD.json`. Both constructors embed the component definitions and use the same assembly code as the JSON loader. They include the shaft powertrain and Fiala tires.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const car = system.addHmmwvFull({ speed: 4.5 });
+system.controlShaftPowertrain(car.power, 1, "auto");
+for (let i = 1; i <= 600; ++i) {
+    world.setSteering(car.pitman.actuator, 0.06 * (1 - Math.cos(Math.PI * i / 600)));
+    system.step(0.00025);
+}
+const loads = car.wheels.map(id => world.wheelState(id).force[2]);
+```
+
+- `position` defaults to `[0, 0, 0.466]` metres for the full vehicle or `[0, 0, 0.44]` metres for the reduced vehicle and `rotation` to an identity quaternion, scalar first. They locate the vehicle reference frame. The chassis body is centered at the local offset `[0.056, 0, 0.213]` metres. The tires start loaded on the default horizontal road. Allow time for the suspension to settle.
+- `speed` defaults to zero along vehicle X in m/s. Override `spin` to set four wheel speeds in rad/s. Otherwise each uses the initial speed divided by an assumed rolling radius of 0.44 m. Wheel and brake IDs are ordered front left, front right, rear left, rear right.
+- Keep the returned `chassis`, `pitman` (or `rack` for the reduced model), `front`, `rear`, `wheels`, `brakes`, `line` and `power` IDs with the checkpoint. Change the throttle and gear through `controlShaftPowertrain` and call `world.setBraking` for each brake. The tires interact with the shared wheel terrain. The chassis has no collision shape.
+- Native callers use `hmmwv::HmmwvFull::install` or `hmmwv::HmmwvReduced::install(&mut world, &mut train, &mut couplings, frame, speed, spin)` with explicit wheel speeds. Set `world.joint_solver` to `joints::Solver::BarzilaiBorwein` and advance with `couplings.step`. Use small steps for the stiff dampers.
+
+Run either model with a new checkpoint filename.
+
+```sh
+node hmmwv-full.mjs chrono_rs.wasm hmmwv-full.bin > hmmwv-full.csv
+node hmmwv-reduced.mjs chrono_rs.wasm hmmwv.bin > hmmwv.csv
+```
+
+The driver accelerates into a turn, selects neutral at 0.6 s and applies all four brakes. The CSV reports chassis motion, Pitman angle or rack travel, front steering angle, tire loads and shock compression. From the repository root run `cargo run --locked --example hmmwv -- path/to/hmmwv.bin path/to/hmmwv.csv` to replay the final 100 ms in native Rust. Pass the corresponding pair of files for the full vehicle.
+
+### Wheel and track hub brakes
+
+Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use
+
+```js
+const hub = world.addRevolute(mount, wheel, center, [0, 1, 0]);
+const brake = world.addSimpleBrake(hub, brakeJSON, true);
+world.setBraking(brake, 0.25);
+```
+
+- Pass the text of a `BrakeSimple` or `TrackBrakeSimple` definition. Omit the third argument for an unlocked brake. Track brakes always run unlocked. A brake adds no shaft inertia.
+- The command ranges from 0 to 1. Use `world.brakeState(brake)` for the current `modulation`, sliding torque `capacity` in N·m and `locked` flag. After a step, read `world.driveReaction(brake)` for the signed torque on the second body. A wheel with locking enabled enforces zero relative spin when the command exceeds 0.99. The locking impulse can exceed the sliding torque rating.
+- An unlocked brake samples relative spin at the beginning of each step. As in ChLinkLockBrake, positive spin gives negative torque and zero or negative spin gives positive torque. This can reverse the wheel during a step and cause oscillation near rest. Use a shaft brake for friction that can hold at rest up to a specified torque.
+- In Rust, call `brake::SimpleBrakeSpec::from_json`, then `install` with the hub joint index. Use `brake::set_braking` and `brake::brake_state` with the returned brake joint index. Both joint indices survive checkpoint restore.
+
+Run `node simple-brake.mjs chrono_rs.wasm hub.bin > hub.csv` in the package with a fresh checkpoint filename. The HMMWV hub slides, locks under load and then spins in reverse after release. Compare with Rust using `cargo run --locked --example simple_brake -- path/to/hub.bin path/to/hub.csv` from the repository root.
+
+### Rack tooth forces
+
+The optional angles use radians. Supply a pressure angle from zero up to but excluding π/2 and a signed helix angle strictly between −π/2 and π/2. In Rust, call `with_rack_angles(pressure, helix)` on the drive returned by `Drive::rack_pinion`. The helix parameter follows the sign of Chrono’s `SetPitchAngle`.
+
+For a unit shaft axis **z**, let **x** be the normalized rack direction projected perpendicular to **z**, and **y** = **z** × **x**. Orient **y** toward the rack for a separating force. With tangential reaction F, the force on the rack has components
+
+- F along **x**
+- s F tan(pressure) / cos(helix) along **y**
+- F tan(helix) along **z**
+
+The previous step selects the tooth flank. The sign s is −1 for a negative previous reaction and +1 otherwise. At startup or reversal the pressure component can point inward for one step. The model assumes continuous engagement without backlash, tooth separation or friction. Without guides, radial and axial motion also affect the rolling constraint.
+
+Run `node rack-loads.mjs > rack-loads.csv` to compare forces inferred from rack momentum with the analytical projection in 80 combinations of angles and loads.
+
+### Save and resume
+
+Run `node resume.mjs replay.bin > replay.csv` in the extracted package. The example reads the bundled native checkpoint, advances a motor lifting a 1 kg rack, a left-handed screw and a pendulum from 1.2 to 1.5 seconds in Wasm, and saves the result with a pending torque. Choose a new output filename each time or omit it to print only the CSV.
+
+```js
+const saved = world.checkpoint();
+const branch = await createSystem(source);
+branch.restore(saved);
+branch.step(0.001);
+```
+
+- Standalone rigid systems, shaft trains, coupled shaft and rigid systems, and PID controllers provide `checkpoint()` and `restore(bytes)`. The returned Uint8Array is an independent copy. Restore replaces the entire model and its state after validation. Use body, joint, shaft and link IDs from the saved model. Invalid data throws a RangeError and leaves the instance unchanged.
+- Rigid snapshots include joints, drives, winding history, pending loads, contact settings and previous drive reactions. Saving a rigid system temporarily rebuilds a second system to validate the file. Shaft snapshots preserve the unloaded phases and clutch settings. PID snapshots retain gains, integral history and cached output.
+- On the Wasm granular backend, use `const replay = await resumeDem(source, grains.checkpoint())` after the current batch finishes. The checkpoint includes parameters, particle spins, fixed flags, boundary motion, reactions, sphere and mesh torques, local mesh geometry, the integration method and any stored accelerations or tangential spring history. Older readers can open files that omit extensions introduced after those readers were built. The separate `snapshot()` method returns only particle coordinates and velocities. WebGPU and coupled simulations have no checkpoint API for their full state.
+- Native Rust provides `checkpoint` and `from_checkpoint` on `physics::System`, `dem::Dem` and `controller::Pid`. Use `shaft::checkpoint::save_train` and `shaft::checkpoint::load` for trains. The original `save` accepts shafts, links and reactions only. The Rust port uses a versioned little-endian binary format distinct from C++ Chrono's ASCII checkpoints. A CRC-32 detects accidental damage. Use trusted checkpoint sources because the checksum does not authenticate files.
+- To verify the exchange from the repository root after building Wasm, run
+
+```sh
+cargo run --locked --example checkpoint -- save target/native.bin
+node rust/tests/checkpoint.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm target/native.bin target/wasm.bin
+cargo run --locked --example checkpoint -- verify target/wasm.bin
+```
+
+The final command checks the returned state and another 80 native steps against an uninterrupted reference. Cross-platform trigonometric rounding can produce small differences.
+
+### Nonsymmetric sparse systems
+
+Run `node transport.mjs > transport.csv` in the package to solve steady advection and diffusion on four grids. The example compares restarted GMRES and BiCGSTAB against an analytical concentration profile and checks flux balance. From the source root, run `cargo run --locked --example transport -- path/to/transport.csv` to compare the WebAssembly profiles with native Rust.
+
+```js
+import { solveSparse } from "./chrono.mjs";
+const result = await solveSparse(source, {
+    entries: [[0, 0, 4], [0, 1, -1], [1, 0, 2], [1, 1, 3]],
+    rhs: [2, 8], initial: [0, 0],
+    method: "gmres", restart: 30, precondition: true,
+    tolerance: 1e-10, maxIterations: 1000,
+});
+console.log(result.x, result.iterations, result.relativeResidual); // x ≈ [1, 2]
+```
+
+- Supply zero-based row, column and value triplets for a real square matrix. The right-hand side determines its size. Duplicate entries add together. Both solvers accept an optional initial vector. The zero right-hand side returns a zero solution.
+- The example shows the defaults. Set `method: "bicgstab"` for a fixed number of workspace vectors. GMRES retains up to `restart` basis vectors, with the iteration budget shared across restarts. Right diagonal preconditioning uses unit scaling when a diagonal magnitude is at most 10⁻⁹, following `ChIterativeSolverLS.cpp`.
+- The returned relative residual is the Euclidean norm of `rhs - A*x` divided by the norm of `rhs`, with zero defined for a zero load. Invalid inputs, numerical breakdown and iteration exhaustion throw a RangeError. BiCGSTAB can break down even for nonsingular matrices. Try GMRES in that case.
+- The WebAssembly interface accepts up to 100,000 unknowns, 1,000,000 triplets and 100,000 iterations. GMRES allows a restart size from 1 to 256 and up to 4,000,000 entries in the basis, counting the smaller of restart size, dimension and iteration budget.
+- Native Rust exposes `linear::CsrMatrix::from_triplets` and `solve_krylov(rhs, initial, options)` with `KrylovOptions`, `KrylovMethod` and `KrylovSolution`. Existing conjugate gradient and MINRES methods still check symmetry.
+
+### Reusing a sparse LU factorization
+
+Run `node influence.mjs > influence.csv` to calculate how a tracer release at each interior grid point affects a downstream sensor. One transposed solve gives the sensor response for every source. The example checks those predictions against individual forward solves using the same factors.
+
+```js
+import { factorSparse } from "./chrono.mjs";
+const lu = await factorSparse(source, {
+    size: 2, entries: [[0, 1, 2], [1, 0, 1], [1, 1, 3]],
+});
+const x = lu.solve([4, 7]);           // [1, 2]
+const adjoint = lu.solveTranspose([2, 8]); // [1, 2]
+console.log(lu.storedEntries);
+```
+
+- Each call to `factorSparse` creates an independent Wasm instance. Both solve methods are synchronous and return a fresh Float64Array. In Rust use `CsrMatrix::factor_lu()` followed by `SparseLu::solve` or `solve_transpose`.
+- The factorization uses partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies throughout elimination, including temporary fill. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
+- Singular pivots, nonfinite arithmetic and storage exhaustion return errors. Near-singular matrices can still give inaccurate results. Check the residual for sensitive applications.
+
+### Sparse harmonic response and complex systems
+
+Run `node resonance.mjs > resonance.csv` to sweep the driving frequency of a 512-mass chain fixed at both ends. The example compares the computed motion with the analytical response of a single vibration mode.
+
+```js
+import { factorHarmonic, factorComplex } from "./chrono.mjs";
+const model = await factorHarmonic(source, {
+    size: 2, frequency: 3, alpha: 0.2, beta: 0.001,
+    stiffness: [[0, 0, 800], [0, 1, -400], [1, 0, -400], [1, 1, 800]],
+    mass: [[0, 0, 1], [1, 1, 1]],
+});
+const { real, imaginary } = model.solve([1, 0]);
+const amplitude = Math.hypot(real[1], imaginary[1]);
+const phase = Math.atan2(imaginary[1], real[1]); // radians
+
+const a = await factorComplex(source, { size: 1, entries: [[0, 0, 2, 1]] });
+const x = a.solve([3], [4]);       // (2 + i) x = 3 + 4i
+const y = a.solveAdjoint([3], [4]); // (2 - i) y = 3 + 4i
+```
+
+- `factorHarmonic` forms K − ω² M + i ω (α M + β K) with ω = 2π times the frequency in Hz. Both damping coefficients default to zero. Supply all nonzeros as zero-based triplets, including both triangles of symmetric matrices. The caller is responsible for physical consistency, including symmetry and positive mass. Reuse the factor for new loads at the same frequency.
+- `factorComplex` accepts general square matrices as `[row, column, real, imaginary]` entries. Both interfaces sum repeated coordinates. The second argument of each solve is the imaginary load and defaults to zero. The adjoint solves the conjugate transpose system.
+- Rust exposes `harmonic::factor_sparse` and `linear::ComplexLu::from_triplets`. The solver interleaves real and imaginary coordinates in a real system of twice the order. Each complex entry can produce four real entries before fill-in. Wasm accepts up to 50,000 complex unknowns and 250,000 input entries in total. Both `storedEntries` and `maxEntries` count real entries under the sparse LU convention above. Near an undamped resonance, check the residual and sensitivity to small frequency changes.
+
+### Sparse least squares
+
+Run `node calibration.mjs > calibration.csv` to fit stiffness, damping and preload from two synthetic force records. Both trials share the same 80 displacement and speed samples. From the source root, run `cargo run --locked --example calibration -- path/to/calibration.csv` to refit the measurements in Rust and compare the rigid-body spring's restoring force with every WebAssembly prediction.
+
+```js
+import { factorSparseQr } from "./chrono.mjs";
+// Fit an intercept and slope to three points at t = 0, 1, 2.
+const qr = await factorSparseQr(source, {
+    rows: 3, columns: 2,
+    entries: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [2, 0, 1], [2, 1, 2]],
+});
+const { x, residualNorm } = qr.solve([1, 3, 5]); // x ≈ [1, 2]
+```
+
+- Supply at least as many rows as columns. Each synchronous `solve` takes one value per row and returns one coefficient per column. Reuse the factor for any number of measurement vectors. `residualNorm` is the Euclidean norm of the trailing coordinates of the rotated measurement vector. It is zero by construction for square systems. Recompute the residual from the original matrix to check roundoff.
+- Sparse Givens rotations eliminate entries below each pivot in input column order. The factorization reports rank deficiency if a column has no pivot or its remaining norm is at most the original column norm times the row count times machine epsilon. No minimum-norm solution is computed for dependent columns.
+- The Wasm interface allows up to 100,000 rows and 1,000,000 triplets. `maxEntries` limits the number of nonzeros plus stored rotations during elimination and defaults to the maximum of 1,000,000. `storedEntries` reports this count for the final factor.
+- Native Rust offers `linear::SparseQr::from_triplets`, `from_triplets_with_limit` and `CsrMatrix::factor_qr`. The returned factor's `solve` method yields `LeastSquares { x, residual_norm }`.
+
+### Truss analysis
+
+Use an independent mesh for pin-jointed bars. This example loads a node restrained in all three directions.
+
+```js
+import { createMesh } from "./chrono.mjs";
+const mesh = await createMesh(await (await fetch("./chrono_rs.wasm")).arrayBuffer());
+const joint = mesh.addNode([0, 0, 0]);
+for (const point of [[-1, 0, 0], [0, -1, 0], [0, 0, -1]]) {
+    const support = mesh.addNode(point, true);
+    mesh.addBar(joint, support, { area: 0.01, density: 1000, young: 1e6 });
+}
+mesh.setLoad(joint, [1, 2, 3]);
+mesh.solveStatic();
+console.log(mesh.node(joint).position); // [0.0001, 0.0002, 0.0003] m
+```
+
+Use SI units. Optional bar `damping` is the stiffness-proportional coefficient in seconds. Loads persist until replaced. `bar(i)` reports length, restLength, force, strain, stress and mass. Force includes damping and is positive in tension. Stress is elastic.
+
+`solveStatic()` computes linear displacements from the reference shape and zeros velocities. Restrain all mechanisms before solving. For dynamics, use `step(dt)` for explicit internal forces or `step(dt, "implicit")` for a single linearized implicit Euler step. The sparse solver requires a symmetric positive definite matrix. Buckling or insufficient supports can cause failure. Failed solves preserve the mesh state. Each mesh has its own clock and gravity, with no automatic rigid-body coupling.
+
+### Solids, heat transfer and beams
+
+All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.
+
+- A structural mesh can mix bars and tetrahedra. Call `mesh.addTetra([a,b,c,d], { density, young, poisson })` and read `mesh.stress(id)` in xx, yy, zz, xy, yz, xz order in Pa. Solid IDs are independent of bar IDs. The assembled model assumes small displacements. Rust also provides `Tetra::corotated` for evaluating a single element under large rotations.
+- `await createThermalMesh(source)` creates an independent heat model. Use `addNode(position, temperature, fixed)`, `addTetra(ids, { conductivity, density, specificHeat })` and `setPower(node, watts)`. Call `step(seconds)` for backward Euler or `solveSteady()` with at least one fixed temperature per connected component. Read `temperature(node)` and `heatFlux(element)` in W/m². Fixed temperatures are prescribed throughout the solve.
+- For repeated backward Euler steps, use `stepDirect(seconds)` or Rust's `ThermalMesh::step_direct`. The first call factors the thermal matrix using sparse LU with a limit of 1,000,000 stored entries. Later calls reuse those factors while the mesh and step size stay unchanged, even when nodal power changes. Adding nodes or elements invalidates the cache. The existing `step` method uses conjugate gradient.
+- `await solveFrame(source, nodes, beams)` solves a static 3D Euler–Bernoulli frame. Each node supplies `position` and optional `fixed`, `force`, `torque`. Each beam supplies endpoint IDs `a`, `b`, an `up` vector defining local Y, and axial, torsional and bending rigidities `ea`, `gj`, `eiy`, `eiz`. The result contains translation in metres and small rotation in radians per node. Fully clamp enough nodes to remove rigid modes.
+
+### Import meshes and export simulation results
+
+Run `node compression.mjs > compression.vtk` in the standalone package. This loads the bundled TetGen beam, clamps the base, applies 1,000 Pa on the opposite end and solves a linear static compression test with zero Poisson ratio. Open the result in ParaView and use Warp By Vector with the displacement field to show the deformation. The grid stores reference coordinates, displacement in metres and the Y component of applied nodal force in newtons.
+
+```js
+import { parseMesh } from "./chrono.mjs";
+const grid = await parseMesh(source, "tetgen", nodeText, elementText);
+const top = grid.boundary().filter(face => face.every(i => grid.points[i][1] === 1));
+const forces = grid.pressureLoad(top, 1000);
+const vtk = grid.vtk({ scalar: { name: "load_y_N", values: forces.map(v => v[1]) } });
+```
+
+- Pass file contents as text. The result contains `points`, `tetrahedra`, `triangles` and a `sets` Map of named node lists. These are copies. Methods use the mesh as imported. IDs are zero-based in input order after removing unused points. Use consistent units and supply materials and supports separately.
+- `"tetgen"` accepts 3D .node and four-node .ele tables with sparse labels. Nonzero boundary markers produce node sets such as `marker_1`.
+- `"abaqus"` accepts a single .inp part with C3D4 or DC3D4 tetrahedra. C3D10 and DC3D10 elements are linearized using their four corners. Midside-only points are removed from sets. Node labels must precede references. Set names are uppercase. Assembly transforms and multiple parts are unsupported.
+- `"medit"` accepts ASCII .mesh files with vertices, edges, triangles, quadrilaterals or tetrahedra. Quads split into triangles. Labels produce node sets such as `edge:3`. Two-dimensional coordinates use Z = 0.
+- `boundary()` extracts outward-facing triangles of a tetrahedral volume and checks manifold connectivity. It does not detect intersections between unrelated cells. For shells use `triangles` directly. Positive `pressureLoad(faces, pressure)` acts opposite the winding normal and returns one XYZ force per point.
+- `vtk({ displacement, scalar })` returns an ASCII VTK unstructured grid. Both fields are optional. Provide one displacement vector and one scalar value per point when enabled. Scalar names accept ASCII letters, digits, underscores, periods and hyphens. Node sets are omitted.
+- Rust callers use `mesh_io::MeshData` with `tetgen`, `abaqus`, `medit`, `boundary`, `pressure_load` and `vtk`. The native mesh loader and Wasm wrapper use the same parsers.
+
+### Harmonic analysis of imported solids
+
+Run `node beam-harmonic.mjs > beam-harmonic.vtk` to drive the 208-point TetGen beam at 4 Hz. The example checks uniform compression at zero frequency and compares mean input power with Rayleigh damping losses at 4 Hz. The VTK file contains the in-phase displacement and the norm of each complex displacement vector in metres.
+
+Using the beam grid and pressure forces above, clamp the base and solve for motion under a cosine load.
+
+```js
+const fixed = grid.points.flatMap((p, i) => p[1] === 0 ? [i] : []);
+const { real, imaginary } = grid.solveHarmonic({
+    young: 1e6, poisson: 0, density: 1000, fixed, loads: forces,
+    frequency: 4, alpha: 1.5, beta: 0.001,
+});
+```
+
+- Use either four-node or ten-node tetrahedra with a single isotropic material. The solver assembles reference stiffness and consistent mass from local element matrices. Supply at least one fixed point and leave at least one free. For static equilibrium, constrain all rigid modes on each component.
+- Supply one XYZ force per point in newtons. Optional `imaginaryLoads` follows the same layout. At time t the force is `loads cos(ωt) − imaginaryLoads sin(ωt)` with ω = 2π times frequency in Hz. Both displacement arrays use this convention and include zeros at clamped points. Loads on clamps have no effect.
+- Each JavaScript call factors the system once. Wasm permits 50,000 free coordinates. The `maxEntries` default and maximum of 1,000,000 bounds both the number of distinct assembled matrix positions and the number of real LU entries including fill. The solver orders free points along the axis with the largest span to reduce fill for elongated solids. Large meshes can exhaust this budget before reaching the coordinate limit.
+- In Rust, call `MeshData::factor_harmonic` with a boolean clamp mask and `mesh_io::HarmonicOptions`. Reuse the resulting `HarmonicFactor` for `solve` and `solve_adjoint` with different nodal loads at the same frequency.
+
+### Ten-node solids
+
+Run `node quadratic.mjs > quadratic.vtk` from the package to compare dense and sparse compression results on six ten-node tetrahedra. The unit cube is clamped at Z = 0 and loaded at Z = 1. A pressure of 1,000 Pa with Young’s modulus 1 MPa and zero Poisson ratio gives 1 mm of shortening. The example checks displacements and stresses and exports VTK quadratic tetrahedra (cell type 24).
+
+```js
+const grid = await parseMesh(source, "abaqus10", input);
+const top = new Set(grid.sets.get("TOP"));
+const faces = grid.boundary().filter(face => face.every(i => top.has(i)));
+const loads = grid.pressureLoad(faces, 1000);
+const displacement = grid.solveStatic({
+    young: 1e6, poisson: 0, fixed: grid.sets.get("BASE"), loads,
+});
+const output = grid.vtk({ displacement });
+```
+
+- `"abaqus10"` preserves C3D10 or DC3D10 connectivity. Each cell lists four corners followed by nodes on edges 01, 12, 20, 03, 13, 23. Each outward face has three corners and three edge nodes. Pressure integration uses the local normal and the quadratic basis. The importer checks corner geometry. Assembly checks for folded mappings at nodes, centroid and integration points. These samples can miss folds elsewhere.
+- `grid.solveStatic` uses sparse conjugate gradients for homogeneous small-strain elasticity. Provide fixed node IDs that eliminate rigid motion on every component and a three-component load for every point. The defaults are a relative residual tolerance of 1e-9 and 5,000 iterations. The returned vectors include zero displacement at fixed points. Memory and convergence limit model size.
+- `node tire-static.mjs > tire.vtk` runs a larger example with the bundled HMMWV geometry. Some cells in the original file reverse orientation near corners. This example explicitly selects `"abaqus10-straight"` to move each edge node to the midpoint on an in-memory copy, preserving quadratic displacement interpolation. It clamps BC_CONN nodes and applies 1,000 Pa on BC_INT faces. The assumed homogeneous material has Young’s modulus 100 MPa and Poisson ratio 0.3. This simplified example demonstrates the numerical solver and does not predict actual tire performance.
+- Rust provides `MeshData::abaqus_quadratic`, `straighten_edges`, `quadratic_boundary` and `quadratic_pressure_load`. The `tetra10` module implements static, stiffness, mass and stress calculations. The formulations use reference geometry and small strains, without corotational updates.
+
+### Heat flow and electrostatics
+
+Use `grid.solveField` on imported four- or ten-node tetrahedra. Supply materials and loads explicitly. The importer ignores Abaqus step and material definitions. The separate `createThermalMesh` API still uses four-node cells.
+
+- Run `node electrostatics.mjs > electrostatics.vtk` to reproduce the geometry and boundary conditions in Chrono’s electrostatics demo. It uses the corner nodes of the DC3D10 mesh, unit permittivity and electrodes at 0 and 21 V. The script checks charge balance and compares field energy with half the product of voltage and electrode charge. Use `node electrostatics.mjs --quadratic > quadratic-field.vtk` to retain all 34,147 nodes and compare the effect of element order.
+- Run `node heating.mjs > heating.vtk` to heat a quadratic unit cube from 300 K with an inward flux of 4 W/m² at the top and a fixed base at 300 K. After 150 backward Euler steps the script checks the temperature against the steady solution 300 + 2z K.
+
+```js
+const prescribed = new Map(grid.sets.get("BASE").map(i => [i, 300]));
+const sources = grid.surfaceFlux(topFaces, 4);
+const previous = new Float64Array(grid.points.length).fill(300);
+const { values, reactions } = grid.solveField({
+    coefficient: 2, capacity: 4, prescribed, sources, previous, dt: 0.1
+});
+const vtk = grid.fieldVtk(values, "temperature_K", "heat_flux_W_m2", -2);
+```
+
+- Use a uniform positive `coefficient` for conductivity in W/(m·K) or permittivity in F/m. For transient heat flow, supply positive volumetric heat capacity in J/(m³·K), previous nodal temperatures and a time step in seconds. Pass the returned `values` as the next step’s `previous`. The mesh caches the most recent material matrices.
+- Omit `previous` and `dt` for steady problems. Prescribe at least one value per connected component using zero-based node indices. Optional `sources` are integrated nodal loads in W or C. `surfaceFlux` integrates a uniform flux over selected faces, positive inward for either winding. Solver defaults are `tolerance: 1e-9` and `maxIterations: 5000`.
+- `reactions` gives the additional nodal loads needed to enforce prescribed values. The returned `energy` is half the quadratic form of the conductivity or permittivity matrix. This represents electrostatic energy in joules. For heat flow, stored heat depends on the capacity matrix instead.
+- `grid.gradients(values, bary)` samples each cell at the specified four barycentric coordinates, defaulting to its centroid. `fieldVtk` writes point values and scaled centroid gradients. Its default scale of −1 gives the electric field. Use negative conductivity for heat flux.
+- Native Rust exposes `field::Field::new`, `Field::solve`, `diffusion::gradient` and the `MeshData` methods `surface_flux`, `quadratic_surface_flux` and `field_vtk`.
+
+### Natural frequencies and transient motion
+
+Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.
+
+```js
+import { createDynamics } from "./chrono.mjs";
+const frame = await createDynamics(source, {
+    nodes: [{ position: [0, 0, 0], fixed: true }, { position: [1, 0, 0] }],
+    beams: [{ a: 0, b: 1, up: [0, 1, 0], ea: 2000, gj: 10, eiy: 8, eiz: 2,
+              massPerLength: 2, polarInertiaPerLength: 0.02 }],
+    modes: 3,
+});
+console.log(frame.modes.map(mode => mode.frequency));
+frame.initialize({ dt: 0.001, alpha: 0.02 });
+frame.step([0, -1, 0, 0, 0, 0]);
+console.log(frame.state().displacement[1]);
+```
+
+- Supply one element family per model. Beams use the static frame properties plus mass per length in kg/m and polar mass moment per length in kg·m. For solids, replace `beams` with `tetrahedra`, each containing `ids` (four or ten node indices, same order throughout the model), `young` in Pa, `poisson` and `density` in kg/m³.
+- For a solid, `stress(elementId, displacement, barycentric)` returns xx, yy, zz, xy, yz, xz in Pa. Use a free-coordinate vector from `state().displacement` or `harmonic(0).real`. The four barycentric coordinates default to the centroid.
+- `dofs` counts free coordinates, up to 256 for these dense solvers. Skip fixed nodes in every vector. Use input node order with XYZ translations and then XYZ rotations per beam node. Solids use XYZ only. Each mode has a frequency in Hz and a mass-normalized shape. Zero-frequency rigid modes count toward the requested total. Omit `modes` to skip the eigensolve.
+- `initialize({ dt, alpha, beta, hhtAlpha, displacement, velocity, load, retain })` starts at time zero with fixed step size in seconds. Initial displacement and velocity default to zero. Damping is αM + βK with α in 1/s and β in seconds, both zero by default. Set `retain` to a positive number of computed modes for modal superposition. The default uses the full system.
+- `step(load)` takes the force and moment vector at the end of the step. When omitted at initialization or stepping, loads come from the original node forces and torques. `state()` returns time, displacement, velocity and acceleration in full coordinates even when modes are truncated.
+- The model assumes small displacements, linear elasticity and constant matrices. It uses consistent mass matrices where the corresponding C++ elements use lumped mass. The beam model neglects transverse shear and transverse rotary inertia. Both time integrators reuse the factorization for each step.
+- In Rust, use `beam::assemble` or `solid_modes::assemble` to obtain row-major stiffness and mass matrices. Pass them to `modal::modes`, `reduction::Reduction` and `newmark::Newmark` as needed.
+
+### High-frequency damping in transient analysis
+
+The Hilber–Hughes–Taylor (HHT) method attenuates high-frequency numerical oscillations. Use `hhtAlpha` between −1/3 and 0 on a full model, a set of retained modes or a connected assembly. The default of zero gives Newmark average acceleration. More negative values introduce more numerical damping. Keep the time step small enough to resolve physical modes of interest.
+
+```js
+// Use the frame defined above. Apply a step load after starting at rest.
+frame.initialize({ dt: 0.001, hhtAlpha: -0.25 });
+for (let i = 0; i < 100; ++i) frame.step([0, -1, 0, 0, 0, 0]);
+console.log(frame.state().velocity[1]);
+```
+
+- The separate `alpha` and `beta` options control physical Rayleigh damping. HHT weights the current and preceding endpoint forces, including elastic and damping forces. Supply the initial load at initialization and the new load at every step for a varying drive. The returned acceleration is the algorithmic acceleration used by the update.
+- Rust callers use `newmark::Newmark::with_hht(stiffness, mass, alpha, beta, dt, hht_alpha)`. This implements fixed-step linear dynamics with constraints eliminated before integration. The Rust API rejects out-of-range HHT values. Chrono’s C++ timestepper clamps them and also supports nonlinear iterations and step control.
+- Run `node hht.mjs > hht.csv` from the package to compare the energy of two cantilever modes under HHT and Newmark. From the source root, run `cargo run --locked --example hht -- path/to/hht.csv` to check the WebAssembly output against independent scalar mode equations.
+
+### Nonlinear spring networks
+
+Run `node duffing.mjs > duffing.csv` for a damped Duffing oscillator with a known sinusoidal trajectory. The example computes the external drive from the prescribed motion, then checks Newton convergence and second-order accuracy as the time step decreases.
+
+```js
+import { createSpringNetwork } from "./chrono.mjs";
+const chain = await createSpringNetwork(source, {
+    masses: [1.5, 1],
+    springs: [
+        { a: 0, stiffness: 80, cubic: 12000, damping: 1.6 },
+        { a: 0, b: 1, stiffness: 100, damping: 0.2 },
+    ],
+    hhtAlpha: -0.2, tolerance: 1e-10, maxIterations: 20,
+});
+chain.initialize({ displacement: [0.02, 0] });
+const substeps = chain.stepRamp(0.01, [0, 2]);
+console.log(substeps, chain.state());
+```
+
+- Each mass moves along one axis. For extension d = xₐ − xᵦ the resisting force is k d + k₃ d³ + c (vₐ − vᵦ). Omit `b` or set it to null to connect to ground. Coefficients are nonnegative and default to zero. Use kg, m, s and N. Wasm allows up to 256 positive masses, 4,096 springs and 100 Newton corrections per step.
+- The network starts at rest. `initialize({ displacement, velocity, load })` resets the clock and computes acceleration. Each omitted vector defaults to zero. `step(dt, load)` attempts a single step with the specified endpoint load, which defaults to zero. HHT numerical damping defaults to zero.
+- `stepRamp(dt, load, maxHalvings = 6)` tries the whole interval first. If Newton fails to converge, it bisects the interval and linearly interpolates the applied force from the previous load. It returns the accepted substep count. The halving limit is 0 through 8 per branch. Any failure preserves the full prior state. Choose dt for accuracy independently of convergence.
+- `state()` includes time, displacement, velocity, algorithmic acceleration, Newton correction count and maximum absolute force residual for the last accepted substep. The default tolerance is 1e-10 N and the default iteration limit is 20. Rust exposes `nonlinear::Network`, `Spring`, `Options` and `Network::step_ramp`.
+
+### Large rotations in 3D trusses
+
+Run `node truss-orbit.mjs > truss-orbit.csv` to rotate a stretched bar through a full circle. The example checks tension, energy, angular momentum and the predicted integration error at 80, 160 and 320 steps per turn.
+
+```js
+import { createTrussNetwork } from "./chrono.mjs";
+const truss = await createTrussNetwork(source, {
+    nodes: [{ position: [0, 0, 0], fixed: true }, { position: [1, 0, 0] }],
+    bars: [{ a: 0, b: 1, area: 0.002, density: 1000, young: 55000 }],
+});
+truss.initialize({ displacement: [0.1, 0, 0], velocity: [0, 1.1 * Math.sqrt(10), 0] });
+truss.step(0.001);
+console.log(truss.bar(0).force, truss.state().displacement);
+```
+
+- Use the same integration settings, state and stepping methods as the scalar spring network. Pack displacement, velocity and additional load as flat XYZ triples for free nodes in input order. Displacement is relative to the original node position. Optional `gravity` and each node’s `load` persist across steps and resets.
+- Each bar distributes half its mass to each end. Axial force uses the current direction and engineering strain. Optional `damping` in seconds multiplies the axial stiffness to give a viscous coefficient. `bar(i)` returns length, restLength, force (positive in tension), strain, elastic stress and mass.
+- The solver recomputes the force derivative during each Newton iteration and uses pivoted LU for the resulting system. The derivative includes changes in the direction of the damping force. The model permits large rotations with linear axial elasticity. It omits bending, plasticity and contact. Coincident endpoints are invalid.
+- Wasm accepts up to 4,096 nodes and 4,096 bars, with 1 to 85 free nodes. Each free node needs positive mass. In Rust, `nonlinear::Network::from_truss(&mesh, options)` snapshots a bar-only `fea::Mesh` including its current motion, starts a new clock at zero and leaves the original mesh independent. Use `truss_bar(i)` for the updated element state.
+
+### Solids with large rotations
+
+Use `createSpatialNetwork` for four-node tetrahedra alone or joined to bars at common nodes. The model separates rigid rotation from small elastic strain by polar decomposition. It recomputes the rotation and its derivative during the Newton solve.
+
+```js
+import { createSpatialNetwork } from "./chrono.mjs";
+const model = await createSpatialNetwork(source, {
+    nodes: [
+        { position: [0, 0, 0], fixed: true },
+        { position: [1, 0, 0], fixed: true },
+        { position: [0, 1, 0], fixed: true },
+        { position: [0, 0, 1] },
+    ],
+    tetrahedra: [{ ids: [0, 1, 2, 3], density: 1000, young: 1e6, poisson: 0.25,
+        alpha: 0.8, beta: 0.001 }],
+    hhtAlpha: -0.1,
+});
+model.step(0.001, [10, 0, -100]);
+const { strain, stress, forces, dampingForces, totalForces, strainEnergyDensity } = model.solid(0);
+```
+
+- Use the truss network conventions for supports, loads, time stepping and state. Each tetrahedron contributes one quarter of its mass to each vertex. Optional `bars` add their own mass and forces. Wasm accepts up to 4,096 elements in total, 4,096 nodes and 85 free nodes.
+- `solid(i)` uses the index within `tetrahedra`. Strain and stress are in the rotating element frame in xx, yy, zz, xy, yz, xz order, with engineering shear strains and stress in Pa. The arrays `forces`, `dampingForces` and `totalForces` contain the elastic forces, damping forces and their sum. Each holds four world XYZ vectors in connectivity order. Multiply `strainEnergyDensity` in J/m³ by the undeformed volume for elastic energy.
+- Solids use small strains in the rotating frame. They are isotropic and elastic by default. Set an equivalent strain limit to enable perfect plasticity. Degenerate or inverted configurations cause an error and preserve the previous state. Reduce the time step if an intermediate iterate reverses orientation.
+- Native Rust exposes `nonlinear::Network::from_mesh`, `Network::solid_state`, `tetra::Corotated::strain_energy_density` and `Tetra::corotated_tangent`. The latter returns the response and the negative derivative of the restoring forces with respect to the twelve position coordinates.
+
+Run `node solid-motion.mjs > solid-motion.csv` to simulate a regular tetrahedron rotated by 60 degrees and translating at constant speed. It expands and contracts uniformly. The example checks its stress, vertex forces, energy and motion at three time resolutions.
+
+### Per-element Rayleigh damping
+
+Set `alpha` in inverse seconds and `beta` in seconds on each tetrahedron in `createSpatialNetwork`. Both coefficients are nonnegative and default to zero. The mass term acts on absolute vertex velocities, so it also slows rigid translation. The stiffness term applies the reference stiffness to velocities in the rotating frame. The Newton solve accounts for changes in that frame. These physical forces are independent of the numerical damping selected by `hhtAlpha`.
+
+Rust callers pass one `tetra::Rayleigh` value per tetrahedron to `Network::from_damped_mesh`. An empty slice gives the same undamped solids as `Network::from_mesh`. Bars keep their own damping coefficients. Use `Network::solid_damping_forces` for the viscous contribution and `Network::solid_state` for the elastic response.
+
+Run `node solid-decay.mjs > solid-decay.csv` to compare the translating tetrahedron with analytical solutions for the decay of its center velocity and volumetric oscillation. The example disables HHT numerical damping and checks that the mechanical energy loss matches the work of the damping forces.
+
+### Von Mises material point
+
+Run `node plastic-cycle.mjs > plastic-cycle.csv` to preload a sample in shear, reverse the load and close a hysteresis loop. The example checks the area of the loop against plastic work and the analytical result of 1.92 MJ/m³.
+
+```js
+import { createVonMises } from "./chrono.mjs";
+const point = await createVonMises(source, {
+    young: 208e9, poisson: 0.3, elasticYield: 0.0015,
+});
+const candidate = point.trial([0, 0, 0, 0.004, 0, 0]);
+const loaded = point.update(candidate.strain);
+const unloaded = point.update(loaded.plastic); // unload to zero stress
+console.log(unloaded.plastic, unloaded.dissipated);
+```
+
+- This standalone small-strain model follows the strain-based return mapping in `ChContinuumPlasticVonMises`. It represents perfect plasticity without hardening, rate dependence or fracture. The spatial mesh solver can use the same model for each four-node tetrahedron.
+- Supply Young’s modulus in Pa, Poisson’s ratio and a positive equivalent strain limit. With shear modulus G, the corresponding yield stress is 2 G times `elasticYield`. The example gives 240 MPa. To start from a yield stress in Pa, divide it by 2 G.
+- Supply **total** engineering strain in xx, yy, zz, xy, yz, xz order. Shear strains are twice their tensor components. `trial` leaves history unchanged, `update` commits a successful response, `state()` reads the last accepted state and `reset()` clears history.
+- The response includes `strain`, `elastic`, `plastic`, `stress`, `equivalentStress`, `yieldStress`, `elasticEnergy` and cumulative plastic work `dissipated`. Energy densities use J/m³. The flat row-major 6 × 6 `tangent` gives stress derivatives with respect to total strain at fixed prior history. At the yield boundary the implementation uses the elastic branch.
+- Rust provides `plasticity::VonMises` with the same operations and a `plasticity::State` with a two-dimensional tangent.
+
+### Pressure-dependent yielding
+
+Run `node confinement.mjs > confinement.csv` for a direct shear test at 0, 50 and 100 kPa of confining pressure. With zero dilatancy the normal strains remain fixed and the shear strength rises from 24.0 to 58.6 to 93.3 kPa.
+
+```js
+import { createDruckerPrager } from "./chrono.mjs";
+const soil = await createDruckerPrager(source, {
+    young: 50e6, poisson: 0.25, cohesion: 20000,
+    phi: Math.PI / 6, inner: true, dilatancy: 0,
+});
+const sample = soil.update([0, 0, 0, 0.005, 0, 0]);
+console.log(sample.stress[3], sample.meanStress, sample.radius, sample.yieldFunction);
+```
+
+The API shares the von Mises strain convention and history operations. Use `intercept` in Pa and dimensionless `alpha` for a direct cone, or supply Mohr–Coulomb cohesion in Pa and friction angle `phi` in radians from zero up to but excluding π/2. The inner fit (default) uses Chrono's denominator √3 (3 − sin φ). The outer fit uses √3 (3 + sin φ). Rust exposes `plasticity::DruckerPrager::new` and `from_mohr_coulomb`.
+
+Tension is positive. The yield function is `sqrt(J2) + alpha * I1 - intercept`, where `radius` is √J2 and `meanStress` is I1/3. The equivalent von Mises threshold `yieldStress` changes with pressure. The dimensionless flow coefficient `dilatancy` ranges from zero (default) to `alpha` (associated flow). Nonassociated flow can produce a nonsymmetric tangent.
+
+The surface and conversions follow `ChContinuumDruckerPrager`. Rust uses an implicit backward Euler correction on the cone face and a tensile cutoff at the apex even with zero dilatancy. Chrono's C++ incremental approximation can give different loading histories. The model has no hardening or fracture.
+
+### Plastic deformation in tetrahedral meshes
+
+Run `node plastic-impact.mjs > plastic-impact.csv` for a unit tetrahedron with a clamped base. The initial downward tip velocity drives the element beyond yield. The analytical loading and unloading curves predict 5 mm of peak compression, 1.33 mm of residual compression at zero axial force and 0.64 J of plastic work.
+
+```js
+import { createSpatialNetwork } from "./chrono.mjs";
+const impact = await createSpatialNetwork(source, {
+    nodes: [
+        { position: [0, 0, 0], fixed: true },
+        { position: [1, 0, 0], fixed: true },
+        { position: [0, 1, 0], fixed: true },
+        { position: [0, 0, 1] },
+    ],
+    tetrahedra: [{ ids: [0, 1, 2, 3], density: 1200, young: 1.2e6,
+        poisson: 0.25, elasticYield: 0.002 }],
+});
+impact.initialize({ velocity: [0, 0, -0.3] });
+for (let i = 0; i < 100; ++i) impact.step(0.0001);
+const { material } = impact.solid(0);
+console.log(material.plastic, material.dissipated);
+```
+
+- Assign `elasticYield` to individual tetrahedra using the strain convention above. For pressure-dependent yielding, supply `druckerPrager: { intercept: 24000, alpha: 0.23, dilatancy: 0 }` instead. Omit both options for elastic elements. The nested cone slope is independent of the element's Rayleigh coefficient `alpha`. Bars and Rayleigh damping remain available. The stiffness-proportional damping term uses the original elastic stiffness.
+- Each tetrahedron has one constant strain field. `solid(i).strain` reports total engineering strain. A yielding material also exposes `solid(i).material` with the same history and tangent as the standalone point. Multiply `dissipated` by the reference volume to obtain plastic work in joules.
+- Newton iterations use trial responses. A converged substep passes its plastic strain to the next substep. Failure anywhere in `stepRamp` restores the entire starting state. Calling `initialize` clears all previous history and applies the supplied initial deformation once.
+- In Rust, call `Network::from_plastic_mesh(&mesh, options, &damping, &limits)` with one `Option<f64>` per solid. Use `None` for elastic elements. Pass empty slices to disable the corresponding feature across the mesh. `solid_state(i)` reports elastic strain for energy calculations. `solid_plastic_state(i)` provides the complete material response for elements with plasticity enabled.
+
+- To mix laws in Rust, call `Network::from_material_mesh` with one `Option<plasticity::YieldLaw>` per solid. Choose `VonMises(limit)` or `DruckerPrager { intercept, alpha, dilatancy }`. Both return the common material state. The extra pressure diagnostics are available on the standalone Drucker–Prager point.
+
+Run `node pressure-mesh.mjs > pressure-mesh.csv` to compare two tetrahedra sharing a fixed base. A downward velocity compresses the upper element and stretches the lower one. The example checks yield onset, axial forces and peak displacement against analytical predictions.
+
+### Connected components and frequency response
+
+Run `node components.mjs > components.csv` to split the cantilever into two three-element sections and connect them at the midpoint. Six shared coordinates and six internal modes per section replace the original 36 free coordinates. The example compares the amplitude and phase at the tip under a 1 mN cosine force from 0 to 1 Hz.
+
+Both `createDynamics` and `createAssembly` expose `harmonic(frequency, { load, alpha, beta })`. Frequency is in Hz. The last argument is optional and uses the original nodal loads and zero damping by default. The returned `real` and `imaginary` vectors describe the steady displacement Re(x exp(iωt)). Use `Math.hypot(real[i], imaginary[i])` for amplitude and `Math.atan2(imaginary[i], real[i])` for phase in radians. Zero Hz gives static equilibrium. Singular systems, including exact undamped resonances, throw a RangeError. The solve leaves the time history unchanged.
+
+```js
+// left and right each contain nodes and beams. The left root is clamped.
+const shared = [0, 1, 2, 3, 4, 5];
+const model = await createAssembly(source, {
+    modes: 4,
+    parts: [
+        { ...left, boundary: [12, 13, 14, 15, 16, 17], connect: shared, retain: 6 },
+        { ...right, boundary: shared, connect: shared, retain: 6 },
+    ],
+});
+const response = model.harmonic(0.12, { alpha: 0.05, beta: 0.002 });
+const [leftReal, rightReal] = model.expand(response.real);
+```
+
+- Each part is a beam frame or tetrahedral mesh. List its local free coordinate indices in `boundary`. Match each to a global index in `connect`. Indices start at zero with no gaps globally. A global index may appear once per part. Shared indices enforce equality, so match the physical point, axis and units across parts.
+- Craig–Bampton reduction retains the boundary coordinates and `retain` fixed-interface vibration modes. Zero modes gives static Guyan condensation. Fixing the boundary must restrain every interior mechanism. Truncation can change the response to interior loads. Increase the retained count to check accuracy.
+- Each part before reduction and the final assembly support up to 256 coordinates apiece. Global vectors contain boundary coordinates by global index, then private modes in part order. `projectLoad([leftForce, rightForce])` converts full local load vectors to a global load, summing shared contributions. Apply a shared load once. `expand(globalVector)` returns one full free-coordinate vector per part.
+- The top-level `modes` count requests frequencies and mode shapes of the assembled system. The same Newmark, HHT and modal superposition API applies to these global coordinates. Rust callers can use `cms::Component`, `assembly::Assembly` and `harmonic::solve`.
+
+### Bond-based peridynamics
+
+Run `node fracture.mjs > fracture.csv` to compare two pairs of particles with different initial velocities. One pair oscillates for a full period and the other breaks in tension. The example checks the discrete analytical motion, force, recoverable energy and time of fracture.
+
+```js
+import { createPeridynamics } from "./chrono.mjs";
+const sample = await createPeridynamics(source, {
+    young: 12000, density: 1200, horizon: 0.15, damping: 0, maxStretch: 0.02,
+    nodes: [
+        { position: [0, 0, 0], volume: 0.001, fixed: true },
+        { position: [0.1, 0, 0], volume: 0.001, velocity: [0.3, 0, 0] },
+    ],
+});
+for (let i = 0; i < 200; ++i) sample.step(0.0001);
+const { nodes, bonds, elasticEnergy } = sample.state();
+console.log(nodes[1].position, bonds[0].broken, elasticEnergy);
+```
+
+- For solids, initial positions define the stress-free reference cloud. Every distinct pair at or within the horizon (m) gets a permanent index. Coincident initial points are invalid. Node mass equals density (kg/m³) times reference volume (m³). Fixed nodes have zero velocity. Wasm supports up to 100,000 nodes and 1,000,000 initial bonds or current liquid pairs.
+- The modified micro-brittle law follows `ChMatterPeriBB` with Poisson's ratio 1/4. For initial length L, volumes V and neighborhood volumes W including each node itself, the stiffness is `6 E Va Vb (1/Wa + 1/Wb) / L²`. Axial damping equals stiffness times `damping` (default 0.001 s). The default relative tensile stretch limit is 1e30.
+- By default, `step(dt, loads)` uses symplectic Euler. Choose a small stable time step in seconds. Optional loads are a flat XYZ force array in newtons per node. Gravity defaults to zero. The return value counts newly broken bonds.
+- `state()` reports internal forces including fixed support forces, energy in joules and pending fractures. For explicit micro-brittle bonds, when the initial stretch of a step exceeds the limit, the bond exerts one final force before breaking. Both endpoints become boundary nodes and by default the next force evaluation excludes the broken bond from their neighborhood volumes. Broken bonds remain visible and never reconnect. Enable contact as described below to detect collisions between fragments.
+- Rust exposes `peridynamics::System::new(nodes, material, horizon, gravity)`, `step(dt, loads)` with a slice of force vectors, and the cached `response()`. Invalid steps leave the full state unchanged.
+
+#### Axial springs and dashpots
+
+Run `node spring-chain.mjs > spring-chain.csv` to compare a nine-node chain against the discrete solution for two vibration modes. The example checks displacement, speed, force and stored energy at 401 sample times.
+
+```js
+const chain = await createPeridynamics(bytes, {
+    nodes, density: 1000, horizon: 0.11,
+    springs: { stiffness: 10000, damping: 10, maxStretch: 0.05 }
+});
+```
+
+Rust exposes `System::new_springs(nodes, springs, horizon, gravity)` with a `peridynamics::Springs` material. Each initial neighbor pair follows `ChMatterPeriSprings`. Tension equals stiffness (default 100 N/m in JS) times extension plus damping (default 10 N·s/m) times axial relative speed. This explicit model uses constant bond coefficients. Omit `maxStretch` (Rust `max_stretch: None`) for unbreakable springs.
+
+When extension divided by rest length exceeds the limit, the spring immediately contributes zero force and energy. The next successful step commits the break and marks both endpoints as boundary nodes. Two details differ from C++ `ChMatterPeriSpringsBreakable`. Rust accumulates equal and opposite forces in newtons without dividing by particle volume, and breaking a spring preserves the forces from all other springs at both endpoints.
+
+#### Experimental compressible liquid
+
+Run `node liquid.mjs > liquid.csv` to follow three sliding layers of particles. The example disables pressure to isolate viscous dissipation. It checks density against a direct sum over all 27 particles, tracks momentum and compares the loss of kinetic energy with discrete viscous work.
+
+```js
+const fluid = await createPeridynamics(bytes, {
+    nodes, density: 1000, horizon: 0.04,
+    liquid: { viscosity: 0.01, pressureStiffness: 100 }
+});
+fluid.step(0.0001);
+const fields = fluid.liquidState();
+```
+
+Rust exposes `System::new_liquid(nodes, Liquid { density, viscosity, pressure_stiffness }, horizon, gravity)` and `response().liquid`. Each particle reports current density (kg/m³), gauge pressure (Pa) and volume (m³). Mass stays fixed at reference density times initial volume. The values above show the JS defaults for dynamic viscosity (Pa·s) and pressure stiffness (m²/s²). Both must be nonnegative. Each explicit step rebuilds the neighbor list within the horizon. There are no permanent bonds. Choose a time step small enough to resolve pressure waves and viscous relaxation. The energy report excludes fluid compression energy.
+
+The C++ `demo_PERI_fluid` disables its untested `ChMatterPeriLiquid` simulation. This adaptation makes several changes. The poly6 sum includes the particle itself and weights each neighbor by its own mass, keeping isolated densities positive. Pressure equals stiffness times the difference between local and reference densities, including negative pressures below the reference density. The pressure gradient uses a unit direction. Both pressure and viscosity multiply the two current particle volumes and apply equal and opposite forces in newtons. Viscosity opposes relative motion. These changes affect numerical results.
+
+#### State-based linear elasticity
+
+Run `node dilatation.mjs > dilatation.csv` to compare uniform expansion with a deformation that stretches one axis and compresses another. The eight-node cube oscillates at two distinct frequencies when the Poisson ratio differs from 0.25. Each case checks strain, force and energy against the discrete analytical solution.
+
+```js
+import { fillPeridynamics, createPeridynamics } from "./chrono.mjs";
+const cube = await fillPeridynamics(source, {
+    type: "box", lengths: [0.2, 0.2, 0.2], spacing: 0.1, horizonFactor: 1.2,
+});
+for (const node of cube.nodes) node.velocity = node.position.map(x => x * 0.5);
+const solid = await createPeridynamics(source, {
+    ...cube, young: 1.2e6, density: 1200, linearElastic: { poisson: 0.4 },
+});
+solid.step(0.00001);
+const { weightedVolume, dilatation, elasticEnergy } = solid.linearState()[0];
+```
+
+- `linearElastic` selects the ordinary state-based model from `ChMatterPeriLinearElastic`. Supply a Poisson ratio strictly between −1 and 0.5. Bulk and shear stiffness then govern volume change and distortion independently.
+- The influence of a neighbor is the horizon divided by its rest distance. Weighted volume sums the influence times squared rest distance and neighbor volume (m⁵). Dilatation is dimensionless. Isolated nodes have zero weight and zero elastic response.
+- Chrono averages force densities from both endpoints. The reported nodal energy in joules follows that convention, including a volumetric contribution of `V K θ² / 4` for volume V, bulk modulus K and dilatation θ. The nodal energies sum to the system's elastic energy.
+- This model uses explicit steps and fixed neighborhoods. It supports contact and obstacles. Omit `implicit`, `maxStretch`, nonzero damping and reference normalization. The C++ force routine does not apply viscous damping or initiate fracture.
+- Rust callers use `System::new_linear(nodes, material, horizon, gravity)` with `LinearElastic { young, density, poisson }` or `LinearElastic::from_shear(young, density, shear)`. Read `response().fields` for the nodal results.
+
+#### Generating particle clouds
+
+Run `node fill.mjs > fill.csv` to inspect the original fracture-demo block and a rotated sphere. The block has 7,500 nodes, 2,210 exposed nodes and 61,499 bonds. Run `node block-impact.mjs > block-impact.csv` to simulate the initial 16 ms of the strike with the original block dimensions, material, sphere, floor and time step. The example checks the arrival time and momentum transfer. It uses the Rust contact solver and stops before floor impact. It does not establish numerical equivalence to the C++ trajectory.
+
+```js
+import { fillPeridynamics, createPeridynamics } from "./chrono.mjs";
+const cloud = await fillPeridynamics(source, {
+    type: "box", lengths: [3, 1.5, 3], spacing: 3 / 25,
+    position: [0, -3.4, 0], horizonFactor: 1.6, collisionFactor: 0.4,
+});
+const block = await createPeridynamics(source, {
+    ...cloud, young: 3e9, density: 1000, damping: 0.00001, maxStretch: 0.005,
+});
+```
+
+The returned `nodes`, `horizon` and `contact` can be edited before creating a system. Node volumes sum to the full volume of the shape. Set density to total mass divided by total volume. Horizon and contact radius default to 1.6 and 0.3 times spacing. The optional `position` and scalar-first quaternion `rotation` transform local samples to world space.
+
+| Type | Dimensions in meters | Sampling and boundaries |
+| --- | --- | --- |
+| `box` | Full `lengths` along X, Y and Z | Chrono's cell centers start half a spacing from each negative face. Counts truncate, leaving unused space at positive faces. The outer layers are exposed. |
+| `sphere` | `radius` | Keep cell centers strictly inside. Expose centers less than 0.866025 spacings from the surface. |
+| `cylinder` | `radius` and full `height` along local Z | The general grid sampler fits the bounding dimensions and clips to the cylinder. Set boundary flags manually. |
+| `points` | Array of local XYZ `points` and total `volume` in m³ | Keep input order. Set boundary flags manually. |
+
+Box `randomness` from 0 to 1 adds a positive random offset along each local axis, scaled by spacing. A 32-bit `seed` makes this repeatable with the Rust generator. The sequence can differ from C++. Clouds are limited to 100,000 distinct nodes. Sphere and cylinder grids allow up to 800,000 candidates before clipping.
+
+Rust provides `peridynamics::Fill::new(spacing).generate(shape)` with `Shape::Box`, `Sphere`, `Cylinder` and `Points`. Pass the returned nodes and horizon to the system constructor. Use `cloud.collision_radius` when enabling contact.
+
+#### Implicit bonds and partial fracture
+
+Run `node implicit-bond.mjs > implicit-bond.csv` to compare a stiff damped oscillator with the analytical backward Euler and continuous solutions. The example separates energy lost to the damper from numerical damping. A large step can remain stable while significantly suppressing oscillations. Check accuracy by repeating with smaller steps.
+
+Pass these options to `createPeridynamics` alongside the nodes and elastic properties.
+
+```js
+const damage = {
+    maxStretch: 0.02,
+    implicit: { breakStretch: 0.05, tolerance: 1e-10, maxIterations: 200 },
+};
+```
+
+- Rust uses `System::new_implicit(nodes, material, horizon, gravity, options)` with `peridynamics::Implicit { break_stretch, tolerance, max_iterations }`. In JavaScript, `implicit: {}` defaults to complete breakage at `maxStretch` and the solver settings shown above.
+- This mode follows the compliant constraints in `ChMatterPeriBBimplicit`. It fixes the bond direction for one step of length h. A bond of stiffness K and damping coefficient d uses compliance `1 / (K h (h + d))` and velocity bias `extension / (h + d)`. Projected successive over-relaxation solves for impulses. The tolerance is an absolute velocity residual in m/s. Failure to converge leaves motion, damage and time unchanged.
+- At the start of a step, stretching beyond `maxStretch` permanently removes tensile strength. The bond can still resist compression. Stretching beyond `breakStretch` removes its constraint altogether. Both transitions can happen together. With the default normalization, fractured neighbors drop out of the next neighborhood volume calculation. Only complete breaks mark boundary nodes and count toward the return value of `step`.
+- `state()` adds `pendingBreaks` and a `fractured` flag per bond. A fully broken bond has both flags set. Forces are instantaneous estimates from current extension and axial velocity. They can differ from the average force exerted by the implicit impulse over a step.
+
+#### Fragment contact
+
+Run `node fragments.mjs > fragments.csv` to separate two particles, reverse their motion with a short force pulse and measure their rebound. The example checks the impulse against the analytical prediction from the masses, approach speed and restitution.
+
+For a cloud with 0.1 m spacing, add the following option to `createPeridynamics`.
+
+```js
+const contact = {
+    radius: 0.049, friction: 0.5, restitution: 0.8,
+    bounceThreshold: 0.1, recovery: 0.2, maxRecoverySpeed: 0.6,
+};
+```
+
+Contact is off by default. Set `boundary: true` on initially exposed nodes. Complete bond breaks automatically expose both endpoints starting with the next step. The solver checks touching or overlapping boundary spheres, skips fixed pairs and excludes pairs directly connected by any unbroken bond. Partially fractured bonds already provide compression. The model uses translational degrees of freedom only. The particles have no rotational degrees of freedom. Collision detection is discrete. Choose a step small enough to resolve approach and prevent tunneling.
+
+- `radius` is in meters. Restitution defaults to zero. Other defaults match the example. Restitution applies above `bounceThreshold` in m/s. Overlap recovery ignores the first micrometer, corrects a fraction `recovery` per step and is capped at `maxRecoverySpeed` in m/s.
+- The solver applies Coulomb friction and restitution alongside implicit bond constraints, or after computing the free velocity from explicit forces. Explicit mode allows 200 contact sweeps with a velocity tolerance of 1e-10 m/s. Implicit mode uses the supplied solver settings. Wasm allows 250,000 candidate boundary pairs per step.
+- `impacts()` returns positive normal impulse contacts from the last accepted step. Each record contains node indices `a` and `b`, the normal from a to b, initial penetration in meters and the total impulse on b in N·s. The impulse on a is equal and opposite. These impulses are separate from the bond forces in `state()`. Failed steps preserve the previous records.
+- Rust callers use `System::set_contact(Contact { radius, material }, &flags)` before stepping, with a `physics::Nsc` material. Supply one Boolean per node or an empty slice to use the nodes' existing boundary flags.
+
+#### Sphere impact and fixed supports
+
+Run `node striker.mjs > striker.csv` for a small version of the loading setup in `demo_PERI_fracture.cpp`. A heavy sphere strikes a 75-node block on a fixed floor. The example tracks the sphere's momentum against the contact impulses and checks the momentum of all moving bodies against gravity and the reaction from the floor.
+
+Supply `obstacles` alongside `contact` in the options to `createPeridynamics`. The following dimensions are in meters.
+
+```js
+const obstacles = [
+    { type: "sphere", position: [0, 0, 0.105], velocity: [0, 0, -5],
+      radius: 0.03, mass: 0.5 },
+    { type: "box", position: [0, 0, -0.025], lengths: [1, 1, 0.05] },
+];
+```
+
+- Spheres have uniform density, mass in kg and inertia 2mr²/5. They respond to gravity, normal impulses and frictional torque. Initial velocity (m/s) and world spin (rad/s) default to zero. Boxes are fixed, with full side lengths and an optional scalar-first rotation quaternion.
+- Boundary nodes interact with both shapes. Spheres also collide with each other and boxes. All pairs use the same contact material. `obstacles()` returns current states in insertion order. In `impacts()`, obstacle indices start at the node count. A reported impulse acts on endpoint b.
+- In Rust, call `set_obstacles` with up to 256 `Obstacle::Sphere` or `Obstacle::Box` entries after configuring contact and before stepping. Wasm limits obstacle contacts to 250,000 per step.
+- This scaled example uses its own material and loading parameters. Recomputing neighborhood volumes after fracture can increase the stiffness of surviving bonds and their stored energy. Check the energy balance for your parameters, especially with light damping.
+
+#### Bond stiffness and mechanical energy
+
+Run `node striker.mjs --compare > bond-energy.csv` to repeat the same lightly damped impact with two stiffness conventions. Both runs use 10 µs of stiffness-proportional damping, 20 µs time steps and 20% contact overlap recovery. The script independently reconstructs the energy from the bond geometry, motion and masses.
+
+| `createPeridynamics` option | Neighborhood volume used for stiffness | Peak energy | Final energy |
+| --- | --- | ---: | ---: |
+| `normalization: "intact"` (default) | Current intact neighbors, following Chrono | 13.94 J | 12.94 J |
+| `normalization: "reference"` | Original neighbors, fixed before stepping | 7.49 J | 5.44 J |
+
+Both start at 7.49 J. The default law can raise a surviving bond's stored energy even at unchanged extension when neighboring bonds break. Reference normalization removes that source of energy gain. It changes the constitutive response and can change which bonds fail. Neither option guarantees monotonic energy under time integration or contact correction.
+
+In Rust, call `system.set_normalization(Normalization::Reference)` before stepping. This setting applies to explicit forces and implicit constraints. Both Rust and JavaScript expose `energy()` with `translation`, `rotation`, `potential`, `elastic` and `total` in joules. Gravitational potential is zero at the world origin and includes fixed nodes. The total includes moving spheres and excludes accumulated external work and dissipated energy.
+
+### Granular particles
+
+Use `createDem` from `chrono.mjs` for equal spheres in a closed, stationary box. The six walls use the same compliant Hertz law and signed normal damping as the particles. Supply radius in metres and mass per particle in kg. Choose either explicit stiffness in N/m and damping in inverse seconds or elastic material properties. Choose a step small enough to resolve collisions.
+
+```js
+import { createDem } from "./chrono.mjs";
+const source = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
+const grains = await createDem(source, {
+    radius: 0.05, mass: 0.1, stiffness: 10000, damping: 20,
+    min: [-1, -1, 0], max: [1, 1, 2],
+    particles: [{ position: [0, 0, 0.05] }, { position: [0, 0, 0.148] }],
+});
+await grains.step(0.0001, 100);
+console.log(grains.time, grains.particle(1));
+grains.dispose();
+```
+
+#### Time integration and fixed grains
+
+Select the method when creating the solver. Rust uses `Dem::set_integrator` and `dem::Integrator`. The method names below work on both Wasm and WebGPU.
+
+| `integrator` | Position update over one step |
+| --- | --- |
+| `"centeredDifference"` (default) | Use the updated velocity, preserving the original Rust behavior. |
+| `"forwardEuler"` | Use the starting velocity. |
+| `"extendedTaylor"` | Add half the acceleration times the squared step to the Euler position. |
+| `"chung"` | Use both the current and previous acceleration. Keep the step size constant. |
+
+The first three methods advance velocity and spin with the current acceleration. Chung weights the current and previous accelerations by 1.5 and −0.5 for those updates, and by 28/27 and 1/2 − 28/27 for the position correction. Its history starts at zero. All four follow the time updates in `ChDemSMC.cuh` and use continuous SI coordinates without CUDA's integer position rounding.
+
+Set `fixed: true` to keep a grain's center, velocity and spin constant. Its prescribed motion still drives friction on moving grains. Two fixed grains ignore each other. A fixed grain can still load a wall. This example drops a grain onto a spinning support.
+
+```js
+const bed = await createDem(source, {
+    radius: 0.05, mass: 0.1, stiffness: 50000, damping: 600, integrator: "chung",
+    min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5],
+    friction: { mode: "multi", coefficient: 0.3, stiffness: 15000, damping: 300 },
+    particles: [
+        { position: [0, 0, 0], fixed: true, angularVelocity: [0, 6, 0] },
+        { position: [0, 0, 0.105], velocity: [0, 0, -1] },
+    ],
+});
+await bed.step(0.00005, 200);
+const speedX = bed.particle(1).velocity[0];
+const spinY = bed.angularVelocity(1)[1];
+console.log(bed.integrator, bed.isFixed(0), speedX, spinY);
+bed.dispose();
+```
+
+Rust also allows `set_fixed(id, fixed)` and `is_fixed(id)` during a run. Switching to Chung resets acceleration history for all grains. Changing a grain's fixed flag resets its own history of acceleration. Native and Wasm checkpoints preserve the method, both Chung accelerations, fixed flags and active contact springs. The original format is unchanged when the new options are omitted.
+
+Run `node integrators.mjs chrono_rs.wasm integrators.bin > integrators.csv` in the package to compare 41 samples across all four methods. Run `cargo run --locked --example integrators -- path/to/integrators.bin path/to/integrators.csv` from the source root to check the trajectories and resume the Chung run at 10 ms.
+
+#### Moving boundary planes
+
+Add infinite planes inside or outside the box. Planes, cylinders, cones, boundary spheres and triangle meshes share a limit of 64 additional boundaries. The normal points toward the allowed half-space and is normalized on insertion. The signed gap is the grain center's distance along that normal. A gap smaller than the radius activates contact. Set `velocity` in m/s and `spin` in rad/s about the normal through `position`, following the right-hand rule. Both default to zero.
+
+```js
+const lift = await createDem(source, {
+    radius: 1, mass: 2, stiffness: 200, damping: 4, gravity: [0, 0, 0],
+    min: [-5, -5, -5], max: [5, 5, 5],
+    planes: [{ position: [0, 0, 0], normal: [0, 0, 1], velocity: [0, 0, 0.5] }],
+    particles: [{ position: [0, 0, 0.75] }],
+});
+await lift.step(0.01);
+const floor = lift.plane(0);
+console.log(lift.planeCount, floor.position, floor.force);
+lift.dispose();
+```
+
+The plane advances 5 mm. Its reaction is −27 N along Z, from 25 N of compression and 2 N of damping. Each step evaluates contacts at the starting position, then translates the plane. The returned force sums the reactions on that plane during the last step of the batch. Rejected batches leave positions, forces and history unchanged. `wallForces()` continues to report only the six box faces.
+
+- In Rust use `Dem::add_plane(dem::Plane { position, normal, velocity, spin })`, `planes()` and `plane_forces()`. Plane IDs follow insertion order. Native and Wasm checkpoints preserve motion, geometry and reactions.
+- Planes use the box wall material, adhesion and rolling resistance. Each contact has its own shear history. Surface translation contributes to tangential slip, and the projected contact point sets the lever arm for both slip and torque. Chrono's CUDA plane law omits tangential translation in slip and uses the full radius for shear torque. Spin about the surface normal only affects slip.
+- Run `node platen.mjs chrono_rs.wasm platen.bin > platen.csv` in the package to compress three grains between rotating plates. At 40 ms the gap reaches 48 mm and the two reactions have opposite vertical components of 30.39 N each. From the source root use `cargo run --locked --example platen -- path/to/platen.bin path/to/platen.csv` to verify the samples and resume at 20 ms.
+
+#### Cylindrical chambers and conical walls
+
+Use `cylinders` and `cones` to add Z-axis boundaries. A single grain can load both at once. This example places a stationary grain 0.75 m from each surface. The outer cylinder spins, and the cone supports the grain from below.
+
+```js
+const chamber = await createDem(source, {
+    radius: 1, mass: 2, stiffness: 200, damping: 4, gravity: [0, 0, 0],
+    min: [-10, -10, -10], max: [10, 10, 10],
+    friction: { mode: "multi", coefficient: 1, stiffness: 200, damping: 0 },
+    cylinders: [{ center: [0, 0, 0], radius: 4, spin: 2 }],
+    cones: [{ tip: [0, 0, 0], slope: 0.75, hmin: 1, hmax: 5 }],
+    particles: [{ position: [3.25, 0, 3.375] }],
+});
+await chamber.step(0.01);
+const barrel = chamber.cylinder(0);
+const hopper = chamber.cone(0);
+const velocity = chamber.particle(0).velocity;
+console.log(barrel.force, hopper.force, velocity);
+chamber.dispose();
+```
+
+The reactions are [25, −8, 0] N and [15, 0, −20] N. The grain leaves the first step with velocity [−0.2, 0.04, 0.1] m/s. Both boundaries accept an optional `velocity` in m/s and an `outward` flag that defaults to false. They use the wall contact parameters and adhesion. The six box faces remain active.
+
+- **Cylinder.** The surface extends along the entire Z axis through `center`. Add planes for end caps. Contact requires the radial distance from the surface to be less than one grain radius on either side. The normal points inward for a chamber. Set `outward: true` for a solid core. `spin` is about positive Z in rad/s. The speed at the wall equals the radius times the spin. Rolling resistance uses relative angular velocity.
+- **Cone.** Supply a finite nonzero slope, the rise in Z per unit radial distance from `tip`. The grain center must lie strictly between the world heights `hmin` and `hmax`, which translate with the tip. Contact projects onto the generator line through the tip, following `ChDemBoundaryConditions.cuh`. The normal points from the projection toward the grain. The `outward` flag reverses only the elastic force. Cone contacts have no shear or rolling resistance. On the axis the solver selects positive X as the radial direction. Exactly on the generator it chooses the normal with a positive Z component.
+- **History and reactions.** IDs start at zero separately for each shape. Use `cylinderCount`, `coneCount`, `cylinder(id)` and `cone(id)`. In Rust use `add_cylinder(dem::Cylinder { center, radius, outward, velocity, spin })` and `add_cone(dem::Cone { tip, slope, hmin, hmax, outward, velocity })`. Read `cylinders()`, `cones()`, `cylinder_forces()` and `cone_forces()`. Native and Wasm checkpoints retain motion, reactions and active cylinder shear springs.
+- **Differences from CUDA.** The port subtracts boundary translation in both contact laws, uses the projected lever arm for cylinder slip and torque, and counts each wall reaction once. The original cylinder material routine uses the absolute grain speed for damping. The port extends the material law to frictionless cones. Cylinder spin and the deterministic choices at singular points are also extensions.
+
+Run `node chamber.mjs chrono_rs.wasm chamber.bin > chamber.csv` in the package to drive three grains around a stationary core with a rotating outer wall. This isolates the cylindrical boundary from Chrono’s mixer demo and omits the blade mesh. At 100 ms the grains travel at 0.299 m/s with a spin of 12.20 rad/s. The example verifies the initial normal and friction loads and checks for rolling at both surfaces. From the source root run `cargo run --locked --example chamber -- path/to/chamber.bin path/to/chamber.csv` to check all 41 samples and resume from 50 ms.
+
+#### Dynamic boundary spheres
+
+Use a boundary sphere to drop an impactor onto grains or to prescribe a spinning surface. Each sphere has its own positive radius and mass. It interacts with grains only. It can pass through box faces and other boundaries, including other boundary spheres. Use a grain for a ball that must collide with the box.
+
+```js
+const impact = await createDem(source, {
+    radius: 1, mass: 2, stiffness: 200, damping: 0, gravity: [0, 0, 0],
+    min: [-10, -10, -10], max: [10, 10, 10],
+    spheres: [{ center: [0, 0, 0], radius: 3, mass: 6 }],
+    particles: [{ position: [3.5, 0, 0] }],
+});
+await impact.step(0.01);
+const speed = impact.particle(0).velocity[0];
+const first = impact.sphere(0);
+await impact.step(0.01);
+const next = impact.sphere(0);
+impact.dispose();
+```
+
+The grain gains 0.25 m/s along X. The first reaction is −50 N along X, while the sphere is still at rest. On the next step its X velocity reaches −1/12 m/s and its X coordinate reaches −1/1200 m.
+
+- **State.** Supply `center` in metres, `radius` in metres and `mass` in kg. Optional world-space `velocity` and `angularVelocity` default to zero. Set `fixed: true` to hold the center, velocity and spin constant while using those rates in the contact law. Read `sphereCount` and `sphere(id)` for the current state, force in N excluding gravity and torque about the sphere center in N·m. In Rust use `add_sphere(dem::Sphere { center, radius, mass, velocity, angular_velocity, outward, fixed })` and read `spheres()`, `sphere_forces()` and `sphere_torques()`.
+- **Timing.** Each free sphere first updates its velocity from gravity and the previous reaction, moves using that velocity and updates its spin using the previous torque and inertia `0.4 * mass * radius²`. Initial reactions are zero. Contacts with the grains then produce the next reactions. This order is independent of the grain integrator. For momentum balances with a constant step `dt`, include the pending linear impulse `dt * force` and angular impulse `dt * (center × force + torque)`. Native and Wasm checkpoints preserve these reactions and active shear springs.
+- **Contact.** The normal points from the sphere center to the grain, with positive X for coincident centers. Leave `outward` false for ordinary repulsion. As in Chrono’s coefficient law, true reverses only the elastic term. For grain radius `r`, boundary radius `R` and center distance `d`, the coefficient law uses the grain mass and scales contact by `sqrt(2 * (r + R - d) / (r + R))`. The material law uses the grain radius and reduced mass, even for a fixed boundary. Both use wall adhesion, sliding friction and rolling resistance.
+- **Differences from CUDA.** This port keeps continuous centers and applies the sign flag to both laws. It uses each body's angular velocity at a common contact point, a distance `d * R / (r + R)` from the sphere center. Tangential forces act at that point and rolling couples are equal and opposite. The original sphere routine uses the grain's linear velocity in one rotation term and different arms and torque signs. Expect differences for sliding and spinning contacts.
+
+Run `node impactor.mjs chrono_rs.wasm impactor.bin > impactor.csv` in the package to bounce an 80 g sphere off two free grains. At 10 ms, the checkpoint retains 16.82 N of vertical force and 0.0373 N·m of torque about Y. From the source root run `cargo run --locked --example impactor -- path/to/impactor.bin path/to/impactor.csv` to check all 41 samples, including the restart during contact.
+
+#### Prescribed triangle meshes
+
+A mesh can act as a conveyor, paddle or support. Give it local vertices in metres, zero-based triangle indices and a positive mass in kg. You can also pass `{ ...asset, mass: 6 }` with an asset from `parseObj`, `parseStl` or `parseCollada`.
+
+```js
+const belt = await createDem(source, {
+    radius: 1, mass: 2, stiffness: 200, damping: 4, gravity: [0, 0, 0],
+    min: [-10, -10, -10], max: [10, 10, 10],
+    meshes: [{ positions: [0, 0, 0, 4, 0, 0, 0, 4, 0], indices: [0, 1, 2], mass: 6 }],
+    particles: [{ position: [1, 1, 0.75], fixed: true }],
+});
+await belt.step(0.01);
+const resting = belt.mesh(0);
+belt.setMeshMotion(0, {
+    position: [0.25, 0, 0], rotation: [1, 0, 0, 0],
+    velocity: [0, 0, 1], angularVelocity: [0, 0, 0],
+});
+await belt.step(0.01);
+const lifting = belt.mesh(0);
+belt.dispose();
+```
+
+Initially the mesh feels [0, 0, −25] N with moment [−25, 25, 0] N·m. Moving its origin 0.25 m along X and prescribing an upward speed of 1 m/s changes the load to [0, 0, −28] N and the moment to [−28, 21, 0] N·m. Both moments are about the current mesh origin.
+
+- **Prescribed motion.** Following `ChSystemDemMesh::ApplyMeshMotion`, the frame stays at the supplied pose until you replace it. Velocity and angular velocity affect contact speed only. Supply world-space rates in m/s and rad/s. The quaternion order is [w, x, y, z]. Omitted initial values give an identity frame and zero rates. Between batches use `setMeshMotion(id, motion)` with all four fields. It keeps the previous reactions and contact springs. To drive a trajectory, set each pose before its step.
+- **Geometry.** Point the right-hand winding normal toward approaching grains. A center within one grain radius of the face plane can make contact. For an interior projection, overlap equals radius minus signed height. Even a center behind the triangle sees its winding normal. An edge or vertex instead uses the distance and radial direction from the closest point, falling back to the winding normal at zero distance. Each touching triangle contributes separately. Two faces sharing an edge can both load the same grain.
+- **Forces.** Mesh contacts use the wall coefficients, friction, adhesion, rolling resistance and material. Both contact laws use the grain radius and reduced mass. As in `ChDemSMCtrimesh.cu`, slip and rolling use the midpoint of overlap. The full grain radius sets the shear moment. Mesh torque sums each opposite force at the closest point on the triangle. This convention omits the opposite rolling couple. Triangles of a mesh share one tangential spring per grain, updated in face order. A step without contact clears it.
+- **State.** Read `meshCount` and `mesh(id)` for pose, rates, mass, geometry counts, force and torque. In Rust use `Dem::add_mesh` with a `dem::Mesh` containing an `Arc<surface::TriangleMesh>`, mass, frame and rates. Use `set_mesh_motion`, `meshes()`, `mesh_forces()` and `mesh_torques()`. Native and Wasm checkpoints include the geometry, prescribed motion, reactions and contact history.
+- **Limits.** All meshes together can contain up to 12,288 vertices and 4,096 triangles. Each mesh counts as one of 64 extra boundaries. The solver tests each grain against all triangle bounds. Use small meshes and choose a step that resolves contact. WebGPU requires triangles that stay nondegenerate in single precision. Boundary meshes only interact with grains.
+
+Run `node mesh-roller.mjs chrono_rs.wasm mesh-roller.bin > mesh-roller.csv` in the package. A moving triangle drives a 100 g grain from rest. Its 0.4 m/s surface speed brings the grain to 0.11470 m/s with a spin of −5.73477 rad/s about Y. The example checks the slip, load, moment and restart during sliding. Compare all 41 samples from the source root with `cargo run --locked --example mesh_roller -- path/to/mesh-roller.bin path/to/mesh-roller.csv`.
+
+#### Grain cohesion and wall adhesion
+
+Set `cohesionRatio` for grain pairs and `adhesionRatio` for box faces, planes, cylinders, cones, boundary spheres and triangle meshes. Use finite, nonnegative ratios. A ratio of one attracts an overlapping particle with a force equal to its weight. Both ratios default to zero and can be used with either contact model. Gravity sets the magnitude. The force follows the contact normal even if gravity is perpendicular to it.
+
+```js
+const sim = await createDem(source, {
+    radius: 1, mass: 2, gravity: [0, 3, -4], stiffness: 100, damping: 0,
+    min: [-5, -5, -5], max: [5, 5, 5],
+    cohesionRatio: 2, adhesionRatio: 3,
+    particles: [-4.25, -0.875, 0.875, 4.25].map(x => ({ position: [x, 0, 0] })),
+});
+await sim.step(0.001);
+const pairSpeed = sim.particle(1).velocity[0];
+const wallForce = sim.wallForces()[0];
+sim.dispose();
+```
+
+Here all three contacts have 0.25 m of overlap, giving a repulsive force of 12.5 N. Attraction contributes 20 N for the pair and 30 N at either wall. The left grain of the pair moves to the right at 0.00375 m/s, and the left wall feels 17.5 N to the right.
+
+- The signed normal force is the Hertz load minus the attraction. Sliding and rolling use the net load for triangle meshes and the original Hertz load for all other contacts. Exact tangency, separation and zero gravity produce no attraction.
+- Use `Dem::set_attraction(cohesion_ratio, adhesion_ratio)` in Rust. Changing the ratios preserves tangential history. Native and Wasm checkpoints store nonzero settings and preserve the older format when both are zero.
+- Sphere cohesion follows `ChDemSMC.cuh`. The upstream API exposes a wall adhesion ratio, but the CUDA plane kernels leave it unused. The Rust and WebGPU implementations extend the same weight-based rule to all boundaries.
+
+#### Material-based contacts
+
+Run `node rebound.mjs > rebound.csv` to compare head-on sphere collisions and wall impacts at three restitution settings and two time steps. To use the material model, omit the explicit stiffness and damping options.
+
+```js
+const impact = await createDem(source, {
+    radius: 0.05, mass: 0.2, gravity: [0, 0, 0],
+    min: [-1, -1, 0], max: [1, 1, 1],
+    material: { young: 1e8, poisson: 0.25, restitution: 0.8 },
+    wallMaterial: { young: 2e8, poisson: 0.3, restitution: 0.6 },
+    friction: { coefficient: 0.35 },
+    particles: [{ position: [0, 0, 0.05], velocity: [0.1, 0, -1] }],
+});
+await impact.step(1e-6, 4000);
+console.log(impact.particle(0));
+impact.dispose();
+```
+
+- Young's modulus is positive in Pa. Poisson's ratio is strictly between −1 and 0.5. Restitution ranges from 0 to 1. The damping calculation uses the smaller restitution of the two materials, floored at 10⁻⁷ before taking its logarithm. Walls default to the sphere material.
+- Hertz normal stiffness and Mindlin shear stiffness vary with overlap. The effective radius and mass are halved for pairs. A positive friction coefficient enables multi-step shear history with material-derived stiffness and damping. Omit friction for normal contact alone. Rolling resistance remains independently configurable and uses the same speed cutoff in both models.
+- In Rust, pass two `dem::Material` values and a friction coefficient to `Dem::from_materials` or `set_materials`. Replacing materials clears shear history. `material_parameters()` returns the effective Young's modulus, shear modulus and damping parameter for each contact type. WebGPU uses the same values in single precision.
+
+#### Sliding and rolling
+
+Run `node rolling.mjs > rolling.csv` to compare a sliding sphere on a rough floor with a frictionless control. The example checks the transition to rolling against the impulse needed to eliminate slip.
+
+Run `node coast.mjs > coast.csv` to compare two spheres that start in pure rolling. The script checks speed and angular impulse against the expected values with and without rolling resistance.
+
+Run `node shear.mjs > shear.csv` to compare both friction laws after a small horizontal kick. With multi-step friction, the spring stores energy as the sphere slips and releases it when the slip reverses. The example checks three oscillations against the discrete solution.
+
+- Sliding is frictionless by default. To enable single-step friction, add `friction: { coefficient: 0.35, stiffness: 5000, damping: 30 }` to the solver options. These are the Coulomb coefficient, tangential stiffness in N/m and tangential damping rate in inverse seconds. All three must be finite and nonnegative.
+- Use `rollingResistance: { pair: 0.01, wall: 0.02 }` or Rust's `Dem::set_rolling_resistance(0.01, 0.02)` to apply Schwartz rolling resistance at sphere and wall contacts. Both dimensionless coefficients default to zero. The rolling torque opposes relative rotation in the contact plane. Its magnitude is the coefficient times the absolute normal load times the distance from the particle center to the contact. Twist about the normal is unaffected.
+- As in `ChDemHelpers.cuh`, rolling resistance switches off below a rotational contact speed of 0.0001 m/s. Small time steps help avoid spin reversal near this cutoff. The Rust port also allows rolling resistance alone. Without sliding friction, the torque slows rotation but leaves the center velocity unchanged.
+- Set a particle's optional `angularVelocity` to a world-space XYZ vector in rad/s and read it with `grains.angularVelocity(id)`. The default is zero. In Rust use `Dem::set_friction` with `dem::Friction`, `set_angular_velocity` and `angular_velocity`.
+- Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force, taken after adhesion for triangle meshes and before attraction otherwise. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
+- Set `friction: { mode: "multi", coefficient: 0.35, stiffness: 5000, damping: 30 }` for persistent contact springs. This requires positive tangential stiffness. Each step adds the slip increment to the previous displacement, projects it onto the current contact plane and adjusts it if the Coulomb limit clips the force. Separation clears the spring when the solver next evaluates contacts. Changing the law with Rust's `Dem::set_friction` or `Dem::set_multi_step_friction` also clears all springs.
+- Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode reserves two dense history buffers to allow a failed batch to roll back. Together these use `32 * n * (n + 6 + p)` bytes for `n` particles and `p` additional boundaries, capped at 64 MiB (1,445 particles without extra boundaries) and subject to device limits. Use Wasm for larger history-dependent simulations.
+- Await each batch of 1–4096 steps before starting the next. `snapshot()` copies XYZ positions followed by XYZ velocities per particle. The default Wasm solver uses double precision and a neighbor grid. `wallForces()` returns XYZ reactions in newtons for the lower and upper X, Y and Z walls in sequence.
+- For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
+- Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts, adhesive walls, planes, cylinders, cones, boundary spheres, prescribed meshes and fixed grains with all four integrators. The test enables software rendering.
+
+### Fluid particles
+
+```js
+import { createFluid } from "./chrono.mjs";
+const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
+const fluid = await createFluid(source, {
+    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
+    gravity: [0, 0, -9.81],
+});
+fluid.addParticle([0, 0, 0], [0, 0, 0], 1001);
+fluid.addParticle([0.1, 0, 0], [0, 0, 0], 1001);
+fluid.step(0.0001);
+console.log(fluid.time, fluid.particle(0));
+```
+
+Use a smoothing length `h` in metres, particle mass in kg, density in kg/m³, sound speed in m/s and dynamic viscosity in Pa·s. Particle velocity defaults to zero and density defaults to the reference density. The result includes position, velocity, density and pressure in Pa. Choose a step small enough to resolve acoustic and viscous time scales. Midpoint RK2 is the default. Use `step(dt, "euler")` for forward Euler.
+
+Set `kernel` to "cubic" (default), "quadratic", "wendland" or "quintic". The first three have support radius 2h and the last has radius 3h. Set `eos` to "isothermal" (default) or "tait". Only Tait accepts nonzero `basePressure` in Pa. The fluid model uses equal-mass particles and defaults to free space.
+
+#### Periodic flow and adaptive stepping
+
+Use a periodic axis for a repeating channel or a wave that leaves one side of a box and reappears on the other. In this example two particles approach one another across the X boundary.
+
+```js
+const stream = await createFluid(source, {
+    h: 0.125, mass: 2, restDensity: 1024, soundSpeed: 8,
+    artificialViscosity: 0.1,
+    periodic: { min: [0, -1, -1], max: [1, 1, 1], axes: [true, false, false] },
+});
+stream.addParticle([0.0625, 0, 0], [-1, 0, 0]);
+stream.addParticle([-0.0625, 0, 0], [1, 0, 0]);
+const wrappedX = stream.particle(1).position[0];
+const limits = stream.timeStepLimits();
+const used = stream.stepAdaptive(0.002, "euler");
+const after = stream.particle(0);
+```
+
+The second particle starts at X = 0.9375 m after wrapping. The particles are 0.125 m apart across the boundary. The recommended step is about 3.757 ms. The requested cap limits it to 2 ms and the first particle slows to 0.993949 m/s.
+
+- **Periodic domain.** Supply three finite, increasing pairs of bounds in metres. The optional `axes` array defaults to three true values. Each enabled axis must span at least three support radii, or 6h for the cubic spline and 9h for the quintic spline. Each particle wraps into `[min, max)` on insertion and at each integration stage. Other axes remain unbounded. A sparse 27-cell search uses the closest periodic image for pressure, viscosity, density, shifting and Adami wall extrapolation. The box introduces no pressure jump. Bodies and shells stay in world coordinates, including the moment arms used for reaction torques.
+- **Viscosity.** Supply `viscosity` for laminar flow, or `artificialViscosity` for Chrono’s unilateral artificial viscosity. The latter takes precedence when both are present. Its dimensionless coefficient must be finite and nonnegative. A value of 0.02 matches Chrono’s default coefficient. Zero disables viscous forces. The artificial term damps only approaching particles along the line joining their centers. Separating particles and purely transverse motion generate no artificial damping. The port retains the measured separation for momentum and the Courant estimate, including below 0.01h where Chrono substitutes an X offset.
+- **Time step.** `timeStepLimits()` estimates three durations in seconds at the current state without advancing it. The Courant limit is `h / (soundSpeed + u)`, where `u` is the largest `h |v · r| / (|r|² + 0.01 h²)` over fluid pairs using relative speed and separation vectors. The acceleration limit is `sqrt(h / maxAcceleration)` including gravity. It is infinite at zero acceleration. The recommended step is 0.3 times the smaller limit. These estimates use double precision. The CUDA acceleration calculation uses single-precision square roots.
+- **Advancing.** `stepAdaptive(maxDt)` uses the smaller of the recommendation and your positive cap. It returns the accepted duration. The default is midpoint RK2. Pass `"symplectic"` as the second argument to select the symplectic scheme. The standalone API also accepts `"euler"`. At least one particle is required. A rejected update preserves the state. Reduce the cap and retry if density becomes nonpositive. The estimate cannot guarantee stability. To sample at a target time, advance repeatedly with a cap no greater than the remaining time.
+- **Coupled systems.** Both `createCoupledSystem` and `createFlexibleSystem` accept the same periodic and viscosity settings. Call `fluidTimeStepLimits()` to include the current boundary markers in fluid acceleration. The Courant estimate uses fluid pairs only. `stepAdaptive(maxDt)` advances both systems with one shared duration and midpoint fluid integration by default. Set the cap to respect any structural stability limit.
+- **Native Rust.** Call `Fluid::set_periodic_domain(min, max, axes)` before adding particles. `set_artificial_viscosity(Some(alpha))` enables unilateral damping and `None` restores the original laminar viscosity. Use `time_step_limits()` and `step_adaptive(max_dt, midpoint)` for particles alone. With prescribed markers use `time_step_limits_with_markers(markers)` and `step_markers_adaptive(max_dt, markers)`. The latter returns the duration and midpoint reactions. Both coupling types offer `fluid_time_step_limits` and `step_adaptive`.
+
+Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package to follow a compression pulse around a 1.2 m periodic channel. At 80 ms the density range is 7.082 kg/m³ with coefficient 0.1 and 8.000 kg/m³ with zero viscosity. Both runs conserve momentum. From the source root run `cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 41 samples.
+
+#### Consistent gradients and Laplacians
+
+For well sampled flows, Chrono can correct the pressure gradient, velocity divergence and viscous Laplacian locally. The option is off by default. This example samples the velocity field `[x, x², 0]` on a 3 × 3 × 3 lattice.
+
+```js
+const flow = await createFluid(source, {
+    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 1,
+    consistency: { spacing: 1 },
+});
+for (const z of [-1, 0, 1]) {
+    for (const y of [-1, 0, 1]) {
+        for (const x of [-1, 0, 1]) {
+            flow.addParticle([x, y, z], [x, x * x, 0]);
+        }
+    }
+}
+const centerRate = flow.fluidDiagnostics({ spacing: 1 })[13];
+```
+
+At the center, `centerRate.densityRate` is approximately −2 kg/m³/s and `centerRate.acceleration[1]` is approximately 1 m/s². The divergence is 1, the Y component has a Laplacian of 2 and the kinematic viscosity is 0.5 m²/s.
+
+- For standalone, rigidly coupled or shell-coupled fluid, pass `consistency: { spacing }` with the nominal initial particle spacing in metres. In Rust use `Fluid::set_consistency(Some(spacing))`, or `None` to restore the default. This enables both Chrono consistency flags together. The spacing passed to `fluidDiagnostics` controls only the reported position divergence and surface flag.
+- The force calculation uses the current neighborhood at each integration stage. Like `CfdCalcRHS_D`, it applies corrections only when the nominal kernel sum including self exceeds 0.9 and both correction matrix determinants are strictly between 0.9 and 1.1. It retains the original pair rates elsewhere, including singular Laplacian systems. The two correction matrices pass through single precision before the determinant tests and field operations.
+- Corrected particles use the dynamic viscosity divided by rest density. The corrected rates replace artificial viscosity and δ-SPH contributions locally. Boundary markers enter the local calculation through their Adami states. Reactions still use the original pair forces. Particle-specific corrections can break exact momentum balance, especially where corrected and uncorrected regions meet.
+
+Run `node consistency.mjs > consistency.csv` in the Wasm package and `cargo run --locked --example consistency -- path/to/consistency.csv` from the source root. The example measures the decay of a periodic shear wave. After 39.0625 ms the continuum solution retains 49.57% of its amplitude, the standard discretization retains 52.30% and the consistent discretization retains 52.73%. This six-layer grid resolves the wavelength coarsely. A correction that reproduces a local polynomial need not reduce the error for a sinusoidal wave.
+
+#### Density correction and particle diagnostics
+
+To inspect a particle before filtering, call `fluidDiagnostics` on the current state. This example selects particle 0, predicts its density from particle 1 and updates both particles without advancing time.
+
+```js
+const sampleFluid = await createFluid(source, {
+    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 0,
+    densityReinit: { interval: 2 },
+});
+sampleFluid.addParticle([0, 0, 0], [0, 0, 0], 2);
+sampleFluid.addParticle([1, 0, 0], [0, 0, 0], 2.1);
+const [probeDensity] = sampleFluid.fluidDiagnostics({ spacing: 1 });
+const ids = sampleFluid.findParticlesInBox({ size: [1, 1, 1] });
+const updates = sampleFluid.reinitializeDensity();
+const refreshed = sampleFluid.particle(0).density;
+```
+
+Here `ids` is `[0]`, `updates` is 2 and `refreshed` equals `probeDensity.shepardDensity`, about 2.099997 kg/m³. The three fluid constructors accept these options, including systems coupled to rigid bodies or flexible shells.
+
+- **Scheduling** is off by default. Pass `densityReinit: { method: "shepard", interval: 5 }` to filter after every five successful steps. The interval is an integer from 1 through 4294967295. Each accepted step counts once, including adaptive and two-stage steps. Manual `reinitializeDensity(method)` restarts the interval and returns the number of updated particles. A failed correction leaves the state and schedule unchanged.
+- **Shepard filtering** is the default method. For each particle, it computes `sum(m W) / (1e-7 + sum(m W / rho))` over other fluid particles using their original densities. It skips particles with no positive neighbor weight. Chrono's `calcRho_kernel` would produce zero there. This port schedules by accepted steps because the CUDA caller counts force evaluations and can pass a positive counter to a kernel that writes only at zero.
+- **Direct summation** uses `"summation"` to compute `sum(m W)` including self and Adami markers, following `ReCalcDensityD_F1`. Each marker contributes one fluid particle mass. Scheduled corrections predict the final marker locations from the starting position, velocity and acceleration. Manual corrections use current locations. Summation can underestimate density near an open surface. Both methods use a minimum distance of 0.01h, respect periodic boundaries and update pressure from the selected equation of state immediately.
+- **Measurements** from `fluidDiagnostics({ spacing, threshold: 2.4 })` are in particle ID order. Each entry contains `acceleration` including gravity, `force` (mass times acceleration), `densityRate`, `fluidNeighbors` excluding self, `boundaryNeighbors`, `summedDensity` and `shepardDensity`. Use the nominal particle spacing in metres. The position divergence `positionDivergence` sums `-spacing³ r · grad W` over neighbors including walls. The flag `freeSurface` is true strictly below the threshold, which defaults to 2.4. Measurements leave time, density, the correction schedule and the last reaction loads unchanged.
+- **Box selection** with `findParticlesInBox({ center, size, rotation })` takes full positive dimensions in metres and a nonzero quaternion in `[w, x, y, z]` order. The defaults are the origin and identity rotation. It includes faces and returns IDs in insertion order, using stored positions with no periodic copies.
+- **Native Rust** exposes `Fluid::set_density_reinitialization(Some((DensityMethod::Shepard, 5)))`, `reinitialize_density`, `diagnostics` and `find_particles_in_box(frame, size)`. Use `None` to disable the schedule. For prescribed walls use `reinitialize_density_with_markers` and `diagnostics_with_markers`. Both coupling types provide `reinitialize_density` and `fluid_diagnostics` with their attached markers.
+
+Run `node density.mjs > density.csv` in the Wasm package and `cargo run --locked --example density -- path/to/density.csv` from the source root. The 216 particles travel through a periodic box with alternating layer densities of 995 and 1005 kg/m³. The unfiltered gap stays at 10 kg/m³. After eight corrections over 40 midpoint steps the Shepard gap is about 0.00000372 kg/m³. Direct summation removes the gap but gives 997.958 kg/m³ for this spacing and kernel.
+
+#### Particle shifting and symplectic stepping
+
+Two particles move together at 1 m/s along Y. Particle shifting increases the gap along X while their physical velocities stay parallel.
+
+```js
+const pair = await createFluid(source, {
+    h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
+    shifting: { method: "ppst", spacing: 1 },
+});
+pair.addParticle([0, 0, 0], [0, 1, 0]);
+pair.addParticle([1, 0, 0], [0, 1, 0]);
+const stepSize = pair.stepAdaptive(0.01, "symplectic");
+const gap = pair.particle(1).position[0] - pair.particle(0).position[0];
+const velocityX = pair.particle(0).velocity[0];
+```
+
+The step lasts 0.01 s. The gap grows from 1 m to about 1.001 m, and the X velocity stays zero. The correction affects transport only. Changing positions can affect pressure and other forces on later evaluations.
+
+All three fluid factories accept an optional `shifting` object. Use a positive nominal particle `spacing` in metres, which can differ from the kernel smoothing length `h`. Choose one method and supply finite, nonnegative coefficients. Omitting the object keeps the previous behavior.
+
+- `{ method: "ppst", spacing, push: 3, pull: 1 }` uses Chrono's pairwise particle shifting technique. It treats fluid neighbors as spheres of diameter 1.241 times the spacing. It pushes overlapping neighbors apart and attracts separated neighbors within 1.25 diameters, subject to kernel support. The shift is limited to about 5% of the distance traveled at the current speed. The limiter uses the accepted full timestep during both evaluations. The values shown for `push` and `pull` are the defaults. Boundary markers are excluded.
+- `{ method: "diffusion", spacing, coefficient: 1, lower: 2, upper: 2.9 }` shifts down the concentration gradient. Both the gradient and the position divergence include Adami wall markers. The latter uses the cube of the nominal spacing as its volume. The correction is zero up to `lower`, ramps linearly to full strength at `upper` and stays there above it. The upper threshold must exceed the lower one. The values shown are the defaults. This free-surface taper can suppress shifting altogether in sparse clouds.
+- Both methods use the physical speed at the evaluation stage. They can run alongside density diffusion (`deltaSph`) and velocity smoothing (`xsph`). The Rust solver adds the fluid-only XSPH correction when requested. In this checkout the CUDA `DIFFUSION_XSPH` branch omits the XSPH sum in `ShiftingAccumulateNeighborContrib`, so that combined mode can give different positions. For separations below 0.01h, the shifting terms follow Chrono's positive-X distance substitution in both directions.
+- `step(dt, "symplectic")` and `stepAdaptive(maxDt, "symplectic")` select Chrono's two-stage symplectic fluid scheme for standalone, rigid and shell systems. After a half-step prediction it advances position by `dt * (initialVelocity + midpointShift) + 0.5 * dt² * midpointAcceleration`. Velocity and density use midpoint rates. Periodic coordinates wrap after both stages. The default remains midpoint RK2. Both schemes return midpoint reactions for coupled motion. Structural timestep limits still apply.
+- In Rust call `Fluid::set_shifting(Some(Shifting::Ppst { spacing, push, pull }))` or use `Shifting::Diffusion { spacing, coefficient, lower, upper }`. Pass `None` to switch redistribution off. Choose `fluid::Integrator::{Euler, Midpoint, Symplectic}` with `step_with(dt, method)`, `step_adaptive_with(cap, method)`, `step_markers_with(dt, markers, method)` or `step_markers_adaptive_with(cap, markers, method)`. The two coupling types provide `step_symplectic` and `step_symplectic_adaptive` with the same arguments as their default counterparts.
+
+Run `node shifting.mjs > shifting.csv` in the Wasm package and `cargo run --locked --example shifting -- path/to/shifting.csv` from the source root. A periodic 6 × 6 × 6 block drifts while falling under gravity. Alternating gaps start 15% above and below the nominal X spacing. After 62.5 ms the RMS spacing errors are 15% without shifting, 4.40% with PPST and 0.18% with diffusion. The example checks all 41 samples, momentum including gravity, and the height of a freely falling particle. The measured reduction depends on this particle distribution and parameter choice.
+
+#### Density diffusion and particle transport
+
+The fluid, rigid coupling and flexible coupling APIs accept two optional dimensionless coefficients from 0 to 1. Both default to zero. In native Rust, call `Fluid::set_stabilization(delta_sph, xsph)` before stepping.
+
+- `deltaSph` enables δ-SPH diffusion of density differences between neighbors. It also uses the interpolated density of Adami boundary markers.
+- `xsph` smooths the velocity used to advance particle positions. It averages only over other fluid particles. Pressure, viscosity and momentum use the physical velocities. At a midpoint stage, the new positions can change the subsequent forces.
+- Both terms use Chrono's minimum separation of 0.01 times the smoothing length. The existing force and continuity calculations retain the actual displacement. Reduce the step size if density changes become too large.
+
+Here two neighbors have a small initial density contrast and opposite transverse velocities. After one Euler step the contrast shrinks. The particles move less than 0.1 mm in Y while their transverse speeds remain 1 m/s.
+
+```js
+const liquid = await createFluid(source, {
+    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0,
+    deltaSph: 0.1, xsph: 0.5,
+});
+liquid.addParticle([0, 0, 0], [0, 1, 0], 1010);
+liquid.addParticle([0.1, 0, 0], [0, -1, 0], 990);
+liquid.step(0.0001, "euler");
+const left = liquid.particle(0);
+const right = liquid.particle(1);
+```
+
+Run `node fluid.mjs chrono_rs.wasm > fluid.csv` in the Wasm package for a multi-step comparison with both terms enabled and disabled. In this 64-particle example, the final density range at 10 ms falls from 15.68 to 7.92 kg/m³ with stabilization. Both runs conserve total momentum. From the source root run `cargo run --locked --example fluid -- path/to/fluid.csv` to compare the same samples in Rust.
+
+### Fluid boundaries and rigid bodies
+
+Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.
+
+```js
+import { createCoupledSystem } from "./chrono.mjs";
+const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
+const tank = await createCoupledSystem(source, {
+    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0.001,
+    gravity: [0, 0, -9.81],
+});
+const wall = tank.addBody({ fixed: true });
+tank.attachShape(wall, { shape: "container", size: [0.6, 0.6, 0.6], spacing: 0.1, layers: 2 });
+tank.seed({ shape: "box", center: [0, 0, -0.15], size: [0.4, 0.4, 0.1], spacing: 0.1 });
+tank.step(0.0001);
+console.log(tank.fluidLoad(wall));
+```
+
+- Both fluid factories provide `seed(options)`. Use full `size` for a box, `radius` for a sphere, or `radius` and full `height` for a Z-axis cylinder. Choose a `pattern` of "grid", "hcp" or "poisson". Optional fields include velocity, density and a 32-bit seed. Poisson uses a local random sequence that can differ from C++. Wasm limits each sampling grid to 4,194,304 cells. Large particle clouds can exhaust memory earlier.
+- `attachMarker(id, localPosition)` adds one boundary point. `attachShape` accepts a "plate" with XY size, a "box" or "container" with XYZ size, or a "sphere" with radius. All dimensions are full lengths in metres. Layers default to one. Container face codes for X, Y and Z are −1 for negative, 1 for positive, 2 for both, 0 for neither. The default [2, 2, −1] leaves the top open. Generated points retain Chrono's shared-edge repetitions.
+- Moving bodies use the same rigid-body operations as `createSystem`. Marker coordinates follow body motion. `fluidLoad(id)` gives world force and torque about the center. The explicit coupling uses previous accelerations to extrapolate wall pressure and midpoint fluid reactions to advance bodies. Use small steps for light bodies. Boundary markers do not add a rigid collision shape.
+
+### Triangular shells
+
+Call `await createShell(source, gravity)` and use `addNode(position, fixed)`, `setLoad(id, force)`, `step(dt)` and `node(id)` as for an explicit mesh. Add consistently wound triangles with `addTriangle([a,b,c], material)`. The material may be a single ply or an ordered array. Supply density, thickness, Poisson ratio as `poisson`, and either `young` or orthotropic moduli `ex`, `ey`, `gxy`. Optional `angle` is in radians relative to the first edge. `triangle(id)` reports area, normal, strain, curvature, force and moment resultants. The last four vectors use local xx, yy, xy order.
+
+Bending uses adjacent triangles and the current dihedral-angle gradient. Free edges have zero moment. Large-deformation forces can differ from the original BST approximation. The explicit solver requires small steps and does not model plasticity.
+
+### Flexible boundaries
+
+`await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
+
+### Geometry, colors and rotating shafts
+
+- `await parseCollada(source, asset)` accepts static indexed triangle scenes as text or bytes and returns the same fields as `parseObj` in Z-up metres.
+- `await parseStl(source, asset)` reads ASCII or binary STL up to 8 MiB. It returns the same fields as `parseObj`, welding exact position matches and deriving normals from face winding.
+- `await parseObj(source, text)` returns flat positions, vertex normals, zero-based triangle indices, area, signedVolume and closed. Use consistently oriented closed surfaces for volume. This geometry reader supports triangles and convex polygons without materials or textures.
+- `await parsePath(source, text, closed)` reads Chrono path text with a count and column count in the header, then rows of 3 or 9 numbers. Use `sample(t)` with a global fraction or `closestPoint([x,y,z])` for approximate projection. Returned derivatives and t are local to the returned segment.
+- `await createColormap(source)` returns a function taking a name from `palettes` and a fraction in [0, 1]. It returns packed RGB. All twelve Chrono tables are embedded at compile time, including first samples in headerless CSVs.
+- `const power = await createPowertrain(source, engineJSON, transmissionJSON)` accepts two Chrono configuration strings. Pair `EngineSimple` or `EngineSimpleMap` with `AutomaticTransmissionSimpleMap` or `AutomaticTransmissionSimpleCVT`. The powertrain reader supports numeric lists, two-column tables and the inline `//` comments in the Audi, Sedan and Duro files. Native Rust provides `powertrain::ConfiguredPowertrain::from_json`.
+  - `power.synchronize(shaftSpeed, throttle, mode)` takes driveshaft speed in rad/s, throttle from zero to one and `"forward"` (default), `"neutral"` or `"reverse"`. It returns `{ gear, ratio, motorSpeed, motorTorque, shaftTorque }` in rad/s and N·m. For a shaft driveline, read `train.state(line.drive).speed`, synchronize once per step, then call `train.setTorque(line.drive, output.shaftTorque)` before advancing the system.
+  - Each component reads the other’s previous output, following ChPowertrainAssembly. The first shaft torque is zero. Automatic shifts use the previous motor speed and move at most one gear per call. Map engines clamp speed to their operating range. Map transmissions use a negative reverse ratio and Chrono’s neutral ratio of 10²⁰. CVT ratios stay positive and the drive mode sets torque direction. `power.reset()` restores first gear and clears both cached outputs.
+- Run `node powertrain.mjs > powertrain.csv` for a prescribed speed sweep through all six HMMWV gears and back down under engine braking. Compare the 641 samples with native Rust using `cargo run --locked --example powertrain -- path/to/powertrain.csv` from the repository root.
+- `await createShaftCoupledSystem(source, gravity = [0, 0, 0])` exposes a rigid `world` and a shaft `train`. Use the parent system for `step(dt)`, `checkpoint()` and `restore(bytes)`. Each step solves the shaft links, body joints, couplings and any NSC contacts together. Native Rust provides `coupled::Couplings` with `add` and `step` taking the two models.
+- If projected iteration stalls on a rigid or shaft-coupled system with up to 512 scalar constraints and no non-smooth contacts, the solver tries an active-set correction. It initially holds impulses at their current bounds and solves for the others using a scaled Cholesky factorization. As brakes or clutches transition between sticking and sliding it can add or release bounds, with up to 32 iterations. If constraints are redundant, as with locked hubs and differentials, it tries MINRES. Individual reactions may be nonunique in that case. A correction must satisfy the original impulse bounds and residual tolerance. Failure leaves both models unchanged.
+- Use `const power = system.addShaftPowertrain(chassis, drive, engineJSON, transmissionJSON)` on a coupled system. Supply an existing shaft such as `line.drive` and the text of an `EngineShafts` file paired with `AutomaticTransmissionShafts` or `ManualTransmissionShafts`. In Rust use `powertrain::ShaftPowertrainSpec::from_json` and `install`.
+  - The engine and transmission share a motor shaft and a housing aligned with chassis-local X. The solver adds the two motor inertias, the two housing inertias and the transmission’s driveshaft inertia to their respective shafts. It initializes the motor and input in first gear at the current drive speed, with zero throttle. Any external drive torque persists, so clear a previously prescribed engine torque before stepping.
+  - Call `system.controlShaftPowertrain(power, throttle, gear, clutchPedal = 0)` with fractions from zero to one. Use `"auto"` to engage forward automatic shifting or specify a gear number for either transmission. Reverse is −1, neutral is 0 and first is 1. The manual clutch opens in neutral or with the pedal fully depressed. Leave the pedal at zero for an automatic. Rust’s `power.set_controls(&mut train, throttle, gear, clutch_pedal)` takes `None` for automatic shifting or `Some(number)` for a selected gear.
+  - Use `train.engineState(power.engine)`, `train.transmissionState(power.transmission)` and `system.reaction(power.coupling)` to inspect engine torque, gearbox output and mounting torque. The handle also includes `motor`, `input`, `block` and either `converter` or `clutch`, with the unused ID set to `null`. Retain these IDs alongside a checkpoint.
+  - This model solves the engine, transmission and driveline together. C++ exchanges speeds and torques between separate shafts at synchronization, so transients can differ. Neutral disconnects the gearbox. A gear change enforces the new ratio immediately. The resulting one-step torque spike is a constraint impulse divided by the time step. It cannot predict the peak load during a real shift. Converter torque uses speeds from the beginning of each step. Use small steps during high slip.
+- Run `node shaft-powertrain.mjs chrono_rs.wasm launch.bin > launch.csv` in the standalone package with a fresh checkpoint filename. The HMMWV engine drives an inertial load through two automatic upshifts. From the repository root, run `cargo run --locked --example shaft_powertrain -- path/to/launch.bin path/to/launch.csv` to compare the launch and replay the checkpoint saved at one second.
+- `coupleRotation(shaft, body, axis)` matches spin around a body-local axis. `coupleTranslation(shaft, body, axis, point)` matches the component of the point velocity along the axis. Both vectors are body-local and the point is measured from the center of mass. For translation, interpret shaft inertia, angle, speed and torque as mass, displacement, speed and force in SI units. These constraints match velocities only. Supply a bearing or guide separately when needed. Pass the returned ID to the parent `reaction(id)` for signed torque or force on the shaft. The opposite load acts on the body.
+- On the coupled system, `addGearbox(a, b, body, ratio, axis, outputAxis)` connects two shafts to a rigid housing. Use a finite nonzero signed ratio and body-local axes, which are normalized internally. For a fixed housing the output speed is the ratio times the input speed. For a moving housing, let `u` and `v` be the shaft speeds and `p` and `q` the housing angular velocity projected onto the input and output axes.
+  - Omit `outputAxis` for Chrono’s straight gearbox, with `v - p = ratio * (u - p)`.
+  - Supply both axes for Chrono’s angled gearbox, with `v + q = ratio * (u + p)`. This follows the sign convention in `ChShaftsGearboxAngled.cpp` even when both axes coincide.
+  - Read `gearboxReactions(id)` for `{ input, output, housing }` in N·m. The housing torque is a body-local vector. For either gearbox, `reaction(id)` returns the negative of the output torque.
+- For brake differential steering, use `const line = system.addTrackDriveline(chassis, [left, right], json)` with two existing sprocket shaft IDs and the text of a Chrono `TrackDrivelineBDS` file. Omit the text for M113 defaults. Apply drive torque to `line.drive`. The differential starts open. Use `line.locks[0]` for its clutch. After stepping, `system.sprocketTorques(line)` returns the differential contributions in N·m, while `system.spindleTorques(line)` includes the lock. Negate each shaft speed to obtain forward sprocket speed.
+  - Install one track brake on each shaft. `system.trackBraking(steering, braking)` returns the two brake modulations for `train.setModulation`. Positive steering increases left braking and negative steering increases right braking. Each side saturates at one.
+  - For the simpler torque split model, read `const bias = system.simpleTrackBias(json)` from a `SimpleTrackDriveline` file. `system.simpleTrack([left, right], torque, steering, bias, gyration)` returns the mean raw shaft speed and left and right sprocket torques without applying loads. Apply their negatives to the axle shafts. Enabling gyration lets the inner sprocket reverse at large steering inputs.
+- Run `node track.mjs chrono_rs.wasm track.bin > track.csv` with a new checkpoint filename to accelerate the two sprockets, then brake the left one using the packaged M113 definitions. The chassis is fixed and this example models shaft motion only. Replay with `cargo run --locked --example track -- path/to/track.bin path/to/track.csv` from the repository root. The Rust API lives in `driveline::track`.
+- On a shaft-coupled system, `const brake = system.addBrake(body, axle, { inertia: 0.4, maxTorque: 4000 })` installs a released clutch between the axle shaft and a new brake shaft. Supply the suspension brake body or chassis for a wheel. Set `tracked: true` and supply the chassis for a track sprocket. The brake shaft follows the mount’s local −Y axis for wheels and +Y for tracks. It starts at the projected mount speed and adds rotational inertia even when released.
+  - The third argument also accepts the text of a Chrono `BrakeShafts` or `TrackBrakeShafts` JSON file. The reader accepts flat objects with unique keys and string or numeric values. Use positive shaft inertia in kg·m² and maximum torque in N·m. In Rust, use `brake::BrakeSpec::from_json` and `install`.
+  - Call `system.train.setModulation(brake.clutch, 0.2)` for 20% braking. `system.brakeLimit(brake)` gives the current commanded capacity. After a successful step, `system.brakeTorque(brake)` gives the signed torque applied to the axle. Save the returned shaft, clutch and coupling IDs with the scene checkpoint.
+- Run `node braking.mjs chrono_rs.wasm braking.bin > braking.csv` with a fresh checkpoint filename. Four brakes using the bundled `BrakeShafts.json` stop a driven 4WD assembly and then hold it stationary. Run `cargo run --locked --example braking -- path/to/braking.bin path/to/braking.csv` from the repository root to replay it.
+- `system.addDrivelineJSON(chassis, axles, json)` installs a `ShaftsDriveline2WD` or `ShaftsDriveline4WD` description from JSON text. Supply two or four axle shaft IDs, left then right on each axle, front first. The returned IDs work with the same controls as `addDriveline`. In Rust, parse with `driveline::ShaftSpec::from_json` and call `install`.
+  - Motor and axle directions are normalized in the chassis frame. The loader uses each axle’s gear ratio and differential box inertia independently. Chrono’s C++ 4WD assembly uses the rear box inertia for both. As in C++, the drive shaft carries the center differential directly, so the required center box parameter adds no extra inertia. Omitted lock limits default to 100 N·m.
+  - The shaft configuration reader accepts strings, finite numbers, numeric triples and nested objects up to 16 levels. Keys must be unique. Supply positive inertias and conical gear ratios.
+- `system.simpleDriveline(axles, torque, json)` evaluates a torque split without modifying the shafts. It returns `{ speed, torques }` from the raw shaft speeds. Apply the negative spindle torques to the corresponding axles. `SimpleDriveline` requires four shafts and returns current speed with `torques: null` below 20 N·m in magnitude, indicating that loads should stay unchanged. `SimpleDrivelineXWD` splits torque equally among any positive number of driven axle pairs before applying differential bias. In Rust, use `driveline::SimpleDriveline::from_json` and `evaluate`.
+- Run `node configured.mjs chrono_rs.wasm configured.bin > configured.csv` with a new checkpoint filename to load the packaged FMTV driveline and apply a front brake pulse. Replay it with `cargo run --locked --example configured -- path/to/configured.bin path/to/configured.csv` from the repository root.
+- `system.addDriveline(model, chassis, axles)` builds a shaft driveline for `"hmmwv"` (2 or 4 wheels) or `"mrole"` (2, 4, 6 or 8 wheels). Supply a chassis body ID and one existing shaft ID per driven wheel, in left/right pairs from front to back. Read `system.spindleTorques(line)` after each step in the same order. Rust exposes `driveline::ShaftDriveline::hmmwv` and `driveline::ShaftDriveline::mrole`.
+  - Apply torque to `line.drive`. Each axle has a longitudinal shaft in `branches`, a differential box in `carriers` and a bevel gearbox in `gears`. The 2WD branch is the drive itself. The signed gearbox ratio is −0.2 except on the 8WD model, which uses −0.1.
+  - `differentials` and `locks` start with the center differential for multi-axle models, followed by two group differentials for 8WD, then one differential for each axle. All locks start open. The torque limit is 100 N·m except on MROLE 2WD (1,000 N·m) and MROLE 8WD (5,000 N·m for center and group locks, 3,000 N·m per axle).
+  - The 6WD center differential drives the middle and rear axles. Use `system.train.setModulation(line.hangOn, 1)` to engage the separate 100 N·m front clutch. On 8WD, `line.groups` contains the two input shafts for the front and rear pairs of axles.
+- Run `node mrole.mjs chrono_rs.wasm mrole.bin > mrole.csv` with a fresh checkpoint filename. The six-wheel example engages the front clutch at one second and checks the torque during slip and after synchronization. Replay it from the repository root with `cargo run --locked --example mrole -- path/to/mrole.bin path/to/mrole.csv`.
+- Use `const line = system.addHmmwv4WD(chassis, axles)` on a shaft-coupled system to attach Chrono’s HMMWV shaft driveline to a rigid chassis. Supply four existing shaft IDs in front-left, front-right, rear-left, rear-right order. The double-wishbone model uses 0.4 kg·m² per axle shaft and negative shaft speed for forward motion. To include the inertia of separate wheel bodies, connect each shaft to the corresponding spindle with `coupleRotation(shaft, spindle, [0, -1, 0])`. Use the shafts from two rigid axle assemblies or supply your own spindles and suspension bodies. This assembly is independent of the simple vehicle model.
+  - Set input torque with `system.train.setTorque(line.drive, 120)`. The `branches`, `carriers` and `gears` arrays hold front and rear IDs. Each bevel gear acts on chassis-local X and Y with a signed ratio of −0.2. Initialization solves these signed equations with the current chassis angular velocity, correcting the unsigned initial speed calculation in `ChShaftsDriveline4WD.cpp`.
+  - The `differentials` and `locks` arrays use center, front, rear order. Each lock starts open. Use `system.train.setModulation(line.locks[1], 1)` for full front lock engagement, limited to 100 N·m. After `system.step(dt)`, read `system.spindleTorques(line)` in axle order. Positive spindle torque drives the wheel forward. Save the IDs alongside the system checkpoint. Native Rust provides `driveline::Driveline4WD::hmmwv` and `spindle_torques`.
+- Run `node driveline.mjs chrono_rs.wasm driveline.bin > driveline.csv` with a fresh checkpoint filename. The demo applies unequal loads to four shafts with effective inertias of 2 kg·m², then engages all three clutches after one second. From the repository root run `cargo run --locked --example driveline -- path/to/driveline.bin path/to/driveline.csv` to replay it.
+- Run `node gearbox.mjs chrono_rs.wasm gearbox.bin > gearbox.csv` with a new checkpoint filename to simulate a right-angle drive in a freely rotating housing. The example checks that the reactions on both shafts and the housing together do zero net work. Run `cargo run --locked --example gearbox -- path/to/gearbox.bin path/to/gearbox.csv` from the repository root to compare native results with the WebAssembly output.
+- Run `node flywheel.mjs chrono_rs.wasm flywheel.bin > flywheel.csv` with a new checkpoint filename. A reversing gear drives a tilted flywheel for one second and brakes it for another. The wheel reaches 8 rad/s in magnitude and stores 48 J. From the repository root run `cargo run --locked --example flywheel -- path/to/flywheel.bin path/to/flywheel.csv` to replay the same scene in Rust.
+- `await createShaftSystem(source)` creates a one-dimensional rotational system. Use `addShaft({ inertia, angle, speed, torque, fixed })`, `addGear(a, b, ratio)` and `addClutch(a, b, capacity, modulation)`. The signed ratio is speed B divided by speed A. Applied torque persists until changed with `setTorque`. Set engagement from zero to one with `setModulation`. After `step(dt)`, read `state(shaftId)` and `reaction(linkId)` in radians, rad/s and N·m. For two-shaft links, the reaction on shaft B is the negative multiplier.
+
+- On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
+- Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
+
+### Shaft springs and dampers
+
+On a shaft system, `addTorsion(a, b, stiffness, damping = 0, rest = 0)` joins two shafts with a torsion spring and viscous damper. Supply nonnegative stiffness in N·m/rad, nonnegative damping in N·m·s/rad and the unloaded angle of A relative to B in radians. Zero stiffness gives a pure damper. Setting both coefficients to zero disables the coupling.
+
+Call `torsionState(id)` for the current unwrapped `twist` (angle A − angle B − rest), relative angular speed `rate`, torque on A in N·m, stored spring `energy` in joules and damping `lossPower` in watts. Shaft B receives the opposite torque. In Rust use `shaft::Link::torsion` and `torsion_state`. The solver evaluates spring and damper torque implicitly at the end of the step.
+
+Run `node shaft-torsion.mjs chrono_rs.wasm shaft-torsion.bin > shaft-torsion.csv` for two freely rotating shafts with an initial half-radian twist. Choose a new checkpoint filename or omit it. From the repository root, run `cargo run --locked --example shaft_torsion -- path/to/shaft-torsion.bin path/to/shaft-torsion.csv` to replay the checkpoint and check the energy balance. Over three seconds the damper dissipates 14.26 J. Backward Euler removes another 0.71 J at the 1 ms step size. Reduce the step to limit this numerical damping.
+
+### Shaft motors
+
+On a shaft system, `addMotor(a, b, mode, target, maxTorque = Infinity)` returns a link ID. Use two distinct shafts. Positive commands act on A relative to B. Ground B for a motor with a fixed housing.
+
+| Mode | Target | Behavior |
+| --- | --- | --- |
+| `"speed"` | rad/s | Set the angular velocity difference A − B for the step. |
+| `"position"` | rad | Set the unwrapped angle difference A − B at the end of the step. |
+| `"torque"` | N·m | Apply the requested torque to A and its opposite to B. |
+
+Call `setMotorTarget(id, value)` before a step to change the command. For time-dependent motion, sample a position law at the next step boundary. The solver uses the angle increment divided by the step duration. A discontinuity can require a large impulse. Speed commands control velocity only. The optional nonnegative torque limit clamps the applied effort in every mode, so position or speed can fall short.
+
+Use `motorState(id)` to read the mode, target and limit. After stepping, `reaction(id)` reports the signed torque delivered to A. Checkpoints retain commands, limits and previous reactions. In native Rust use `shaft::Link::motor`, `shaft::MotorMode` and `set_motor_target`.
+
+Run `node shaft-motor.mjs chrono_rs.wasm shaft-motor.bin > shaft-motor.csv` in the package for three turns in two seconds through a reversing gear under a 20 N·m load. Omit the checkpoint filename or supply a new one. From the repository root, run `cargo run --locked --example shaft_motor -- path/to/shaft-motor.bin path/to/shaft-motor.csv` to replay the initial checkpoint with Rust’s `poly345` motion law.
+
+### Automatic transmissions
+
+Use `addAutomatic(input, output, block, { forward, reverse, downshift, upshift, latency })` on a shaft system. Connect the converter turbine to the input. The third shaft represents the gearbox housing and can be fixed or free to rotate. Each gear constrains output speed relative to the housing to equal the ratio times input speed relative to the housing.
+
+- Supply positive forward ratios in gear order, a negative reverse ratio and shift thresholds in rad/s. The default latency is 0.5 s. Beginning in first gear, the controller waits at least this long before the first automatic shift and between gear changes. It checks the signed input shaft speed before stepping and shifts by one gear when strictly above or below the corresponding threshold.
+- `selectGear(id, gear, automatic = false)` selects reverse (−1), neutral (0) or a numbered forward gear starting at 1. Pass true to resume automatic shifting in a forward gear. Neutral disconnects the shafts.
+- `transmissionState(id)` returns `gear`, `ratio`, `automatic`, `elapsed` seconds since the last gear change and `outputTorque` in N·m. Gear changes synchronize the shafts in one solver step. The reported torque includes this impulse divided by the step duration. Latency controls shift frequency only.
+- Rust callers add `shaft::automatic::Automatic` entries to `shaft::checkpoint::Train::transmissions` and call `Train::step`. Train checkpoints preserve the gear, shift clock, operating mode and last output torque.
+
+Run `node automatic.mjs chrono_rs.wasm automatic.bin > automatic.csv` for a five-second full-throttle launch using the HMMWV engine and converter maps, three forward gears, a fixed housing and a lumped driveshaft load. The controller uses 1,200 and 2,500 rpm thresholds and a one-second latency. The optional checkpoint filename must be new. From the repository root, compare the CSV with native Rust using `cargo run --locked --example converter -- path/to/automatic.bin path/to/automatic.csv`.
+
+### Shaft engines
+
+Use `addEngine(crank, block, torque, losses = [], throttle = 1)` on a shaft system. Supply a full-throttle curve and optional loss curve as arrays of signed `[speed, torque]` pairs in rad/s and N·m. Speeds must increase strictly. The model interpolates linearly between points and holds the endpoint values outside the table. To model engine braking, use negative loss torque at positive speeds.
+
+- `setThrottle(engineId, value)` changes the drive fraction from 0 to 1. The net torque on the crank is the drive curve multiplied by throttle plus the signed loss curve. The block receives the opposite torque. Losses remain active at zero throttle.
+- `engineState(engineId)` returns the crank speed relative to the block (`speed`), scaled `drive`, signed `loss`, net `torque`, `throttle` and a `backward` flag. Negative speeds still sample the curves. Engine IDs are independent of link and converter IDs.
+- In Rust, add `shaft::engine::Engine` entries to `shaft::checkpoint::Train::engines` and call `Train::step`. All engine and converter loads use the speeds at the start of the step. Use small steps for a steep torque curve or low inertia.
+
+Run `node engine.mjs chrono_rs.wasm engine.bin > engine.csv` in the package to launch in first gear using the HMMWV engine, loss and converter curves. Throttle drops from 40% to 25% at 1.5 s. The engine block is fixed and a lumped driveshaft inertia represents the vehicle load. The optional initial checkpoint needs a new filename. From the repository root, replay it with `cargo run --locked --example converter -- path/to/engine.bin path/to/engine.csv`.
+
+### Torque converters
+
+On a shaft system, `addTorqueConverter(pump, turbine, stator, capacity, torqueRatio)` couples three distinct shafts. Use a fixed stator for a stationary housing. Each map contains one or more `[speedRatio, value]` pairs in strictly increasing order of speed ratio from 0 to 1. Capacity K must be positive in (rad/s)/√(N·m). Torque ratio T must be nonnegative. The model interpolates linearly and holds endpoint values outside the sampled range.
+
+Call `converterState(id)` with the converter ID, which is separate from gear and clutch IDs. The result includes the current `speedRatio`, instantaneous `torques` in N·m ordered by pump, turbine and stator, and two warning flags.
+
+- Speeds for the ratio are relative to the stator. Following `ChShaftsTorqueConverter`, the pump torque uses the absolute shaft speed in −(ω/K)². The turbine receives T times the opposite torque and the stator balances the total.
+- A negative ratio uses stall values. Above 1, `reverseFlow` is true, the map argument becomes max(0, 2 − ratio), the pump torque reverses and T becomes 1. If the pump runs backward relative to the stator, `wrongDirection` is true and all three torques are zero.
+- Rust callers add `shaft::converter::Converter` values to `shaft::checkpoint::Train::converters` and use `Train::step`. Converter loads are evaluated at the start of each step before solving gear and clutch constraints. Use small steps for low inertias or large loads.
+
+Run `node converter.mjs chrono_rs.wasm converter.bin > converter.csv` in the package. The five-second launch uses the HMMWV first gear, shaft inertias and converter maps with 80 N·m of engine torque and a lumped 30 kg·m² load. Omit the checkpoint filename or choose a new one each time. From the repository root, run `cargo run --locked --example converter -- path/to/converter.bin path/to/converter.csv` to replay the initial checkpoint and compare all recorded samples.
+
+### One-way clutches and ratchets
+
+On a shaft system, `addFreewheel(a, b)` allows positive rotation of A relative to B and locks immediately against reverse motion. Use `{ forward: false }` as the third argument to reverse the allowed direction. A fixed B turns the coupling into a backstop.
+
+For a toothed ratchet, pass `{ teeth: 24 }` or supply an angular `pitch` in radians. Zero pitch selects immediate locking. An optional `phase` in radians places a tooth at that relative angle. The ratchet permits reverse travel up to the last tooth passed. The solver applies an ideal one-sided torque with no compliance, friction or bounce.
+
+- `freewheelState(link)` returns the furthest relative angle reached in the free direction (`record`) and the current angle A − B minus the last tooth angle (`gap`). Both values use radians. An immediate lock has zero gap.
+- `reaction(link)` gives the signed torque on A after a step. Shaft B receives the opposite torque. Checkpoints preserve the record through reversal.
+- Native Rust callers use `Link::freewheel`, `Link::freewheel_state` and `shaft::advance(&mut shafts, &mut links, dt)`. The original `shaft::step` accepts immutable links and cannot retain a new record. The WebAssembly wrapper updates the record automatically on each successful step.
+
+Run `node freewheel.mjs > freewheel.csv` to compare two rotors under the same reversing torque. The immediate lock stops at 0.695 rad. The 24-tooth ratchet returns to the second tooth at π/6 rad.
+
+### Planetary gears and differentials
+
+On a shaft system, `addPlanetary(a, b, c, [r1, r2, r3])` enforces r₁ ωA + r₂ ωB + r₃ ωC = 0. Choose three distinct shafts and finite coefficients with at least two nonzero values. Initial angles are preserved without phase correction. Pass a single number t in place of the array to specify the speed ratio of C to B with carrier A held fixed. Chrono’s ordinary ratio convention gives coefficients [1 − t, t, −1].
+
+After stepping, `planetaryTorques(link)` returns the three torques in shaft order in N·m. Each equals its coefficient times `reaction(link)`. Scaling all coefficients changes the multiplier while preserving shaft torques. Native Rust provides `shaft::Link::Planetary`, `Link::planetary_ordinary` and `Link::planetary_torques`.
+
+Run `node differential.mjs > differential.csv` in the package to drive two unequally loaded wheels through an open differential. The carrier follows the mean wheel speed. A 6 N·m clutch engages at 1 s, locks the wheels together at 1.5 s and releases at 2 s. From the repository root, run `cargo run --locked --example differential -- path/to/differential.csv` to compare all 500 steps with the native model using t = −1.
+
+### Driving a vehicle
+
+The planar HMMWV model combines four independently spinning wheels, a simple engine and CVT, torque distribution, Ackermann steering, Fiala tires and brakes. Use `node lane-change.mjs > trajectory.csv` in the standalone package for a complete 18-second example with Chrono’s ISO double-lane-change path. This exercises the controller and is not a certification test.
+
+```js
+import { createVehicle } from "./chrono.mjs";
+const source = await (await fetch("./chrono_rs.wasm")).arrayBuffer();
+const car = await createVehicle(source, { position: [-50, -125, 0.1], speed: 6 });
+const path = await (await fetch("./ISO_double_lane_change.txt")).text();
+car.follow(path, { targetSpeed: 6, lookahead: 5 });
+for (let i = 0; i < 1800; i++) car.step(0.01);
+console.log(car.state());
+```
+
+- World axes are Z up. Yaw is counterclockwise from +X in radians. Velocity and acceleration use vehicle axes X forward, Y left. Wheel speeds in rad/s and friction samples follow front left, front right, rear left, rear right order.
+- Supply `step(dt, { steering, throttle, brake })` for manual driving. Steering ranges from −1 to 1, positive left. Throttle and brake range from 0 to 1. Passing an empty object coasts. Omitting the object uses the active driver. A manual override pauses the path controller while recorded playback uses simulation time.
+- `follow` accepts optional `steeringGains` and `speedGains` triples in proportional, integral, derivative order. For open paths the Rust controller continues the endpoint tangent to avoid spurious steering as the lookahead point passes the end. Use `setTargetSpeed(metresPerSecond)` to change the goal. `playback(text)` accepts whitespace-separated rows of time, steering, throttle, brake and optional clutch. The CVT ignores clutch input.
+- `addPatch(center, length, width, friction, heading)` places a horizontal rectangle. `addHeightfield(center, length, width, friction, columns, heights)` adds vertex offsets in bottom-up rows with X varying fastest. `road(x,y)` samples the highest patch or the fallback road. By default only friction affects driving.
+- The model holds controls and friction over each requested step. Use small steps around turns and patch boundaries. The solver substeps wheel dynamics at up to 0.25 ms. The default model assumes static axle loads. Both modes omit grade forces and drag. Low-speed tire slip is regularized. The shaft speed uses wheel speed divided by the final ratio to match the torque reduction convention.
+- Call `car.enableSuspension()` to sample road heights under four wheels and use dynamic normal loads. The seven extra degrees of freedom cover heave, pitch, roll and wheel heights with linearized suspension rates. `car.suspension()` returns these coordinates, their rates and normal loads in newtons. Mounted scans follow chassis motion. Call `car.enableSuspension(false)` to restore planar operation.
+
+### Ride measurements
+
+Run `node ride.mjs > ride.csv` from the package for a three-second traversal of a 30 mm bump under the left wheels. The example logs suspension motion and weighted acceleration at 1 kHz and prints summary metrics to stderr.
+
+Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(speed, acceleration)` at the chosen fixed interval with speed in m/s and XYZ seat acceleration in m/s². This returns the frequency-weighted sample. The example uses vehicle center acceleration as a seat approximation. The filter suppresses startup through 0.2 s and ramps to full input by 0.5 s. `logger.metrics()` includes per-axis RMS, combined weighted RMS, crest factor and Chrono’s time-normalized VDV. `logger.reset()` starts a fresh measurement.
+
+### Range and motion sensors
+
+- `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres, boxes, capsules, cylinders and triangle meshes. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
+- `car.addObstacle({ position, radius })` or `car.addObstacle({ position, box })` adds a fixed LiDAR or camera target. These objects are sensor geometry only. Use `car.scan(options)` with a car-local offset and rotation, and `car.gps(reference)` for the vehicle center.
+- Use `scan.hit(column, row)` for a return or null. The flat `scan.data` array contains range, intensity, body ID (−1 for misses or mixed-body means) and three local coordinates per pixel. Rows start at minimum elevation and columns at minimum azimuth. Intensity is the absolute incidence cosine with unit reflectivity.
+- `system.rpm(id)` reports local rotation in rpm about each axis. For timed readings, use `await createSampler(source, { rate, lag, model, seed })` and call `update(time, vector)` in timestamp order. It returns the newest delivered reading with acquisition time, or null. Rate is in Hz, lag in seconds. The first call starts the sample clock.
+- Models include "ideal", "normal" with vector mean and stdev, "drift" with additional bias and tau, and "walk" with sigma, walkRate, maxVelocity and maxAcceleration. Apply GPS noise in Cartesian metres before conversion. Seeded Gaussian sequences use Box–Muller and can differ from C++.
+
+#### Finite LiDAR beams
+
+Run `node lidar-beam.mjs > lidar-beam.csv` to move a narrow panel at 5 m across a beam aimed at a wall 15 m away. The example compares all five return modes with direct ray intersections for rectangular and elliptical beams.
+
+```js
+const scan = system.scan({
+    width: 101, fov: Math.PI / 3,
+    beam: { sampleRadius: 2, horizontal: 0.03, vertical: 0.03, shape: "elliptical", mode: "dual" }
+});
+const strongest = scan.hit(50, 0, 0);
+const first = scan.hit(50, 0, 1);
+```
+
+- Omit `beam` for a single ray per pixel. Each beam uses `(2 * sampleRadius - 1)²` rays, so a radius of two gives nine samples. Defaults are radius one, 0.003 radians full divergence on each axis, `"rectangular"` and `"mean"`. Both divergences must be between zero and π inclusive. Each scan may trace at most 2,097,152 rays and emit at most that many echoes.
+- The rectangular grid samples cell centres. The elliptical pattern maps successive grid rings to ellipses. Rust assigns the options to their named footprints and uses the horizontal grid index for azimuth. Chrono's OptiX shader reverses the shape branches and transposes indices in its ring mapping. A zero divergence collapses either pattern along that axis.
+- `"first"` selects the nearest positive return and `"strongest"` selects the largest weighted intensity. Both sum sample intensities with a triangular weight that falls linearly to zero at a 5 cm range difference, then divide by the total sample count. Only actual positive returns can win. `"last"` keeps the farthest positive return and its original intensity.
+- `"mean"` averages ranges whose intensities exceed 10⁻⁶ and averages intensity over all samples, including misses. If no sample qualifies, the hit is null. A mean spanning multiple bodies has a null body ID. Every output point lies on the nominal beam axis at the reported range.
+- `"dual"` interleaves strongest and first, even when they coincide. `scan.returnsPerBeam` is two in this mode and one otherwise. The third argument of `hit(column, row, echo)` defaults to zero. The vehicle API accepts the same beam settings.
+- Native Rust exposes `lidar::Lidar::scan_beam(&system, pose, ignore, beam)` with `Beam`, `BeamShape` and `ReturnMode`. Test `range == 0.0` for a miss. Mixed-body means have a positive range and `body: None`.
+
+#### LiDAR intensity clipping and point clouds
+
+Run `node lidar-cloud.mjs > lidar-cloud.csv` to scan a wall, box and sphere. The example checks the measured spread of range, angle and intensity errors and exports headerless X, Y, Z and intensity columns in the format used by `ChFilterSavePtCloud`. From the repository root, run `cargo run --example lidar_cloud -- path/to/lidar-cloud.csv` to compare a native capture with the exported frame. Omit the path to write the native CSV to standard output.
+
+```js
+const scan = system.scan({ width: 101, height: 49, fov: 1.3,
+    minElevation: -0.32, maxElevation: 0.32 });
+const options = { threshold: 0.45, seed: 12345,
+    noise: { range: 0.02, horizontal: 0.001, vertical: 0.0005, intensity: 0.01 } };
+const cloud = scan.pointCloud(options);
+const csv = cloud.toCsv();
+options.seed = cloud.nextSeed; // continue the noise sequence on the next frame
+```
+
+- `scan.clip({ threshold, defaultRange })` returns a new scan with the same dimensions and echo ordering. Intensities strictly below the threshold become zero. Replaced samples have no body and use the specified range in metres on the beam axis. Both options default to zero. With a positive threshold, a positive fallback range also fills missed beams.
+- `scan.pointCloud(options)` keeps only positive returns meeting the threshold, then adds independent Gaussian noise. Neither operation changes the stored scan. You can call either method after the scene advances. A fallback with zero intensity never enters the cloud.
+- `cloud.count` is the number of retained points. `cloud.point(i)` returns the sensor-local `position` in metres, `intensity`, original `column`, `row`, `echo` and flat `source` index. `cloud.data` stores five values per point in source, X, Y, Z and intensity order. The CSV omits the source index.
+- All noise parameters are nonnegative standard deviations, defaulting to zero. Angular noise uses radians and range noise uses metres. Negative measured ranges and intensities are clamped to zero without removing the point. With noise enabled, each retained range above 10⁻⁷ m consumes four Gaussian draws. The unsigned 32-bit seed defaults to one. The shared minstd generator maps seeds modulo 2,147,483,647 and treats zero as one. Reusing a seed reproduces a frame's noise within the same build. The Box–Muller sequence differs from the original C++ and CUDA generators.
+- Rust provides `Lidar::clip(&scan, threshold, default_range)`, `lidar::point_cloud(&scan, threshold, noise, seed)` and `Cloud::write_csv(writer)`. Use `lidar::Noise::default()` for ideal measurements and `cloud.next_seed` for the next frame.
+
+#### Radar
+
+Run `node radar.mjs > radar.csv` to track an approaching box, a receding sphere and a stationary wall from a moving platform. The example checks range, occlusion, relative speed and return strength at 21 instants.
+
+```js
+const scene = await createSystem(source, [0, 0, 0]);
+scene.addBody({ fixed: true, position: [10, 0, 0], radius: 1 });
+const scan = scene.radar({ velocity: [3, 0, 0], backscatter: [0.8] });
+const echo = scan.hit(0);
+console.log(echo.range, echo.radialSpeed, echo.rcs); // 9, -3, 0.8
+```
+
+- `radar({ width, height, fov, verticalFov, near, far, position, rotation, mount, velocity, backscatter })` uses the same poses as LiDAR. An unmounted sensor accepts a world velocity in m/s, defaulting to zero. Body and vehicle mounts compute the velocity of the sensor origin, including the effect of rotation at an offset. Omit `velocity` on mounted sensors. The mounting body is excluded.
+- The default is a single forward ray between 0 and 100 m. Both clip limits are exclusive. Pixel centres span azimuth and elevation in increasing order starting at the lower right, with +X forward, +Y left and +Z up. The full horizontal and vertical angles default to zero and may reach 2π and π radians respectively. The limit is 2,097,152 rays.
+- `scan.hit(column, row)` returns null on misses. The row-major `scan.data` array stores nine values per ray, starting with range, azimuth, elevation, three relative velocity components in the sensor frame, `rcs`, body ID and radial speed. Misses retain their angles and use body ID −1. Positive radial speed means recession. It measures the surface velocity projected along the beam, which can differ from the change in distance to the beam's intersection with a sloping wall.
+- `rcs` uses Chrono's incidence model. The absolute incidence cosine multiplies a nonnegative backscatter coefficient per body, defaulting to one. This instantaneous approximation omits multipath, signal processing and scan motion. Three choices differ from the OptiX radar shader. Reported angles match the traced pixel centres, clipping stops at `far`, and stationary targets include motion of the sensor.
+- In Rust construct `radar::Radar::new(width, height, fov, vertical_fov, near, far)` and call `scan(&system, pose, velocity, ignore, backscatter)` with a world pose, world velocity, optional body to skip, and a slice of coefficients. An empty slice selects unit backscatter.
+
+#### Radar point clouds and clustering
+
+Run `node radar-clusters.mjs > radar-clusters.csv` to track two groups of moving reflectors over 21 scans. The example checks cluster membership, centroid, mean relative velocity and summed amplitude against the known reflector trajectories.
+
+```js
+const scan = scene.radar({ width: 181, height: 9, fov: Math.PI / 2, verticalFov: 0.1 });
+const { points, clusters, noise } = scan.process({ epsilon: 1, minNeighbors: 1 });
+for (const point of points) {
+    const echo = scan.hit(point.ray % scan.width, Math.floor(point.ray / scan.width));
+    const group = point.cluster ? clusters[point.cluster - 1] : null;
+    console.log(echo.body, point.position, group?.velocity);
+}
+```
+
+- Processing reads the saved scan, so the scene may advance between capture and analysis. Each positive-amplitude hit contributes a Cartesian point in sensor coordinates. The original ray index identifies its source. Zero backscatter and misses are omitted.
+- The defaults follow `ChFilterRadarProcess`. A point needs at least `minNeighbors` **other** returns within `epsilon` metres, including the exact boundary. Only qualifying points join clusters and connect neighboring groups. This follows Chrono's core-point rule in `Dbscan.cpp`. Unassigned points stay in the output with cluster ID zero and contribute to the `noise` count.
+- The Rust implementation keeps every positive return, including when a body contributes more than 10,000 hits. Chrono randomly subsamples these large groups. Rust numbers clusters from one in scan order. These numbers can change between scans and do not encode body identity. Multiple bodies may form a single cluster.
+- Each cluster contains `count`, `centroid` (mean hit position in metres), `velocity` (mean relative surface velocity in m/s) and `amplitude` (sum of member RCS values). Neither mean is amplitude weighted.
+- Native callers can convert a single hit with `radar::Return::position()` or call `radar::process(&returns, epsilon, min_neighbors)`. A balanced spatial tree counts neighbors and connects qualifying points without storing the full pair list.
+
+#### Color cameras and portable image filters
+
+Run `node color-camera.mjs > camera.ppm` in the package to render a 2×2 comparison. The top row shows diffuse color and depth, the bottom row world normals and noisy grayscale. Run `cargo run --locked --example color_camera -- path/to/camera.ppm` in the source tree to check each channel against native Rust.
+
+```js
+const scene = await createSystem(source);
+scene.addBody({ fixed: true, position: [4, 0, 0], radius: 1 });
+const options = { width: 321, height: 241, fov: Math.PI / 3, maxDepth: 20 };
+const rgba = scene.colorCamera({ ...options, colors: [[240, 120, 30]],
+    direction: [-1, 0, 0], ambient: 0.2, background: [14, 23, 32] });
+const filters = await createImageFilters(source);
+const gray = filters.grayscale(rgba);
+const tensor = filters.rgbaTensor(rgba, "chw");
+const restored = filters.tensorRgba(tensor, "chw");
+console.log(gray[120 * options.width + 160]); // 130
+```
+
+Import `createImageFilters` and `createSystem` from `chrono.mjs`. Pass a compiled Wasm module or its bytes as `source`. Rigid and coupled worlds and vehicle scenes use the same rays, clipping, lens, mounting options and lower-left origin as the depth camera. `colorCamera` returns a new interleaved RGBA8 `Uint8Array` with alpha 255. Supply one RGB byte triple per body, including the hidden mount. The world vector `direction` points towards a distant light and defaults to +Z. The ambient fraction ranges from 0 to 1 and defaults to 0.2. The background defaults to black.
+
+In Rust, `camera::DepthCamera::rgba` takes a palette and `camera::Lighting`. It traces the nearest collision surface and shades the supplied color with ambient and Lambertian diffuse lighting. This portable renderer omits textures, cast shadows, reflections, motion blur and the physical lens pipeline.
+
+The `image` module implements the following operations in Rust on both targets. The JavaScript methods below accept packed `Uint8Array` or `Uint8ClampedArray` byte images and `Float32Array` or `Float64Array` float images. Float inputs convert to single precision. Outputs are independent copies. Frames must be nonempty with at most 2,097,152 pixels.
+
+| JavaScript method | Result |
+| --- | --- |
+| `grayscale(rgba)`, `rgbFloat(rgba)` | Integer RGB mean as bytes, or RGB floats from 0 to 255. Both omit alpha. |
+| `rgbaTensor(rgba, layout)`, `tensorRgba(values, layout)` | Map RGBA bytes to floats from −1 to 1 and back. Default `"hwc"` interleaves channels. `"chw"` stores four planes. |
+| `normalize(values, add, mult)` | Return `(value + add) * mult` for each float. The Rust function works in place. |
+| `rgba8(values)`, `normalRgba(xyz)`, `depthRgba(depth, range)` | Display RGBA floats in [0, 1], XYZ normals in [−1, 1] or scalar depths as RGBA bytes. Use `[min, max]` for a fixed depth scale. Automatic scaling maps constant fields to black. |
+| `downsampleRgba(rgba, w, h, factor)`, `downsampleFloat(values, w, h, channels, factor)` | Divide both dimensions by a positive integer factor exactly. Byte RGB averages include a reflected one-pixel border and set alpha to 255. Float averages use disjoint blocks and one to four channels. |
+| `gaussianRgba(rgba, w, h, factor)` | Separable blur with standard deviation `factor / 4` pixels, integer factor 1 to 16. Uses independent passes and normalized weights to avoid in-place races and preserve constant colors. |
+| `gaussianNoise(rgba, mean, stdev, seed)`, `pixelNoise(rgba, slope, intercept, seed)` | Perturb RGB on [0, 1] with fixed Gaussian parameters or variance `slope * channel + intercept`. Preserve alpha. Use a new unsigned 32-bit seed per frame. The portable Box–Muller stream differs from cuRAND. |
+
+#### Depth, normal and segmentation cameras
+
+Run `node depth-camera.mjs chrono_rs.wasm labels.ppm normals.ppm > depth.pgm` to capture a sphere, rotated box and capsule above a floor. The example checks distances, visibility and normal directions. It writes all three images with the top row first. The normal image maps world X, Y and Z from −1 through +1 to red, green and blue from 0 through 255. Misses are black.
+
+```js
+const scene = await createSystem(source, [0, 0, 0]);
+scene.addBody({ fixed: true, position: [4, 0, 0], radius: 1 });
+const camera = { width: 321, height: 241, fov: Math.PI / 3, maxDepth: 20 };
+const frame = scene.surfaceCamera({ ...camera, labels: [[5, 42]] });
+console.log(frame.depth(160, 120));  // 3 metres
+console.log(frame.normal(160, 120)); // [-1, 0, 0]
+console.log(frame.label(160, 120));  // [5, 42]
+```
+
+- `surfaceCamera` traces one ray per pixel and returns a row-major `Float64Array` in `frame.data` with six values per pixel in the order `[depth, nx, ny, nz, classId, instanceId]`. Normals are outward unit vectors in world coordinates, including on exit surfaces. A miss has a zero normal.
+- For individual outputs, use `depthCamera(camera)`, `normalCamera(camera)` or `segmentationCamera({ ...camera, labels })`. They expose the matching pixel accessor and store only the requested channels. The vehicle API supports all four methods.
+- These calls take a snapshot of spheres, boxes, capsules, cylinders and triangle meshes at the current time. Use the same `position`, scalar-first `rotation` and optional `mount` as LiDAR. The mounting body is hidden. Vehicle methods use offsets in the car frame. The camera faces +X with +Y to its left and +Z above it.
+- Pixels sample their centres. Row zero is the bottom row, and column zero is on the left. Each image supports up to 2,097,152 pixels. The horizontal field of view `fov` is in radians between zero and π, excluding the endpoints. The default is π/2.
+- Depth is distance along a unit ray in metres. The nearest surface strictly between `near` (default 0) and `maxDepth` (default 100) wins. Misses return `maxDepth`. Segmentation uses the same clipping distances. Pass one unsigned 16-bit `[classId, instanceId]` pair per body in insertion order, including hidden bodies. Background pixels read `[0, 0]`. Each image's `data` contains row-major values, with label pairs interleaved.
+- The default `lens` is `"pinhole"`. Select `"radial"` and pass `radial: [k1, k2, k3]` for Chrono's nine-term inverse radial series. Use mild distortion and check calibration at the image edges. Nonpositive scale factors fail the capture. The `"fov"` lens applies the same distortion on both sides of the optical axis, correcting the asymmetric centre-row condition in Chrono's OptiX shader. If the tangent argument reaches π/2, reduce the field of view.
+- In Rust use `camera::DepthCamera::new(width, height, fov, near, max_depth, lens)` with `Lens::Pinhole`, `Lens::Fov` or `Lens::Radial([k1, k2, k3])`. Call `capture`, `normals`, `segment` or `surfaces` with the system, world pose and optional body to skip. The last two also take a slice of `camera::Label`. Use `for_each_surface` to process each `SurfacePixel` without allocating the full frame. Discard partial results if it returns `None`. Work per frame scales with pixel count times visible shape count. These CPU snapshots use collision geometry and body labels. Material textures, exposure timing and camera lag are outside this model.
+
+### Soil contact
+
+`await createSoilNode(source)` creates one stateful SCM node. Call `step(dt, { sinkage, normalSpeed, slipSpeed, patchArea, patchPerimeter })` to compute pressure, shear, elastic and plastic sinkage, plastic flow, yield pressure and shear displacement. Normal speed is positive outward. Use SI units and supply the entire patch convex hull area and perimeter. For the same law with automatic contact detection and force application, install a grid on the rigid system.
+
+### Deformable soil under rigid bodies
+
+Install one grid per rigid system. By default it is horizontal with Z up. A sliding skid leaves a permanent rut as the soil slows it down. The force includes normal stress and tangential traction. This example starts 10 mm below the original surface.
+
+```js
+const world = await createSystem(source, [0, 0, -9.81]);
+const skid = world.addBody({ mass: 200, box: [0.4, 0.4, 0.1], position: [0, 0, 0.04] });
+world.setInertia(skid, [300, 300, 300]);
+world.setVelocity(skid, [2, 0, 0]);
+world.setScm({
+    origin: [-0.3, -0.3, 0], columns: 31, rows: 16, spacing: 0.04,
+    soil: { cohesion: 0, frictionDegrees: 30, elastic: 8e6, damping: 3e4 },
+    bodies: [skid],
+});
+for (let i = 0; i < 400; ++i) world.step(0.0005);
+const { force, torque } = world.scmLoad(skid);
+const probe = world.scmNode(8, 7);
+const { hits, patches, active } = world.scmStats();
+```
+
+After 0.2 s the skid has moved about 0.295 m. The probe at (0.02, −0.02) m has unloaded. Its pressure is zero and its plastic sinkage is about 8.42 mm.
+
+- `origin` defaults to zero and gives the XY position of node (0, 0) and the reference elevation for the grid. Columns increase along +X and rows along +Y. Both counts must be positive. Use metres and seconds.
+- Soil defaults are `{ kPhi: 2e6, kC: 0, n: 1.1, cohesion: 50, frictionDegrees: 20, janosi: 0.01, elastic: 5e7, damping: 0 }`. These are the Bekker moduli and exponent, cohesion in Pa, friction angle, Janosi length in m, elastic stiffness in Pa/m and damping in Pa·s/m. Damping can give signed pressure during unloading.
+- Supply unique body IDs or `{ body, mesh, material }` entries. By default SCM uses the current sphere, box, capsule, flat-ended cylinder or rigid triangle mesh. An optional `mesh` replaces it for soil contact only. Give local `vertices` as XYZ triples, zero-based `triangles` as index triples and an optional nonnegative `margin` in metres. An optional `material` requires all four fields `{ cohesion, frictionDegrees, janosi, areaRatio }`. The area fraction from 0 to 1 blends soil shear with contactable shear.
+- Each node searches from 0.4 m below its previous level to 0.1 m above it. The lowest raw hit wins, with ties going to the lowest body ID. Mesh margins shift this hit down by the absolute vertical component of the normal times the margin. Primitive tests use the lower surface and may omit tangencies. All ray hits contribute to four-connected patches, including hits above the soil. The convex hull of each patch supplies the area and perimeter for the pressure calculation.
+- `scmStats()` counts hit nodes, patches and nodes passing the unilateral contact test. `scmNode(column, row)` returns `level`, `plasticSinkage`, `yieldPressure`, `shearDisplacement`, `pressure`, blended `shear`, `elasticSinkage`, `plasticFlow` and the active `body` or `null`. The solver uses the previous surface height for contact speed and torque. Zero tangential speed gives zero tangential force even with accumulated shear.
+- `scmLoad(id)` returns force in N and torque about the body centre in N·m, both in world axes. Fixed supports report loads too. These loads are separate from `contactLoad`. Rigid collision masks do not change SCM participation. Other loads, including Fiala tire forces, still apply independently. Avoid supporting a wheel twice.
+- A failed step preserves the previous state and loads. Checkpoints include geometry and node history. The next successful step recomputes stresses, contact IDs, loads and counts. `setScm(null)` removes the grid. Installing a new grid starts with fresh history.
+- Limits per grid are 262,144 nodes, 262,144 bodies, 262,144 mesh vertices, 262,144 triangles and 16,777,216 projected node tests per step. Exceeding the work limit rejects the step. The stationary grid uses a uniform soil by default. Moving domains and deformable contacting bodies remain outside its scope.
+
+In Rust, construct `scm::Grid::new(origin, columns, rows, spacing, soil)`, call `add_body(id, mesh, material)` with optional `scm::Mesh` and `scm::Material`, then `world.set_scm(Some(grid))`. Use `world.scm()` and `world.scm_load(id)` to read committed results. Run the skid example and continue its midpoint checkpoint in native Rust from the repository root with a release Wasm build and unused output filenames.
+
+```sh
+node rust/web/scm.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm scm.bin > scm.csv
+cargo run --locked --example scm -- scm.bin scm.csv
+```
+
+#### Soil bulldozing
+
+Enable `bulldozing` to build ridges beside loaded ground. In this example an 8 N load produces 3/32 m of plastic sinkage at the center node. A flow factor of two doubles the displaced volume. Each of four neighbors rises by 3/64 m.
+
+```js
+const rutWorld = await createSystem(source);
+const tool = rutWorld.addBody({ fixed: true, position: [0, 0, 0.125], box: [0.125, 0.125, 0.5] });
+rutWorld.setScm({
+    origin: [-0.25, -0.25, 0], columns: 3, rows: 3, spacing: 0.25,
+    soil: { kPhi: 1024, n: 1, elastic: 4096 }, bodies: [tool],
+    bulldozing: { flowFactor: 2, iterations: 0, propagations: 0 },
+});
+rutWorld.step(1 / 64);
+const berm = rutWorld.scmSoilMovement(2, 1);
+const erosion = rutWorld.scmBulldozing();
+```
+
+- Omit `bulldozing` to disable redistribution. Pass `{}` for Chrono's defaults of `erosionAngleDegrees: 40`, `flowFactor: 1.2`, `iterations: 3` and `propagations: 10`. Use an angle from 0 up to but excluding 90 degrees, a finite nonnegative factor, 0–16 smoothing passes and 0–262,144 extra rings of neighbors.
+- Each patch distributes positive plastic flow from nodes under positive pressure evenly among its distinct unloaded four-neighbors. With zero iterations, the soil stays there. Smoothing moves one eighth of the height difference above the angle-of-repose limit per neighboring pair visit. A zero flow factor still permits smoothing.
+- `scmBulldozing()` returns the settings and `erosionNodes` (boundary and propagated nodes in the last step), or `null` when disabled. On enabled grids, `scmSoilMovement(column, row)` returns the stress-free `referenceLevel` and any blocked `remainder` in metres. Sum `referenceLevel - initialLevel + remainder` over all nodes and multiply by spacing squared for the net volume added. New contacts use the adjusted reference. The original heights and normals stay fixed.
+- Rust uses a finite grid and row-major sweeps for reproducible results. Heights can differ from C++ unordered sweeps. A fully loaded grid retains displaced material until space opens. Transfers consume blocked soil first and clearance releases the balance. Checkpoints retain both heights and settings. The erosion count resets on restore. Disabled grids keep their previous checkpoint layout.
+- In Rust, call `grid.with_bulldozing(scm::Bulldozing::default())` before installation and check the returned `Option<Grid>`. Read `grid.bulldozing()`, `grid.soil_movement(column, row)` and `grid.erosion_node_count()`.
+
+Compare the 40° and 3° ridges under an 18 kg stamp. Use fresh output filenames. Native Rust checks 41 Wasm samples and replays the last 200 steps from the checkpoint.
+
+```sh
+node rust/web/side-ruts.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm side-ruts.bin > side-ruts.csv
+cargo run --locked --example side_ruts -- side-ruts.bin side-ruts.csv
+```
+
+#### Terrain reference frames
+
+To work in a Y-up scene, turn the terrain −90° about X and choose gravity along −Y. Here one node supplies 8 N along +Y. Its lever arm gives −0.5 N·m about Z. The contact moves the surface from world Y = 0.2 m to 0.075 m.
+
+```js
+const bed = await createSystem(source, [0, -9.81, 0]);
+const stamp = bed.addBody({ mass: 1, position: [0.0625, 0.325, 0.3], box: [0.2, 0.5, 0.2] });
+const q = Math.SQRT1_2;
+bed.setScm({
+    referenceFrame: { position: [0, 0.2, 0.3], rotation: [q, -q, 0, 0] },
+    origin: [-0.25, -0.25, 0], columns: 3, rows: 3, spacing: 0.25,
+    soil: { kPhi: 1024, n: 1, elastic: 4096 }, bodies: [stamp],
+});
+bed.step(0.001);
+const soilPoint = bed.scmWorldSurface(1, 1);
+const soilWrench = bed.scmLoad(stamp);
+```
+
+- `referenceFrame` maps the grid into the world. Position defaults to [0, 0, 0] m. Rotation defaults to [1, 0, 0, 0] in WXYZ order. Use a finite position and a unit quaternion within 10⁻¹⁰. `scmReferenceFrame()` returns both fields. Gravity and body states stay in world coordinates.
+- Each ray runs along local +Z. Grid origin, mesh center, sampled heights, levels, column and row directions, `scmSample(x, y)` and `scmSurface(column, row)` all use terrain coordinates. `scmWorldSurface(column, row)` returns world vectors `position`, `normal`, `initialPosition` and `initialNormal`. Terrain placement is independent of a body's own mesh pose.
+- In Rust, call `grid.with_reference_frame(frame)` before installing the grid. This consumes the grid and returns `Option<Grid>`. Changing the placement of a cloned grid retains deformation and clears its previous load diagnostics. Read `grid.reference_frame()` and `grid.world_surface(column, row)` to inspect the placement.
+- The grid stays fixed during a step. An identity frame keeps the original checkpoint bytes. A nonidentity frame adds 68 bytes and requires a reader with frame support.
+
+Run the Y-up example with unused filenames. A square 18 kg stamp compresses nine nodes. The native example checks the midpoint restart and all 41 samples of the Wasm trace.
+
+```sh
+node rust/web/y-up.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm y-up.bin > y-up.csv
+cargo run --locked --example y_up -- y-up.bin y-up.csv
+```
+
+#### Soil properties by location
+
+A single patch can span several soil types. In this example the lower two rows each support 12 N and the upper row supports 3 N. All nine nodes belong to one patch. The unequal pressures produce a total force of [0, 0, 27] N and a torque of [−1.125, 0, 0] N·m about the plate center.
+
+```js
+const dirt = await createSystem(source);
+const soilPlate = dirt.addBody({ fixed: true, box: [0.375, 0.375, 0.125] });
+dirt.setScm({
+    origin: [-0.125, -0.125, 0], columns: 3, rows: 3, spacing: 0.125,
+    bodies: [soilPlate],
+    soilMap: {
+        soils: [{ kPhi: 4096, n: 1 }, { kPhi: 1024, n: 1 }],
+        indices: [0, 0, 0, 0, 0, 0, 1, 1, 1],
+    },
+});
+dirt.step(0.001);
+const soilLoad = dirt.scmLoad(soilPlate);
+const softSoil = dirt.scmSoil(1, 2);
+const soilPatches = dirt.scmStats().patches;
+```
+
+Use `soilMap` on a flat, height-array, image or triangle-mesh grid. Supply a table of 1 to 262,144 `soils` and one zero-based index per node. The first row is at the lowest Y, and X increases fastest. Each record uses the same fields and defaults as `soil`. Omitted fields use the library defaults independently of the grid's base soil. The solver uses the entire connected patch to compute its width, then applies each node's soil law and any body material blend. As on a uniform grid, the elastic stiffness used by the solver is at least `kPhi`.
+
+- Read the configured coefficients with `scmSoil(column, row)`. For a grid derived from a mesh, use `scmGrid()` to get the actual dimensions before assigning a map.
+- Call `setScmSoilMap({ soils, indices })` between steps to change the map. Pass `null` to restore the base `soil`. These calls retain deformation, yield pressure, shear history and the last step's loads. Invalid maps leave the grid untouched. Installing a new grid with `setScm` resets the history.
+- Maps sample the terrain nodes. Chrono's general callback can also depend on the exact contact point and simulation state. Update the table between steps for changing conditions. The Rust and Wasm solvers make no host callback during a step.
+- In Rust, pass the result of `scm::SoilMap::new(soils, indices)` after checking for invalid input. Use `grid.set_soil_map(Some(map))` before installation or `world.set_scm_soil_map(Some(map))` afterward. Read `grid.soil_at(column, row)`. Pass `None` to clear the map.
+- Checkpoints include the table, indices and base soil. Older binaries reject checkpoints that contain a soil map. Uniform grids retain their existing format.
+
+The split-soil example uses both parameter sets from Chrono's rigid-tire demo. A prismatic guide holds a 500 kg skid at 2 mm penetration as it moves toward negative Y. Halfway through the run, the contact patch straddles the boundary. The vertical reaction is about 2,246 N and the moment about X is −122.63 N·m. Use fresh output names to compare the Wasm run and its midpoint checkpoint against native Rust.
+
+```sh
+node rust/web/split-soil.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm split-soil.bin > split-soil.csv
+cargo run --locked --example split_soil -- split-soil.bin split-soil.csv
+```
+
+#### Triangle meshes as terrain
+
+Use `terrainMesh` to initialize the soil from a Z-up triangle surface. A body's `mesh` describes its moving contact geometry. Both can be used in the same system. Here a fixed shoe presses into a ramp defined by an OBJ quad. Import `parseObj` and `createSystem` from `chrono.mjs`.
+
+```js
+const track = await parseObj(source, `
+v 0 0 0
+v 1 0 0.25
+v 1 1 0.25
+v 0 1 0
+f 1 2 3 4`);
+const field = await createSystem(source);
+const shoe = field.addBody({ fixed: true, position: [0, 0, 0.125], box: [0.125, 0.125, 0.125] });
+field.setScm({
+    spacing: 0.25, terrainMesh: track,
+    soil: { kPhi: 1088, n: 1 }, bodies: [shoe],
+});
+const layout = field.scmGrid();
+field.step(0.001);
+const footprint = field.scmSample(0, 0);
+const shoeForce = field.scmLoad(shoe).force;
+```
+
+The 3 × 3 grid starts at [−0.25, −0.25, 0]. Its center starts at Z = 0.125 m and sinks to 0.0625 m. The force on the shoe is [−1, 0, 4] N. Use `scmGrid()` on any installed grid for its `origin`, `columns`, `rows` and actual `spacing`.
+
+- Supply flat XYZ `positions` and zero-based triangle `indices` as returned by `parseObj`, or use arrays of triples named `vertices` and `triangles`. Set `terrainMesh.center` to the terrain-local midpoint and reference Z (default [0, 0, 0]). Omit `origin`, `columns`, `rows`, `heights` and `heightMap`.
+- Chrono insets each edge of the XY vertex bounds by one requested spacing. Both remaining extents must be positive. Divide each half extent by the requested spacing and round up to get the number of intervals on either side of the center. Square cells fit the remaining X extent exactly, so the Y extent can change.
+- The initial terrain-local height follows Chrono's mesh convention, `center.z + minZ + interpolatedZ`, where `minZ` includes all vertices. Set `center[2] = -minZ` to keep the original vertex heights. Gaps use `terrainMesh.baseHeight` (default −1000 m) in place of `interpolatedZ`. This sets a soil level even in holes. Vertical faces are skipped and the last covering triangle wins. A tolerance of eight times machine epsilon on barycentric weights reduces cracks along shared edges. An edge node can therefore fall on a later face or fill a gap that the strict C++ test leaves open.
+- Initialization rejects an empty projection, more than 262,144 vertices, triangles or nodes, or over 16,777,216 node visits across projected triangle bounds. Checkpoints store the sampled grid and soil history. The source mesh is unnecessary for restart.
+
+In Rust, parse the OBJ with `surface::TriangleMesh::from_obj(text)` and call `scm::Grid::from_mesh(center, spacing, soil, &mesh, base_height)`. Use `origin()`, `dimensions()` and `spacing()` to inspect the result.
+
+The paired example drives a 150 kg skid up a 1-in-16 ramp onto a plateau. Resume the Wasm checkpoint in Rust and compare all 41 samples. The unloaded ramp probe retains about 14.49 mm of plastic sinkage.
+
+```sh
+node rust/web/terrain-mesh.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm terrain-mesh.bin > terrain-mesh.csv
+cargo run --locked --example terrain_mesh -- terrain-mesh.bin terrain-mesh.csv
+```
+
+#### Height maps and inclined soil contact
+
+A height map sets the initial surface above or below the grid's reference plane. In this example a fixed pad presses into a hillside that rises 0.25 m per metre along Y. The center node supports the entire load.
+
+```js
+const slope = await createSystem(source);
+const pad = slope.addBody({ fixed: true, position: [0, 0, 0.5], box: [0.125, 0.125, 0.125] });
+slope.setScm({
+    origin: [-0.25, -0.25, 0.5], columns: 3, rows: 3, spacing: 0.25,
+    heightMap: { width: 2, height: 2, pixels: [255, 255, 0, 0], min: -0.0625, max: 0.0625 },
+    soil: { kPhi: 1088, n: 1 }, bodies: [pad],
+});
+slope.step(0.001);
+const ground = slope.scmSample(0, 0);
+const padForce = slope.scmLoad(pad).force;
+```
+
+The height at the center drops from 0.5 m to 0.4375 m. The surface pushes the pad downhill and upward with `padForce` equal to `[0, -1, 4]` N. The vertical penetration is 0.0625 m. Its projection onto the initial normal determines sinkage for the soil law.
+
+Choose one of these inputs to `setScm`. Omit both to start flat.
+
+- `heights` supplies one finite offset in metres per node, relative to `origin[2]`. Use an array or a numeric typed array of length `columns * rows`. Start at the lowest Y row and advance X first, so node (column, row) uses index `row * columns + column`.
+- `heightMap` accepts a single-channel grayscale image in `pixels` as an array of integers from 0 to 255, a `Uint8Array` or a `Uint8ClampedArray`. Start at the **top left**. Zero maps to `min` and 255 maps to `max`, both offsets in metres. Rust flips the Y direction and resamples the whole image by bilinear interpolation. Each axis of both the image and grid needs at least two samples. The image limit is 16,777,216 pixels.
+
+Use `scmSurface(column, row)` for an exact node or `scmSample(x, y)` for the nearest node inside the rectangle spanned by the grid. Halfway points select the higher index. Both return `column`, `row`, `initialLevel`, `level`, `initialNormal` and `normal`. Levels are terrain-local Z coordinates. Invalid indices or points outside the grid raise `RangeError`.
+
+Mapped grids estimate normals from east, west, north and south levels. A missing neighbor uses the initial height of the closest boundary node. The current normal follows ruts. The contact law uses the original normal for sinkage, normal velocity and the slip plane, and the previous surface level for velocity and torque. The force uses the projected cell area. With zero tangential speed the soil retains shear history and applies no tangential force. Grids created without elevation data always report a vertical normal.
+
+In Rust use `Grid::from_heights` with a slice of offsets or `Grid::from_height_map` with `scm::HeightMap`. The methods `Grid::surface` and `Grid::sample` return `Option<scm::Surface>`. Checkpoints preserve the resampled initial heights and deformation history. Flat checkpoints retain their existing format. Wasm modules from before height map support cannot read mapped checkpoints.
+
+Run the hillside example from the source root. It follows a 200 kg skid on a slope that rises 5 m over a horizontal run of 12 m. Native Rust also resumes the Wasm checkpoint at 0.2 s. By 0.4 s the skid has traveled about 0.198 m along −Y. At the unloaded probe, the soil retains about 8.42 mm of plastic sinkage.
+
+```sh
+node rust/web/hillside.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm hillside.bin > hillside.csv
+cargo run --locked --example hillside -- hillside.bin hillside.csv
+```
+
+### Vehicle and sensor calculations
+
+The following methods on a system return measurements or force estimates. They do not automatically apply loads.
+
+- `toGps(position, reference)` and `fromGps(gps, reference)` convert between local metres and longitude, latitude in degrees and altitude in metres. Use a nearby reference away from the poles.
+- `imu(id, acceleration, angularAcceleration, offset)` takes world accelerations and an optional body-local offset. Omit either acceleration to use its stored body value. For example, `imu(id)` samples the center after stepping. The gyroscope reads local rad/s. The accelerometer follows Chrono's convention of subtracting body-rotated gravity from world point acceleration.
+- `tireContact(depth, velocity, omega, mu)` returns HMMWV Fiala tire force and moment in contact coordinates. Supply penetration in metres, contact-frame velocity in m/s, angular speed in rad/s and road friction.
+- `drive(engine, cvt, shaftSpeed, throttle, mode)` computes instantaneous motor speed, motor torque, shaft torque and ratio. Supply engine limits `maxTorque`, `maxPower`, `maxSpeed` in N·m, W and rad/s. Supply CVT fields `speedStart`, `ratioStart`, `speedEnd`, `ratioEnd` and `efficiency`. Speeds are in rad/s. Modes are "forward", "neutral" and "reverse".
+
+Run `node test.mjs chrono_rs.wasm` from the unpacked binary distribution to verify the module.
+
+## Rust users
+
+In a separate Cargo project next to a checkout named `chrono_rs`, add the following dependency to `Cargo.toml`. Adjust the path for the directory where you unpacked the source. Keep the adjacent `data` directory in place for the files embedded at compile time.
+
+```toml
+[dependencies]
+chrono_rs = { path = "../chrono_rs/rust" }
+```
+
+For a first simulation, put this in `src/main.rs` and run `cargo run`.
+
+```rust
+use chrono_rs::{math::Vec3, physics::{Body, System}};
+fn main() -> Result<(), chrono_rs::physics::Error> {
+    let mut system = System::new(-Vec3::Y * 9.81);
+    let id = system.add_body(Body::new(2.0, Vec3::ZERO)?);
+    system.step(0.001)?;
+    println!("{:?}", system.body(id).unwrap().position);
+    Ok(())
+}
+```
+
+## Coverage
+
+| C++ area | Rust implementation | Current limits |
+| --- | --- | --- |
+| core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
+| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
+| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
+| physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
+| hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
+| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
+| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
+| fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
+| modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
+| chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
+| chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
+| chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, bulldozing, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and Fiala tire coupling to deformable soil remain external. |
+| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
+| chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
+
+JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.
+
+Other core APIs and finite elements, full vehicle and sensor systems, the original visualization backends, CUDA backends and existing language bindings still use C++. Keep using the original build for those features.

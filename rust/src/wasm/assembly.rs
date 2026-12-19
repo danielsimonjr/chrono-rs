@@ -1,0 +1,1053 @@
+//! Multibody assembly operations on the instance's rigid-body system.
+use super::{geometry::DATA, Joint, Vec3, WORLD};
+use crate::{
+    drive::Drive,
+    kinematics::MovingFrame,
+    math::{Frame, Quat},
+    physics::{
+        ContactCompliance, ContactResistance, HertzMaterial, Smc, SmcAdhesion, SmcMaterial,
+        SmcModel, Spring, System,
+    },
+};
+
+/// Refresh JavaScript body handles after installing a variable-size assembly.
+#[no_mangle]
+pub extern "C" fn body_count() -> usize {
+    WORLD.with_borrow(|world| world.bodies().len())
+}
+
+#[no_mangle]
+pub extern "C" fn anchored_joint(
+    kind: u32,
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let bodies = world.bodies();
+        let point = Vec3::new(x, y, z);
+        let joint = match kind {
+            0 => Joint::spherical(a, b, point, bodies),
+            1 => Joint::revolute(a, b, point, Vec3::new(u, v, w), bodies),
+            2 => Joint::weld(a, b, bodies),
+            3 => Joint::prismatic(a, b, point, Vec3::new(u, v, w), bodies),
+            4 => Joint::point_line(a, b, point, Vec3::new(u, v, w), bodies),
+            5 => Joint::point_plane(a, b, point, Vec3::new(u, v, w), bodies),
+            6 => Joint::cylindrical(a, b, point, Vec3::new(u, v, w), bodies),
+            7 => Joint::planar(a, b, point, Vec3::new(u, v, w), bodies),
+            _ => None,
+        };
+        let Some(j) = joint else { return false };
+        world.joints.push(j);
+        true
+    })
+}
+
+/// Lock-formulation hinge. The world frame's local Z is its free axis.
+#[no_mangle]
+pub extern "C" fn lock_revolute_joint(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> bool {
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) = Joint::lock_revolute(a, b, frame, world.bodies()) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
+/// Attach a screw with a world-space axis and signed travel per revolution.
+#[no_mangle]
+pub extern "C" fn screw_joint(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    lead: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let point = Vec3::new(x, y, z);
+        let axis = Vec3::new(u, v, w);
+        let Some(joint) = Joint::screw(a, b, point, axis, lead, world.bodies()) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
+/// Three world-space vectors. The last is a bearing axis, a ball center
+/// or the hinge axis of a revolute-prismatic joint.
+#[no_mangle]
+pub extern "C" fn compound_joint(
+    kind: u32,
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    i: f64,
+    j: f64,
+    k: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let point = Vec3::new(x, y, z);
+        let axis = Vec3::new(u, v, w);
+        let other = Vec3::new(i, j, k);
+        let joint = match kind {
+            0 => Joint::universal(a, b, point, axis, other, world.bodies()),
+            1 => Joint::revolute_spherical(a, b, point, axis, other, world.bodies()),
+            2 => Joint::revolute_prismatic(a, b, point, axis, other, world.bodies()),
+            _ => None,
+        };
+        let Some(joint) = joint else { return false };
+        world.joints.push(joint);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn friction(coefficient: f64, speed: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.set_friction(coefficient, speed))
+}
+
+#[no_mangle]
+pub extern "C" fn spring_at(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    rest_length: f64,
+    stiffness: f64,
+    damping: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world
+            .add_link(Spring {
+                a,
+                b,
+                local_a: Vec3::new(x, y, z),
+                local_b: Vec3::new(u, v, w),
+                rest_length,
+                stiffness,
+                damping,
+            })
+            .is_ok()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn torsion(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    k: f64,
+    d: f64,
+    preload: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world
+            .add_torsion(a, b, Vec3::new(x, y, z), k, d, preload)
+            .is_ok()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn point_load(
+    id: usize,
+    impulse: bool,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+) -> bool {
+    let load = Vec3::new(x, y, z);
+    let point = Vec3::new(u, v, w);
+    if !load.is_finite() || !point.is_finite() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        if impulse {
+            body.apply_impulse_at(load, point).is_ok()
+        } else {
+            body.apply_force_at(load, point);
+            true
+        }
+    })
+}
+
+fn write_body_vector(result: Vec3) -> usize {
+    if !result.is_finite() {
+        return 0;
+    }
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([result.x, result.y, result.z]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn body_query(id: usize, kind: u32, x: f64, y: f64, z: f64) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let v = Vec3::new(x, y, z);
+        let result = match kind {
+            0 => body.point_to_world(v),
+            1 => body.point_to_local(v),
+            2 => body.direction_to_world(v),
+            3 => body.direction_to_local(v),
+            4 => body.velocity_at(v),
+            5 => body.linear_momentum(),
+            6 => body.angular_momentum(),
+            7 => body.acceleration,
+            8 => body.angular_acceleration,
+            9 => body.point_velocity(v),
+            10 => body.point_acceleration(v),
+            11 => body.acceleration_at(v),
+            _ => return 0,
+        };
+        write_body_vector(result)
+    })
+}
+
+/// Transform a moving point's velocity or acceleration between body and world axes.
+#[no_mangle]
+pub extern "C" fn body_motion(
+    id: usize,
+    kind: u32,
+    px: f64,
+    py: f64,
+    pz: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    ax: f64,
+    ay: f64,
+    az: f64,
+) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let p = Vec3::new(px, py, pz);
+        let v = Vec3::new(vx, vy, vz);
+        let a = Vec3::new(ax, ay, az);
+        if !p.is_finite() || !v.is_finite() || !a.is_finite() {
+            return 0;
+        }
+        let result = match kind {
+            0 => body.velocity_to_world(p, v),
+            1 => body.velocity_to_local(p, v),
+            2 => body.acceleration_to_world(p, v, a),
+            3 => body.acceleration_to_local(p, v, a),
+            _ => return 0,
+        };
+        write_body_vector(result)
+    })
+}
+
+fn read_moving_frame(data: &[f64]) -> Option<MovingFrame> {
+    if data.len() != 19 || !data.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let xyz = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
+    let q = Quat::new(data[3], data[4], data[5], data[6]);
+    if !q.norm().is_normal() {
+        return None;
+    }
+    Some(MovingFrame {
+        frame: Frame::new(xyz(0), q),
+        velocity: xyz(7),
+        angular_velocity: xyz(10),
+        acceleration: xyz(13),
+        angular_acceleration: xyz(16),
+    })
+}
+
+fn write_frame(result: MovingFrame, include_motion: bool) -> usize {
+    if !result.is_finite() {
+        return 0;
+    }
+    DATA.with_borrow_mut(|out| {
+        let p = result.frame.position;
+        let q = result.frame.rotation;
+        out.clear();
+        out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        if include_motion {
+            for v in [
+                result.velocity,
+                result.angular_velocity,
+                result.acceleration,
+                result.angular_acceleration,
+            ] {
+                out.extend([v.x, v.y, v.z]);
+            }
+        }
+        out.len()
+    })
+}
+
+/// Read a body frame, transform DATA to world/local axes, or express another
+/// body in this frame. The wire order is position, wxyz, v, omega, a, alpha.
+#[no_mangle]
+pub extern "C" fn moving_frame(id: usize, kind: u32, other: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let reference = body.moving_frame();
+        let result = match kind {
+            0 => reference,
+            1 | 2 => {
+                let Some(input) = DATA.with_borrow(|data| read_moving_frame(data)) else {
+                    return 0;
+                };
+                if kind == 1 {
+                    reference.to_world(input)
+                } else {
+                    reference.to_local(input)
+                }
+            }
+            3 => {
+                let Some(target) = world.body(other) else {
+                    return 0;
+                };
+                reference.to_local(target.moving_frame())
+            }
+            _ => return 0,
+        };
+        write_frame(result, true)
+    })
+}
+
+/// The local reference pose has seven fields. The world frame includes motion.
+#[no_mangle]
+pub extern "C" fn body_reference(id: usize, kind: u32) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        match kind {
+            0 => write_frame(body.reference_to_com.into(), false),
+            1 => write_frame(body.reference_moving_frame(), true),
+            _ => 0,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_body_reference(
+    id: usize,
+    kind: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> bool {
+    // Body validates and normalizes the input pose before changing either frame.
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        match kind {
+            0 => body.set_reference_to_com(frame),
+            1 => body.set_com_to_reference(frame),
+            2 => body.set_reference_to_world(frame),
+            _ => return false,
+        }
+        .is_ok()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn kinetic_energy(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        world
+            .body(id)
+            .map_or(f64::NAN, |body| body.kinetic_energy())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mass_properties() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(properties) = crate::composite::aggregate(world.bodies()) else {
+            return 0;
+        };
+        let Some((moments, axes)) = properties.principal() else {
+            return 0;
+        };
+        let c = properties.com;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([properties.mass, c.x, c.y, c.z]);
+            out.extend(properties.inertia.into_iter().flatten());
+            out.extend([moments.x, moments.y, moments.z]);
+            out.extend(axes.into_iter().flatten());
+            out.len()
+        })
+    })
+}
+
+fn insert_drive(world: &mut System, drive: Option<Drive>) -> i32 {
+    let Some(drive) = drive else { return -1 };
+    let id = world.joints.len();
+    world.joints.push(Joint::Drive(drive));
+    id as i32
+}
+
+#[no_mangle]
+pub extern "C" fn rack_pinion_add(
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    radius: f64,
+    pressure: f64,
+    helix: f64,
+) -> i32 {
+    WORLD.with_borrow_mut(|world| {
+        let drive = Drive::rack_pinion(
+            a,
+            b,
+            Vec3::new(x, y, z),
+            Vec3::new(u, v, w),
+            radius,
+            world.bodies(),
+        )
+        .and_then(|drive| drive.with_rack_angles(pressure, helix));
+        insert_drive(world, drive)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn drive_add(
+    kind: u32,
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    u: f64,
+    v: f64,
+    w: f64,
+    target: f64,
+    limit: f64,
+) -> i32 {
+    WORLD.with_borrow_mut(|world| {
+        let first = Vec3::new(x, y, z);
+        let second = Vec3::new(u, v, w);
+        let bodies = world.bodies();
+        let cap = (limit != f64::INFINITY).then_some(limit);
+        let drive = match kind {
+            0 => Drive::rotation(a, b, first, target, cap, bodies),
+            1 => Drive::linear(a, b, first, second, target, cap, bodies),
+            2 => Drive::gear(a, b, first, second, target, bodies),
+            3 => Drive::rack_pinion(a, b, first, second, target, bodies),
+            _ => None,
+        };
+        insert_drive(world, drive)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn motor_speed(id: usize, speed: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+            return false;
+        };
+        drive.set_speed(speed)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn drive_reaction(id: usize) -> f64 {
+    WORLD.with_borrow(|world| world.drive_reaction(id).unwrap_or(f64::NAN))
+}
+
+#[no_mangle]
+pub extern "C" fn set_nsc(
+    enabled: bool,
+    friction: f64,
+    restitution: f64,
+    bounce_threshold: f64,
+    recovery: f64,
+    max_recovery_speed: f64,
+) -> bool {
+    let material = enabled.then_some(crate::physics::Nsc {
+        friction,
+        restitution,
+        bounce_threshold,
+        recovery,
+        max_recovery_speed,
+    });
+    WORLD.with_borrow_mut(|system| system.set_nsc(material))
+}
+
+#[no_mangle]
+pub extern "C" fn set_hertz(enabled: u32) -> bool {
+    enabled <= 1 && WORLD.with_borrow_mut(|system| system.set_hertz(enabled == 1))
+}
+
+#[no_mangle]
+pub extern "C" fn hertz() -> bool {
+    WORLD.with_borrow(System::hertz)
+}
+
+#[no_mangle]
+pub extern "C" fn set_hertz_material(id: usize, young: f64, poisson: f64) -> bool {
+    let material = HertzMaterial { young, poisson };
+    if !material.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.hertz_material = material;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn hertz_material(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let m = body.hertz_material;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([m.young, m.poisson]);
+            out.len()
+        })
+    })
+}
+
+/// Model 0 disables SMC. A radius of zero uses each contact's geometric radius.
+#[no_mangle]
+pub extern "C" fn set_smc(
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> bool {
+    if use_material_properties > 1 || one_step > 1 {
+        return false;
+    }
+    let adhesion = match adhesion {
+        0 => SmcAdhesion::Constant,
+        1 => SmcAdhesion::Dmt,
+        2 => SmcAdhesion::Perko,
+        _ => return false,
+    };
+    let model = match model {
+        0 => return WORLD.with_borrow_mut(|system| system.set_smc(None)),
+        1 => SmcModel::Hooke,
+        2 => SmcModel::Hertz,
+        3 => SmcModel::PlainCoulomb,
+        4 => SmcModel::Flores,
+        _ => return false,
+    };
+    let settings = Smc {
+        model,
+        use_material_properties: use_material_properties == 1,
+        one_step: one_step == 1,
+        adhesion,
+        slip_threshold,
+        impact_velocity,
+        effective_radius: (effective_radius != 0.).then_some(effective_radius),
+    };
+    WORLD.with_borrow_mut(|system| system.set_smc(Some(settings)))
+}
+
+/// Return the seven set_smc arguments in order, or zero values when disabled.
+#[no_mangle]
+pub extern "C" fn smc() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(s) = world.smc() else { return 0 };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                match s.model {
+                    SmcModel::Hooke => 1.,
+                    SmcModel::Hertz => 2.,
+                    SmcModel::PlainCoulomb => 3.,
+                    SmcModel::Flores => 4.,
+                },
+                f64::from(s.use_material_properties),
+                f64::from(s.one_step),
+                match s.adhesion {
+                    SmcAdhesion::Constant => 0.,
+                    SmcAdhesion::Dmt => 1.,
+                    SmcAdhesion::Perko => 2.,
+                },
+                s.slip_threshold,
+                s.impact_velocity,
+                s.effective_radius.unwrap_or(0.),
+            ]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_smc_material(
+    id: usize,
+    kn: f64,
+    kt: f64,
+    gn: f64,
+    gt: f64,
+    adhesion: f64,
+    adhesion_dmt: f64,
+) -> bool {
+    let material = SmcMaterial {
+        kn,
+        kt,
+        gn,
+        gt,
+        adhesion,
+        adhesion_dmt,
+    };
+    if !material.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.smc_material = material;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn smc_material(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let m = body.smc_material;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([m.kn, m.kt, m.gn, m.gt, m.adhesion, m.adhesion_dmt]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_contact_resistance(id: usize, rolling: f64, spinning: f64) -> bool {
+    let resistance = ContactResistance { rolling, spinning };
+    if !resistance.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.resistance = resistance;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn contact_resistance(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let r = body.resistance;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([r.rolling, r.spinning]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_contact_compliance(
+    id: usize,
+    normal: f64,
+    tangential: f64,
+    rolling: f64,
+    spinning: f64,
+    damping: f64,
+) -> bool {
+    let compliance = ContactCompliance {
+        normal,
+        tangential,
+        rolling,
+        spinning,
+        damping,
+    };
+    if !compliance.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.compliance = compliance;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn contact_compliance(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let c = body.compliance;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([c.normal, c.tangential, c.rolling, c.spinning, c.damping]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_cohesion_impulse(id: usize, value: f64) -> bool {
+    if !crate::physics::valid_nsc_coefficient(value) {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.cohesion_impulse = value;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cohesion_impulse(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        world
+            .body(id)
+            .map_or(f64::NAN, |body| body.cohesion_impulse)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_collision_envelope(id: usize, length: f64) -> bool {
+    if !length.is_finite() || length < 0. {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.collision_envelope = length;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn collision_envelope(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        world
+            .body(id)
+            .map_or(f64::NAN, |body| body.collision_envelope)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_mesh_box_margin(id: usize, metres: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        if body.cuboid.is_none() || !body.valid_mesh_box_margin(metres) {
+            return false;
+        }
+        body.mesh_box_margin = metres;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_box_margin(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        world
+            .body(id)
+            .filter(|body| body.cuboid.is_some())
+            .map_or(f64::NAN, |body| body.mesh_box_margin)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_mesh_cylinder_margin(id: usize, metres: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        if body.cylinder.is_none() || !body.valid_mesh_cylinder_margin(metres) {
+            return false;
+        }
+        body.mesh_cylinder_margin = metres;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_cylinder_margin(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        world
+            .body(id)
+            .filter(|body| body.cylinder.is_some())
+            .map_or(f64::NAN, |body| body.mesh_cylinder_margin)
+    })
+}
+
+// Each unset coefficient inherits the current global setting, including
+// after switching between the smooth and non-smooth contact laws.
+#[no_mangle]
+pub extern "C" fn body_material(
+    id: usize,
+    fields: u32,
+    friction: f64,
+    restitution: f64,
+    stiffness: f64,
+    damping: f64,
+) -> bool {
+    let material = crate::physics::Material {
+        friction: (fields & 1 != 0).then_some(friction),
+        restitution: (fields & 2 != 0).then_some(restitution),
+        stiffness: (fields & 4 != 0).then_some(stiffness),
+        damping: (fields & 8 != 0).then_some(damping),
+    };
+    if fields > 15 || !material.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.material = material;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn collision_filter(id: usize, family: u32, mask: u32) -> bool {
+    if family >= 16 || mask > u16::MAX as u32 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.family = family as u8;
+        body.mask = mask as u16;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn surface_settings(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let m = body.material;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([f64::from(body.family), f64::from(body.mask)]);
+            for value in [m.friction, m.restitution, m.stiffness, m.damping] {
+                out.push(value.unwrap_or(-1.));
+            }
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn add_accumulator(id: usize) -> i32 {
+    WORLD.with_borrow_mut(|world| {
+        world
+            .body_mut(id)
+            .and_then(|b| b.add_accumulator())
+            .map_or(-1, |slot| slot as i32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn accumulator_count(id: usize) -> i32 {
+    WORLD.with_borrow(|world| world.body(id).map_or(-1, |b| b.accumulator_count() as i32))
+}
+
+#[no_mangle]
+pub extern "C" fn empty_accumulator(id: usize, slot: usize) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world
+            .body_mut(id)
+            .is_some_and(|b| b.empty_accumulator(slot))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn accumulate_force(
+    id: usize,
+    slot: usize,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+    local: u32,
+) -> bool {
+    if local > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        world.body_mut(id).is_some_and(|b| {
+            b.accumulate_force(
+                slot,
+                Vec3::new(fx, fy, fz),
+                Vec3::new(px, py, pz),
+                local != 0,
+            )
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn accumulate_torque(
+    id: usize,
+    slot: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    local: u32,
+) -> bool {
+    if local > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        world
+            .body_mut(id)
+            .is_some_and(|b| b.accumulate_torque(slot, Vec3::new(x, y, z), local != 0))
+    })
+}
+
+fn write_force_torque(force: Vec3, torque: Vec3) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        for v in [force, torque] {
+            out.extend([v.x, v.y, v.z]);
+        }
+        out.len()
+    })
+}
+
+/// Persistent force in world axes and torque in body axes.
+#[no_mangle]
+pub extern "C" fn accumulator(id: usize, slot: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(load) = world.body(id).and_then(|b| b.accumulator(slot)) else {
+            return 0;
+        };
+        write_force_torque(load.force, load.torque)
+    })
+}
+
+/// Net contact force and torque about the body center, both in world space.
+#[no_mangle]
+pub extern "C" fn body_contact_load(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(load) = world.contact_load(id) else {
+            return 0;
+        };
+        write_force_torque(load.force, load.torque)
+    })
+}
+
+/// Return the iteration count, relative residual and convergence flag, or zero fields.
+#[no_mangle]
+pub extern "C" fn contact_solve_stats() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(stats) = world.contact_solve_stats() else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                stats.iterations as f64,
+                stats.relative_residual,
+                f64::from(stats.converged),
+            ]);
+            out.len()
+        })
+    })
+}
+
+/// Return 13 scalars per active witness, zero for no contact and -1 on error.
+#[no_mangle]
+pub extern "C" fn contact_geometry() -> i32 {
+    WORLD.with_borrow_mut(|system| {
+        let Ok(hits) = system.contacts() else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            let Some(len) = hits
+                .len()
+                .checked_mul(13)
+                .filter(|n| *n <= i32::MAX as usize)
+            else {
+                return -1;
+            };
+            if out.try_reserve(len).is_err() {
+                return -1;
+            }
+            for hit in hits {
+                let c = hit.contact;
+                out.extend([hit.a as f64, hit.b as f64, c.depth, c.effective_radius]);
+                for v in [c.normal, c.point_a, c.point_b] {
+                    out.extend([v.x, v.y, v.z]);
+                }
+            }
+            len as i32
+        })
+    })
+}

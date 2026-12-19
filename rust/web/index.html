@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shell deflection · Chrono</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#162c3b;font:15px system-ui,sans-serif}
+main{max-width:1160px;margin:auto;padding:3vh 4vw}header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #cbd4da;padding-bottom:16px}strong{font-size:19px;letter-spacing:-.8px}
+small,.label{font:12px ui-monospace,monospace;letter-spacing:1px;text-transform:uppercase;color:#476270}
+h1{font-size:clamp(25px,4vw,40px);font-weight:550;letter-spacing:-1.3px;margin:24px 0 4px}p{margin:6px 0;color:#476270}
+canvas{display:block;width:100%;height:clamp(290px,52vh,580px);touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}nav{justify-content:flex-start}button,select{background:#fff;color:inherit;border:1px solid #a6b8c1;border-radius:6px;font:inherit;padding:10px 16px;cursor:pointer;min-height:44px}
+button:hover,select:hover{border-color:#087675}button:disabled{opacity:.5}#play{color:white;background:#006e67;border-color:#006e67;min-width:95px}
+output{font:16px ui-monospace,monospace;font-variant-numeric:tabular-nums}footer{margin-top:20px;border-top:1px solid #cbd4da;padding-top:16px}
+#scale + small{text-transform:none}#scale{display:inline-block;height:9px;width:clamp(110px,18vw,230px);border-radius:3px}#error{color:#9e2118}
+@media(max-width:620px){main{padding:18px}button,select{padding:8px 11px}.row{gap:8px}canvas{height:340px}nav{gap:7px}}
+</style>
+<main>
+<header><strong>Chrono / Rust</strong><small>WebAssembly · FEA</small></header>
+<h1>Shell deflection</h1>
+<p>A 2 m square panel falls under gravity with all four edges pinned.</p>
+<p id="error" role="alert"></p>
+<canvas tabindex="0" aria-label="Simulated triangular shell. Drag or use arrow keys to rotate."></canvas>
+<div class="row">
+<label>Palette <select id="palette"></select></label>
+<div class="row"><span>Vertical displacement</span><small>0</small><span id="scale"></span><small>≥ 300 mm</small></div>
+</div>
+<footer>
+<nav><button id="play">Play</button><button id="step">Step 1 ms</button><button id="reset">Reset</button><button id="view">Home view</button></nav>
+<div class="row"><span class="label">Time</span><output id="time">—</output><span class="label">Center Z</span><output id="height">—</output></div>
+</footer>
+<p>Drag or use arrow keys to orbit. Colors show absolute vertical displacement. Geometry is shown at true scale.</p>
+</main>
+<script type="module" src="viewer.mjs"></script>
+</html>

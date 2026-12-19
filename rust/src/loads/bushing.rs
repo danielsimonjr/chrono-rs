@@ -1,0 +1,279 @@
+//! Spherical, mate, generic and perfectly plastic bushings from ChLoadsBody.cpp.
+
+use super::{relative, Bushing, Matrix6, Response};
+use crate::{
+    math::{Frame, Vec3},
+    physics::Body,
+};
+
+fn valid_frame(frame: Frame) -> bool {
+    frame.position.is_finite() && (frame.rotation.norm() - 1.0).abs() <= 1e-10
+}
+
+fn valid_body(body: &Body) -> bool {
+    body.position.is_finite()
+        && body.velocity.is_finite()
+        && body.angular_velocity.is_finite()
+        && body.orientation.is_finite()
+        && body.orientation.norm() >= f64::MIN_POSITIVE
+}
+
+impl Bushing {
+    /// Capture a common world attachment frame in the two local body frames.
+    /// Matrix rows and columns use translation XYZ followed by rotation XYZ.
+    pub fn new(
+        a: usize,
+        b: usize,
+        frame: Frame,
+        stiffness: Matrix6,
+        damping: Matrix6,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        if !valid_frame(frame) {
+            return None;
+        }
+        let mount = Self {
+            a,
+            b,
+            local_a: bodies.get(a)?.frame().inverse() * frame,
+            local_b: bodies.get(b)?.frame().inverse() * frame,
+            stiffness,
+            damping,
+            neutral: Frame::IDENTITY,
+            preload: [0.; 6],
+            yield_force: None,
+            plastic: Vec3::ZERO,
+        };
+        mount.valid(bodies).then_some(mount)
+    }
+
+    /// Check attachment frames, coefficients and the selected constitutive law.
+    /// Generic linear bushings allow fully coupled 6×6 matrices. Plasticity
+    /// uses independent translating axes with strictly positive yield limits.
+    pub fn valid(&self, bodies: &[Body]) -> bool {
+        if self.a == self.b
+            || !bodies.get(self.a).is_some_and(valid_body)
+            || !bodies.get(self.b).is_some_and(valid_body)
+            || ![self.local_a, self.local_b, self.neutral]
+                .into_iter()
+                .all(valid_frame)
+            || !self
+                .stiffness
+                .iter()
+                .chain(&self.damping)
+                .flatten()
+                .chain(&self.preload)
+                .all(|x| x.is_finite())
+            || !self.plastic.is_finite()
+        {
+            return false;
+        }
+        let Some(limit) = self.yield_force else {
+            return self.plastic == Vec3::ZERO;
+        };
+        if !limit.is_finite()
+            || limit.x <= 0.
+            || limit.y <= 0.
+            || limit.z <= 0.
+            || self.preload[3..] != [0.; 3]
+        {
+            return false;
+        }
+        for i in 0..6 {
+            for j in 0..6 {
+                let (k, d) = (self.stiffness[i][j], self.damping[i][j]);
+                if i == j && i < 3 {
+                    if k <= 0. || d < 0. {
+                        return false;
+                    }
+                } else if k != 0. || d != 0. {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Evaluate the local wrench acting on B in its attachment frame. The
+    /// returned displacement includes the neutral offset, before subtracting
+    /// plastic deformation. This query never changes the plastic history.
+    pub fn response(&self, bodies: &[Body]) -> Option<Response> {
+        self.trial(bodies).map(|(response, ..)| response)
+    }
+
+    fn trial(&self, bodies: &[Body]) -> Option<(Response, Vec3, Frame, Frame)> {
+        if !self.valid(bodies) {
+            return None;
+        }
+        let (displacement, rate, a, b) = relative(self, bodies)?;
+        let mut plastic = [self.plastic.x, self.plastic.y, self.plastic.z];
+        let mut elastic = displacement;
+        for i in 0..3 {
+            elastic[i] -= plastic[i];
+        }
+        let mut wrench = [0.; 6];
+        for (i, force) in wrench.iter_mut().enumerate() {
+            for j in 0..6 {
+                *force += self.stiffness[i][j] * elastic[j] + self.damping[i][j] * rate[j];
+            }
+            *force -= self.preload[i];
+            if !force.is_finite() {
+                return None;
+            }
+        }
+        if let Some(limit) = self.yield_force {
+            // ChLoadBodyBodyBushingPlastic caps the total spring-damper
+            // force and resets the elastic extension at the yield surface.
+            for (i, yield_force) in [limit.x, limit.y, limit.z].into_iter().enumerate() {
+                if wrench[i].abs() > yield_force {
+                    wrench[i] = wrench[i].signum() * yield_force;
+                    plastic[i] = displacement[i] - wrench[i] / self.stiffness[i][i];
+                }
+            }
+        }
+        let next = Vec3::new(plastic[0], plastic[1], plastic[2]);
+        if !next.is_finite() {
+            return None;
+        }
+        Some((
+            Response {
+                displacement,
+                rate,
+                wrench,
+            },
+            next,
+            a,
+            b,
+        ))
+    }
+
+    /// Return trial plastic deformation for the caller to commit after a successful step.
+    pub(crate) fn apply(&self, bodies: &mut [Body]) -> Option<Vec3> {
+        let (response, plastic, a, b) = self.trial(bodies)?;
+        let [fx, fy, fz, tx, ty, tz] = response.wrench;
+        let force = b.rotation.rotate(Vec3::new(fx, fy, fz));
+        let torque = b.rotation.rotate(Vec3::new(tx, ty, tz));
+        if !force.is_finite() || !torque.is_finite() {
+            return None;
+        }
+        bodies[self.a].apply_force_at(-force, a.position);
+        bodies[self.a].apply_torque(-torque);
+        bodies[self.b].apply_force_at(force, b.position);
+        bodies[self.b].apply_torque(torque);
+        Some(plastic)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{math::Quat, physics::System};
+
+    const ZERO: Matrix6 = [[0.; 6]; 6];
+
+    fn pair() -> [Body; 2] {
+        [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::ZERO).unwrap(),
+        ]
+    }
+
+    fn plastic(bodies: &[Body]) -> Bushing {
+        let mut k = ZERO;
+        let mut d = ZERO;
+        for i in 0..3 {
+            k[i][i] = 10.;
+            d[i][i] = 2.;
+        }
+        let mut b = Bushing::new(0, 1, Frame::IDENTITY, k, d, bodies).unwrap();
+        b.yield_force = Some(Vec3::new(3., 4., 5.));
+        b
+    }
+
+    #[test]
+    fn coupled_translation_rotation_damping_and_preload() {
+        let mut bodies = pair();
+        let mut k = ZERO;
+        k[0][0] = 10.;
+        k[0][5] = 2.;
+        k[5][0] = 2.;
+        k[5][5] = 8.;
+        let mut d = ZERO;
+        d[1][4] = 5.;
+        let mut b = Bushing::new(0, 1, Frame::IDENTITY, k, d, &bodies).unwrap();
+        b.neutral.position = Vec3::X * 0.1;
+        b.preload[0] = 3.;
+        bodies[0].position = Vec3::X * 0.4;
+        bodies[0].orientation = Quat::from_axis_angle(Vec3::Z, 0.25);
+        bodies[0].angular_velocity = Vec3::Y * 2.;
+        let result = b.response(&bodies).unwrap();
+        assert!((result.wrench[0] - 2.5).abs() < 1e-12);
+        assert_eq!(result.wrench[1], 10.);
+        assert!((result.wrench[5] - 3.).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rotated_attachment_applies_opposite_forces_and_moment_arms() {
+        let mut bodies = pair();
+        let frame = Frame::new(
+            Vec3::X,
+            Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2),
+        );
+        let mut k = ZERO;
+        k[0][0] = 10.;
+        let b = Bushing::new(0, 1, frame, k, ZERO, &bodies).unwrap();
+        bodies[0].position = Vec3::Y * 0.2;
+        b.apply(&mut bodies).unwrap();
+        let mut system = System::default();
+        for body in bodies {
+            system.add_body(body);
+        }
+        system.step(0.1).unwrap();
+        for (id, sign) in [(0, -1.), (1, 1.)] {
+            let body = system.body(id).unwrap();
+            assert!((body.velocity - Vec3::Y * (0.2 * sign)).norm() < 1e-12);
+            assert!((body.angular_velocity - Vec3::Z * (0.2 * sign)).norm() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn plastic_deformation_only_commits_when_accepted() {
+        let mut bodies = pair();
+        let mut b = plastic(&bodies);
+        bodies[0].position = Vec3::new(0.2, -1., 0.3);
+        bodies[0].velocity = Vec3::X;
+        let trial = b.response(&bodies).unwrap();
+        assert_eq!(trial.wrench, [3., -4., 3., 0., 0., 0.]);
+        assert_eq!(b.plastic, Vec3::ZERO);
+        let next = b.apply(&mut bodies).unwrap();
+        assert_eq!(b.plastic, Vec3::ZERO);
+        b.plastic = next;
+        assert!((b.plastic - Vec3::new(-0.1, -0.6, 0.)).norm() < 1e-12);
+        bodies[0].position = b.plastic;
+        bodies[0].velocity = Vec3::ZERO;
+        assert_eq!(b.response(&bodies).unwrap().wrench, [0.; 6]);
+    }
+
+    #[test]
+    fn rejects_unsupported_plastic_coefficients_and_invalid_frames() {
+        let bodies = pair();
+        let mut b = plastic(&bodies);
+        b.stiffness[2][1] = 1.;
+        assert!(!b.valid(&bodies));
+        b.stiffness[2][1] = 0.;
+        b.damping[4][4] = 1.;
+        assert!(!b.valid(&bodies));
+        b.damping[4][4] = 0.;
+        b.stiffness[0][0] = 0.;
+        assert!(!b.valid(&bodies));
+        let mut b = plastic(&bodies);
+        b.yield_force = Some(Vec3::X);
+        assert!(!b.valid(&bodies));
+        let invalid = Frame {
+            position: Vec3::ZERO,
+            rotation: Quat::new(0., 0., 0., 0.),
+        };
+        assert!(Bushing::new(0, 1, invalid, ZERO, ZERO, &bodies).is_none());
+        assert!(Bushing::new(0, 0, Frame::IDENTITY, ZERO, ZERO, &bodies).is_none());
+    }
+}

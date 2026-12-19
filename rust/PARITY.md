@@ -1,0 +1,315 @@
+# Chrono migration inventory
+
+This is a developer checklist for the C++ tree in this repository. For application code, see the [Rust and JavaScript examples](README.md) and [current limits](README.md#coverage). Retain the C++ build when a required feature is missing. The standalone source archive omits the original C++ sources.
+
+**Partial** means there is a usable implementation of some behavior. **External** identifies vendored dependencies outside the port. **Missing** means there is no corresponding implementation of the named feature or backend. A related algorithm, data reader or visualization can still be available. These labels describe scope. They do not certify numerical agreement or API compatibility. A passing native Rust versus Wasm replay checks two builds of the same solver.
+
+Priorities are proposed for a portable simulation library. **P0** establishes trustworthy reference results and usable builds. **P1** extends computations or data interchange on both targets. **P2** covers specialized workflows, external runtimes and hardware. For P2, first decide whether to expose an optional native adapter, supply a browser alternative or keep the C++ integration. Record that decision separately from test results.
+
+Paths below are relative to the repository root. Rust module names refer to `rust/src`, test filenames to `rust/tests`, and demo filenames to `rust/web` or `rust/examples`. The last column describes **proposed acceptance checks**, including work still to implement. Passing one check closes that case only.
+
+## P0 verification
+
+1. **Standalone build.** From a full checkout, extract the output of `sh rust/package-source.sh` into a clean directory. Install the Rust Wasm target, then run the commands below there with a native linker, Node.js 20+ and a POSIX shell. On Linux also run `sh rust/check-portable.sh` to check offline compilation without the C++ toolchain and inspect runtime dependencies.
+2. **Distribution.** Run `runtime-browser.cjs` against the runtime and `viewer.cjs` against the full package as described in the [build guide](README.md#build-and-verify). Exercise both lazy imports and reset the viewer. Record browser and graphics backend. A skipped GPU test leaves GPU behavior unverified.
+3. **Independent reference.** In the full checkout, select the matching C++ unit test under `src/tests/unit_tests` or demo under `src/demos`. Save the revision, inputs, units, frame conventions, solver settings, timestep, sample times and expected outputs with each fixture. Keep the Rust regression runnable from those files without linking C++. Use an analytic result where available as a third check.
+4. **Comparison.** For each quantity declare absolute and relative tolerances before running the comparison. Require finite samples and `abs(actual - reference) <= atol + rtol * abs(reference)`. Set absolute tolerances in physical units near zero. For impacts compare event times and integrated impulses separately from smooth trajectories. Check convergence after halving the timestep. Record any different constitutive law or integration rule explicitly.
+5. **State exchange.** For systems with checkpoints, save halfway through a driven run and resume on the other target in both directions. Compare the remaining samples with an uninterrupted run. Reject truncated data and invalid IDs without changing the live system. This tests Rust checkpoint compatibility only.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test --locked --offline
+sh rust/package.sh --runtime dist-runtime
+sh rust/check-wasm.sh dist-runtime
+sh rust/package.sh dist
+node dist/periodic.mjs > periodic.csv
+cargo run --locked --offline --example periodic -- periodic.csv
+```
+
+## Core library
+
+Each row refers to a directory under `src/chrono`. Cross-cutting areas have multiple rows so that a working solver does not hide a missing model.
+
+| C++ area | Status | Existing Rust evidence | Next gap and acceptance check |
+| --- | --- | --- | --- |
+| core, functions | Partial P0 | `math`, `kinematics`, `functions`, `composite`, `chassis.rs` | Compare transforms, moving reference frames and products of inertia with `utest_CH_body_auxref.cpp` and `utest_CH_composite_inertia.cpp`. Include a rotated asymmetric body and an offset force. |
+| physics, bodies and joints | Partial P0 | `physics`, `joints`, `loads`, `double_pendulum.rs`, `slider_crank.rs` | Compare joint drift, body poses and signed reactions against `utest_CH_double_pend.cpp` and the prismatic and universal joint tests. Repeat with the entire scene rotated. |
+| collision, physics contact | Partial P0 | `broadphase`, `surface`, `nsc.rs`, `mesh_contact.rs` | Compare penetration, slip onset, restitution and impulse for the same material pairs under smooth and non-smooth contact separately. Check mesh pairs at zero and positive sweep radii with separated, touching and overlapping triangle fixtures. Document unsupported cases. |
+| solver | Partial P0 | `solver`, `linear`, `krylov.rs`, `sparse_lu.rs`, `sparse_qr.rs` | Compare constrained residuals and friction-cone violations on stacked bodies. Verify singular systems and iteration exhaustion are reported. Check transpose solves independently of the forward residual. |
+| timestepper | Partial P0 | `timestepper`, `newmark`, `nonlinear`, `hht.rs`, `transient_accuracy.rs` | Rigid bodies use semi-implicit Euler. Compare energy drift and constraint error on a pendulum. Before extending implicit methods to constrained bodies, verify the expected order and nonlinear residual on a stiff linkage. |
+| input_output, serialization | Partial P0 | `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Rust snapshots cover selected systems. General C++ archive interchange is missing. Round-trip a C++ archive with shared body references, a motor and a time function, then compare the next step and reject unknown versions. |
+| physics, shafts and hydraulics | Partial P1 | `shaft`, `coupled`, `hydraulic`, `gearbox.rs`, `hydraulic.rs` test | Compare `utest_CH_gears.cpp` ratios, compliant deflection and reactions through reversal. Compare actuator pressure, stroke and work at both end stops under a reversed valve command. |
+| geometry | Partial P1 | `geometry`, `curve`, `mesh_inertia.rs` | Extend primitive, mesh and Bézier support to rational curves. Verify a circular NURBS arc at endpoints and interior knots, including tangent direction and arc length. |
+| fea, structures | Partial P1 | `beam`, `shell`, `tetra`, `tetra10`, `truss`, `solids.rs` | Compare reactions and tip deflection with `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Start with `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`, checking mesh refinement and rigid-motion invariance. |
+| fea, materials and fields | Partial P1 | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `fields.rs` | Compare a load-unload cycle including residual strain and dissipated work. For the electrostatic demo compare electrode charges, potential extrema and energy on identical connectivity. Test quadratic boundary orientation. |
+| particlefactory | Partial P1 | `particle`, `emission.mjs` | Extend fixed-pose emission to moving sources. Verify inherited point velocity, mass budget and detector counts across a step spanning the detector. Compare distributions across seeds. |
+| utils | Partial P1 | `controller`, `driver`, `sampling`, `driving.rs` | Check controller saturation, reset and path projection against a sampled maneuver. Utility sockets, profiling and OpenMP helpers require separate host decisions. |
+| assets | Partial P2 | `color`, `image`, `camera`, `viewer.cjs` | General visual asset trees and materials are missing. Render two instances of a mesh with separate local transforms and verify visible bounds and material IDs independently of collision shapes. |
+| gpu, multicore_math | Missing P2 | Optional DEM WebGPU kernels are specific to grains | For any new parallel backend compare vector reductions, matrix products and empty or non-aligned batches against scalar double precision. Verify fallback without a device. |
+
+## Simulation modules and models
+
+Paths in this and the following table are under `src`.
+
+| C++ area | Status | Existing Rust evidence | Next gap and acceptance check |
+| --- | --- | --- | --- |
+| chrono_vehicle, wheeled assembly and driver | Partial P0 | `wheeled`, `axle`, `steering`, `vehicle_files.mjs`, `hmmwv_full.rs` | For the same manifest compare mass, wheel centers, steering signs, spring loads and axle torques at rest and during a steering sweep. Verify missing part references leave the world unchanged. |
+| chrono_vehicle, tires and terrain | Partial P1 | `wheel`, `tire`, `terrain`, `scm`, `wheel.rs`, `scm_frame.rs` tests | Compare a contact sweep with `utest_VEH_tire_contact.cpp` and soil settlement with `utest_VEH_scm.cpp`. Fiala coupling to deformable soil remains missing. Check equal and opposite soil and wheel impulses and residual rut depth. |
+| chrono_vehicle, tracked assembly | Partial P1 | `driveline`, `track.rs` test and example | Shaft steering and brakes do not establish shoe dynamics. Add an M113 sprocket, idler and closed shoe chain. Check pitch closure, chain tension and speed under differential braking. |
+| chrono_models/vehicle | Partial P1 | `hmmwv`, `gator.rs`, `uaz.rs`, `walking_beam.rs` examples | Track each named vehicle and configuration separately. Match C++ hardpoints, mass and static wheel loads before comparing a driven maneuver. A parsed JSON file alone does not qualify a model. |
+| chrono_models/robot | Missing P1 | `robot.mjs` exercises a RoboSimian URDF | Dedicated robot classes and controllers need separate ports. Compare one industrial arm joint sweep with its C++ demo including tool pose and gravity compensation. |
+| chrono_parsers | Partial P1 | `urdf`, `xml`, `urdf_mesh.rs`, `robot_dynamics.rs` | Validate a rooted URDF tree with inertial offsets and transformed meshes. YAML scene, Adams and OpenSim import remain missing. For each new format compare body counts, units, joint axes and initial poses, and reject unsupported records explicitly. |
+| chrono_modal | Partial P1 | `modal`, `cms`, `assembly`, `modes.rs`, `components.rs` | Compare eigenvalues, mass orthogonality and frequency response. Compare subspaces for repeated modes. Floating reference frames and nonlinear static correction need a rotating flexible component benchmark. |
+| chrono_fsi/sph | Partial P1 | `fluid`, `fsi`, `flex`, `fluid_periodic.rs`, `periodic.mjs` | Compare wave propagation, wall pressure and integrated boundary reaction in weakly compressible SPH. Verify momentum transfer to both rigid and flexible walls. Add independent incompressible and granular continuum cases before claiming those solvers. |
+| chrono_fsi/tdpf | Missing P2 | No time-domain potential flow system | Compare heave amplitude and phase of a floating body in regular waves and its free decay with the original TDPF solver. |
+| chrono_dem | Partial P1 | `dem`, `dem_history.rs`, `dem_meshes.rs`, `webgpu.cjs` | Compare equal-sphere impact, sliding, rolling and mesh forces across CPU, Wasm and WebGPU using precision-specific tolerances. Add twisting resistance and verify spin decay under a known normal force. |
+| chrono_peridynamics | Partial P1 | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` | Compare intact energy, first break time and surviving bonds on the same cloud. Extend beyond a homogeneous horizon and verify interface force balance between dissimilar materials. |
+| chrono_sensor | Partial P1 | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs` | Compare timestamps, mounted sensor velocities, occlusion and labeled ranges. Add within-scan motion and check a moving plane at first and last beam times. CPU ray queries do not provide OptiX rendering. |
+
+## Backends, tools and external integrations
+
+These rows track the named C++ interface. A different solver or browser renderer may already serve an application that does not require that interface. Do not make optional native SDKs prerequisites of the standalone Wasm build.
+
+| C++ area | Status | Closest portable functionality | First acceptance check |
+| --- | --- | --- | --- |
+| chrono_multicore | Missing P2 | CPU rigid solver and broadphase | Run a granular settling scene with one and several workers. Compare contact counts, momentum, residuals and final pile height. Report throughput separately. |
+| chrono_mumps | Missing P2 | Sparse LU and QR | Reproduce `demo_MUMPS_MumpsEngine.cpp` solves with reused factors, measure backward error and verify singular status. |
+| chrono_pardisomkl | Missing P2 | Sparse direct solvers | Compare symmetric and unsymmetric solves, transpose solves and refactorization after values change on a fixed sparsity pattern. |
+| chrono_cascade | Missing P2 | Mesh import and inertia | Load a STEP assembly with repeated parts. Compare placements, scale, solid volume, centroid and principal moments before triangulation. |
+| chrono_irrlicht | Missing P2 | WebGL viewer | Verify body and camera tracking, pause, single-step, reset and disposal on a moving linkage. Test Irrlicht separately if a native adapter is provided. |
+| chrono_vsg | Missing P2 | WebGL viewer | Exercise instanced assets, a deforming mesh and live visibility changes. Check transforms and frame capture after reset. |
+| chrono_postprocess, importer_blender | Missing P2 | CSV, VTK and image exports | Export a two-frame moving scene. Import into Blender and compare object identity, coordinates and animation times. Check POV-Ray and Gnuplot exports separately. |
+| chrono_fmi, chrono_vehicle/fmi | Missing P2 | In-process step APIs | Exchange a prescribed input and measured output through a reference FMU. Test initialization, synchronized stepping and termination for FMI 2 and 3 separately. |
+| chrono_precice | Missing P2 | In-process fluid coupling | Reproduce `demo_PRECICE_sphere_drop.cpp` with two participants. Check synchronized time, equal and opposite interface impulse and restoration after a rejected window. |
+| chrono_vehicle/cosim | Missing P2 | Local vehicle and terrain solvers | Run separate tire, vehicle and terrain participants for a loaded wheel. Compare spindle forces and exchanged work with a single-process baseline. |
+| chrono_ros | Missing P2 | Sensor data and driver inputs | Publish timestamped IMU and scan samples, consume a steering command and check frame IDs, units, update rate and clean shutdown with a ROS subscriber. |
+| chrono_synchrono | Missing P2 | Local worlds and checkpoints | Run two agents with the MPI and DDS demos independently. Check remote pose interpolation, timestamp ordering and disconnect cleanup. |
+| chrono_swig | Missing P2 | Rust crate and JavaScript modules | Verify a Python and a C# client can create, step, inspect and release a pendulum and receive an invalid-input error. Existing C++ bindings remain separate. |
+| chrono_thirdparty | External | The Rust crate has no third-party Cargo dependencies | Track each vendored library through its consuming module. Verify the standalone archive builds offline without submodules. Recheck redistribution terms before bundling external assets or adapters. |
+
+## Maintaining the inventory
+
+When changing a row, record the supported subset, a runnable regression and the next failing or unimplemented case. Keep the public [coverage table](README.md#coverage) and package fixtures in sync. For a reference comparison, record results separately for C++, native Rust, Wasm and any optional GPU implementation. Mark untested targets explicitly. Reserve a claim of full parity for a named scope with reviewed fixtures and documented limitations.
+
+To catch newly added source areas from a full checkout, run the following from the repository root. It prints directories without an inventory entry. It does not assess the behavior inside a directory.
+
+```sh
+for dir in src/chrono_* src/chrono/*/; do
+    test -d "$dir" || continue
+    name=$(basename "$dir")
+    cut -d '|' -f 2 -s rust/PARITY.md | grep -Eq "(^|, ) *$name([ ,/]|$)" || echo "$dir"
+done
+```
+
+## Mesh-pair reference check
+
+From the full checkout, build the runtime with `sh rust/package.sh --runtime`, then run `bash src/tests/rust/mesh-pair.sh dist-runtime` with Python 3, Node.js 20+, a C++17 compiler and Eigen 3 headers. Set `EIGEN_INCLUDE_DIR` if they are outside `/usr/include/eigen3`. These tools are only needed to compare with the original sources.
+
+The reference extracts the connected triangle algorithm from Chrono's Bullet backend in double precision with a zero envelope. It checks both body orders, strict distance cutoffs, winding, edge ownership and shared features. Compare the reduced contacts per triangle pair, including distinct seam contacts. Track solver impulses and multi-step trajectories separately.
+
+In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contacts after 1,540 proximity merges and 3,076 slot replacements. The maximum depth difference was below 1.6 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. Rust retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.
+
+### Large mesh pairs
+
+Rigid and URDF queries use a bounding volume hierarchy for two surfaces with more than eight faces each. The query restores original face order before contact generation. A native regression covers 4,097 × 8,194 faces and 8,194 ordered contacts. Another compares spatial queries against exhaustive tests under rotation. URDF and Wasm regressions cover 4,097 × 4,097 faces with one local contact. Dense overlapping meshes can still exceed the work budget. The Wasm test verifies rollback on rejection.
+
+## Hertz force reference check
+
+From the full checkout run `sh rust/package.sh --runtime` followed by `bash src/tests/rust/hertz.sh dist-runtime`. The reference uses Python 3, C++17 and Node.js to compare against the original material composition and smooth contact force routine. It covers 16,800 prescribed contacts and 83,335 steps across five two-sphere impacts. The trajectory check uses the parameters of `utest_SMC_cor_normal.cpp`, the reduced sphere radius of 0.25 m and semi-implicit Euler. It does not run a complete C++ Bullet simulation.
+
+The original force law clips the tensile part of the damping force on unloading. In the scalar reference, restitution inputs of 0, 0.25, 0.5, 0.75 and 1 give outgoing speeds of 0.13570, 0.36052, 0.55014, 0.76260 and 1 m/s. The first four exceed the original test's tolerance against nominal restitution. The regression compares the actual force law and the resulting trajectory. Rounding the logarithm to single precision after evaluation in double precision keeps native and Wasm results consistent for these inputs. Other platform math libraries can differ by one rounding unit.
+
+## Smooth contact and full-system comparisons
+
+Run `bash src/tests/rust/smc.sh dist-runtime` to compare 72 combinations of four force models, material or explicit coefficients, three tangential displacement choices and three adhesion choices. The 302,400 prescribed contacts differed by at most 1.83 × 10⁻¹² N in force and 4.56 × 10⁻¹³ N m in torque. The scalar impact comparison covers another 333,340 steps.
+
+The C++ reference explicitly verifies the fallbacks in `ChContactSMC.cpp`. Flores matches Hooke in 75,600 cases, Perko matches constant adhesion in 100,800 cases and MultiStep matches OneStep in 100,800 cases. Rust and Wasm preserve the Flores and Perko selections in checkpoints. Use `oneStep: true` for either C++ displacement choice. The port does not retain a separate MultiStep identifier or friction history.
+
+For full simulations, use a Linux shared-library CMake build of the original Chrono_core with Bullet's default single precision. From the checkout run the following with separate output directories.
+
+```sh
+bash src/tests/rust/smc-triangle.sh build out/triangle dist-runtime
+bash src/tests/rust/smc-rebound.sh build out/rebound dist-runtime
+```
+
+The swept triangle simulation retained three contacts for all 400 steps. The maximum load difference was 3.14 × 10⁻⁵ N. Replaying the C++ contact depth and velocity reduced it to 7.11 × 10⁻¹⁵ N. Bullet's single-precision geometry accounts for the depth differences in this scene.
+
+The rebound check runs five restitution settings with each force law at Bullet's default effective radius (0.1 m) and the sphere pair's geometric radius (0.25 m). Across 500,010 steps both implementations recorded 29,138 contacts. The maximum difference in measured restitution was below 2.59 × 10⁻⁷. Only restitution 1 met the original nominal tolerance across all three laws. Replaying the C++ gaps and incoming velocities reduced the maximum force difference from 0.0274 N to below 5.69 × 10⁻¹⁴ N.
+
+## NSC rolling and spinning resistance
+
+Run `bash src/tests/rust/nsc-resistance.sh build out/resistance dist-runtime` with the same C++ build. The reference uses ChSystemNSC with Bullet and unpreconditioned Barzilai–Borwein. It reads contact couples via ReportAllContacts. The C++ body torque getter sums force moments only. Rust includes direct couples in contact loads.
+
+The 84 impacts cover three coordinate axes, both body orders, fixed supports and mobile pairs. With `setJointSolver("bb-contact")`, all 84 cases agree with C++ to within 3.38 × 10⁻¹² N s in linear impulse, 1.88 × 10⁻¹⁰ N m s in angular impulse and 9.38 × 10⁻¹⁰ rad/s in angular velocity. These impacts have no sliding friction, gravity, restitution or penetration recovery. They do not establish convergence for mixed friction on a stack.
+
+The same script also checks the default fixed-normal projection against its own analytical predictions.
+
+- In 48 control and unsaturated cases, angular velocity differed by less than 9.32 × 10⁻¹⁰ rad/s and angular impulse by less than 1.87 × 10⁻¹⁰ N m s.
+- In 24 saturated cases the C++ coupled projection increased normal impulse to 2.378378 N s and angular impulse magnitude to 0.297297 N m s. Rust projects at a fixed normal impulse of 2 N s and limits angular impulse to 0.25 N m s. Final angular speeds were 1.513514 and 1.75 rad/s respectively.
+- In 12 cases with rolling enabled and the spinning coefficient zero, C++ arrested spin. Rust treats zero as disabled and preserved the initial 0.5 rad/s.
+
+### Sustained mixed friction
+
+Run `bash src/tests/rust/nsc-mixed.sh build out/mixed dist-runtime`. The unpreconditioned coupled solver uses separate contact witnesses, a projected-gradient probe of 1e-6 and a relative tolerance of 1e-11. Both implementations use the best available iterate after at most 300 iterations. Inspect `contactSolveStats()` before relying on the loads.
+
+In a 100-step sticking test, oblique gravity and an external torque simultaneously load the sliding, rolling and spinning rows. Every step converged. With the original single-precision Bullet witnesses the maximum differences were below 1.21 × 10⁻¹³ N in force and 4.25 × 10⁻¹⁵ N m in total torque. Both implementations also matched the force and torque needed to stop the initial motion and balance the applied loads.
+
+A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. Both implementations exhausted the iteration budget on 94 steps. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
+
+Open work includes implicit stiff contact, penalty contact envelopes and broader full-system comparisons.
+
+### Rebound and penetration recovery
+
+Run `bash src/tests/rust/nsc-recovery.sh build out/recovery dist-runtime`. For the coupled solver, use `recovery: 1` to apply Chrono's full correction. The test uses a fixed box or unequal mobile spheres along each coordinate axis, both body orders, threshold equality, gravity and submicrometre penetration. It compares against C++ and a separate momentum calculation.
+
+The 252 trials include 84 rebounds, 120 uncapped corrections, 36 capped corrections and 12 departures. Maximum differences were below 3.06 × 10⁻¹² N s in impulse, 1.53 × 10⁻¹² m/s in velocity and 1.20 × 10⁻¹⁴ m in position. The test uses binary fractions for the depth comparisons. A 2⁻¹³ m overlap produced a single-precision rounding difference in Bullet in one body order. The strict comparison uses 2⁻¹² m and also covers 2⁻²² m.
+
+### NSC compliance
+
+Run `bash src/tests/rust/nsc-compliance.sh build out/compliance dist-runtime`. This compares 410 steps across 12 cases, including settlement, sliding, angular compliance, rigid normal contact and bounce. The reference checks the actual C++ constraint coefficients. In both implementations a 20 N load compressed a surface pair with combined compliance 1/16384 m/N by 1.220703125 mm. The native `compliance.rs` regression also compares 500 steps of both solvers with an independent implicit spring and damper calculation.
+
+With unmodified Bullet witnesses, peak settlement differences were below 1.23 × 10⁻⁸ m and 0.000814 N. With a diagnostic callback supplying precise sphere contact points the differences fell below 1.68 × 10⁻¹⁶ m and 1.11 × 10⁻¹¹ N. Both implementations converged in the reference cases. The sliding case required two iterations in C++ and five in Wasm. A separate sliding trial at velocity (0.5, −0.375, 0) m/s narrowly exceeded the C++ relative tolerance after 300 iterations despite close force agreement.
+
+### NSC cohesion
+
+Run `bash src/tests/rust/nsc-cohesion.sh build out/cohesion dist-runtime`. This probes 36 projected impulses directly in C++ and compares a sphere separating from a box at different timesteps. Chrono passes the material cohesion directly into the impulse projection. Both systems produce −0.125 N s for a 2 kg sphere separating at 0.0625 m/s with a 0.25 N s cohesion setting and no initial slip or angular resistance. At 1 ms that is −125 N, and at 20 ms it is −6.25 N.
+
+Of 158 shared trials, 115 converged in both implementations. The maximum normal impulse difference in those trials was below 1.15 × 10⁻⁸ N s. Both exhausted the iteration limit in 42 other trials. At the cone tip with tangential and separating speeds of 0.25 m/s, Bullet and Wasm differed by less than 1.47 × 10⁻¹³ N s but only Wasm met the relative tolerance. With exact contact points the C++ test also converged in 11 iterations. The coupled solver uses differences of successive gradients for cohesive systems and preserves the existing spectral calculation when cohesion is absent.
+
+Eight additional C++ gap probes in the cohesion script isolate the effect of Bullet's collision envelope. The following tests exercise that behavior in Wasm.
+
+### NSC collision envelopes
+
+Run each script with a shared Chrono_core build directory, a separate output directory and a packaged Wasm runtime directory. Body envelopes default to zero and apply only to NSC. They change the detection range while mesh sweep radii change the physical surface.
+
+- `src/tests/rust/mesh-envelope.sh` compares 672 placements against ChSystemNSC. All 882 contacts agreed exactly on signed gap, witnesses, normal and effective radius. The 108 positive-gap cases included 36 with pre-contact impulses. Maximum impulse difference was below 1.48 × 10⁻¹² N s. Connected triangles exclude the outer limit.
+- `src/tests/rust/nsc-envelope.sh` compares sphere pairs and spheres against boxes across axes and insertion orders. All 336 cases agreed in coupled NSC. Of the 300 contacts, 12 were at the positive outer limit and 12 at zero-envelope tangency. The maximum impulse difference was below 3.95 × 10⁻¹² N s. The default PSOR solver and penalty contact still require strict overlap at zero envelope.
+- `envelope.rs` exercises native contact geometry and predictive response. `envelope.mjs` covers both solvers, checkpoint persistence and the public JS interface. The earlier mixed, compliance, recovery, resistance and cohesion comparison tables were byte-identical with envelopes disabled.
+
+Open work includes arbitrary orientations, curved edges and corners of expanded primitives, mesh–primitive manifolds and long trajectories. Native tests cover aligned primitive pairs. The reference comparisons above do not establish Bullet parity for all geometries.
+
+### Connected triangles against spheres
+
+`src/tests/rust/mesh-sphere.sh` checks 1,120 ChSystemNSC placements against coupled Wasm. It varies insertion order, sweep and envelope allocation on front and back faces, edges, vertices and a diagonal seam. The sweep now offsets the physical mesh witness for spheres in rigid systems and URDF self-contact. This changes the earlier behavior of scenes with a positive mesh sweep and a sphere. Ground samples and other primitives retain the unswept surface.
+
+- Contact counts agreed in 1,095 placements, including all 800 axial cases and all 104 two-contact seams. Wasm reproduced all 811 C++ contacts. Maximum differences on shared contacts were below 9.32 × 10⁻⁸ m in signed gap, 1.03 × 10⁻⁷ m in witness location and 1.20 × 10⁻⁵ N s in normal impulse. Effective radii matched exactly.
+- Coupled NSC tests each triangle independently. When the child bounds overlap, the smaller Bullet breaking threshold admits four additional oblique cases in both implementations. A native regression checks this bound and rejects the same gap along a separating axis.
+- Wasm retained 25 additional oblique contacts. Bullet missed 21 inside the detection range at zero breaking threshold and four at the outer limit. Rust uses double-precision analytic distances and does not mimic single-precision GJK roundoff or post-refresh point loss. The script reports these cases separately and checks the analytic result for every placement. Long trajectories, rotating meshes and other primitive types still need comparison.
+
+### Connected triangles against capsules
+
+`src/tests/rust/mesh-capsule.sh` compares C++ ChSystemNSC with coupled Wasm for 1,120 placements in both body orders. It checks forward and back end caps, seams, parallel supports, edge contacts and overhangs. All 936 contacts and all separated placements agreed on multiplicity. The largest witness difference was below 1.83 × 10⁻⁷ m. The largest differences in impulse and angular velocity were below 1.91 × 10⁻⁶ N s and 4.77 × 10⁻⁶ rad/s. A native replay matched Wasm impulses exactly.
+
+For a parallel interval the coupled solver searches the triangle and segment supports, then clamps the selected point to the analytic interval. A single triangle dispatches in body order. Compound children dispatch mesh-first. This choice matters for torque. The default solver retains two supports. If the support search is degenerate or needs a fourth improving vertex, Rust retains the analytic endpoints. General oblique configurations, deeply piercing axes and sustained sliding still need independent comparisons.
+
+### Connected triangles against boxes
+
+`src/tests/rust/mesh-box.sh` compares 2,880 placements against ChSystemNSC, including sharp boxes and boxes with a 0.01 m safe margin, both insertion orders, swept sheets, positive envelopes, seams and rotated supports. The script checks the C++ and Wasm data separately against analytical geometry and reports differences between engines. A passing run does not imply identical Bullet contact sets.
+
+Rigid systems and URDF now apply mesh sweep to boxes. Rigid systems support an optional internal rounding radius for mesh–box contact. A zero radius preserves sharp corners. Coupled NSC selects one point per active triangle. GJK finds separated features. For penetration the separating axis determines depth, and an adapted single-precision Bullet EPA search selects among tied supports. Invalid or ambiguous simplex results fall back to geometric features. The default solver retains reduced coplanar patches.
+
+- All 2,624 placements away from the cutoff agreed with analytical detection and per-triangle counts, including eight tilted supports within the additional contact breaking distance. All 1,008 checks of separated parallel witnesses passed. Maximum Wasm gap error against analytical geometry was below 2.24 × 10⁻¹⁶ m. Native and Wasm replay impulses agreed within 3.20 × 10⁻¹⁴ N s.
+- Contact presence differences fell from 806 to 158. Bullet alone reported two cases, Wasm alone reported 156, and 71 differences occurred at the exact cutoff. Among 1,672 placements active in both engines, 18 differed in multiplicity. Maximum differences on these shared active cases were below 6.25 × 10⁻⁵ m in gap, 0.628 N s in normal impulse and 1.621 rad/s in angular velocity. Across all cases a missed contact can change impulse by 13 N s.
+- Open work includes feature ties, seam reduction, finite-precision cutoff and refresh behavior, and sustained sliding. Reversing insertion order in Bullet itself changed contact counts in 62 of 1,440 pairs. Use the reference CSV to distinguish those cases from analytical discrepancies.
+
+### Connected triangles against cylinders
+
+`src/tests/rust/mesh-cylinder.sh` compares 2,880 ChSystemNSC placements with Wasm. It varies cap, barrel and tilted rim supports, mesh sweep, cylinder rounding, collision envelopes, seams and insertion order. It also checks the analytical gap and the location of separated witnesses.
+
+Rigid systems and URDF link contacts apply mesh sweep to cylinders. Rigid systems can round the cylinder rim for mesh contacts. The default solver reduces contacts across connected coplanar patches. Coupled NSC selects one support per active triangle. The solver uses geometric distances for separated cores and shares the box GJK and EPA code to select among tied supports. The child bounds and contact breaking threshold matter for tilted contacts near the detection cutoff.
+
+- All 2,624 placements away from the cutoff matched analytical contact presence and counts, including eight beyond the nominal band. All 1,008 parallel and 204 tilted witness checks passed. Maximum analytical depth error was below 9.81 × 10⁻¹⁷ m. Native and Wasm agreed on counts and within 1.60 × 10⁻¹⁴ N s on normal impulse.
+- Contact presence differences fell from 791 to 185. Bullet alone reported eight contacts and Wasm alone reported 177. Of the 185 differences, 104 occurred at the cutoff. Of 1,653 placements active in both engines, 32 differed in multiplicity on seams. Maximum shared-case differences were below 0.001487 m in gap and 1.852 rad/s in angular velocity. Seven underside tangencies with nearly horizontal Bullet normals accounted for the largest normal impulse differences, up to 8 N s.
+- Open work includes seam multiplicity, near-cutoff decisions, ambiguous normals and sustained rolling. Reversing insertion order changed Bullet counts for 53 of 1,440 pairs. Wasm counts were unchanged.
+
+### Contact retention near the detection limit
+
+The single-precision Bullet callback traces separate initial contact generation, manifold refresh and Chrono reporting. Each trial contains a fixed mesh and one moving primitive. Native Rust and Wasm both reproduced the local points, refreshed world points, normal distances, squared transverse displacement and filtering decisions exactly for all 4,383 recorded contacts. The 5,760 final counts agree when starting from the C++ witnesses.
+
+| Shape and placement | Trials | Bullet starts | Retained | Reported by C++ | Rust analytical contacts |
+|---|---:|---:|---:|---:|---:|
+| Box away from cutoff | 2,624 | 1,944 | 1,839 | 1,839 | 1,944 |
+| Cylinder away from cutoff | 2,624 | 1,944 | 1,831 | 1,831 | 1,944 |
+| Box at cutoff | 256 | 264 | 260 | 209 | 296 |
+| Cylinder at cutoff | 256 | 231 | 230 | 188 | 298 |
+
+Away from the cutoff the Rust count agrees with the initial count in every trial. All 218 losses came from transverse drift at zero breaking threshold. They account for 103 box and 111 cylinder count differences. At the cutoff five contacts failed refresh and 93 more failed Chrono's strict safe-margin test. The initial counts also differ there. Matching the full collision path still requires generating Bullet's original scalar GJK and EPA witnesses. Applying this query directly to the analytical points can remove valid contacts. The solver retains the existing analytical path.
+
+To reproduce from the checkout root, prepare a shared scalar Chrono_core build and a Wasm runtime. Use a separate directory for each shape. The trace uses one contact per child manifold and observes one step.
+
+```sh
+for shape in box cylinder; do
+    bash src/tests/rust/mesh-$shape.sh build out/$shape dist-runtime
+    bash src/tests/rust/mesh-refresh.sh build out/refresh/$shape "$shape"
+    python3 src/tests/rust/mesh-refresh.py "$shape" out/refresh/$shape out/$shape
+done
+cargo build --locked --lib
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-refresh-native.rs -o out/refresh/replay
+(cd out/refresh && ./replay && node ../../src/tests/rust/mesh-refresh-wasm.mjs ../../dist-runtime)
+```
+
+### Smooth contact on a shared edge
+
+`System.mesh_contact_mode` and `world.setMeshContactMode("per-triangle")` allow each triangle to contribute a separate contact under any rigid contact law. The default remains solver-dependent. Use `bash src/tests/rust/smc-mesh-primitive.sh build out/mesh-smc dist-runtime` with the shared Chrono_core build to compare a 0.25 m sphere against a sheet with a 0.03125 m sweep. The comparison covers both insertion orders and a face or diagonal support for 400 steps each, plus four separated placements.
+
+- All 1,604 samples matched ChSystemSMC in contact count and effective radius. The first vertical force was 3.99938 N on the face and 7.99876 N over the diagonal. Native Rust and Wasm produced identical vertical forces.
+- With single-precision Bullet, maximum errors were below 0.000169 N in force, 1.98 × 10⁻⁸ m in depth, 5.72 × 10⁻⁹ m in height and 4.83 × 10⁻⁷ m/s in vertical velocity. Replaying the C++ depth and incoming speed reduced the maximum force difference to 3.56 × 10⁻¹⁵ N.
+- This checks sustained normal loading. The next comparison covers tangential motion. Both tests used single-precision Bullet.
+
+### Sliding and rolling across a mesh seam
+
+Run `bash src/tests/rust/smc-mesh-slide.sh build out/mesh-slide dist-runtime` to compare a sphere crossing a diagonal seam with initial speeds of 1.25 m/s and either 0 or 5 rad/s. Each trial uses Hertz contact, independent triangles and 400 steps of 1 ms. Both insertion orders are tested.
+
+- Contact counts matched ChSystemSMC at all 1,600 steps. Two triangles supported the sphere for 188 steps per initially sliding trial and 128 per initially rolling trial. Native Rust and Wasm agreed on force components within 4.87 × 10⁻¹³ N.
+- Maximum component differences against C++ were below 0.00347 N in force, 1.34 × 10⁻⁷ m in position, 2.05 × 10⁻⁶ m/s in velocity and 3.05 × 10⁻⁶ rad/s in spin. Depth agreed within 7.23 × 10⁻⁸ m.
+- `ChContactContainer::SumAllContactForces` uses the updated body center when queried after stepping. Rust accumulates moments at the start of the step. Translating the C++ torque to the starting center reduced the maximum difference from 0.04121 N m to below 2.70 × 10⁻⁵ N m. Both CSVs retain the original torque readings.
+
+## Rigid-body speed limits and gyroscopic torque
+
+Run `bash src/tests/rust/body-speed.sh build out/body-speed dist-runtime` with the shared Chrono_core build. The 16 trials compare unconstrained rigid bodies in ChSystemSMC with initial speeds above the limits, sustained force and torque, a rotated asymmetric inertia tensor, and an explicit clamp before stepping. Each trial varies both the speed limiter and the gyroscopic term. ChBody clamps on update, including after integrating the pose. With 1.95 m/s initial speed, 20 m/s² acceleration, a 2 m/s limit and a 0.01 s step, the body travels 0.0215 m and finishes at 2 m/s.
+
+Across 1,856 samples the maximum component errors against C++ were below 2.78 × 10⁻¹⁷ m in position, 2.23 × 10⁻¹⁶ m/s in linear velocity, 1.10 × 10⁻¹² in quaternion components and 1.96 × 10⁻¹¹ rad/s in angular velocity. Native replay with 16 midpoint restarts matched Wasm angular velocity within 3.11 × 10⁻¹⁵ rad/s. A separate NSC check on all three axes in both body orders produced a 6 N s impulse and 1 m/s rebound for a 2 kg ball approaching at 10 m/s with a 2 m/s cap and 0.5 restitution. The tests do not establish constraint consistency when stored speeds are capped after solving a driven mechanism.
+
+## Stiff smooth contact status
+
+In this checkout, `ChContactSMC::CreateJacobians`, `CalculateJacobians` and `ContKRMmatricesLoad` in `src/chrono/physics/ChContactSMC.cpp` have their implementations commented out. The C++ stiffness flag therefore supplies no active contact Jacobian reference here. The Rust solver does not expose this flag or assemble implicit contact stiffness blocks.
+
+## Persistent body loads
+
+Run `bash src/tests/rust/body-accumulator.sh build out/body-accumulator dist-runtime` against the shared Chrono_core build. The comparison uses a spinning asymmetric body and two independent ChBodyFrame accumulators. Seven events add forces at local and world points, apply pure torques and selectively clear the slots. The stored force stays in world coordinates and the stored moment stays in body coordinates.
+
+- Over 401 samples, native Rust and Wasm differed from C++ by less than 6 × 10⁻¹⁴ N in force, 3.4 × 10⁻¹⁴ N m in torque and 1.3 × 10⁻¹³ rad/s in angular velocity per component. Native and Wasm forces agreed within 3.12 × 10⁻¹⁵ N.
+- Restarts at steps 200 and 220 exercise both populated and empty slots. Native replay reproduced the uninterrupted checkpoints byte for byte. The Rust archive preserves slot indices and contents. The C++ ChBodyFrame archive in this checkout omits the accumulators. This test compares trajectories and does not exchange archive formats.
+
+## Moving-point accelerations
+
+Run `bash src/tests/rust/body-acceleration.sh build out/body-acceleration dist-runtime`. Two rotating asymmetric bodies with identical initial states and loads are simulated separately for 400 steps each, with and without speed limiting. The C++ reference uses ChBody state accessors and ChFrameMoving point transformations. Generalized acceleration is the change from incoming to solved rates divided by the step duration. Angular acceleration uses local principal axes and the new orientation. Speed clamping affects the outgoing stored velocities after the solver computes the rates used for acceleration.
+
+- Over 800 samples, the largest acceleration component differences from C++ were below 2.50 × 10⁻¹¹ m/s² for point queries and 4.52 × 10⁻¹² rad/s² for angular acceleration. Native and Wasm point accelerations agreed within 1.02 × 10⁻¹² m/s².
+- Both trials restart after step 200. The native checks compare every subsequent checkpoint byte for byte with the uninterrupted simulation. The optional AA01 section preserves nonzero linear and angular accelerations. Legacy archives omit both values and resume with zeros.
+- Contact impulse acceleration has separate native tests for both PSOR and coupled BB. The C++ moving-point fixture uses a free body and does not cover constrained acceleration recovery.
+
+## Composition of moving frames
+
+Run `bash src/tests/rust/moving-frame.sh build out/moving-frame dist-runtime` to compare ChFrameMoving transformations for two spinning, accelerating rigid bodies, a rigid attachment and a frame moving relative to its parent. The fixture checks eight queries per step over 400 steps and restarts after step 200. It exercises both directions of relative motion.
+
+- Across 3,200 samples, maximum component differences from C++ were below 1.51 × 10⁻¹² m in position, 6.30 × 10⁻¹² m/s in velocity, 1.58 × 10⁻¹² rad/s in spin, 4.11 × 10⁻¹¹ m/s² in acceleration and 1.21 × 10⁻¹¹ rad/s² in angular acceleration.
+- Native and Wasm linear accelerations agreed within 2.27 × 10⁻¹² m/s². Independent Rust tests differentiate nested trajectories with nonparallel spin axes. Chassis tests cover a driver and reference origin offset from the mass center.
+
+## Auxiliary body reference frames
+
+Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_core and Node. The test follows both setter sequences in `utest_CH_body_auxref.cpp`, then drives an asymmetric body for 400 steps. It moves COM relative to REF at step 100 and reattaches REF without moving COM at step 200.
+
+- Of 1,224 frame samples, 1,216 compare all fields. Eight compare poses only after replacing the orientation. Rust retains physical world velocities and accelerations. C++ retains raw quaternion derivatives, so the reported angular rates can differ. The fixture initializes zero angular acceleration explicitly and recomputes REF from COM to avoid stale cached acceleration. It calls `system.Update` after COM relocation to refresh C++ gyroscopic torque before the next step.
+- Maximum component errors against C++ were below 5.4 × 10⁻¹³ m in position, 4.1 × 10⁻¹² m/s in velocity and 2.15 × 10⁻¹¹ m/s² in acceleration. Native and Wasm replay agreed within 4.5 × 10⁻¹³ across compared fields. The fixture exercises two Wasm checkpoint restores and an independent native midpoint replay.
+- The optional RF01 section stores each nonidentity REF pose in COM axes. Legacy chassis checkpoints retain their COM-local meshes. New chassis installs store the mesh in REF. Collision bounds, primitives, mesh pairs, sensor targets and default SCM geometry follow REF. Native tests check torque about COM for offset frictionless spheres with penalty contact, PSOR and coupled BB.
+- Outstanding work includes raw quaternion derivative compatibility and automatic rebasing of attached markers.
+
+## Direct and Lock revolute joints
+
+Run `bash src/tests/rust/pendulum-auxref.sh build out/pendulum-auxref dist-runtime`. This adapts `utest_MCORE_bodyauxref.cpp` to sequential Chrono_core NSC. Two identical rods rotate about world Y, with one modeled about its mass center and the other referenced at the pin. The test compares ChLinkLockRevolute and ChLinkRevolute separately with PSOR and Barzilai–Borwein, using 5,000 steps of 1 ms for each combination.
+
+- The direct joint retains world-axis translation rows. The Lock joint differentiates the three components of marker separation in marker B axes and the X and Y components of the relative quaternion. A separate native finite-difference test perturbs both pivot location and orientation with two moving bodies.
+- The four trajectories contain 60,000 frame samples including both mass centers and the auxiliary pin. Native and Wasm maximum position component differences against the corresponding C++ runs were below 1.45 × 10⁻¹¹ m for direct joints and 9.8 × 10⁻¹² m for Lock joints. Acceleration differences were below 2.8 × 10⁻⁷ m/s² and 7.8 × 10⁻⁷ rad/s². The pin drifted by up to 4.91 × 10⁻⁶ m in the simulation. Each solver also reproduced the last 2,500 steps after a midpoint restart.
+- Continuing all four Wasm midpoint checkpoints in native Rust adds 30,000 frame comparisons. The native and Wasm BB trajectories can differ by 1.38 × 10⁻⁶ rad/s² in angular acceleration. These cross-target tests use the original 10⁻⁵ acceleration tolerance. Same-target restarts check exact checkpoint bytes.
+- The original multicore APGD run remains unverified. A separate sequential core APGD probe at 100 iterations and tolerance 10⁻⁵ exhausted the iteration budget on 4,980 steps and failed the paired-body tolerances on 3,654 steps. These results apply only to the sequential solver.

@@ -1,0 +1,346 @@
+//! Projected successive over-relaxation and Barzilai-Borwein for scalar constraints.
+//!
+//! Based on the bilateral and unilateral updates in `src/chrono/solver/ChSolverPSOR.cpp`
+//! (Alessandro Tasora and Radu Serban, Project Chrono, BSD-3-Clause).
+//! Inputs are free velocities and a diagonal inverse mass matrix. The
+//! coulomb module handles grouped contact rows with a friction disk.
+
+mod bb;
+mod cone;
+mod refine;
+pub(crate) use refine::refine;
+pub mod coulomb;
+pub use bb::Bb;
+
+/// A sparse row with residual `J * velocity + bias + compliance * lambda`.
+#[derive(Clone, Debug)]
+pub struct Constraint {
+    jacobian: Vec<(usize, f64)>,
+    lower: f64,
+    upper: f64,
+    pub bias: f64,
+    pub compliance: f64,
+    /// Solved impulse, also used as an initial guess when warm starting.
+    pub lambda: f64,
+}
+
+impl Constraint {
+    pub(crate) fn shifted(&self, offset: usize) -> Self {
+        let mut row = self.clone();
+        for (index, _) in &mut row.jacobian {
+            *index += offset;
+        }
+        row
+    }
+
+    /// Enforce zero residual. Each (degree of freedom, coefficient) index must be unique.
+    pub fn bilateral(jacobian: Vec<(usize, f64)>, bias: f64) -> Self {
+        Self {
+            jacobian,
+            lower: f64::NEG_INFINITY,
+            upper: f64::INFINITY,
+            bias,
+            compliance: 0.0,
+            lambda: 0.0,
+        }
+    }
+
+    /// Enforce nonnegative residual and impulse, with at least one equal to zero.
+    pub fn unilateral(jacobian: Vec<(usize, f64)>, bias: f64) -> Self {
+        Self {
+            lower: 0.0,
+            ..Self::bilateral(jacobian, bias)
+        }
+    }
+
+    /// Bound the impulse, as in ChConstraintTwoGenericBoxed. At the
+    /// lower bound a positive residual is allowed and vice versa.
+    pub fn bounded(jacobian: Vec<(usize, f64)>, bias: f64, lower: f64, upper: f64) -> Self {
+        Self {
+            lower,
+            upper,
+            ..Self::bilateral(jacobian, bias)
+        }
+    }
+
+    fn project(&self, lambda: f64) -> f64 {
+        lambda.clamp(self.lower, self.upper)
+    }
+
+    fn violation(&self, residual: f64, diagonal: f64, lambda: f64) -> f64 {
+        residual
+            .clamp(
+                diagonal * (lambda - self.upper),
+                diagonal * (lambda - self.lower),
+            )
+            .abs()
+    }
+
+    fn residual(&self, velocity: &[f64], lambda: f64) -> Result<f64, SolveError> {
+        let jv: f64 = self.jacobian.iter().map(|&(i, j)| j * velocity[i]).sum();
+        finite(jv + self.bias + self.compliance * lambda)
+    }
+
+    fn increment(
+        &self,
+        velocity: &mut [f64],
+        inverse_mass: &[f64],
+        delta: f64,
+    ) -> Result<(), SolveError> {
+        for &(i, j) in &self.jacobian {
+            velocity[i] = finite(velocity[i] + inverse_mass[i] * j * delta)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Psor {
+    pub max_iterations: usize,
+    /// Absolute projected residual tolerance. Zero requests a fixed iteration count.
+    pub tolerance: f64,
+    /// Relaxation factor in (0, 2).
+    pub omega: f64,
+    /// Weight of the projected update in (0, 1].
+    pub sharpness: f64,
+    pub warm_start: bool,
+}
+
+impl Default for Psor {
+    fn default() -> Self {
+        Self {
+            max_iterations: 50,
+            tolerance: 0.0,
+            omega: 1.0,
+            sharpness: 1.0,
+            warm_start: false,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Solution {
+    pub velocity: Vec<f64>,
+    pub iterations: usize,
+    pub max_violation: f64,
+    pub converged: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolveError {
+    InvalidSettings,
+    InvalidState,
+    InvalidConstraint(usize),
+    SingularConstraint(usize),
+    NumericalOverflow,
+}
+
+fn finite(value: f64) -> Result<f64, SolveError> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(SolveError::NumericalOverflow)
+    }
+}
+
+struct InitialState {
+    velocity: Vec<f64>,
+    // Schur diagonal and initial projected impulse for each row.
+    rows: Vec<(f64, f64)>,
+}
+
+fn initialize(
+    inverse_mass: &[f64],
+    free_velocity: &[f64],
+    constraints: &[Constraint],
+    warm_start: bool,
+) -> Result<InitialState, SolveError> {
+    if inverse_mass.len() != free_velocity.len()
+        || inverse_mass.iter().any(|&m| !m.is_finite() || m < 0.0)
+        || free_velocity.iter().any(|v| !v.is_finite())
+    {
+        return Err(SolveError::InvalidState);
+    }
+
+    let mut velocity = free_velocity.to_vec();
+    let mut rows = Vec::with_capacity(constraints.len());
+    let mut seen = vec![usize::MAX; inverse_mass.len()];
+    for (k, c) in constraints.iter().enumerate() {
+        let valid_bounds =
+            c.lower <= c.upper && c.lower < f64::INFINITY && c.upper > f64::NEG_INFINITY;
+        if !valid_bounds
+            || !c.bias.is_finite()
+            || !c.compliance.is_finite()
+            || c.compliance < 0.0
+            || (warm_start && !c.lambda.is_finite())
+        {
+            return Err(SolveError::InvalidConstraint(k));
+        }
+        // Schur diagonal J M^-1 J^T + compliance.
+        let mut diagonal = c.compliance;
+        for &(i, j) in &c.jacobian {
+            if i >= inverse_mass.len() || seen[i] == k || !j.is_finite() {
+                return Err(SolveError::InvalidConstraint(k));
+            }
+            seen[i] = k;
+            diagonal = finite(diagonal + j * inverse_mass[i] * j)?;
+        }
+        if diagonal == 0.0 {
+            return Err(SolveError::SingularConstraint(k));
+        }
+        let lambda = c.project(if warm_start { c.lambda } else { 0.0 });
+        c.increment(&mut velocity, inverse_mass, lambda)?;
+        rows.push((diagonal, lambda));
+    }
+
+    Ok(InitialState { velocity, rows })
+}
+
+impl Psor {
+    /// Solve without changing the input velocities. Zero inverse mass fixes a
+    /// degree of freedom. On error all input multipliers are preserved.
+    pub fn solve(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+    ) -> Result<Solution, SolveError> {
+        if self.max_iterations == 0
+            || !self.tolerance.is_finite()
+            || self.tolerance < 0.0
+            || !(0.0 < self.omega && self.omega < 2.0)
+            || !(0.0 < self.sharpness && self.sharpness <= 1.0)
+        {
+            return Err(SolveError::InvalidSettings);
+        }
+        let InitialState {
+            mut velocity,
+            mut rows,
+        } = initialize(inverse_mass, free_velocity, constraints, self.warm_start)?;
+        let mut iterations = 0;
+        let mut max_violation = 0.0_f64;
+        while !rows.is_empty() && iterations < self.max_iterations {
+            for (c, (diagonal, lambda)) in constraints.iter().zip(&mut rows) {
+                let residual = c.residual(&velocity, *lambda)?;
+                let projected = c.project(finite(*lambda - self.omega * residual / *diagonal)?);
+                let next = finite(self.sharpness * projected + (1.0 - self.sharpness) * *lambda)?;
+                c.increment(&mut velocity, inverse_mass, next - *lambda)?;
+                *lambda = next;
+            }
+            iterations += 1;
+            // Measure the returned state after the full sweep. A later row
+            // may have changed an earlier row's residual. A separating contact
+            // must also release any remaining positive impulse.
+            max_violation = 0.0;
+            for (c, &(diagonal, lambda)) in constraints.iter().zip(&rows) {
+                let residual = c.residual(&velocity, lambda)?;
+                max_violation = max_violation.max(c.violation(residual, diagonal, lambda));
+            }
+            if max_violation < self.tolerance {
+                break;
+            }
+        }
+        for (c, (_, lambda)) in constraints.iter_mut().zip(rows) {
+            c.lambda = lambda;
+        }
+        Ok(Solution {
+            velocity,
+            iterations,
+            max_violation,
+            converged: max_violation <= self.tolerance,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coupled_rows_equalize_three_velocities_and_conserve_momentum() {
+        let mut rows = [
+            Constraint::bilateral(vec![(0, 1.0), (1, -1.0)], 0.0),
+            Constraint::bilateral(vec![(1, 1.0), (2, -1.0)], 0.0),
+        ];
+        let solver = Psor {
+            tolerance: 1e-10,
+            ..Psor::default()
+        };
+        let result = solver
+            .solve(&[1.0, 0.5, 1.0], &[4.0, 0.0, 0.0], &mut rows)
+            .unwrap();
+        assert!(result.converged && result.iterations > 1 && result.iterations < 50);
+        for v in result.velocity {
+            assert!((v - 1.0).abs() < 1e-10);
+        }
+        assert!((rows[0].lambda + 3.0).abs() < 1e-10);
+        assert!((rows[1].lambda + 1.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn contact_stops_closing_and_releases_warm_impulse_on_separation() {
+        let mut rows = [Constraint::unilateral(vec![(0, 1.0), (1, -1.0)], 0.0)];
+        let solver = Psor {
+            warm_start: true,
+            tolerance: 1e-10,
+            ..Psor::default()
+        };
+        let masses = [0.5, 0.0];
+        let impact = solver.solve(&masses, &[-2.0, 1.0], &mut rows).unwrap();
+        assert_eq!(impact.velocity, [1.0, 1.0]);
+        assert_eq!(rows[0].lambda, 6.0);
+        let release = solver.solve(&masses, &[3.0, 1.0], &mut rows).unwrap();
+        assert_eq!(release.velocity, [3.0, 1.0]);
+        assert_eq!(rows[0].lambda, 0.0);
+    }
+
+    #[test]
+    fn compliant_row_with_smoothing_reports_residual_at_iteration_limit() {
+        let mut rows = [Constraint::bilateral(vec![(0, 1.0)], -4.0)];
+        rows[0].compliance = 1.0;
+        let solver = Psor {
+            max_iterations: 1,
+            sharpness: 0.5,
+            ..Psor::default()
+        };
+        let result = solver.solve(&[1.0], &[0.0], &mut rows).unwrap();
+        assert_eq!(rows[0].lambda, 1.0);
+        assert_eq!(result.max_violation, 2.0);
+        assert!(!result.converged);
+    }
+
+    #[test]
+    fn rejects_invalid_rows_without_changing_impulses() {
+        let mut rows = [Constraint::bilateral(vec![(0, 1.0)], 0.0)];
+        rows[0].lambda = 5.0;
+        let solver = Psor::default();
+        assert_eq!(
+            solver.solve(&[0.0], &[0.0], &mut rows).unwrap_err(),
+            SolveError::SingularConstraint(0)
+        );
+        rows[0].jacobian.push((0, 1.0));
+        assert_eq!(
+            solver.solve(&[1.0], &[0.0], &mut rows).unwrap_err(),
+            SolveError::InvalidConstraint(0)
+        );
+        assert_eq!(rows[0].lambda, 5.0);
+    }
+
+    #[test]
+    fn bounded_rows_limit_the_impulse_and_reject_inverted_bounds() {
+        let solver = Psor {
+            tolerance: 1e-10,
+            ..Psor::default()
+        };
+        let mut rows = [Constraint::bounded(vec![(0, 1.0)], 0.0, -1.0, 2.0)];
+        let result = solver.solve(&[1.0], &[-5.0], &mut rows).unwrap();
+        assert!(result.converged);
+        assert_eq!(result.velocity, [-3.0]);
+        assert_eq!(rows[0].lambda, 2.0);
+        rows[0].upper = -2.0;
+        assert_eq!(
+            solver.solve(&[1.0], &[0.0], &mut rows).unwrap_err(),
+            SolveError::InvalidConstraint(0)
+        );
+    }
+}

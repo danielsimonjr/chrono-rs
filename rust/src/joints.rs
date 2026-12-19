@@ -1,0 +1,903 @@
+//! Rigid constraints following ChLinkDistance, ChLinkRevolute and ChLinkLock.
+//! Velocities combine world translations with body-local angular components,
+//! keeping the principal inertia block diagonal even for rotated bodies.
+use crate::{
+    math::{Frame, Quat, Vec3},
+    physics::{Body, ContactLoad, ContactSolveStats, Hit, Nsc},
+    solver::{Bb, Constraint, Psor},
+};
+
+/// Target residual for the joint-only velocity solve.
+pub(crate) const VELOCITY_TOLERANCE: f64 = 1e-10;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    Rod,
+    MaxDistance,
+    MinDistance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Joint {
+    Distance {
+        a: usize,
+        b: usize,
+        length: f64,
+        mode: Mode,
+    },
+    /// Fixed length or one-sided distance limit between body-local anchors.
+    DistanceAt {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        length: f64,
+        mode: Mode,
+    },
+    /// Coincident local anchor points with optional angular restrictions.
+    Anchored {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        rotation: Rotation,
+    },
+    /// ChLinkLockPrismatic. The guide is fixed to A, and B retains its
+    /// initial orientation relative to A.
+    Prismatic {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        relative: Quat,
+    },
+    /// ChLinkLockScrew. One positive turn of B about A's axis advances
+    /// the anchor on B by the signed lead in metres.
+    Screw {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        relative: Quat,
+        lead: f64,
+    },
+    /// The anchor on B follows a line or plane on A. An optional axis
+    /// on B stays parallel to A's axis for cylindrical and planar pairs.
+    Slide {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        axis_b: Option<Vec3>,
+        plane: bool,
+    },
+    /// A point on B slides along A's guide and B can rotate only about
+    /// the perpendicular hinge axis. All stored axes are body-local.
+    RevolutePrismatic {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        slide_a: Vec3,
+        hinge_a: Vec3,
+        hinge_b: Vec3,
+    },
+    /// Rigid massless arm between a revolute pivot on A and a ball on B.
+    RevoluteSpherical {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        length: f64,
+    },
+    Drive(crate::drive::Drive),
+    /// Constrain the center to a fixed line, leaving rotation free.
+    Guide {
+        body: usize,
+        origin: Vec3,
+        axis: Vec3,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rotation {
+    Free,
+    /// Unit hinge axes in the respective body frames.
+    Hinge {
+        axis_a: Vec3,
+        axis_b: Vec3,
+    },
+    /// ChLinkLockRevolute marker orientations in each body's local axes.
+    /// Relative rotation is free about marker Z.
+    LockRevolute {
+        marker_a: Quat,
+        marker_b: Quat,
+    },
+    /// Perpendicular bearing axes in the respective body frames.
+    Universal {
+        axis_a: Vec3,
+        axis_b: Vec3,
+    },
+    /// Initial orientation of B relative to A.
+    Locked(Quat),
+}
+
+fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
+    let (first, second) = (bodies.get(a)?, bodies.get(b)?);
+    if a == b
+        || (first.fixed && second.fixed)
+        || [first, second].iter().any(|body| {
+            !body.position.is_finite()
+                || !body.orientation.is_finite()
+                || body.orientation.norm() == 0.0
+        })
+    {
+        return None;
+    }
+    Some((first, second))
+}
+
+impl Joint {
+    /// Attach a rod or distance limit at two world-space points. Each
+    /// attachment follows its own body. The target length is in metres.
+    pub fn distance_at(
+        a: usize,
+        b: usize,
+        point_a: Vec3,
+        point_b: Vec3,
+        length: f64,
+        mode: Mode,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        let distance = (point_a - point_b).norm();
+        if !length.is_finite()
+            || length <= 0.
+            || !distance.is_finite()
+            || (distance == 0. && mode != Mode::MaxDistance)
+        {
+            return None;
+        }
+        let local_a = first.point_to_local(point_a);
+        let local_b = second.point_to_local(point_b);
+        (local_a.is_finite() && local_b.is_finite()).then_some(Self::DistanceAt {
+            a,
+            b,
+            local_a,
+            local_b,
+            length,
+            mode,
+        })
+    }
+
+    fn anchored(
+        a: usize,
+        b: usize,
+        point: Vec3,
+        bodies: &[Body],
+        rotation: Rotation,
+    ) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        let local_a = first.frame().inverse_transform_point(point);
+        let local_b = second.frame().inverse_transform_point(point);
+        (local_a.is_finite() && local_b.is_finite()).then_some(Self::Anchored {
+            a,
+            b,
+            local_a,
+            local_b,
+            rotation,
+        })
+    }
+
+    /// Keep a world point shared between two bodies, allowing free rotation.
+    pub fn spherical(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
+        Self::anchored(a, b, point, bodies, Rotation::Free)
+    }
+
+    /// Allow relative rotation about a world axis through the specified point.
+    pub fn revolute(a: usize, b: usize, point: Vec3, axis: Vec3, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if !axis.is_finite() || axis.norm() < f64::MIN_POSITIVE {
+            return None;
+        }
+        let axis = axis.normalized();
+        let rotation = Rotation::Hinge {
+            axis_a: first.frame().rotation.conjugate().rotate(axis),
+            axis_b: second.frame().rotation.conjugate().rotate(axis),
+        };
+        Self::anchored(a, b, point, bodies, rotation)
+    }
+
+    /// ChLinkLockRevolute. Both markers start at the same world pose.
+    /// The hinge turns about frame Z. Translation rows follow marker B,
+    /// so swapping bodies changes the correction for a displaced pivot.
+    pub fn lock_revolute(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if !frame.rotation.norm().is_normal() {
+            return None;
+        }
+        let q = frame.rotation.normalized();
+        let rotation = Rotation::LockRevolute {
+            marker_a: (first.frame().rotation.conjugate() * q).normalized(),
+            marker_b: (second.frame().rotation.conjugate() * q).normalized(),
+        };
+        Self::anchored(a, b, frame.position, bodies, rotation)
+    }
+
+    /// Permit sliding along an axis through a world-space point. The axis
+    /// follows A and the initial relative orientation remains locked.
+    pub fn prismatic(a: usize, b: usize, point: Vec3, axis: Vec3, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if !axis.is_finite() || axis.norm() < f64::MIN_POSITIVE {
+            return None;
+        }
+        let (fa, fb) = (first.frame(), second.frame());
+        let local_a = fa.inverse_transform_point(point);
+        let local_b = fb.inverse_transform_point(point);
+        (local_a.is_finite() && local_b.is_finite()).then_some(Self::Prismatic {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a: fa.rotation.conjugate().rotate(axis.normalized()),
+            relative: fa.rotation.conjugate() * fb.rotation,
+        })
+    }
+
+    /// Preserve the initial relative pose, constraining all six relative DOFs.
+    pub fn weld(a: usize, b: usize, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        // Prefer the moving body's center when welding to ground, eliminating
+        // coupling between angular and linear constraint rows.
+        let point = if first.fixed {
+            second.position
+        } else if second.fixed {
+            first.position
+        } else {
+            first.position * 0.5 + second.position * 0.5
+        };
+        let relative = first.frame().rotation.conjugate() * second.frame().rotation;
+        Self::anchored(a, b, point, bodies, Rotation::Locked(relative))
+    }
+}
+
+/// Algorithm for projecting the trial rigid-body velocities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Solver {
+    #[default]
+    Psor,
+    BarzilaiBorwein,
+    /// Also solve non-smooth contacts with Chrono's coupled cone projection.
+    BarzilaiBorweinContact,
+}
+
+fn components(base: usize, n: Vec3) -> [(usize, f64); 3] {
+    [(base, n.x), (base + 1, n.y), (base + 2, n.z)]
+}
+
+fn row(id: usize, n: Vec3) -> Vec<(usize, f64)> {
+    components(6 * id, n).to_vec()
+}
+
+fn perpendiculars(axis: Vec3) -> [Vec3; 2] {
+    let u = axis
+        .cross(if axis.x.abs() < 0.8 { Vec3::X } else { Vec3::Y })
+        .normalized();
+    [u, axis.cross(u)]
+}
+
+fn angular_rows(
+    rotation: Rotation,
+    indices: [usize; 2],
+    orientations: [Quat; 2],
+    dt: f64,
+    constraints: &mut Vec<Constraint>,
+) -> Result<(), ()> {
+    let [a, b] = indices;
+    let [qa, qb] = orientations;
+    let mut add = |n: Vec3, error: Vec3| {
+        let mut jac = components(6 * a + 3, qa.conjugate().rotate(-n)).to_vec();
+        jac.extend(components(6 * b + 3, qb.conjugate().rotate(n)));
+        constraints.push(Constraint::bilateral(jac, error.dot(n) / dt));
+    };
+    match rotation {
+        Rotation::Free => (),
+        Rotation::Universal { axis_a, axis_b } => {
+            universal::append([axis_a, axis_b], indices, orientations, dt, constraints)?;
+        }
+        Rotation::Hinge { axis_a, axis_b } => {
+            if !axis_a.is_finite()
+                || !axis_b.is_finite()
+                || axis_a.norm() == 0.
+                || axis_b.norm() == 0.
+            {
+                return Err(());
+            }
+            let x = qa.rotate(axis_a.normalized());
+            let y = qb.rotate(axis_b.normalized());
+            let basis = perpendiculars(x);
+            let cross = x.cross(y);
+            let dot = x.dot(y);
+            let error = if cross.norm() > 0.0 {
+                cross.normalized() * cross.norm().atan2(dot)
+            } else if dot < 0.0 {
+                basis[0] * std::f64::consts::PI
+            } else {
+                Vec3::ZERO
+            };
+            for n in basis {
+                add(n, error);
+            }
+        }
+        Rotation::LockRevolute { marker_a, marker_b } => {
+            let basis = qb * marker_b;
+            let delta = basis.conjugate() * (qa * marker_a);
+            // In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
+            // Differentiate the X and Y quaternion components (E1 and E2).
+            for axis in [Vec3::X, Vec3::Y] {
+                let gradient = 0.5 * (delta.w * axis + delta.vector().cross(axis));
+                let n = basis.rotate(gradient);
+                let mut jac = components(6 * a + 3, qa.conjugate().rotate(n)).to_vec();
+                jac.extend(components(6 * b + 3, qb.conjugate().rotate(-n)));
+                constraints.push(Constraint::bilateral(jac, delta.vector().dot(axis) / dt));
+            }
+        }
+        Rotation::Locked(relative) => {
+            if !relative.is_finite() || relative.norm() == 0. {
+                return Err(());
+            }
+            let delta = qb * (qa * relative.normalized()).conjugate();
+            // Shortest rotation mapping the desired frame into the actual one.
+            let v = if delta.w < 0.0 {
+                -delta.vector()
+            } else {
+                delta.vector()
+            };
+            let error = v.normalized() * (2.0 * v.norm().atan2(delta.w.abs()));
+            for n in [Vec3::X, Vec3::Y, Vec3::Z] {
+                add(n, error);
+            }
+        }
+    }
+    Ok(())
+}
+
+// Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
+pub(crate) fn project(
+    solver: Solver,
+    (joints, previous_reactions): (&[Joint], &[f64]),
+    mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+    contacts: Option<(Nsc, &[Hit], &mut [ContactLoad])>,
+    previous: &[Body],
+    bodies: &mut [Body],
+    dt: f64,
+) -> Result<(Vec<f64>, Option<ContactSolveStats>), ()> {
+    let mut reactions = vec![0.; joints.len()];
+    if joints.is_empty() && contacts.is_none() && shafts.is_none() {
+        return Ok((reactions, None));
+    }
+    let mut inv = Vec::with_capacity(6 * bodies.len());
+    let mut free = Vec::with_capacity(6 * bodies.len());
+    let initial = |id: usize| previous.get(id).map(|body| body.position).ok_or(());
+    for (body, old) in bodies.iter().zip(previous) {
+        if body.fixed {
+            free.extend([0.; 6]);
+            inv.extend([0.; 6]);
+        } else {
+            let v = body.velocity;
+            let w = old
+                .frame()
+                .rotation
+                .conjugate()
+                .rotate(body.angular_velocity);
+            free.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
+            inv.extend([1.0 / body.mass(); 3]);
+            let i = body.inertia;
+            inv.extend([1.0 / i.x, 1.0 / i.y, 1.0 / i.z]);
+        }
+    }
+    let mut constraints = Vec::new();
+    let mut drives = Vec::new();
+    for (index, &joint) in joints.iter().enumerate() {
+        match joint {
+            Joint::Distance { a, b, length, mode }
+            | Joint::DistanceAt {
+                a, b, length, mode, ..
+            } => {
+                let mut delta = initial(a)? - initial(b)?;
+                let anchors = if let Joint::DistanceAt {
+                    local_a, local_b, ..
+                } = joint
+                {
+                    let (first, second) = pair(a, b, previous).ok_or(())?;
+                    delta += first.direction_to_world(local_a) - second.direction_to_world(local_b);
+                    Some((local_a, local_b))
+                } else {
+                    None
+                };
+                let d = delta.norm();
+                if a == b || !length.is_finite() || length <= 0.0 || !d.is_finite() {
+                    return Err(());
+                }
+                let sign = if mode == Mode::MaxDistance { -1.0 } else { 1.0 };
+                let n = if d == 0.0 {
+                    if mode != Mode::MaxDistance {
+                        return Err(());
+                    }
+                    let mut trial = bodies[a].position - bodies[b].position;
+                    if let Some((ra, rb)) = anchors {
+                        trial +=
+                            bodies[a].direction_to_world(ra) - bodies[b].direction_to_world(rb);
+                    }
+                    if trial.norm() <= length {
+                        continue;
+                    }
+                    trial.normalized() * sign
+                } else {
+                    delta * (sign / d)
+                };
+                let mut jac = row(a, n);
+                jac.extend(row(b, -n));
+                if let Some((ra, rb)) = anchors {
+                    // n · (ω × r) = ω · (r × n), with ω and r in the
+                    // principal frame and opposite forces at the two ends.
+                    let ja = ra.cross(previous[a].direction_to_local(n));
+                    let jb = rb.cross(previous[b].direction_to_local(-n));
+                    jac.extend(components(6 * a + 3, ja));
+                    jac.extend(components(6 * b + 3, jb));
+                }
+                let bias = sign * (d - length) / dt;
+                constraints.push(if mode == Mode::Rod {
+                    Constraint::bilateral(jac, bias)
+                } else {
+                    Constraint::unilateral(jac, bias)
+                });
+            }
+            Joint::Anchored {
+                a,
+                b,
+                local_a,
+                local_b,
+                rotation,
+            } => {
+                let (first, second) = pair(a, b, previous).ok_or(())?;
+                let qa = first.frame().rotation;
+                let qb = second.frame().rotation;
+                let ra = qa.rotate(local_a);
+                let rb = qb.rotate(local_b);
+                let error = (first.position - second.position) + (ra - rb);
+                let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+                let (axes, arm_b) = if let Rotation::LockRevolute { marker_a, marker_b } = rotation
+                {
+                    if ![marker_a, marker_b]
+                        .iter()
+                        .all(|q| (q.norm() - 1.).abs() <= 1e-10)
+                    {
+                        return Err(());
+                    }
+                    // Differentiating the separation in rotating marker B axes
+                    // adds -omega_B x error to the relative point velocity.
+                    let basis = qb * marker_b;
+                    (axes.map(|n| basis.rotate(n)), rb + error)
+                } else {
+                    (axes, rb)
+                };
+                for n in axes {
+                    let mut jac = row(a, n);
+                    jac.extend(components(6 * a + 3, qa.conjugate().rotate(ra.cross(n))));
+                    jac.extend(row(b, -n));
+                    jac.extend(components(
+                        6 * b + 3,
+                        qb.conjugate().rotate(arm_b.cross(-n)),
+                    ));
+                    constraints.push(Constraint::bilateral(jac, error.dot(n) / dt));
+                }
+                angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)?;
+            }
+            Joint::Screw { .. } => screw::append(joint, previous, dt, &mut constraints)?,
+            Joint::Slide { .. } | Joint::RevolutePrismatic { .. } => {
+                slide::append(joint, previous, dt, &mut constraints)?
+            }
+            Joint::RevoluteSpherical { .. } => {
+                rev_sph::append(joint, previous, dt, &mut constraints)?
+            }
+            Joint::Drive(drive) => {
+                let start = constraints.len();
+                // The last successful step selects the loaded flank on angled
+                // racks. Newly added drives have no reaction history yet.
+                let prior = previous_reactions.get(index).copied().unwrap_or_default();
+                drive.append(previous, prior, dt, &mut constraints)?;
+                if constraints.len() != start + 1 {
+                    return Err(());
+                }
+                drives.push((index, start));
+            }
+            Joint::Prismatic {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                relative,
+            } => {
+                let (first, second) = pair(a, b, previous).ok_or(())?;
+                if !axis_a.is_finite() || axis_a.norm() < f64::MIN_POSITIVE {
+                    return Err(());
+                }
+                let qa = first.frame().rotation;
+                let qb = second.frame().rotation;
+                let axis = qa.rotate(axis_a.normalized());
+                let arm = second.position - first.position;
+                // Express the slider center in A's frame. Locked relative
+                // rotation lets us eliminate B's anchor lever from these rows.
+                let reference = local_a - relative.rotate(local_b);
+                let displacement = arm - qa.rotate(reference);
+                for n in perpendiculars(axis) {
+                    // Differentiating the rotating transverse directions gives
+                    // n · (vB - vA - omegaA x (pB - pA)), including slider travel.
+                    let mut jac = row(a, -n);
+                    jac.extend(components(6 * a + 3, qa.conjugate().rotate(n.cross(arm))));
+                    jac.extend(row(b, n));
+                    constraints.push(Constraint::bilateral(jac, displacement.dot(n) / dt));
+                }
+                angular_rows(
+                    Rotation::Locked(relative),
+                    [a, b],
+                    [qa, qb],
+                    dt,
+                    &mut constraints,
+                )?;
+            }
+            Joint::Guide { body, origin, axis } => {
+                let offset = initial(body)? - origin;
+                if !origin.is_finite() || !axis.norm().is_finite() || axis.norm() == 0.0 {
+                    return Err(());
+                }
+                let axis = axis.normalized();
+                for n in perpendiculars(axis) {
+                    constraints.push(Constraint::bilateral(row(body, n), offset.dot(n) / dt));
+                }
+            }
+        }
+    }
+    let start = constraints.len();
+    if let Some(extra) = &mut shafts {
+        extra.append(previous, &mut inv, &mut free, &mut constraints)?;
+    }
+    let contact_start = constraints.len();
+    let coupled = contacts.is_some() && solver == Solver::BarzilaiBorweinContact;
+    let mut friction = Vec::new();
+    let solution = if let Some(&(material, hits, _)) = contacts.as_ref() {
+        // Keep joint row indices stable so motor reactions still address
+        // their original rows in the combined solve.
+        friction.reserve(hits.len());
+        for hit in hits {
+            friction.push(contact::append(
+                hit,
+                material,
+                previous,
+                dt,
+                &mut constraints,
+                coupled,
+            )?);
+        }
+        if coupled {
+            Bb {
+                tolerance: 1e-11,
+                max_iterations: 300,
+                precondition: false,
+                warm_start: false,
+            }
+            .solve_contacts(&inv, &free, &mut constraints, contact_start, &friction)
+        } else {
+            crate::solver::coulomb::solve_resistance(
+                &inv,
+                &free,
+                &mut constraints,
+                contact_start,
+                &friction,
+                1e-9,
+                4096,
+            )
+        }
+    } else if constraints.is_empty() {
+        return Ok((reactions, None));
+    } else {
+        match solver {
+            Solver::Psor => Psor {
+                tolerance: VELOCITY_TOLERANCE,
+                // A sticking clutch can couple several gear stages to a light
+                // brake shaft. Allow extra sweeps at the same residual tolerance.
+                max_iterations: if shafts.is_some() { 4096 } else { 768 },
+                ..Psor::default()
+            }
+            .solve(&inv, &free, &mut constraints),
+            Solver::BarzilaiBorwein | Solver::BarzilaiBorweinContact => Bb {
+                tolerance: VELOCITY_TOLERANCE,
+                max_iterations: 256,
+                ..Bb::default()
+            }
+            .solve(&inv, &free, &mut constraints),
+        }
+    }
+    .map_err(|_| ())?;
+    // Near-redundant contact rows on stacked faces can stall at a few
+    // nanometres per second. Aim for 1e-9 and reject residuals above
+    // 1e-7 after the full sweep budget. Joint-only solves keep their own bound.
+    // ChSolverBB returns the candidate with the smallest residual even
+    // when it exhausts the iteration budget. Retain that distinction.
+    let stats = coupled.then_some(ContactSolveStats {
+        iterations: solution.iterations,
+        relative_residual: solution.max_violation,
+        converged: solution.converged,
+    });
+    let velocity = if coupled
+        || solution.converged
+        || (contacts.is_some() && solution.max_violation <= 1e-7)
+    {
+        solution.velocity
+    } else if contacts.is_none() {
+        // Closed steering linkages and locked shaft trains can converge
+        // slowly. Correct scalar rows only, checking the same residual
+        // tolerance. Coulomb contact blocks need a different projection.
+        crate::solver::refine(&inv, &free, &mut constraints, VELOCITY_TOLERANCE).ok_or(())?
+    } else {
+        return Err(());
+    };
+    if let Some(extra) = shafts {
+        extra.finish(
+            &velocity[6 * bodies.len()..],
+            &constraints[start..contact_start],
+            dt,
+        )?;
+    }
+    for ((body, old), v) in bodies
+        .iter_mut()
+        .zip(previous)
+        .zip(velocity.as_chunks::<6>().0)
+    {
+        if !body.fixed {
+            let velocity = Vec3::new(v[0], v[1], v[2]);
+            body.position = old.position + velocity * dt;
+            let q = old.frame().rotation;
+            let omega = Vec3::new(v[3], v[4], v[5]);
+            let angle = omega.norm() * dt;
+            if !angle.is_finite() {
+                return Err(());
+            }
+            body.angular_velocity = q.rotate(omega);
+            body.orientation = (q * Quat::from_axis_angle(omega, angle)).normalized();
+            body.velocity = velocity;
+            if !body.position.is_finite() {
+                return Err(());
+            }
+        }
+    }
+    // The solver returns impulses. Divide by dt to expose the motor force
+    // (linear) or torque (angular) in the positive driving direction.
+    for (index, row) in drives {
+        let effort = constraints[row].lambda / dt;
+        if !effort.is_finite() {
+            return Err(());
+        }
+        reactions[index] = effort;
+    }
+    if let Some((_, hits, loads)) = contacts {
+        contact::accumulate(
+            hits,
+            &friction,
+            &constraints[contact_start..],
+            previous,
+            dt,
+            loads,
+            coupled,
+        )?;
+    }
+    Ok((reactions, stats))
+}
+
+mod checkpoint;
+mod contact;
+#[cfg(test)]
+mod distance_tests;
+mod rev_sph;
+mod screw;
+mod slide;
+mod universal;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::System;
+
+    fn fixture(position: Vec3) -> System {
+        let mut system = System::default();
+        let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+        ground.fixed = true;
+        system.add_body(ground);
+        system.add_body(Body::new(2., position).unwrap());
+        system
+    }
+
+    #[test]
+    fn lock_revolute_differentiates_all_five_marker_coordinates() {
+        let mut system = System::new(Vec3::ZERO);
+        let pivot = Frame::new(Vec3::Y, Quat::new(0.5, -0.5, 0.5, 0.5));
+        let mut a = Body::new(1., Vec3::X).unwrap();
+        let mut b = Body::new(2., -Vec3::Z).unwrap();
+        a.orientation = Quat::from_axis_angle(Vec3::Z, 0.4);
+        b.orientation = Quat::from_axis_angle(Vec3::X, -0.6);
+        let mounts = [a.frame().inverse() * pivot, b.frame().inverse() * pivot];
+        system.add_body(a);
+        system.add_body(b);
+        let joint = Joint::lock_revolute(0, 1, pivot, system.bodies()).unwrap();
+        system.joints.push(joint);
+
+        // Disturb both the alignment and the pin position. The solver must
+        // cancel C/dt with the derivative of C along its outgoing velocities.
+        let body = system.body_mut(0).unwrap();
+        body.position += Vec3::new(0.02, -0.03, 0.01);
+        body.orientation = Quat::from_axis_angle(Vec3::X + Vec3::Y, 0.13) * body.orientation;
+        body.angular_velocity = Vec3::new(1., 2., 3.);
+        system.body_mut(1).unwrap().angular_velocity = Vec3::new(-2., 1., 0.5);
+        let old = [system.bodies()[0].frame(), system.bodies()[1].frame()];
+        let dt = 0.02;
+        system.step(dt).unwrap();
+
+        let coordinates = |t: f64| {
+            let marker = |i: usize| {
+                let solved = &system.bodies()[i];
+                let w = solved.angular_velocity;
+                Frame::new(
+                    old[i].position + t * solved.velocity,
+                    Quat::from_axis_angle(w, w.norm() * t) * old[i].rotation,
+                ) * mounts[i]
+            };
+            let rel = marker(1).inverse() * marker(0);
+            let p = rel.position;
+            [p.x, p.y, p.z, rel.rotation.x, rel.rotation.y]
+        };
+        let h = 1e-6;
+        let (c, plus, minus) = (coordinates(0.), coordinates(h), coordinates(-h));
+        for i in 0..5 {
+            let residual = c[i] / dt + (plus[i] - minus[i]) / (2. * h);
+            assert!(residual.abs() < 2e-9, "row {i} residual {residual}");
+        }
+    }
+
+    #[test]
+    fn spherical_pendulum_uses_parallel_axis_inertia() {
+        for solver in [Solver::Psor, Solver::BarzilaiBorwein] {
+            let mut system = fixture(Vec3::X);
+            system.joint_solver = solver;
+            system.gravity = -Vec3::Y * 9.;
+            let joint = Joint::spherical(0, 1, Vec3::ZERO, system.bodies()).unwrap();
+            system.joints.push(joint);
+            system.step(0.001).unwrap();
+            let bob = system.body(1).unwrap();
+            // Torque -18 Nm, inertia about pivot 1 + 2 kg m².
+            assert!((bob.angular_velocity.z + 0.006).abs() < 1e-9);
+            assert!((bob.velocity.y + 0.006).abs() < 1e-9);
+            for _ in 0..500 {
+                system.step(0.001).unwrap();
+            }
+            let bob = system.body(1).unwrap();
+            assert!(bob.position.y < -0.5);
+            assert!(bob.frame().transform_point(-Vec3::X).norm() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn revolute_uses_local_inertia_and_only_permits_axis_spin() {
+        let mut system = fixture(Vec3::ZERO);
+        let body = system.body_mut(1).unwrap();
+        body.orientation = Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2);
+        body.inertia = Vec3::new(2., 3., 4.);
+        body.apply_torque(Vec3::new(4., 2., 6.));
+        let joint = Joint::revolute(0, 1, Vec3::ZERO, Vec3::Z, system.bodies()).unwrap();
+        system.joints.push(joint);
+        system.step(0.1).unwrap();
+        let body = system.body(1).unwrap();
+        assert!((body.angular_velocity - Vec3::Z * 0.3).norm() < 1e-10);
+        let expected = Vec3::new(0.03_f64.cos(), 0.03_f64.sin(), 0.);
+        assert!((body.orientation.rotate(Vec3::Z) - expected).norm() < 1e-10);
+    }
+
+    #[test]
+    fn weld_preserves_initial_transform_and_transmits_torque() {
+        let mut system = fixture(Vec3::X);
+        system.body_mut(0).unwrap().fixed = false;
+        let relative = Quat::from_axis_angle(Vec3::X, 0.7);
+        system.body_mut(1).unwrap().orientation = relative;
+        let joint = Joint::weld(0, 1, system.bodies()).unwrap();
+        system.joints.push(joint);
+        system.body_mut(0).unwrap().apply_torque(Vec3::Z * 10.);
+        for _ in 0..100 {
+            system.step(0.001).unwrap();
+        }
+        let a = system.body(0).unwrap();
+        let b = system.body(1).unwrap();
+        assert!(b.angular_velocity.z > 0.);
+        assert!((a.angular_velocity - b.angular_velocity).norm() < 1e-9);
+        assert!((a.frame().transform_point(Vec3::X) - b.position).norm() < 1e-9);
+        assert!(
+            ((a.orientation * relative).rotate(Vec3::Y) - b.orientation.rotate(Vec3::Y)).norm()
+                < 1e-9
+        );
+    }
+
+    #[test]
+    fn prismatic_locks_orientation_and_rejects_transverse_motion() {
+        let mut s = fixture(Vec3::Y);
+        s.body_mut(0).unwrap().orientation = Quat::from_axis_angle(Vec3::Z, 0.4);
+        let initial = Quat::from_axis_angle(Vec3::X, 0.3);
+        let slider = s.body_mut(1).unwrap();
+        slider.orientation = initial;
+        slider.velocity = Vec3::new(2., 3., 4.);
+        slider.apply_torque(Vec3::Y * 10.);
+        let guide = Joint::prismatic(0, 1, Vec3::Z, Vec3::X * 3., s.bodies()).unwrap();
+        s.joints.push(guide);
+        s.step(0.1).unwrap();
+        let body = s.body(1).unwrap();
+        assert!((body.position - Vec3::new(0.2, 1., 0.)).norm() < 1e-10);
+        assert!(body.angular_velocity.norm() < 1e-10);
+        assert!((body.orientation.rotate(Vec3::Y) - initial.rotate(Vec3::Y)).norm() < 1e-10);
+    }
+
+    #[test]
+    fn prismatic_axis_follows_a_rotating_base_after_travel() {
+        let mut s = fixture(Vec3::ZERO);
+        s.body_mut(0).unwrap().fixed = false;
+        let guide = Joint::prismatic(0, 1, Vec3::Y, Vec3::X, s.bodies()).unwrap();
+        s.joints.push(guide);
+        // Place B a meter down the rail, with the entire assembly rotating.
+        s.body_mut(1).unwrap().position = Vec3::X;
+        s.body_mut(0).unwrap().angular_velocity = Vec3::Z;
+        let slider = s.body_mut(1).unwrap();
+        slider.angular_velocity = Vec3::Z;
+        slider.velocity = Vec3::Y;
+        s.step(0.001).unwrap();
+        assert!((s.body(1).unwrap().velocity - Vec3::Y).norm() < 1e-10);
+        for _ in 0..250 {
+            s.step(0.001).unwrap();
+        }
+        let (a, b) = (s.body(0).unwrap(), s.body(1).unwrap());
+        let local = a.frame().inverse_transform_point(b.position);
+        assert!(local.y.abs() < 1e-6 && local.z.abs() < 1e-6);
+        assert!((a.angular_velocity - b.angular_velocity).norm() < 1e-9);
+        assert!(a.orientation.rotate(Vec3::X).y > 0.1);
+    }
+
+    #[test]
+    fn drive_reaction_matches_output_force_after_five_slider_rows() {
+        for solver in [Solver::Psor, Solver::BarzilaiBorwein] {
+            let mut s = fixture(Vec3::ZERO);
+            s.joint_solver = solver;
+            let bodies = s.bodies();
+            let slider = Joint::prismatic(0, 1, Vec3::ZERO, Vec3::X, bodies).unwrap();
+            let drive =
+                crate::drive::Drive::linear(0, 1, Vec3::ZERO, Vec3::X, 1., None, bodies).unwrap();
+            s.joints = vec![slider, Joint::Drive(drive)];
+            s.step(0.1).unwrap();
+            // A 2 kg mass reaches 1 m/s from rest in 0.1 s.
+            assert_eq!(s.drive_reaction(0), None);
+            assert!((s.drive_reaction(1).unwrap() - 20.).abs() < 1e-8);
+            s.step(0.1).unwrap();
+            assert!(s.drive_reaction(1).unwrap().abs() < 1e-8);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_joint_definitions() {
+        let s = fixture(Vec3::ZERO);
+        assert!(Joint::weld(0, 0, s.bodies()).is_none());
+        assert!(Joint::prismatic(0, 1, Vec3::ZERO, Vec3::ZERO, s.bodies()).is_none());
+        assert!(Joint::prismatic(0, 1, Vec3::X * f64::NAN, Vec3::Y, s.bodies()).is_none());
+        assert!(Joint::spherical(0, 2, Vec3::ZERO, s.bodies()).is_none());
+        assert!(Joint::revolute(0, 1, Vec3::ZERO, Vec3::ZERO, s.bodies()).is_none());
+    }
+}

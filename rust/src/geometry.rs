@@ -1,0 +1,611 @@
+//! Geometry from `src/chrono/geometry/Ch{AABB,Sphere,Box,Capsule,Cylinder}.cpp` and contact
+//! queries from `src/chrono/collision/multicore/ChNarrowphasePRIMS.cpp`.
+
+use crate::math::{Frame, Vec3};
+use std::f64::consts::PI;
+
+mod capsule;
+mod capsule_box;
+mod capsule_pair;
+mod convex;
+mod cylinder;
+mod manifold;
+mod mesh;
+mod pair;
+mod scalar;
+pub use capsule::Capsule;
+pub use cylinder::Cylinder;
+pub use manifold::{ManifoldPoint, RefreshedPoint};
+pub use mesh::CollisionMesh;
+pub(crate) use pair::Primitive;
+
+/// Offsets for triangle contacts with boxes and cylinders. Only the envelope is nonphysical.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct MeshContactOptions {
+    pub sweep: f64,
+    pub rounding: f64,
+    pub mesh_envelope: f64,
+    pub primitive_envelope: f64,
+    /// Coupled NSC dispatch order, absent for reduced support patches.
+    pub mesh_first: Option<bool>,
+}
+
+/// Axis-aligned bounds. The default inverted box accumulates points via `include`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aabb {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+fn splat(x: f64) -> Vec3 {
+    Vec3::new(x, x, x)
+}
+
+impl Default for Aabb {
+    fn default() -> Self {
+        Self {
+            min: splat(f64::MAX),
+            max: splat(f64::MIN),
+        }
+    }
+}
+
+impl Aabb {
+    pub fn center(self) -> Vec3 {
+        self.min * 0.5 + self.max * 0.5
+    }
+
+    pub fn size(self) -> Vec3 {
+        self.max - self.min
+    }
+
+    pub fn is_inverted(self) -> bool {
+        self.min.x > self.max.x || self.min.y > self.max.y || self.min.z > self.max.z
+    }
+
+    pub fn include(&mut self, point: Vec3) {
+        *self = self.union(Self {
+            min: point,
+            max: point,
+        });
+    }
+
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            min: Vec3::new(
+                self.min.x.min(other.min.x),
+                self.min.y.min(other.min.y),
+                self.min.z.min(other.min.z),
+            ),
+            max: Vec3::new(
+                self.max.x.max(other.max.x),
+                self.max.y.max(other.max.y),
+                self.max.z.max(other.max.z),
+            ),
+        }
+    }
+
+    pub fn inflate(self, amount: Vec3) -> Self {
+        Self {
+            min: self.min - amount,
+            max: self.max + amount,
+        }
+    }
+
+    /// Match ChOverlapTestAABB's half-open interval on each axis.
+    pub fn contains(self, p: Vec3) -> bool {
+        self.min.x <= p.x
+            && p.x < self.max.x
+            && self.min.y <= p.y
+            && p.y < self.max.y
+            && self.min.z <= p.z
+            && p.z < self.max.z
+    }
+
+    /// Test a closed box against this half-open region, as in ChOverlapTestAABB.
+    pub fn overlaps(self, other: Self) -> bool {
+        !self.is_inverted()
+            && !other.is_inverted()
+            && self.min.x <= other.max.x
+            && other.min.x < self.max.x
+            && self.min.y <= other.max.y
+            && other.min.y < self.max.y
+            && self.min.z <= other.max.z
+            && other.min.z < self.max.z
+    }
+
+    /// Enclose the rotated and translated box using Arvo's interval method.
+    pub fn transform(self, frame: Frame) -> Self {
+        if self.is_inverted() {
+            return Self::default();
+        }
+        let mut result = Self {
+            min: frame.position,
+            max: frame.position,
+        };
+        for (axis, lo, hi) in [
+            (Vec3::X, self.min.x, self.max.x),
+            (Vec3::Y, self.min.y, self.max.y),
+            (Vec3::Z, self.min.z, self.max.z),
+        ] {
+            let direction = frame.rotation.rotate(axis);
+            let mut interval = Self::default();
+            interval.include(direction * lo);
+            interval.include(direction * hi);
+            result.min += interval.min;
+            result.max += interval.max;
+        }
+        result
+    }
+}
+
+/// Solid sphere in its local frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sphere {
+    radius: f64,
+}
+
+impl Sphere {
+    pub fn new(radius: f64) -> Option<Self> {
+        (radius.is_finite() && radius > 0.0).then_some(Self { radius })
+    }
+
+    pub fn radius(self) -> f64 {
+        self.radius
+    }
+
+    pub fn volume(self) -> f64 {
+        (4.0 / 3.0) * PI * self.radius.powi(3)
+    }
+
+    /// Diagonal of the inertia tensor per unit mass about the centroid.
+    pub fn gyration(self) -> Vec3 {
+        splat(0.4 * self.radius * self.radius)
+    }
+
+    pub fn bounds(self) -> Aabb {
+        Aabb {
+            min: splat(-self.radius),
+            max: splat(self.radius),
+        }
+    }
+}
+
+/// Solid box specified by its full local side lengths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cuboid {
+    lengths: Vec3,
+}
+
+impl Cuboid {
+    pub fn new(lengths: Vec3) -> Option<Self> {
+        (lengths.is_finite() && lengths.x > 0.0 && lengths.y > 0.0 && lengths.z > 0.0)
+            .then_some(Self { lengths })
+    }
+
+    pub fn lengths(self) -> Vec3 {
+        self.lengths
+    }
+
+    pub fn volume(self) -> f64 {
+        self.lengths.x * self.lengths.y * self.lengths.z
+    }
+
+    /// Diagonal of the inertia tensor per unit mass about the centroid.
+    pub fn gyration(self) -> Vec3 {
+        let Vec3 { x, y, z } = self.lengths;
+        Vec3::new(y * y + z * z, z * z + x * x, x * x + y * y) / 12.0
+    }
+
+    pub fn bounds(self) -> Aabb {
+        Aabb {
+            min: self.lengths * -0.5,
+            max: self.lengths * 0.5,
+        }
+    }
+
+    /// Return a contact within the separation margin. As in Chrono, skip
+    /// sphere centers inside the box or too close to determine a normal.
+    pub fn contact_sphere(
+        self,
+        frame: Frame,
+        center: Vec3,
+        sphere: Sphere,
+        separation: f64,
+    ) -> Option<Contact> {
+        if !separation.is_finite() || separation < 0.0 {
+            return None;
+        }
+        let local = frame.rotation.conjugate().rotate(center - frame.position);
+        let half = self.lengths * 0.5;
+        let nearest = Vec3::new(
+            local.x.clamp(-half.x, half.x),
+            local.y.clamp(-half.y, half.y),
+            local.z.clamp(-half.z, half.z),
+        );
+        let delta = local - nearest;
+        let d2 = delta.dot(delta);
+        if !d2.is_finite() || d2 <= 1e-12 || d2 >= (sphere.radius + separation).powi(2) {
+            return None;
+        }
+        let distance = d2.sqrt();
+        let normal = frame.rotation.rotate(delta / distance);
+        let axes = [delta.x, delta.y, delta.z]
+            .into_iter()
+            .filter(|x| *x != 0.0)
+            .count();
+        Some(Contact {
+            normal,
+            point_a: frame.position + frame.rotation.rotate(nearest),
+            point_b: center - normal * sphere.radius,
+            depth: distance - sphere.radius,
+            effective_radius: if axes == 1 {
+                sphere.radius
+            } else {
+                sphere.radius * EDGE_RADIUS / (sphere.radius + EDGE_RADIUS)
+            },
+        })
+    }
+}
+
+// Default edge curvature radius in ChNarrowphasePRIMS.
+const EDGE_RADIUS: f64 = 0.1;
+
+/// Half-extents and principal axes, with the center expressed relative to
+/// box A to keep the clipping arithmetic independent of the world origin.
+struct OrientedBox {
+    center: Vec3,
+    axes: [Vec3; 3],
+    half: [f64; 3],
+}
+
+impl OrientedBox {
+    fn new(shape: Cuboid, frame: Frame, origin: Vec3) -> Self {
+        let h = shape.lengths * 0.5;
+        Self {
+            center: frame.position - origin,
+            axes: [Vec3::X, Vec3::Y, Vec3::Z].map(|a| frame.rotation.rotate(a)),
+            half: [h.x, h.y, h.z],
+        }
+    }
+
+    fn projection_radius(&self, axis: Vec3) -> f64 {
+        (0..3)
+            .map(|i| self.half[i] * self.axes[i].dot(axis).abs())
+            .sum()
+    }
+
+    fn support_edge(&self, direction: Vec3, parallel: usize) -> Vec3 {
+        let mut center = self.center;
+        for i in 0..3 {
+            if i != parallel {
+                center += self.axes[i] * self.half[i].copysign(self.axes[i].dot(direction));
+            }
+        }
+        center
+    }
+
+    // Clip the incident quadrilateral against the four sides of the reference
+    // face. The remaining polygon has at most eight corners.
+    fn face_contacts(&self, axis: usize, outward: Vec3, other: &Self) -> Vec<Contact> {
+        let alignment = other.axes.map(|a| a.dot(outward).abs());
+        let mut face = 0;
+        for i in 1..3 {
+            if alignment[i] > alignment[face] {
+                face = i;
+            }
+        }
+        let center = other.center
+            - other.axes[face] * other.half[face].copysign(other.axes[face].dot(outward));
+        let u = (face + 1) % 3;
+        let v = (face + 2) % 3;
+        let du = other.axes[u] * other.half[u];
+        let dv = other.axes[v] * other.half[v];
+        let mut polygon = vec![
+            center - du - dv,
+            center + du - dv,
+            center + du + dv,
+            center - du + dv,
+        ];
+        let mut scratch = Vec::with_capacity(8);
+        for i in 0..3 {
+            if i == axis {
+                continue;
+            }
+            for side in [self.axes[i], -self.axes[i]] {
+                let distance = |p: Vec3| (p - self.center).dot(side) - self.half[i];
+                let Some(mut prev) = polygon.last().copied() else {
+                    return Vec::new();
+                };
+                let mut a = distance(prev);
+                scratch.clear();
+                for &point in &polygon {
+                    let b = distance(point);
+                    // Endpoints exactly on the plane are emitted only once.
+                    if (a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0) {
+                        scratch.push(prev + (point - prev) * (a / (a - b)));
+                    }
+                    if b <= 0.0 {
+                        scratch.push(point);
+                    }
+                    prev = point;
+                    a = b;
+                }
+                std::mem::swap(&mut polygon, &mut scratch);
+            }
+        }
+        polygon
+            .into_iter()
+            .filter_map(|point_b| {
+                let depth = (point_b - self.center).dot(outward) - self.half[axis];
+                (depth < 0.0).then_some(Contact {
+                    normal: outward,
+                    point_a: point_b - outward * depth,
+                    point_b,
+                    depth,
+                    effective_radius: EDGE_RADIUS,
+                })
+            })
+            .collect()
+    }
+}
+
+impl Cuboid {
+    /// Penetrating contacts for two oriented boxes, following the separating
+    /// axis and feature approach of ChNarrowphasePRIMS::box_box. Frames must
+    /// have unit rotations. No margin is applied to separated boxes.
+    pub fn contact_cuboid(self, frame: Frame, other: Cuboid, other_frame: Frame) -> Vec<Contact> {
+        enum Feature {
+            FaceA(usize),
+            FaceB(usize),
+            Edges(usize, usize),
+        }
+        let a = OrientedBox::new(self, frame, frame.position);
+        let b = OrientedBox::new(other, other_frame, frame.position);
+        let mut best = f64::INFINITY;
+        let mut normal = Vec3::ZERO;
+        let mut feature = Feature::FaceA(0);
+        // Prefer face manifolds for near-ties with parallel edge pairs.
+        let mut overlaps = |axis: Vec3, candidate: Feature| {
+            let offset = b.center.dot(axis);
+            let radius = a.projection_radius(axis) + b.projection_radius(axis);
+            let penetration = radius - offset.abs();
+            if !penetration.is_finite() || penetration <= 0.0 {
+                return false;
+            }
+            if penetration + 32.0 * f64::EPSILON * radius < best {
+                best = penetration;
+                normal = if offset < 0.0 { -axis } else { axis };
+                feature = candidate;
+            }
+            true
+        };
+        for i in 0..3 {
+            if !overlaps(a.axes[i], Feature::FaceA(i)) || !overlaps(b.axes[i], Feature::FaceB(i)) {
+                return Vec::new();
+            }
+        }
+        for (i, axis_a) in a.axes.iter().enumerate() {
+            for (j, axis_b) in b.axes.iter().enumerate() {
+                let axis = axis_a.cross(*axis_b);
+                let length = axis.norm();
+                if length > 1e-12 && !overlaps(axis / length, Feature::Edges(i, j)) {
+                    return Vec::new();
+                }
+            }
+        }
+        let mut contacts = match feature {
+            Feature::FaceA(i) => a.face_contacts(i, normal, &b),
+            Feature::FaceB(i) => {
+                let mut contacts = b.face_contacts(i, -normal, &a);
+                for c in &mut contacts {
+                    std::mem::swap(&mut c.point_a, &mut c.point_b);
+                    c.normal = normal;
+                }
+                contacts
+            }
+            Feature::Edges(i, j) => {
+                // The separating direction is perpendicular to both support
+                // edges. Intersect their projections onto its normal plane.
+                let ca = a.support_edge(normal, i);
+                let cb = b.support_edge(-normal, j);
+                let u = a.axes[i];
+                let v = b.axes[j];
+                let denom = u.cross(v).dot(normal);
+                let s = (cb - ca).cross(v).dot(normal) / denom;
+                let t = (cb - ca).cross(u).dot(normal) / denom;
+                vec![Contact {
+                    normal,
+                    depth: -best,
+                    point_a: ca + u * s.clamp(-a.half[i], a.half[i]),
+                    point_b: cb + v * t.clamp(-b.half[j], b.half[j]),
+                    effective_radius: EDGE_RADIUS * 0.5,
+                }]
+            }
+        };
+        for c in &mut contacts {
+            c.point_a += frame.position;
+            c.point_b += frame.position;
+        }
+        contacts
+    }
+}
+
+/// Witness points in world coordinates. The normal points from A to B.
+/// Depth is negative for penetration and positive for a gap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contact {
+    pub normal: Vec3,
+    pub point_a: Vec3,
+    pub point_b: Vec3,
+    pub depth: f64,
+    pub effective_radius: f64,
+}
+
+/// Sphere contact strictly within the nonnegative separation margin.
+/// Near-coincident centers have no unique normal, so return no contact.
+pub fn sphere_sphere(a: Vec3, ra: f64, b: Vec3, rb: f64, separation: f64) -> Option<Contact> {
+    Sphere::new(ra)?;
+    Sphere::new(rb)?;
+    let delta = b - a;
+    let d2 = delta.dot(delta);
+    let sum = ra + rb;
+    if !separation.is_finite()
+        || separation < 0.0
+        || !sum.is_finite()
+        || !d2.is_finite()
+        || d2 < 1e-12
+        || d2 >= (sum + separation).powi(2)
+    {
+        return None;
+    }
+    let distance = d2.sqrt();
+    let normal = delta / distance;
+    Some(Contact {
+        normal,
+        point_a: a + normal * ra,
+        point_b: b - normal * rb,
+        depth: distance - sum,
+        effective_radius: ra * (rb / sum),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+
+    #[test]
+    fn half_open_region() {
+        let mut bounds = Aabb::default();
+        assert!(bounds.is_inverted());
+        bounds.include(Vec3::ZERO);
+        bounds.include(splat(2.0));
+        assert_eq!(bounds.center(), splat(1.0));
+        assert!(bounds.contains(bounds.min));
+        assert!(!bounds.contains(bounds.max));
+        let neighbor = Aabb {
+            min: splat(2.0),
+            max: splat(3.0),
+        };
+        assert!(!bounds.overlaps(neighbor));
+        assert!(neighbor.overlaps(bounds));
+        assert!(bounds.inflate(splat(0.1)).overlaps(neighbor));
+    }
+
+    #[test]
+    fn shape_properties() {
+        assert!(Sphere::new(f64::NAN).is_none());
+        assert!(Cuboid::new(Vec3::X).is_none());
+        let sphere = Sphere::new(2.0).unwrap();
+        assert_eq!(sphere.gyration(), splat(1.6));
+        assert_eq!(sphere.bounds().size(), splat(4.0));
+        assert!((sphere.volume() - 32.0 * PI / 3.0).abs() < 1e-12);
+        let cuboid = Cuboid::new(Vec3::new(2.0, 4.0, 6.0)).unwrap();
+        assert_eq!(cuboid.volume(), 48.0);
+        assert_eq!(cuboid.gyration(), Vec3::new(52.0, 40.0, 20.0) / 12.0);
+    }
+
+    #[test]
+    fn sphere_witnesses_and_margin() {
+        let query =
+            |distance, margin| sphere_sphere(Vec3::ZERO, 1.0, Vec3::X * distance, 2.0, margin);
+        assert!(query(0.0, 0.0).is_none());
+        assert!(query(3.0, 0.0).is_none());
+        assert_eq!(query(3.25, 0.5).unwrap().depth, 0.25);
+        let contact = query(2.5, 0.0).unwrap();
+        assert_eq!(contact.normal, Vec3::X);
+        assert_eq!(contact.point_a, Vec3::X);
+        assert_eq!(contact.point_b, Vec3::X * 0.5);
+        assert_eq!(contact.depth, -0.5);
+        assert_eq!(contact.effective_radius, 2.0 / 3.0);
+    }
+
+    #[test]
+    fn rotated_box_bounds_and_face_contact() {
+        let cuboid = Cuboid::new(Vec3::new(2.0, 4.0, 6.0)).unwrap();
+        let frame = Frame {
+            position: Vec3::X,
+            rotation: Quat::from_axis_angle(Vec3::Z, PI / 2.0),
+        };
+        let bounds = cuboid.bounds().transform(frame);
+        assert!((bounds.min - Vec3::new(-1.0, -1.0, -3.0)).norm() < 1e-12);
+        assert!((bounds.max - Vec3::new(3.0, 1.0, 3.0)).norm() < 1e-12);
+        let sphere = Sphere::new(1.0).unwrap();
+        let contact = cuboid
+            .contact_sphere(frame, Vec3::X * 3.5, sphere, 0.0)
+            .unwrap();
+        assert!((contact.normal - Vec3::X).norm() < 1e-12);
+        assert!((contact.point_a - Vec3::X * 3.0).norm() < 1e-12);
+        assert!((contact.depth + 0.5).abs() < 1e-12);
+        assert_eq!(contact.effective_radius, 1.0);
+        assert!(cuboid
+            .contact_sphere(frame, frame.position, sphere, 0.0)
+            .is_none());
+    }
+
+    #[test]
+    fn box_edge_uses_reduced_curvature_radius() {
+        let frame = Frame {
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        let cuboid = Cuboid::new(splat(2.0)).unwrap();
+        let sphere = Sphere::new(0.5).unwrap();
+        let center = Vec3::new(1.25, 1.25, 0.0);
+        let contact = cuboid.contact_sphere(frame, center, sphere, 0.0).unwrap();
+        assert_eq!(contact.point_a, Vec3::new(1.0, 1.0, 0.0));
+        assert!((contact.effective_radius - 1.0 / 12.0).abs() < 1e-12);
+        assert!(
+            (contact.point_b - contact.point_a - contact.normal * contact.depth).norm() < 1e-12
+        );
+    }
+
+    #[test]
+    fn clipped_face_intersection_has_eight_witnesses() {
+        let cube = Cuboid::new(splat(2.)).unwrap();
+        let frame = Frame::new(Vec3::Z * 1.75, Quat::from_axis_angle(Vec3::Z, PI / 4.0));
+        let contacts = cube.contact_cuboid(Frame::IDENTITY, cube, frame);
+        assert_eq!(contacts.len(), 8);
+        for c in contacts {
+            assert_eq!(c.normal, Vec3::Z);
+            assert_eq!(c.depth, -0.25);
+            assert_eq!(c.point_a.z, 1.0);
+            assert_eq!(c.point_b.z, 0.75);
+            assert!((c.point_a.x.abs().max(c.point_a.y.abs()) - 1.0).abs() < 1e-12);
+        }
+        let touch = Frame::new(Vec3::Z * 2., Quat::IDENTITY);
+        assert!(cube.contact_cuboid(Frame::IDENTITY, cube, touch).is_empty());
+    }
+
+    #[test]
+    fn skew_edges_need_cross_axis_for_separation() {
+        let a = Cuboid::new(Vec3::new(6., 0.4, 0.4)).unwrap();
+        let b = Cuboid::new(Vec3::new(0.4, 6., 0.4)).unwrap();
+        let frame_a = Frame::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::X, PI / 4.0));
+        let frame_b = |z| Frame::new(Vec3::Z * z, Quat::from_axis_angle(Vec3::Y, PI / 4.0));
+        assert!(a.contact_cuboid(frame_a, b, frame_b(0.6)).is_empty());
+        let contacts = a.contact_cuboid(frame_a, b, frame_b(0.5));
+        assert_eq!(contacts.len(), 1);
+        let c = contacts[0];
+        assert_eq!(c.normal, Vec3::Z);
+        assert!((c.depth - (0.5 - 0.4 * 2.0_f64.sqrt())).abs() < 1e-12);
+        assert!((c.point_b - c.point_a - c.normal * c.depth).norm() < 1e-12);
+    }
+
+    #[test]
+    fn reversing_box_order_swaps_witnesses_on_tilted_face() {
+        let floor = Cuboid::new(Vec3::new(10., 10., 1.)).unwrap();
+        let cube = Cuboid::new(splat(2.)).unwrap();
+        let frame = Frame::new(Vec3::Z * 1.8, Quat::from_axis_angle(Vec3::Y, PI / 4.0));
+        let forward = floor.contact_cuboid(Frame::IDENTITY, cube, frame);
+        let reverse = cube.contact_cuboid(frame, floor, Frame::IDENTITY);
+        assert_eq!(forward.len(), 2);
+        assert_eq!(reverse.len(), 2);
+        for (a, b) in forward.iter().zip(reverse) {
+            assert_eq!(a.normal, -b.normal);
+            assert!((a.point_a - b.point_b).norm() < 1e-12);
+            assert!((a.point_b - b.point_a).norm() < 1e-12);
+        }
+    }
+}

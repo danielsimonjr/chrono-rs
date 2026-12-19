@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stream the committed Rust workspace and its assets from a full Git checkout.
+# Run from the repository root with sh rust/package-source.sh > chrono-rust-src.tar.gz
+set -eu
+# git archive pathspecs match recursively. Keep fixture additions in sync
+# with the paths used by the Rust workflow.
+git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
+    Cargo.toml Cargo.lock LICENSE README.md .gitignore .github/workflows/rust.yml rust \
+    'data/robot/*.urdf' 'data/robot/r2d2/meshes/l_finger*.dae' \
+    data/robot/robosimian/stl/robosim_sled_coll.stl \
+    data/urdf/meshes/box.obj 'data/urdf/*.urdf' 'data/fea/beam.*' \
+    data/fea/electrostatics.INP 'data/fea/*.mesh' 'data/colormaps/*.csv' \
+    data/models/cube.obj 'data/vehicle/*.json' 'data/vehicle/paths/*.txt' \
+    data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp \
+    data/vehicle/VW_microbus/van_chassis_col.obj data/vehicle/truck/truck_chassis_col.obj \
+    data/vehicle/terrain/meshes/test_terrain_irregular.obj \
+    data/vehicle/generic/driver/Sample_Maneuver.txt

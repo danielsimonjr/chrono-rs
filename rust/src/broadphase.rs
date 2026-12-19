@@ -1,0 +1,295 @@
+//! Sweep world-space collision bounds on the axis with the widest spread of centers.
+//! Rebuild from the validated state each step so edits to shapes, poses and masks
+//! take effect immediately. The scratch buffers retain their capacity.
+
+use crate::geometry::Aabb;
+use crate::math::Vec3;
+use crate::physics::Body;
+
+#[derive(Clone, Debug)]
+struct Interval {
+    id: usize,
+    family_bit: u16,
+    bounds: Aabb,
+    min: f64,
+    max: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sweep {
+    intervals: Vec<Interval>,
+    pairs: Vec<(usize, usize)>,
+}
+
+impl Sweep {
+    /// Return (higher ID, lower ID) in the original nested-loop order to
+    /// preserve floating-point force accumulation even if the axis changes.
+    pub(crate) fn try_candidates(
+        &mut self,
+        bodies: &[Body],
+        nsc: bool,
+        bullet: bool,
+        per_triangle: bool,
+    ) -> Option<&[(usize, usize)]> {
+        self.intervals.clear();
+        self.pairs.clear();
+        let mut bounds = Aabb::default();
+        let mut vertices_left = 1usize << 24;
+        for (id, body) in bodies.iter().enumerate() {
+            let Some(family_bit) = 1u16.checked_shl(u32::from(body.family)) else {
+                continue;
+            };
+            if body.mask == 0 {
+                continue;
+            }
+            let envelope = body.active_envelope(nsc);
+            let (aabb, center) = if let Some(mesh) = &body.mesh {
+                vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
+                let frame = body.collision_frame();
+                let mut bounds = mesh.bounds(frame)?;
+                // Keep a conservative world-space envelope for rotated
+                // geometry. The narrow phase checks the physical sweep.
+                let r = body.mesh_sweep_radius + 3_f64.sqrt() * envelope;
+                let margin = Vec3::new(r, r, r);
+                bounds.min -= margin;
+                bounds.max += margin;
+                if !bounds.min.is_finite() || !bounds.max.is_finite() {
+                    return None;
+                }
+                (bounds, frame.position)
+            } else if let Some((shape, frame)) = body.primitive() {
+                let bounds = shape.expanded(envelope)?.bounds(frame);
+                if !bounds.min.is_finite() || !bounds.max.is_finite() {
+                    return None;
+                }
+                (bounds, frame.position)
+            } else {
+                continue;
+            };
+            bounds.include(center);
+            self.intervals.push(Interval {
+                id,
+                family_bit,
+                bounds: aabb,
+                min: 0.0,
+                max: 0.0,
+            });
+        }
+        if self.intervals.len() < 2 {
+            return Some(&self.pairs);
+        }
+        let span = bounds.size();
+        let project: fn(Vec3) -> f64 = if span.x >= span.y && span.x >= span.z {
+            |p| p.x
+        } else if span.y >= span.z {
+            |p| p.y
+        } else {
+            |p| p.z
+        };
+        for interval in &mut self.intervals {
+            interval.min = project(interval.bounds.min);
+            interval.max = project(interval.bounds.max);
+        }
+        self.intervals
+            .sort_unstable_by(|a, b| a.min.total_cmp(&b.min));
+
+        for (i, first) in self.intervals.iter().enumerate() {
+            let a = &bodies[first.id];
+            for second in &self.intervals[i + 1..] {
+                if second.min > first.max {
+                    break;
+                }
+                let b = &bodies[second.id];
+                // ChCollisionModel requires each mask to admit the other family.
+                if (a.fixed && b.fixed)
+                    || a.mask & second.family_bit == 0
+                    || b.mask & first.family_bit == 0
+                {
+                    continue;
+                }
+                // Bullet sphere contacts can include the outer boundary.
+                // Leave the public asymmetric overlap convention unchanged.
+                let x = first.bounds;
+                let y = second.bounds;
+                let overlaps = if bullet
+                    || nsc && per_triangle && a.mesh.is_some() != b.mesh.is_some()
+                    || nsc && (a.collision_envelope > 0.0 || b.collision_envelope > 0.0)
+                {
+                    x.min.x <= y.max.x
+                        && y.min.x <= x.max.x
+                        && x.min.y <= y.max.y
+                        && y.min.y <= x.max.y
+                        && x.min.z <= y.max.z
+                        && y.min.z <= x.max.z
+                } else {
+                    x.overlaps(y)
+                };
+                if overlaps {
+                    self.pairs
+                        .push((first.id.max(second.id), first.id.min(second.id)));
+                }
+            }
+        }
+        self.pairs.sort_unstable();
+        Some(&self.pairs)
+    }
+
+    #[cfg(test)]
+    fn candidates(&mut self, bodies: &[Body]) -> &[(usize, usize)] {
+        self.try_candidates(bodies, false, false, false).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::sphere_sphere;
+
+    fn brute_force(bodies: &[Body]) -> Vec<(usize, usize)> {
+        let mut pairs = Vec::new();
+        for (i, a) in bodies.iter().enumerate() {
+            for (j, b) in bodies[..i].iter().enumerate() {
+                if !(a.fixed && b.fixed)
+                    && a.mask.checked_shr(b.family.into()).unwrap_or(0) & 1 != 0
+                    && b.mask.checked_shr(a.family.into()).unwrap_or(0) & 1 != 0
+                    && sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0).is_some()
+                {
+                    pairs.push((i, j));
+                }
+            }
+        }
+        pairs
+    }
+
+    #[test]
+    fn matches_brute_force_across_axes_and_edits() {
+        let mut sweep = Sweep::default();
+        let mut bodies = Vec::new();
+        for i in 0..128 {
+            let mut b = Body::new(1.0, Vec3::ZERO).unwrap();
+            b.radius = (i % 7) as f64 / 2.0;
+            b.fixed = i % 3 == 0;
+            bodies.push(b);
+        }
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            for (i, body) in bodies.iter_mut().enumerate() {
+                body.position = Vec3::new((i % 5) as f64, (i % 7) as f64, (i % 11) as f64)
+                    - axis * ((i * 43) % 19) as f64;
+                body.fixed = !body.fixed;
+                body.family = ((i + 1) % 16) as u8;
+                body.mask = 0xb79fu16.rotate_left(i as u32);
+            }
+            let pairs = sweep.candidates(&bodies);
+            let actual: Vec<_> = pairs
+                .iter()
+                .copied()
+                .filter(|&(i, j)| {
+                    let (a, b) = (&bodies[i], &bodies[j]);
+                    assert!(a.radius > 0.0 && b.radius > 0.0 && !(a.fixed && b.fixed));
+                    sphere_sphere(a.position, a.radius, b.position, b.radius, 0.0).is_some()
+                })
+                .collect();
+            let expected = brute_force(&bodies);
+            assert!(!expected.is_empty());
+            assert_eq!(actual, expected);
+        }
+        for body in &mut bodies {
+            body.radius = 0.0;
+        }
+        assert!(sweep.candidates(&bodies).is_empty());
+    }
+
+    #[test]
+    fn sparse_column_with_a_large_fixed_sphere() {
+        let mut bodies: Vec<_> = (0..4096)
+            .map(|i| {
+                let mut b = Body::new(1.0, Vec3::Z * (i as f64 * 3.0)).unwrap();
+                b.radius = 1.0;
+                b
+            })
+            .collect();
+        let mut sweep = Sweep::default();
+        assert!(sweep.candidates(&bodies).is_empty());
+        bodies[0].fixed = true;
+        bodies[0].radius = 10.0;
+        bodies[1].radius = 0.0;
+        bodies[2].fixed = true;
+        assert_eq!(sweep.candidates(&bodies), &[(3, 0)]);
+    }
+
+    #[test]
+    fn rebuilds_bounds_after_box_rotation_and_includes_box_pairs() {
+        let mut box_body = Body::cuboid(1., Vec3::ZERO, Vec3::new(8., 0.2, 0.2)).unwrap();
+        let mut ball = Body::new(1., Vec3::Y * 3.).unwrap();
+        ball.radius = 0.5;
+        let mut sweep = Sweep::default();
+        assert_eq!(
+            sweep.candidates(&[box_body.clone(), box_body.clone(), ball.clone()]),
+            &[(1, 0)]
+        );
+        box_body.orientation =
+            crate::math::Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
+        assert_eq!(
+            sweep.candidates(&[box_body.clone(), box_body, ball]),
+            &[(1, 0), (2, 0), (2, 1)]
+        );
+    }
+
+    #[test]
+    fn short_disk_rotates_its_wide_dimension_into_the_sweep() {
+        let disk = Body::cylinder(1., Vec3::ZERO, 0.12, 0.123).unwrap();
+        let mut ball = Body::new(1., Vec3::Z * 0.13).unwrap();
+        ball.radius = 0.02;
+        let mut bodies = [disk, ball];
+        let mut sweep = Sweep::default();
+        assert!(sweep.candidates(&bodies).is_empty());
+        bodies[0].orientation =
+            crate::math::Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0)]);
+        bodies[0].family = 4;
+        bodies[1].mask = !(1 << 4);
+        assert!(sweep.candidates(&bodies).is_empty());
+    }
+
+    #[test]
+    fn mixed_shapes_require_mutual_masks_and_follow_family_edits() {
+        let mut ball = Body::new(1., Vec3::ZERO).unwrap();
+        ball.radius = 1.;
+        let block = Body::cuboid(1., Vec3::X * 0.5, Vec3::new(2., 2., 2.)).unwrap();
+        let cap = Body::capsule(1., -Vec3::X * 0.5, 1., 1.).unwrap();
+        let mut bodies = [ball, block, cap];
+        let mut sweep = Sweep::default();
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0), (2, 0), (2, 1)]);
+
+        bodies[1].family = 15;
+        bodies[2].family = 3;
+        bodies[0].mask = 1 << 15;
+        // Sphere admits the box but not the capsule. Both still admit it.
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0), (2, 1)]);
+        bodies[1].mask = 1 << 3;
+        assert_eq!(sweep.candidates(&bodies), &[(2, 1)]);
+        bodies[2].mask = 1 << 15;
+        bodies[2].family = 0;
+        assert!(sweep.candidates(&bodies).is_empty());
+        bodies[1].mask = 1;
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0), (2, 1)]);
+        bodies[1].mask = 0;
+        assert!(sweep.candidates(&bodies).is_empty());
+    }
+
+    #[test]
+    fn family_fifteen_can_collide_with_itself_and_invalid_ids_are_skipped() {
+        let mut ball = Body::new(1., Vec3::ZERO).unwrap();
+        ball.radius = 1.;
+        ball.family = 15;
+        ball.mask = 0x8000;
+        let mut bodies = [ball.clone(), ball];
+        let mut sweep = Sweep::default();
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0)]);
+        bodies[0].mask = u16::MAX;
+        for family in [16, 31, u8::MAX] {
+            bodies[1].family = family;
+            assert!(sweep.candidates(&bodies).is_empty());
+        }
+    }
+}

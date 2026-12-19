@@ -1,0 +1,172 @@
+//! Chrono Balancer subchassis with two independently pivoting walking beams.
+use crate::{
+    chassis::Chassis,
+    joints::{Joint, Mode},
+    math::Vec3,
+    physics::{Body, System},
+    vehicle_json::Object,
+};
+
+/// Beam properties in SI units. Points and directions describe the left beam
+/// in the subchassis frame, whose axes are aligned with the chassis reference.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BalancerSpec {
+    pub mass: f64,
+    pub com: Vec3,
+    pub inertia: Vec3,
+    pub size: Vec3,
+    pub pin: Vec3,
+    pub direction: Vec3,
+    /// Symmetric pitch limit in radians, strictly between zero and pi.
+    pub maximum_pitch: f64,
+}
+
+/// Body and joint handles for each side, left first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Balancer {
+    pub beams: [usize; 2],
+    pub hinges: [usize; 2],
+    pub limits: [usize; 2],
+}
+
+impl BalancerSpec {
+    /// Read a kinematic Balancer. Compliant pins with Bushing Data are unsupported.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let part = Object::parse_suspension(text)?;
+        if part.part()? != ("Subchassis", "Balancer")
+            || !part.only_keys(&[
+                "Name",
+                "Type",
+                "Template",
+                "Output",
+                "Beam",
+                "Maximum Pitch",
+            ])
+        {
+            return None;
+        }
+        let beam = part.object("Beam")?;
+        if !beam.only_keys(&[
+            "Mass",
+            "COM",
+            "Inertia",
+            "Size",
+            "Pin Location",
+            "Pin Direction",
+        ]) {
+            return None;
+        }
+        let spec = Self {
+            mass: beam.number("Mass")?,
+            com: beam.vector("COM")?,
+            inertia: beam.vector("Inertia")?,
+            size: beam.vector("Size")?,
+            pin: beam.vector("Pin Location")?,
+            direction: if beam.contains("Pin Direction") {
+                beam.vector("Pin Direction")?
+            } else {
+                Vec3::Y
+            },
+            maximum_pitch: part.number("Maximum Pitch")?,
+        };
+        spec.valid().then_some(spec)
+    }
+
+    // Coincident beam/chassis anchors at radius r separate by a chord
+    // 2r sin(|pitch|/2). Its maximum enforces both stops on the hinge.
+    fn limit_length(&self) -> f64 {
+        self.size.x * (0.5 * self.maximum_pitch).sin()
+    }
+
+    pub fn valid(&self) -> bool {
+        let length = self.limit_length();
+        [
+            self.mass,
+            self.inertia.x,
+            self.inertia.y,
+            self.inertia.z,
+            self.size.x,
+            self.size.y,
+            self.size.z,
+        ]
+        .into_iter()
+        .all(|v| v.is_finite() && v > 0.)
+            && self.com.is_finite()
+            && self.pin.is_finite()
+            && self.direction.is_finite()
+            && self.direction.norm() >= f64::MIN_POSITIVE
+            && self.maximum_pitch > 0.
+            && self.maximum_pitch < std::f64::consts::PI
+            // Reject rounding to zero or a full diameter, which loses the stop.
+            && length > 0.
+            && length < self.size.x
+    }
+
+    /// Mount both beams at a chassis reference offset, inheriting its motion.
+    /// A failure on either side leaves the system unchanged.
+    pub fn install(
+        &self,
+        world: &mut System,
+        chassis: Chassis,
+        location: Vec3,
+    ) -> Option<Balancer> {
+        if !self.valid()
+            || !location.is_finite()
+            || !chassis.reference.position.is_finite()
+            || !chassis.reference.rotation.is_finite()
+            || chassis.reference.rotation.norm() < f64::MIN_POSITIVE
+        {
+            return None;
+        }
+        let base = world.body(chassis.body)?;
+        base.validate().ok()?;
+        let frame = chassis.reference_frame(world)?;
+        let axis = self.direction.normalized();
+        let normal = if axis.z.abs() < 0.8 { Vec3::Z } else { Vec3::Y };
+        let lever = axis.cross(normal).normalized() * (0.5 * self.size.x);
+        let length = self.limit_length();
+        let mut trial = world.clone();
+        let mut add_side = |side: f64| {
+            let mirror = |v: Vec3| Vec3::new(v.x, side * v.y, v.z);
+            let center = frame.transform_point(location + mirror(self.com));
+            let pivot = frame.transform_point(location + mirror(self.pin));
+            let direction = frame.rotation.rotate(mirror(axis));
+            let anchor = pivot + frame.rotation.rotate(mirror(lever));
+            if anchor == pivot {
+                return None;
+            }
+            let mut body = Body::new(self.mass, center).ok()?;
+            body.inertia = self.inertia;
+            body.orientation = frame.rotation;
+            if !base.fixed {
+                body.velocity = base.velocity_at(center);
+                body.angular_velocity = base.angular_velocity;
+            }
+            body.validate().ok()?;
+            let beam = trial.add_body(body);
+            let hinge = Joint::revolute(beam, chassis.body, pivot, direction, trial.bodies())?;
+            let limit = Joint::distance_at(
+                beam,
+                chassis.body,
+                anchor,
+                anchor,
+                length,
+                Mode::MaxDistance,
+                trial.bodies(),
+            )?;
+            let first = trial.joints.len();
+            trial.joints.extend([hinge, limit]);
+            Some((beam, first, first + 1))
+        };
+        let sides = [add_side(1.)?, add_side(-1.)?];
+        *world = trial;
+        Some(Balancer {
+            beams: sides.map(|s| s.0),
+            hinges: sides.map(|s| s.1),
+            limits: sides.map(|s| s.2),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

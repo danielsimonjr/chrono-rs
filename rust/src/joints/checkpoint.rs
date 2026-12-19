@@ -1,0 +1,635 @@
+//! Stable tags independent of the compiler's enum layout.
+use super::{pair, Joint, Mode, Rotation};
+use crate::{
+    archive::{Reader, Writer},
+    drive::Drive,
+    math::{Quat, Vec3},
+    physics::Body,
+};
+
+fn read_pair(r: &mut Reader<'_>, bodies: &[Body]) -> Option<(usize, usize)> {
+    let a = r.usize()?;
+    let b = r.usize()?;
+    pair(a, b, bodies)?;
+    Some((a, b))
+}
+
+fn axis(r: &mut Reader<'_>) -> Option<Vec3> {
+    let v = r.vec3()?;
+    ((v.norm() - 1.0).abs() <= 1e-10).then_some(v)
+}
+
+fn relative_rotation(r: &mut Reader<'_>) -> Option<Quat> {
+    let q = r.quat()?;
+    ((q.norm() - 1.0).abs() <= 1e-10).then_some(q)
+}
+
+impl Joint {
+    pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
+        match *self {
+            Self::Distance { a, b, length, mode }
+            | Self::DistanceAt {
+                a, b, length, mode, ..
+            } => {
+                // Tag 0 keeps the original center-to-center payload.
+                w.u8(if matches!(self, Self::DistanceAt { .. }) {
+                    8
+                } else {
+                    0
+                })?;
+                w.usize(a)?;
+                w.usize(b)?;
+                if let Self::DistanceAt {
+                    local_a, local_b, ..
+                } = *self
+                {
+                    w.vec3(local_a)?;
+                    w.vec3(local_b)?;
+                }
+                w.f64(length)?;
+                w.u8(match mode {
+                    Mode::Rod => 0,
+                    Mode::MaxDistance => 1,
+                    Mode::MinDistance => 2,
+                })
+            }
+            Self::Anchored {
+                a,
+                b,
+                local_a,
+                local_b,
+                rotation,
+            } => {
+                w.u8(1)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                match rotation {
+                    Rotation::Free => w.u8(0),
+                    Rotation::Hinge { axis_a, axis_b } => {
+                        w.u8(1)?;
+                        w.vec3(axis_a)?;
+                        w.vec3(axis_b)
+                    }
+                    Rotation::Locked(q) => {
+                        w.u8(2)?;
+                        w.quat(q)
+                    }
+                    Rotation::Universal { axis_a, axis_b } => {
+                        w.u8(3)?;
+                        w.vec3(axis_a)?;
+                        w.vec3(axis_b)
+                    }
+                    Rotation::LockRevolute { marker_a, marker_b } => {
+                        w.u8(4)?;
+                        w.quat(marker_a)?;
+                        w.quat(marker_b)
+                    }
+                }
+            }
+            Self::Prismatic {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                relative,
+            } => {
+                w.u8(2)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(axis_a)?;
+                w.quat(relative)
+            }
+            Self::Guide { body, origin, axis } => {
+                w.u8(3)?;
+                w.usize(body)?;
+                w.vec3(origin)?;
+                w.vec3(axis)
+            }
+            Self::Drive(drive) => {
+                w.u8(4)?;
+                drive.write(w)
+            }
+            Self::Slide {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                axis_b,
+                plane,
+            } => {
+                w.u8(5)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(axis_a)?;
+                w.bool(axis_b.is_some())?;
+                if let Some(axis) = axis_b {
+                    w.vec3(axis)?;
+                }
+                w.bool(plane)
+            }
+            Self::RevolutePrismatic {
+                a,
+                b,
+                local_a,
+                local_b,
+                slide_a,
+                hinge_a,
+                hinge_b,
+            } => {
+                w.u8(9)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(slide_a)?;
+                w.vec3(hinge_a)?;
+                w.vec3(hinge_b)
+            }
+            Self::RevoluteSpherical {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                length,
+            } => {
+                w.u8(6)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(axis_a)?;
+                w.f64(length)
+            }
+            Self::Screw {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                relative,
+                lead,
+            } => {
+                w.u8(7)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(axis_a)?;
+                w.quat(relative)?;
+                w.f64(lead)
+            }
+        }
+    }
+
+    pub(crate) fn read(r: &mut Reader<'_>, bodies: &[Body]) -> Option<Self> {
+        Some(match r.u8()? {
+            tag @ (0 | 8) => {
+                let (a, b) = read_pair(r, bodies)?;
+                let anchors = if tag == 8 {
+                    Some((r.vec3()?, r.vec3()?))
+                } else {
+                    None
+                };
+                let length = r.f64()?;
+                if length <= 0.0 {
+                    return None;
+                }
+                let mode = match r.u8()? {
+                    0 => Mode::Rod,
+                    1 => Mode::MaxDistance,
+                    2 => Mode::MinDistance,
+                    _ => return None,
+                };
+                if let Some((local_a, local_b)) = anchors {
+                    Self::DistanceAt {
+                        a,
+                        b,
+                        local_a,
+                        local_b,
+                        length,
+                        mode,
+                    }
+                } else {
+                    Self::Distance { a, b, length, mode }
+                }
+            }
+            1 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let rotation = match r.u8()? {
+                    0 => Rotation::Free,
+                    1 => Rotation::Hinge {
+                        axis_a: axis(r)?,
+                        axis_b: axis(r)?,
+                    },
+                    2 => Rotation::Locked(relative_rotation(r)?),
+                    // Axes are local to different bodies. Orthogonality is a
+                    // world-space constraint enforced by the solver.
+                    3 => Rotation::Universal {
+                        axis_a: axis(r)?,
+                        axis_b: axis(r)?,
+                    },
+                    4 => Rotation::LockRevolute {
+                        marker_a: relative_rotation(r)?,
+                        marker_b: relative_rotation(r)?,
+                    },
+                    _ => return None,
+                };
+                Self::Anchored {
+                    a,
+                    b,
+                    local_a,
+                    local_b,
+                    rotation,
+                }
+            }
+            2 => {
+                let (a, b) = read_pair(r, bodies)?;
+                Self::Prismatic {
+                    a,
+                    b,
+                    local_a: r.vec3()?,
+                    local_b: r.vec3()?,
+                    axis_a: axis(r)?,
+                    relative: relative_rotation(r)?,
+                }
+            }
+            3 => {
+                let body = r.usize()?;
+                let origin = r.vec3()?;
+                let axis = r.vec3()?;
+                // Guide accepts non-unit directions and normalizes at solve time.
+                if bodies.get(body)?.fixed || !axis.norm().is_normal() {
+                    return None;
+                }
+                Self::Guide { body, origin, axis }
+            }
+            4 => Self::Drive(Drive::read(r, bodies)?),
+            5 => {
+                let (a, b) = read_pair(r, bodies)?;
+                Self::Slide {
+                    a,
+                    b,
+                    local_a: r.vec3()?,
+                    local_b: r.vec3()?,
+                    axis_a: axis(r)?,
+                    axis_b: if r.bool()? { Some(axis(r)?) } else { None },
+                    plane: r.bool()?,
+                }
+            }
+            6 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let axis_a = axis(r)?;
+                let length = r.f64()?;
+                if length < f64::MIN_POSITIVE {
+                    return None;
+                }
+                Self::RevoluteSpherical {
+                    a,
+                    b,
+                    local_a,
+                    local_b,
+                    axis_a,
+                    length,
+                }
+            }
+            7 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let axis_a = axis(r)?;
+                let relative = relative_rotation(r)?;
+                let lead = r.f64()?;
+                if !(lead / std::f64::consts::TAU).is_normal() {
+                    return None;
+                }
+                Self::Screw {
+                    a,
+                    b,
+                    local_a,
+                    local_b,
+                    axis_a,
+                    relative,
+                    lead,
+                }
+            }
+            9 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let slide_a = axis(r)?;
+                let hinge_a = axis(r)?;
+                if slide_a.dot(hinge_a).abs() > 1e-10 {
+                    return None;
+                }
+                Self::RevolutePrismatic {
+                    a,
+                    b,
+                    local_a,
+                    local_b,
+                    slide_a,
+                    hinge_a,
+                    hinge_b: axis(r)?,
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bodies() -> [Body; 2] {
+        let mut first = Body::new(1.0, Vec3::ZERO).unwrap();
+        first.fixed = true;
+        let mut second = Body::new(2.0, Vec3::X).unwrap();
+        second.orientation = Quat::from_axis_angle(Vec3::Y, 0.5);
+        [first, second]
+    }
+
+    fn restore(joint: Joint, bodies: &[Body]) -> Option<Joint> {
+        let mut writer = Writer::new(*b"TEST");
+        joint.write(&mut writer)?;
+        let bytes = writer.finish();
+        let mut reader = Reader::new(&bytes, *b"TEST")?;
+        let restored = Joint::read(&mut reader, bodies)?;
+        reader.done().then_some(restored)
+    }
+
+    #[test]
+    fn all_joint_types_preserve_local_frames_and_modes() {
+        let b = bodies();
+        for mode in [Mode::Rod, Mode::MinDistance, Mode::MaxDistance] {
+            let joint = Joint::Distance {
+                a: 0,
+                b: 1,
+                length: 1.5,
+                mode,
+            };
+            assert_eq!(restore(joint, &b), Some(joint));
+            let offset =
+                Joint::distance_at(0, 1, Vec3::Y, Vec3::X + Vec3::Z, 1.5, mode, &b).unwrap();
+            assert_eq!(restore(offset, &b), Some(offset));
+        }
+        for joint in [
+            Joint::spherical(0, 1, Vec3::X, &b).unwrap(),
+            Joint::revolute(0, 1, Vec3::Y, Vec3::Z, &b).unwrap(),
+            Joint::weld(0, 1, &b).unwrap(),
+            Joint::prismatic(0, 1, Vec3::X, Vec3::Y, &b).unwrap(),
+            Joint::Guide {
+                body: 1,
+                origin: Vec3::Z,
+                axis: Vec3::Y * 2.0,
+            },
+            Joint::Drive(Drive::rotation(0, 1, Vec3::X, 2.0, Some(4.0), &b).unwrap()),
+        ] {
+            assert_eq!(restore(joint, &b), Some(joint));
+        }
+    }
+
+    #[test]
+    fn preserves_slide_options_universal_and_revolute_spherical() {
+        let b = bodies();
+        let point = Vec3::Y * 0.25;
+        // The second body is rotated around Y, so these two perpendicular
+        // world axes have a nonzero dot product in their respective local frames.
+        for joint in [
+            Joint::universal(0, 1, point, Vec3::X, Vec3::Z, &b).unwrap(),
+            Joint::point_line(0, 1, point, Vec3::X, &b).unwrap(),
+            Joint::point_plane(0, 1, point, Vec3::X, &b).unwrap(),
+            Joint::cylindrical(0, 1, point, Vec3::X, &b).unwrap(),
+            Joint::planar(0, 1, point, Vec3::X, &b).unwrap(),
+            Joint::revolute_spherical(0, 1, point, Vec3::X, Vec3::ZERO, &b).unwrap(),
+        ] {
+            assert_eq!(restore(joint, &b), Some(joint));
+        }
+    }
+
+    #[test]
+    fn lock_revolute_preserves_and_validates_each_local_marker() {
+        let b = bodies();
+        let joint = |marker_a, marker_b| Joint::Anchored {
+            a: 0,
+            b: 1,
+            local_a: Vec3::X + Vec3::Y,
+            local_b: Vec3::Y,
+            rotation: Rotation::LockRevolute { marker_a, marker_b },
+        };
+        // Distinct local orientations, including the sign of the first
+        // quaternion, must survive without reconstructing a frame from Z.
+        let a = Quat::new(-0.5, 0.5, -0.5, 0.5);
+        let other = Quat::from_axis_angle(Vec3::X + Vec3::Z, 0.73);
+        let valid = joint(a, other);
+        assert_eq!(restore(valid, &b), Some(valid));
+        for bad in [
+            Quat::new(0., 0., 0., 0.),
+            Quat::new(1., 0.1, 0., 0.),
+            Quat::new(1., 0., f64::NAN, 0.),
+        ] {
+            assert!(restore(joint(bad, other), &b).is_none());
+            assert!(restore(joint(a, bad), &b).is_none());
+        }
+    }
+
+    #[test]
+    fn revolute_prismatic_rejects_corrupt_local_axes() {
+        let b = bodies();
+        let mut joint = Joint::revolute_prismatic(0, 1, Vec3::Y, Vec3::Z, Vec3::X, &b).unwrap();
+        assert_eq!(restore(joint, &b), Some(joint));
+        if let Joint::RevolutePrismatic { hinge_a, .. } = &mut joint {
+            *hinge_a = Vec3::Z;
+        }
+        assert_eq!(restore(joint, &b), None);
+        if let Joint::RevolutePrismatic {
+            hinge_a, hinge_b, ..
+        } = &mut joint
+        {
+            *hinge_a = Vec3::X;
+            *hinge_b = Vec3::ZERO;
+        }
+        assert_eq!(restore(joint, &b), None);
+    }
+
+    #[test]
+    fn screw_preserves_local_frames_and_handedness() {
+        let b = bodies();
+        for lead in [0.012, -0.012] {
+            let joint = Joint::screw(0, 1, Vec3::Y * 0.25, Vec3::X + Vec3::Z, lead, &b).unwrap();
+            assert_eq!(restore(joint, &b), Some(joint));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_screw_frames_and_leads() {
+        let b = bodies();
+        let screw = |axis_a, relative, lead| Joint::Screw {
+            a: 0,
+            b: 1,
+            local_a: Vec3::ZERO,
+            local_b: Vec3::X,
+            axis_a,
+            relative,
+            lead,
+        };
+        for lead in [
+            0.,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            assert_eq!(restore(screw(Vec3::Z, Quat::IDENTITY, lead), &b), None);
+        }
+        assert_eq!(restore(screw(Vec3::ZERO, Quat::IDENTITY, 1.), &b), None);
+        assert_eq!(
+            restore(screw(Vec3::X, Quat::new(2., 0., 0., 0.), -1.), &b),
+            None
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_new_axes_and_link_lengths() {
+        let bodies = bodies();
+        for (axis_a, axis_b) in [(Vec3::ZERO, Vec3::Y), (Vec3::X, Vec3::Y * 2.)] {
+            let universal = Joint::Anchored {
+                a: 0,
+                b: 1,
+                local_a: Vec3::ZERO,
+                local_b: Vec3::X,
+                rotation: Rotation::Universal { axis_a, axis_b },
+            };
+            let slide = Joint::Slide {
+                a: 0,
+                b: 1,
+                local_a: Vec3::ZERO,
+                local_b: Vec3::X,
+                axis_a,
+                axis_b: Some(axis_b),
+                plane: true,
+            };
+            assert!(restore(universal, &bodies).is_none());
+            assert!(restore(slide, &bodies).is_none());
+        }
+        for (axis_a, length) in [
+            (Vec3::ZERO, 1.),
+            (Vec3::X, 0.),
+            (Vec3::X, -1.),
+            (Vec3::X, f64::from_bits(1)),
+        ] {
+            let joint = Joint::RevoluteSpherical {
+                a: 0,
+                b: 1,
+                local_a: Vec3::ZERO,
+                local_b: Vec3::X,
+                axis_a,
+                length,
+            };
+            assert!(restore(joint, &bodies).is_none());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_joint_parameters() {
+        let b = bodies();
+        for invalid in [
+            Joint::Distance {
+                a: 0,
+                b: 1,
+                length: 0.0,
+                mode: Mode::Rod,
+            },
+            Joint::Distance {
+                a: 1,
+                b: 1,
+                length: 1.0,
+                mode: Mode::Rod,
+            },
+            Joint::Guide {
+                body: 2,
+                origin: Vec3::ZERO,
+                axis: Vec3::Y,
+            },
+            Joint::Guide {
+                body: 1,
+                origin: Vec3::ZERO,
+                axis: Vec3::ZERO,
+            },
+            Joint::Anchored {
+                a: 0,
+                b: 1,
+                local_a: Vec3::ZERO,
+                local_b: Vec3::X,
+                rotation: Rotation::Locked(Quat::new(2.0, 0.0, 0.0, 0.0)),
+            },
+            Joint::Anchored {
+                a: 0,
+                b: 1,
+                local_a: Vec3::ZERO,
+                local_b: Vec3::X,
+                rotation: Rotation::Hinge {
+                    axis_a: Vec3::ZERO,
+                    axis_b: Vec3::Y,
+                },
+            },
+        ] {
+            assert_eq!(restore(invalid, &b), None);
+        }
+    }
+
+    #[test]
+    fn distance_checkpoint_preserves_legacy_layout_and_rejects_bad_anchor_mode() {
+        let mut legacy = Writer::new(*b"TEST");
+        legacy.u8(0).unwrap();
+        legacy.usize(0).unwrap();
+        legacy.usize(1).unwrap();
+        legacy.f64(2.).unwrap();
+        legacy.u8(1).unwrap();
+        let mut current = Writer::new(*b"TEST");
+        Joint::Distance {
+            a: 0,
+            b: 1,
+            length: 2.,
+            mode: Mode::MaxDistance,
+        }
+        .write(&mut current)
+        .unwrap();
+        assert_eq!(legacy.finish(), current.finish());
+
+        let mut malformed = Writer::new(*b"TEST");
+        malformed.u8(8).unwrap();
+        malformed.usize(0).unwrap();
+        malformed.usize(1).unwrap();
+        malformed.vec3(Vec3::Y).unwrap();
+        malformed.vec3(Vec3::Z).unwrap();
+        malformed.f64(2.).unwrap();
+        malformed.u8(3).unwrap();
+        let bytes = malformed.finish();
+        let mut reader = Reader::new(&bytes, *b"TEST").unwrap();
+        assert!(Joint::read(&mut reader, &bodies()).is_none());
+    }
+
+    #[test]
+    fn rejects_unknown_joint_tags_and_incomplete_rows() {
+        for tag in [0, 1, 2, 3, 4, 5, 6, 7, 8, 255] {
+            let mut writer = Writer::new(*b"TEST");
+            writer.u8(tag).unwrap();
+            let bytes = writer.finish();
+            let mut reader = Reader::new(&bytes, *b"TEST").unwrap();
+            assert_eq!(Joint::read(&mut reader, &bodies()), None);
+        }
+    }
+}

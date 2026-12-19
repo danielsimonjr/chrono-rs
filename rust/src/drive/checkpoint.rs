@@ -1,0 +1,483 @@
+//! Persist body-local motor frames directly. Reconstructing them with the
+//! world-space constructors would change their reference pose after motion.
+use super::{frames, Drive, Kind};
+use crate::{
+    archive::{Reader, Writer},
+    math::Vec3,
+    physics::Body,
+};
+
+fn unit_axis(r: &mut Reader<'_>) -> Option<Vec3> {
+    let axis = r.vec3()?;
+    ((axis.norm() - 1.0).abs() <= 1e-10).then_some(axis)
+}
+
+impl Drive {
+    pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
+        w.usize(self.a)?;
+        w.usize(self.b)?;
+        w.vec3(self.axis_a)?;
+        w.f64(self.speed)?;
+        w.bool(self.limit.is_some())?;
+        if let Some(limit) = self.limit {
+            w.f64(limit)?;
+        }
+        match self.kind {
+            Kind::Rotation => w.u8(0),
+            Kind::Brake {
+                max_torque,
+                modulation,
+                can_lock,
+            } => {
+                w.u8(5)?;
+                w.f64(max_torque)?;
+                w.f64(modulation)?;
+                w.bool(can_lock)
+            }
+            Kind::Linear { local_b } => {
+                w.u8(1)?;
+                w.vec3(local_b)
+            }
+            Kind::Steering {
+                neutral,
+                travel,
+                input,
+            } => {
+                w.u8(6)?;
+                w.vec3(neutral)?;
+                w.f64(travel)?;
+                w.f64(input)
+            }
+            Kind::AngularSteering {
+                neutral,
+                travel,
+                input,
+            } => {
+                w.u8(7)?;
+                w.quat(neutral)?;
+                w.f64(travel)?;
+                w.f64(input)
+            }
+            Kind::Gear { axis_b, ratio } => {
+                w.u8(2)?;
+                w.vec3(axis_b)?;
+                w.f64(ratio)
+            }
+            Kind::RackPinion {
+                axis_b,
+                radius,
+                pressure,
+                helix,
+            } => {
+                let angled = pressure != 0.0 || helix != 0.0;
+                w.u8(if angled { 4 } else { 3 })?;
+                w.vec3(axis_b)?;
+                w.f64(radius)?;
+                if angled {
+                    w.f64(pressure)?;
+                    w.f64(helix)?;
+                }
+                Some(())
+            }
+        }
+    }
+
+    pub(crate) fn read(r: &mut Reader<'_>, bodies: &[Body]) -> Option<Self> {
+        let a = r.usize()?;
+        let b = r.usize()?;
+        frames(a, b, bodies)?;
+        let axis_a = unit_axis(r)?;
+        let speed = r.f64()?;
+        let limit = if r.bool()? {
+            let value = r.f64()?;
+            if value < 0.0 {
+                return None;
+            }
+            Some(value)
+        } else {
+            None
+        };
+        let kind = match r.u8()? {
+            0 => Kind::Rotation,
+            1 => Kind::Linear { local_b: r.vec3()? },
+            2 if speed == 0.0 && limit.is_none() => {
+                let axis_b = unit_axis(r)?;
+                let ratio = r.f64()?;
+                if ratio == 0.0 {
+                    return None;
+                }
+                Kind::Gear { axis_b, ratio }
+            }
+            tag @ (3 | 4) if speed == 0.0 && limit.is_none() => {
+                let axis_b = unit_axis(r)?;
+                let radius = r.f64()?;
+                if radius <= 0.0 {
+                    return None;
+                }
+                let (pressure, helix) = if tag == 4 {
+                    let pressure = r.f64()?;
+                    let helix = r.f64()?;
+                    if (pressure == 0.0 && helix == 0.0)
+                        || !super::rack::valid_angles(pressure, helix)
+                    {
+                        return None;
+                    }
+                    (pressure, helix)
+                } else {
+                    (0.0, 0.0)
+                };
+                Kind::RackPinion {
+                    axis_b,
+                    radius,
+                    pressure,
+                    helix,
+                }
+            }
+            5 if speed == 0. && limit.is_none() => {
+                let max_torque = r.f64()?;
+                let modulation = r.f64()?;
+                if max_torque <= 0. || !(0.0..=1.).contains(&modulation) {
+                    return None;
+                }
+                Kind::Brake {
+                    max_torque,
+                    modulation,
+                    can_lock: r.bool()?,
+                }
+            }
+            6 if speed == 0. && limit.is_none() => {
+                let neutral = r.vec3()?;
+                let travel = r.f64()?;
+                let input = r.f64()?;
+                if travel == 0. || !(-1.0..=1.).contains(&input) {
+                    return None;
+                }
+                Kind::Steering {
+                    neutral,
+                    travel,
+                    input,
+                }
+            }
+            7 if speed == 0. && limit.is_none() => {
+                let neutral = r.quat()?;
+                let travel = r.f64()?;
+                let input = r.f64()?;
+                if (neutral.norm() - 1.).abs() > 1e-10
+                    || travel == 0.
+                    || travel.abs() >= std::f64::consts::PI
+                    || !(-1.0..=1.).contains(&input)
+                {
+                    return None;
+                }
+                Kind::AngularSteering {
+                    neutral,
+                    travel,
+                    input,
+                }
+            }
+            _ => return None,
+        };
+        Some(Self {
+            a,
+            b,
+            axis_a,
+            speed,
+            limit,
+            kind,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+
+    fn restore(drive: Drive, bodies: &[Body]) -> Option<Drive> {
+        let mut writer = Writer::new(*b"TEST");
+        drive.write(&mut writer)?;
+        let bytes = writer.finish();
+        let mut reader = Reader::new(&bytes, *b"TEST")?;
+        let restored = Drive::read(&mut reader, bodies)?;
+        reader.done().then_some(restored)
+    }
+
+    #[test]
+    fn local_motor_data_survives_motion() {
+        let mut bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, Vec3::Y).unwrap(),
+        ];
+        bodies[0].orientation = Quat::from_axis_angle(Vec3::Y, 0.4);
+        let drives = [
+            Drive::rotation(0, 1, Vec3::Z, -3.0, Some(4.0), &bodies).unwrap(),
+            Drive::linear(1, 0, Vec3::X, Vec3::Y, 1.0, None, &bodies).unwrap(),
+            Drive::gear(0, 1, Vec3::X, Vec3::Z, -2.0, &bodies).unwrap(),
+        ];
+        bodies[0].orientation = Quat::IDENTITY;
+        bodies[1].position = Vec3::Z;
+        for drive in drives {
+            assert_eq!(restore(drive, &bodies), Some(drive));
+        }
+    }
+
+    #[test]
+    fn rack_pinion_preserves_local_axes_and_requires_positive_radius() {
+        let mut bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, -Vec3::Y).unwrap(),
+        ];
+        bodies[0].orientation = Quat::from_axis_angle(Vec3::Y, 0.4);
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::Z, 0.2);
+        let drive = Drive::rack_pinion(0, 1, Vec3::Z, Vec3::X, 0.25, &bodies).unwrap();
+        bodies[0].orientation = Quat::IDENTITY;
+        bodies[1].position += Vec3::X;
+        bodies[1].orientation = Quat::IDENTITY;
+        assert_eq!(restore(drive, &bodies), Some(drive));
+
+        let rack = |axis_b, radius| Drive {
+            kind: Kind::RackPinion {
+                axis_b,
+                radius,
+                pressure: 0.0,
+                helix: 0.0,
+            },
+            ..drive
+        };
+        for invalid in [
+            Drive {
+                speed: 1.0,
+                ..drive
+            },
+            Drive {
+                limit: Some(0.0),
+                ..drive
+            },
+            rack(Vec3::ZERO, 1.0),
+            rack(Vec3::X * 2.0, 1.0),
+            rack(Vec3::X, 0.0),
+            rack(Vec3::X, -1.0),
+            rack(Vec3::X, f64::NAN),
+            rack(Vec3::X, f64::INFINITY),
+        ] {
+            assert_eq!(restore(invalid, &bodies), None);
+        }
+    }
+
+    // Build an independent record so the original tag and byte layout are tested.
+    fn rack_record(angles: Option<(f64, f64)>) -> Vec<u8> {
+        let mut w = Writer::new(*b"TEST");
+        w.usize(0).unwrap();
+        w.usize(1).unwrap();
+        w.vec3(Vec3::Z).unwrap();
+        w.f64(0.0).unwrap();
+        w.bool(false).unwrap();
+        w.u8(if angles.is_some() { 4 } else { 3 }).unwrap();
+        w.vec3(Vec3::X).unwrap();
+        w.f64(0.25).unwrap();
+        if let Some((pressure, helix)) = angles {
+            w.f64(pressure).unwrap();
+            w.f64(helix).unwrap();
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn rack_angles_preserve_legacy_layout_and_reject_invalid_records() {
+        use std::f64::consts::FRAC_PI_2;
+        let bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, -Vec3::Y).unwrap(),
+        ];
+        let rack = Drive::rack_pinion(0, 1, Vec3::Z, Vec3::X, 0.25, &bodies).unwrap();
+        for angles in [None, Some((0.25, 0.0)), Some((0.0, -0.1)), Some((0.4, 0.2))] {
+            let (pressure, helix) = angles.unwrap_or_default();
+            let drive = rack.with_rack_angles(pressure, helix).unwrap();
+            let mut w = Writer::new(*b"TEST");
+            drive.write(&mut w).unwrap();
+            assert_eq!(w.finish(), rack_record(angles));
+            assert_eq!(restore(drive, &bodies), Some(drive));
+        }
+        for angles in [
+            (0.0, 0.0),
+            (-0.1, 0.0),
+            (FRAC_PI_2, 0.0),
+            (0.0, FRAC_PI_2),
+            (0.0, -FRAC_PI_2),
+        ] {
+            let bytes = rack_record(Some(angles));
+            let mut r = Reader::new(&bytes, *b"TEST").unwrap();
+            assert_eq!(Drive::read(&mut r, &bodies), None);
+        }
+    }
+
+    #[test]
+    fn brake_records_validate_commands_and_motor_fields() {
+        let bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::Y).unwrap(),
+        ];
+        let mut brake = Drive::brake(0, 1, Vec3::X, 500., true, &bodies).unwrap();
+        assert!(brake.set_braking(1.));
+        assert!(!brake.set_speed(0.));
+        assert_eq!(restore(brake, &bodies), Some(brake));
+        let kind = |max_torque, modulation| Kind::Brake {
+            max_torque,
+            modulation,
+            can_lock: true,
+        };
+        for invalid in [
+            Drive { speed: 1., ..brake },
+            Drive {
+                limit: Some(1.),
+                ..brake
+            },
+            Drive {
+                kind: kind(0., 1.),
+                ..brake
+            },
+            Drive {
+                kind: kind(1., -0.1),
+                ..brake
+            },
+            Drive {
+                kind: kind(1., 1.1),
+                ..brake
+            },
+        ] {
+            assert!(restore(invalid, &bodies).is_none());
+        }
+    }
+
+    #[test]
+    fn steering_preserves_neutral_and_rejects_invalid_commands() {
+        let mut bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::X).unwrap(),
+        ];
+        let mut drive = Drive::steering(0, 1, Vec3::Y, -0.25, &bodies).unwrap();
+        assert!(drive.set_steering(-1.));
+        bodies[1].position += 0.125 * Vec3::Y;
+        let copy = restore(drive, &bodies).unwrap();
+        assert_eq!(drive, copy);
+        let state = copy.steering_state(&bodies).unwrap();
+        assert_eq!(state.target, 0.25);
+        assert_eq!(state.displacement, 0.125);
+        let kind = |travel, input| Kind::Steering {
+            neutral: Vec3::X,
+            travel,
+            input,
+        };
+        for invalid in [
+            Drive { speed: 1., ..drive },
+            Drive {
+                limit: Some(0.),
+                ..drive
+            },
+            Drive {
+                kind: kind(0., 0.),
+                ..drive
+            },
+            Drive {
+                kind: kind(1., -1.1),
+                ..drive
+            },
+            Drive {
+                kind: kind(-1., 1.1),
+                ..drive
+            },
+        ] {
+            assert_eq!(restore(invalid, &bodies), None);
+        }
+    }
+
+    #[test]
+    fn pitman_restores_initial_orientation_and_validates_travel() {
+        let mut bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::Y).unwrap(),
+        ];
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::X, 0.3);
+        let mut arm = Drive::pitman(0, 1, Vec3::Z, -0.7, &bodies).unwrap();
+        assert!(arm.set_steering(0.5));
+        bodies[1].orientation = Quat::from_axis_angle(Vec3::Z, -0.2) * bodies[1].orientation;
+        let copy = restore(arm, &bodies).unwrap();
+        assert_eq!(copy, arm);
+        let state = copy.steering_state(&bodies).unwrap();
+        assert_eq!(state.target, -0.35);
+        assert!((state.displacement + 0.2).abs() < 1e-12);
+        let kind = |neutral, travel, input| Kind::AngularSteering {
+            neutral,
+            travel,
+            input,
+        };
+        for invalid in [
+            Drive { speed: 1., ..arm },
+            Drive {
+                limit: Some(0.),
+                ..arm
+            },
+            Drive {
+                kind: kind(Quat::new(2., 0., 0., 0.), 0.1, 0.),
+                ..arm
+            },
+            Drive {
+                kind: kind(Quat::IDENTITY, 0., 0.),
+                ..arm
+            },
+            Drive {
+                kind: kind(Quat::IDENTITY, std::f64::consts::PI, 0.),
+                ..arm
+            },
+            Drive {
+                kind: kind(Quat::IDENTITY, 0.1, 1.1),
+                ..arm
+            },
+        ] {
+            assert!(restore(invalid, &bodies).is_none());
+        }
+    }
+
+    #[test]
+    fn malformed_drive_records_are_rejected() {
+        let bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, Vec3::Y).unwrap(),
+        ];
+        let gear = Drive::gear(0, 1, Vec3::X, Vec3::Z, -2.0, &bodies).unwrap();
+        for invalid in [
+            Drive { a: 1, ..gear },
+            Drive { b: 2, ..gear },
+            Drive {
+                axis_a: Vec3::ZERO,
+                ..gear
+            },
+            Drive { speed: 1.0, ..gear },
+            Drive {
+                limit: Some(1.0),
+                ..gear
+            },
+            Drive {
+                limit: Some(-1.0),
+                kind: Kind::Rotation,
+                ..gear
+            },
+            Drive {
+                kind: Kind::Gear {
+                    axis_b: Vec3::X * 2.0,
+                    ratio: 1.0,
+                },
+                ..gear
+            },
+            Drive {
+                kind: Kind::Gear {
+                    axis_b: Vec3::Z,
+                    ratio: 0.0,
+                },
+                ..gear
+            },
+        ] {
+            assert_eq!(restore(invalid, &bodies), None);
+        }
+    }
+}

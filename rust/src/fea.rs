@@ -1,0 +1,412 @@
+//! Three-dimensional trusses and linear tetrahedra, following src/chrono/fea/ChElementBar.cpp.
+//! Bars carry axial tension and compression with stiffness-proportional damping.
+//! All quantities use SI units. No bending stiffness or rotational DOFs are present.
+
+use crate::math::Vec3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidNode,
+    InvalidBar,
+    InvalidTetra,
+    InvalidStep,
+    MasslessNode,
+    DegenerateBar,
+    NonFinite,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidNode => "unknown node",
+            Self::InvalidTetra => "unknown or invalid solid element",
+            Self::InvalidBar => "unknown bar or invalid bar properties",
+            Self::InvalidStep => "time must advance by a finite positive amount",
+            Self::MasslessNode => "a free node requires a connected element",
+            Self::DegenerateBar => "coincident endpoints have no axial direction",
+            Self::NonFinite => "non-finite mesh state or load",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Node {
+    pub reference: Vec3,
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// Persistent external force, excluding gravity.
+    pub load: Vec3,
+    pub fixed: bool,
+    /// Lumped contributions from all attached bars and tetrahedra.
+    pub mass: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BarState {
+    pub length: f64,
+    pub rest_length: f64,
+    /// Positive in tension, including the viscous force.
+    pub force: f64,
+    pub strain: f64,
+    /// Elastic stress, excluding damping.
+    pub stress: f64,
+    pub mass: f64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Bar {
+    pub(crate) a: usize,
+    pub(crate) b: usize,
+    pub(crate) rest: f64,
+    pub(crate) mass: f64,
+    pub(crate) young: f64,
+    pub(crate) stiffness: f64,
+    pub(crate) damping: f64,
+}
+
+impl Bar {
+    pub(crate) fn evaluate(&self, nodes: &[Node]) -> Result<(Vec3, BarState), Error> {
+        let a = &nodes[self.a];
+        let b = &nodes[self.b];
+        let delta = b.position - a.position;
+        let length = delta.norm();
+        if length == 0.0 {
+            return Err(Error::DegenerateBar);
+        }
+        let axis = delta / length;
+        let speed = axis.dot(b.velocity - a.velocity);
+        let extension = length - self.rest;
+        let strain = extension / self.rest;
+        let stress = self.young * strain;
+        let force = self.stiffness * extension + self.damping * speed;
+        if !force.is_finite() || !stress.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        Ok((
+            axis,
+            BarState {
+                length,
+                rest_length: self.rest,
+                force,
+                strain,
+                stress,
+                mass: self.mass,
+            },
+        ))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Solid {
+    pub ids: [usize; 4],
+    pub element: crate::tetra::Tetra,
+}
+
+impl Solid {
+    pub fn displacement(&self, nodes: &[Node]) -> [Vec3; 4] {
+        self.ids.map(|i| nodes[i].position - nodes[i].reference)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    pub gravity: Vec3,
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) solids: Vec<Solid>,
+    pub(crate) bars: Vec<Bar>,
+    pub(crate) time: f64,
+    forces: Vec<Vec3>,
+    next: Vec<Node>,
+}
+
+impl Mesh {
+    pub fn new(gravity: Vec3) -> Self {
+        Self {
+            gravity,
+            ..Self::default()
+        }
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    pub fn node(&self, id: usize) -> Option<&Node> {
+        self.nodes.get(id)
+    }
+
+    pub fn add_node(&mut self, position: Vec3, fixed: bool) -> Result<usize, Error> {
+        if !position.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let id = self.nodes.len();
+        self.nodes.push(Node {
+            reference: position,
+            position,
+            fixed,
+            velocity: Vec3::ZERO,
+            load: Vec3::ZERO,
+            mass: 0.0,
+        });
+        Ok(id)
+    }
+
+    /// Add a bar in the reference configuration. The Rayleigh damping
+    /// coefficient is in seconds, giving axial damping of damping * E * A / L.
+    pub fn add_bar(
+        &mut self,
+        a: usize,
+        b: usize,
+        area: f64,
+        density: f64,
+        young: f64,
+        damping: f64,
+    ) -> Result<usize, Error> {
+        let na = self.node(a).ok_or(Error::InvalidNode)?;
+        let nb = self.node(b).ok_or(Error::InvalidNode)?;
+        let rest = (nb.reference - na.reference).norm();
+        if rest == 0.0 {
+            return Err(Error::DegenerateBar);
+        }
+        let mass = rest * area * density;
+        let stiffness = area * young / rest;
+        let viscous = stiffness * damping;
+        if [area, density, young, stiffness, mass * 0.5]
+            .iter()
+            .any(|&x| x <= 0.0 || !x.is_finite())
+            || damping < 0.0
+            || !viscous.is_finite()
+        {
+            return Err(Error::InvalidBar);
+        }
+        if !(na.mass + mass * 0.5).is_finite() || !(nb.mass + mass * 0.5).is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let bar = Bar {
+            a,
+            b,
+            rest,
+            mass,
+            young,
+            stiffness,
+            damping: viscous,
+        };
+        bar.evaluate(&self.nodes)?;
+        let id = self.bars.len();
+        self.bars.push(bar);
+        self.nodes[a].mass += mass * 0.5;
+        self.nodes[b].mass += mass * 0.5;
+        Ok(id)
+    }
+
+    /// Add a four-node linear solid. Element IDs are independent of bar IDs.
+    pub fn add_tetra(
+        &mut self,
+        ids: [usize; 4],
+        density: f64,
+        young: f64,
+        poisson: f64,
+    ) -> Result<usize, Error> {
+        if ids.iter().any(|&i| i >= self.nodes.len()) {
+            return Err(Error::InvalidNode);
+        }
+        let element = crate::tetra::Tetra::new(
+            ids.map(|i| self.nodes[i].reference),
+            density,
+            young,
+            poisson,
+        )
+        .map_err(|_| Error::InvalidTetra)?;
+        let mass = element.nodal_mass();
+        if ids
+            .iter()
+            .any(|&i| !(self.nodes[i].mass + mass).is_finite())
+        {
+            return Err(Error::NonFinite);
+        }
+        for i in ids {
+            self.nodes[i].mass += mass;
+        }
+        let id = self.solids.len();
+        self.solids.push(Solid { ids, element });
+        Ok(id)
+    }
+
+    /// Small-strain Cauchy stress, ordered xx, yy, zz, xy, yz, xz.
+    pub fn tetra_stress(&self, id: usize) -> Result<[f64; 6], Error> {
+        let s = self.solids.get(id).ok_or(Error::InvalidTetra)?;
+        let stress = s.element.stress(s.displacement(&self.nodes));
+        if stress.iter().all(|v| v.is_finite()) {
+            Ok(stress)
+        } else {
+            Err(Error::NonFinite)
+        }
+    }
+
+    pub fn set_load(&mut self, id: usize, load: Vec3) -> Result<(), Error> {
+        if !load.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        self.nodes.get_mut(id).ok_or(Error::InvalidNode)?.load = load;
+        Ok(())
+    }
+
+    pub fn bar_state(&self, id: usize) -> Result<BarState, Error> {
+        let bar = self.bars.get(id).ok_or(Error::InvalidBar)?;
+        Ok(bar.evaluate(&self.nodes)?.1)
+    }
+
+    /// Element matrix k*K + r*R + m*M in global XYZ order for A then B.
+    /// Includes geometric stiffness from the elastic axial force.
+    pub fn krm(&self, id: usize, k: f64, r: f64, m: f64) -> Result<[[f64; 6]; 6], Error> {
+        let bar = self.bars.get(id).ok_or(Error::InvalidBar)?;
+        let (axis, state) = bar.evaluate(&self.nodes)?;
+        let dir = [axis.x, axis.y, axis.z];
+        let axial = k * bar.stiffness + r * bar.damping;
+        let transverse = k * bar.stiffness * (state.length - bar.rest) / state.length;
+        let mut h = [[0.0; 6]; 6];
+        for i in 0..3 {
+            for j in 0..3 {
+                let v = dir[i] * dir[j];
+                let diagonal = if i == j { 1.0 } else { 0.0 };
+                let term = axial * v + transverse * (diagonal - v);
+                let combined = term + m * (bar.mass * 0.5) * diagonal;
+                if !combined.is_finite() {
+                    return Err(Error::NonFinite);
+                }
+                h[i][j] = combined;
+                h[i + 3][j + 3] = combined;
+                h[i + 3][j] = -term;
+                h[i][j + 3] = -term;
+            }
+        }
+        Ok(h)
+    }
+
+    /// Semi-implicit Euler with explicit internal forces. Resolve the shortest
+    /// axial period and damping time scale with small steps. No state is
+    /// committed on failure.
+    pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        if !self.gravity.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        self.forces.clear();
+        self.forces.extend(self.nodes.iter().map(|n| n.load));
+        for bar in &self.bars {
+            let (axis, state) = bar.evaluate(&self.nodes)?;
+            let internal = axis * state.force;
+            self.forces[bar.a] += internal;
+            self.forces[bar.b] -= internal;
+        }
+        for solid in &self.solids {
+            let forces = solid
+                .element
+                .internal_forces(solid.displacement(&self.nodes));
+            for (id, force) in solid.ids.into_iter().zip(forces) {
+                self.forces[id] += force;
+            }
+        }
+        self.next.clone_from(&self.nodes);
+        for (node, &force) in self.next.iter_mut().zip(&self.forces) {
+            if node.fixed {
+                continue;
+            }
+            if node.mass == 0.0 {
+                return Err(Error::MasslessNode);
+            }
+            node.velocity += (self.gravity + force / node.mass) * dt;
+            node.position += node.velocity * dt;
+            if !node.position.is_finite() || !node.velocity.is_finite() {
+                return Err(Error::NonFinite);
+            }
+        }
+        for bar in &self.bars {
+            bar.evaluate(&self.next)?;
+        }
+        std::mem::swap(&mut self.nodes, &mut self.next);
+        self.time = time;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cantilever() -> Mesh {
+        let mut mesh = Mesh::default();
+        let base = mesh.add_node(Vec3::ZERO, true).unwrap();
+        let tip = mesh.add_node(Vec3::Y * 2.0, false).unwrap();
+        // Axial stiffness 100 N/m, damping 10 N s/m, mass 2 kg.
+        mesh.add_bar(base, tip, 0.5, 2.0, 400.0, 0.1).unwrap();
+        mesh
+    }
+
+    #[test]
+    fn axial_load_stress_and_tangent_matrix() {
+        let mut mesh = cantilever();
+        mesh.set_load(1, Vec3::Y * 10.0).unwrap();
+        mesh.step(0.1).unwrap();
+        let s = mesh.bar_state(0).unwrap();
+        assert!((s.strain - 0.05).abs() < 1e-12);
+        assert!((s.stress - 20.0).abs() < 1e-12);
+        assert!((s.force - 20.0).abs() < 1e-12);
+        let h = mesh.krm(0, 1.0, 2.0, 3.0).unwrap();
+        assert_eq!(h[1][1], 123.0);
+        assert_eq!(h[1][4], -120.0);
+        assert!((h[0][3] + 10.0 / 2.1).abs() < 1e-12);
+        assert_eq!(h[0][3], h[3][0]);
+    }
+
+    #[test]
+    fn damped_chain_settles_to_series_solution() {
+        let mut mesh = cantilever();
+        let id = mesh.add_node(Vec3::Y * 4.0, false).unwrap();
+        mesh.add_bar(1, id, 0.5, 2.0, 400.0, 0.1).unwrap();
+        assert_eq!(mesh.node(1).unwrap().mass, 2.0);
+        mesh.set_load(id, Vec3::Y * 10.0).unwrap();
+        for _ in 0..2500 {
+            mesh.step(0.01).unwrap();
+        }
+        assert_eq!(mesh.node(0).unwrap().position, Vec3::ZERO);
+        assert!((mesh.node(id).unwrap().position.y - 4.2).abs() < 1e-10);
+        assert!((mesh.bar_state(1).unwrap().force - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn uniform_acceleration_does_not_stretch_free_bar() {
+        let mut mesh = Mesh::new(-Vec3::Z * 10.0);
+        mesh.add_node(Vec3::ZERO, false).unwrap();
+        mesh.add_node(Vec3::X, false).unwrap();
+        mesh.add_bar(0, 1, 1.0, 1.0, 1.0, 0.0).unwrap();
+        mesh.step(0.1).unwrap();
+        assert_eq!(mesh.bar_state(0).unwrap().force, 0.0);
+        assert_eq!(mesh.node(0).unwrap().velocity, -Vec3::Z);
+    }
+
+    #[test]
+    fn invalid_topology_and_collapse_are_transactional() {
+        let mut mesh = cantilever();
+        assert_eq!(
+            mesh.add_bar(0, 0, 1.0, 1.0, 1.0, 0.0),
+            Err(Error::DegenerateBar)
+        );
+        assert_eq!(
+            mesh.add_bar(0, 1, 1.0, -1.0, 1.0, 0.0),
+            Err(Error::InvalidBar)
+        );
+        assert_eq!(mesh.node(1).unwrap().mass, 1.0);
+        mesh.set_load(1, -Vec3::Y * 2.0).unwrap();
+        assert_eq!(mesh.step(1.0), Err(Error::DegenerateBar));
+        assert_eq!(mesh.time(), 0.0);
+        assert_eq!(mesh.node(1).unwrap().velocity, Vec3::ZERO);
+        mesh.add_node(Vec3::X, false).unwrap();
+        assert_eq!(mesh.step(0.1), Err(Error::MasslessNode));
+    }
+}
