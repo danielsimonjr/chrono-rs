@@ -56,8 +56,8 @@ function nscParameters(material) {
     return args;
 }
 
-const smcModels = [null, "hooke", "hertz", "plainCoulomb"];
-const smcAdhesions = ["constant", "dmt"];
+const smcModels = [null, "hooke", "hertz", "plainCoulomb", "flores"];
+const smcAdhesions = ["constant", "dmt", "perko"];
 const meshContactModes = ["auto", "patch", "per-triangle"];
 
 function smcParameters(options) {

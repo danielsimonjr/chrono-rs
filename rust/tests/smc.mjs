@@ -54,7 +54,7 @@ const upper = { kn: 10240, kt: 2176, gn: 12, gt: 6, adhesion: 0.75, adhesionDmt:
     assert.deepEqual(world.smc(), { ...defaults, model: "hooke" });
     const active = world.checkpoint();
     assert.throws(() => world.setNsc(), RangeError);
-    for (const bad of [0, false, "hertz", [], { model: null }, { model: "Hooke" }, { adhesion: "perko" },
+    for (const bad of [0, false, "hertz", [], { model: null }, { model: "Hooke" }, { adhesion: "Perko" },
         { useMaterialProperties: 1 }, { oneStep: null }, { oneStep: 0 }, { kn: 1 }]) {
         assert.throws(() => world.setSmc(bad), RangeError);
     }
@@ -84,14 +84,17 @@ const upper = { kn: 10240, kt: 2176, gn: 12, gt: 6, adhesion: 0.75, adhesionDmt:
 {
     const { exports: wasm } = await WebAssembly.instantiate(module);
     const id = wasm.add_body(1, 0, 0, 0, false, 0.5);
-    const args = [3, 1, 0, 1, 0.25, 2, 0.125];
+    const values = n => [...new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, n)];
+    const previous = [3, 1, 0, 1, 0.25, 2, 0.125];
+    assert.equal(wasm.set_smc(...previous), 1);
+    assert.deepEqual(values(wasm.smc()), previous);
+    const args = [4, 1, 0, 2, 0.25, 2, 0.125];
     assert.equal(wasm.set_smc(...args), 1);
-    for (const [i, bad] of [4, 2, 2, 2, 0, Infinity, -1].entries()) {
+    for (const [i, bad] of [5, 2, 2, 3, 0, Infinity, -1].entries()) {
         const invalid = [...args];
         invalid[i] = bad;
         assert.equal(wasm.set_smc(...invalid), 0);
     }
-    const values = n => [...new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, n)];
     assert.deepEqual(values(wasm.smc()), args);
     assert.equal(wasm.set_smc_material(id, ...Object.values(lower)), 1);
     assert.equal(wasm.set_smc_material(id, 1, 2, 3, 4, 5, -1), 0);
@@ -110,6 +113,33 @@ function pair(world) {
     return b;
 }
 
+// Chrono's Flores and Perko selections use the Hooke and constant adhesion
+// branches respectively. Preserve the chosen names through checkpoints.
+for (const useMaterialProperties of [false, true]) {
+    for (const model of ["hooke", "hertz", "plainCoulomb", "flores"]) {
+        for (const adhesion of ["constant", "dmt", "perko"]) {
+            const world = await createSystem(module);
+            const b = pair(world);
+            const settings = { ...defaults, model, adhesion, useMaterialProperties, effectiveRadius: 9 / 16 };
+            world.setSmc(settings);
+            assert.deepEqual(world.smc(), settings);
+            assert.equal(world.hertz(), model === "hertz");
+            const saved = world.checkpoint();
+            const replay = await createSystem(module);
+            replay.restore(saved);
+            assert.deepEqual(replay.smc(), settings);
+            assert.deepEqual(replay.checkpoint(), saved);
+            world.setSmc({ ...settings,
+                model: model === "flores" ? "hooke" : model,
+                adhesion: adhesion === "perko" ? "constant" : adhesion });
+            world.step(dt);
+            replay.step(dt);
+            assert.deepEqual(replay.contactLoad(b), world.contactLoad(b));
+            assert.deepEqual(replay.state(b), world.state(b));
+        }
+    }
+}
+
 // Average coefficients 8192, 2048, 8 and 4. For Hooke with reduced mass
 // 1.5 kg this gives 128 + 3 N normal and 0.25 + 0.75 N tangential.
 // DMT uses the lesser multiplier (1) times the square root of the radius.
@@ -117,6 +147,7 @@ const scale = (9 / 16) * Math.sqrt(1 / 64);
 const coulomb = (128 + 8 * 0.25) * Math.sqrt(1 / 64);
 for (const [options, normal, tangent] of [
     [{ model: "hooke", slipThreshold: 0.125 }, 130.5, 1],
+    [{ model: "flores", adhesion: "perko", effectiveRadius: 9 / 16 }, 130.5, 1],
     [{ model: "hooke", oneStep: false }, 130.5, 0.75],
     [{ model: "hooke", slipThreshold: 0.126 }, 130.5, 0],
     [{ model: "hertz", adhesion: "dmt", effectiveRadius: 9 / 16 }, 131 * scale - 0.75, scale],

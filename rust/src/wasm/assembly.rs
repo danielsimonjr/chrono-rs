@@ -388,25 +388,28 @@ pub extern "C" fn set_smc(
     impact_velocity: f64,
     effective_radius: f64,
 ) -> bool {
-    if use_material_properties > 1 || one_step > 1 || adhesion > 1 {
+    if use_material_properties > 1 || one_step > 1 {
         return false;
     }
+    let adhesion = match adhesion {
+        0 => SmcAdhesion::Constant,
+        1 => SmcAdhesion::Dmt,
+        2 => SmcAdhesion::Perko,
+        _ => return false,
+    };
     let model = match model {
         0 => return WORLD.with_borrow_mut(|system| system.set_smc(None)),
         1 => SmcModel::Hooke,
         2 => SmcModel::Hertz,
         3 => SmcModel::PlainCoulomb,
+        4 => SmcModel::Flores,
         _ => return false,
     };
     let settings = Smc {
         model,
         use_material_properties: use_material_properties == 1,
         one_step: one_step == 1,
-        adhesion: if adhesion == 0 {
-            SmcAdhesion::Constant
-        } else {
-            SmcAdhesion::Dmt
-        },
+        adhesion,
         slip_threshold,
         impact_velocity,
         effective_radius: (effective_radius != 0.).then_some(effective_radius),
@@ -426,10 +429,15 @@ pub extern "C" fn smc() -> usize {
                     SmcModel::Hooke => 1.,
                     SmcModel::Hertz => 2.,
                     SmcModel::PlainCoulomb => 3.,
+                    SmcModel::Flores => 4.,
                 },
                 f64::from(s.use_material_properties),
                 f64::from(s.one_step),
-                f64::from(s.adhesion == SmcAdhesion::Dmt),
+                match s.adhesion {
+                    SmcAdhesion::Constant => 0.,
+                    SmcAdhesion::Dmt => 1.,
+                    SmcAdhesion::Perko => 2.,
+                },
                 s.slip_threshold,
                 s.impact_velocity,
                 s.effective_radius.unwrap_or(0.),

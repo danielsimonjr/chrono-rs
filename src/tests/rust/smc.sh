@@ -5,8 +5,9 @@
 #   bash src/tests/rust/smc.sh --host       # just the C++ and analytic checks
 #
 # The original mixed-precision material and contact algorithms run on the
-# CPU for Hooke, Hertz and PlainCoulomb. Cross material and explicit
-# coefficients with OneStep and None, Constant and DMT. Prescribe one
+# CPU for Hooke, Hertz, PlainCoulomb and Flores. Cross material and explicit
+# coefficients with None, OneStep and MultiStep, Constant, DMT and Perko.
+# Check the three upstream fallbacks against their canonical settings. Prescribe one
 # exact contact per case and compare forces and moments at both witnesses.
 # The second check runs each model with material properties and uses
 # the sequential COR test's two spheres in a scalar semi-implicit Euler
@@ -82,13 +83,14 @@ cpp+='struct ChSystemSMC {\n'+span(system,'    enum ContactForceModel {','    //
 cpp+=r"""
     double dt;
     int model=Hertz;
-    bool properties=true,one_step=true,dmt=false;
+    bool properties=true;
+    int displacement=OneStep,adhesion=Constant;
     double threshold=1e-4,impact=1;
     double GetStep()const{return dt;}
     bool UsingMaterialProperties()const{return properties;}
     ContactForceModel GetContactForceModel()const{return static_cast<ContactForceModel>(model);}
-    AdhesionForceModel GetAdhesionForceModel()const{return dmt?DMT:Constant;}
-    TangentialDisplacementModel GetTangentialDisplacementModel()const{return one_step?OneStep:None;}
+    AdhesionForceModel GetAdhesionForceModel()const{return static_cast<AdhesionForceModel>(adhesion);}
+    TangentialDisplacementModel GetTangentialDisplacementModel()const{return static_cast<TangentialDisplacementModel>(displacement);}
     double GetSlipVelocityThreshold()const{return threshold;}
     double GetCharacteristicImpactVelocity()const{return impact;}
 };
@@ -133,7 +135,7 @@ for marker in ['float y_modulus =', 'float p_ratio =', 'float s_frict =',
                'ChVector3d spos(', 'ChVector3d init_v(', 'double t_end =']:
     cpp+=span(test,marker,';')+';\n'
 cpp+=r"""
-    for(int model:{ChSystemSMC::Hooke,ChSystemSMC::Hertz,ChSystemSMC::PlainCoulomb})
+    for(int model:{ChSystemSMC::Hooke,ChSystemSMC::Hertz,ChSystemSMC::PlainCoulomb,ChSystemSMC::Flores})
     for(float cor:{0.f,.25f,.5f,.75f,1.f}){
         auto surface=std::make_shared<ChContactMaterialSMC>();
         surface->young_modulus=y_modulus;
@@ -165,7 +167,7 @@ int main(int argc,char**){
     double delta,radius;
     V n,pa,pb;
     ChContactMaterialCompositionStrategy strategy;
-    while(std::cin>>sys.dt>>sys.model>>sys.properties>>sys.one_step>>sys.dmt
+    while(std::cin>>sys.dt>>sys.model>>sys.properties>>sys.displacement>>sys.adhesion
                   >>sys.threshold>>sys.impact>>delta>>radius>>n>>pa>>pb){
         Body a,b;
         a.read(); b.read();
@@ -173,8 +175,29 @@ int main(int argc,char**){
         ChContactMaterialCompositeSMC mat(&strategy,a.mat,b.mat);
         auto va=a.velocity(pa),vb=b.velocity(pb);
         // ChBody::GetContactableMass returns GetMass even when fixed.
-        auto w=ChDefaultContactForceTorqueSMC{}.CalculateForceTorque(
-            sys,n,pa,pb,va,vb,mat,delta,radius,a.mass,b.mass,nullptr,nullptr);
+        auto calculate=[&](const ChSystemSMC& settings){
+            return ChDefaultContactForceTorqueSMC{}.CalculateForceTorque(
+                settings,n,pa,pb,va,vb,mat,delta,radius,a.mass,b.mass,nullptr,nullptr);
+        };
+        auto w=calculate(sys);
+        // Exercise the original enum branches, then independently verify
+        // each fallback on the same contact, including nonzero slip.
+        auto matches=[&](ChSystemSMC canonical){
+            auto expected=calculate(canonical);
+            return (w.force-expected.force).Length2()==0 && (w.torque-expected.torque).Length2()==0;
+        };
+        if(sys.model==ChSystemSMC::Flores){
+            auto other=sys; other.model=ChSystemSMC::Hooke;
+            if(!matches(other)) return 2;
+        }
+        if(sys.adhesion==ChSystemSMC::Perko){
+            auto other=sys; other.adhesion=ChSystemSMC::Constant;
+            if(!matches(other)) return 3;
+        }
+        if(sys.displacement==ChSystemSMC::MultiStep){
+            auto other=sys; other.displacement=ChSystemSMC::OneStep;
+            if(!matches(other)) return 4;
+        }
         auto v=vb-va;
         auto slip=(v-v.Dot(n)*n).Length();
         std::cout<<-w.force<<' '<<Vcross(pa-a.center,-w.force)<<' '
@@ -232,7 +255,8 @@ const materials=[
     [defaults,[9e5,.31,.86,.88,13587.7,11111.4,.3,2.1,10,8]],
     [[580000,.32,.52,.72,2e4,3e4,12.1,6.9,5,90],[2.7e6,.21,.65,.96,4e4,8e4,15.5,3,10,50]],
 ];
-const models=['hooke','hertz','plainCoulomb'];
+const models=['hooke','hertz','plainCoulomb','flores'];
+const fallbacks={flores:0,perko:0,multiStep:0};
 const maxima={},branches={clipped:0,threshold:0,atThreshold:0,capped:0,uncapped:0,frictionless:0,
     tension:0,tensionFriction:0,dampingOnly:0,coulomb:0};
 let failures=0,total=0;
@@ -263,7 +287,7 @@ function verifyLaw(c,values){
         }
     }else if(speed===0){
         const k=16/15*Math.sqrt(R)*E;
-        const elastic=model==='hooke'?k*(mass*impactVelocity**2/k)**.2:4/3*E*Math.sqrt((plain?1:R)*delta);
+        const elastic=(model==='hooke'||model==='flores')?k*(mass*impactVelocity**2/k)**.2:4/3*E*Math.sqrt((plain?1:R)*delta);
         check('elastic',Math.abs(push-elastic*delta),1e-10);
     }
     if(plain){
@@ -285,8 +309,10 @@ function verifyLaw(c,values){
 // Process each model configuration independently to bound the transcript size.
 for(const [code,model] of models.entries())
 for(const useMaterialProperties of [true,false])
-for(const oneStep of [true,false])
-for(const adhesion of ['constant','dmt']){
+for(const displacement of [0,1,2])
+for(const [law,adhesion] of ['constant','dmt','perko'].entries()){
+    // C++ MultiStep currently has exactly the OneStep displacement law.
+    const oneStep=displacement!==0;
     const input=[],cases=[];
     for(const kind of ['spheres','capsule','box','cylinder','meshes'])
     for(const [ma,mb,fix,delta,dt,slipThreshold,impactVelocity,effectiveRadius] of [
@@ -308,7 +334,7 @@ for(const adhesion of ['constant','dmt']){
             return {shape,mass,position,material,fixed,v,w};
         };
         const bodies=[body(a,ma,zero,0,sa),body(b,mb,positionB,1,sb)];
-        input.push([dt,code,+useMaterialProperties,+oneStep,+(adhesion==='dmt'),slipThreshold,impactVelocity,
+        input.push([dt,code,+useMaterialProperties,displacement,law,slipThreshold,impactVelocity,
             delta,effectiveRadius??radius,...normal,...pa,...pb,...bodies.flatMap(o=>[
                 o.mass,...o.position,...o.v,...o.w,...o.material,
             ])].join(' '));
@@ -317,6 +343,9 @@ for(const adhesion of ['constant','dmt']){
     const rows=execFileSync(exe,{input:input.join('\n')+'\n',encoding:'utf8',maxBuffer:8*1024*1024}).trim().split('\n');
     assert.equal(rows.length,cases.length);
     total+=cases.length;
+    if(model==='flores') fallbacks.flores+=cases.length;
+    if(adhesion==='perko') fallbacks.perko+=cases.length;
+    if(displacement===2) fallbacks.multiStep+=cases.length;
     for(const [i,c] of cases.entries()){
         const {kind,bodies,delta,dt,speed,slide,radius,pa,pb,settings}=c;
         const values=rows[i].split(' ').map(Number);
@@ -407,6 +436,6 @@ for(const restitution of [0,.25,.5,.75,1]){
     rebound.push({model,input:restitution,cpp:speed,wasm:measured,loaded,clipped,peak});
 }
 assert.equal(cursor,trajectory.length);
-console.log(world?'Wasm vs ChContactSMC':'ChContactSMC only',{cases:total,branches,impactSteps:cursor,rebound,maxima,failures});
+console.log(world?'Wasm vs ChContactSMC':'ChContactSMC only',{cases:total,fallbacks,branches,impactSteps:cursor,rebound,maxima,failures});
 assert.equal(failures,0);
 JS

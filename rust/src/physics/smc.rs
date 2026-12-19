@@ -48,6 +48,8 @@ pub enum SmcModel {
     Hooke,
     Hertz,
     PlainCoulomb,
+    /// ChContactSMC currently evaluates Flores with the Hooke law.
+    Flores,
 }
 
 /// Attraction applied to penetrating contacts after clamping repulsion.
@@ -55,6 +57,8 @@ pub enum SmcModel {
 pub enum SmcAdhesion {
     Constant,
     Dmt,
+    /// ChContactSMC currently evaluates Perko with constant adhesion.
+    Perko,
 }
 
 /// ChSystemSMC settings for all rigid contacts.
@@ -165,7 +169,7 @@ fn coefficients(
         let (x, y) = (a.smc_material, b.smc_material);
         let mean = |u: f64, v: f64| f64::from((u as f32 + v as f32) / 2.);
         let (k, g) = match settings.model {
-            SmcModel::Hooke => (1., mass),
+            SmcModel::Hooke | SmcModel::Flores => (1., mass),
             SmcModel::Hertz => {
                 let scale = radius * overlap.sqrt();
                 (scale, scale * mass)
@@ -206,7 +210,7 @@ fn coefficients(
         f64::from(f64::from(restitution).ln() as f32)
     };
 
-    if settings.model == SmcModel::Hooke {
+    if matches!(settings.model, SmcModel::Hooke | SmcModel::Flores) {
         let base = (16. / 15.) * radius.sqrt() * f64::from(young);
         let log = log.min((1. - f64::EPSILON).ln());
         let kn = base * (mass * settings.impact_velocity.powi(2) / base).powf(0.2);
@@ -266,7 +270,7 @@ pub(super) fn force(
     }
     let (x, y) = (a.smc_material, b.smc_material);
     let adhesion = match settings.adhesion {
-        SmcAdhesion::Constant => f64::from(x.adhesion.min(y.adhesion) as f32),
+        SmcAdhesion::Constant | SmcAdhesion::Perko => f64::from(x.adhesion.min(y.adhesion) as f32),
         SmcAdhesion::Dmt => f64::from(x.adhesion_dmt.min(y.adhesion_dmt) as f32) * radius.sqrt(),
     };
     let normal = load.max(0.) - adhesion;

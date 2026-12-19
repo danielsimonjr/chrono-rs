@@ -42,12 +42,14 @@ fn write_smc(w: &mut Writer, settings: Smc) -> Option<()> {
         SmcModel::Hooke => 0,
         SmcModel::Hertz => 1,
         SmcModel::PlainCoulomb => 2,
+        SmcModel::Flores => 3,
     })?;
     w.bool(settings.use_material_properties)?;
     w.bool(settings.one_step)?;
     w.u8(match settings.adhesion {
         SmcAdhesion::Constant => 0,
         SmcAdhesion::Dmt => 1,
+        SmcAdhesion::Perko => 2,
     })?;
     w.f64(settings.slip_threshold)?;
     w.f64(settings.impact_velocity)?;
@@ -64,6 +66,7 @@ fn read_smc(r: &mut Reader<'_>) -> Option<Smc> {
             0 => SmcModel::Hooke,
             1 => SmcModel::Hertz,
             2 => SmcModel::PlainCoulomb,
+            3 => SmcModel::Flores,
             _ => return None,
         },
         use_material_properties: r.bool()?,
@@ -71,6 +74,7 @@ fn read_smc(r: &mut Reader<'_>) -> Option<Smc> {
         adhesion: match r.u8()? {
             0 => SmcAdhesion::Constant,
             1 => SmcAdhesion::Dmt,
+            2 => SmcAdhesion::Perko,
             _ => return None,
         },
         slip_threshold: r.f64()?,
@@ -2001,13 +2005,39 @@ mod tests {
             w.finish()
         };
         let hooke = [0, 1, 1, 0];
-        assert!(System::from_checkpoint(&record(false, hooke, 1e-4, None)).is_some());
+        // Check wire codes directly. Use a nondefault threshold so that
+        // Hertz with constant adhesion also belongs in SM01.
+        for (model_id, model) in [
+            (0, SmcModel::Hooke),
+            (1, SmcModel::Hertz),
+            (2, SmcModel::PlainCoulomb),
+            (3, SmcModel::Flores),
+        ] {
+            for (adhesion_id, adhesion) in [
+                (0, SmcAdhesion::Constant),
+                (1, SmcAdhesion::Dmt),
+                (2, SmcAdhesion::Perko),
+            ] {
+                let bytes = record(false, [model_id, 1, 1, adhesion_id], 0.001, None);
+                let restored = System::from_checkpoint(&bytes).unwrap();
+                assert_eq!(
+                    restored.smc,
+                    Some(Smc {
+                        model,
+                        adhesion,
+                        slip_threshold: 0.001,
+                        ..Smc::default()
+                    })
+                );
+                assert_eq!(restored.checkpoint().unwrap(), bytes);
+            }
+        }
         for bytes in [
             record(true, hooke, 1e-4, None),
             record(false, [1, 1, 1, 0], 1e-4, None), // Hertz defaults belong in HZ01
-            record(false, [3, 1, 1, 0], 1e-4, None),
+            record(false, [4, 1, 1, 0], 1e-4, None),
             record(false, [0, 2, 1, 0], 1e-4, None),
-            record(false, [0, 1, 1, 2], 1e-4, None),
+            record(false, [0, 1, 1, 3], 1e-4, None),
             record(false, hooke, 0., None),
             record(false, hooke, 1e-4, Some(-1.)),
         ] {

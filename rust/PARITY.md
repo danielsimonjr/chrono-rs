@@ -121,7 +121,9 @@ The original force law clips the tensile part of the damping force on unloading.
 
 ## Smooth contact and full-system comparisons
 
-Run `bash src/tests/rust/smc.sh dist-runtime` to compare 24 combinations of Hooke, Hertz and PlainCoulomb with material or explicit coefficients, tangential displacement settings and constant or DMT adhesion. The 100,800 prescribed contacts differed by at most 1.83 × 10⁻¹² N. The scalar impact comparison covers another 250,005 steps.
+Run `bash src/tests/rust/smc.sh dist-runtime` to compare 72 combinations of four force models, material or explicit coefficients, three tangential displacement choices and three adhesion choices. The 302,400 prescribed contacts differed by at most 1.83 × 10⁻¹² N in force and 4.56 × 10⁻¹³ N m in torque. The scalar impact comparison covers another 333,340 steps.
+
+The C++ reference explicitly verifies the fallbacks in `ChContactSMC.cpp`. Flores matches Hooke in 75,600 cases, Perko matches constant adhesion in 100,800 cases and MultiStep matches OneStep in 100,800 cases. Rust and Wasm preserve the Flores and Perko selections in checkpoints. Use `oneStep: true` for either C++ displacement choice. The port does not retain a separate MultiStep identifier or friction history.
 
 For full simulations, use a Linux shared-library CMake build of the original Chrono_core with Bullet's default single precision. From the checkout run the following with separate output directories.
 
@@ -230,4 +232,12 @@ In the box and cylinder tests, every count difference away from the exact cutoff
 
 - All 1,604 samples matched ChSystemSMC in contact count and effective radius. The first vertical force was 3.99938 N on the face and 7.99876 N over the diagonal. Native Rust and Wasm produced identical vertical forces.
 - With single-precision Bullet, maximum errors were below 0.000169 N in force, 1.98 × 10⁻⁸ m in depth, 5.72 × 10⁻⁹ m in height and 4.83 × 10⁻⁷ m/s in vertical velocity. Replaying the C++ depth and incoming speed reduced the maximum force difference to 3.56 × 10⁻¹⁵ N.
-- This checks sustained normal loading. Sliding across seams, rolling and double-precision Bullet remain unverified in this comparison.
+- This checks sustained normal loading. The next comparison covers tangential motion. Both tests used single-precision Bullet.
+
+### Sliding and rolling across a mesh seam
+
+Run `bash src/tests/rust/smc-mesh-slide.sh build out/mesh-slide dist-runtime` to compare a sphere crossing a diagonal seam with initial speeds of 1.25 m/s and either 0 or 5 rad/s. Each trial uses Hertz contact, independent triangles and 400 steps of 1 ms. Both insertion orders are tested.
+
+- Contact counts matched ChSystemSMC at all 1,600 steps. Two triangles supported the sphere for 188 steps per initially sliding trial and 128 per initially rolling trial. Native Rust and Wasm agreed on force components within 4.87 × 10⁻¹³ N.
+- Maximum component differences against C++ were below 0.00347 N in force, 1.34 × 10⁻⁷ m in position, 2.05 × 10⁻⁶ m/s in velocity and 3.05 × 10⁻⁶ rad/s in spin. Depth agreed within 7.23 × 10⁻⁸ m.
+- `ChContactContainer::SumAllContactForces` uses the updated body center when queried after stepping. Rust accumulates moments at the start of the step. Translating the C++ torque to the starting center reduced the maximum difference from 0.04121 N m to below 2.70 × 10⁻⁵ N m. Both CSVs retain the original torque readings.
