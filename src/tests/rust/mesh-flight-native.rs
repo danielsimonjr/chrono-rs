@@ -1,6 +1,6 @@
 // Run beside flight.csv from mesh-flight.sh, or pass the CSV path.
-// Append --friction for mu=0.5, --slide for mu=1/32, or --seam for
-// the frictionless two-triangle floor with up to two recorded contacts.
+// Append --slide for mu=1/32 or --friction for mu=0.5 on the single triangle.
+// For the two-triangle floor use --seam (mu=0), --seam-slide or --seam-friction.
 // Write native-free.csv and native-step.csv with the same schema as the input.
 use chrono_rs::{
     geometry::CollisionMesh,
@@ -135,6 +135,8 @@ fn main() -> std::io::Result<()> {
         Some("--friction") => (0.5, false),
         Some("--slide") => (1. / 32., false),
         Some("--seam") => (0., true),
+        Some("--seam-slide") => (1. / 32., true),
+        Some("--seam-friction") => (0.5, true),
         _ => (0., false),
     };
     if friction > 0. || seam {
@@ -143,7 +145,7 @@ fn main() -> std::io::Result<()> {
     let path = match args.as_slice() {
         [] => "flight.csv",
         [path] if !path.starts_with("--") => path,
-        _ => panic!("usage: mesh-flight-native [flight.csv] [--friction|--slide|--seam]"),
+        _ => panic!("usage: mesh-flight-native [flight.csv] [--friction|--slide|--seam|--seam-slide|--seam-friction]"),
     };
     let text = read_to_string(path)?;
     let mut lines = text.lines();
@@ -163,7 +165,8 @@ fn main() -> std::io::Result<()> {
     let mut step = BufWriter::new(File::create("native-step.csv")?);
     writeln!(free, "{header}")?;
     writeln!(step, "{header}")?;
-    for sequence in rows.chunks_exact(STEPS) {
+    for (index, sequence) in rows.chunks_exact(STEPS).enumerate() {
+        let (mut free_limit, mut step_limit) = (0, 0);
         let (mut world, id) = scene(&sequence[0], friction, seam);
         for (i, r) in sequence.iter().enumerate() {
             assert_eq!(r[..3], sequence[0][..3]);
@@ -172,6 +175,17 @@ fn main() -> std::io::Result<()> {
             // New world for each one-step prediction, including solver history.
             let (mut fresh, id) = scene(r, friction, seam);
             write_row(&mut step, predict(&mut fresh, id, r, seam))?;
+            if seam && friction > 0. {
+                let at_limit = |sys: &System| {
+                    sys.contact_solve_stats()
+                        .is_some_and(|s| s.iterations == 300)
+                };
+                free_limit += usize::from(at_limit(&world));
+                step_limit += usize::from(at_limit(&fresh));
+            }
+        }
+        if seam && friction > 0. {
+            eprintln!("Native scene {index} steps at iteration limit: free={free_limit} restarted={step_limit}");
         }
     }
     free.flush()?;

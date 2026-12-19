@@ -362,7 +362,7 @@ done
 
 The frictionless drop starts over the diagonal of a two-triangle square and moves along it at (0.25, −0.25, 0) m/s. The eight runs cover both insertion orders, two envelopes and both shapes. Across 2,048 steps, Chrono reported 744 steps without contact, 252 with one contact and 1,052 with two. The comparator checks both witnesses in reporting order, the magnitude and vertical component of the combined impulse, and all three components reconstructed from momentum.
 
-With a 0.015625 m envelope both faces first report on step 25 and load on step 28. The compound checks each child's bounds in local and world coordinates before invoking the convex solver. The two-leaf tree visits the last child first. Larger tree traversal orders and frictional impacts on this seam remain unverified.
+With a 0.015625 m envelope both faces first report on step 25 and load on step 28. The compound checks each child's bounds in local and world coordinates before invoking the convex solver. The two-leaf tree visits the last child first. Larger tree traversal orders remain unverified.
 
 The frictionless BB solver now sums squared gradient differences in the order used by Eigen on the reference SSE2 build. With sequential summation the cylinder's support changed at step 190 despite agreement on independent restarts. Native Rust and Wasm now match all 2,356 ordered contacts on both the free trajectories and the restarts. Peak free-running errors were below 4e-15 m in position, 9e-13 rad/s in angular velocity and 5e-13 N·s per net impulse component.
 
@@ -372,6 +372,29 @@ After building the native replay as above, run
 bash src/tests/rust/mesh-flight.sh build out/seam dist-runtime --seam
 (cd out/seam && ../flight/native flight.csv --seam)
 python3 src/tests/rust/mesh-flight.py out/seam --seam
+```
+
+### Friction on two simultaneous supports — partial
+
+The same shared-edge drops at two friction settings reproduce all 4,828 ordered contacts when restarting from each C++ state. The maximum difference in a point, depth or normal component was below 3.34e-16. At step 28 of the positive-envelope box impact, both targets also matched both horizontal velocities and the combined vertical impulse within 1e-9 in both insertion orders.
+
+**Continuous motion still diverges.** The table counts steps with different numbers of contacts from C++ across eight free trajectories per coefficient. The final column counts steps reaching 300 BB iterations in C++ and in the two independent restarts. Hitting the limit is a diagnostic and does not by itself establish the cause of the drift.
+
+| Coefficient | C++ contacts | Free count differences, native / Wasm | Peak free position component error (m) | Steps at limit, C++ / native / Wasm |
+|---|---:|---:|---:|---:|
+| 1/32 | 2,350 | 0 / 4 | < 7.53e-5 | 66 / 70 / 70 |
+| 0.5 | 2,478 | 92 / 118 | < 2.09e-4 | 198 / 196 / 196 |
+
+At 1/32, the restarts also meet the dynamics tolerance. At 0.5, the largest restarted angular velocity component errors are about 6.29e-7 rad/s in native Rust and 2.67e-6 rad/s in Wasm. Inspect the box without an envelope at step 220 for a case where the Wasm solve reaches the iteration limit. The C++ fixture checks each contact's friction cone independently. The port replays check combined impulses against momentum.
+
+Run the geometry check after building the native replay above. Omit `--geometry-only` to run the full comparison, which currently exits unsuccessfully for both settings. It reports all scenes before exiting.
+
+```sh
+for mode in seam-slide seam-friction; do
+    bash src/tests/rust/mesh-flight.sh build "out/$mode" dist-runtime "--$mode"
+    (cd "out/$mode" && ../flight/native flight.csv "--$mode")
+    python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --geometry-only
+done
 ```
 
 ### Smooth contact on a shared edge

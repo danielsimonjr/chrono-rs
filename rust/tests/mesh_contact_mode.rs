@@ -311,10 +311,7 @@ fn scalar_drop(plate: &Body, body: &Body, reverse: bool, friction: f64) -> (Syst
     (world, usize::from(!reverse))
 }
 
-#[test]
-fn scalar_compound_seam_admits_both_faces_on_the_same_step() {
-    // mesh-flight.sh --seam, scenes 1, 3, 5 and 7. On step 24 the broad
-    // phase admits the pair, but neither compound child overlaps yet.
+fn seam_floor() -> Body {
     let x = 2. * Vec3::X;
     let y = 2. * Vec3::Y;
     let mesh =
@@ -324,6 +321,53 @@ fn scalar_compound_seam_admits_both_faces_on_the_same_step() {
     plate.mesh_sweep_radius = 1. / 32.;
     plate.fixed = true;
 
+    plate
+}
+
+// Box at step 28 of mesh-flight.sh --seam-slide and --seam-friction.
+// Compare horizontal momentum transfer and the combined vertical impulse.
+#[test]
+fn scalar_frictional_box_impact_on_seam() {
+    let plate = seam_floor();
+    let mut body =
+        Body::cuboid(2., Vec3::new(1., 1., 0.28125), Vec3::new(0.5, 0.25, 0.375)).unwrap();
+    body.velocity = Vec3::new(0.25, -0.25, 0.);
+    body.inertia = Vec3::new(1., 1., 1.);
+    body.collision_envelope = 1. / 64.;
+    for (mu, vx, vy, jz) in [
+        (
+            1. / 32.,
+            0.235036932527165,
+            -0.234925991333919,
+            1.359295598976764,
+        ),
+        (
+            0.5,
+            0.023096536113821,
+            -0.006799932642544,
+            1.345745117526292,
+        ),
+    ] {
+        for reverse in [false, true] {
+            let (mut world, id) = scalar_drop(&plate, &body, reverse, mu);
+            for _ in 0..28 {
+                world.step(1. / 256.).unwrap();
+            }
+            assert_eq!(world.contacts().unwrap().len(), 2);
+            world.step(1. / 256.).unwrap();
+            let v = world.body(id).unwrap().velocity;
+            assert!((v.x - vx).abs() < 1e-9);
+            assert!((v.y - vy).abs() < 1e-9);
+            assert!((world.contact_load(id).unwrap().force.z / 256. - jz).abs() < 1e-9);
+        }
+    }
+}
+
+#[test]
+fn scalar_compound_seam_admits_both_faces_on_the_same_step() {
+    // mesh-flight.sh --seam, scenes 1, 3, 5 and 7. On step 24 the broad
+    // phase admits the pair, but neither compound child overlaps yet.
+    let plate = seam_floor();
     let block = Body::cuboid(2., Vec3::new(1., 1., 0.28125), Vec3::new(0.5, 0.25, 0.375)).unwrap();
     let cylinder = Body::cylinder(2., Vec3::new(1., 1., 0.34375), 0.1875, 0.5).unwrap();
     for (mut body, expected_impulse, spin) in [

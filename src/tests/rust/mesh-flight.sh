@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # One second of free motion in each of eight triangle mesh scenes.
 # Use the shared, single-precision Chrono_core build described by mesh-box.sh.
-#   bash src/tests/rust/mesh-flight.sh BUILD OUT [runtime|-] [--friction|--slide|--seam]
+#   bash src/tests/rust/mesh-flight.sh BUILD OUT [runtime|-] [mode]
 # With a packaged Wasm runtime, also run mesh-flight-wasm.mjs in the output directory.
 # Use - to skip Wasm. Choose separate output directories for each variant.
-# --friction sets mu=0.5, --slide sets mu=1/32, --seam uses two triangles with mu=0.
+# Single triangle: no mode (mu=0), --slide (mu=1/32), --friction (mu=0.5).
+# Two triangles: --seam, --seam-slide and --seam-friction use the same values.
 #
 # flight.csv records both ends of each 1/256 s step. Quaternions use wxyz,
 # velocities and contact points use world coordinates. A is the mesh, B the
@@ -12,8 +13,8 @@
 # In seam mode the two contact groups follow Chrono's reporting order and
 # J is the magnitude of the net impulse. Unused contact groups contain zeros.
 set -euo pipefail
-if (( $# > 4 )) || [[ "${3:-}" == --* || ! "${4:-}" =~ ^(--friction|--slide|--seam)?$ ]]; then
-    echo "Usage: bash mesh-flight.sh BUILD OUT [RUNTIME|-] [--friction|--slide|--seam]" >&2
+if (( $# > 4 )) || [[ "${3:-}" == --* || ! "${4:-}" =~ ^(--friction|--slide|--seam(-friction|-slide)?)?$ ]]; then
+    echo "Usage: bash mesh-flight.sh BUILD OUT [RUNTIME|-] [--friction|--slide|--seam|--seam-slide|--seam-friction]" >&2
     exit 2
 fi
 options=()
@@ -49,6 +50,7 @@ cat > "$out/mesh-flight.cpp" <<'CPP'
 #include "chrono/physics/ChContactMaterialNSC.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "BulletCollision/NarrowPhaseCollision/cbtPersistentManifold.h"
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -66,16 +68,23 @@ struct Hit {
 
 struct Report : ChContactContainer::ReportContactCallback {
     ChBody* body;
+    double friction;
     int count = 0;
     Hit hits[2];
 
-    explicit Report(ChBody* p) : body(p) {}
+    Report(ChBody* p, double mu) : body(p), friction(mu) {}
 
     bool OnReportContact(const V& p, const V& q, const ChMatrix33<>& plane,
-                         double d, double, const V&, const V&,
+                         double d, double, const V& reaction, const V&,
                          ChContactable* A, ChContactable* B, int) override {
         if ((A != body && B != body) || count >= 2)
             throw std::runtime_error("Unexpected contact pair or count");
+        // Chrono reports force in each contact frame, with X along the normal.
+        // Check each impulse individually even when the two normals differ.
+        const double normal = dt * reaction.x();
+        const double tangent = dt * std::hypot(reaction.y(), reaction.z());
+        if (!(normal >= -1e-9 && tangent <= friction * normal + 1e-9))
+            throw std::runtime_error("Contact impulse outside friction cone");
         auto& hit = hits[count++];
         hit.normal = (B == body ? 1. : -1.) * plane.GetAxisX();
         hit.a = B == body ? p : q;
@@ -143,14 +152,17 @@ void run(bool cylinder, bool reverse, double envelope, double friction, bool sea
     sys.AddBody(reverse ? body : floor);
     sys.AddBody(reverse ? floor : body);
 
+    int at_limit = 0;
     for (int step = 0; step < 256; ++step) {
         std::cout << cylinder << ',' << reverse << ',' << envelope << ',' << step;
         state(*body);
         const auto velocity = body->GetPosDt();
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Integration failed");
+        if (solver->GetIterations() == 300)
+            ++at_limit;
         state(*body);
-        auto report = std::make_shared<Report>(body.get());
+        auto report = std::make_shared<Report>(body.get(), friction);
         sys.GetContactContainer()->ReportAllContacts(report);
         const int groups = seam ? 2 : 1;
         if (report->count > groups)
@@ -167,23 +179,22 @@ void run(bool cylinder, bool reverse, double envelope, double friction, bool sea
         const V momentum = body->GetMass() * (body->GetPosDt() - velocity - dt * gravity);
         if (!((momentum - impulse).Length() < 1e-9))
             throw std::runtime_error("Contact impulse failed momentum check");
-        const auto& n = report->hits[0].normal;
-        const double normal = impulse.Dot(n);
-        if (report->count <= 1) {
-            const double tangent = (impulse - normal * n).Length();
-            if (!(normal >= -1e-9 && tangent <= friction * normal + 1e-9))
-                throw std::runtime_error("Contact impulse outside friction cone");
-        }
-        std::cout << ',' << (seam ? impulse.Length() : normal) << ',' << impulse.z() << '\n';
+        const double j = seam ? impulse.Length() : impulse.Dot(report->hits[0].normal);
+        std::cout << ',' << j << ',' << impulse.z() << '\n';
     }
+    if (seam && friction > 0)
+        std::cerr << "C++ cylinder=" << cylinder << " reverse=" << reverse << " envelope=" << envelope
+                  << " steps at iteration limit=" << at_limit << '\n';
 }
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
-    const bool seam = mode == "--seam";
-    if (argc > 2 || (!mode.empty() && mode != "--friction" && mode != "--slide" && !seam))
-        throw std::runtime_error("Expected optional --friction, --slide or --seam");
-    const double friction = mode == "--slide" ? 1. / 32 : mode == "--friction" ? 0.5 : 0.;
+    const bool seam = mode == "--seam" || mode == "--seam-slide" || mode == "--seam-friction";
+    const bool slide = mode == "--slide" || mode == "--seam-slide";
+    const bool grip = mode == "--friction" || mode == "--seam-friction";
+    if (argc > 2 || (!mode.empty() && !slide && !grip && !seam))
+        throw std::runtime_error("Unknown mesh flight mode");
+    const double friction = slide ? 1. / 32 : grip ? 0.5 : 0.;
     std::cout << std::setprecision(17) << "cylinder,reverse,envelope,step";
     for (auto phase : {"pre", "post"})
         for (auto field : {"x", "y", "z", "qw", "qx", "qy", "qz", "vx", "vy", "vz", "wx", "wy", "wz"})

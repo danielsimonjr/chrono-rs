@@ -1,4 +1,5 @@
-// node mesh-flight-wasm.mjs /path/to/wasm-runtime [flight.csv] [--friction|--slide|--seam]
+// node mesh-flight-wasm.mjs /path/to/wasm-runtime [flight.csv] [mode]
+// Choose --friction, --slide, --seam, --seam-friction or --seam-slide.
 // Emit the same columns as mesh-flight.sh for the free trajectory and for
 // independent single steps initialized from each recorded C++ state.
 import assert from "node:assert/strict";
@@ -7,9 +8,10 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const args = process.argv.slice(2);
-const option = ["--friction", "--slide", "--seam"].includes(args.at(-1)) ? args.pop() : null;
-const friction = option === "--slide" ? 1 / 32 : option === "--friction" ? 0.5 : 0;
-const seam = option === "--seam";
+const modes = ["--friction", "--slide", "--seam", "--seam-friction", "--seam-slide"];
+const option = modes.includes(args.at(-1)) ? args.pop() : "";
+const friction = option.endsWith("-slide") ? 1 / 32 : option.endsWith("-friction") ? 0.5 : 0;
+const seam = option.startsWith("--seam");
 assert.ok(args.length >= 1 && args.length <= 2 && !args.some(s => s.startsWith("--")));
 const runtime = pathToFileURL(resolve(args[0]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
@@ -106,6 +108,7 @@ assert.equal(header.split(",").length, columns);
 assert.equal(rows.length, 8 * 256);
 const trajectory = [header], steps = [header];
 let moving;
+let freeLimit = 0, stepLimit = 0;
 for (const [i, line] of rows.entries()) {
     const row = line.split(",").map(x => x.trim() ? Number(x) : NaN);
     assert.equal(row.length, columns);
@@ -116,6 +119,14 @@ for (const [i, line] of rows.entries()) {
     if (key[3] === 0) moving = setup(free, row);
     trajectory.push(prediction(free, moving, key));
     steps.push(prediction(single, setup(single, row), key));
+    if (seam && friction) {
+        if (free.contactSolveStats()?.iterations === 300) freeLimit++;
+        if (single.contactSolveStats()?.iterations === 300) stepLimit++;
+        if (key[3] === 255) {
+            console.error(`Wasm scene ${scene} steps at iteration limit: free=${freeLimit} restarted=${stepLimit}`);
+            freeLimit = stepLimit = 0;
+        }
+    }
 }
 await writeFile("wasm-free.csv", trajectory.join("\n") + "\n");
 await writeFile("wasm-step.csv", steps.join("\n") + "\n");

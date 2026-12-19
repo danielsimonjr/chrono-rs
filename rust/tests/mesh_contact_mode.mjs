@@ -199,6 +199,24 @@ for (const [shape, z, depths, impulseZ, spin] of [
     }
 }
 
+// Box at step 28 of mesh-flight.sh --seam-slide and --seam-friction.
+for (const [mu, vx, vy, jz] of [
+    [1 / 32, 0.235036932527165, -0.234925991333919, 1.359295598976764],
+    [0.5, 0.023096536113821, -0.006799932642544, 1.345745117526292],
+]) {
+    for (const reverse of [false, true]) {
+        const probe = { box: [0.5, 0.25, 0.375], position: [1, 1, 0.28125] };
+        const { world, id } = await flight(reverse, mu, probe, true);
+        for (let step = 0; step < 28; step++) world.step(1 / 256);
+        assert.equal(world.contacts().length, 2);
+        world.step(1 / 256);
+        const { velocity } = world.state(id);
+        near(velocity[0], vx);
+        near(velocity[1], vy);
+        near(world.contactLoad(id).force[2] / 256, jz);
+    }
+}
+
 // Free-running cylinder from mesh-flight.sh. Check both contact onset and
 // accumulated rotation after one second without resetting the body pose.
 for (const [reverse, friction, x, z, spin] of [

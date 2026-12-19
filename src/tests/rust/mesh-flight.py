@@ -65,10 +65,12 @@ def errors(ref, row):
 
 
 def compare(ref, data, label, driven):
+    failures = []
     for start in range(0, len(ref), 256):
         peak = [0.] * 7
         first = None
         mismatches = hits = 0
+        geometry = None
         for i in range(start, start + 256):
             r, row = ref[i], data[i]
             initial = r[4:17] if driven or i == start else data[i-1][17:30]
@@ -77,13 +79,17 @@ def compare(ref, data, label, driven):
             peak = list(map(max, peak, change))
             hits += int(row[30])
             mismatches += int(row[30] != r[30])
+            if geometry is None and (mismatches or change[4] > 1e-12):
+                geometry = i - start
             if first is None and (mismatches or max(change) > 1e-9 or change[4] > 1e-12):
                 first = i - start
         print(label, start // 256, hits, mismatches, first, *(f"{v:.3g}" for v in peak))
-        assert first is None, (label, "scene", start // 256, "first difference", first, peak)
+        if first is not None:
+            failures.append((label, start // 256, first, geometry))
+    return failures
 
 
-def main(folder, mu, seam):
+def main(folder, mu, seam, geometry_only):
     ref = read(folder / "flight.csv", mu, seam)
     counts = {
         0: [34, 232, 47, 232, 110, 232, 136, 232],
@@ -91,13 +97,18 @@ def main(folder, mu, seam):
         1/32: [57, 232, 49, 232, 76, 232, 66, 232],
     }
     if seam:
-        counts[0] = [116, 462, 116, 462, 138, 462, 138, 462]
-        assert sum(row[30] == 2 for row in ref) == 1052
+        counts = {
+            0: [116, 462, 116, 462, 138, 462, 138, 462],
+            1/32: [110, 462, 110, 462, 141, 462, 141, 462],
+            0.5: [159, 462, 159, 462, 156, 462, 156, 462],
+        }
+        doubles = {0: 1052, 1/32: 1068, 0.5: 1064}
+        assert sum(row[30] == 2 for row in ref) == doubles[mu]
     for start, count in enumerate(counts[mu]):
         scene = ref[256 * start:256 * (start + 1)]
         assert sum(r[30] for r in scene) == count
         assert all(a[17:30] == b[4:17] for a, b in zip(scene, scene[1:]))
-    if mu:
+    if mu and not seam:
         loaded = [r for r in ref if r[41] > 1e-9]
         capped = sum(abs(math.hypot(*tangent(r)) - mu * r[41]) < 1e-9 for r in loaded)
         print(f"mu={mu} loaded={len(loaded)} at_limit={capped}")
@@ -106,20 +117,30 @@ def main(folder, mu, seam):
             assert capped > 0.9 * len(loaded)
     print("run scene contacts count_diffs first_diff position rotation velocity spin witness impulse",
           "net_xyz" if seam else "tangent")
-    for mode in ["step", "free"]:
+    failures = []
+    for mode in (["step"] if geometry_only else ["step", "free"]):
         native = read(folder / f"native-{mode}.csv", mu, seam)
         wasm = read(folder / f"wasm-{mode}.csv", mu, seam)
         for name, data in [("native", native), ("wasm", wasm)]:
-            compare(ref, data, f"{name}-{mode}", mode == "step")
-        compare(native, wasm, f"cross-{mode}", mode == "step")
+            failures.extend(compare(ref, data, f"{name}-{mode}", mode == "step"))
+        failures.extend(compare(native, wasm, f"cross-{mode}", mode == "step"))
+    if geometry_only:
+        print("Checking restarted contact count and ordered geometry only. Dynamics are diagnostic.")
+        failures = [f for f in failures if f[3] is not None]
+    if failures:
+        raise SystemExit(f"Failed scenes (run, scene, first difference, first geometry difference): {failures}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
+    parser.add_argument("--geometry-only", action="store_true",
+                        help="check ordered witnesses at C++ poses without asserting solver parity")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--friction", dest="mu", action="store_const", const=0.5)
-    mode.add_argument("--slide", dest="mu", action="store_const", const=1/32)
-    mode.add_argument("--seam", action="store_true")
+    for flag, friction, shared in [
+        ("--friction", 0.5, False), ("--slide", 1/32, False), ("--seam", 0, True),
+        ("--seam-friction", 0.5, True), ("--seam-slide", 1/32, True),
+    ]:
+        mode.add_argument(flag, dest="scene", action="store_const", const=(friction, shared))
     args = parser.parse_args()
-    main(args.folder, args.mu or 0, args.seam)
+    main(args.folder, *(args.scene or (0, False)), args.geometry_only)
