@@ -1,13 +1,15 @@
-//! Rigid bodies on a finite, initially flat, Z-up Soil Contact Model grid.
+//! Rigid bodies on a finite, Z-up Soil Contact Model grid.
 //! Combines the SCM ray and force kernels with the four-connected contact
 //! patches of SCMLoader. Each selected body uses its collision primitive or
 //! a local triangle mesh. Soil properties are uniform. No bulldozing.
 //!
-//! Configure a [Grid], call [Grid::add_body] for each participant, then
+//! Configure a flat [Grid] or use [Grid::from_heights] or [Grid::from_height_map]
+//! for uneven ground. Call [Grid::add_body] for each participant, then
 //! install it with [crate::physics::System::set_scm]. Each accepted step
 //! updates terrain history and [crate::physics::System::scm_load] together.
 
 mod checkpoint;
+mod elevation;
 mod mesh;
 mod patch;
 mod primitive;
@@ -17,6 +19,7 @@ use crate::{
     physics::{Body, ContactLoad},
     soil::{Contact, Node, Soil, Stress},
 };
+pub use elevation::{HeightMap, Surface};
 pub use mesh::Mesh;
 use std::{collections::BTreeMap, ops::Range};
 
@@ -108,8 +111,9 @@ pub(crate) struct Trial {
     stats: Stats,
 }
 
-/// A stationary XY lattice of up to 262,144 soil nodes. Node (0, 0) lies at
-/// the origin. Columns run along +X, rows along +Y. All distances are metres.
+/// A stationary XY lattice of up to 262,144 soil nodes. The origin sets
+/// the XY position of node (0, 0) and the reference Z for height offsets.
+/// Columns run along +X, rows along +Y. All distances are metres.
 #[derive(Clone, Debug)]
 pub struct Grid {
     origin: Vec3,
@@ -117,6 +121,9 @@ pub struct Grid {
     rows: usize,
     spacing: f64,
     soil: Soil,
+    // World-space starting levels. None preserves Chrono's flat-patch
+    // behavior, which always returns +Z even after a rut has formed.
+    initial: Option<Vec<f64>>,
     colliders: BTreeMap<usize, Collider>,
     vertices: usize,
     triangles: usize,
@@ -166,6 +173,7 @@ impl Grid {
             rows,
             spacing,
             soil,
+            initial: None,
             colliders: BTreeMap::new(),
             vertices: 0,
             triangles: 0,
@@ -317,7 +325,10 @@ impl Grid {
             let Some(hit) = hit else { continue };
             stats.hits += 1;
             let mut cell = self.state.cells[i];
-            let sinkage = self.origin.z - hit.level;
+            // Project the vertical hit offset onto the undeformed surface
+            // normal. The evolving surface determines the next ray origin.
+            let normal = self.normal(i, true)?;
+            let sinkage = normal.z * (self.initial_level(i) - hit.level);
             if !sinkage.is_finite() {
                 return None;
             }
@@ -331,11 +342,11 @@ impl Grid {
                 ..self.point(i)
             } - body.position;
             let v = body.velocity + body.angular_velocity.cross(arm);
-            let slip = v.x.hypot(v.y);
+            let (normal_speed, slip, tangent) = elevation::velocities(normal, v);
             let patch = patches[hit.patch];
             let contact = Contact {
                 sinkage,
-                normal_speed: v.z,
+                normal_speed,
                 slip_speed: slip,
                 patch_area: patch.area,
                 patch_perimeter: patch.perimeter,
@@ -347,13 +358,8 @@ impl Grid {
                     return None;
                 }
             }
-            let tangent = if slip > 0. {
-                Vec3::new(-v.x / slip, -v.y / slip, 0.)
-            } else {
-                Vec3::ZERO
-            };
-            let force = (Vec3::Z * stress.pressure + tangent * stress.shear)
-                * (self.spacing * self.spacing);
+            let force =
+                (normal * stress.pressure + tangent * stress.shear) * (self.spacing * self.spacing);
             loads[hit.body].add(force, arm);
             cell.body = Some(hit.body);
             cell.level = hit.level;

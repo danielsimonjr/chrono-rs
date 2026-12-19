@@ -1,8 +1,11 @@
 //! SCM grid configuration and diagnostics for the current rigid-body world.
-use super::{geometry::DATA, WORLD};
+use super::{
+    geometry::{DATA, INPUT},
+    WORLD,
+};
 use crate::{
     math::Vec3,
-    scm::{Grid, Material, Mesh},
+    scm::{Grid, HeightMap, Material, Mesh, Surface},
     soil::Soil,
 };
 
@@ -34,10 +37,23 @@ fn mesh(data: &mut &[f64], nv: usize, nt: usize, margin: f64) -> Option<Mesh> {
     Mesh::new(vertices, triangles, margin)
 }
 
+enum Elevation<'a> {
+    Flat,
+    Heights,
+    Map(HeightMap<'a>),
+}
+
 // Header: origin, spacing and the eight soil_step parameters. Each body
 // supplies its ID, mesh sizes, margin and material flag, then the optional
 // four material parameters followed by local vertices and triangle indices.
-fn grid(mut data: &[f64], columns: usize, rows: usize, count: usize) -> Option<Grid> {
+// Explicit heights follow all body records. Image pixels use INPUT bytes.
+fn grid(
+    mut data: &[f64],
+    columns: usize,
+    rows: usize,
+    count: usize,
+    elevation: Elevation<'_>,
+) -> Option<Grid> {
     let [x, y, z, spacing] = take(&mut data)?;
     let [k_phi, k_c, n, cohesion, friction_deg, janosi, elastic, damping] = take(&mut data)?;
     if count == 0 || data.len() / 5 < count || !data.iter().all(|v| v.is_finite()) {
@@ -53,7 +69,17 @@ fn grid(mut data: &[f64], columns: usize, rows: usize, count: usize) -> Option<G
         elastic,
         damping,
     };
-    let mut grid = Grid::new(Vec3::new(x, y, z), columns, rows, spacing, soil)?;
+    let origin = Vec3::new(x, y, z);
+    let mut grid = match elevation {
+        Elevation::Flat => Grid::new(origin, columns, rows, spacing, soil)?,
+        Elevation::Heights => {
+            let start = data.len().checked_sub(columns.checked_mul(rows)?)?;
+            let (bodies, heights) = data.split_at(start);
+            data = bodies;
+            Grid::from_heights(origin, columns, rows, spacing, soil, heights)?
+        }
+        Elevation::Map(map) => Grid::from_height_map(origin, columns, rows, spacing, soil, map)?,
+    };
     for _ in 0..count {
         let [id, nv, nt, margin, override_material] = take(&mut data)?;
         let material = match override_material {
@@ -79,13 +105,13 @@ fn grid(mut data: &[f64], columns: usize, rows: usize, count: usize) -> Option<G
     data.is_empty().then_some(grid)
 }
 
-#[no_mangle]
-pub extern "C" fn scm_set(columns: usize, rows: usize, count: usize) -> bool {
+fn set_grid(columns: usize, rows: usize, count: usize, elevation: Elevation<'_>) -> bool {
     WORLD.with_borrow_mut(|world| {
         if count > world.bodies().len() {
             return false;
         }
-        let Some(grid) = DATA.with_borrow(|data| grid(data, columns, rows, count)) else {
+        let Some(grid) = DATA.with_borrow(|data| grid(data, columns, rows, count, elevation))
+        else {
             return false;
         };
         world.set_scm(Some(grid))
@@ -93,8 +119,66 @@ pub extern "C" fn scm_set(columns: usize, rows: usize, count: usize) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn scm_set(columns: usize, rows: usize, count: usize) -> bool {
+    set_grid(columns, rows, count, Elevation::Flat)
+}
+
+#[no_mangle]
+pub extern "C" fn scm_set_heights(columns: usize, rows: usize, count: usize) -> bool {
+    set_grid(columns, rows, count, Elevation::Heights)
+}
+
+#[no_mangle]
+pub extern "C" fn scm_set_height_map(
+    columns: usize,
+    rows: usize,
+    count: usize,
+    width: usize,
+    height: usize,
+    min: f64,
+    max: f64,
+) -> bool {
+    INPUT.with_borrow(|pixels| {
+        let map = HeightMap {
+            width,
+            height,
+            pixels,
+            min,
+            max,
+        };
+        set_grid(columns, rows, count, Elevation::Map(map))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn scm_clear() -> bool {
     WORLD.with_borrow_mut(|world| world.set_scm(None))
+}
+
+fn surface(query: impl FnOnce(&Grid) -> Option<Surface>) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(s) = world.scm().and_then(query) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([s.column as f64, s.row as f64, s.initial_level, s.level]);
+            for v in [s.initial_normal, s.normal] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn scm_surface(column: usize, row: usize) -> usize {
+    surface(|grid| grid.surface(column, row))
+}
+
+#[no_mangle]
+pub extern "C" fn scm_sample(x: f64, y: f64) -> usize {
+    surface(|grid| grid.sample(x, y))
 }
 
 #[no_mangle]

@@ -69,6 +69,19 @@ impl Grid {
             return None;
         }
         self.write_parameters(w)?;
+        // A flat grid always starts with a positive collider count. A zero
+        // introduces a single dense map, followed by the usual count. Save
+        // world levels directly to avoid rounding through origin-relative Z.
+        if let Some(levels) = &self.initial {
+            if levels.len() != self.state.cells.len() {
+                return None;
+            }
+            w.usize(0)?;
+            w.usize(levels.len())?;
+            for &level in levels {
+                w.f64(level)?;
+            }
+        }
         w.usize(self.colliders.len())?;
         for (&id, collider) in &self.colliders {
             w.usize(id)?;
@@ -99,10 +112,10 @@ impl Grid {
             .cells
             .iter()
             .enumerate()
-            .filter(|(_, cell)| changed(cell, self.origin.z));
+            .filter(|(index, cell)| changed(cell, self.initial_level(*index)));
         w.usize(records.clone().count())?;
         for (index, cell) in records {
-            if !valid(cell, self.origin.z) {
+            if !valid(cell, self.initial_level(index)) {
                 return None;
             }
             w.usize(index)?;
@@ -130,11 +143,28 @@ impl Grid {
             damping: r.f64()?,
         };
         // The smallest collider stores its body ID and two presence flags.
-        let count = r.count(4 + 2)?;
+        let mut count = r.count(4 + 2)?;
+        let mut levels = None;
+        if count == 0 {
+            let n = r.count(8)?;
+            if !(1..=MAX_NODES).contains(&n) || n != columns.checked_mul(rows)? {
+                return None;
+            }
+            let mut map = Vec::new();
+            map.try_reserve_exact(n).ok()?;
+            for _ in 0..n {
+                map.push(r.f64()?);
+            }
+            levels = Some(map);
+            count = r.count(4 + 2)?;
+        }
         if !(1..=MAX_NODES).contains(&count) {
             return None;
         }
         let mut grid = Self::new(origin, columns, rows, spacing, soil)?;
+        if let Some(levels) = levels {
+            grid = grid.with_initial_levels(levels)?;
+        }
         let mut previous = None;
         for _ in 0..count {
             let id = r.usize()?;
@@ -162,18 +192,19 @@ impl Grid {
         let mut previous = None;
         for _ in 0..count {
             let index = r.usize()?;
-            if previous.is_some_and(|prev| index <= prev) {
+            if index >= grid.state.cells.len() || previous.is_some_and(|prev| index <= prev) {
                 return None;
             }
             previous = Some(index);
-            let cell = grid.state.cells.get_mut(index)?;
+            let initial = grid.initial_level(index);
+            let cell = &mut grid.state.cells[index];
             cell.level = r.f64()?;
             cell.history = Node {
                 plastic_sinkage: r.f64()?,
                 yield_pressure: r.f64()?,
                 shear_displacement: r.f64()?,
             };
-            if !valid(cell, origin.z) || !changed(cell, origin.z) {
+            if !valid(cell, initial) || !changed(cell, initial) {
                 return None;
             }
         }
@@ -200,6 +231,115 @@ mod tests {
         let mut r = Reader::new(bytes, *b"GRID")?;
         let grid = Grid::read(&mut r)?;
         r.done().then_some(grid)
+    }
+
+    #[test]
+    fn flat_layout_is_unchanged_and_history_is_sparse_relative_to_each_level() {
+        let mut flat = grid();
+        flat.add_body(1, None, None).unwrap();
+        let mut old = Writer::new(*b"GRID");
+        flat.write_parameters(&mut old).unwrap();
+        old.usize(1).unwrap();
+        old.usize(1).unwrap();
+        old.bool(false).unwrap();
+        old.bool(false).unwrap();
+        old.usize(0).unwrap();
+        let bytes = old.finish();
+        assert_eq!(save(&flat).unwrap(), bytes);
+        assert_eq!(save(&load(&bytes).unwrap()).unwrap(), bytes);
+
+        let mut levels = vec![2.; 12];
+        levels[1] = 4.;
+        levels[2] = 0.1;
+        let mut mapped = grid().with_initial_levels(levels.clone()).unwrap();
+        mapped.add_body(1, None, None).unwrap();
+        let clean = save(&mapped).unwrap();
+        assert_eq!(clean.len(), bytes.len() + 8 + 12 * 8);
+        mapped.state.cells[1].level = 3.9;
+        let saved = save(&mapped).unwrap();
+        assert_eq!(saved.len(), clean.len() + 36);
+        let copy = load(&saved).unwrap();
+        assert_eq!(copy.initial.as_ref().unwrap(), &levels);
+        assert_eq!(copy.state.cells[1].level, 3.9);
+        assert_eq!(save(&copy).unwrap(), saved);
+        mapped.state.cells[0].level = 2.1;
+        assert!(save(&mapped).is_none());
+    }
+
+    #[test]
+    fn malformed_maps_are_rejected_even_with_a_valid_checksum() {
+        let fixture = |count: usize, levels: &[f64], colliders: usize, index: usize, z: f64| {
+            let mut w = Writer::new(*b"GRID");
+            grid().write_parameters(&mut w)?;
+            w.usize(0)?;
+            w.usize(count)?;
+            for level in levels {
+                for byte in level.to_le_bytes() {
+                    w.u8(byte)?;
+                }
+            }
+            w.usize(colliders)?;
+            w.usize(0)?;
+            w.bool(false)?;
+            w.bool(false)?;
+            w.usize(1)?;
+            w.usize(index)?;
+            for value in [z, 0., 0., 0.] {
+                w.f64(value)?;
+            }
+            load(&w.finish())
+        };
+        let levels = [2.; 12];
+        assert!(fixture(12, &levels, 1, 11, 1.).is_some());
+        for count in [0, 11, 13, MAX_NODES + 1, u32::MAX as usize] {
+            assert!(fixture(count, &levels, 1, 11, 1.).is_none());
+        }
+        assert!(fixture(12, &levels[..2], 1, 11, 1.).is_none());
+        assert!(fixture(12, &levels, 0, 11, 1.).is_none());
+        assert!(fixture(12, &levels, 1, 12, 1.).is_none());
+        for z in [2., 2.1] {
+            assert!(fixture(12, &levels, 1, 11, z).is_none());
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut corrupt = levels;
+            corrupt[11] = bad;
+            assert!(fixture(12, &corrupt, 1, 11, 1.).is_none());
+        }
+    }
+
+    #[test]
+    fn mapped_system_replays_after_a_failed_trial() {
+        use crate::physics::{Body, System};
+        let mut system = System::default();
+        let shoe = Body::cuboid(2., Vec3::new(0.1, 0.1, 0.19), Vec3::new(0.4, 0.4, 0.4)).unwrap();
+        let id = system.add_body(shoe);
+        let mut grid = Grid::from_heights(
+            Vec3::ZERO,
+            3,
+            3,
+            0.1,
+            Soil::default(),
+            &[0., 0.002, 0.004, 0., 0.002, 0.004, 0., 0.002, 0.004],
+        )
+        .unwrap();
+        grid.add_body(id, None, None).unwrap();
+        assert!(system.set_scm(Some(grid)));
+        system.step(1e-5).unwrap();
+        assert!(system.scm().unwrap().stats().active > 0);
+        let saved = system.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        replay.body_mut(id).unwrap().apply_force(Vec3::Z * f64::MAX);
+        let pending = replay.checkpoint().unwrap();
+        assert!(replay.step(10.).is_err());
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        replay.body_mut(id).unwrap().clear_loads();
+        for _ in 0..3 {
+            system.step(1e-5).unwrap();
+            replay.step(1e-5).unwrap();
+            assert_eq!(system.scm_load(id), replay.scm_load(id));
+            assert_eq!(system.checkpoint().unwrap(), replay.checkpoint().unwrap());
+        }
     }
 
     #[test]

@@ -37,6 +37,7 @@ jobs:
       - run: node rust/web/test.mjs
       - run: node rust/tests/image.mjs
       - run: node rust/tests/scm.mjs
+      - run: node rust/tests/scm_heights.mjs
       - run: node rust/tests/particles.mjs
       - run: node rust/tests/fluid_options.mjs
       - run: node rust/tests/fluid_shifting.mjs
@@ -82,6 +83,8 @@ jobs:
           (cd .. && cargo run --locked --example fluid -- fluid.csv)
           node scm.mjs chrono_rs.wasm ../scm.bin > ../scm.csv
           (cd .. && cargo run --locked --example scm -- scm.bin scm.csv)
+          node hillside.mjs chrono_rs.wasm ../hillside.bin > ../hillside.csv
+          (cd .. && cargo run --locked --example hillside -- hillside.bin hillside.csv)
           node color-camera.mjs > ../color-camera.ppm
           (cd .. && cargo run --locked --example color_camera -- color-camera.ppm)
           node depth-camera.mjs chrono_rs.wasm ../labels.ppm ../normals.ppm > ../depth-camera.pgm

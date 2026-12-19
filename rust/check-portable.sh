@@ -77,6 +77,21 @@ world.step(0.001);
 assert.equal(world.scmLoad(body).force[2], 8);
 assert.equal(world.scmNode(0, 0).level, 0.5);
 
+const slope = await createSystem(wasm);
+const pad = slope.addBody({ fixed: true, position: [0, 0, 0.5], box: [0.125, 0.125, 0.125] });
+slope.setScm({
+    origin: [-0.25, -0.25, 0.5], columns: 3, rows: 3, spacing: 0.25,
+    heightMap: { width: 2, height: 2, pixels: [255, 255, 0, 0], min: -0.0625, max: 0.0625 },
+    soil: { kPhi: 1088, n: 1 }, bodies: [pad],
+});
+slope.step(0.001);
+const ground = slope.scmSample(0, 0);
+const padForce = slope.scmLoad(pad).force;
+assert.equal(ground.initialLevel, 0.5);
+assert.equal(ground.level, 0.4375);
+assert.deepEqual(slope.scmSurface(1, 1), ground);
+assert.ok(Math.hypot(padForce[0], padForce[1] + 1, padForce[2] - 4) < 1e-12);
+
 // These particle options work on the CPU without a WebGPU adapter.
 const fluid = await createFluid(wasm, {
     h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0,

@@ -466,6 +466,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // The SCM grid acts only on its explicitly selected rigid bodies.
         setScm: options => setScm(wasm, id, options),
         scmLoad: body => bodyLoad(wasm.scm_load, body),
+        scmSurface(column, row) {
+            return scmSurfaceResult(wasm, wasm.scm_surface?.(index(column, 2 ** 32), index(row, 2 ** 32)));
+        },
+        // Nearest node inside the grid's world-space XY bounds.
+        scmSample(x, y) {
+            check(Number.isFinite(x) && Number.isFinite(y));
+            return scmSurfaceResult(wasm, wasm.scm_sample?.(x, y));
+        },
         scmNode(column, row) {
             check(typeof wasm.scm_node === "function");
             check(wasm.scm_node(index(column, 2 ** 32), index(row, 2 ** 32)) === 9);
@@ -2987,13 +2995,19 @@ function soilProperties({ kPhi = 2e6, kC = 0, n = 1.1, cohesion = 50,
     return properties;
 }
 
+function scmSurfaceResult(wasm, count) {
+    check(count === 10);
+    const [column, row, initialLevel, level, ...normals] = geometryResult(wasm, count);
+    return { column, row, initialLevel, level, initialNormal: normals.slice(0, 3), normal: normals.slice(3) };
+}
+
 function setScm(wasm, id, options) {
     if (options === null) {
         check(typeof wasm.scm_clear === "function" && wasm.scm_clear());
         return;
     }
     check(typeof wasm.scm_set === "function" && options && typeof options === "object");
-    const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, bodies } = options;
+    const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, bodies, heights, heightMap } = options;
     const limit = 2 ** 18;
     check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= limit);
     check(Number.isFinite(spacing) && spacing > 0 && soil && typeof soil === "object" && !Array.isArray(soil));
@@ -3022,8 +3036,31 @@ function setScm(wasm, id, options) {
             for (let j = 0; j < 3; j++) values.push(index(face[j], vertices.length));
         }
     }
-    writeVectors(wasm, wasm.mesh_values, values);
-    check(wasm.scm_set(columns, rows, bodies.length));
+    // Heights are relative to origin.z, with the lowest Y row first.
+    // Grayscale image pixels start at the top left and are resampled by Rust.
+    if (heights !== undefined) {
+        check(heightMap === undefined && typeof wasm.scm_set_heights === "function");
+        check((Array.isArray(heights) || ArrayBuffer.isView(heights)) && heights.length === columns * rows);
+        writeVectors(wasm, wasm.mesh_values, values, heights);
+        check(wasm.scm_set_heights(columns, rows, bodies.length));
+    } else if (heightMap !== undefined) {
+        check(typeof wasm.scm_set_height_map === "function" && columns >= 2 && rows >= 2);
+        check(heightMap && typeof heightMap === "object" && !Array.isArray(heightMap));
+        const { width, height, pixels, min, max } = heightMap;
+        check([width, height].every(n => Number.isInteger(n) && n >= 2) && width * height <= 2 ** 24);
+        check(Number.isFinite(min) && Number.isFinite(max) && min <= max);
+        check(Array.isArray(pixels) || pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray);
+        check(pixels.length === width * height);
+        if (Array.isArray(pixels)) {
+            for (let i = 0; i < pixels.length; i++) index(pixels[i], 256);
+        }
+        writeBytes(wasm, pixels);
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.scm_set_height_map(columns, rows, bodies.length, width, height, min, max));
+    } else {
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.scm_set(columns, rows, bodies.length));
+    }
 }
 
 export async function createSoilNode(source, options) {

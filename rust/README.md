@@ -6,7 +6,7 @@ This experimental port runs the same Rust simulation on native platforms and in 
 
 To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the Rust and WebAssembly workflow. Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. The `chrono-wasm` artifact contains the ready-to-run browser and Node.js package.
 
-On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
+On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, height maps, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
@@ -17,6 +17,7 @@ cargo build --locked --release --target wasm32-unknown-unknown
 node rust/web/test.mjs
 node rust/tests/image.mjs
 node rust/tests/scm.mjs
+node rust/tests/scm_heights.mjs
 node rust/tests/particles.mjs
 node rust/tests/fluid_options.mjs
 node rust/tests/fluid_shifting.mjs
@@ -2528,20 +2529,57 @@ const { hits, patches, active } = world.scmStats();
 
 After 0.2 s the skid has moved about 0.295 m. The probe at (0.02, −0.02) m has unloaded. Its pressure is zero and its plastic sinkage is about 8.42 mm.
 
-- `origin` defaults to zero and gives the initial world position of node (0, 0). Columns increase along +X and rows along +Y. Both counts must be positive. Use metres and seconds.
+- `origin` defaults to zero and gives the XY position of node (0, 0) and the reference elevation for the grid. Columns increase along +X and rows along +Y. Both counts must be positive. Use metres and seconds.
 - Soil defaults are `{ kPhi: 2e6, kC: 0, n: 1.1, cohesion: 50, frictionDegrees: 20, janosi: 0.01, elastic: 5e7, damping: 0 }`. These are the Bekker moduli and exponent, cohesion in Pa, friction angle, Janosi length in m, elastic stiffness in Pa/m and damping in Pa·s/m. Damping can give signed pressure during unloading.
 - Supply unique body IDs or `{ body, mesh, material }` entries. A primitive uses the current sphere, box, capsule or flat-ended cylinder. An optional `mesh` replaces it for soil contact only. Give local `vertices` as XYZ triples, zero-based `triangles` as index triples and an optional nonnegative `margin` in metres. An optional `material` requires all four fields `{ cohesion, frictionDegrees, janosi, areaRatio }`. The area fraction from 0 to 1 blends soil shear with contactable shear.
 - Each node searches from 0.4 m below its previous level to 0.1 m above it. The lowest raw hit wins, with ties going to the lowest body ID. Mesh margins shift this hit down by the absolute vertical component of the normal times the margin. Primitive tests use the lower surface and may omit tangencies. All ray hits contribute to four-connected patches, including hits above the soil. The convex hull of each patch supplies the area and perimeter for the pressure calculation.
 - `scmStats()` counts hit nodes, patches and nodes passing the unilateral contact test. `scmNode(column, row)` returns `level`, `plasticSinkage`, `yieldPressure`, `shearDisplacement`, `pressure`, blended `shear`, `elasticSinkage`, `plasticFlow` and the active `body` or `null`. The solver uses the previous surface height for contact speed and torque. Zero tangential speed gives zero tangential force even with accumulated shear.
 - `scmLoad(id)` returns force in N and torque about the body centre in N·m, both in world axes. Fixed supports report loads too. These loads are separate from `contactLoad`. Rigid collision masks do not change SCM participation. Other loads, including Fiala tire forces, still apply independently. Avoid supporting a wheel twice.
 - A failed step preserves the previous state and loads. Checkpoints include geometry and node history. The next successful step recomputes stresses, contact IDs, loads and counts. `setScm(null)` removes the grid. Installing a new grid starts with fresh history.
-- Limits per grid are 262,144 nodes, 262,144 bodies, 262,144 mesh vertices, 262,144 triangles and 16,777,216 projected node tests per step. Exceeding the work limit rejects the step. This model uses a uniform soil and a stationary, initially flat lattice. Moving domains, bulldozing, soil height maps and deformable contacting bodies remain outside its scope.
+- Limits per grid are 262,144 nodes, 262,144 bodies, 262,144 mesh vertices, 262,144 triangles and 16,777,216 projected node tests per step. Exceeding the work limit rejects the step. This model uses a uniform soil and a stationary lattice. Moving domains, bulldozing and deformable contacting bodies remain outside its scope.
 
 In Rust, construct `scm::Grid::new(origin, columns, rows, spacing, soil)`, call `add_body(id, mesh, material)` with optional `scm::Mesh` and `scm::Material`, then `world.set_scm(Some(grid))`. Use `world.scm()` and `world.scm_load(id)` to read committed results. Run the skid example and continue its midpoint checkpoint in native Rust from the repository root with a release Wasm build and unused output filenames.
 
 ```sh
 node rust/web/scm.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm scm.bin > scm.csv
 cargo run --locked --example scm -- scm.bin scm.csv
+```
+
+#### Height maps and inclined soil contact
+
+A height map sets the initial surface above or below the grid's reference plane. In this example a fixed pad presses into a hillside that rises 0.25 m per metre along Y. The center node supports the entire load.
+
+```js
+const slope = await createSystem(source);
+const pad = slope.addBody({ fixed: true, position: [0, 0, 0.5], box: [0.125, 0.125, 0.125] });
+slope.setScm({
+    origin: [-0.25, -0.25, 0.5], columns: 3, rows: 3, spacing: 0.25,
+    heightMap: { width: 2, height: 2, pixels: [255, 255, 0, 0], min: -0.0625, max: 0.0625 },
+    soil: { kPhi: 1088, n: 1 }, bodies: [pad],
+});
+slope.step(0.001);
+const ground = slope.scmSample(0, 0);
+const padForce = slope.scmLoad(pad).force;
+```
+
+The height at the center drops from 0.5 m to 0.4375 m. The surface pushes the pad downhill and upward with `padForce` equal to `[0, -1, 4]` N. The vertical penetration is 0.0625 m. Its projection onto the initial normal determines sinkage for the soil law.
+
+Choose one of these inputs to `setScm`. Omit both to start flat.
+
+- `heights` supplies one finite offset in metres per node, relative to `origin[2]`. Use an array or a numeric typed array of length `columns * rows`. Start at the lowest Y row and advance X first, so node (column, row) uses index `row * columns + column`.
+- `heightMap` accepts a single-channel grayscale image in `pixels` as an array of integers from 0 to 255, a `Uint8Array` or a `Uint8ClampedArray`. Start at the **top left**. Zero maps to `min` and 255 maps to `max`, both offsets in metres. Rust flips the Y direction and resamples the whole image by bilinear interpolation. Each axis of both the image and grid needs at least two samples. The image limit is 16,777,216 pixels.
+
+Use `scmSurface(column, row)` for an exact node or `scmSample(x, y)` for the nearest node inside the rectangle spanned by the grid. Halfway points select the higher index. Both return `column`, `row`, `initialLevel`, `level`, `initialNormal` and `normal`. Levels are world Z coordinates. Invalid indices or points outside the grid raise `RangeError`.
+
+Mapped grids estimate normals from east, west, north and south levels. A missing neighbor uses the initial height of the closest boundary node. The current normal follows ruts. The contact law uses the original normal for sinkage, normal velocity and the slip plane, and the previous surface level for velocity and torque. The force uses the projected cell area. With zero tangential speed the soil retains shear history and applies no tangential force. Grids created without elevation data always report a vertical normal.
+
+In Rust use `Grid::from_heights` with a slice of offsets or `Grid::from_height_map` with `scm::HeightMap`. The methods `Grid::surface` and `Grid::sample` return `Option<scm::Surface>`. Checkpoints preserve the resampled initial heights and deformation history. Flat checkpoints retain their existing format. Older Wasm modules cannot read mapped checkpoints or accept the new options.
+
+Run the hillside example from the source root. It follows a 200 kg skid on a slope that rises 5 m over a horizontal run of 12 m. Native Rust also resumes the Wasm checkpoint at 0.2 s. By 0.4 s the skid has traveled about 0.198 m along −Y. At the unloaded probe, the soil retains about 8.42 mm of plastic sinkage.
+
+```sh
+node rust/web/hillside.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm hillside.bin > hillside.csv
+cargo run --locked --example hillside -- hillside.bin hillside.csv
 ```
 
 ### Vehicle and sensor calculations
@@ -2593,7 +2631,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, height maps and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 
