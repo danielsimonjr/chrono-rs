@@ -14,7 +14,7 @@ use crate::{
     joints::{Joint, Solver},
     links::Link,
     loads::{BodyLoad, Bushing},
-    math::Vec3,
+    math::{Frame, Vec3},
     surface::TriangleMesh,
     terrain::Terrain,
     tsda::{ForceLaw, Response},
@@ -38,6 +38,7 @@ const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
+const REFERENCE_TAG: [u8; 4] = *b"RF01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -776,6 +777,24 @@ impl System {
                 }
             }
         }
+        // World reference motion follows from the COM state and this rigid offset.
+        let references = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, body)| body.reference_to_com != Frame::IDENTITY);
+        let count = references.clone().count();
+        if count != 0 {
+            for byte in REFERENCE_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, body) in references {
+                w.usize(id)?;
+                w.vec3(body.reference_to_com.position)?;
+                w.quat(body.reference_to_com.rotation)?;
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -857,6 +876,7 @@ impl System {
             MOTION_TAG,
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
+            REFERENCE_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1070,6 +1090,19 @@ impl System {
                             Some(())
                         },
                     )?;
+                }
+                REFERENCE_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 7 * 8, |r, body| {
+                        // Preserve quaternion bits on replay. Validate without renormalizing.
+                        body.reference_to_com = Frame {
+                            position: r.vec3()?,
+                            rotation: r.quat()?,
+                        };
+                        if body.reference_to_com == Frame::IDENTITY {
+                            return None;
+                        }
+                        body.validate().ok()
+                    })?;
                 }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -1464,6 +1497,61 @@ mod tests {
         let bytes = w.finish();
         let mut r = Reader::new(&bytes, TAG).unwrap();
         assert!(read_response(&mut r).is_none());
+    }
+
+    #[test]
+    fn auxiliary_references_are_sparse_and_follow_acceleration_records() {
+        use crate::math::Quat;
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        assert!(world
+            .bodies
+            .iter()
+            .all(|b| b.reference_to_com == Frame::IDENTITY));
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        world.bodies[0].angular_acceleration = Vec3::Z;
+        let before = world.checkpoint().unwrap();
+        world.bodies[0].reference_to_com = Frame::new(Vec3::new(-2., 4., 1.), Quat::IDENTITY);
+        world.bodies[2].reference_to_com = Frame::new(
+            Vec3::ZERO,
+            Quat::from_axis_angle(Vec3::new(1., 2., 3.), 0.73),
+        );
+        let bytes = world.checkpoint().unwrap();
+        assert_eq!(bytes.len(), before.len() + 8 + 2 * (4 + 7 * 8));
+        let mut copy = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), bytes);
+        for (body, original) in copy.bodies.iter_mut().zip(&world.bodies) {
+            assert_eq!(body.reference_to_com, original.reference_to_com);
+            body.reference_to_com = Frame::IDENTITY;
+        }
+        assert_eq!(copy.checkpoint().unwrap(), before);
+        world.bodies[2].reference_to_com.position.x = f64::INFINITY;
+        assert!(world.checkpoint().is_none());
+    }
+
+    #[test]
+    fn invalid_or_redundant_auxiliary_references_are_rejected() {
+        use crate::math::Quat;
+        for (ids, rotation) in [
+            (&[][..], Quat::IDENTITY),
+            (&[0], Quat::IDENTITY),
+            (&[0], Quat::new(0., 0., 0., 0.)),
+            (&[0], Quat::new(2., 0., 0., 0.)),
+            (&[2], Quat::new(0., 1., 0., 0.)),
+            (&[1, 1], Quat::new(0., 1., 0., 0.)),
+        ] {
+            let mut w = legacy_bodies(2);
+            for byte in REFERENCE_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                w.vec3(Vec3::ZERO).unwrap();
+                w.quat(rotation).unwrap();
+            }
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
     }
 
     #[test]

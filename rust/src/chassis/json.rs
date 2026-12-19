@@ -267,6 +267,9 @@ mod tests {
             let spec = ChassisSpec::from_json_with_parts(text, &parts).unwrap();
             let installed = spec.install(&mut world, pose, 0., false).unwrap();
             let body = world.body(installed.body).unwrap();
+            assert_eq!(body.reference_to_com, installed.reference);
+            let frame = body.collision_frame();
+            assert_eq!(frame, installed.reference_frame(&world).unwrap());
             assert_eq!(
                 body.material,
                 Material {
@@ -280,46 +283,107 @@ mod tests {
             assert_eq!((mesh.vertices().len(), mesh.faces().len()), (nv, nf));
             let original = TriangleMesh::from_obj(obj).unwrap();
             assert_eq!(mesh.faces(), original.faces());
+            assert_eq!(mesh.vertices(), original.vertices());
             for (&actual, &source) in mesh.vertices().iter().zip(original.vertices()) {
                 assert!(
-                    (body.point_to_world(actual) - pose.transform_point(source)).norm() < 1e-11
+                    (frame.transform_point(actual) - pose.transform_point(source)).norm() < 1e-11
                 );
             }
             // Each probe lies inside the convex hull, outside the actual shell.
             assert!(mesh
-                .sphere_contacts(body.frame(), pose.transform_point(recess), 0.01)
+                .sphere_contacts(frame, pose.transform_point(recess), 0.01)
                 .unwrap()
                 .is_empty());
             let bare = spec
                 .install_without_contact(&mut world, pose, 0., false)
                 .unwrap();
-            assert!(world.body(bare.body).unwrap().mesh.is_none());
+            let body = world.body(bare.body).unwrap();
+            assert!(body.mesh.is_none());
+            assert_eq!(body.reference_to_com, installed.reference);
+            assert_eq!(body.collision_frame(), frame);
         }
     }
 
-    #[test]
-    fn rotated_principal_axes_and_offset_are_applied_before_insertion() {
+    fn offset_mesh_fixture() -> (String, BTreeMap<&'static str, &'static str>) {
         let shape = r#""Contact":{"Materials":[{"Coefficient of Friction":0.3,"Coefficient of Restitution":0}],
             "Shapes":[{"Type":"MESH","Filename":"vehicle/example.obj","Location":[1,2,3],
             "Material Index":0,"Contact Radius":0}]},"#;
         let text = MIXED.replacen('{', &format!("{{{shape}"), 1);
         let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3";
-        let files = BTreeMap::from([("vehicle/example.obj", obj)]);
+        (text, BTreeMap::from([("vehicle/example.obj", obj)]))
+    }
+
+    #[test]
+    fn offset_mesh_uses_reference_axes_through_contact_and_restart() {
+        let (text, files) = offset_mesh_fixture();
         let mut spec = ChassisSpec::from_json_with_parts(&text, &files).unwrap();
+        spec.properties.com = Vec3::new(-3., 0.75, 2.);
+        let pose = Frame::new(
+            Vec3::new(1., -2., 0.5),
+            Quat::from_axis_angle(Vec3::new(2., -1., 3.), 0.7),
+        );
         let mut world = System::default();
-        let chassis = spec
-            .install(&mut world, Frame::IDENTITY, 0., false)
-            .unwrap();
+        let chassis = spec.install(&mut world, pose, 0., false).unwrap();
         assert_ne!(chassis.reference.rotation, Quat::IDENTITY);
         let body = world.body(chassis.body).unwrap();
-        let surface = body.mesh.as_ref().unwrap();
-        let hits = surface
-            .sphere_contacts(body.frame(), Vec3::new(1.25, 2.25, 3.1), 0.2)
-            .unwrap();
-        assert_eq!(hits.len(), 1);
-        assert!((hits[0].point_a - Vec3::new(1.25, 2.25, 3.)).norm() < 1e-12);
-        assert!((hits[0].normal - Vec3::Z).norm() < 1e-12);
+        assert_eq!(
+            body.mesh.as_ref().unwrap().vertices()[0],
+            Vec3::new(1., 2., 3.)
+        );
         assert_eq!(body.material.stiffness, Some(2e5));
+        let point = pose.transform_point(Vec3::new(1.25, 2.25, 3.));
+        let normal = pose.rotation.rotate(Vec3::Z);
+        let mut sphere = Body::new(1., point + 0.1 * normal).unwrap();
+        sphere.radius = 0.2;
+        let probe = world.add_body(sphere);
+        let saved = world.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        for system in [&mut world, &mut replay] {
+            let body = system.body(chassis.body).unwrap();
+            assert_eq!(body.reference_to_com, chassis.reference);
+            assert_eq!(
+                body.collision_frame(),
+                chassis.reference_frame(system).unwrap()
+            );
+            let hits = system.contacts().unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!((hits[0].a, hits[0].b), (chassis.body, probe));
+            assert!((hits[0].contact.point_a - point).norm() < 1e-12);
+            assert!((hits[0].contact.normal - normal).norm() < 1e-12);
+            assert!((hits[0].contact.depth + 0.1).abs() < 1e-12);
+        }
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        // Earlier checkpoints baked the REF transform into the mesh and
+        // carried the mount only on the separate chassis handle. Recreate
+        // that representation, which writes no auxiliary frame record.
+        let body = replay.body_mut(chassis.body).unwrap();
+        let vertices = [Vec3::ZERO, Vec3::X, Vec3::Y]
+            .map(|v| chassis.reference.transform_point(Vec3::new(1., 2., 3.) + v));
+        body.mesh =
+            CollisionMesh::new(TriangleMesh::new(vertices.to_vec(), vec![[0, 1, 2]]).unwrap());
+        body.reference_to_com = Frame::IDENTITY;
+        let mut legacy = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
+        assert_eq!(
+            chassis.reference_frame(&legacy),
+            chassis.reference_frame(&world)
+        );
+        assert_eq!(
+            chassis.reference_moving_frame(&legacy),
+            chassis.reference_moving_frame(&world)
+        );
+        let [hit] = legacy.contacts().unwrap() else {
+            panic!("expected one contact on the COM-local mesh")
+        };
+        assert!((hit.contact.point_a - point).norm() < 1e-12);
+        assert!((hit.contact.normal - normal).norm() < 1e-12);
+    }
+
+    #[test]
+    fn invalid_meshes_and_offsets_fail_before_installation() {
+        let (text, files) = offset_mesh_fixture();
+        let mut spec = ChassisSpec::from_json_with_parts(&text, &files).unwrap();
+        let mut world = System::default();
         let saved = world.checkpoint().unwrap();
         spec.contact.as_mut().unwrap().location.x = f64::NAN;
         assert!(spec

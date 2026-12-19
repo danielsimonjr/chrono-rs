@@ -661,6 +661,23 @@ const armInSupport = world.relativeFrame(support, arm);
 - `frameToLocal(id, worldFrame)` reverses that transformation. `relativeFrame(referenceId, targetId)` expresses the target body’s motion in the reference body’s axes. Use `frameToLocal(id, {})` for the motion of the world origin and axes relative to that body.
 - In Rust, `Body::moving_frame()` returns a `kinematics::MovingFrame`. Use `to_world`, `to_local` and `inverse` to compose and invert motion. Convert a static `math::Frame` with `MovingFrame::from`. A chassis also provides `reference_moving_frame(&world)` and `driver_moving_frame(&world)` for its mounts.
 
+### Auxiliary body reference frames
+
+The simulation evolves each body at its center of mass (COM). Collision shapes use a rigid reference frame (REF), initially coincident with COM. This lets a mesh keep its authored origin while the solver applies forces and torques about COM.
+
+```js
+// Place the mass center 25 cm above the mesh origin in REF axes.
+world.setComToReference(body, { position: [0, 0, 0.25] });
+world.setReferenceToWorld(body, { position: [1, 2, 0] });
+const mount = world.referenceToCom(body); // REF pose in COM coordinates
+const motion = world.referenceFrame(body); // REF motion in world coordinates
+```
+
+- `setComToReference` relocates COM and preserves REF pose, velocity and acceleration. `setReferenceToCom` moves the shape while keeping COM motion fixed. Each takes the pose of the first frame expressed in the second. Omitted positions default to zero and rotations to identity.
+- `setReferenceToWorld` places REF while preserving COM velocities and accelerations in world axes. C++ pose setters preserve raw quaternion derivatives, which can change reported angular rates when you replace a rotation.
+- Configure the offset before attaching joints, local loads or sensors. These stay COM-local, as do explicit SCM mesh overrides. Supply principal moments about COM. Changing the offset leaves inertia and previously saved chassis mounts unchanged.
+- Rust exposes `Body::reference_to_com`, `collision_frame()`, `reference_moving_frame()` and the corresponding snake-case setters. Nonidentity offsets add an optional `RF01` checkpoint section. Older readers reject this section. Legacy checkpoints load with identity offsets and retain any chassis geometry previously transformed into COM axes.
+
 ### Persistent loads and bushings
 
 Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation mount with the analytical displacement and transmitted force over five cycles.

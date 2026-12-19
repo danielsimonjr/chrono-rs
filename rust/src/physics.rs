@@ -58,6 +58,9 @@ pub struct Body {
     pub velocity: Vec3,
     /// Rotation from local principal axes to world axes.
     pub orientation: Quat,
+    /// Rigid pose of the collision reference frame in mass-center axes.
+    /// Use a unit rotation. Identity makes REF and COM coincide.
+    pub reference_to_com: Frame,
     pub angular_velocity: Vec3,
     /// Center acceleration in world axes (m/s²), updated on each accepted step.
     pub acceleration: Vec3,
@@ -74,15 +77,15 @@ pub struct Body {
     /// Positive moments of inertia in the local frame.
     pub inertia: Vec3,
     pub fixed: bool,
-    /// Radius of a centered collision sphere. Zero disables the sphere.
+    /// Radius of a sphere centered at REF. Zero disables the sphere.
     pub radius: f64,
-    /// Centered collision box, aligned with the local axes. Requires zero radius.
+    /// Collision box centered and aligned with REF. Requires zero radius.
     pub cuboid: Option<Cuboid>,
-    /// Centered capsule with its axis along local Z. Exclusive with other shapes.
+    /// Capsule centered on REF along its Z axis. Exclusive with other shapes.
     pub capsule: Option<Capsule>,
-    /// Centered flat-ended cylinder along local Z. Exclusive with other shapes.
+    /// Flat-ended cylinder centered on REF along its Z axis. Exclusive with other shapes.
     pub cylinder: Option<Cylinder>,
-    /// Two-sided surface in the local principal frame. Supports contact
+    /// Two-sided surface in the local reference frame. Supports contact
     /// with every primitive. Exclusive with other shapes.
     pub mesh: Option<CollisionMesh>,
     /// Sweep radius in metres against spheres, boxes, capsules, cylinders and other meshes. A zero sum
@@ -131,6 +134,7 @@ impl Body {
             position,
             velocity: Vec3::ZERO,
             orientation: Quat::IDENTITY,
+            reference_to_com: Frame::IDENTITY,
             angular_velocity: Vec3::ZERO,
             acceleration: Vec3::ZERO,
             angular_acceleration: Vec3::ZERO,
@@ -301,6 +305,8 @@ impl Body {
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let norm = self.orientation.norm();
         if self.position.is_finite()
+            && self.reference_to_com.position.is_finite()
+            && (self.reference_to_com.rotation.norm() - 1.).abs() <= 1e-12
             && self.valid_speeds()
             && self.acceleration.is_finite()
             && self.angular_acceleration.is_finite()
@@ -991,14 +997,22 @@ impl System {
                 self.contact_stiffness,
                 self.contact_damping,
             );
-            // Without friction sphere spin cannot affect the normal force.
+            // Only a COM-centered sphere can ignore spin for normal forces.
             // Use the full witness arms for sliding, including rolling spheres.
-            let ra = if self.smc.is_some() || friction > 0.0 || a.radius == 0. {
+            let ra = if self.smc.is_some()
+                || friction > 0.0
+                || a.radius == 0.
+                || a.reference_to_com.position != Vec3::ZERO
+            {
                 c.point_a - a.position
             } else {
                 Vec3::ZERO
             };
-            let rb = if self.smc.is_some() || friction > 0.0 || b.radius == 0. {
+            let rb = if self.smc.is_some()
+                || friction > 0.0
+                || b.radius == 0.
+                || b.reference_to_com.position != Vec3::ZERO
+            {
                 c.point_b - b.position
             } else {
                 Vec3::ZERO

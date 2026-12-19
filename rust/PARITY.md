@@ -272,4 +272,13 @@ Run `bash src/tests/rust/body-acceleration.sh build out/body-acceleration dist-r
 Run `bash src/tests/rust/moving-frame.sh build out/moving-frame dist-runtime` to compare ChFrameMoving transformations for two spinning, accelerating rigid bodies, a rigid attachment and a frame moving relative to its parent. The fixture checks eight queries per step over 400 steps and restarts after step 200. It exercises both directions of relative motion.
 
 - Across 3,200 samples, maximum component differences from C++ were below 1.51 × 10⁻¹² m in position, 6.30 × 10⁻¹² m/s in velocity, 1.58 × 10⁻¹² rad/s in spin, 4.11 × 10⁻¹¹ m/s² in acceleration and 1.21 × 10⁻¹¹ rad/s² in angular acceleration.
-- Native and Wasm linear accelerations agreed within 2.27 × 10⁻¹² m/s². Independent Rust tests differentiate nested trajectories with nonparallel spin axes. Chassis tests cover a driver and reference origin offset from the mass center. General ChBodyAuxRef support and its constrained pendulum test remain separate work.
+- Native and Wasm linear accelerations agreed within 2.27 × 10⁻¹² m/s². Independent Rust tests differentiate nested trajectories with nonparallel spin axes. Chassis tests cover a driver and reference origin offset from the mass center.
+
+## Auxiliary body reference frames
+
+Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_core and Node. The test follows both setter sequences in `utest_CH_body_auxref.cpp`, then drives an asymmetric body for 400 steps. It moves COM relative to REF at step 100 and reattaches REF without moving COM at step 200.
+
+- Of 1,224 frame samples, 1,216 compare all fields. Eight compare poses only after replacing the orientation. Rust retains physical world velocities and accelerations. C++ retains raw quaternion derivatives, so the reported angular rates can differ. The fixture initializes zero angular acceleration explicitly and recomputes REF from COM to avoid stale cached acceleration. It calls `system.Update` after COM relocation to refresh C++ gyroscopic torque before the next step.
+- Maximum component errors against C++ were below 5.4 × 10⁻¹³ m in position, 4.1 × 10⁻¹² m/s in velocity and 2.15 × 10⁻¹¹ m/s² in acceleration. Native and Wasm replay agreed within 4.5 × 10⁻¹³ across compared fields. The fixture exercises two Wasm checkpoint restores and an independent native midpoint replay.
+- The optional RF01 section stores each nonidentity REF pose in COM axes. Legacy chassis checkpoints retain their COM-local meshes. New chassis installs store the mesh in REF. Collision bounds, primitives, mesh pairs, sensor targets and default SCM geometry follow REF. Native tests check torque about COM for offset frictionless spheres with penalty contact, PSOR and coupled BB.
+- Outstanding work includes raw quaternion derivative compatibility, automatic rebasing of attached markers and the constrained auxiliary-body pendulum comparison.

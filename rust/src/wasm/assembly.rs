@@ -273,6 +273,29 @@ fn read_moving_frame(data: &[f64]) -> Option<MovingFrame> {
     })
 }
 
+fn write_frame(result: MovingFrame, include_motion: bool) -> usize {
+    if !result.is_finite() {
+        return 0;
+    }
+    DATA.with_borrow_mut(|out| {
+        let p = result.frame.position;
+        let q = result.frame.rotation;
+        out.clear();
+        out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        if include_motion {
+            for v in [
+                result.velocity,
+                result.angular_velocity,
+                result.acceleration,
+                result.angular_acceleration,
+            ] {
+                out.extend([v.x, v.y, v.z]);
+            }
+        }
+        out.len()
+    })
+}
+
 /// Read a body frame, transform DATA to world/local axes, or express another
 /// body in this frame. The wire order is position, wxyz, v, omega, a, alpha.
 #[no_mangle]
@@ -300,24 +323,51 @@ pub extern "C" fn moving_frame(id: usize, kind: u32, other: usize) -> usize {
             }
             _ => return 0,
         };
-        if !result.is_finite() {
-            return 0;
+        write_frame(result, true)
+    })
+}
+
+/// The local reference pose has seven fields. The world frame includes motion.
+#[no_mangle]
+pub extern "C" fn body_reference(id: usize, kind: u32) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        match kind {
+            0 => write_frame(body.reference_to_com.into(), false),
+            1 => write_frame(body.reference_moving_frame(), true),
+            _ => 0,
         }
-        DATA.with_borrow_mut(|out| {
-            let p = result.frame.position;
-            let q = result.frame.rotation;
-            out.clear();
-            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
-            for v in [
-                result.velocity,
-                result.angular_velocity,
-                result.acceleration,
-                result.angular_acceleration,
-            ] {
-                out.extend([v.x, v.y, v.z]);
-            }
-            out.len()
-        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_body_reference(
+    id: usize,
+    kind: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> bool {
+    // Body validates and normalizes the input pose before changing either frame.
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        match kind {
+            0 => body.set_reference_to_com(frame),
+            1 => body.set_com_to_reference(frame),
+            2 => body.set_reference_to_world(frame),
+            _ => return false,
+        }
+        .is_ok()
     })
 }
 

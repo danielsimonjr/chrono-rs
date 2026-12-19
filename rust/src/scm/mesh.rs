@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 const MAX_ELEMENTS: usize = 1 << 18;
 
-/// An indexed triangle surface in body coordinates. Clones share geometry.
+/// An indexed triangle surface in body center-of-mass coordinates. Clones share geometry.
 #[derive(Clone, Debug)]
 pub struct Mesh {
     surface: Arc<TriangleMesh>,
@@ -169,6 +169,46 @@ mod tests {
 
     fn grid() -> Grid {
         Grid::new(Vec3::new(-1., -1., 0.), 5, 4, 1., Soil::default()).unwrap()
+    }
+
+    #[test]
+    fn rigid_geometry_uses_ref_while_override_and_moment_arm_use_com() {
+        use crate::{geometry::CollisionMesh, physics::Body};
+        // Two grid nodes, one below COM and the other below REF.
+        let vertices = vec![
+            Vec3::new(-0.2, -0.2, -0.1),
+            Vec3::new(0.2, -0.2, -0.1),
+            Vec3::new(0., 0.2, -0.1),
+        ];
+        let surface = TriangleMesh::new(vertices.clone(), vec![[0, 1, 2]]).unwrap();
+        let mut body = Body::new(1., Vec3::Z * 0.08).unwrap();
+        body.orientation = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
+        body.reference_to_com = Frame::new(-Vec3::Y, Quat::IDENTITY);
+        body.mesh = Some(CollisionMesh::new(surface).unwrap());
+        let run = |mut body: Body, mesh: Option<Mesh>, column: usize| {
+            let mut terrain = Grid::new(Vec3::ZERO, 2, 1, 1., Soil::default()).unwrap();
+            terrain.add_body(0, mesh, None).unwrap();
+            let trial = terrain
+                .trial(std::slice::from_mut(&mut body), 0.001)
+                .unwrap();
+            assert_eq!(trial.stats.active, 1);
+            let (i, cell) = trial.updates[0];
+            assert_eq!(i, column);
+            assert!((cell.level + 0.02).abs() < 1e-12);
+            let load = trial.loads[0];
+            assert!(load.force.z > 0.);
+            let arm = Vec3::X * (column as f64) - body.position;
+            assert!((load.torque - arm.cross(load.force)).norm() < 1e-12);
+        };
+        run(body.clone(), None, 1);
+        run(
+            body.clone(),
+            Some(Mesh::new(vertices, vec![[0, 1, 2]], 0.).unwrap()),
+            0,
+        );
+        body.mesh = None;
+        body.radius = 0.1;
+        run(body, None, 1);
     }
 
     #[test]

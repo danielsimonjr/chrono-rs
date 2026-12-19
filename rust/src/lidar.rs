@@ -189,7 +189,13 @@ impl Scene {
             if !body.position.is_finite() || !body.radius.is_finite() || body.radius < 0. {
                 return None;
             }
-            let center = body.position - pose.position;
+            // Sensors see the collision geometry in REF. Radar still uses
+            // the center of mass to evaluate the velocity at a hit point.
+            if body.reference_to_com != Frame::IDENTITY {
+                body.validate().ok()?;
+            }
+            let frame = body.collision_frame();
+            let center = frame.position - pose.position;
             if !center.is_finite() {
                 return None;
             }
@@ -197,7 +203,7 @@ impl Scene {
                 if body.radius != 0. || !valid_rotation(body.orientation) {
                     return None;
                 }
-                let inverse = body.orientation.normalized().conjugate();
+                let inverse = frame.rotation.conjugate();
                 let origin = inverse.rotate(-center);
                 if !origin.is_finite() {
                     return None;
@@ -599,6 +605,26 @@ mod tests {
         assert_eq!(read(0., 10., Some(1)).range, 7.);
         assert_eq!(read(3., 10., None).range, 5.);
         assert_eq!(read(0., 3., None), Return::default());
+    }
+
+    #[test]
+    fn offset_sphere_follows_the_rotating_body() {
+        let mut system = System::default();
+        let mut b = sphere(Vec3::new(5., 3., 0.), 1.);
+        b.orientation = Quat::from_axis_angle(Vec3::Z, FRAC_PI_2);
+        b.reference_to_com = Frame::new(-3. * Vec3::X, Quat::IDENTITY);
+        let id = system.add_body(b);
+        let lidar = scanner(0., 10.);
+        let hit = lidar.scan(&system, Frame::IDENTITY, None).unwrap()[0];
+        assert_eq!(hit.body, Some(id));
+        assert!((hit.range - 4.).abs() < 1e-12);
+        system.body_mut(id).unwrap().orientation = Quat::IDENTITY;
+        assert_eq!(
+            lidar.scan(&system, Frame::IDENTITY, None).unwrap()[0],
+            Return::default()
+        );
+        system.body_mut(id).unwrap().reference_to_com.rotation = Quat::new(0., 0., 0., 0.);
+        assert!(lidar.scan(&system, Frame::IDENTITY, None).is_none());
     }
 
     #[test]

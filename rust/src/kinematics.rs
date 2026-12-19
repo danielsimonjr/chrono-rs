@@ -96,7 +96,72 @@ impl MovingFrame {
     }
 }
 
+fn checked_pose(frame: Frame) -> Result<Frame, Error> {
+    let norm = frame.rotation.norm();
+    if !frame.position.is_finite() || !norm.is_finite() || norm < f64::MIN_POSITIVE {
+        return Err(Error::InvalidBody);
+    }
+    Ok(Frame::new(frame.position, frame.rotation))
+}
+
 impl Body {
+    /// World pose used by the body's collision shape.
+    pub fn collision_frame(&self) -> Frame {
+        if self.reference_to_com == Frame::IDENTITY {
+            self.frame()
+        } else {
+            self.frame() * self.reference_to_com
+        }
+    }
+
+    /// World motion at the auxiliary reference origin, including centripetal
+    /// and tangential acceleration. Derived on demand after edits or steps.
+    pub fn reference_moving_frame(&self) -> MovingFrame {
+        self.moving_frame().to_world(self.reference_to_com.into())
+    }
+
+    /// Change the reference attachment while leaving COM motion unchanged.
+    pub fn set_reference_to_com(&mut self, pose: Frame) -> Result<(), Error> {
+        let pose = checked_pose(pose)?;
+        if !self.moving_frame().to_world(pose.into()).is_finite() {
+            return Err(Error::InvalidBody);
+        }
+        self.reference_to_com = pose;
+        Ok(())
+    }
+
+    /// Relocate COM while preserving the current world motion of REF.
+    /// Configure before attaching COM-local joints, loads or sensor mounts.
+    /// Inertia and existing COM-local coordinates are not recomputed.
+    pub fn set_com_to_reference(&mut self, pose: Frame) -> Result<(), Error> {
+        self.validate()?;
+        let pose = checked_pose(pose)?;
+        let reference = pose.inverse();
+        let com = self.reference_moving_frame().to_world(pose.into());
+        if !com.is_finite() || !reference.position.is_finite() {
+            return Err(Error::InvalidBody);
+        }
+        self.reference_to_com = reference;
+        self.position = com.frame.position;
+        self.orientation = com.frame.rotation;
+        self.velocity = com.velocity;
+        self.acceleration = com.acceleration;
+        Ok(())
+    }
+
+    /// Place REF in the world, preserving COM linear and angular velocities
+    /// and accelerations in world axes.
+    pub fn set_reference_to_world(&mut self, pose: Frame) -> Result<(), Error> {
+        self.validate()?;
+        let com = checked_pose(pose)? * self.reference_to_com.inverse();
+        if !com.position.is_finite() {
+            return Err(Error::InvalidBody);
+        }
+        self.position = com.position;
+        self.orientation = com.rotation;
+        Ok(())
+    }
+
     /// Current center-of-mass pose and motion in world axes.
     pub fn moving_frame(&self) -> MovingFrame {
         MovingFrame {

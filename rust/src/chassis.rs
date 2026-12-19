@@ -1,8 +1,9 @@
 //! Rigid chassis and rear chassis from Chrono vehicle part files.
 //!
-//! The vehicle reference origin, the driver and the hitch points need
-//! not coincide with the center of mass. A body always evolves in its
-//! principal frame. Keep the relative frames with the body ID.
+//! The body evolves in principal axes at its center of mass (COM). The
+//! body's auxiliary reference frame (REF) places the collision geometry.
+//! Driver and hitch mounts are stored in COM coordinates on the chassis
+//! handle, which should be kept alongside a system checkpoint.
 use crate::{
     composite::MassProperties,
     geometry::CollisionMesh,
@@ -26,12 +27,15 @@ pub struct ChassisContact {
 }
 
 impl ChassisContact {
-    fn in_principal_frame(&self, reference: Frame) -> Option<CollisionMesh> {
+    fn in_reference_frame(&self) -> Option<CollisionMesh> {
+        if self.location == Vec3::ZERO {
+            return Some(self.mesh.clone());
+        }
         let vertices = self
             .mesh
             .vertices()
             .iter()
-            .map(|&point| reference.transform_point(self.location + point))
+            .map(|&point| self.location + point)
             .collect();
         let surface = TriangleMesh::new(vertices, self.mesh.faces().to_vec()).ok()?;
         CollisionMesh::new(surface)
@@ -61,6 +65,8 @@ pub struct ChassisSpec {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chassis {
     pub body: usize,
+    /// REF pose in COM coordinates at installation. Keeping this mount
+    /// also supports checkpoints predating the body's auxiliary frame.
     pub reference: Frame,
     pub driver: Option<Frame>,
     pub front: Option<Vec3>,
@@ -68,7 +74,9 @@ pub struct Chassis {
 }
 
 impl Chassis {
-    /// Current pose of the vehicle reference frame in world coordinates.
+    /// World pose of the original vehicle reference mount. It matches the
+    /// body's collision frame unless its auxiliary attachment is changed
+    /// after installation or the checkpoint predates auxiliary frames.
     pub fn reference_frame(&self, world: &System) -> Option<Frame> {
         Some(world.body(self.body)?.frame() * self.reference)
     }
@@ -105,7 +113,10 @@ fn valid(frame: Frame) -> bool {
 impl ChassisSpec {
     /// Place the reference frame in world coordinates. Speed is along its
     /// X axis in m/s and must be zero for a fixed chassis. Any requested
-    /// contact shape must be resolved before installation.
+    /// contact shape must be resolved before installation. Mesh vertices
+    /// include the shape location in REF. Use the installed body's
+    /// [collision frame](crate::physics::Body::collision_frame) to bring
+    /// them into world coordinates.
     pub fn install(
         &self,
         world: &mut System,
@@ -166,10 +177,11 @@ impl ChassisSpec {
         let pose = frame * local;
         body.position = pose.position;
         body.orientation = pose.rotation;
+        body.reference_to_com = reference;
         body.velocity = frame.rotation.rotate(speed * Vec3::X);
         body.fixed = fixed;
         if let Some(contact) = contact {
-            body.mesh = Some(contact.in_principal_frame(reference)?);
+            body.mesh = Some(contact.in_reference_frame()?);
             body.material = contact.material;
         }
         body.validate().ok()?;
@@ -221,6 +233,10 @@ mod motion_tests {
         // In world axes the reference origin is one metre along -Y from
         // the mass center, while the driver's offset is one metre along -X.
         let reference = chassis.reference_moving_frame(&world).unwrap();
+        assert_eq!(
+            reference,
+            world.body(chassis.body).unwrap().reference_moving_frame()
+        );
         let driver = chassis.driver_moving_frame(&world).unwrap();
         near(reference.frame.position, Vec3::Z);
         near(reference.frame.rotation.rotate(Vec3::X), Vec3::Y);

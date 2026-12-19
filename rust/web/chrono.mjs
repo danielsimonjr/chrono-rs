@@ -260,24 +260,36 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const acceleration = i => query(i, 7, zero);
     const angularAcceleration = i => query(i, 8, zero);
-    function readFrame(body, kind, other = 0) {
-        check(wasm.moving_frame?.(id(body), kind, other) === 19);
-        const data = Array.from(geometryResult(wasm, 19));
+    function frameResult(count, includeMotion = true) {
+        check(count === (includeMotion ? 19 : 7));
+        const data = Array.from(geometryResult(wasm, count));
+        const pose = { position: data.slice(0, 3), orientation: data.slice(3, 7) };
+        if (!includeMotion) return pose;
         return {
-            position: data.slice(0, 3), orientation: data.slice(3, 7),
+            ...pose,
             velocity: data.slice(7, 10), angularVelocity: data.slice(10, 13),
             acceleration: data.slice(13, 16), angularAcceleration: data.slice(16, 19),
         };
     }
-    function transformFrame(body, kind, frame) {
-        check(typeof wasm.moving_frame === "function" && Object.prototype.toString.call(frame) === "[object Object]");
+    const readFrame = (body, kind, other = 0) => frameResult(wasm.moving_frame?.(id(body), kind, other));
+    function poseFields(frame) {
+        check(Object.prototype.toString.call(frame) === "[object Object]");
         // Chassis reference and driver frames name their quaternion rotation.
         check(!("rotation" in frame && "orientation" in frame));
-        const { position = zero, rotation = [1, 0, 0, 0], orientation = rotation, velocity = zero,
-            angularVelocity = zero, acceleration = zero, angularAcceleration = zero, ...unknown } = frame;
+        const { position = zero, rotation = [1, 0, 0, 0], orientation = rotation, ...rest } = frame;
+        return { p: vector(position), q: vehicleRotation(orientation), rest };
+    }
+    function setReference(body, kind, frame) {
+        const { p, q, rest } = poseFields(frame);
+        check(Object.keys(rest).length === 0 && wasm.set_body_reference?.(id(body), kind, ...p, ...q));
+    }
+    function transformFrame(body, kind, frame) {
+        check(typeof wasm.moving_frame === "function");
+        const { p, q, rest } = poseFields(frame);
+        const { velocity = zero, angularVelocity = zero, acceleration = zero, angularAcceleration = zero, ...unknown } = rest;
         check(Object.keys(unknown).length === 0);
-        writeVectors(wasm, wasm.mesh_values, vector(position), vehicleRotation(orientation), vector(velocity),
-            vector(angularVelocity), vector(acceleration), vector(angularAcceleration));
+        writeVectors(wasm, wasm.mesh_values, p, q, vector(velocity), vector(angularVelocity),
+            vector(acceleration), vector(angularAcceleration));
         return readFrame(body, kind);
     }
     function bodyLoad(read, body, ...args) {
@@ -812,6 +824,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         frameToWorld: (i, local) => transformFrame(i, 1, local),
         frameToLocal: (i, world) => transformFrame(i, 2, world),
         relativeFrame: (reference, body) => readFrame(reference, 3, id(body)),
+        // The reference pose is fixed in the center-of-mass frame.
+        referenceToCom: i => frameResult(wasm.body_reference?.(id(i), 0), false),
+        referenceFrame: i => frameResult(wasm.body_reference?.(id(i), 1)),
+        setReferenceToCom: (i, pose) => setReference(i, 0, pose),
+        setComToReference: (i, pose) => setReference(i, 1, pose),
+        setReferenceToWorld: (i, pose) => setReference(i, 2, pose),
         linearMomentum: i => query(i, 5, zero),
         angularMomentum: i => query(i, 6, zero),
         kineticEnergy: i => wasm.kinetic_energy(id(i)),

@@ -43,9 +43,10 @@ impl Sweep {
                 continue;
             }
             let envelope = body.active_envelope(nsc);
-            let aabb = if let Some(mesh) = &body.mesh {
+            let (aabb, center) = if let Some(mesh) = &body.mesh {
                 vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
-                let mut bounds = mesh.bounds(body.frame())?;
+                let frame = body.collision_frame();
+                let mut bounds = mesh.bounds(frame)?;
                 // Keep a conservative world-space envelope for rotated
                 // geometry. The narrow phase checks the physical sweep.
                 let r = body.mesh_sweep_radius + 3_f64.sqrt() * envelope;
@@ -55,17 +56,17 @@ impl Sweep {
                 if !bounds.min.is_finite() || !bounds.max.is_finite() {
                     return None;
                 }
-                bounds
+                (bounds, frame.position)
             } else if let Some((shape, frame)) = body.primitive() {
                 let bounds = shape.expanded(envelope)?.bounds(frame);
                 if !bounds.min.is_finite() || !bounds.max.is_finite() {
                     return None;
                 }
-                bounds
+                (bounds, frame.position)
             } else {
                 continue;
             };
-            bounds.include(body.position);
+            bounds.include(center);
             self.intervals.push(Interval {
                 id,
                 family_bit,

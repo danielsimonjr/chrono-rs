@@ -51,8 +51,7 @@ impl Body {
         }
     }
 
-    // Only validated bodies reach the sweep. Spheres don't require a
-    // quaternion normalization for every neighbor.
+    // A sphere centered at the COM needs no rotation for each neighbor.
     pub(crate) fn primitive(&self) -> Option<(Primitive, Frame)> {
         let shape = if let Some(s) = self.cuboid {
             Primitive::Cuboid(s)
@@ -61,13 +60,19 @@ impl Body {
         } else if let Some(s) = self.cylinder {
             Primitive::Cylinder(s)
         } else {
-            let frame = Frame {
-                position: self.position,
-                ..Frame::IDENTITY
-            };
-            return Some((Primitive::Sphere(Sphere::new(self.radius)?), frame));
+            let sphere = Primitive::Sphere(Sphere::new(self.radius)?);
+            if self.reference_to_com.position == Vec3::ZERO {
+                return Some((
+                    sphere,
+                    Frame {
+                        position: self.position,
+                        ..Frame::IDENTITY
+                    },
+                ));
+            }
+            sphere
         };
-        Some((shape, self.frame()))
+        Some((shape, self.collision_frame()))
     }
 }
 
@@ -122,9 +127,9 @@ pub(super) fn detect(
                 }
                 let contacts = mesh
                     .mesh_contacts_with_budget(
-                        first.frame(),
+                        first.collision_frame(),
                         other,
-                        second.frame(),
+                        second.collision_frame(),
                         first.mesh_sweep_radius + envelope(a),
                         second.mesh_sweep_radius + envelope(b),
                         &mut remaining,
@@ -141,7 +146,7 @@ pub(super) fn detect(
                 .checked_sub(mesh.faces().len() + mesh.vertices().len())
                 .ok_or(Error::InvalidBody)?;
             let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
-            let frame = bodies[a].frame();
+            let frame = bodies[a].collision_frame();
             let sweep = bodies[a].mesh_sweep_radius;
             // cbtCollisionDispatcher takes the smaller of the two
             // cbtCollisionShape contact breaking thresholds.

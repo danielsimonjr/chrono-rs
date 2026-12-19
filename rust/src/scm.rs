@@ -320,6 +320,8 @@ impl Grid {
     }
 
     /// Select a body once. An explicit mesh replaces the body shape for SCM only.
+    /// Its vertices use the center-of-mass frame. Otherwise the rigid body's
+    /// own geometry is evaluated in its collision reference frame.
     /// Rigid collision masks do not affect this selection. Meshes together
     /// may contain up to 262,144 vertices and 262,144 triangles per grid.
     pub fn add_body(
@@ -466,7 +468,7 @@ impl Grid {
                     mesh.vertices(),
                     mesh.faces(),
                     0.,
-                    self.local_pose(body.frame()),
+                    self.local_pose(body.collision_frame()),
                     self,
                     &mut remaining,
                     consider,

@@ -99,6 +99,35 @@ fn transformed_mesh_lidar_radar_normal_and_color_agree() {
 }
 
 #[test]
+fn sensors_see_offset_mesh_but_radar_uses_com_velocity() {
+    let mut target = body(cube(), 5.);
+    target.position.y = 2.;
+    target.angular_velocity = 2. * Vec3::Z;
+    let rotation = Quat::from_axis_angle(Vec3::Z, FRAC_PI_6);
+    target.reference_to_com = Frame::new(-2. * Vec3::Y, rotation);
+    let mut world = System::default();
+    let id = world.add_body(target);
+    let pose = Frame::IDENTITY;
+    let lidar = Lidar::new(1, 1, 0., 0., 0., 0., 10.).unwrap();
+    let hit = lidar.scan(&world, pose, None).unwrap()[0];
+    assert_eq!(hit.body, Some(id));
+    let distance = 5. - 1. / FRAC_PI_6.cos();
+    assert!((hit.range - distance).abs() < 1e-12);
+    let camera = DepthCamera::new(1, 1, FRAC_PI_2, 0., 10., Lens::Pinhole).unwrap();
+    let pixel = camera
+        .surfaces(&world, pose, None, &[Label::default()])
+        .unwrap()[0];
+    assert_eq!(pixel.depth, hit.range);
+    assert!((pixel.normal - rotation.rotate(-Vec3::X)).norm() < 1e-12);
+    let radar = Radar::new(1, 1, 0., 0., 0., 10.).unwrap();
+    let echo = radar.scan(&world, pose, Vec3::ZERO, None, &[]).unwrap()[0];
+    assert_eq!(echo.range, hit.range);
+    // The hit is 2 m below the COM in Y. Rotation contributes 4 m/s in X.
+    assert!((echo.radial_speed - 4.).abs() < 1e-12);
+    assert!((echo.velocity.y - 2. * (distance - 5.)).abs() < 1e-12);
+}
+
+#[test]
 fn two_sided_edges_hole_and_nearest_of_shared_instances() {
     // A square frame, normal +X. The opening leaves the middle ray clear.
     let square = |s: f64| {
