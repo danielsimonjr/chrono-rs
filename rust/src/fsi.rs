@@ -34,6 +34,7 @@ struct Boundary {
 pub struct Coupling {
     boundaries: BTreeMap<usize, Boundary>,
     markers: Vec<Marker>,
+    arms: Vec<Vec3>,
 }
 
 impl Coupling {
@@ -93,6 +94,7 @@ impl Coupling {
             return Err(Error::ClockMismatch);
         }
         self.markers.clear();
+        self.arms.clear();
         let mut motion = Vec::with_capacity(self.boundaries.len());
         for (&id, wall) in &self.boundaries {
             let b = system.body(id).ok_or(Error::InvalidAttachment)?;
@@ -110,8 +112,11 @@ impl Coupling {
                 } else {
                     wall.acceleration + wall.angular_acceleration.cross(r) + w.cross(w.cross(r))
                 };
+                // A periodic image can be several box lengths away from
+                // the body. Preserve the actual rotated arm for the torque.
+                self.arms.push(r);
                 self.markers.push(Marker {
-                    position: b.position + r,
+                    position: fluid.marker_position(b.position, r),
                     velocity: v + w.cross(r),
                     acceleration,
                 });
@@ -141,11 +146,10 @@ impl Coupling {
         let mut loads = Vec::with_capacity(motion.len());
         for (&id, wall) in &self.boundaries {
             let mut load = Load::default();
-            let center = system.body(id).unwrap().position;
             for _ in &wall.points {
                 let f = forces[offset];
                 load.force += f;
-                load.torque += (self.markers[offset].position - center).cross(f);
+                load.torque += self.arms[offset].cross(f);
                 offset += 1;
             }
             loads.push((id, load));

@@ -2,7 +2,7 @@
 //! Bodies and shells stay in world space, even when their markers wrap.
 use chrono_rs::{
     flex,
-    fluid::{Fluid, Marker},
+    fluid::{Fluid, Marker, StepLimits},
     fsi,
     joints::Joint,
     math::Vec3,
@@ -34,6 +34,15 @@ fn close(actual: f64, expected: f64) {
         (actual - expected).abs() < 1e-9 * expected.abs().max(1.),
         "{actual} vs {expected}"
     );
+}
+
+fn check_marker_limits(actual: StepLimits, world: StepLimits) {
+    // The independently constructed marker uses world coordinates. A
+    // local offset reduced before addition can change the last few bits
+    // of its force. In these scenes the acoustic limit selects the step.
+    assert_eq!(actual.courant, world.courant);
+    assert_eq!(actual.recommended, world.recommended);
+    assert!((actual.acceleration / world.acceleration - 1.).abs() < 128. * f64::EPSILON);
 }
 
 fn vector(actual: Vec3, expected: Vec3) {
@@ -150,6 +159,49 @@ fn adami_ghost_limits_acceleration_but_not_courant() {
     let reaction = fluid.step_markers(DT, &[marker]).unwrap()[0];
     assert!(reaction.x < 0.);
     vector(fluid.particle(0).unwrap().velocity * MASS, -reaction * DT);
+}
+
+#[test]
+fn near_cutoff_seam_pair_constrains_the_courant_step() {
+    let h = 0.005;
+    let mut f = Fluid::new(h, 1., 1., 1., 0., Vec3::ZERO).unwrap();
+    assert!(f.set_periodic_domain(Vec3::new(-0.955, 0., 0.), Vec3::new(0.045, 1., 1.), AXES,));
+    f.add_particle(0.039999999999999994 * Vec3::X, 10. * Vec3::X, 1.)
+        .unwrap();
+    f.add_particle(-0.9500000000000001 * Vec3::X, Vec3::ZERO, 1.)
+        .unwrap();
+    // The kernel gradient is almost zero here, but the closing speed
+    // still contributes to the CFL condition just inside support.
+    let speed = 10. * 2. / (4. + 0.01);
+    close(f.time_step_limits().unwrap().courant, h / (1. + speed));
+}
+
+#[test]
+fn whole_laps_preserve_particle_phase_and_midpoint_marker_motion() {
+    let far = 2_f64.powi(53) * Vec3::X;
+    let mut flow = water(true, 0.);
+    let start = 0.5 * Vec3::X;
+    flow.add_particle(start, far, RHO).unwrap();
+    flow.step(1.).unwrap();
+    assert_eq!(flow.particle(0).unwrap().position, start);
+
+    let mut local = water(true, 0.2);
+    local
+        .add_particle(H * Vec3::X, Vec3::ZERO, RHO + 1.)
+        .unwrap();
+    let mut distant = local.clone();
+    let wall = Marker {
+        velocity: Vec3::X,
+        ..Marker::default()
+    };
+    let image = Marker {
+        position: far,
+        ..wall
+    };
+    let forces = local.step_markers(DT, &[wall]).unwrap();
+    assert!(forces[0].x < 0.);
+    assert_eq!(distant.step_markers(DT, &[image]).unwrap(), forces);
+    assert_eq!(local.particles(), distant.particles());
 }
 
 #[test]
@@ -279,9 +331,9 @@ fn rigid_retry_preserves_periodic_impulse_and_world_moment_arm() {
                 + w.cross(w.cross(lever)),
         };
         let limits = p.time_step_limits_with_markers(&[current]).unwrap();
-        assert_eq!(
+        check_marker_limits(
             bridge.fluid_time_step_limits(&mut p, &body).unwrap(),
-            limits
+            limits,
         );
         let cap = if i == 7 { 1. } else { DT };
         let accepted = bridge.step_adaptive(&mut p, &mut body, cap).unwrap();
@@ -343,9 +395,9 @@ fn shell_load_tracks_barycentric_marker_across_seam() {
             current.velocity += weight * node.velocity;
         }
         let limits = p.time_step_limits_with_markers(&[current]).unwrap();
-        assert_eq!(
+        check_marker_limits(
             coupling.fluid_time_step_limits(&mut p, &shell).unwrap(),
-            limits
+            limits,
         );
         if step == 2 {
             // An unattached massless node makes the shell reject the update.

@@ -89,7 +89,13 @@ impl PeriodicDomain {
             if period == 0. {
                 return None;
             }
-            let count = (period / radius).floor().min(CELL_LIMIT);
+            // Rounding the width and dividing opposite-signed remainders
+            // can move a bin boundary by several ulps of the full period.
+            // Leave that slack in each cell. Removing just one bin gives
+            // too little slack at large counts. With only three cells the
+            // stencil already covers the entire axis.
+            let slack = 8. * (period * f64::EPSILON).max(f64::from_bits(1));
+            let count = (period / (radius + slack)).floor().clamp(3., CELL_LIMIT);
             Some((period, period / count, count as i64))
         });
         Some(move |p: Vec3| {
@@ -186,6 +192,53 @@ mod tests {
                 }
                 positions.reverse();
             }
+        }
+    }
+
+    #[test]
+    fn rounded_seam_cells_keep_neighbors_strictly_inside_support() {
+        let mut grid = NeighborGrid::default();
+        for (lo, hi, radius, a, b) in [
+            // With 100 bins the quotients round into cells 3 and 5.
+            (
+                -0.955,
+                0.045,
+                0.01,
+                0.039999999999999994,
+                -0.9500000000000001,
+            ),
+            // At a trillion bins, subtracting one from the count still
+            // leaves this pair two cells apart.
+            (
+                -0.9371241406425,
+                0.0628758593575,
+                1e-12,
+                0.06287585935706286,
+                -0.9371241406419372,
+            ),
+        ] {
+            let domain = PeriodicDomain::new(
+                Vec3::new(lo, 0., 0.),
+                Vec3::new(hi, 1., 1.),
+                [true, false, false],
+            )
+            .unwrap();
+            let points = [Vec3::X * a, Vec3::X * b];
+            assert_eq!(points.map(|p| domain.wrap(p)), points);
+            let delta = domain.displacement(points[0], points[1]);
+            assert!(delta.x < 0. && delta.norm() < radius);
+            assert_eq!(
+                grid.periodic_pairs(&points, radius, domain).unwrap(),
+                &[(0, 1)]
+            );
+
+            // Extra width must affect only the candidate search.
+            let cutoff = [Vec3::ZERO, Vec3::X * radius];
+            assert_eq!(domain.displacement(cutoff[1], cutoff[0]).norm(), radius);
+            assert!(grid
+                .periodic_pairs(&cutoff, radius, domain)
+                .unwrap()
+                .is_empty());
         }
     }
 

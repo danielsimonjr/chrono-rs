@@ -35,9 +35,10 @@ pub struct Marker {
 }
 
 impl Marker {
-    fn at(self, t: f64) -> Result<Self, Error> {
+    fn at(self, t: f64, model: Model) -> Result<Self, Error> {
         let velocity = self.velocity + self.acceleration * t;
-        let position = self.position + (self.velocity + self.acceleration * (0.5 * t)) * t;
+        let motion = (self.velocity + self.acceleration * (0.5 * t)) * t;
+        let position = model.marker_position(self.position, motion);
         if !position.is_finite() || !velocity.is_finite() || !self.acceleration.is_finite() {
             return Err(Error::InvalidState);
         }
@@ -123,6 +124,13 @@ impl Model {
         }
     }
 
+    // The periodic displacement routine reduces the operands separately
+    // before summing them. A large world coordinate can otherwise absorb
+    // an entire attachment offset or a midpoint's worth of wall motion.
+    fn marker_position(self, origin: Vec3, offset: Vec3) -> Vec3 {
+        self.displacement(origin, -offset)
+    }
+
     fn particle(self, position: Vec3, velocity: Vec3, density: f64) -> Option<Particle> {
         let position = self.domain.map_or(position, |domain| domain.wrap(position));
         let pressure = self.eos.pressure(
@@ -191,7 +199,7 @@ impl Workspace {
         self.ghosts.clear();
         reactions.fill(Vec3::ZERO);
         for &marker in markers {
-            let wall = marker.at(offset)?;
+            let wall = marker.at(offset, model)?;
             self.positions.push(wall.position);
             self.walls.push(wall);
             self.averages.push(WallAverage::default());
@@ -420,6 +428,14 @@ impl Fluid {
         true
     }
 
+    pub(crate) fn marker_position(&self, origin: Vec3, offset: Vec3) -> Vec3 {
+        self.model.marker_position(origin, offset)
+    }
+
+    pub(crate) fn is_periodic(&self) -> bool {
+        self.model.domain.is_some()
+    }
+
     /// Select unilateral artificial viscosity with dimensionless alpha >= 0.
     /// Some(0) turns off viscous forces. None restores the laminar dynamic
     /// viscosity given to [Fluid::new]. Invalid settings leave the law intact.
@@ -536,10 +552,13 @@ impl Fluid {
     fn write_stage(&mut self, dt: f64) -> Result<(), Error> {
         self.stage.clear();
         for (p, rate) in self.particles.iter().zip(&self.workspace.rates) {
+            // Remove whole laps before adding the displacement so a large
+            // velocity cannot erase the particle's starting phase.
+            let motion = self.model.displacement(rate.velocity * dt, Vec3::ZERO);
             self.stage.push(
                 self.model
                     .particle(
-                        p.position + rate.velocity * dt,
+                        p.position + motion,
                         p.velocity + rate.acceleration * dt,
                         p.density + rate.density_rate * dt,
                     )

@@ -121,11 +121,21 @@ impl Coupling {
                 acceleration: a.acceleration,
                 ..Marker::default()
             };
+            // Use one common origin for a periodic face. Reducing nodes
+            // independently would distort triangles crossing a seam.
+            let origin = if fluid.is_periodic() {
+                mesh.node(a.nodes[0])
+                    .ok_or(Error::InvalidAttachment)?
+                    .position
+            } else {
+                Vec3::ZERO
+            };
             for (id, weight) in a.nodes.into_iter().zip(a.weights) {
                 let node = mesh.node(id).ok_or(Error::InvalidAttachment)?;
-                marker.position += node.position * weight;
+                marker.position += (node.position - origin) * weight;
                 marker.velocity += node.velocity * weight;
             }
+            marker.position = fluid.marker_position(origin, marker.position);
             self.markers.push(marker);
         }
         Ok(())

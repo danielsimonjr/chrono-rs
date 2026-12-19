@@ -118,6 +118,38 @@ assert.ok(reference.fluidLoad(0).force[0] < 0);
 near(rigid.fluidLoad(0).force[0], reference.fluidLoad(0).force[0]);
 near(flex.markerForce(0)[0], reference.fluidLoad(0).force[0]);
 
+// Translating a wall by whole periods must preserve its local lever arm.
+// At 2**53 the spacing between representable X coordinates is 2 m. The
+// marker's half-metre offset is representable only in a local frame.
+async function translatedWalls(x) {
+    const config = { ...base, viscosity: 0, periodic: { ...periodic, max: [8, 1, 1] } };
+    const body = await createCoupledSystem(module, config);
+    body.addBody({ fixed: true, position: [x, 0, 0] });
+    body.attachMarker(0, [0.5, 0, 0]);
+    const shell = await createFlexibleSystem(module, config);
+    for (const p of [[x, 0, 0], [x + 2, 0, 0], [x, 0, 1]]) shell.addNode(p, true);
+    shell.addTriangle([0, 1, 2], { density: 60, thickness: 0.1, young: 1000, poisson: 0 });
+    shell.attachMarker(0, [0.75, 0.25, 0]);
+    for (const sim of [body, shell]) sim.addParticle([0.5, 1, 0], zero, 2.05);
+    const limits = [body.fluidTimeStepLimits(), shell.fluidTimeStepLimits()];
+    for (const sim of [body, shell]) assert.equal(sim.stepAdaptive(dt), dt);
+    return { limits, ...body.fluidLoad(0), marker: shell.markerForce(0),
+        nodes: [shell.fluidLoad(0), shell.fluidLoad(1), shell.fluidLoad(2)] };
+}
+
+const origin = await translatedWalls(0);
+assert.ok(origin.force[1] < 0);
+near(origin.force[0], 0);
+near(origin.torque[2], 0.5 * origin.force[1]);
+near(origin.limits[0].acceleration, origin.limits[1].acceleration);
+for (let axis = 0; axis < 3; ++axis) {
+    near(origin.marker[axis], origin.force[axis]);
+    near(origin.nodes[0][axis], 0.75 * origin.marker[axis]);
+    near(origin.nodes[1][axis], 0.25 * origin.marker[axis]);
+    near(origin.nodes[2][axis], 0);
+}
+assert.deepEqual(await translatedWalls(2 ** 53), origin);
+
 // A wall approaching at 1 m/s produces an Adami ghost moving at 2 m/s.
 // This affects the acceleration limit. Only fluid neighbors enter Courant.
 const moving = { ...options, artificialViscosity: 8 };
