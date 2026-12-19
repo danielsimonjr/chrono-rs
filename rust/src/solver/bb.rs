@@ -210,22 +210,14 @@ impl Bb {
             .any(|c| c.lower.is_finite() && c.lower < 0.);
         // ChSolverBB forms the free right-hand side separately from
         // N*lambda. Cancellation in J*v can change the best iterate.
-        // Use the rigid-body reduction for coupled sliding rows and keep
-        // the scalar reduction for normal-only systems.
+        // The six-component rigid-body reduction also applies at zero
+        // friction. A contact still contributes three rows in that case.
         let split = coupled
             && joint_rows == 0
             && !cohesive
             && friction
                 .iter()
                 .all(|&[_, roll, spin]| roll == 0. && spin == 0.);
-        let sliding = split && friction.iter().any(|f| f[0] > 0.);
-        let product = |c: &Constraint, v: &[f64]| {
-            if sliding {
-                rigid_product(c, v)
-            } else {
-                c.jacobian.iter().map(|&(j, k)| k * v[j]).sum::<f64>()
-            }
-        };
         let difference_gradients = cohesive || split;
         let mut change = vec![
             0.;
@@ -238,7 +230,7 @@ impl Bb {
         let mut free_gradient = Vec::new();
         if split {
             for c in constraints.iter() {
-                free_gradient.push(finite(product(c, free_velocity) + c.bias)?);
+                free_gradient.push(finite(rigid_product(c, free_velocity) + c.bias)?);
             }
         }
         let mut initial_norm = 1.0;
@@ -361,7 +353,7 @@ impl Bb {
                 // instead can choose a different branch at the cone tip.
                 for (i, c) in constraints.iter().enumerate() {
                     let next = if split {
-                        let schur = product(c, &velocity) + c.compliance * lambda[i];
+                        let schur = rigid_product(c, &velocity) + c.compliance * lambda[i];
                         finite(schur + free_gradient[i])?
                     } else {
                         c.residual(&velocity, lambda[i])?

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Drop one connected mesh on another with a single-precision Bullet build.
-#   bash src/tests/rust/mesh-drop.sh BUILD OUT [--seam|--square|--tilt]
+#   bash src/tests/rust/mesh-drop.sh BUILD OUT [--seam|--square|--tilt|--fan|--offset-fan]
 # --seam starts the moving triangle across the shared edge of two floor faces.
 # --square drops a two-face plate on the same split floor.
 # --tilt rotates the two-face plate 0.08 radians around Y before release.
+# --fan drops a single triangle on four floor faces sharing a center vertex.
+# --offset-fan shifts that vertex by 1/64 m along X and swaps the last two faces.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -11,8 +13,8 @@
 # Each group is the pre-step signed gap, floor point (3), moving point (3)
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && $3 != --seam && $3 != --square && $3 != --tilt ]]; then
-    echo "Usage: bash mesh-drop.sh BUILD OUT [--seam|--square|--tilt]" >&2
+if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--(seam|square|tilt|fan|offset-fan)$ ]]; then
+    echo "Usage: bash mesh-drop.sh BUILD OUT [--seam|--square|--tilt|--fan|--offset-fan]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
@@ -45,6 +47,7 @@ cat > "$out/mesh-drop.cpp" <<'CPP'
 #include "chrono/physics/ChContactMaterialNSC.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "BulletCollision/NarrowPhaseCollision/cbtPersistentManifold.h"
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -103,7 +106,7 @@ void xyz(const V& v) {
 
 void run(double friction, bool reverse, std::string_view mode) {
     const bool square = mode == "--square" || mode == "--tilt";
-    const bool seam = square || mode == "--seam";
+    const bool seam = !mode.empty();
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -121,7 +124,16 @@ void run(double friction, bool reverse, std::string_view mode) {
     auto ground = std::make_shared<ChTriangleMeshConnected>();
     if (seam) {
         ground->GetCoordsVertices() = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}, {2, 2, 0}};
-        ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+        if (mode == "--fan" || mode == "--offset-fan") {
+            const bool offset = mode == "--offset-fan";
+            ground->GetCoordsVertices().push_back({offset ? 1.015625 : 1., 1, 0});
+            auto& faces = ground->GetIndicesVertices();
+            faces = {{0, 1, 4}, {1, 3, 4}, {3, 2, 4}, {2, 0, 4}};
+            if (offset)
+                std::swap(faces[2], faces[3]);
+        } else {
+            ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+        }
     } else {
         ground->AddTriangle({0, 0, 0}, {4, 0, 0}, {0, 4, 0});
     }
@@ -182,8 +194,9 @@ void run(double friction, bool reverse, std::string_view mode) {
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
-    if (argc != 1 && mode != "--seam" && mode != "--square" && mode != "--tilt")
-        throw std::runtime_error("Expected optional --seam, --square or --tilt");
+    if (argc != 1 && mode != "--seam" && mode != "--square" && mode != "--tilt" &&
+        mode != "--fan" && mode != "--offset-fan")
+        throw std::runtime_error("Expected optional --seam, --square, --tilt, --fan or --offset-fan");
     std::cout << std::setprecision(17);
     for (double friction : {0., 0.5})
         for (bool reverse : {false, true})

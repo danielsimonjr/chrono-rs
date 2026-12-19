@@ -192,7 +192,34 @@ all 898 ordered contacts, 406 active iteration counts and 1,024 steps of
 position, velocity and spin. The largest quaternion component difference
 is below 3.5e-15. No tilted run reaches the solver iteration limit.
 
-Larger compound trees, ordering across multiple body pairs, general edge impacts
+The `--fan` and `--offset-fan` runs drop a single triangle onto four
+triangles sharing an interior vertex. The scalar path builds Bullet's
+local bounding-volume tree in face insertion order. At each branch it
+chooses the closer child using the sum of absolute coordinate differences
+between box centers. Ties choose child 1. Traversal visits child 1 first
+and checks each candidate in world space. The centered fan first reports
+faces 3, 2, 1, 0. Moving the center 1/64 m along X and swapping the final
+two faces changes that order to 1, 3, 2, 0.
+
+| Floor | Friction | Active steps per order | Contacts per order | Steps at 300 iterations per order |
+|---|---|---:|---:|---:|
+| Centered | 0 | 163 | 395 | 2 |
+| Centered | 0.5 | 163 | 399 | 54 |
+| Offset | 0 | 156 | 414 | 2 |
+| Offset | 0.5 | 158 | 407 | 63 |
+
+Both ports reproduce 3,230 ordered contacts, 1,280 active iteration
+counts and 2,048 steps of position, velocity and spin across the fans.
+Quaternion components differ from C++ by less than 2.5e-15.
+The replay compares the X axis of Chrono's contact plane, which normalizes
+the collision normal again. On centered frictionless step 69, the coupled
+solver takes 38 iterations. Matching that result requires the six-component
+rigid-body dot product even when the friction coefficient is zero.
+
+The single-triangle path rebuilds its tree on each query. Skewed trees
+can exhaust the mesh work budget. Persistent child allocation for this
+path, larger compound-against-compound trees, ordering across multiple
+body pairs, general edge impacts
 and zero-sweep trajectories remain unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
@@ -214,6 +241,11 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
+for mode in fan offset-fan; do
+    bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
+    (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
+    python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"
+done
 ```
 
 ### Large mesh pairs

@@ -27,14 +27,20 @@ def square_order(rows, step):
     return [vertex[x > cx, y > cy] for x, y in zip(rows[step][22::10], rows[step][23::10])]
 
 
-def compare(folder, seam, square, tilt=False):
-    if tilt:
+def compare(folder, mode):
+    if mode == "offset-fan":
+        max_hits = 16
+        expected = [(156, 414, 2), (156, 414, 2), (158, 407, 63), (158, 407, 63)]
+    elif mode == "fan":
+        max_hits = 16
+        expected = [(163, 395, 2), (163, 395, 2), (163, 399, 54), (163, 399, 54)]
+    elif mode == "tilt":
         max_hits = 16
         expected = [(129, 270, 0), (136, 334, 0), (68, 142, 0), (73, 152, 0)]
-    elif square:
+    elif mode == "square":
         max_hits = 16
         expected = [(97, 388, 0), (97, 388, 0), (165, 440, 37), (152, 422, 38)]
-    elif seam:
+    elif mode == "seam":
         max_hits = 8
         expected = [(97, 291, 0), (97, 291, 0), (163, 354, 49), (163, 354, 49)]
     else:
@@ -55,8 +61,18 @@ def compare(folder, seam, square, tilt=False):
         rows = reference[256 * scene:256 * (scene + 1)]
         active = [r for r in rows if r[16]]
         counts = len(active), sum(int(r[16]) for r in active), sum(r[17] == 300 for r in active)
-        assert counts == target and active[0][2] == (24 if tilt else 29), (scene, counts)
-        if tilt:
+        assert counts == target and active[0][2] == (24 if mode == "tilt" else 29), (scene, counts)
+        if mode in ("fan", "offset-fan"):
+            # The centered fan visits faces 3,2,1,0 and the offset fan 1,3,2,0.
+            # Face 0 owns the shared vertex and contributes the fourth hit.
+            x = rows[28][3]
+            expected_x = [x - 0.25, x, x + 0.25, 1]
+            if mode == "offset-fan":
+                expected_x = [x + 0.25, x, x - 0.25, 1.015625]
+            assert rows[29][19::10] == expected_x, (scene, "fan impact X")
+            assert rows[29][20::10] == [0.875, 1.25, 0.875, 1], (scene, "fan impact Y")
+            assert rows[30][16] == 1 and rows[30][18] == 0, (scene, "tangent contact")
+        elif mode == "tilt":
             # The right edge touches first. The next impact loads just the
             # left edge without friction, or all four corners with friction.
             assert square_order(rows, 24) == [3, 2], (scene, "tilted impact")
@@ -66,7 +82,7 @@ def compare(folder, seam, square, tilt=False):
                 # The floor witnesses remain fixed as the plate moves across them.
                 assert rows[198][16] == 4 and rows[197][19::10] == rows[198][19::10]
                 assert rows[197][22::10] != rows[198][22::10]
-        elif square:
+        elif mode == "square":
             assert square_order(rows, 29) == [3, 2, 0, 1], (scene, "impact order")
             if scene == 2:
                 # At step 153 only two child pairs keep their manifolds,
@@ -75,7 +91,7 @@ def compare(folder, seam, square, tilt=False):
                 for step in (154, 155):
                     assert square_order(rows, step) == [0, 1, 2, 3], (scene, step, "retained pairs")
                 assert square_order(rows, 157) == [3, 2, 0, 1], (scene, "fresh pairs")
-        elif seam:
+        elif mode == "seam":
             # The upper floor face reports moving vertices 1 and 2 before
             # the lower face reports vertex 0, in either insertion order.
             x = rows[28][3]  # moving center just before the first contact
@@ -92,8 +108,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--seam", action="store_true", help="check the indexed two-triangle floor")
-    mode.add_argument("--square", action="store_true", help="check a two-triangle plate on the split floor")
-    mode.add_argument("--tilt", action="store_true", help="check a two-triangle plate tilted 0.08 radians around Y")
+    for name, help_text in [
+        ("seam", "check the indexed two-triangle floor"),
+        ("square", "check a two-triangle plate on the split floor"),
+        ("tilt", "check a two-triangle plate tilted 0.08 radians around Y"),
+        ("fan", "check four floor faces sharing a center vertex"),
+        ("offset-fan", "check a reordered floor fan with its shared vertex shifted 1/64 m along X"),
+    ]:
+        mode.add_argument("--" + name, dest="mode", action="store_const", const=name, help=help_text)
     args = parser.parse_args()
-    compare(args.folder, args.seam, args.square, args.tilt)
+    compare(args.folder, args.mode)

@@ -860,3 +860,68 @@ fn tilted_plate_restores_displaced_witnesses() {
     }
     assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
 }
+
+// mesh-drop.sh --fan. The shared center belongs to a single floor child
+// and follows the three plate vertices in the impact manifold.
+#[test]
+fn moving_triangle_on_fan_contacts_shared_center_once() {
+    let (x, y) = (2. * Vec3::X, 2. * Vec3::Y);
+    let surface = TriangleMesh::new(
+        vec![Vec3::ZERO, x, y, x + y, Vec3::new(1., 1., 0.)],
+        vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]],
+    )
+    .unwrap();
+    let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+    floor.fixed = true;
+    floor.mesh = Some(CollisionMesh::new(surface).unwrap());
+    floor.mesh_sweep_radius = 1. / 32.;
+    let moving = moving_triangle(Vec3::new(0.875, 1., 0.125));
+    // The frictionless solve at step 69 still has three rows per hit.
+    // A sequential scalar reduction changes C++'s 38 iterations to 34.
+    let (mut free, _) = scalar_drop(&floor, &moving, false, 0.);
+    for _ in 0..70 {
+        free.step(1. / 256.).unwrap();
+    }
+    assert_eq!(free.contact_solve_stats().unwrap().iterations, 38);
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&floor, &moving, reverse, 0.5);
+        for _ in 0..29 {
+            assert!(world.contacts().unwrap().is_empty());
+            world.step(1. / 256.).unwrap();
+        }
+        let hits = world.contacts().unwrap();
+        assert_eq!(hits.len(), 4);
+        for (hit, (x, y)) in hits.iter().zip([
+            (0.6533203125, 0.875),
+            (0.9033203125, 1.25),
+            (1.1533203125, 0.875),
+            (1., 1.),
+        ]) {
+            let c = hit.contact;
+            let point = if hit.b == id { c.point_a } else { c.point_b };
+            assert_eq!(point, Vec3::new(x, y, 1. / 32.));
+            assert_eq!(c.depth, -0.0026145949959754944);
+        }
+        world.step(1. / 256.).unwrap();
+        assert_eq!(world.contact_solve_stats().unwrap().iterations, 11);
+        assert!((world.body(id).unwrap().velocity.z - 0.6693363189694682).abs() < 1e-9);
+        for _ in 30..256 {
+            world.step(1. / 256.).unwrap();
+        }
+        let body = world.body(id).unwrap();
+        let position = Vec3::new(0.9033207377285445, 1.0000005118326944, 0.0625013379357341);
+        let velocity = Vec3::new(
+            0.00011064183914422847,
+            0.00013570913069847174,
+            0.000_342_298_285_034_328_3,
+        );
+        let spin = Vec3::new(
+            -0.004342692070904191,
+            0.003540538759770246,
+            7.618114729836491e-13,
+        );
+        assert!((body.position - position).norm() < 1e-9);
+        assert!((body.velocity - velocity).norm() < 1e-9);
+        assert!((body.angular_velocity - spin).norm() < 1e-9);
+    }
+}

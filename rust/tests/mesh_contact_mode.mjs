@@ -368,7 +368,9 @@ for (const reverse of [false, true]) {
     }
 }
 
-async function meshDrop(reverse, seam, square = false) {
+async function meshDrop(reverse, mode = "single") {
+    const seam = mode !== "single";
+    const square = mode === "square";
     const world = await createSystem(module, [0, 0, -9.81]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
@@ -378,6 +380,10 @@ async function meshDrop(reverse, seam, square = false) {
         vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0], [2, 2, 0]],
         triangles: [[0, 1, 2], [1, 3, 2]], sweepRadius: 1 / 32,
     } : triangle([[0, 0, 0], [4, 0, 0], [0, 4, 0]]) };
+    if (mode === "fan") {
+        floor.mesh.vertices.push([1, 1, 0]);
+        floor.mesh.triangles = [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
+    }
     if (!reverse) world.addBody(floor);
     const id = world.addBody({
         mass: 2, position: seam ? [0.875, 1, 0.125] : [0.75, 0.75, 0.125],
@@ -402,7 +408,7 @@ for (const [reverse, gaps, position, velocity] of [
         [0.7783218425145908, 0.7500010211802205, 0.06250814017221518],
         [-0.0003559785747299318, -0.0005473059424293159, 0.026710654824094026]],
 ]) {
-    const { world, id } = await meshDrop(reverse, false);
+    const { world, id } = await meshDrop(reverse);
     for (let step = 0; step < 256; step++) {
         if (step === 29 || step === 69) {
             const depths = world.contacts().map(hit => hit.depth).sort((a, b) => a - b);
@@ -419,7 +425,7 @@ for (const [reverse, gaps, position, velocity] of [
 
 // mesh-drop.sh --seam. Keep the three witnesses in compound traversal order.
 for (const reverse of [false, true]) {
-    const { world, id } = await meshDrop(reverse, true);
+    const { world, id } = await meshDrop(reverse, "seam");
     for (let step = 0; step < 29; step++) world.step(1 / 256);
     const hits = world.contacts();
     assert.deepEqual(hits.map(hit => hit.b === id ? hit.pointA : hit.pointB), [
@@ -453,7 +459,7 @@ for (const [reverse, points, position, velocity, spin] of [
         [-0.0006033515740507078, -2.8769842753333597e-10, -0.004824427761297207],
         [9.203768218817245e-09, -0.019301527274091537, -1.8430978448826278e-14]],
 ]) {
-    const { world, id } = await meshDrop(reverse, true, true);
+    const { world, id } = await meshDrop(reverse, "square");
     for (let step = 0; step < 154; step++) world.step(1 / 256);
     const resumed = await createSystem(module);
     resumed.restore(world.checkpoint());
@@ -471,7 +477,7 @@ for (const [reverse, points, position, velocity, spin] of [
 // mesh-drop.sh --tilt, moving body first. The retained floor anchors
 // and plate witnesses have different x coordinates at step 198.
 {
-    const { world, id } = await meshDrop(true, true, true);
+    const { world, id } = await meshDrop(true, "square");
     world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
     world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);
     for (let step = 0; step < 198; step++) world.step(1 / 256);
@@ -496,4 +502,28 @@ for (const [reverse, points, position, velocity, spin] of [
         near(end.orientation[2], -1.9249495025650057e-5);
     }
     assert.deepEqual(resumed.checkpoint(), world.checkpoint());
+}
+
+// mesh-drop.sh --fan. Three plate vertices and the shared floor center
+// each generate one contact at impact, in that order.
+for (const reverse of [false, true]) {
+    const { world, id } = await meshDrop(reverse, "fan");
+    for (let step = 0; step < 29; step++) {
+        assert.equal(world.contacts().length, 0);
+        world.step(1 / 256);
+    }
+    const hits = world.contacts();
+    assert.deepEqual(hits.map(hit => hit.b === id ? hit.pointA : hit.pointB), [
+        [0.6533203125, 0.875, 1 / 32], [0.9033203125, 1.25, 1 / 32],
+        [1.1533203125, 0.875, 1 / 32], [1, 1, 1 / 32],
+    ]);
+    for (const hit of hits) assert.equal(hit.depth, -0.0026145949959754944);
+    world.step(1 / 256);
+    assert.equal(world.contactSolveStats().iterations, 11);
+    near(world.state(id).velocity[2], 0.6693363189694682);
+    for (let step = 30; step < 256; step++) world.step(1 / 256);
+    const end = world.state(id);
+    [0.9033207377285445, 1.0000005118326944, 0.0625013379357341].forEach((x, i) => near(end.position[i], x));
+    [0.00011064183914422847, 0.00013570913069847174, 0.00034229828503432827].forEach((v, i) => near(end.velocity[i], v));
+    [-0.004342692070904191, 0.003540538759770246, 7.618114729836491e-13].forEach((w, i) => near(end.angularVelocity[i], w));
 }

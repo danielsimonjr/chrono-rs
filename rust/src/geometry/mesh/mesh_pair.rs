@@ -9,6 +9,7 @@ use crate::geometry::{
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+mod compound;
 mod local;
 
 const EDGE_TOL: f64 = 1e-3;
@@ -453,24 +454,34 @@ impl Tree {
 
 // cbtChTriangleShape::getAabb narrows local vertices *before* the
 // transform. The narrow phase instead uses the full precision vertices.
-fn child_bounds(mesh: &CollisionMesh, frame: Frame, [e, r]: [f32; 2]) -> Option<[Aabb; 2]> {
-    let transform = Transform::new(frame)?;
+fn face_bounds(
+    mesh: &CollisionMesh,
+    id: usize,
+    transform: &Transform,
+    [e, r]: [f32; 2],
+) -> Option<Aabb> {
     let envelope = V(e, e, e);
     let sweep = V(r, r, r);
-    let mut bounds = [Aabb::default(); 2];
-    for (face, bound) in mesh.faces().iter().zip(&mut bounds) {
-        for &id in face {
-            let point = transform.world(mesh.vertices()[id]);
-            let min = (point - envelope - sweep).widened();
-            let max = (point + envelope + sweep).widened();
-            if !min.is_finite() || !max.is_finite() {
-                return None;
-            }
-            bound.include(min);
-            bound.include(max);
+    let mut bound = Aabb::default();
+    for &vertex in &mesh.faces()[id] {
+        let point = transform.world(mesh.vertices()[vertex]);
+        let min = (point - envelope - sweep).widened();
+        let max = (point + envelope + sweep).widened();
+        if !min.is_finite() || !max.is_finite() {
+            return None;
         }
+        bound.include(min);
+        bound.include(max);
     }
-    Some(bounds)
+    Some(bound)
+}
+
+fn child_bounds(mesh: &CollisionMesh, frame: Frame, margins: [f32; 2]) -> Option<[Aabb; 2]> {
+    let transform = Transform::new(frame)?;
+    Some([
+        face_bounds(mesh, 0, &transform, margins)?,
+        face_bounds(mesh, 1, &transform, margins)?,
+    ])
 }
 
 // For two leaves per tree, MycollideTT's stack pops 11, 01, 10, 00.
@@ -584,7 +595,7 @@ impl CollisionMesh {
                 + other.faces().len(),
         )?;
         let mut pair = Contacts::new(radius, other_radius);
-        let (mut first, second) = if let Some([[_, a], [_, b]]) = scalar_margins {
+        let (first, second) = if let Some([[_, a], [_, b]]) = scalar_margins {
             let margin = f64::from(a) + f64::from(b);
             let threshold = 0.3 * radius.min(other_radius) as f32;
             if !(threshold * threshold).is_finite() || !margin.is_finite() {
@@ -640,10 +651,12 @@ impl CollisionMesh {
             return Some(hits);
         }
         let margin = Vec3::new(reach, reach, reach);
-        // Bullet pops child 1 first from its two-leaf compound tree.
-        // Traverse after assigning shared features in original index order.
-        if scalar_margins.is_some() && first.len() == 2 && second.len() == 1 {
-            first.reverse();
+        if let Some(offsets) = scalar_margins.filter(|_| first.len() > 1 && second.len() == 1) {
+            let mut hits = Vec::new();
+            for id in compound::candidates(self, other, [frame, other_frame], offsets, remaining)? {
+                pair.process(&first[id], &second[0], frame, remaining, &mut hits)?;
+            }
+            return Some(hits);
         }
         // Direct scanning costs less for small inputs. Keep the tree on B
         // for large queries so we never transpose Bullet's local-A cache.

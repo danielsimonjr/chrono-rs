@@ -17,7 +17,7 @@ fn transformed(bounds: Aabb, transform: &Transform) -> Option<Aabb> {
     (min.is_finite() && max.is_finite()).then_some(Aabb { min, max })
 }
 
-fn intersects(a: Aabb, b: Aabb) -> bool {
+pub(super) fn intersects(a: Aabb, b: Aabb) -> bool {
     a.min.x <= b.max.x
         && a.max.x >= b.min.x
         && a.min.y <= b.max.y

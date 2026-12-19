@@ -1,4 +1,4 @@
-// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--square|--tilt]
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--square|--tilt]
 // Write wasm.csv with one post-step state and all pre-step contacts per row.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -7,8 +7,10 @@ import { pathToFileURL } from "node:url";
 
 const tilt = process.argv[3] === "--tilt";
 const square = tilt || process.argv[3] === "--square";
-const seam = square || process.argv[3] === "--seam";
-assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --square or --tilt");
+const offsetFan = process.argv[3] === "--offset-fan";
+const fan = offsetFan || process.argv[3] === "--fan";
+const seam = fan || square || process.argv[3] === "--seam";
+assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --square or --tilt");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
@@ -22,6 +24,12 @@ const floor = {
         ? mesh([[0, 0, 0], [2, 0, 0], [0, 2, 0], [2, 2, 0]], [[0, 1, 2], [1, 3, 2]])
         : mesh([[0, 0, 0], [4, 0, 0], [0, 4, 0]]),
 };
+if (fan) {
+    floor.mesh.vertices.push([offsetFan ? 1.015625 : 1, 1, 0]);
+    const faces = [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
+    if (offsetFan) [faces[2], faces[3]] = [faces[3], faces[2]];
+    floor.mesh.triangles = faces;
+}
 const moving = {
     mass: 2, position: seam ? [0.875, 1, 0.125] : [0.75, 0.75, 0.125],
     mesh: square
@@ -61,8 +69,13 @@ for (const friction of [0, 0.5]) {
             // Always report the floor witness first and the normal toward the moving body.
             for (const hit of contacts) {
                 touched = true;
-                if (hit.b === id) row.push(hit.depth, ...hit.pointA, ...hit.pointB, ...hit.normal);
-                else row.push(hit.depth, ...hit.pointB, ...hit.pointA, ...hit.normal.map(x => -x));
+                // Chrono reports plane.GetAxisX(). SetFromAxisX normalizes the
+                // collision normal again by multiplying by the reciprocal length.
+                const [x, y, z] = hit.normal;
+                const scale = 1 / Math.sqrt(x * x + y * y + z * z);
+                const axis = hit.normal.map(component => component * scale);
+                if (hit.b === id) row.push(hit.depth, ...hit.pointA, ...hit.pointB, ...axis);
+                else row.push(hit.depth, ...hit.pointB, ...hit.pointA, ...axis.map(component => -component));
             }
             assert.equal(row.length, 18 + 10 * contacts.length);
             assert.ok(row.every(Number.isFinite));
