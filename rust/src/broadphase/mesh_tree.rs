@@ -195,9 +195,18 @@ impl MeshTree {
 
     pub(crate) const MAX_FIXED_SLOTS: usize = 1 << 20;
 
-    // Merge the two checkpoint streams before filtering changes to fixed
-    // status. A removed moving pair also shifts every later fixed slot.
-    fn retained_pairs<'a>(
+    // Bullet keeps the same proxy slot when SetFixed changes either role.
+    // Only the Rust lookup key changes. Child IDs use ascending body IDs.
+    pub(crate) fn pair_key(bodies: &[Body], a: usize, b: usize) -> (usize, usize) {
+        match (bodies[a].fixed, bodies[b].fixed) {
+            (true, true) => (a.min(b), a.max(b)),
+            (false, false) => (a.max(b), a.min(b)),
+            (false, true) => (a, b),
+            (true, false) => (b, a),
+        }
+    }
+
+    pub(crate) fn retained_pairs<'a>(
         &'a self,
         bodies: &'a [Body],
         previous: &'a [(usize, usize)],
@@ -205,12 +214,11 @@ impl MeshTree {
         let mut fixed = self.fixed_slots.iter().peekable();
         let mut moving = previous.iter().copied();
         (0..previous.len() + self.fixed_slots.len()).filter_map(move |slot| {
-            if let Some(&(_, a, b)) = fixed.next_if(|entry| entry.0 == slot) {
-                return (bodies[a].fixed && bodies[b].fixed).then_some((a, b));
-            }
-            let (m, f) = moving.next()?;
-            (m < bodies.len() && f < bodies.len() && !bodies[m].fixed && (bodies[f].fixed || m > f))
-                .then_some((m, f))
+            let (a, b) = match fixed.next_if(|entry| entry.0 == slot) {
+                Some(&(_, a, b)) => (a, b),
+                None => moving.next()?,
+            };
+            (a < bodies.len() && b < bodies.len()).then(|| Self::pair_key(bodies, a, b))
         })
     }
 
@@ -300,15 +308,7 @@ impl MeshTree {
                 } else if i != id {
                     callbacks += usize::from(moved || added);
                     if Self::allowed(b, &bodies[i]) {
-                        // Moving/fixed keys put the mover first. When both
-                        // move, use the same descending IDs as the sweep.
-                        let pair = if b.fixed && bodies[i].fixed {
-                            (id.min(i), id.max(i))
-                        } else if !b.fixed && (bodies[i].fixed || id > i) {
-                            (id, i)
-                        } else {
-                            (i, id)
-                        };
+                        let pair = Self::pair_key(bodies, id, i);
                         if cached.insert(pair) {
                             if bodies[pair.0].fixed {
                                 fixed_count += 1;

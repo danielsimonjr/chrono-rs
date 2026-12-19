@@ -591,6 +591,18 @@ Across both floor orders and friction coefficients 0 and 0.5, the
 264 solves at the 300-iteration limit. Older readers that required a
 moving body cannot restore a tree saved during the fixed-only phase.
 
+### Releasing fixed mesh bodies
+
+In `mesh-proxies.sh`, three coincident fixed triangles enter the Bullet
+pair cache in order 0–1, 1–2, 0–2. Releasing bodies 2, 0 and 1 in turn
+with `SetFixed(false)` preserves all three slots. Rust updates the lookup
+keys in place when it splits fixed and moving pairs. After the first
+release the active keys are (2, 1), (2, 0). A fresh tree query would
+reverse them. Native tests checkpoint each transition before stepping,
+and the Wasm test verifies the first release and restore. This probe
+checks proxy order only. Child manifold history for compounds that
+were initially both fixed remains unverified.
+
 ### Starting with two mesh bodies
 
 The two-body tree preserves the order needed by a future third body.

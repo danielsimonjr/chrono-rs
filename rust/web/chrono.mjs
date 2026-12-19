@@ -559,6 +559,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(q?.length === 4 && Array.from(q).every(Number.isFinite));
             check(wasm.orientation(id(i), ...q));
         },
+        // Change the body's fixed status in place, preserving its stored motion.
+        setFixed(body, fixed) {
+            check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
+        },
         setVelocity: (i, v) => set(i, 0, v),
         setAngularVelocity: (i, v) => set(i, 1, v),
         setAcceleration: (i, v) => set(i, 6, v),

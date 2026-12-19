@@ -317,7 +317,12 @@ impl Sweep {
             return;
         }
         let slots = &mut self.trial_manifolds;
-        slots.extend_from_slice(&self.manifold_order);
+        let key = |&(a, b): &(usize, usize)| MeshTree::pair_key(bodies, a, b);
+        slots.extend(
+            self.manifold_order
+                .iter()
+                .map(|(pair, id)| (key(pair), *id)),
+        );
         let mut indices: BTreeMap<_, _> = slots
             .iter()
             .copied()
@@ -328,13 +333,16 @@ impl Sweep {
         // Older MD01 checkpoints store only body-pair order. Expand
         // surviving pairs in that order before adding newly active pairs.
         let proxies: BTreeSet<_> = self.trial_order.iter().copied().collect();
-        let legacy = self
-            .dispatch_order
-            .iter()
+        let dispatch = self.dispatch_order.iter().map(key);
+        let legacy = dispatch
+            .clone()
             .filter(|p| self.manifold_order.is_empty() && proxies.contains(p));
-        let retired = self.dispatch_order.iter().filter(|p| !proxies.contains(p));
+        let retired = dispatch.filter(|p| !proxies.contains(p));
         // Finish releasing each pair before dispatching the next one.
-        for &pair @ (a, b) in retired.chain(legacy).chain(&self.trial_order) {
+        for pair @ (a, b) in retired
+            .chain(legacy)
+            .chain(self.trial_order.iter().copied())
+        {
             if proxies.contains(&pair) {
                 let mut allocate = |id| {
                     let slot = (pair, id);

@@ -80,6 +80,20 @@ pub extern "C" fn set_vector(id: usize, kind: u32, x: f64, y: f64, z: f64) -> bo
 }
 
 #[no_mangle]
+pub extern "C" fn body_set_fixed(id: usize, flag: u32) -> bool {
+    if flag > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.fixed = flag != 0;
+        true
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn set_speed_limits(id: usize, enabled: u32, linear: f64, angular: f64) -> bool {
     // A positive limit rounded to zero would stop that motion entirely.
     let valid = |v: f64| v == 0.0 || ((v as f32).is_finite() && v as f32 > 0.0);

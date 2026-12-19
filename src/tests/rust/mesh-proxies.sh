@@ -116,6 +116,21 @@ void appendToScene(int count, bool fixed, const char* before, const char* after)
     scene.sample(after);
 }
 
+void releaseFixed() {
+    MeshScene scene;
+    auto first = scene.add(true);
+    auto middle = scene.add(true);
+    auto last = scene.add(true);
+    scene.sample("before-release");
+    // SetFixed changes solver participation without rebinding the proxy.
+    last->SetFixed(false);
+    scene.sample("released-2");
+    first->SetFixed(false);
+    scene.sample("released-2-0");
+    middle->SetFixed(false);
+    scene.sample("released-all");
+}
+
 int main() {
     probe(false);
     probe(true);
@@ -124,6 +139,7 @@ int main() {
     appendToScene(2, false, "two-movers", "third-mover");
     appendToScene(2, true, "two-fixed", "two-fixed-plus-mover");
     appendToScene(3, true, "three-fixed", "three-fixed-plus-mover");
+    releaseFixed();
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -isystem "$eigen" \
@@ -146,4 +162,8 @@ two-fixed 0,1
 two-fixed-plus-mover 0,1 0,2 1,2
 three-fixed 0,1 1,2 0,2
 three-fixed-plus-mover 0,1 1,2 0,2 0,3 2,3 1,3
+before-release 0,1 1,2 0,2
+released-2 0,1 1,2 0,2
+released-2-0 0,1 1,2 0,2
+released-all 0,1 1,2 0,2
 EXPECTED

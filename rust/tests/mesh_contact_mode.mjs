@@ -841,3 +841,27 @@ for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {
     world.step(1 / 256);
     checkProxyOrder(world, "MP01", neighbors.map(id => [count, id]));
 }
+
+// Releasing a fixed mesh keeps its original proxy slots. Querying the
+// optimized tree for new pairs would visit the two neighbors in reverse.
+{
+    const world = await proxyScene([0, 0, 0], 0);
+    const fixed = world.checkpoint();
+    assert.ok(Buffer.from(fixed).includes("MT02"));
+    for (const flag of [undefined, null, 0, 1, "false"]) {
+        assert.throws(() => world.setFixed(2, flag), RangeError);
+    }
+    assert.throws(() => world.setFixed(3, false), RangeError);
+    assert.deepEqual(world.checkpoint(), fixed);
+    world.restore(fixed);
+    world.setFixed(2, false);
+    world.step(1 / 256);
+    checkProxyOrder(world, "MP01", [[2, 1], [2, 0]]);
+
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    assert.equal(wasm.add_body(1, 0, 0, 0, false, 0), 0);
+    assert.equal(wasm.body_set_fixed(0, 1), 1);
+    for (const flag of [-1, 2, 256]) assert.equal(wasm.body_set_fixed(0, flag), 0);
+    assert.equal(wasm.body_set_fixed(1, 0), 0);
+    assert.equal(wasm.body_set_fixed(0, 0), 1);
+}

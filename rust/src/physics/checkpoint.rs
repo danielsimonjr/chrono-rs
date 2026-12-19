@@ -540,14 +540,32 @@ fn write_order(
     Some(())
 }
 
+fn current_dispatch_key(system: &System, (a, b): (usize, usize)) -> Option<(usize, usize)> {
+    system.bodies.get(a)?;
+    system.bodies.get(b)?;
+    Some(MeshTree::pair_key(&system.bodies, a, b))
+}
+
 fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
-    // Body edits can replace either surface or change its fixed status.
-    let pairs = system
+    // Split the global cache using the same roles as the next sweep.
+    let bodies = &system.bodies;
+    let prior = &system.sweep.mesh_order;
+    let retained;
+    let source = if let Some(tree) = system
         .sweep
-        .mesh_order
+        .mesh_tree
+        .as_ref()
+        .filter(|t| t.compatible(bodies) || t.can_extend(bodies))
+    {
+        retained = tree.retained_pairs(bodies, prior).collect::<Vec<_>>();
+        &retained
+    } else {
+        prior
+    };
+    let pairs = source
         .iter()
         .copied()
-        .filter(|&pair| valid_mesh_pair(&system.bodies, pair));
+        .filter(|&pair| valid_mesh_pair(bodies, pair));
     let tag = order_tag(&system.bodies, pairs.clone());
     write_order(w, tag, pairs.clone())?;
 
@@ -560,6 +578,7 @@ fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
             .dispatch_order
             .iter()
             .copied()
+            .filter_map(|pair| current_dispatch_key(system, pair))
             .filter(|key| live.contains(key));
         if system.sweep.manifold_order.is_empty() {
             // Older states have only pair order. The sweep expands them
@@ -708,6 +727,7 @@ fn write_manifold_order(
         .manifold_order
         .iter()
         .copied()
+        .filter_map(|(pair, id)| Some((current_dispatch_key(system, pair)?, id)))
         .filter(|slot| children.remove(slot))
         .collect();
     // If a mesh edit introduced a new child, no complete ordering exists.
@@ -3686,7 +3706,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_slots_preserve_global_indices_and_compact_after_role_edits() {
+    fn fixed_slots_preserve_global_indices_after_role_edits() {
         let mut world = fixed_proxy_scene();
         let old = world.checkpoint().unwrap();
         let fixed = vec![(0, 2, 3), (2, 0, 2), (5, 0, 3)];
@@ -3704,26 +3724,48 @@ mod tests {
         let masked = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
         assert_eq!(masked.sweep.mesh_tree.unwrap().fixed_slots, fixed);
 
-        // Dropping two fixed pairs and the noncanonical (1, 2) leaves
-        // the last fixed pair immediately after the two surviving movers.
+        // Releasing body 2 promotes two pairs and reverses (1, 2).
         replay.body_mut(2).unwrap().fixed = false;
         let partial = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
-        assert_eq!(partial.sweep.mesh_order, [(1, 0), (1, 3)]);
+        assert_eq!(
+            partial.sweep.mesh_order,
+            [(2, 3), (1, 0), (2, 0), (2, 1), (1, 3)]
+        );
         let tree = partial.sweep.mesh_tree.as_ref().unwrap();
-        assert_eq!(tree.fixed_slots, [(2, 0, 3)]);
+        assert_eq!(tree.fixed_slots, [(5, 0, 3)]);
         assert_eq!(tree.cleanup, 5);
 
         replay.body_mut(0).unwrap().fixed = false;
-        let stale = replay.checkpoint().unwrap();
-        replay.sweep.mesh_tree.as_mut().unwrap().fixed_slots.clear();
-        assert_eq!(replay.checkpoint().unwrap(), stale);
-        assert!(System::from_checkpoint(&stale)
-            .unwrap()
-            .sweep
-            .mesh_tree
-            .unwrap()
-            .fixed_slots
-            .is_empty());
+        let saved = replay.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        assert_eq!(restored.sweep.mesh_order.last(), Some(&(0, 3)));
+        assert!(restored.sweep.mesh_tree.unwrap().fixed_slots.is_empty());
+    }
+
+    #[test]
+    fn release_fixed_meshes_preserves_bullet_slots_across_checkpoints() {
+        let mut world = mesh_tree_scene();
+        world.gravity = Vec3::ZERO;
+        world.body_mut(1).unwrap().fixed = true;
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        // mesh-proxies.sh records cache slots 01, 12, 02 on every pass.
+        for (id, expected) in [
+            (2, &[(2, 1), (2, 0)][..]),
+            (0, &[(0, 1), (2, 1), (2, 0)]),
+            (1, &[(1, 0), (2, 1), (2, 0)]),
+        ] {
+            world.body_mut(id).unwrap().fixed = false;
+            let saved = world.checkpoint().unwrap();
+            let mut restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.sweep.mesh_order, expected);
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            world.step(dt).unwrap();
+            restored.step(dt).unwrap();
+            assert_eq!(world.sweep.mesh_order, expected);
+            assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+        }
     }
 
     #[test]
