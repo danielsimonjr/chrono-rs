@@ -102,6 +102,26 @@ assert.equal(wrappedX, 0.9375);
 assert.equal(used, 0.002);
 assert.ok(Math.abs(limits.recommended - 0.0037574404761904763) < 1e-15);
 assert.ok(Math.abs(after.velocity[0] + 0.9939489605794765) < 1e-12);
+const pair = await createFluid(wasm, {
+    h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
+    shifting: { method: "ppst", spacing: 1 },
+});
+pair.addParticle([0, 0, 0], [0, 1, 0]);
+pair.addParticle([1, 0, 0], [0, 1, 0]);
+const stepSize = pair.stepAdaptive(0.01, "symplectic");
+const gap = pair.particle(1).position[0] - pair.particle(0).position[0];
+const velocityX = pair.particle(0).velocity[0];
+assert.equal(stepSize, 0.01);
+assert.ok(Math.abs(gap - 1.0009999998428984) < 1e-13);
+assert.equal(velocityX, 0);
+const diff = await createFluid(wasm, {
+    h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
+    shifting: { method: "diffusion", spacing: 1, lower: 0, upper: 0.1 },
+});
+diff.addParticle([0, 0, 0], [0, 1, 0]);
+diff.addParticle([1, 0, 0], [0, 1, 0]);
+diff.step(0.01, "symplectic");
+assert.ok(Math.abs(diff.particle(0).position[0] + 0.002375939119334757) < 1e-14);
 const grains = await createDem(wasm, {
     radius: 1, mass: 2, gravity: [0, 3, -4], stiffness: 100, damping: 0,
     min: [-5, -5, -5], max: [5, 5, 5], cohesionRatio: 2, adhesionRatio: 3,

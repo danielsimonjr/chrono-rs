@@ -1,6 +1,6 @@
 //! Explicit WCSPH stability estimates from CfdCalcRHS_D and
 //! SphFluidDynamics::computeTimeStep.
-use super::{Error, Fluid, Marker, Vec3};
+use super::{Error, Evaluation, Fluid, Integrator, Marker, Vec3};
 
 /// Global time step estimates, in seconds, evaluated at the current state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,9 +38,13 @@ impl Fluid {
             return Err(Error::InvalidState);
         }
         let model = self.model;
-        let speed =
-            self.workspace
-                .evaluate(model, &self.particles, markers, 0., reactions, true)?;
+        let speed = self.workspace.evaluate(
+            model,
+            &self.particles,
+            markers,
+            Evaluation::Estimate,
+            reactions,
+        )?;
         let mut maximum: f64 = 0.;
         for rate in &self.workspace.rates {
             let magnitude = rate.acceleration.norm();
@@ -73,7 +77,17 @@ impl Fluid {
     /// `midpoint` is true or forward Euler otherwise. Returns the actual
     /// duration. The estimate is a heuristic and does not guarantee stability.
     pub fn step_adaptive(&mut self, max_dt: f64, midpoint: bool) -> Result<f64, Error> {
-        self.advance_adaptive(max_dt, midpoint, &[])
+        let method = if midpoint {
+            Integrator::Midpoint
+        } else {
+            Integrator::Euler
+        };
+        self.step_adaptive_with(max_dt, method)
+    }
+
+    /// Estimate and take one capped step with the selected scheme.
+    pub fn step_adaptive_with(&mut self, max_dt: f64, method: Integrator) -> Result<f64, Error> {
+        self.step_markers_adaptive_with(max_dt, &[], method)
             .map(|(dt, _)| dt)
     }
 
@@ -85,14 +99,16 @@ impl Fluid {
         max_dt: f64,
         markers: &[Marker],
     ) -> Result<(f64, Vec<Vec3>), Error> {
-        self.advance_adaptive(max_dt, true, markers)
+        self.step_markers_adaptive_with(max_dt, markers, Integrator::Midpoint)
     }
 
-    fn advance_adaptive(
+    /// Adaptive version of [Self::step_markers_with]. Returns the duration
+    /// and the corresponding marker reactions in input order.
+    pub fn step_markers_adaptive_with(
         &mut self,
         max_dt: f64,
-        midpoint: bool,
         markers: &[Marker],
+        method: Integrator,
     ) -> Result<(f64, Vec<Vec3>), Error> {
         if !max_dt.is_finite() || max_dt <= 0. {
             return Err(Error::InvalidStep);
@@ -102,7 +118,7 @@ impl Fluid {
             .estimate(markers, &mut reactions)?
             .recommended
             .min(max_dt);
-        self.finish_step(dt, midpoint, markers, &mut reactions)?;
+        self.finish_step(dt, method, markers, &mut reactions)?;
         Ok((dt, reactions))
     }
 }

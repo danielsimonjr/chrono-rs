@@ -5,7 +5,7 @@
 //! preserving the resultant and its moment about any point on the mesh.
 
 use crate::{
-    fluid::{self, Fluid, Marker},
+    fluid::{self, Fluid, Integrator, Marker},
     math::Vec3,
     shell::{self, Mesh},
 };
@@ -80,7 +80,8 @@ impl Coupling {
     /// Reuse the same mesh and fluid between calls. A failed step preserves
     /// both states and the last successful interface forces.
     pub fn step(&mut self, fluid: &mut Fluid, mesh: &mut Mesh, dt: f64) -> Result<(), Error> {
-        self.advance(fluid, mesh, dt, false).map(|_| ())
+        self.advance(fluid, mesh, dt, false, Integrator::Midpoint)
+            .map(|_| ())
     }
 
     /// Estimate the fluid limits with the current moving boundary markers.
@@ -105,7 +106,29 @@ impl Coupling {
         mesh: &mut Mesh,
         max_dt: f64,
     ) -> Result<f64, Error> {
-        self.advance(fluid, mesh, max_dt, true)
+        self.advance(fluid, mesh, max_dt, true, Integrator::Midpoint)
+    }
+
+    /// Like [Self::step], using the symplectic integrator for the fluid.
+    pub fn step_symplectic(
+        &mut self,
+        fluid: &mut Fluid,
+        mesh: &mut Mesh,
+        dt: f64,
+    ) -> Result<(), Error> {
+        self.advance(fluid, mesh, dt, false, Integrator::Symplectic)
+            .map(|_| ())
+    }
+
+    /// Like [Self::step_adaptive], using the symplectic fluid integrator.
+    /// Both systems advance by the returned duration or remain unchanged.
+    pub fn step_symplectic_adaptive(
+        &mut self,
+        fluid: &mut Fluid,
+        mesh: &mut Mesh,
+        max_dt: f64,
+    ) -> Result<f64, Error> {
+        self.advance(fluid, mesh, max_dt, true, Integrator::Symplectic)
     }
 
     fn prepare(&mut self, fluid: &Fluid, mesh: &Mesh) -> Result<(), Error> {
@@ -147,16 +170,17 @@ impl Coupling {
         mesh: &mut Mesh,
         dt: f64,
         adaptive: bool,
+        integrator: Integrator,
     ) -> Result<f64, Error> {
         self.prepare(fluid, mesh)?;
         let time = fluid.time();
         self.trial_loads.clear();
         self.trial_loads.resize(mesh.node_count(), Vec3::ZERO);
         let (dt, forces) = if adaptive {
-            fluid.step_markers_adaptive(dt, &self.markers)
+            fluid.step_markers_adaptive_with(dt, &self.markers, integrator)
         } else {
             fluid
-                .step_markers(dt, &self.markers)
+                .step_markers_with(dt, &self.markers, integrator)
                 .map(|forces| (dt, forces))
         }
         .map_err(Error::Fluid)?;

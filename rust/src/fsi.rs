@@ -2,7 +2,7 @@
 //! Boundary markers are attached in body-local coordinates. Their reaction
 //! forces act at the attachment points, including the associated torque.
 use crate::{
-    fluid::{self, Fluid, Marker},
+    fluid::{self, Fluid, Integrator, Marker},
     math::Vec3,
     physics::{self, System},
 };
@@ -61,7 +61,8 @@ impl Coupling {
     /// Integrate fluid and rigid bodies on a common clock, rolling both back
     /// if either update fails. Keep the same systems attached between calls.
     pub fn step(&mut self, fluid: &mut Fluid, system: &mut System, dt: f64) -> Result<(), Error> {
-        self.advance(fluid, system, dt, false).map(|_| ())
+        self.advance(fluid, system, dt, false, Integrator::Midpoint)
+            .map(|_| ())
     }
 
     /// Estimate the fluid limits with the current moving boundary markers.
@@ -86,7 +87,29 @@ impl Coupling {
         system: &mut System,
         max_dt: f64,
     ) -> Result<f64, Error> {
-        self.advance(fluid, system, max_dt, true)
+        self.advance(fluid, system, max_dt, true, Integrator::Midpoint)
+    }
+
+    /// Like [Self::step], using the symplectic integrator for the fluid.
+    pub fn step_symplectic(
+        &mut self,
+        fluid: &mut Fluid,
+        system: &mut System,
+        dt: f64,
+    ) -> Result<(), Error> {
+        self.advance(fluid, system, dt, false, Integrator::Symplectic)
+            .map(|_| ())
+    }
+
+    /// Like [Self::step_adaptive], using the symplectic fluid integrator.
+    /// Both systems advance by the returned duration or remain unchanged.
+    pub fn step_symplectic_adaptive(
+        &mut self,
+        fluid: &mut Fluid,
+        system: &mut System,
+        max_dt: f64,
+    ) -> Result<f64, Error> {
+        self.advance(fluid, system, max_dt, true, Integrator::Symplectic)
     }
 
     fn prepare(&mut self, fluid: &Fluid, system: &System) -> Result<Vec<(Vec3, Vec3)>, Error> {
@@ -131,14 +154,15 @@ impl Coupling {
         system: &mut System,
         dt: f64,
         adaptive: bool,
+        integrator: Integrator,
     ) -> Result<f64, Error> {
         let motion = self.prepare(fluid, system)?;
         let time = fluid.time();
         let (dt, forces) = if adaptive {
-            fluid.step_markers_adaptive(dt, &self.markers)
+            fluid.step_markers_adaptive_with(dt, &self.markers, integrator)
         } else {
             fluid
-                .step_markers(dt, &self.markers)
+                .step_markers_with(dt, &self.markers, integrator)
                 .map(|forces| (dt, forces))
         }
         .map_err(Error::Fluid)?;

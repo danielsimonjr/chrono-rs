@@ -7,8 +7,12 @@
 //! optional delta-SPH density diffusion and XSPH transport. Both default to
 //! zero. Use [Fluid::step_markers] for Adami boundaries and
 //! [Fluid::set_periodic_domain] to connect opposite sides of the domain.
+//! [Fluid::set_shifting] adds PPST or diffusion-based redistribution.
 
+mod shifting;
 mod timestep;
+use shifting::ShiftSum;
+pub use shifting::Shifting;
 pub use timestep::StepLimits;
 
 use crate::{
@@ -99,6 +103,19 @@ pub enum Error {
     InvalidState,
 }
 
+/// Explicit fluid integration schemes in Chrono's SphFluidDynamics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Integrator {
+    /// Forward Euler, using the initial force and transport velocity.
+    Euler,
+    /// RK2 using the predicted half-step velocity for advection.
+    #[default]
+    Midpoint,
+    /// Chrono's two-stage position update with initial velocity and
+    /// half-step acceleration. Shifting is evaluated at the midpoint.
+    Symplectic,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Model {
     kernel: Kernel,
@@ -113,6 +130,7 @@ struct Model {
     domain: Option<PeriodicDomain>,
     delta_sph: f64,
     xsph: f64,
+    shifting: Option<Shifting>,
     gravity: Vec3,
 }
 
@@ -167,9 +185,21 @@ struct Workspace {
     grid: NeighborGrid,
     positions: Vec<Vec3>,
     rates: Vec<Rate>,
+    shifts: Vec<ShiftSum>,
     walls: Vec<Marker>,
     averages: Vec<WallAverage>,
     ghosts: Vec<Particle>,
+}
+
+#[derive(Clone, Copy)]
+enum Evaluation<'a> {
+    Initial,
+    Estimate,
+    Correct {
+        offset: f64,
+        // Only the symplectic corrector uses the initial physical velocity.
+        initial: Option<&'a [Particle]>,
+    },
 }
 
 impl Workspace {
@@ -178,17 +208,28 @@ impl Workspace {
         model: Model,
         particles: &[Particle],
         markers: &[Marker],
-        offset: f64,
+        stage: Evaluation<'_>,
         reactions: &mut [Vec3],
-        measure_speed: bool,
     ) -> Result<f64, Error> {
+        let measure_speed = matches!(stage, Evaluation::Estimate);
+        let (offset, initial) = match stage {
+            Evaluation::Correct { offset, initial } => (offset, initial),
+            _ => (0., None),
+        };
         let mut max_speed: f64 = 0.;
         self.positions.clear();
         self.rates.clear();
-        for p in particles {
+        self.shifts.clear();
+        let separate_xsph = model.domain.is_some() && model.xsph > 0.;
+        for (i, p) in particles.iter().enumerate() {
             self.positions.push(p.position);
+            if model.shifting.is_some() {
+                self.shifts.push(ShiftSum::new(p.velocity.norm()));
+            } else if separate_xsph {
+                self.shifts.push(ShiftSum::default());
+            }
             self.rates.push(Rate {
-                velocity: p.velocity,
+                velocity: initial.map_or(p.velocity, |start| start[i].velocity),
                 acceleration: model.gravity,
                 density_rate: 0.,
             });
@@ -256,20 +297,34 @@ impl Workspace {
             // Chrono's default epsMinMarkersDis regularizes diffusion and viscosity.
             let regularizer = 0.01 * model.h.powi(2);
 
-            if model.delta_sph > 0. || (model.xsph > 0. && j < n) {
+            if model.delta_sph > 0. || (model.xsph > 0. && j < n) || model.shifting.is_some() {
                 // SphGeneral.cuh::Distance clamps near-coincident markers.
                 // Apply this only to the new terms, leaving legacy forces intact.
                 let min_d = 0.01 * model.h;
                 let d2 = r2.max(min_d * min_d);
+                let (dr, gradient) = if r2 < d2 {
+                    let offset = Vec3::X * min_d;
+                    (offset, kernel.gradient(offset, model.h))
+                } else {
+                    (r, grad)
+                };
+                if let Some(method) = model.shifting {
+                    self.shifts[i].accumulate(method, model.mass, dr, gradient, b.density, j >= n);
+                    if j < n {
+                        // Chrono uses +X in both directions below its minimum distance.
+                        let (back, grad_back) = if r2 < d2 {
+                            (dr, gradient)
+                        } else {
+                            (-dr, -gradient)
+                        };
+                        self.shifts[j]
+                            .accumulate(method, model.mass, back, grad_back, a.density, false);
+                    }
+                }
                 if model.delta_sph > 0. {
                     // CfdCalcDvDt_D includes Adami ghosts. Reversing the pair
                     // negates the density difference and swaps the denominator.
-                    let radial = if r2 < d2 {
-                        let offset = Vec3::X * min_d;
-                        offset.dot(kernel.gradient(offset, model.h))
-                    } else {
-                        r.dot(grad)
-                    };
+                    let radial = dr.dot(gradient);
                     let diffusion = 2.
                         * model.delta_sph
                         * model.h
@@ -288,8 +343,13 @@ impl Workspace {
                     let mean = 0.5 * (a.density + b.density);
                     let shift =
                         v * (model.xsph * model.mass * kernel.value(d2.sqrt(), model.h) / mean);
-                    self.rates[i].velocity -= shift;
-                    self.rates[j].velocity += shift;
+                    if separate_xsph {
+                        self.shifts[i].xsph -= shift;
+                        self.shifts[j].xsph += shift;
+                    } else {
+                        self.rates[i].velocity -= shift;
+                        self.rates[j].velocity += shift;
+                    }
                 }
             }
 
@@ -382,6 +442,7 @@ impl Fluid {
                 domain: None,
                 delta_sph: 0.,
                 xsph: 0.,
+                shifting: None,
                 gravity,
             },
             particles: Vec::new(),
@@ -482,12 +543,17 @@ impl Fluid {
     /// Explicit midpoint RK2. Evaluate velocity, acceleration and density
     /// rate at the half step. Failed steps leave all particles and time intact.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        self.advance(dt, true, &[]).map(|_| ())
+        self.step_with(dt, Integrator::Midpoint)
     }
 
     /// First-order forward Euler, as in SphFluidDynamics::EulerStep.
     pub fn step_euler(&mut self, dt: f64) -> Result<(), Error> {
-        self.advance(dt, false, &[]).map(|_| ())
+        self.step_with(dt, Integrator::Euler)
+    }
+
+    /// Advance by one fixed step with the selected integration scheme.
+    pub fn step_with(&mut self, dt: f64, method: Integrator) -> Result<(), Error> {
+        self.step_markers_with(dt, &[], method).map(|_| ())
     }
 
     /// Advance by midpoint RK2 with no-slip Adami boundary markers.
@@ -497,10 +563,18 @@ impl Fluid {
     /// The caller advances marker kinematics between calls. Errors leave
     /// particle state and time unchanged.
     pub fn step_markers(&mut self, dt: f64, markers: &[Marker]) -> Result<Vec<Vec3>, Error> {
-        self.advance(dt, true, markers)
+        self.step_markers_with(dt, markers, Integrator::Midpoint)
     }
 
-    fn advance(&mut self, dt: f64, midpoint: bool, markers: &[Marker]) -> Result<Vec<Vec3>, Error> {
+    /// As [Self::step_markers] with an explicit integration scheme. Euler
+    /// returns the initial reactions. Both two-stage schemes return the
+    /// reactions evaluated at the predicted midpoint.
+    pub fn step_markers_with(
+        &mut self,
+        dt: f64,
+        markers: &[Marker],
+        method: Integrator,
+    ) -> Result<Vec<Vec3>, Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
@@ -510,11 +584,10 @@ impl Fluid {
             self.model,
             &self.particles,
             markers,
-            0.,
+            Evaluation::Initial,
             &mut reactions,
-            false,
         )?;
-        self.finish_step(dt, midpoint, markers, &mut reactions)?;
+        self.finish_step(dt, method, markers, &mut reactions)?;
         Ok(reactions)
     }
 
@@ -523,7 +596,7 @@ impl Fluid {
     fn finish_step(
         &mut self,
         dt: f64,
-        midpoint: bool,
+        method: Integrator,
         markers: &[Marker],
         reactions: &mut [Vec3],
     ) -> Result<(), Error> {
@@ -531,12 +604,16 @@ impl Fluid {
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
         }
-        if midpoint {
-            self.write_stage(dt / 2.)?;
+        if method != Integrator::Euler {
+            self.write_stage(dt / 2., dt, false)?;
+            let stage = Evaluation::Correct {
+                offset: dt / 2.,
+                initial: (method == Integrator::Symplectic).then_some(&self.particles),
+            };
             self.workspace
-                .evaluate(self.model, &self.stage, markers, dt / 2., reactions, false)?;
+                .evaluate(self.model, &self.stage, markers, stage, reactions)?;
         }
-        self.write_stage(dt)?;
+        self.write_stage(dt, dt, method == Integrator::Symplectic)?;
         std::mem::swap(&mut self.particles, &mut self.stage);
         self.time = time;
         Ok(())
@@ -549,12 +626,28 @@ impl Fluid {
         self.time = previous_time;
     }
 
-    fn write_stage(&mut self, dt: f64) -> Result<(), Error> {
+    fn write_stage(&mut self, dt: f64, full_dt: f64, symplectic: bool) -> Result<(), Error> {
         self.stage.clear();
-        for (p, rate) in self.particles.iter().zip(&self.workspace.rates) {
-            // Remove whole laps before adding the displacement so a large
-            // velocity cannot erase the particle's starting phase.
-            let motion = self.model.displacement(rate.velocity * dt, Vec3::ZERO);
+        for (i, (p, rate)) in self.particles.iter().zip(&self.workspace.rates).enumerate() {
+            // SphFluidDynamics::PositionMidpointStep uses the initial
+            // velocity with the current shift and half-step acceleration.
+            let correction = if symplectic {
+                (rate.acceleration * (0.5 * dt)) * dt
+            } else {
+                Vec3::ZERO
+            };
+            // Reduce each contribution separately. Whole laps at high
+            // speed must not erase small acceleration or shift terms.
+            let mut motion = self.model.displacement(rate.velocity * dt, -correction);
+            if let Some(sum) = self.workspace.shifts.get(i) {
+                if self.model.xsph > 0. && self.is_periodic() {
+                    motion = self.model.displacement(motion, -(sum.xsph * dt));
+                }
+                if let Some(method) = self.model.shifting {
+                    let shift = sum.velocity(method, self.model.h, full_dt)?;
+                    motion = self.model.displacement(motion, -(shift * dt));
+                }
+            }
             self.stage.push(
                 self.model
                     .particle(
@@ -685,8 +778,13 @@ mod tests {
         let mut baseline = f.clone();
         assert!(f.set_stabilization(0.1, 1.));
         let wall = [Marker::default()];
-        let loads = f.advance(0.01, false, &wall).unwrap();
-        assert_eq!(loads, baseline.advance(0.01, false, &wall).unwrap());
+        let loads = f.step_markers_with(0.01, &wall, Integrator::Euler).unwrap();
+        assert_eq!(
+            loads,
+            baseline
+                .step_markers_with(0.01, &wall, Integrator::Euler)
+                .unwrap()
+        );
         // Ghost velocity is -X, density 1.1. Only diffusion changes density.
         let change = 0.01 * 2. * 0.1 * 10. * 2. * 0.1 * 0.75 / (std::f64::consts::PI * 1.01 * 1.1);
         let p = f.particle(0).unwrap();

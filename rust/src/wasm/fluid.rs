@@ -1,6 +1,6 @@
 use super::{geometry::DATA, WORLD};
 use crate::{
-    fluid::{Fluid, StepLimits},
+    fluid::{Fluid, Integrator, Shifting, StepLimits},
     fsi::Coupling,
     math::Vec3,
     sph::{Eos, Kernel},
@@ -55,6 +55,37 @@ pub extern "C" fn fluid_stabilization(delta_sph: f64, xsph: f64) -> bool {
     })
 }
 
+fn shifting(method: Shifting) -> bool {
+    FLUID.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|fluid| fluid.set_shifting(Some(method)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_ppst(spacing: f64, push: f64, pull: f64) -> bool {
+    shifting(Shifting::Ppst {
+        spacing,
+        push,
+        pull,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_diffusion_shifting(
+    spacing: f64,
+    coefficient: f64,
+    lower: f64,
+    upper: f64,
+) -> bool {
+    shifting(Shifting::Diffusion {
+        spacing,
+        coefficient,
+        lower,
+        upper,
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn fluid_artificial_viscosity(alpha: f64) -> bool {
     FLUID.with_borrow_mut(|slot| {
@@ -104,17 +135,26 @@ pub extern "C" fn fluid_particle(
     })
 }
 
+pub(super) fn fixed_step<E>(advance: impl FnOnce(&mut Fluid) -> Result<(), E>) -> bool {
+    FLUID.with_borrow_mut(|slot| slot.as_mut().is_some_and(|fluid| advance(fluid).is_ok()))
+}
+
+fn integrator(euler: bool) -> Integrator {
+    if euler {
+        Integrator::Euler
+    } else {
+        Integrator::Midpoint
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn fluid_step(dt: f64, euler: bool) -> bool {
-    FLUID.with_borrow_mut(|f| {
-        f.as_mut().is_some_and(|s| {
-            if euler {
-                s.step_euler(dt).is_ok()
-            } else {
-                s.step(dt).is_ok()
-            }
-        })
-    })
+    fixed_step(|fluid| fluid.step_with(dt, integrator(euler)))
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_step_symplectic(dt: f64) -> bool {
+    fixed_step(|fluid| fluid.step_with(dt, Integrator::Symplectic))
 }
 
 // Export the same three values for standalone and marker-aware estimates.
@@ -145,7 +185,12 @@ pub extern "C" fn fluid_time_step_limits() -> usize {
 
 #[no_mangle]
 pub extern "C" fn fluid_step_adaptive(max_dt: f64, euler: bool) -> f64 {
-    adaptive_step(|fluid| fluid.step_adaptive(max_dt, !euler))
+    adaptive_step(|fluid| fluid.step_adaptive_with(max_dt, integrator(euler)))
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_step_symplectic_adaptive(max_dt: f64) -> f64 {
+    adaptive_step(|fluid| fluid.step_adaptive_with(max_dt, Integrator::Symplectic))
 }
 
 #[no_mangle]
@@ -180,11 +225,15 @@ pub extern "C" fn attach_marker(id: usize, x: f64, y: f64, z: f64) -> bool {
 
 #[no_mangle]
 pub extern "C" fn coupled_step(dt: f64) -> bool {
-    WORLD.with_borrow_mut(|s| {
-        FLUID.with_borrow_mut(|f| {
-            f.as_mut()
-                .is_some_and(|fluid| COUPLING.with_borrow_mut(|c| c.step(fluid, s, dt).is_ok()))
-        })
+    WORLD.with_borrow_mut(|world| {
+        fixed_step(|fluid| COUPLING.with_borrow_mut(|c| c.step(fluid, world, dt)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coupled_step_symplectic(dt: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        fixed_step(|fluid| COUPLING.with_borrow_mut(|c| c.step_symplectic(fluid, world, dt)))
     })
 }
 
@@ -199,6 +248,15 @@ pub extern "C" fn coupled_fluid_time_step_limits() -> usize {
 pub extern "C" fn coupled_step_adaptive(max_dt: f64) -> f64 {
     WORLD.with_borrow_mut(|world| {
         adaptive_step(|fluid| COUPLING.with_borrow_mut(|c| c.step_adaptive(fluid, world, max_dt)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coupled_step_symplectic_adaptive(max_dt: f64) -> f64 {
+    WORLD.with_borrow_mut(|world| {
+        adaptive_step(|fluid| {
+            COUPLING.with_borrow_mut(|c| c.step_symplectic_adaptive(fluid, world, max_dt))
+        })
     })
 }
 
