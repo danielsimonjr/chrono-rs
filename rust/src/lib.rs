@@ -29,6 +29,7 @@ pub mod functions;
 pub mod gear;
 pub mod geometry;
 pub mod harmonic;
+pub mod hmmwv;
 pub mod hydraulic;
 pub mod joints;
 pub mod kinematics;

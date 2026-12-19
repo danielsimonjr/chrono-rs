@@ -14,7 +14,7 @@ node rust/web/test.mjs
 cargo doc --no-deps
 ```
 
-The build reads the original palette CSV files in `data/colormaps`. Native tests read the cube, beam, plate, torus, tire and vehicle path fixtures under `data`. Keep the repository layout when building from source.
+The build embeds the original palette CSV files in `data/colormaps` and HMMWV component files in `data/vehicle/hmmwv`. Native tests read the cube, beam, plate, torus, tire and vehicle path fixtures under `data`. Keep the repository layout when building from source.
 
 ## Browser viewer
 
@@ -515,6 +515,30 @@ const { input, target, displacement, velocity } = world.steeringState(rack.actua
 - In Rust call `steering::RackSpec::from_json`, then `spec.install(&mut world, chassis, frame)`. Pass `Some(rack.link)` when installing the front axle. Use `steering::set_steering` and `steering::steering_state` with the actuator ID. Checkpoints preserve the neutral position and any pending command.
 
 Run `node steering.mjs chrono_rs.wasm steering.bin > steering.csv` with a new checkpoint filename. The test sweeps the rack in both directions and records the two spindle headings. Run `cargo run --locked --example steering -- path/to/steering.bin path/to/steering.csv` from the repository root to check the last 61 samples against native Rust.
+
+### Reduced HMMWV in three dimensions
+
+`addHmmwvReduced` installs a free chassis with two reduced double wishbone suspensions, rack steering, Fiala tires, simple hub brakes, a four-wheel shaft driveline, an engine and an automatic transmission. It uses the chassis mass and attachment points from `HMMWV_Chassis.cpp` and `HMMWV_VehicleReduced.cpp`. The module embeds the part definitions, so the browser needs no additional file requests.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const car = system.addHmmwvReduced({ speed: 4.5 });
+system.controlShaftPowertrain(car.power, 1, "auto");
+for (let i = 1; i <= 600; ++i) {
+    world.setSteering(car.rack.actuator, 0.06 * (1 - Math.cos(Math.PI * i / 600)));
+    system.step(0.00025);
+}
+const loads = car.wheels.map(id => world.wheelState(id).force[2]);
+```
+
+- `position` defaults to `[0, 0, 0.44]` metres and `rotation` to an identity quaternion, scalar first. They locate the vehicle reference frame. The chassis body is centered at the local offset `[0.056, 0, 0.213]` metres. The tires start loaded on the default horizontal road. Allow time for the suspension to settle.
+- `speed` defaults to zero along vehicle X in m/s. Override `spin` to set four wheel speeds in rad/s. Otherwise each uses the initial speed divided by an assumed rolling radius of 0.44 m. Wheel and brake IDs are ordered front left, front right, rear left, rear right.
+- Keep the returned `chassis`, `rack`, `front`, `rear`, `wheels`, `brakes`, `line` and `power` IDs with the checkpoint. Change the throttle and gear through `controlShaftPowertrain` and call `world.setBraking` for each brake. The tires interact with the shared wheel terrain. The chassis has no collision shape.
+- Native callers use `hmmwv::HmmwvReduced::install(&mut world, &mut train, &mut couplings, frame, speed, spin)` with explicit wheel speeds. Set `world.joint_solver` to `joints::Solver::BarzilaiBorwein` and advance with `couplings.step`. Use small steps for the stiff dampers.
+
+Run `node hmmwv-reduced.mjs chrono_rs.wasm hmmwv.bin > hmmwv.csv` with a new checkpoint filename. The driver accelerates into a turn, selects neutral at 0.6 s and applies all four brakes. The CSV reports chassis motion, rack travel, steering angle, tire loads and shock compression. From the repository root run `cargo run --locked --example hmmwv -- path/to/hmmwv.bin path/to/hmmwv.csv` to replay the final 100 ms in native Rust.
 
 ### Wheel and track hub brakes
 
@@ -1581,7 +1605,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, reduced double wishbones, rack steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Full control arm bodies and deformable terrain interaction remain external. |
+| chrono_vehicle | Reduced 3D HMMWV, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, reduced double wishbones, rack steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Full control arm bodies and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

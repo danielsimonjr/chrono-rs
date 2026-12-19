@@ -710,6 +710,85 @@ async function vehiclePartFile(vehicle, folder, file) {
 }
 
 {
+    const sim = await createShaftCoupledSystem(module);
+    const { world, train } = sim;
+    // Existing components shift body, shaft, link, and coupling handles.
+    const spare = world.addBody({ fixed: true });
+    const a = train.addShaft({ inertia: 1 });
+    const b = train.addShaft({ inertia: 1 });
+    const link = train.addClutch(a, b, 1, 0);
+    const coupling = sim.coupleRotation(a, spare, [1, 0, 0]);
+    const before = sim.checkpoint();
+    for (const options of [null, { position: [1, 2] }, { position: [0, 0, NaN] },
+        { rotation: [0, 0, 0, 0] }, { rotation: [1, 0, 0] }, { rotation: [1, 0, 0, Infinity] },
+        { speed: Infinity, spin: [0, 0, 0, 0] }, { spin: [0, 1] }, { spin: [0, 1, , 3] },
+        { spin: [1, 2, 3, NaN] }, { position: [1e18, 1e18, 1e18] }]) {
+        assert.throws(() => sim.addHmmwvReduced(options), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+    }
+    const spin = [2, 3, 4, 5];
+    const { chassis, rack, front, rear, wheels, brakes, line, power } = sim.addHmmwvReduced({
+        position: [3, -2, 1], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], speed: 1.2, spin,
+    });
+    // Reference frame yawed 90 degrees. The chassis body is at its COM.
+    const body = world.state(chassis);
+    [3, -2 + 0.056, 1 + 0.213].forEach((v, i) => near(body.position[i], v));
+    [0, 1.2, 0].forEach((v, i) => near(body.velocity[i], v));
+    const bodies = [chassis, rack.link, ...front.spindles, ...front.uprights, ...rear.spindles, ...rear.uprights];
+    assert.deepEqual(bodies.sort((x, y) => x - y), Array.from({ length: 10 }, (_, i) => spare + 1 + i));
+    assert.throws(() => world.state(spare + 11), RangeError);
+    world.setSteering(rack.actuator, 0.25);
+    near(world.steeringState(rack.actuator).input, 0.25);
+    assert.throws(() => world.steeringState(rack.guide), RangeError);
+    for (const axle of [front, rear]) {
+        near(axle.track, 1.82);
+        assert.deepEqual(axle.rods.map(row => row.length), [5, 5]);
+        for (const shock of axle.shocks) assert.ok(world.springState(shock).length > 0);
+    }
+    assert.deepEqual([wheels.length, brakes.length], [4, 4]);
+    for (const [i, rate] of spin.entries()) {
+        const axle = i < 2 ? front : rear;
+        const wheel = world.wheelState(wheels[i]);
+        near(wheel.omega, rate);
+        near(train.state(axle.shafts[i % 2]).speed, -rate);
+        const center = world.state(axle.spindles[i % 2]).position;
+        wheel.position.forEach((v, j) => near(v, center[j]));
+        world.setBraking(brakes[i], 0.1 * (i + 1));
+    }
+    brakes.forEach((id, i) => near(world.brakeState(id).modulation, 0.1 * (i + 1)));
+    const shafts = [...front.shafts, ...rear.shafts, line.drive, ...line.branches, ...line.carriers,
+        power.motor, power.block, power.input];
+    assert.equal(new Set(shafts).size, shafts.length);
+    assert.equal(Math.min(...shafts), b + 1);
+    for (const id of shafts) assert.ok(Number.isFinite(train.state(id).speed));
+    const links = [...line.differentials, ...line.locks];
+    assert.equal(new Set(links).size, 6);
+    assert.equal(Math.min(...links), link + 1);
+    for (const id of line.locks) train.setModulation(id, 0.5);
+    const couplings = [...front.couplings, ...rear.couplings, ...line.gears, power.coupling];
+    assert.equal(new Set(couplings).size, 7);
+    assert.equal(Math.min(...couplings), coupling + 1);
+    assert.equal(power.clutch, null);
+    assert.equal(train.converterState(power.converter).torques.length, 3);
+    sim.controlShaftPowertrain(power, 0.25, 2);
+    assert.equal(train.transmissionState(power.transmission).gear, 2);
+    assert.equal(world.addBody({ fixed: true }), spare + 11);
+    assert.equal(train.addShaft({ inertia: 1 }), Math.max(...shafts) + 1);
+    assert.equal(train.addClutch(a, b, 1, 0), Math.max(...links) + 1);
+}
+
+{
+    const sim = await createShaftCoupledSystem(module);
+    const parked = sim.addHmmwvReduced();
+    const moving = sim.addHmmwvReduced({ speed: 2.2 });
+    near(sim.world.state(parked.chassis).position[2], 0.44 + 0.213);
+    for (const wheel of parked.wheels) near(sim.world.wheelState(wheel).omega, 0);
+    for (const wheel of moving.wheels) near(sim.world.wheelState(wheel).omega, 5);
+    assert.equal(moving.chassis, parked.chassis + 10);
+    assert.notEqual(moving.power.engine, parked.power.engine);
+}
+
+{
     const spec = await vehiclePartFile("hmmwv", "steering", "HMMWV_RackPinion.json");
     const travel = -0.1 * 50 * Math.PI / 180;
     const world = await createSystem(module);

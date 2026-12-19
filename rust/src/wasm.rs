@@ -147,6 +147,7 @@ mod coupled;
 mod emitter;
 mod fluid;
 mod geometry;
+mod hmmwv;
 mod hydraulic;
 mod linear;
 mod loads;

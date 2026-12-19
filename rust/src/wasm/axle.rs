@@ -6,7 +6,7 @@ use super::{
     WORLD,
 };
 use crate::{
-    axle::{ReducedSpec, RigidAxleSpec},
+    axle::{ReducedAxle, ReducedSpec, RigidAxleSpec},
     joints::{Joint, Mode},
     math::Vec3,
 };
@@ -105,22 +105,27 @@ pub extern "C" fn reduced_axle_add(
         let Some(axle) = axle else {
             return 0;
         };
-        for pair in [
-            axle.spindles,
-            axle.hubs,
-            axle.shafts,
-            axle.couplings,
-            axle.uprights,
-            axle.shocks,
-        ] {
-            data.extend(pair.map(|id| id as f64));
-        }
-        for rods in axle.rods {
-            data.extend(rods.map(|id| id as f64));
-        }
-        data.push(axle.track);
+        write_reduced(data, axle);
         data.len()
     })
+}
+
+/// Append 23 values in the same order for standalone and vehicle installations.
+pub(super) fn write_reduced(data: &mut Vec<f64>, axle: ReducedAxle) {
+    for pair in [
+        axle.spindles,
+        axle.hubs,
+        axle.shafts,
+        axle.couplings,
+        axle.uprights,
+        axle.shocks,
+    ] {
+        data.extend(pair.map(|id| id as f64));
+    }
+    for rods in axle.rods {
+        data.extend(rods.map(|id| id as f64));
+    }
+    data.push(axle.track);
 }
 
 #[no_mangle]

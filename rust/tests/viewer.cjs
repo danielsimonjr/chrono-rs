@@ -108,6 +108,15 @@ const fs = require("node:fs");
             if (headings.length !== 2 || !headings.every(x => x < -0.001)) {
                 throw Error(`unexpected HMMWV front spindle directions ${headings}`);
             }
+            const road = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+            road.world.setJointSolver("bb");
+            const truck = road.addHmmwvReduced({ speed: 4.5 });
+            road.controlShaftPowertrain(truck.power, 1, "auto");
+            for (let i = 0; i < 20; i++) road.step(0.00025);
+            if (!(road.world.state(truck.chassis).position[0] > 0.075)
+                || !truck.wheels.every(id => road.world.wheelState(id).force[2] > 0)) {
+                throw Error("reduced HMMWV failed to advance on four loaded tires");
+            }
             const cylinder = await createHydraulic(source);
             const motion = cylinder.step(cylinder.initial(), 0.6, 0.0001, { mass: 150 });
             if (!(motion.spool > 0 && motion.speed < 0)) throw Error("invalid hydraulic step");

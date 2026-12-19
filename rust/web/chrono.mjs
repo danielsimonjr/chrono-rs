@@ -1863,6 +1863,22 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         counts.shafts = wasm.shaft_count();
         counts.links = wasm.shaft_link_count();
     }
+    function axleHandles(data, reduced) {
+        const axle = {
+            spindles: data.slice(0, 2), hubs: data.slice(2, 4),
+            shafts: data.slice(4, 6), couplings: data.slice(6, 8),
+        };
+        if (reduced) {
+            return { ...axle, uprights: data.slice(8, 10), shocks: data.slice(10, 12),
+                rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
+        }
+        const [tube, pin, track] = data.slice(8);
+        return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
+    }
+    function powerHandles([motor, block, input, engine, converter, transmission, clutch, coupling]) {
+        return { motor, block, input, engine, converter: converter < 0 ? null : converter,
+            transmission, clutch: clutch < 0 ? null : clutch, coupling };
+    }
     function installAxle(chassis, json, location, spin, reduced, steering) {
         index(chassis, counts.bodies);
         const point = vector(location);
@@ -1874,19 +1890,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             : wasm.rigid_axle_add(chassis, ...point, spin[0], spin[1]);
         check(size === (reduced ? 23 : 11));
         const data = Array.from(geometryResult(wasm, size));
-        const axle = {
-            spindles: data.slice(0, 2), hubs: data.slice(2, 4),
-            shafts: data.slice(4, 6), couplings: data.slice(6, 8),
-        };
+        const axle = axleHandles(data, reduced);
+        counts.bodies += reduced ? 4 : axle.tube === null ? 2 : 3;
         refreshTrain();
-        if (reduced) {
-            counts.bodies += 4;
-            return { ...axle, uprights: data.slice(8, 10), shocks: data.slice(10, 12),
-                rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
-        }
-        const [tube, pin, track] = data.slice(8);
-        counts.bodies += tube < 0 ? 2 : 3;
-        return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
+        return axle;
     }
     // Wheel shafts are left/right pairs in axle order.
     function addDriveline(model, chassis, axles) {
@@ -1943,6 +1950,33 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addReducedAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, true, steering);
         },
+        // Four wheel spins in rad/s, front left/right then rear left/right.
+        addHmmwvReduced(options = {}) {
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { position = [0, 0, 0.44], rotation = [1, 0, 0, 0], speed = 0 } = options;
+            check(Number.isFinite(speed));
+            const { spin = Array(4).fill(speed / 0.44) } = options;
+            check(rotation?.length === 4 && spin?.length === 4);
+            const q = Array.from(rotation);
+            const rates = Array.from(spin);
+            check(q.length === 4 && q.every(Number.isFinite) && Math.hypot(...q) > 0);
+            check(rates.length === 4 && rates.every(Number.isFinite));
+            const size = wasm.hmmwv_reduced_add(...vector(position), ...q, speed, ...rates);
+            check(size === 79);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies += 10;
+            refreshTrain();
+            const [chassis, link, guide, actuator] = data;
+            const front = axleHandles(data.slice(4, 27), true);
+            const rear = axleHandles(data.slice(27, 50), true);
+            const line = {
+                drive: data[58], branches: data.slice(59, 61), carriers: data.slice(61, 63),
+                differentials: data.slice(63, 66), locks: data.slice(66, 69), gears: data.slice(69, 71),
+            };
+            return { chassis, rack: { link, guide, actuator }, front, rear,
+                wheels: data.slice(50, 54), brakes: data.slice(54, 58), line,
+                power: powerHandles(data.slice(71)) };
+        },
         addShaftPowertrain(chassis, drive, engineJSON, transmissionJSON) {
             index(chassis, counts.bodies);
             index(drive, counts.shafts);
@@ -1951,10 +1985,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, transmissionJSON);
             check(wasm.shaft_power_install(chassis, drive));
             refreshTrain();
-            const [motor, block, input, engine, converter, transmission, clutch, coupling] =
-                sample(wasm.shaft_power_id, 8);
-            return { motor, block, input, engine, converter: converter < 0 ? null : converter,
-                transmission, clutch: clutch < 0 ? null : clutch, coupling };
+            return powerHandles(sample(wasm.shaft_power_id, 8));
         },
         // A pressed clutch pedal disengages the manual clutch. Neutral always releases it.
         controlShaftPowertrain(power, throttle, gear, clutchPedal = 0) {
