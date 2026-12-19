@@ -1,4 +1,4 @@
-// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--crossing|--plate-crossing|--square|--tilt]
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--crossing|--plate-crossing|--edge-crossing|--double-fan|--tilted-fan|--square|--tilt]
 // Write wasm.csv with one post-step state and all pre-step contacts per row.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -6,13 +6,16 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const tilt = process.argv[3] === "--tilt";
-const plateCrossing = process.argv[3] === "--plate-crossing";
+const tiltedFan = process.argv[3] === "--tilted-fan";
+const doubleFan = tiltedFan || process.argv[3] === "--double-fan";
+const edgeCrossing = process.argv[3] === "--edge-crossing";
+const plateCrossing = edgeCrossing || doubleFan || process.argv[3] === "--plate-crossing";
 const square = plateCrossing || tilt || process.argv[3] === "--square";
 const offsetFan = process.argv[3] === "--offset-fan";
 const crossing = plateCrossing || process.argv[3] === "--crossing";
-const fan = crossing || offsetFan || process.argv[3] === "--fan";
+const fan = (crossing && !edgeCrossing) || offsetFan || process.argv[3] === "--fan";
 const seam = fan || square || process.argv[3] === "--seam";
-assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --crossing, --plate-crossing, --square or --tilt");
+assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --crossing, --plate-crossing, --edge-crossing, --double-fan, --tilted-fan, --square or --tilt");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
@@ -26,7 +29,9 @@ const floor = {
         ? mesh([[0, 0, 0], [2, 0, 0], [0, 2, 0], [2, 2, 0]], [[0, 1, 2], [1, 3, 2]])
         : mesh([[0, 0, 0], [4, 0, 0], [0, 4, 0]]),
 };
-if (fan) {
+if (edgeCrossing) {
+    floor.mesh.vertices = [[0, 0.9375, 0], [2, 0.9375, 0], [0, 1.0625, 0], [2, 1.0625, 0]];
+} else if (fan) {
     floor.mesh.vertices.push([offsetFan ? 1.015625 : 1, 1, 0]);
     const faces = [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
     if (offsetFan) [faces[2], faces[3]] = [faces[3], faces[2]];
@@ -39,6 +44,11 @@ const moving = {
             [[0, 1, 2], [0, 2, 3]])
         : mesh([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
 };
+
+if (doubleFan) {
+    moving.mesh.vertices.push([0, 0, 0]);
+    moving.mesh.triangles = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
+}
 
 const rows = [];
 for (const friction of [0, 0.5]) {
@@ -54,6 +64,12 @@ for (const friction of [0, 0.5]) {
         world.setCollisionEnvelope(1 - id, 0);
         world.setInertia(id, [1, 1, 1]);
         if (tilt) world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);
+        if (tiltedFan) {
+            // Compose the Y and X rotations in the same order as the C++ fixture.
+            const cy = Math.cos(0.04), sy = Math.sin(0.04);
+            const cx = Math.cos(0.06), sx = Math.sin(0.06);
+            world.setOrientation(id, [cy * cx, cy * sx, sy * cx, -sy * sx]);
+        }
         world.setVelocity(id, [crossing ? 1 : 0.25, 0, 0]);
         let touched = false;
         for (let step = 0; step < 256; step++) {

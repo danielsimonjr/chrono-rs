@@ -255,11 +255,31 @@ first, step 233 retains three pairs without a reported contact. The next
 step adds three more. The replay checks all 1,971 ordered contacts, 639
 active iteration counts and 1,024 steps of motion.
 
+Three further crossings compare both body orders at friction coefficients
+0 and 0.5. Each row covers four 256-step runs. The last column counts
+solves that reach the iteration limit in C++ and both ports.
+
+| Replay | Active steps | Ordered contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--double-fan` | 635 | 2,177 | 92 |
+| `--tilted-fan` | 397 | 406 | 0 |
+| `--edge-crossing` | 511 | 1,638 | 57 |
+
+The first two split the moving plate into four triangles meeting at
+its center. The level plate first touches at step 29. Tilting it by
+0.12 radians about X followed by 0.08 about Y brings a corner into
+contact at step 19. The narrow floor in the third replay places all
+four initial contacts at crossings of outer edges. Scalar mode follows
+Chrono’s dot-product calculation of the closest points on each line
+and derives the normal from their difference. A change as small as
+3.55 × 10⁻¹⁵ in a normal component altered the subsequent friction solve
+and eventually changed contact counts in both body orders.
+
 The scalar path rebuilds the spatial trees on each query while preserving
 the order and witnesses of overlapping children across accepted steps.
 Skewed trees can exhaust the mesh work budget. The general compound path
 limits dispatched and retained pairs to 65,536 each per body pair.
-Ordering across multiple body pairs, general edge impacts and zero-sweep
+Ordering across multiple body pairs, near-parallel edge impacts and zero-sweep
 trajectories remain unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
@@ -281,7 +301,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in fan offset-fan crossing plate-crossing; do
+for mode in fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

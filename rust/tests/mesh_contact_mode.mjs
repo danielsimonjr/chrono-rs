@@ -369,32 +369,44 @@ for (const reverse of [false, true]) {
 }
 
 async function meshDrop(reverse, mode = "single") {
-    const crossing = mode === "crossing" || mode === "plate-crossing";
+    const fanPlate = mode === "double-fan" || mode === "tilted-fan";
+    const edge = mode === "edge-crossing";
+    const crossing = fanPlate || edge || mode === "crossing" || mode === "plate-crossing";
     const seam = mode !== "single";
-    const square = mode === "square" || mode === "plate-crossing";
+    const square = fanPlate || edge || mode === "square" || mode === "plate-crossing";
     const world = await createSystem(module, [0, 0, -9.81]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
-    world.setNsc({ friction: crossing ? 0 : 0.5, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    world.setNsc({ friction: crossing && !edge ? 0 : 0.5, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
     const triangle = vertices => ({ vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 });
     const floor = { fixed: true, mesh: seam ? {
         vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0], [2, 2, 0]],
         triangles: [[0, 1, 2], [1, 3, 2]], sweepRadius: 1 / 32,
     } : triangle([[0, 0, 0], [4, 0, 0], [0, 4, 0]]) };
-    if (crossing || mode === "fan") {
+    if (edge) {
+        floor.mesh.vertices = [[0, 0.9375, 0], [2, 0.9375, 0], [0, 1.0625, 0], [2, 1.0625, 0]];
+    } else if (crossing || mode === "fan") {
         floor.mesh.vertices.push([1, 1, 0]);
         floor.mesh.triangles = [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
     }
+    const mesh = square ? {
+        vertices: [[-0.25, -0.125, 0], [-0.25, 0.125, 0], [0.25, 0.125, 0], [0.25, -0.125, 0]],
+        triangles: [[0, 1, 2], [0, 2, 3]], sweepRadius: 1 / 32,
+    } : triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]);
+    if (fanPlate) {
+        mesh.vertices.push([0, 0, 0]);
+        mesh.triangles = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
+    }
     if (!reverse) world.addBody(floor);
     const id = world.addBody({
-        mass: 2, position: seam ? [crossing ? 0.5 : 0.875, 1, 0.125] : [0.75, 0.75, 0.125],
-        mesh: square ? {
-            vertices: [[-0.25, -0.125, 0], [-0.25, 0.125, 0], [0.25, 0.125, 0], [0.25, -0.125, 0]],
-            triangles: [[0, 1, 2], [0, 2, 3]], sweepRadius: 1 / 32,
-        } : triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
+        mass: 2, mesh, position: seam ? [crossing ? 0.5 : 0.875, 1, 0.125] : [0.75, 0.75, 0.125],
     });
     if (reverse) world.addBody(floor);
     world.setInertia(id, [1, 1, 1]);
+    if (mode === "tilted-fan") {
+        const [cx, sx, cy, sy] = [Math.cos(0.06), Math.sin(0.06), Math.cos(0.04), Math.sin(0.04)];
+        world.setOrientation(id, [cy * cx, cy * sx, sy * cx, -sy * sx]);
+    }
     world.setVelocity(id, [crossing ? 1 : 0.25, 0, 0]);
     return { world, id };
 }
@@ -557,6 +569,24 @@ for (const reverse of [false, true]) {
     assert.deepEqual(resumed.checkpoint(), world.checkpoint());
 }
 
+function checkPlateContacts(world, id, points) {
+    const hits = world.contacts();
+    assert.equal(hits.length, points.length);
+    for (const [i, hit] of hits.entries()) {
+        const [x, y, gap] = points[i];
+        const [floor, moving] = hit.b === id ? [hit.pointA, hit.pointB] : [hit.pointB, hit.pointA];
+        assert.deepEqual(floor, [x, y, 1 / 32]);
+        assert.deepEqual(moving, [x, y, 1 / 32 + gap]);
+        assert.ok(hit.depth === gap);
+    }
+}
+
+function checkPlateMotion(end, position, velocity, spin) {
+    position.forEach((x, i) => near(end.position[i], x));
+    velocity.forEach((v, i) => near(end.velocity[i], v));
+    spin.forEach((w, i) => near(end.angularVelocity[i], w));
+}
+
 // mesh-drop.sh --plate-crossing. The witness order at step 211 depends on
 // which compound body entered the system first. Restart before step 209.
 for (const reverse of [false, true]) {
@@ -573,23 +603,89 @@ for (const reverse of [false, true]) {
     const velocity = reverse ? [0.999982145030602, 0, 0.03832054138183609] : [0.9999864891519814, 0, -0.03746330462823862];
     for (const sim of [world, resumed]) {
         for (let step = 209; step < 211; step++) sim.step(1 / 256);
-        const hits = sim.contacts();
-        assert.equal(hits.length, points.length);
-        for (const [i, hit] of hits.entries()) {
-            const [x, y] = points[i];
-            const gap = reverse ? (x === left ? -1.2129545211791992e-5 : -1.862645149230957e-9)
-                : (x === left ? -3.048032522201538e-5 : 0);
-            const [floor, moving] = hit.b === id ? [hit.pointA, hit.pointB] : [hit.pointB, hit.pointA];
-            assert.deepEqual(floor, [x, y, 1 / 32]);
-            assert.deepEqual(moving, [x, y, 1 / 32 + gap]);
-            assert.ok(hit.depth === gap);
-        }
+        const [leftGap, rightGap] = reverse ? [-1.2129545211791992e-5, -1.862645149230957e-9] : [-3.048032522201538e-5, 0];
+        checkPlateContacts(sim, id, points.map(([x, y]) => [x, y, x === left ? leftGap : rightGap]));
         for (let step = 211; step < 256; step++) sim.step(1 / 256);
         const end = sim.state(id);
-        position.forEach((x, i) => near(end.position[i], x));
-        velocity.forEach((v, i) => near(end.velocity[i], v));
-        [0, reverse ? 0 : 0.003424216122908646, 0].forEach((w, i) => near(end.angularVelocity[i], w));
+        checkPlateMotion(end, position, velocity, [0, reverse ? 0 : 0.003424216122908646, 0]);
         near(end.orientation[2], reverse ? 1.5319200302618144e-9 : 1.337721258621174e-5);
     }
     assert.deepEqual(resumed.checkpoint(), world.checkpoint());
+}
+
+// --double-fan. Three pairs of children are removed together on step 209.
+for (const reverse of [false, true]) {
+    const { world, id } = await meshDrop(reverse, "double-fan");
+    for (let step = 0; step < 209; step++) world.step(1 / 256);
+    const resumed = await createSystem(module);
+    resumed.restore(world.checkpoint());
+    const x = reverse ? 1.3164012432098389 : 1.3163939714431763;
+    const y = reverse ? 1.000001072883606 : 1;
+    const gap = reverse ? -7.662922143936157e-6 : -4.860386252403259e-5;
+    const nearZero = -3.725290298461914e-9;
+    const points = reverse ? [
+        [x - 0.25, y - 0.125, gap], [x + 0.25, y - 0.125, nearZero],
+        [x + 0.25, y + 0.125, nearZero], [x, y, -3.8333237171173096e-6], [x - 0.25, y + 0.125, gap],
+    ] : [
+        [x + 0.25, 0.875, gap], [x - 0.25, 0.875, nearZero], [x, y, -2.4303793907165527e-5],
+        [x + 0.25, 1.125, gap], [x - 0.25, 1.125, nearZero],
+    ];
+    for (const sim of [world, resumed]) {
+        checkPlateContacts(sim, id, points);
+        sim.step(1 / 256);
+        assert.equal(sim.contactSolveStats().iterations, reverse ? 13 : 10);
+        for (let step = 210; step < 256; step++) sim.step(1 / 256);
+    }
+    assert.deepEqual(resumed.checkpoint(), world.checkpoint());
+    checkPlateMotion(world.state(id),
+        reverse ? [1.4999918528881973, 1.0000019238930609, 0.06251048928666747] : [1.4999793893365962, 1, 0.06250573355122148],
+        reverse ? [0.9999830328741637, 4.742576498529187e-6, 0.007293552910959185] : [0.9999548612394218, 0, 0.004289939189122828],
+        reverse ? [0.006175093399543807, 0.004603475514782312, -8.309152861767558e-7] : [0, 0.005419437432910395, 0]);
+}
+
+// --tilted-fan. The same corner lands first in both insertion orders.
+for (const reverse of [false, true]) {
+    const { world, id } = await meshDrop(reverse, "tilted-fan");
+    for (let step = 0; step < 19; step++) {
+        assert.equal(world.contacts().length, 0);
+        world.step(1 / 256);
+    }
+    checkPlateContacts(world, id, [[0.8222233653068542, 0.8758988976478577, -0.0008356943726539612]]);
+    world.step(1 / 256);
+    assert.equal(world.contactSolveStats().iterations, 2);
+    near(world.state(id).velocity[2], 0.08324835279172815);
+    for (let step = 20; step < 256; step++) world.step(1 / 256);
+    const end = world.state(id);
+    checkPlateMotion(end, [1.5, 1, reverse ? 0.06841525625705011 : 0.06932287793006604],
+        [1, 0, reverse ? 0.15834233650268859 : 0.10497561950897194],
+        reverse ? [0.5342373250206365, 0.19424794507516702, 0] : [0.5378503495723677, 0.22762375967781365, 0]);
+    const orientation = reverse
+        ? [0.9998802856116996, 0.014670522291303624, 0.0045206721789224965, 0.0019374580818650473]
+        : [0.9998765156055124, 0.014000001674646103, 0.006815617707518096, 0.002121520434931834];
+    orientation.forEach((q, i) => near(end.orientation[i], q));
+}
+
+// --edge-crossing, mu=0.5. Four edge intersections support the plate.
+for (const reverse of [false, true]) {
+    const { world, id } = await meshDrop(reverse, "edge-crossing");
+    for (let step = 0; step < 29; step++) {
+        assert.equal(world.contacts().length, 0);
+        world.step(1 / 256);
+    }
+    const gap = -0.0026145949959754944;
+    const points = [
+        [0.86328125, 1.0625, gap], [0.86328125, 0.9375, gap],
+        [0.36328125, 1.0625, gap], [0.36328125, 0.9375, gap],
+    ];
+    if (reverse) [points[1], points[2]] = [points[2], points[1]];
+    checkPlateContacts(world, id, points);
+    world.step(1 / 256);
+    assert.equal(world.contactSolveStats().iterations, 8);
+    const impact = world.state(id);
+    [0.07242172241217529, 0, 0.7055471801756492].forEach((v, i) => near(impact.velocity[i], v));
+    for (let step = 30; step < 256; step++) world.step(1 / 256);
+    checkPlateMotion(world.state(id),
+        reverse ? [0.6237484491302333, 0.9999990975453777, 0.06249828396758744] : [0.6237491554277648, 1.0000000029677008, 0.06250559473328489],
+        reverse ? [0, -0.00021995198374207843, -0.00043990423903355214] : [6.282186072586793e-5, -3.408803770918318e-5, 0.002293040009222836],
+        reverse ? [0.007038462952001636, 0, 0] : [0.0010910034170756298, 0.0020100659398003175, -8.566136437230897e-9]);
 }

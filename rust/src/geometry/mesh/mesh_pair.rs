@@ -315,6 +315,28 @@ impl Contacts {
                 let Some(wb) = wb else { continue };
                 let y = b.points[(j + 1) % 3] - b.points[j];
                 let delta = b.points[j] - a.points[i];
+                if let Some(scalar) = &mut self.scalar {
+                    let Some((u, v)) = edge_parameters(x, y, -delta) else {
+                        continue;
+                    };
+                    let pa = a.points[i] + x * u;
+                    let pb = b.points[j] + y * v;
+                    let d = pb - pa;
+                    let distance = d.norm_squared().sqrt();
+                    if distance > 0.
+                        && distance < self.radius + self.other_radius
+                        && wa.accepts(d, a.normal)
+                        && wb.accepts(-d, b.normal)
+                    {
+                        scalar.insert(
+                            pa,
+                            pb,
+                            self.other_radius,
+                            distance - (self.radius + self.other_radius),
+                        )?;
+                    }
+                    continue;
+                }
                 // ClosestLinesPoints with cross products to avoid subtraction
                 // of nearly equal squared lengths for near-parallel edges.
                 let cross = x.cross(y);
@@ -344,6 +366,29 @@ impl Contacts {
         }
         Some(())
     }
+}
+
+// Match ChUtilsGeometry::ClosestLinesPoints in scalar mode. The two
+// reconstructed witnesses determine Bullet's normal. Reordering the dot
+// products can change the friction solve even for perpendicular edges.
+fn edge_parameters(x: Vec3, y: Vec3, offset: Vec3) -> Option<(f64, f64)> {
+    const EPS: f64 = 1e-20;
+    let short = |d: Vec3| d.x.abs() < EPS && d.y.abs() < EPS && d.z.abs() < EPS;
+    if short(x) || short(y) {
+        return None;
+    }
+    let oy = offset.dot(y);
+    let yx = y.dot(x);
+    let ox = offset.dot(x);
+    let yy = y.dot(y);
+    let xx = x.dot(x);
+    let denom = xx * yy - yx * yx;
+    if denom.abs() < EPS {
+        return None;
+    }
+    let u = (oy * yx - ox * yy) / denom;
+    let v = (oy + yx * u) / yy;
+    ((0. ..=1.).contains(&u) && (0. ..=1.).contains(&v)).then_some((u, v))
 }
 
 impl Wing {
@@ -742,6 +787,19 @@ impl CollisionMesh {
 mod tests {
     use super::*;
     use crate::{math::Quat, surface::TriangleMesh};
+
+    #[test]
+    fn scalar_edge_parameters_include_endpoints_and_reject_parallel_lines() {
+        let (x, y) = (Vec3::X, Vec3::Y);
+        assert_eq!(edge_parameters(x, y, -x), Some((1., 0.)));
+        assert_eq!(
+            edge_parameters(x, y, y - x * 0.5 + Vec3::Z),
+            Some((0.5, 1.))
+        );
+        assert!(edge_parameters(x, y, -2. * x).is_none());
+        assert!(edge_parameters(x, x, Vec3::Z).is_none());
+        assert!(edge_parameters(1e-21 * x, 1e20 * y, Vec3::ZERO).is_none());
+    }
 
     const I: Frame = Frame::IDENTITY;
     const D: f64 = 1. / 32.;

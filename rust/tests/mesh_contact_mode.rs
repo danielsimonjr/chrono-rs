@@ -312,10 +312,18 @@ fn scalar_drop(plate: &Body, body: &Body, reverse: bool, friction: f64) -> (Syst
 }
 
 fn seam_floor() -> Body {
+    split_floor(0., 2.)
+}
+
+fn split_floor(y_min: f64, y_max: f64) -> Body {
     let x = 2. * Vec3::X;
-    let y = 2. * Vec3::Y;
-    let mesh =
-        TriangleMesh::new(vec![Vec3::ZERO, x, y, x + y], vec![[0, 1, 2], [1, 3, 2]]).unwrap();
+    let low = y_min * Vec3::Y;
+    let high = y_max * Vec3::Y;
+    let mesh = TriangleMesh::new(
+        vec![low, low + x, high, high + x],
+        vec![[0, 1, 2], [1, 3, 2]],
+    )
+    .unwrap();
     let mut plate = Body::new(1., Vec3::ZERO).unwrap();
     plate.mesh = Some(CollisionMesh::new(mesh).unwrap());
     plate.mesh_sweep_radius = 1. / 32.;
@@ -719,17 +727,20 @@ fn moving_triangle_on_seam_preserves_child_order_and_friction_response() {
     }
 }
 
-fn moving_square() -> Body {
-    let surface = TriangleMesh::new(
-        vec![
-            Vec3::new(-0.25, -0.125, 0.),
-            Vec3::new(-0.25, 0.125, 0.),
-            Vec3::new(0.25, 0.125, 0.),
-            Vec3::new(0.25, -0.125, 0.),
-        ],
-        vec![[0, 1, 2], [0, 2, 3]],
-    )
-    .unwrap();
+fn moving_square(fan: bool) -> Body {
+    let mut vertices = vec![
+        Vec3::new(-0.25, -0.125, 0.),
+        Vec3::new(-0.25, 0.125, 0.),
+        Vec3::new(0.25, 0.125, 0.),
+        Vec3::new(0.25, -0.125, 0.),
+    ];
+    let faces = if fan {
+        vertices.push(Vec3::ZERO);
+        vec![[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]
+    } else {
+        vec![[0, 1, 2], [0, 2, 3]]
+    };
+    let surface = TriangleMesh::new(vertices, faces).unwrap();
     let mut moving = Body::new(2., Vec3::new(0.875, 1., 0.125)).unwrap();
     moving.mesh = Some(CollisionMesh::new(surface).unwrap());
     moving.mesh_sweep_radius = 1. / 32.;
@@ -742,7 +753,7 @@ fn moving_square() -> Body {
 // order before step 154, including when the moving mesh was inserted first.
 #[test]
 fn square_drop_resumes_with_ordered_compound_contacts() {
-    let moving = moving_square();
+    let moving = moving_square(false);
     for (reverse, points, position, velocity, spin) in [
         (
             false,
@@ -819,7 +830,7 @@ fn square_drop_resumes_with_ordered_compound_contacts() {
 // stay put while the four plate witnesses move tangentially.
 #[test]
 fn tilted_plate_restores_displaced_witnesses() {
-    let mut plate = moving_square();
+    let mut plate = moving_square(false);
     plate.orientation = Quat::from_axis_angle(Vec3::Y, 0.08);
     let (mut world, id) = scalar_drop(&seam_floor(), &plate, true, 0.);
     for _ in 0..198 {
@@ -987,13 +998,34 @@ fn frictionless_fan_crossing_restores_witness_order() {
     }
 }
 
+fn crossing_plate(fan: bool) -> Body {
+    let mut plate = moving_square(fan);
+    plate.position.x = 0.5;
+    plate.velocity = Vec3::X;
+    plate
+}
+
+fn check_plate_contacts(sim: &mut System, id: usize, points: &[(f64, f64, f64)]) {
+    let hits = sim.contacts().unwrap();
+    assert_eq!(hits.len(), points.len());
+    for (hit, &(x, y, gap)) in hits.iter().zip(points) {
+        let c = hit.contact;
+        let (floor, moving) = if hit.b == id {
+            (c.point_a, c.point_b)
+        } else {
+            (c.point_b, c.point_a)
+        };
+        assert_eq!(floor, Vec3::new(x, y, 1. / 32.));
+        assert_eq!(moving, Vec3::new(x, y, 1. / 32. + gap));
+        assert_eq!(c.depth, gap);
+    }
+}
+
 // mesh-drop.sh --plate-crossing. Restart before step 209 and check which
 // compound witnesses are reported first after the plate clears the center.
 #[test]
 fn frictionless_plate_crossing_restores_compound_witness_order() {
-    let mut plate = moving_square();
-    plate.position.x = 0.5;
-    plate.velocity = Vec3::X;
+    let plate = crossing_plate(false);
     for reverse in [false, true] {
         let (mut world, id) = scalar_drop(&fan_floor(), &plate, reverse, 0.);
         for _ in 0..209 {
@@ -1039,19 +1071,7 @@ fn frictionless_plate_crossing_restores_compound_witness_order() {
             for _ in 209..211 {
                 sim.step(1. / 256.).unwrap();
             }
-            let hits = sim.contacts().unwrap();
-            assert_eq!(hits.len(), points.len());
-            for (hit, (x, y, gap)) in hits.iter().zip(points) {
-                let c = hit.contact;
-                let (floor, moving) = if hit.b == id {
-                    (c.point_a, c.point_b)
-                } else {
-                    (c.point_b, c.point_a)
-                };
-                assert_eq!(floor, Vec3::new(x, y, 1. / 32.));
-                assert_eq!(moving, Vec3::new(x, y, 1. / 32. + gap));
-                assert_eq!(c.depth, gap);
-            }
+            check_plate_contacts(sim, id, &points);
             for _ in 211..256 {
                 sim.step(1. / 256.).unwrap();
             }
@@ -1062,5 +1082,194 @@ fn frictionless_plate_crossing_restores_compound_witness_order() {
             assert!((body.orientation.y - qy).abs() < 1e-9);
         }
         assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
+    }
+}
+
+// mesh-drop.sh --double-fan. Three pairs of children leave the dispatcher
+// together at step 209. The five surviving witnesses include the plate center.
+#[test]
+fn four_face_plate_restarts_before_simultaneous_removals() {
+    let plate = crossing_plate(true);
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&fan_floor(), &plate, reverse, 0.);
+        for _ in 0..209 {
+            world.step(1. / 256.).unwrap();
+        }
+        let mut resumed = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        let near_zero = -3.725290298461914e-9;
+        let points = if reverse {
+            let (x, y) = (1.3164012432098389, 1.000001072883606);
+            let gap = -7.662922143936157e-6;
+            [
+                (x - 0.25, y - 0.125, gap),
+                (x + 0.25, y - 0.125, near_zero),
+                (x + 0.25, y + 0.125, near_zero),
+                (x, y, -3.8333237171173096e-6),
+                (x - 0.25, y + 0.125, gap),
+            ]
+        } else {
+            let x = 1.3163939714431763;
+            let gap = -4.860386252403259e-5;
+            [
+                (x + 0.25, 0.875, gap),
+                (x - 0.25, 0.875, near_zero),
+                (x, 1., -2.4303793907165527e-5),
+                (x + 0.25, 1.125, gap),
+                (x - 0.25, 1.125, near_zero),
+            ]
+        };
+        for sim in [&mut world, &mut resumed] {
+            check_plate_contacts(sim, id, &points);
+            sim.step(1. / 256.).unwrap();
+            assert_eq!(
+                sim.contact_solve_stats().unwrap().iterations,
+                if reverse { 13 } else { 10 }
+            );
+            for _ in 210..256 {
+                sim.step(1. / 256.).unwrap();
+            }
+        }
+        assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
+        let body = world.body(id).unwrap();
+        let (position, velocity, spin) = if reverse {
+            (
+                Vec3::new(1.4999918528881973, 1.0000019238930609, 0.06251048928666747),
+                Vec3::new(
+                    0.9999830328741637,
+                    4.742576498529187e-6,
+                    0.007293552910959185,
+                ),
+                Vec3::new(
+                    0.006175093399543807,
+                    0.004603475514782312,
+                    -8.309152861767558e-7,
+                ),
+            )
+        } else {
+            (
+                Vec3::new(1.4999793893365962, 1., 0.06250573355122148),
+                Vec3::new(0.9999548612394218, 0., 0.004289939189122828),
+                Vec3::Y * 0.005419437432910395,
+            )
+        };
+        assert!((body.position - position).norm() < 1e-9);
+        assert!((body.velocity - velocity).norm() < 1e-9);
+        assert!((body.angular_velocity - spin).norm() < 1e-9);
+    }
+}
+
+// mesh-drop.sh --tilted-fan. Both insertion orders first touch at one
+// corner, then yield distinct angular velocities after repeated impacts.
+#[test]
+fn tilted_four_face_plate_first_corner_and_final_motion() {
+    let mut plate = crossing_plate(true);
+    plate.orientation = Quat::from_axis_angle(Vec3::Y, 0.08) * Quat::from_axis_angle(Vec3::X, 0.12);
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&fan_floor(), &plate, reverse, 0.);
+        for _ in 0..19 {
+            assert!(world.contacts().unwrap().is_empty());
+            world.step(1. / 256.).unwrap();
+        }
+        check_plate_contacts(
+            &mut world,
+            id,
+            &[(
+                0.8222233653068542,
+                0.8758988976478577,
+                -0.0008356943726539612,
+            )],
+        );
+        world.step(1. / 256.).unwrap();
+        assert_eq!(world.contact_solve_stats().unwrap().iterations, 2);
+        assert!((world.body(id).unwrap().velocity.z - 0.08324835279172815).abs() < 1e-9);
+        for _ in 20..256 {
+            world.step(1. / 256.).unwrap();
+        }
+        let body = world.body(id).unwrap();
+        let (height, vz, spin, attitude) = if reverse {
+            (
+                0.06841525625705011,
+                0.15834233650268859,
+                Vec3::new(0.5342373250206365, 0.19424794507516702, 0.),
+                Vec3::new(
+                    0.014670522291303624,
+                    0.0045206721789224965,
+                    0.0019374580818650473,
+                ),
+            )
+        } else {
+            (
+                0.06932287793006604,
+                0.10497561950897194,
+                Vec3::new(0.5378503495723677, 0.22762375967781365, 0.),
+                Vec3::new(
+                    0.014000001674646103,
+                    0.006815617707518096,
+                    0.002121520434931834,
+                ),
+            )
+        };
+        assert!((body.position - Vec3::new(1.5, 1., height)).norm() < 1e-9);
+        assert!((body.velocity - Vec3::new(1., 0., vz)).norm() < 1e-9);
+        assert!((body.angular_velocity - spin).norm() < 1e-9);
+        assert!((body.orientation.vector() - attitude).norm() < 1e-9);
+    }
+}
+
+// mesh-drop.sh --edge-crossing. All four plate corners overhang the
+// narrow floor, so the first contacts are edge intersections.
+#[test]
+fn frictional_edge_crossing_preserves_witness_order_and_motion() {
+    let floor = split_floor(0.9375, 1.0625);
+    let plate = crossing_plate(false);
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&floor, &plate, reverse, 0.5);
+        for _ in 0..29 {
+            assert!(world.contacts().unwrap().is_empty());
+            world.step(1. / 256.).unwrap();
+        }
+        let gap = -0.0026145949959754944;
+        let mut points = [
+            (0.86328125, 1.0625, gap),
+            (0.86328125, 0.9375, gap),
+            (0.36328125, 1.0625, gap),
+            (0.36328125, 0.9375, gap),
+        ];
+        if reverse {
+            points.swap(1, 2);
+        }
+        check_plate_contacts(&mut world, id, &points);
+        world.step(1. / 256.).unwrap();
+        assert_eq!(world.contact_solve_stats().unwrap().iterations, 8);
+        let impact_velocity = Vec3::new(0.07242172241217529, 0., 0.7055471801756492);
+        assert!((world.body(id).unwrap().velocity - impact_velocity).norm() < 1e-9);
+        for _ in 30..256 {
+            world.step(1. / 256.).unwrap();
+        }
+        let (position, velocity, spin) = if reverse {
+            (
+                Vec3::new(0.6237484491302333, 0.9999990975453777, 0.06249828396758744),
+                Vec3::new(0., -0.00021995198374207843, -0.00043990423903355214),
+                0.007038462952001636 * Vec3::X,
+            )
+        } else {
+            (
+                Vec3::new(0.6237491554277648, 1.0000000029677008, 0.06250559473328489),
+                Vec3::new(
+                    6.282186072586793e-5,
+                    -3.408803770918318e-5,
+                    0.002293040009222836,
+                ),
+                Vec3::new(
+                    0.0010910034170756298,
+                    0.0020100659398003175,
+                    -8.566136437230897e-9,
+                ),
+            )
+        };
+        let body = world.body(id).unwrap();
+        assert!((body.position - position).norm() < 1e-9);
+        assert!((body.velocity - velocity).norm() < 1e-9);
+        assert!((body.angular_velocity - spin).norm() < 1e-9);
     }
 }

@@ -19,16 +19,33 @@ def read(path, max_hits):
     return rows
 
 
-def square_order(rows, step):
+def square_order(rows, step, centers=False):
     # The plate stays almost horizontal. Identify its corners by quadrant
     # relative to the pre-step center, using the moving witness coordinates.
     cx, cy = rows[step - 1][3:5]
     vertex = {(False, False): 0, (False, True): 1, (True, True): 2, (True, False): 3}
-    return [vertex[x > cx, y > cy] for x, y in zip(rows[step][22::10], rows[step][23::10])]
+    order = []
+    for x, y in zip(rows[step][22::10], rows[step][23::10]):
+        if centers and (x, y) == (1, 1):
+            order.append(5)  # shared floor vertex
+        elif centers and abs(x - cx) < 1e-6 and abs(y - cy) < 1e-6:
+            order.append(4)  # plate center, rounded to single precision
+        else:
+            order.append(vertex[x > cx, y > cy])
+    return order
 
 
 def compare(folder, mode):
-    if mode == "plate-crossing":
+    if mode == "edge-crossing":
+        max_hits = 16
+        expected = [(97, 388, 0), (97, 388, 0), (161, 446, 27), (156, 416, 30)]
+    elif mode == "tilted-fan":
+        max_hits = 64
+        expected = [(87, 90, 0), (86, 88, 0), (112, 114, 0), (112, 114, 0)]
+    elif mode == "double-fan":
+        max_hits = 64
+        expected = [(157, 587, 12), (165, 564, 13), (156, 499, 31), (157, 527, 36)]
+    elif mode == "plate-crossing":
         max_hits = 32
         expected = [(161, 516, 2), (159, 561, 0), (160, 452, 28), (159, 442, 29)]
     elif mode == "crossing":
@@ -63,12 +80,44 @@ def compare(folder, mode):
         assert a[3:6] == ref[3:6] and a[10:16] == ref[10:16], (i, "body motion")
         # Chrono exports the raw quaternion, the ports expose a unit rotation.
         assert max(abs(a[j] - ref[j]) for j in range(6, 10)) < 1e-14, (i, "orientation")
+    impact = {"tilted-fan": 19, "tilt": 24}.get(mode, 29)
     for scene, target in enumerate(expected):
         rows = reference[256 * scene:256 * (scene + 1)]
         active = [r for r in rows if r[16]]
         counts = len(active), sum(int(r[16]) for r in active), sum(r[17] == 300 for r in active)
-        assert counts == target and active[0][2] == (24 if mode == "tilt" else 29), (scene, counts)
-        if mode == "plate-crossing":
+        assert counts == target and active[0][2] == impact, (scene, counts)
+        if mode == "edge-crossing":
+            # The plate overhangs both sides. The four contacts are on the
+            # strip edges, halfway between the plate center and its corners in Y.
+            order = [2, 3, 1, 0] if scene % 2 == 0 else [2, 1, 3, 0]
+            assert square_order(rows, 29) == order, (scene, "edge contact order")
+            x = rows[28][3]
+            points = {(x + dx, y) for dx in (-0.25, 0.25) for y in (0.9375, 1.0625)}
+            for k in range(18, len(rows[29]), 10):
+                gap, px, py, pz, qx, qy, qz, nx, ny, nz = rows[29][k:k + 10]
+                assert (px, py) == (qx, qy) and (nx, ny, nz) == (0, 0, 1)
+                assert pz == 1 / 32 and abs(gap - (qz - pz)) < 1e-12
+                points.remove((px, py))
+            assert not points, (scene, "missing strip edge")
+        elif mode == "tilted-fan":
+            # The first three impacts each load a single corner. The left
+            # edge then touches at both ends.
+            steps = [19, 31, 41] if scene < 2 else [19, 44, 59]
+            corners = [[3], [3], [3]] if scene < 2 else [[3], [3], [0]]
+            assert [r[2] for r in active[:3]] == steps, (scene, "corner impacts")
+            assert [square_order(rows, step) for step in steps] == corners, (scene, "tilted corners")
+            assert square_order(rows, 84 if scene < 2 else 85) == [0, 1], (scene, "left edge")
+        elif mode == "double-fan":
+            assert square_order(rows, 29, centers=True) == [3, 2, 0, 1, 4], (scene, "plate center")
+            if scene < 2:
+                order = [2, 5, 3, 0, 1, 4] if scene == 0 else [2, 0, 1, 4, 3, 5]
+                assert square_order(rows, 64, centers=True) == order, (scene, "both centers")
+                # At step 209 three pairs with floor face 3 leave the cache.
+                order = [3, 0, 4, 2, 1] if scene == 0 else [0, 3, 2, 4, 1]
+                assert square_order(rows, 209, centers=True) == order, (scene, "after release")
+            else:
+                assert max(r[3] for r in rows) < 0.625, (scene, "stopping distance")
+        elif mode == "plate-crossing":
             assert square_order(rows, 29) == [3, 0, 1, 2], (scene, "impact order")
             if scene < 2:
                 # The shared floor vertex is the first or last of five hits.
@@ -153,6 +202,9 @@ if __name__ == "__main__":
         ("offset-fan", "check a reordered floor fan with its shared vertex shifted 1/64 m along X"),
         ("crossing", "check a triangle moving across the centered fan at 1 m/s"),
         ("plate-crossing", "check a two-triangle plate moving across the centered fan at 1 m/s"),
+        ("double-fan", "check a four-triangle plate moving across the centered fan at 1 m/s"),
+        ("tilted-fan", "check the four-triangle plate tilted about both X and Y"),
+        ("edge-crossing", "check a two-triangle plate overhanging both sides of a narrow strip"),
     ]:
         mode.add_argument("--" + name, dest="mode", action="store_const", const=name, help=help_text)
     args = parser.parse_args()

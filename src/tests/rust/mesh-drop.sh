@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drop one connected mesh on another with a single-precision Bullet build.
-#   bash src/tests/rust/mesh-drop.sh BUILD OUT [--seam|--square|--tilt|--fan|--offset-fan|--crossing|--plate-crossing]
+#   bash src/tests/rust/mesh-drop.sh BUILD OUT [MODE]
 # --seam starts the moving triangle across the shared edge of two floor faces.
 # --square drops a two-face plate on the same split floor.
 # --tilt rotates the two-face plate 0.08 radians around Y before release.
@@ -8,6 +8,9 @@
 # --offset-fan shifts that vertex by 1/64 m along X and swaps the last two faces.
 # --crossing starts the triangle at X=0.5 m moving across the centered fan at 1 m/s.
 # --plate-crossing sends the two-face plate across the same fan at 1 m/s.
+# --double-fan splits the crossing plate into four faces around its center.
+# --tilted-fan rotates that plate by 0.12 radians around X then 0.08 around Y.
+# --edge-crossing sends the two-face plate along a 0.125 m wide strip at 1 m/s.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -15,8 +18,9 @@
 # Each group is the pre-step signed gap, floor point (3), moving point (3)
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--(seam|square|tilt|fan|offset-fan|crossing|plate-crossing)$ ]]; then
-    echo "Usage: bash mesh-drop.sh BUILD OUT [--seam|--square|--tilt|--fan|--offset-fan|--crossing|--plate-crossing]" >&2
+modes='seam|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan|edge-crossing'
+if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
+    echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
@@ -107,9 +111,11 @@ void xyz(const V& v) {
 }
 
 void run(double friction, bool reverse, std::string_view mode) {
-    const bool square = mode == "--square" || mode == "--tilt" || mode == "--plate-crossing";
+    const bool fan_plate = mode == "--double-fan" || mode == "--tilted-fan";
+    const bool crossing_plate = fan_plate || mode == "--plate-crossing" || mode == "--edge-crossing";
+    const bool square = crossing_plate || mode == "--square" || mode == "--tilt";
     const bool seam = !mode.empty();
-    const bool crossing = mode == "--crossing" || mode == "--plate-crossing";
+    const bool crossing = crossing_plate || mode == "--crossing";
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -125,7 +131,10 @@ void run(double friction, bool reverse, std::string_view mode) {
     material->SetRestitution(0);
 
     auto ground = std::make_shared<ChTriangleMeshConnected>();
-    if (seam) {
+    if (mode == "--edge-crossing") {
+        ground->GetCoordsVertices() = {{0, 0.9375, 0}, {2, 0.9375, 0}, {0, 1.0625, 0}, {2, 1.0625, 0}};
+        ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+    } else if (seam) {
         ground->GetCoordsVertices() = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}, {2, 2, 0}};
         if (mode == "--fan" || mode == "--offset-fan" || crossing) {
             const bool offset = mode == "--offset-fan";
@@ -143,7 +152,12 @@ void run(double friction, bool reverse, std::string_view mode) {
     auto plate = std::make_shared<ChTriangleMeshConnected>();
     if (square) {
         plate->GetCoordsVertices() = {{-0.25, -0.125, 0}, {-0.25, 0.125, 0}, {0.25, 0.125, 0}, {0.25, -0.125, 0}};
-        plate->GetIndicesVertices() = {{0, 1, 2}, {0, 2, 3}};
+        if (fan_plate) {
+            plate->GetCoordsVertices().push_back({0, 0, 0});
+            plate->GetIndicesVertices() = {{0, 1, 4}, {1, 2, 4}, {2, 3, 4}, {3, 0, 4}};
+        } else {
+            plate->GetIndicesVertices() = {{0, 1, 2}, {0, 2, 3}};
+        }
     } else {
         plate->AddTriangle({-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
     }
@@ -153,7 +167,9 @@ void run(double friction, bool reverse, std::string_view mode) {
     body->SetMass(2.);
     body->SetInertiaXX({1, 1, 1});
     body->SetPos(seam ? V(crossing ? 0.5 : 0.875, 1, 0.125) : V(0.75, 0.75, 0.125));
-    if (mode == "--tilt")
+    if (mode == "--tilted-fan")
+        body->SetRot(QuatFromAngleY(0.08) * QuatFromAngleX(0.12));
+    else if (mode == "--tilt")
         body->SetRot(QuatFromAngleY(0.08));
     body->SetPosDt({crossing ? 1. : 0.25, 0, 0});
     sys.AddBody(reverse ? body : floor);
@@ -198,9 +214,9 @@ void run(double friction, bool reverse, std::string_view mode) {
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (argc != 1 && mode != "--seam" && mode != "--square" && mode != "--tilt" &&
-        mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing")
-        throw std::runtime_error("Expected optional --seam, --square, --tilt, --fan, --offset-fan, "
-                                 "--crossing or --plate-crossing");
+        mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing" &&
+        mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing")
+        throw std::runtime_error("Expected one optional mesh-drop mode");
     std::cout << std::setprecision(17);
     for (double friction : {0., 0.5})
         for (bool reverse : {false, true})
