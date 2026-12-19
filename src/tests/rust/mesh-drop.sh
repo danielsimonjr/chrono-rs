@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Drop one connected mesh on another with a single-precision Bullet build.
-#   bash src/tests/rust/mesh-drop.sh BUILD OUT
+#   bash src/tests/rust/mesh-drop.sh BUILD OUT [--seam]
+# --seam starts the moving triangle across the shared edge of two floor faces.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -8,6 +9,10 @@
 # Each group is the pre-step signed gap, floor point (3), moving point (3)
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
+if (( $# > 3 )) || [[ $# == 3 && $3 != --seam ]]; then
+    echo "Usage: bash mesh-drop.sh BUILD OUT [--seam]" >&2
+    exit 2
+fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
 out=$(realpath "$2")
@@ -41,6 +46,7 @@ cat > "$out/mesh-drop.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 using namespace chrono;
@@ -56,14 +62,15 @@ struct Hit {
 struct Report : ChContactContainer::ReportContactCallback {
     ChBody* moving;
     double friction;
+    size_t max_hits;
     std::vector<Hit> hits;
 
-    Report(ChBody* body, double mu) : moving(body), friction(mu) {}
+    Report(ChBody* body, double mu, bool seam) : moving(body), friction(mu), max_hits(seam ? 8 : 4) {}
 
     bool OnReportContact(const V& p, const V& q, const ChMatrix33<>& plane,
                          double d, double, const V& reaction, const V&,
                          ChContactable* a, ChContactable* b, int) override {
-        if ((a != moving && b != moving) || hits.size() >= 4)
+        if ((a != moving && b != moving) || hits.size() >= max_hits)
             throw std::runtime_error("Unexpected triangle pair or manifold size");
         const double normal = dt * reaction.x();
         const double tangent = dt * std::hypot(reaction.y(), reaction.z());
@@ -77,10 +84,8 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-std::shared_ptr<ChBody> triangle(std::shared_ptr<ChContactMaterialNSC> material, bool fixed,
-                                 const V& a, const V& b, const V& c) {
-    auto mesh = std::make_shared<ChTriangleMeshConnected>();
-    mesh->AddTriangle(a, b, c);
+std::shared_ptr<ChBody> mesh_body(std::shared_ptr<ChContactMaterialNSC> material, bool fixed,
+                                  std::shared_ptr<ChTriangleMeshConnected> mesh) {
     auto body = std::make_shared<ChBody>();
     body->SetFixed(fixed);
     body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, fixed, false, 1. / 32.));
@@ -93,7 +98,7 @@ void xyz(const V& v) {
     std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
 }
 
-void run(double friction, bool reverse) {
+void run(double friction, bool reverse, bool seam) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -108,11 +113,20 @@ void run(double friction, bool reverse) {
     material->SetFriction(friction);
     material->SetRestitution(0);
 
-    auto floor = triangle(material, true, {0, 0, 0}, {4, 0, 0}, {0, 4, 0});
-    auto body = triangle(material, false, {-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
+    auto ground = std::make_shared<ChTriangleMeshConnected>();
+    if (seam) {
+        ground->GetCoordsVertices() = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}, {2, 2, 0}};
+        ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+    } else {
+        ground->AddTriangle({0, 0, 0}, {4, 0, 0}, {0, 4, 0});
+    }
+    auto plate = std::make_shared<ChTriangleMeshConnected>();
+    plate->AddTriangle({-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
+    auto floor = mesh_body(material, true, ground);
+    auto body = mesh_body(material, false, plate);
     body->SetMass(2.);
     body->SetInertiaXX({1, 1, 1});
-    body->SetPos({0.75, 0.75, 0.125});
+    body->SetPos(seam ? V(0.875, 1, 0.125) : V(0.75, 0.75, 0.125));
     body->SetPosDt({0.25, 0, 0});
     sys.AddBody(reverse ? body : floor);
     sys.AddBody(reverse ? floor : body);
@@ -122,7 +136,7 @@ void run(double friction, bool reverse) {
         const V velocity = body->GetPosDt();
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Integration failed");
-        auto report = std::make_shared<Report>(body.get(), friction);
+        auto report = std::make_shared<Report>(body.get(), friction, seam);
         sys.GetContactContainer()->ReportAllContacts(report);
         const V impulse = dt * body->GetContactForce();
         const V momentum = body->GetMass() * (body->GetPosDt() - velocity - dt * gravity);
@@ -153,15 +167,18 @@ void run(double friction, bool reverse) {
               << " steps at iteration limit=" << at_limit << '\n';
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool seam = argc == 2 && std::string_view(argv[1]) == "--seam";
+    if (argc != 1 && !seam)
+        throw std::runtime_error("Expected optional --seam");
     std::cout << std::setprecision(17);
     for (double friction : {0., 0.5})
         for (bool reverse : {false, true})
-            run(friction, reverse);
+            run(friction, reverse, seam);
 }
 CPP
 
 "${CXX:-$compiler}" -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -std=c++17 \
     -I"$root/src" -I"$build" -I"$root/src/chrono/collision/bullet" -isystem "$eigen" \
     "$out/mesh-drop.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/mesh-drop"
-"$out/mesh-drop" > "$out/drop.csv"
+"$out/mesh-drop" "${@:3}" > "$out/drop.csv"

@@ -368,6 +368,27 @@ for (const reverse of [false, true]) {
     }
 }
 
+async function triangleDrop(reverse, seam) {
+    const world = await createSystem(module, [0, 0, -9.81]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0.5, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    const triangle = vertices => ({ vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 });
+    const floor = { fixed: true, mesh: seam ? {
+        vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0], [2, 2, 0]],
+        triangles: [[0, 1, 2], [1, 3, 2]], sweepRadius: 1 / 32,
+    } : triangle([[0, 0, 0], [4, 0, 0], [0, 4, 0]]) };
+    if (!reverse) world.addBody(floor);
+    const id = world.addBody({
+        mass: 2, position: seam ? [0.875, 1, 0.125] : [0.75, 0.75, 0.125],
+        mesh: triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
+    });
+    if (reverse) world.addBody(floor);
+    world.setInertia(id, [1, 1, 1]);
+    world.setVelocity(id, [0.25, 0, 0]);
+    return { world, id };
+}
+
 // mesh-drop.sh, mu=0.5. The two insertion orders give different exact
 // scalar gaps at step 69 and different contact counts one step later.
 for (const [reverse, gaps, position, velocity] of [
@@ -378,20 +399,7 @@ for (const [reverse, gaps, position, velocity] of [
         [0.7783218425145908, 0.7500010211802205, 0.06250814017221518],
         [-0.0003559785747299318, -0.0005473059424293159, 0.026710654824094026]],
 ]) {
-    const world = await createSystem(module, [0, 0, -9.81]);
-    world.setMeshContactMode("scalar");
-    world.setJointSolver("bb-contact");
-    world.setNsc({ friction: 0.5, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
-    const triangle = vertices => ({ vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 });
-    const floor = { fixed: true, mesh: triangle([[0, 0, 0], [4, 0, 0], [0, 4, 0]]) };
-    if (!reverse) world.addBody(floor);
-    const id = world.addBody({
-        mass: 2, position: [0.75, 0.75, 0.125],
-        mesh: triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]),
-    });
-    if (reverse) world.addBody(floor);
-    world.setInertia(id, [1, 1, 1]);
-    world.setVelocity(id, [0.25, 0, 0]);
+    const { world, id } = await triangleDrop(reverse, false);
     for (let step = 0; step < 256; step++) {
         if (step === 29 || step === 69) {
             const depths = world.contacts().map(hit => hit.depth).sort((a, b) => a - b);
@@ -404,4 +412,20 @@ for (const [reverse, gaps, position, velocity] of [
     const end = world.state(id);
     position.forEach((x, i) => near(end.position[i], x));
     velocity.forEach((v, i) => near(end.velocity[i], v));
+}
+
+// mesh-drop.sh --seam. Keep the three witnesses in compound traversal order.
+for (const reverse of [false, true]) {
+    const { world, id } = await triangleDrop(reverse, true);
+    for (let step = 0; step < 29; step++) world.step(1 / 256);
+    const hits = world.contacts();
+    assert.deepEqual(hits.map(hit => hit.b === id ? hit.pointA : hit.pointB), [
+        [0.9033203125, 1.25, 1 / 32], [1.1533203125, 0.875, 1 / 32], [0.6533203125, 0.875, 1 / 32],
+    ]);
+    for (const hit of hits) assert.equal(hit.depth, -0.0026145949959754944);
+    for (let step = 29; step < 256; step++) world.step(1 / 256);
+    const end = world.state(id);
+    [0.9033205999452101, 0.9999998028879219, 0.06249848051814648].forEach((x, i) => near(end.position[i], x));
+    [0.0002900636078528589, 9.617467673565848e-5, 0.0007688570630840566].forEach((v, i) => near(end.velocity[i], v));
+    [-0.003075218980651935, 0.009280089826936702, 1.8507699957009516e-7].forEach((w, i) => near(end.angularVelocity[i], w));
 }

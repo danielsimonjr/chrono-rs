@@ -134,7 +134,8 @@ pub(super) fn detect(
                     continue;
                 }
                 // The sweep gives the higher body ID first. Bullet constructs
-                // witnesses in insertion order, then derives A from B and the
+                // single-face witnesses in insertion order, with a compound
+                // dispatched first against a single face. It derives A from B and the
                 // scalar gap. Restore the public sweep order after refresh.
                 let scalar = mesh_mode == MeshContactMode::Scalar;
                 let (ea, eb) = if scalar {
@@ -144,29 +145,31 @@ pub(super) fn detect(
                 };
                 let ra = first.mesh_sweep_radius + ea;
                 let rb = second.mesh_sweep_radius + eb;
-                let contacts = if scalar {
-                    let margin = f64::from(first.mesh_sweep_radius as f32)
-                        + f64::from(second.mesh_sweep_radius as f32);
+                let swap = scalar && (mesh.faces().len() == 1 || other.faces().len() > 1);
+                let margin = scalar.then(|| {
+                    f64::from(first.mesh_sweep_radius as f32)
+                        + f64::from(second.mesh_sweep_radius as f32)
+                });
+                let contacts = if swap {
                     other.mesh_pair_query(
                         mesh,
                         [second.collision_frame(), first.collision_frame()],
                         [rb, ra],
-                        Some(margin),
+                        margin,
                         &mut remaining,
                     )
                 } else {
-                    mesh.mesh_contacts_with_budget(
-                        first.collision_frame(),
+                    mesh.mesh_pair_query(
                         other,
-                        second.collision_frame(),
-                        ra,
-                        rb,
+                        [first.collision_frame(), second.collision_frame()],
+                        [ra, rb],
+                        margin,
                         &mut remaining,
                     )
                 }
                 .ok_or(Error::InvalidBody)?;
                 hits.extend(contacts.into_iter().map(|mut contact| {
-                    if scalar {
+                    if swap {
                         std::mem::swap(&mut contact.point_a, &mut contact.point_b);
                         contact.normal = -contact.normal;
                     }

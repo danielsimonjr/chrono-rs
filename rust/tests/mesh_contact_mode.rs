@@ -597,26 +597,35 @@ fn sliding_seam_resumes_retained_spin_until_public_edit() {
     }
 }
 
+fn moving_triangle(position: Vec3) -> Body {
+    let vertices = vec![
+        Vec3::new(-0.25, -0.125, 0.),
+        0.25 * Vec3::Y,
+        Vec3::new(0.25, -0.125, 0.),
+    ];
+    let mesh = TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap();
+    let mut moving = Body::new(2., position).unwrap();
+    moving.mesh = Some(CollisionMesh::new(mesh).unwrap());
+    moving.mesh_sweep_radius = 1. / 32.;
+    moving.inertia = Vec3::new(1., 1., 1.);
+    moving.velocity = 0.25 * Vec3::X;
+    moving
+}
+
 // mesh-drop.sh, mu=0.5. At step 69 a one-ulp change in a witness
 // coordinate determines which contacts survive the next step.
 #[test]
 fn moving_triangle_drop_preserves_order_dependent_scalar_gaps() {
-    let triangle = |vertices| {
-        Some(CollisionMesh::new(TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap()).unwrap())
-    };
     let mut floor = Body::new(1., Vec3::ZERO).unwrap();
     floor.fixed = true;
-    floor.mesh = triangle(vec![Vec3::ZERO, 4. * Vec3::X, 4. * Vec3::Y]);
+    let face = TriangleMesh::new(
+        vec![Vec3::ZERO, 4. * Vec3::X, 4. * Vec3::Y],
+        vec![[0, 1, 2]],
+    )
+    .unwrap();
+    floor.mesh = Some(CollisionMesh::new(face).unwrap());
     floor.mesh_sweep_radius = 1. / 32.;
-    let mut moving = Body::new(2., Vec3::new(0.75, 0.75, 0.125)).unwrap();
-    moving.mesh = triangle(vec![
-        Vec3::new(-0.25, -0.125, 0.),
-        Vec3::new(0., 0.25, 0.),
-        Vec3::new(0.25, -0.125, 0.),
-    ]);
-    moving.mesh_sweep_radius = 1. / 32.;
-    moving.inertia = Vec3::new(1., 1., 1.);
-    moving.velocity = 0.25 * Vec3::X;
+    let moving = moving_triangle(Vec3::new(0.75, 0.75, 0.125));
     for (reverse, gaps, position, velocity) in [
         (
             false,
@@ -664,5 +673,48 @@ fn moving_triangle_drop_preserves_order_dependent_scalar_gaps() {
         let body = world.body(id).unwrap();
         assert!((body.position - position).norm() < 1e-9);
         assert!((body.velocity - velocity).norm() < 1e-9);
+    }
+}
+
+// mesh-drop.sh --seam. The second floor child contributes the first two
+// witnesses regardless of body order. Their order affects the BB trajectory.
+#[test]
+fn moving_triangle_on_seam_preserves_child_order_and_friction_response() {
+    let moving = moving_triangle(Vec3::new(0.875, 1., 0.125));
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&seam_floor(), &moving, reverse, 0.5);
+        for _ in 0..29 {
+            world.step(1. / 256.).unwrap();
+        }
+        let hits = world.contacts().unwrap();
+        assert_eq!(hits.len(), 3);
+        for (hit, (x, y)) in hits.iter().zip([
+            (0.9033203125, 1.25),
+            (1.1533203125, 0.875),
+            (0.6533203125, 0.875),
+        ]) {
+            let c = hit.contact;
+            let floor = if hit.b == id { c.point_a } else { c.point_b };
+            assert_eq!(floor, Vec3::new(x, y, 1. / 32.));
+            assert_eq!(c.depth, -0.0026145949959754944);
+        }
+        for _ in 29..256 {
+            world.step(1. / 256.).unwrap();
+        }
+        let body = world.body(id).unwrap();
+        let position = Vec3::new(0.9033205999452101, 0.9999998028879219, 0.06249848051814648);
+        let velocity = Vec3::new(
+            0.0002900636078528589,
+            9.617467673565848e-5,
+            0.0007688570630840566,
+        );
+        let spin = Vec3::new(
+            -0.003075218980651935,
+            0.009280089826936702,
+            1.8507699957009516e-7,
+        );
+        assert!((body.position - position).norm() < 1e-9);
+        assert!((body.velocity - velocity).norm() < 1e-9);
+        assert!((body.angular_velocity - spin).norm() < 1e-9);
     }
 }

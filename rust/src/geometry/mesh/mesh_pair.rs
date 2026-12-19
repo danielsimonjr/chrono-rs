@@ -490,7 +490,7 @@ impl CollisionMesh {
                 + other.faces().len(),
         )?;
         let mut pair = Contacts::new(radius, other_radius);
-        let (first, second) = if let Some(margin) = scalar_margin {
+        let (mut first, second) = if let Some(margin) = scalar_margin {
             let threshold = 0.3 * radius.min(other_radius) as f32;
             if !(threshold * threshold).is_finite() || !margin.is_finite() {
                 return None;
@@ -507,6 +507,11 @@ impl CollisionMesh {
             (prepare(self, self.vertices())?, prepare(other, &vertices)?)
         };
         let margin = Vec3::new(reach, reach, reach);
+        // Bullet pops child 1 first from its two-leaf compound tree.
+        // Traverse after assigning shared features in original index order.
+        if scalar_margin.is_some() && first.len() == 2 && second.len() == 1 {
+            first.reverse();
+        }
         // Direct scanning costs less for small inputs. Keep the tree on B
         // for large queries so we never transpose Bullet's local-A cache.
         let tree = if first.len() <= 8 || second.len() <= 8 {

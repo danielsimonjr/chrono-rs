@@ -138,8 +138,19 @@ With friction 0.5, one contact at step 69 has depth zero in floor-first
 order and about −1.86e-9 m in moving-first order. Step 70 then has two
 contacts and one respectively. Both orders occur in the regression suite.
 
-The fixture covers single-face meshes. It leaves compound child ordering,
-general edge impacts and zero-sweep trajectories unverified. The direct
+The `--seam` variant drops the triangle across a square floor's diagonal.
+Bullet dispatches the compound floor first in either body order. Its
+two-leaf tree visits face 1 before face 0, so the first impact reports
+moving vertices 1, 2, 0. Reordering these contacts changes the frictional
+trajectory. Without friction each order produces 291 contacts over 97
+active steps. At friction 0.5 each order produces 354 contacts over 163
+active steps, including 49 solves at the iteration limit. A single contact
+at step 30 has exactly zero gap. Both ports match C++ on all 1,290 ordered
+contacts, 520 active iteration counts and 1,024 steps of position and
+velocity. Quaternion components differ by less than 5e-16.
+
+Larger compound trees, compound against compound, general edge impacts
+and zero-sweep trajectories remain unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
 With a shared Chrono_core build using single-precision Bullet, run
@@ -151,6 +162,9 @@ bash src/tests/rust/mesh-drop.sh build out/drop
 rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-drop-native.rs -o out/drop/native
 (cd out/drop && ./native && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime)
 python3 src/tests/rust/mesh-drop.py out/drop
+bash src/tests/rust/mesh-drop.sh build out/seam --seam
+(cd out/seam && ../drop/native --seam && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --seam)
+python3 src/tests/rust/mesh-drop.py out/seam --seam
 ```
 
 ### Large mesh pairs
