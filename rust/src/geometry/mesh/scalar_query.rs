@@ -1,7 +1,10 @@
-//! Single-step scalar Bullet contact generation for box and cylinder children.
+//! Scalar Bullet contact generation for box and cylinder children.
 use super::{mesh_pair, Aabb, CollisionMesh};
 use crate::geometry::scalar::{Transform, V};
-use crate::geometry::{Contact, ManifoldPoint, MeshContactOptions, TrianglePair};
+use crate::geometry::{
+    CachedContact, ChildHistory, Contact, ContactManifold, ManifoldPoint, MeshContactOptions,
+    TrianglePair,
+};
 use crate::math::{Frame, Vec3};
 
 struct Bounds {
@@ -42,6 +45,7 @@ impl Bounds {
 }
 
 impl CollisionMesh {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn scalar_query(
         &self,
         mesh_frame: Frame,
@@ -50,8 +54,12 @@ impl CollisionMesh {
         cylinder: bool,
         options: MeshContactOptions,
         remaining: &mut usize,
+        history: Option<&mut ChildHistory>,
     ) -> Option<Vec<Contact>> {
         if self.faces().is_empty() {
+            if let Some(history) = history {
+                *history = ChildHistory::default();
+            }
             return Some(Vec::new());
         }
         // Bullet dispatches compounds with their triangle children first.
@@ -109,61 +117,88 @@ impl CollisionMesh {
         {
             return None;
         }
-        let ids;
-        let order: &[usize] = match &compound {
-            None => &[0],
-            // A two-leaf DBVT visits the second child first (LIFO).
-            Some(_) if self.faces().len() == 2 => &[1, 0],
-            Some((mesh, local, world)) => {
-                ids = mesh_pair::query_bounds(
+        let previous = history.as_ref().map_or(&[][..], |h| h.single.as_slice());
+        let slots = if let Some((mesh, local, world)) = &compound {
+            let ids = if self.faces().len() == 2 {
+                // A two-leaf DBVT visits the second child first (LIFO).
+                [1, 0]
+                    .into_iter()
+                    .filter(|&id| {
+                        let triangle = self.faces()[id].map(|i| V::narrow(self.vertices()[i]));
+                        local.overlaps_triangle(triangle, em, sweep)
+                            && world.overlaps_triangle(triangle.map(|v| mesh.apply(v)), em, sweep)
+                    })
+                    .collect()
+            } else {
+                mesh_pair::query_bounds(
                     self,
                     [em, sweep],
                     mesh,
                     local.aabb(),
                     world.aabb(),
                     remaining,
-                )?;
-                &ids
-            }
-        };
-        let mut contacts = Vec::new();
-        for &id in order {
-            let pair = pair_for(self.faces()[id]);
-            if let Some((mesh, local, world)) =
-                compound.as_ref().filter(|_| self.faces().len() == 2)
-            {
-                let triangle = pair.triangle.map(V::narrow);
-                if !local.overlaps_triangle(triangle, em, sweep)
-                    || !world.overlaps_triangle(triangle.map(|v| mesh.apply(v)), em, sweep)
-                {
-                    continue;
-                }
-            }
-            let Some(hit) = pair.scalar_contact(threshold) else {
-                continue;
+                )?
             };
-            let cached =
-                ManifoldPoint::from_world(a, b, hit.point_a, hit.point_b, hit.normal_on_b)?;
-            let refreshed = cached.refresh(a, b, threshold, report_margin)?;
-            if !refreshed.reported {
-                continue;
-            }
-            // The solver always receives mesh first. Undo only the collision
-            // envelopes, retaining the physical sweep and rounded corners.
-            let (p, q, n) = if mesh_first {
-                (refreshed.point_a, refreshed.point_b, -hit.normal_on_b)
+            if previous.is_empty() {
+                ids.into_iter().map(|id| (id, None)).collect()
             } else {
-                (refreshed.point_b, refreshed.point_a, hit.normal_on_b)
+                mesh_pair::slots_for_bounds(
+                    self,
+                    [em, sweep],
+                    mesh,
+                    world.aabb(),
+                    ids,
+                    previous,
+                    remaining,
+                )?
+            }
+        } else {
+            vec![(0, None)]
+        };
+        let mut next = ChildHistory::default();
+        let mut contacts = Vec::new();
+        for (id, old) in slots {
+            // Chrono clears triangle/convex contacts on each visit. Only
+            // children skipped by the local tree can reuse old witnesses.
+            let mut manifold = if let Some(index) = old {
+                previous[index].1.clone()
+            } else {
+                let pair = pair_for(self.faces()[id]);
+                if let Some(hit) = pair.scalar_contact(threshold) {
+                    let point =
+                        ManifoldPoint::from_world(a, b, hit.point_a, hit.point_b, hit.normal_on_b)?;
+                    ContactManifold::from_points(&[CachedContact {
+                        point,
+                        distance: hit.distance,
+                    }])?
+                } else {
+                    ContactManifold::default()
+                }
             };
-            // ChCollisionSystemBullet uses ChVector3::Normalize before envelope removal.
-            let normal = n * n.norm_squared().sqrt().recip();
-            contacts.push(Contact {
-                normal,
-                point_a: p - normal * f64::from(em),
-                point_b: q + normal * f64::from(ep),
-                depth: refreshed.distance + f64::from(em) + f64::from(ep),
-                effective_radius: 0.1,
-            });
+            for (normal_on_b, refreshed) in manifold.report_pair(a, b, threshold, report_margin)? {
+                // The solver always receives mesh first. Undo only the collision
+                // envelopes, retaining the physical sweep and rounded corners.
+                let (p, q, n) = if mesh_first {
+                    (refreshed.point_a, refreshed.point_b, -normal_on_b)
+                } else {
+                    (refreshed.point_b, refreshed.point_a, normal_on_b)
+                };
+                // ChCollisionSystemBullet uses ChVector3::Normalize before envelope removal.
+                let normal = n * n.norm_squared().sqrt().recip();
+                contacts.push(Contact {
+                    normal,
+                    point_a: p - normal * f64::from(em),
+                    point_b: q + normal * f64::from(ep),
+                    depth: refreshed.distance + f64::from(em) + f64::from(ep),
+                    effective_radius: 0.1,
+                });
+            }
+            if history.is_some() && compound.is_some() {
+                next.single.push((id, manifold));
+            }
+        }
+        if let Some(history) = history {
+            *history = next;
         }
         Some(contacts)
     }
@@ -193,6 +228,7 @@ mod tests {
                     ..Default::default()
                 },
                 remaining,
+                None,
             )
         };
         let (x, y) = (Vec3::X, Vec3::Y);
@@ -213,6 +249,79 @@ mod tests {
             // Exercise the defensive guard even though surface import rejects empty meshes.
             std::sync::Arc::get_mut(&mut mesh.0).unwrap().faces.clear();
             assert!(query(&mesh, &mut budget).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn skipped_compound_child_refreshes_until_world_separation() {
+        // A tilted sheet permits a gap along its normal while its world
+        // bounds still overlap the primitive. The far child never runs.
+        let mesh = CollisionMesh::new(
+            crate::surface::TriangleMesh::new(
+                vec![
+                    Vec3::new(-2., -2., 0.),
+                    Vec3::new(2., -2., 0.),
+                    4. * Vec3::Y,
+                    10. * Vec3::X,
+                    11. * Vec3::X,
+                    10. * Vec3::X + Vec3::Y,
+                ],
+                vec![[0, 1, 2], [3, 4, 5]],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let rotation = Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_4);
+        for cylinder in [false, true] {
+            let query = |height: f64, history: &mut ChildHistory, budget: &mut usize| {
+                mesh.scalar_query(
+                    Frame::new(Vec3::ZERO, rotation),
+                    Frame::new(rotation.rotate(height * Vec3::Z), rotation),
+                    Vec3::new(0.25, 0.25, 0.25),
+                    cylinder,
+                    MeshContactOptions {
+                        sweep: 0.0625,
+                        rounding: 0.0625,
+                        mesh_first: Some(false),
+                        ..Default::default()
+                    },
+                    budget,
+                    Some(history),
+                )
+            };
+            let mut history = ChildHistory::default();
+            let first = query(0.30, &mut history, &mut 100).unwrap();
+            assert_eq!(first.len(), 1);
+            assert!(first[0].depth < 0.);
+            let saved = history.clone();
+            // A second, still valid contact would survive a normal update.
+            // Chrono clears all old points before processing a visited face.
+            let mut extra = history.single[0].1.points()[0];
+            extra.point.local_a += Vec3::X * 0.125;
+            extra.point.local_b += Vec3::X * 0.125;
+            history.single[0].1.insert(extra, 0.).unwrap();
+            assert_eq!(query(0.30, &mut history, &mut 100).unwrap(), first);
+            assert_eq!(history, saved);
+            assert!(query(0.32, &mut history, &mut 0).is_none());
+            assert_eq!(history, saved);
+
+            // A cold query at the same pose misses the child entirely.
+            let mut cold = ChildHistory::default();
+            assert!(query(0.32, &mut cold, &mut 100).unwrap().is_empty());
+            assert!(cold.single.is_empty());
+            let retained = query(0.32, &mut history, &mut 100).unwrap();
+            assert_eq!(retained.len(), 1);
+            assert!((retained[0].depth - first[0].depth - 0.02).abs() < 1e-5);
+            assert_eq!(
+                history.single[0].1.points()[0].point,
+                saved.single[0].1.points()[0].point
+            );
+
+            // Moving beyond the threshold drops the point but keeps the slot.
+            assert!(query(0.4, &mut history, &mut 100).unwrap().is_empty());
+            assert_eq!(history.single, [(0, ContactManifold::default())]);
+            assert!(query(8., &mut history, &mut 100).unwrap().is_empty());
+            assert!(history.single.is_empty());
         }
     }
 

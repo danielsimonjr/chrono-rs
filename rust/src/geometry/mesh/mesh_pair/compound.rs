@@ -176,6 +176,18 @@ pub(super) fn slots(
     let a = Transform::new(frames[0])?;
     let b = Transform::new(frames[1])?;
     let world = face_bounds(other, 0, &b, margins[1])?;
+    slots_for_bounds(mesh, margins[0], &a, world, ids, previous, remaining)
+}
+
+pub(in crate::geometry::mesh) fn slots_for_bounds(
+    mesh: &CollisionMesh,
+    margins: [f32; 2],
+    frame: &Transform,
+    world: Aabb,
+    ids: Vec<usize>,
+    previous: &[(usize, super::ContactManifold)],
+    remaining: &mut usize,
+) -> Option<Vec<(usize, Option<usize>)>> {
     let count = mesh.faces().len();
     charge(remaining, count)?;
     let mut positions = vec![usize::MAX; count];
@@ -201,7 +213,7 @@ pub(super) fn slots(
         if index == usize::MAX || slots[index].1.is_none() {
             continue;
         }
-        if !intersects(world, face_bounds(mesh, id, &a, margins[0])?) {
+        if !intersects(world, face_bounds(mesh, id, frame, margins)?) {
             slots.swap_remove(index);
             if let Some(&(moved, _)) = slots.get(index) {
                 positions[moved] = index;

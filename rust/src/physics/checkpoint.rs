@@ -48,6 +48,7 @@ const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
 const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
 const SINGLE_CHILD_TAG: [u8; 4] = *b"CS01";
 const MULTIPLE_CHILD_TAG: [u8; 4] = *b"CC01";
+const PRIMITIVE_CHILD_TAG: [u8; 4] = *b"PC01";
 const MESH_ORDER_TAG: [u8; 4] = *b"MP01";
 const MOVING_MESH_ORDER_TAG: [u8; 4] = *b"MP02";
 const COMPOUND_MESH_ORDER_TAG: [u8; 4] = *b"MP03";
@@ -281,15 +282,19 @@ fn two_face_meshes(bodies: &[Body], pair: (usize, usize)) -> bool {
     })
 }
 
-// CS01 stores only the compound's index, regardless of body order. CC01
-// stores both face indices in body order. The 2x2 case belongs to CP01.
+// CS01 (one triangle) and PC01 (box or cylinder) store only the compound's
+// index, regardless of body order. CC01 stores both face indices in body
+// order. The 2x2 case belongs to CP01.
 fn dispatch_bounds(
     bodies: &[Body],
     (a, b): (usize, usize),
     tag: [u8; 4],
 ) -> Option<(usize, usize)> {
-    let faces = |id: usize| Some(bodies.get(id)?.mesh.as_ref()?.faces().len());
-    match (tag, faces(a)?, faces(b)?) {
+    let (a, b) = (bodies.get(a)?, bodies.get(b)?);
+    let primitive = |body: &Body| body.cuboid.is_some() || body.cylinder.is_some();
+    match (tag, order_faces(a), order_faces(b)) {
+        (PRIMITIVE_CHILD_TAG, 0, n) if n > 1 && primitive(a) => Some((n, 1)),
+        (PRIMITIVE_CHILD_TAG, n, 0) if n > 1 && primitive(b) => Some((n, 1)),
         (SINGLE_CHILD_TAG, 1, n) | (SINGLE_CHILD_TAG, n, 1) if n > 1 => Some((n, 1)),
         (MULTIPLE_CHILD_TAG, m, n) if m > 1 && n > 1 && (m, n) != (2, 2) => Some((m, n)),
         _ => None,
@@ -338,10 +343,9 @@ fn read_manifold(r: &mut Reader<'_>) -> Option<ContactManifold> {
 fn write_child_history(w: &mut Writer, system: &System) -> Option<()> {
     // Body edits can replace a mesh between steps. Apply the same filter to
     // both sections so no persisted manifold can outlive its body pair.
-    let pairs = system
-        .child_pairs
-        .iter()
-        .filter(|&(&pair, h)| !h.order.is_empty() && two_face_meshes(&system.bodies, pair));
+    let pairs = system.child_pairs.iter().filter(|&(&pair, h)| {
+        !h.primitive && !h.order.is_empty() && two_face_meshes(&system.bodies, pair)
+    });
     let count = pairs.clone().count();
     if count == 0 {
         return Some(());
@@ -412,13 +416,19 @@ fn read_child_manifolds(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
 fn write_dispatch_history(w: &mut Writer, system: &System, tag: [u8; 4]) -> Option<()> {
     let multiple = tag == MULTIPLE_CHILD_TAG;
     let pairs = system.child_pairs.iter().filter(|&(&pair, h)| {
+        if h.primitive != (tag == PRIMITIVE_CHILD_TAG) {
+            return false;
+        }
         let Some((m, n)) = dispatch_bounds(&system.bodies, pair, tag) else {
             return false;
         };
         if multiple {
             !h.multiple.is_empty() && h.multiple.iter().all(|((a, b), _)| *a < m && *b < n)
         } else {
-            !h.single.is_empty() && h.single.iter().all(|(id, _)| *id < m)
+            !h.single.is_empty()
+                && h.single.iter().all(|(id, cache)| {
+                    *id < m && (tag != PRIMITIVE_CHILD_TAG || cache.points().len() <= 1)
+                })
         }
     });
     let count = pairs.clone().count();
@@ -469,7 +479,10 @@ fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) 
         if key.0 >= key.1 || previous.is_some_and(|p| key <= p) || !(1..=limit).contains(&slots) {
             return None;
         }
-        let mut history = ChildHistory::default();
+        let mut history = ChildHistory {
+            primitive: tag == PRIMITIVE_CHILD_TAG,
+            ..ChildHistory::default()
+        };
         if multiple {
             history.multiple.try_reserve_exact(slots).ok()?;
         } else {
@@ -483,6 +496,9 @@ fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) 
                 return None;
             }
             let manifold = read_manifold(r)?;
+            if tag == PRIMITIVE_CHILD_TAG && manifold.points().len() > 1 {
+                return None;
+            }
             if multiple {
                 history.multiple.push(((i, j), manifold));
             } else {
@@ -717,6 +733,9 @@ fn allocated_children(
     let Some(h) = system.child_pairs.get(&key) else {
         return false;
     };
+    if h.primitive {
+        return false;
+    }
     let before = slots.len();
     match (m, n) {
         (1, _) | (_, 1) => {
@@ -1678,6 +1697,7 @@ impl System {
         write_child_history(&mut w, self)?;
         write_dispatch_history(&mut w, self, SINGLE_CHILD_TAG)?;
         write_dispatch_history(&mut w, self, MULTIPLE_CHILD_TAG)?;
+        write_dispatch_history(&mut w, self, PRIMITIVE_CHILD_TAG)?;
         write_mesh_order(&mut w, self)?;
         write_mesh_tree(&mut w, self)?;
         let bytes = w.finish();
@@ -1767,6 +1787,7 @@ impl System {
             CHILD_MANIFOLDS_TAG,
             SINGLE_CHILD_TAG,
             MULTIPLE_CHILD_TAG,
+            PRIMITIVE_CHILD_TAG,
             MESH_ORDER_TAG,
             MOVING_MESH_ORDER_TAG,
             COMPOUND_MESH_ORDER_TAG,
@@ -2048,7 +2069,7 @@ impl System {
                     }
                 }
                 CHILD_MANIFOLDS_TAG => read_child_manifolds(&mut r, &mut system)?,
-                SINGLE_CHILD_TAG | MULTIPLE_CHILD_TAG => {
+                SINGLE_CHILD_TAG | MULTIPLE_CHILD_TAG | PRIMITIVE_CHILD_TAG => {
                     read_dispatch_history(&mut r, &mut system, tag)?
                 }
                 MESH_ORDER_TAG
@@ -3064,6 +3085,120 @@ mod tests {
         assert_eq!(world.checkpoint().unwrap(), saved);
     }
 
+    fn single_record(
+        tag: [u8; 4],
+        prefix: &[u8],
+        entries: &[(usize, usize, &[usize])],
+        n: usize,
+        depth: f64,
+    ) -> Vec<u8> {
+        let mut w = append_to_checkpoint(prefix);
+        for byte in tag {
+            w.u8(byte).unwrap();
+        }
+        w.usize(entries.len()).unwrap();
+        for &(a, b, ids) in entries {
+            w.usize(a).unwrap();
+            w.usize(b).unwrap();
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                w.usize(n).unwrap();
+                for _ in 0..n {
+                    w.vec3(Vec3::X).unwrap();
+                    w.vec3(Vec3::Y).unwrap();
+                    w.vec3(Vec3::Z).unwrap();
+                    w.f64(depth).unwrap();
+                }
+            }
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn primitive_children_keep_order_and_skip_invalidated_slots() {
+        let mut world = child_pair_scene();
+        let box_id = world.add_body(Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 1., 1.)).unwrap());
+        let cylinder = world.add_body(Body::cylinder(1., Vec3::ZERO, 0.2, 0.5).unwrap());
+        let mut compound = world.body(0).unwrap().clone();
+        compound.mesh = Some(fan_mesh(257));
+        let mesh = world.add_body(compound);
+        // Both older sections must retain their original byte layout.
+        world.child_pairs.entry((0, 3)).or_default().single = vec![(0, Default::default())];
+        world.child_pairs.entry((1, mesh)).or_default().multiple =
+            vec![((0, 1), Default::default())];
+        let old = world.checkpoint().unwrap();
+        let point = CachedContact {
+            point: ManifoldPoint {
+                local_a: Vec3::X,
+                local_b: Vec3::Y,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -0.125,
+        };
+        let cache = ContactManifold::from_points(&[point]).unwrap();
+        let first = world.child_pairs.entry((0, box_id)).or_default();
+        first.primitive = true;
+        first.single = vec![(1, cache.clone()), (0, Default::default())];
+        let second = world.child_pairs.entry((cylinder, mesh)).or_default();
+        second.primitive = true;
+        second.single = vec![(256, cache)];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(&saved[old.len() - 4..old.len()], b"PC01");
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        // CS01 and PC01 share the single-slot layout. Replacing a
+        // primitive with a one-face mesh must not reinterpret the history.
+        let mut swapped = replay;
+        swapped.bodies.swap(3, box_id);
+        let bytes = swapped.checkpoint().unwrap();
+        swapped.child_pairs.remove(&(0, 3));
+        swapped.child_pairs.remove(&(0, box_id));
+        assert_eq!(swapped.checkpoint().unwrap(), bytes);
+        // Direct shape changes make the affected history stale.
+        world.bodies[mesh].mesh = Some(fan_mesh(4));
+        world.bodies[box_id] = Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap();
+        let saved = world.checkpoint().unwrap();
+        world.child_pairs.remove(&(0, box_id));
+        world.child_pairs.remove(&(cylinder, mesh));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+    }
+
+    #[test]
+    fn primitive_child_trailer_requires_compound_and_one_point_at_most() {
+        let mut world = child_pair_scene();
+        let probe = world.add_body(Body::cylinder(1., Vec3::ZERO, 0.2, 0.5).unwrap());
+        let capsule = world.add_body(Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap());
+        world.bodies[4].radius = 0.1;
+        let base = world.checkpoint().unwrap();
+        let record = |entries: &[(usize, usize, &[usize])], n: usize| {
+            single_record(PRIMITIVE_CHILD_TAG, &base, entries, n, -0.125)
+        };
+        let key: (usize, usize, &[usize]) = (0, probe, &[1, 0]);
+        let valid = record(&[key], 1);
+        let replay = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), valid);
+        for bytes in [
+            record(&[], 0),
+            record(&[key], 2),
+            record(&[key, key], 0),
+            record(&[(0, probe, &[2])], 0),
+            record(&[(0, probe, &[1, 1])], 1),
+            record(&[(0, 3, &[1])], 0),
+            record(&[(0, 4, &[1])], 0),
+            record(&[(0, capsule, &[0])], 0),
+            record(&[(3, probe, &[0])], 0),
+            record(&[(probe, 0, &[0])], 0),
+            single_record(SINGLE_CHILD_TAG, &base, &[key], 1, 0.),
+            single_record(PRIMITIVE_CHILD_TAG, &valid, &[key], 1, 0.),
+            single_record(PRIMITIVE_CHILD_TAG, &base, &[key], 1, 0.1),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
     #[test]
     fn single_child_trailer_requires_sorted_pairs_unique_faces_and_valid_points() {
         let mut world = child_pair_scene();
@@ -3071,27 +3206,7 @@ mod tests {
         world.add_body(single);
         let base = world.checkpoint().unwrap();
         let record = |prefix: &[u8], entries: &[(usize, usize, &[usize])], n: usize, depth: f64| {
-            let mut w = append_to_checkpoint(prefix);
-            for byte in SINGLE_CHILD_TAG {
-                w.u8(byte).unwrap();
-            }
-            w.usize(entries.len()).unwrap();
-            for &(a, b, ids) in entries {
-                w.usize(a).unwrap();
-                w.usize(b).unwrap();
-                w.usize(ids.len()).unwrap();
-                for &id in ids {
-                    w.usize(id).unwrap();
-                    w.usize(n).unwrap();
-                    for _ in 0..n {
-                        w.vec3(Vec3::X).unwrap();
-                        w.vec3(Vec3::Y).unwrap();
-                        w.vec3(Vec3::Z).unwrap();
-                        w.f64(depth).unwrap();
-                    }
-                }
-            }
-            w.finish()
+            single_record(SINGLE_CHILD_TAG, prefix, entries, n, depth)
         };
         let key: (usize, usize, &[usize]) = (0, 3, &[1, 0]);
         let valid = record(&base, &[key], 0, 0.);

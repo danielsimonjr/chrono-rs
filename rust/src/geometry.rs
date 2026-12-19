@@ -12,10 +12,12 @@ mod cylinder;
 mod intersection;
 mod manifold;
 
-/// Persistent scalar slots for one ordered mesh pair.
+/// Persistent scalar slots for one ordered pair involving a mesh.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ChildHistory {
-    /// Compound against a single face, in dispatcher order.
+    /// Primitive slots and single-triangle slots survive different shape tests.
+    pub(crate) primitive: bool,
+    /// Compound against a single face or primitive, in dispatcher order.
     pub(crate) single: Vec<(usize, ContactManifold)>,
     /// Larger compound pairs use sparse face IDs in dispatcher order.
     pub(crate) multiple: Vec<((usize, usize), ContactManifold)>,

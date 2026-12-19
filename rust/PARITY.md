@@ -1197,14 +1197,31 @@ construction and traversal draw from the shared mesh work budget.
 Both insertion orders and both fan layouts are covered for each shape.
 Native Rust and Wasm compare all 32 ordered contacts in
 `rust/tests/mesh-primitive-order.csv` with absolute error below 1e−14
-for both witness positions, the unit normal and signed gap. These are
-first-pass checks. Persistent primitive manifolds are still unverified.
+for both witness positions, the unit normal and signed gap. The repeated-pass
+fixture adds 160 calls across 16 scenes, with and without rounding and
+collision envelopes. It compares 504 ordered contacts at the same tolerance
+and includes 16 empty passes after lifting the primitive clear. Rust runs
+both continuously and with a checkpoint restart after each step. Wasm
+restarts after each step. Both reset the moving body's pose and rates
+before querying, since C++ calls collision detection without integrating.
+
+On the centered fan, moving left and returning changes the order from
+3, 2, 1, 0 to 3, 2, 0, 1. Moving right and returning changes it again to
+1, 2, 0, 3. Bullet allocates new slots before releasing separated children
+in face ID order. The last slot fills each hole. Each visited triangle
+starts with a fresh manifold. A child missed by the local tree can retain
+a witness while its world bounds still overlap, covered separately by a
+tilted-sheet Rust test. These isolated pairs do not establish global
+dispatcher order for scenes mixing meshes and primitives.
+
 Regenerate the reference with a shared Chrono build and compare it with
 the checked-in data.
 
 ```sh
 bash src/tests/rust/mesh-primitive-order.sh build out/fan-order
 diff -u rust/tests/mesh-primitive-order.csv out/fan-order/order.csv
+bash src/tests/rust/mesh-primitive-repeat.sh build out/fan-repeat
+diff -u rust/tests/mesh-primitive-repeat.csv out/fan-repeat/repeat.csv
 ```
 
 ### Sliding along a shared edge

@@ -185,7 +185,7 @@ pub(super) fn detect(
                 let mut history = (scalar && persistent).then(|| {
                     previous
                         .get(&(b, a))
-                        .filter(|_| !rebound(a) && !rebound(b))
+                        .filter(|state| !state.primitive && !rebound(a) && !rebound(b))
                         .cloned()
                         .unwrap_or_default()
                 });
@@ -260,6 +260,17 @@ pub(super) fn detect(
                 .checked_sub(mesh.faces().len() + mesh.vertices().len())
                 .ok_or(Error::InvalidBody)?;
             let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
+            let key = (i.min(j), i.max(j));
+            let mut history = (mesh_mode == MeshContactMode::Scalar
+                && mesh.faces().len() > 1
+                && matches!(shape, Primitive::Cuboid(_) | Primitive::Cylinder(_)))
+            .then(|| {
+                previous
+                    .get(&key)
+                    .filter(|state| state.primitive)
+                    .cloned()
+                    .unwrap_or_default()
+            });
             let frame = bodies[a].collision_frame();
             let sweep = bodies[a].mesh_sweep_radius;
             // cbtCollisionDispatcher takes the smaller of the two
@@ -301,6 +312,7 @@ pub(super) fn detect(
                             false,
                             settings,
                             &mut remaining,
+                            history.as_mut(),
                         )
                     } else {
                         mesh.box_query(frame, other, c, settings)
@@ -310,13 +322,25 @@ pub(super) fn detect(
                     let settings = options(bodies[b].mesh_cylinder_margin);
                     if mesh_mode == MeshContactMode::Scalar {
                         let half = Vec3::new(c.radius(), c.radius(), 0.5 * c.height());
-                        mesh.scalar_query(frame, other, half, true, settings, &mut remaining)
+                        mesh.scalar_query(
+                            frame,
+                            other,
+                            half,
+                            true,
+                            settings,
+                            &mut remaining,
+                            history.as_mut(),
+                        )
                     } else {
                         mesh.cylinder_query(frame, other, c, settings)
                     }
                 }
             }
             .ok_or(Error::InvalidBody)?;
+            if let Some(mut state) = history.filter(|state| !state.single.is_empty()) {
+                state.primitive = true;
+                active.insert(key, state);
+            }
             // A Bullet manifold may retain separated witnesses. Smooth
             // force laws only accept actual overlap, even at a seam.
             hits.extend(
