@@ -60,6 +60,7 @@ enum Scene {
     },
     Dual {
         split: bool,
+        append: bool,
         late: bool,
     },
     Seam,
@@ -123,6 +124,7 @@ impl Scene {
 }
 
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
+    let append = matches!(scene, Scene::Dual { append: true, .. });
     let dual = matches!(scene, Scene::Dual { .. });
     let late = matches!(scene, Scene::Dual { late: true, .. });
     let plate_stack = matches!(scene, Scene::FanStack { plate: true, .. });
@@ -459,6 +461,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     if stack && reverse {
         movers.reverse();
     }
+    let pending = if append { movers.pop() } else { None };
     let (mut mover_ids, ground) = if reverse {
         (add(&mut world, movers), add(&mut world, floors))
     } else {
@@ -467,6 +470,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     };
     if stack && reverse {
         mover_ids.reverse();
+    }
+    if let Some(body) = pending {
+        for _ in 0..32 {
+            world.step(1. / 256.).unwrap();
+        }
+        mover_ids.push(world.add_body(body));
+        // The new leaf joins the existing three-body tree on the next step.
+        let saved = world.checkpoint().unwrap();
+        assert!(saved.windows(4).any(|tag| tag == b"MT03"));
+        world = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), saved);
     }
     let levels = [ground.as_slice(), mover_ids.as_slice()].concat();
     // State rows and witnesses both use lower then upper order in impacts.
@@ -678,11 +692,17 @@ fn main() -> std::io::Result<()> {
         [mode]
             if matches!(
                 mode.as_str(),
-                "--dual" | "--dual-late" | "--dual-split" | "--dual-split-late"
+                "--dual"
+                    | "--dual-late"
+                    | "--dual-split"
+                    | "--dual-split-late"
+                    | "--dual-append"
+                    | "--dual-append-late"
             ) =>
         {
             Scene::Dual {
-                split: mode.contains("-split"),
+                split: mode.contains("-split") || mode.contains("-append"),
+                append: mode.contains("-append"),
                 late: mode.ends_with("-late"),
             }
         }

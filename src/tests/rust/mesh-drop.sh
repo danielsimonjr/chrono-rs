@@ -30,7 +30,9 @@
 # --micro-crossing reduces that yaw to 1/1048576 radian.
 # --dual drops two triangles side by side onto the same large floor.
 # --dual-split drops both across the seam between two independent floors.
-# --dual-late and --dual-split-late raise the second launch point by 1/32 m.
+# --dual-append warms up --dual-split for 32 steps with only the first mover.
+# Step 0 is the first step after the second mover joins, always last in body order.
+# The -late variants of these three modes raise the second launch point by 1/32 m.
 # --impact sends two triangles toward each other at 0.375 m/s each in zero gravity.
 # --impact-edge uses two crossing outlines instead of one inside the other.
 # --impact-spin and --impact-edge-spin give the bodies opposite 0.5 rad/s spins.
@@ -78,6 +80,7 @@ modes+='|edge-crossing|edge-envelope'
 modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
 modes+='|parallel-crossing|shallow-crossing|micro-crossing'
 modes+='|dual|dual-late|dual-split|dual-split-late'
+modes+='|dual-append|dual-append-late'
 modes+='|impact|impact-spin|impact-edge|impact-edge-spin'
 modes+='|plates|plates-spin|plates-offset|plates-offset-spin'
 modes+='|stack|stack-spin|stack-gravity|stack-gravity-spin'
@@ -211,7 +214,8 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool plates_offset = mode == "--plates-offset" || mode == "--plates-offset-spin";
     const bool plates = plates_offset || mode == "--plates" || mode == "--plates-spin";
     const bool square = crossing_plate || plates || mode == "--square" || mode == "--tilt";
-    const bool dual_split = mode == "--dual-split" || mode == "--dual-split-late";
+    const bool dual_append = mode == "--dual-append" || mode == "--dual-append-late";
+    const bool dual_split = dual_append || mode == "--dual-split" || mode == "--dual-split-late";
     const bool dual = dual_split || mode == "--dual" || mode == "--dual-late";
     const bool edge = mode == "--impact-edge" || mode == "--impact-edge-spin";
     const bool impact = edge || plates || mode == "--impact-spin" || mode == "--impact";
@@ -353,6 +357,11 @@ void run(double friction, bool reverse, std::string_view mode) {
         if (second)
             lower.push_back(mesh_body(material, true, second, envelope, 1. / 32.));
     }
+    auto second_mover = [&] {
+        const bool late = mode == "--dual-late" || mode == "--dual-split-late" || mode == "--dual-append-late";
+        const V start(1.25, 0.625, late ? 0.15625 : 0.125);
+        return make_mover(std::make_shared<ChTriangleMeshConnected>(*plate), start, {0.25, 0, 0});
+    };
     Bodies upper;
     size_t middle_faces = 0;
     if (stack) {
@@ -379,11 +388,9 @@ void run(double friction, bool reverse, std::string_view mode) {
         if (spin)
             upper.front()->SetAngVelParent({0, 0, -0.5});
     } else if (dual) {
-        const bool late = mode == "--dual-late" || mode == "--dual-split-late";
-        const V velocity(0.25, 0, 0);
-        const V start(1.25, 0.625, late ? 0.15625 : 0.125);
-        upper.push_back(make_mover(plate, {0.5, 1.375, 0.125}, velocity));
-        upper.push_back(make_mover(std::make_shared<ChTriangleMeshConnected>(*plate), start, velocity));
+        upper.push_back(make_mover(plate, {0.5, 1.375, 0.125}, {0.25, 0, 0}));
+        if (!dual_append)
+            upper.push_back(second_mover());
     } else {
         const V start = seam ? V(crossing ? 0.5 : 0.875, 1, 0.125) : V(0.75, 0.75, 0.125);
         upper.push_back(make_mover(plate, start, {crossing ? 1. : 0.25, 0, 0}));
@@ -420,6 +427,15 @@ void run(double friction, bool reverse, std::string_view mode) {
             sys.AddBody(body);
     }
 
+    if (dual_append) {
+        for (int i = 0; i < 32; ++i)
+            if (!sys.DoStepDynamics(dt))
+                throw std::runtime_error("Warm-up failed");
+        upper.push_back(second_mover());
+        sys.AddBody(upper.back());
+        // The collision system already initialized during warm-up.
+        sys.GetCollisionSystem()->BindItem(upper.back());
+    }
     Bodies movers = upper;
     if (impact || (trio && !trio_floor))
         movers.insert(movers.begin(), lower.front());
@@ -495,6 +511,7 @@ void run(double friction, bool reverse, std::string_view mode) {
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (argc != 1 && mode != "--seam" && mode != "--split-floor" && mode != "--split-reversed" &&
+        mode != "--dual-append" && mode != "--dual-append-late" &&
         mode != "--impact" && mode != "--impact-spin" && mode != "--impact-edge" && mode != "--impact-edge-spin" &&
         mode != "--plates" && mode != "--plates-spin" && mode != "--plates-offset" && mode != "--plates-offset-spin" &&
         mode != "--stack" && mode != "--stack-spin" && mode != "--stack-gravity" && mode != "--stack-gravity-spin" &&

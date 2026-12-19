@@ -12,6 +12,8 @@ DUAL_COUNTS = {
     "dual-late": [(107, 606, 0), (107, 606, 0), (207, 694, 83), (201, 676, 95)],
     "dual-split": [(185, 1468, 95), (179, 1467, 81), (183, 1471, 110), (179, 1393, 105)],
     "dual-split-late": [(206, 1537, 104), (202, 1492, 94), (203, 1516, 116), (204, 1474, 124)],
+    "dual-append": [(215, 1546, 82), (215, 1614, 116), (214, 1561, 134), (217, 1593, 147)],
+    "dual-append-late": [(216, 1609, 100), (218, 1644, 110), (216, 1555, 128), (213, 1614, 139)],
 }
 
 # Active (step, contacts, BB iterations) for friction 0 and 0.5, respectively.
@@ -533,29 +535,38 @@ def check_impact(rows, mode, scene):
 
 
 def check_dual(rows, mode, scene):
-    split = "split" in mode
+    append = "append" in mode
+    split = "split" in mode or append
     late = mode.endswith("-late")
-    reverse = scene % 2
-    # The two movers retain their relative insertion order. On a split
-    # floor the floor order for each mover depends on insertion order.
+    reverse = bool(scene % 2)
+    # A mover already in the tree after the 32 warm-up steps visits the
+    # floors in the opposite order to the newly appended mover.
+    upper_first = (not reverse if append else reverse, reverse)
+    if append:
+        assert rows[0][12] > 0 and rows[0][25] == -9.81 / 256, (scene, "rebound and new launch")
+        z = 0.15625 if late else 0.125
+        assert rows[0][16:19] == [1.25 + 1 / 1024, 0.625, z - 9.81 / 256**2]
     for step, row in enumerate(rows):
         pairs = list(zip(row[31::12], row[32::12]))
         assert all(m in (0, 1) and f in range(1 + split) for m, f in pairs), (scene, step, "body ID")
         assert all(pairs.count(pair) <= 4 for pair in set(pairs)), (scene, step, "manifold size")
-        assert pairs == sorted(pairs, key=lambda p: (p[0], -p[1] if reverse else p[1])), (
-            scene, step, "dispatch order")
-    for mover, step in enumerate((29, 35 if late else 29)):
+        order = [(m, -f if upper_first[int(m)] else f) for m, f in pairs]
+        assert order == sorted(order), (scene, step, "dispatch order")
+    for mover, step in enumerate((32 if append else 29, 35 if late else 29)):
         assert not any(mover in row[31::12] for row in rows[:step]), (scene, mover, "early impact")
         row = rows[step]
         hits = [k for k in range(31, len(row), 12) if row[k] == mover]
         x, y = 0.5 + 0.75 * mover + step / 1024, 1.375 - 0.75 * mover
+        if append and mover == 0:
+            # Friction stops the first mover at its original impact (step 29).
+            x = 0.5 + (64 if scene < 2 else 29) / 1024
         corners = [(x - 0.25, y - 0.125), (x, y + 0.25), (x + 0.25, y - 0.125)]
         points = [(row[k + 3], row[k + 4]) for k in hits]
         if split:
             # Both floor triangles independently report the two seam crossings.
             floors = [row[k + 1] for k in hits]
             expected = [0] * 3 + [1] * 4
-            assert floors == (expected[::-1] if reverse else expected), (scene, mover, "first pairs")
+            assert floors == (expected[::-1] if upper_first[mover] else expected), (scene, mover, "first pairs")
             lower = [point for f, point in zip(floors, points) if f == 0]
             upper = [point for f, point in zip(floors, points) if f == 1]
             assert lower[1:] == upper[2:], (scene, mover, "shared edge witnesses")
@@ -563,8 +574,14 @@ def check_dual(rows, mode, scene):
             points = lower[:1] + upper[:2]
         assert points == corners, (scene, mover, "first vertices")
     together = [i for i, row in enumerate(rows) if len(set(row[31::12])) == 2]
-    first = (64, 64, 64, 65) if split else (67, 67, 64, 64)
-    assert together and together[0] == (first[scene] if late else 29), (scene, "first joint solve")
+    if append:
+        first = 35 if late else (64, 64, 64, 65)[scene]
+        expected = (137, 147, 140, 148) if late else (123, 136, 134, 137)
+        assert len(together) == expected[scene], (scene, "joint solves")
+    else:
+        delayed = (64, 64, 64, 65) if split else (67, 67, 64, 64)
+        first = delayed[scene] if late else 29
+    assert together and together[0] == first, (scene, "first joint solve")
 
 
 def square_order(rows, step, centers=False):
@@ -598,7 +615,7 @@ def compare(folder, mode):
         expected = [(len(events), sum(n for _, n, _ in events), sum(it == 300 for _, _, it in events))
                     for events in IMPACT_SOLVES[mode] for _ in range(2)]
     elif mode in DUAL_COUNTS:
-        max_hits = 16 if "split" in mode else 8
+        max_hits = 16 if "split" in mode or "append" in mode else 8
         expected = DUAL_COUNTS[mode]
     elif mode == "fan-bodies":
         max_hits = 16
@@ -694,7 +711,7 @@ def compare(folder, mode):
             # Chrono exports the raw quaternion, the ports expose a unit rotation.
             q = ref[start + 3:start + 7]
             tolerance = 1e-14
-            if mode in STACK_COUNTS or mode in TRIO_COUNTS or (mode and mode.startswith("plates")):
+            if mode in STACK_COUNTS or mode in TRIO_COUNTS or (mode and mode.startswith(("plates", "dual-append"))):
                 norm = math.hypot(*q)
                 drift = 1.25e-14 if mode in TRIO_COUNTS else 1.2e-14
                 assert abs(norm - 1) < drift, (i, start, "raw quaternion drift")
@@ -702,6 +719,7 @@ def compare(folder, mode):
                 tolerance = 1e-15
             assert max(abs(a[start + 3 + j] - q[j]) for j in range(4)) < tolerance, (i, start, "orientation")
     impact = {
+        "dual-append-late": 32,
         "tilted-fan": 19, "tilt": 24, "edge-envelope": 25,
         "raised-floor": 25, "raised-reversed": 25,
         "bare-floor": 35, "bare-plate": 35, "bare-envelope": 38,
@@ -957,6 +975,8 @@ if __name__ == "__main__":
         ("dual-late", "delay the second triangle's impact on the single floor"),
         ("dual-split", "drop two moving triangles onto independent floor triangles"),
         ("dual-split-late", "delay the second triangle's impact on the independent floor triangles"),
+        ("dual-append", "add the second triangle after 32 steps on two independent floor triangles"),
+        ("dual-append-late", "raise the second triangle added after the 32-step warm-up"),
         ("seam", "check the indexed two-triangle floor"),
         ("square", "check a two-triangle plate on the split floor"),
         ("tilt", "check a two-triangle plate tilted 0.08 radians around Y"),

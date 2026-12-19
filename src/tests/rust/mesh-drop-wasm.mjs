@@ -15,7 +15,8 @@ const lateMixed = mixed && mixed[0].startsWith("--mixed-late");
 const stack = fanStack ?? trio ?? mixed ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
 const plates = /^--plates(-offset)?(-spin)?$/.exec(process.argv[3]);
 const impact = plates ?? /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
-const dual = /^--dual(-split)?(-late)?$/.exec(process.argv[3]);
+const dual = /^--dual(-split|-append)?(-late)?$/.exec(process.argv[3]);
+const append = dual?.[1] === "-append";
 const mode = dual ? (dual[1] ? "--split-floor" : undefined) : process.argv[3];
 // Narrow strip variants (floor sweep, plate sweep, shared envelope).
 const edge = new Map([
@@ -178,12 +179,10 @@ for (const friction of [0, 0.5]) {
         if (!reverse) ground = addFloor();
         // Reverse the entire stack for insertion, then report it bottom up.
         const order = stack && reverse ? [...movers].reverse() : movers;
-        const moverIds = order.map(body => world.addBody(body));
+        const moverIds = (append ? order.slice(0, 1) : order).map(body => world.addBody(body));
         if (stack && reverse) moverIds.reverse();
         if (reverse) ground = addFloor();
-        const levels = [...ground, ...moverIds];
-        const ids = impact ? levels : moverIds;
-        for (const id of ids) {
+        function initializeMover(id) {
             world.setCollisionEnvelope(id, envelope);
             world.setInertia(id, [1, 1, 1]);
             if (stack) {
@@ -198,6 +197,21 @@ for (const friction of [0, 0.5]) {
                 world.setVelocity(id, [crossing ? 1 : 0.25, 0, 0]);
             }
         }
+        for (const id of moverIds) initializeMover(id);
+        if (impact) initializeMover(ground[0]);
+        if (append) {
+            for (let step = 0; step < 32; step++) world.step(dt);
+            const second = world.addBody(movers[1]);
+            moverIds.push(second);
+            initializeMover(second);
+            // Preserve the partial tree before its first query with the new body.
+            const saved = world.checkpoint();
+            assert.ok(Buffer.from(saved).includes("MT03"));
+            world.restore(saved);
+            assert.deepEqual(world.checkpoint(), saved);
+        }
+        const levels = [...ground, ...moverIds];
+        const ids = impact ? levels : moverIds;
         const [id] = ids;
         if (yaw !== undefined) world.setOrientation(id, [Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)]);
         if (tilt) world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);

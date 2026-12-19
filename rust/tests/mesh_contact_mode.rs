@@ -1925,3 +1925,55 @@ fn plate_stack_restores_order_across_compound_pair_replacement() {
     }
     assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }
+
+// mesh-drop.sh --dual-append-late, floor first, no friction. The original
+// mover has already struck both floors before the second mover is added.
+#[test]
+fn appended_triangle_replays_the_first_shared_solve_and_final_motion() {
+    let mut world = independent_floor_drop(false, 2.);
+    world.body_mut(2).unwrap().position = Vec3::new(0.5, 1.375, 0.125);
+    let dt = 1. / 256.;
+    for _ in 0..32 {
+        world.step(dt).unwrap();
+    }
+    world.add_body(moving_triangle(Vec3::new(1.25, 0.625, 0.15625)));
+    let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+    for step in 0..256 {
+        if step == 35 {
+            let pairs: Vec<_> = replay
+                .contacts()
+                .unwrap()
+                .iter()
+                .map(|h| (h.a, h.b))
+                .collect();
+            assert_eq!(
+                pairs,
+                [
+                    [(2, 1); 4].as_slice(),
+                    &[(2, 0); 3],
+                    &[(3, 0); 3],
+                    &[(3, 1); 4],
+                ]
+                .concat()
+            );
+        }
+        world.step(dt).unwrap();
+        replay.step(dt).unwrap();
+        if step == 35 {
+            assert_eq!(replay.contact_solve_stats().unwrap().iterations, 29);
+        }
+    }
+    assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
+    for (id, expected) in [
+        (
+            2,
+            Vec3::new(0.7812462517977269, 1.374996251797728, 0.06250003316234085),
+        ),
+        (
+            3,
+            Vec3::new(1.4999961306045255, 0.6249961306045269, 0.06249999746235765),
+        ),
+    ] {
+        assert!((replay.body(id).unwrap().position - expected).norm() < 1e-14);
+    }
+}

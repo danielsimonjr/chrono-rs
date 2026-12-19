@@ -541,7 +541,33 @@ optional `MT03` section preserves the old tree, including any fixed
 slots, when the body list has grown since the last collision pass.
 Its leaf count identifies the original bodies. Pending bodies enter in
 ID order on the next pass, using their poses at that time. This checks
-pair order only. The four-body trajectory remains unverified.
+pair order only for the coincident triangles.
+
+For a four-body motion comparison, `mesh-drop.sh` starts one moving
+triangle above two independent floor triangles. After 32 steps at
+1/256 s, the first triangle has already hit the floor. Chrono adds
+and binds a second moving triangle. Both ports restore an `MT03`
+checkpoint immediately after adding it, then restore again before
+recorded steps 24 and 100. Step 0 is the first step after insertion.
+Each mode covers 256 recorded steps for each combination of friction
+(0 or 0.5) and initial insertion order (floors first or mover first).
+
+| Mode | New height (m) | Active steps | Contacts | Both movers touching | At 300 iterations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `--dual-append` | 0.125 | 861 | 6,314 | 530 | 479 |
+| `--dual-append-late` | 0.15625 | 863 | 6,422 | 572 | 477 |
+
+The original mover returns to the floor at recorded step 32. The new
+one first contacts it at step 29 or 35. Starting higher makes the
+second impact coincide with the first mover’s contact at step 35 in
+all four scenes. The floor-first, frictionless solve has 14 contacts
+and takes 29 iterations. The native regression
+`appended_triangle_replays_the_first_shared_solve_and_final_motion`
+checks their order, the final positions against C++, and byte-identical
+final checkpoints with and without the restart. The full replays check
+both moving bodies, ordered witnesses and iteration counts against C++.
+The two movers contact separate regions of the same floor. These runs
+do not exercise an impact between the newly added body and the first mover.
 
 Mixed primitive and mesh scenes use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
@@ -695,10 +721,10 @@ checks that replacing the mesh discards stale child slots.
 
 ### Reproducing the mesh replays
 
-The 71 C++ reference modes cover 72,704 steps and 111,120 ordered
-contacts. Of those steps, 32,006 report contacts and 40,698 are empty.
-The solver uses 2,296,836 iterations in total and reaches 300 iterations
-on 5,845 steps. The replays compare iteration counts on every step.
+The 73 C++ reference modes cover 74,752 steps and 123,856 ordered
+contacts. Of those steps, 33,730 report contacts and 41,022 are empty.
+The solver uses 2,618,914 iterations in total and reaches 300 iterations
+on 6,801 steps. The replays compare iteration counts on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and no contact impulse.
@@ -729,7 +755,7 @@ for mode in \
     edge-crossing edge-envelope \
     bare-floor bare-plate bare-envelope bare-crossing \
     parallel-crossing shallow-crossing micro-crossing \
-    dual dual-late dual-split dual-split-late \
+    dual dual-late dual-split dual-split-late dual-append dual-append-late \
     impact impact-spin impact-edge impact-edge-spin \
     plates plates-spin plates-offset plates-offset-spin \
     stack stack-spin stack-gravity stack-gravity-spin \
