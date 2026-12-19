@@ -721,11 +721,43 @@ system.step(0.00025);
 
 - Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to all four wheels.
 - The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. When the manifest omits `Wheelbase`, `wheelbase` defaults to the difference in the local suspension X coordinates in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
-- Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full double wishbones, MacPherson struts or multi-link suspensions. The rear can also use a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
+- Single-chassis shaft models use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, one wheel and a hub or shaft brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept single wishbones, reduced or full double wishbones, MacPherson struts or multi-link suspensions. The rear can also use a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
 - For a chassis file with a collision mesh, explicitly pass `omitContact: true` to ignore the chassis geometry, as in the VW bus fixture. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
-- Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::VehicleSpec::from_json(manifest, &parts)`. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
+- Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::ShaftVehicleSpec::from_json(manifest, &parts)` for either brake type. The original `wheeled::VehicleSpec` returns integer brake handles and accepts only hub brakes. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
 
 Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
+
+### Single wishbones and shaft brakes
+
+The Gator combines rack steering, single front wishbones, a rigid rear suspension and rear-wheel drive. Each wishbone pivots about a longitudinal hinge. A second hinge lets the upright steer. The spring and damper share a single force element between the chassis and the arm.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("bb");
+async function read(name) {
+    const response = await fetch("./Gator_" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+}
+const names = ["Chassis", "SingleWishboneFront", "RigidSuspensionRear",
+               "Wheel", "BrakeShafts", "RackPinion", "Driveline2WD"];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`gator/json/Gator_${name}.json`, await read(name)])));
+const car = system.addWheeledVehicle(await read("Vehicle"), parts);
+system.train.setTorque(car.line.drive, 160);
+for (let i = 0; i < 120; i++) system.step(0.00025);
+system.train.setTorque(car.line.drive, 0);
+for (const brake of car.brakes) system.train.setModulation(brake.clutch, 0.06);
+system.step(0.00025);
+const rearTorque = system.brakeTorque(car.brakes[2]);
+```
+
+This zero-gravity example spins the bare rear wheels. The Gator's 800 N·m shaft brakes give 48 N·m each at 6% modulation while slipping. The manifest declares a 2.776 m wheelbase and places the axles 1.94 m apart.
+
+- A shaft brake returns `{shaft, clutch, coupling}`. The brake shaft reacts against the chassis supporting that axle. A hub brake returns a number for `system.world.setBraking`. The two types can coexist. In Rust match `WheelBrake::Shaft` and `WheelBrake::Hub`.
+- For a standalone axle use `system.addSingleWishbone(chassis, json, location, spin, steeringLink)` or `axle::SingleSpec::from_json` and `install`. Read `arms`, inner `hinges`, outer `kingpins`, `tierods` and `shocks` in left-right order. This model supports rigid pivots and massless tie rods. The physical spring force and damping force are combined in `world.springState(id).force`.
+
+Run `node gator.mjs chrono_rs.wasm gator.bin > gator.csv` in the package to drive, coast and brake while steering. From a Rust checkout, use `cargo run --locked --example gator -- path/to/gator.bin path/to/gator.csv` to check the recorded response and resume the checkpoint.
 
 ### Articulated vehicles with two rigid axles
 
@@ -1895,7 +1927,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Single and articulated two-axle vehicles from manifests, shaft and simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Single and articulated two-axle vehicles from manifests, shaft and simple drivelines, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

@@ -1,4 +1,4 @@
-//! MacPherson strut and multi-link independent suspension installation.
+//! MacPherson strut, single-wishbone and multi-link independent suspension installation.
 use super::{
     coupled::COUPLINGS,
     geometry::{DATA, INPUT},
@@ -6,7 +6,7 @@ use super::{
     WORLD,
 };
 use crate::{
-    axle::{MultiLinkAxle, MultiLinkSpec, StrutAxle, StrutSpec},
+    axle::{MultiLinkAxle, MultiLinkSpec, SingleAxle, SingleSpec, StrutAxle, StrutSpec},
     coupled::Couplings,
     math::Vec3,
     physics::System,
@@ -74,6 +74,36 @@ pub extern "C" fn strut_axle_add(
             )
         },
         write_strut,
+    )
+}
+
+/// Install a single-wishbone axle from INPUT JSON. Use -1 for chassis-mounted tie rods.
+#[no_mangle]
+pub extern "C" fn single_axle_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> usize {
+    install(
+        21,
+        steering,
+        SingleSpec::from_json,
+        |spec, world, train, couplings, rack| {
+            spec.install(
+                world,
+                train,
+                couplings,
+                chassis,
+                Vec3::new(x, y, z),
+                [left, right],
+                rack,
+            )
+        },
+        write_single,
     )
 }
 
@@ -162,5 +192,25 @@ pub(super) fn write_multi(data: &mut Vec<f64>, axle: MultiLinkAxle) {
         data.extend(row.map(|id| id as f64));
     }
     write_pairs(data, axle.universals);
+    data.push(axle.track);
+}
+
+/// Left/right component IDs followed by track width in metres.
+pub(super) fn write_single(data: &mut Vec<f64>, axle: SingleAxle) {
+    write_pairs(
+        data,
+        [
+            axle.spindles,
+            axle.hubs,
+            axle.shafts,
+            axle.couplings,
+            axle.uprights,
+            axle.shocks,
+            axle.arms,
+            axle.hinges,
+            axle.kingpins,
+            axle.tierods,
+        ],
+    );
     data.push(axle.track);
 }

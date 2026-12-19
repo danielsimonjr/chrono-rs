@@ -7,7 +7,7 @@ use super::{
     double::write_double,
     driveline::save_ids,
     geometry::{DATA, INPUT},
-    independent::{write_multi, write_strut},
+    independent::{write_multi, write_single, write_strut},
     semi::write_semi,
     shafts::TRAIN,
     steering::{pitman_ids, rack_ids},
@@ -16,14 +16,15 @@ use super::{
 };
 use crate::{
     coupled::Couplings,
+    driveline::ShaftDriveline,
     math::{Frame, Quat, Vec3},
     physics::System,
     powertrain::Driveline,
     shaft::checkpoint::Train,
     wheel::FialaTire,
     wheeled::{
-        Axle, SimpleDrive, SimpleVehicleSpec, Steering, VehicleAssembly, VehicleDefinition,
-        VehicleSpec, WheelBrake,
+        Axle, ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec, Steering, VehicleAssembly,
+        VehicleDefinition, VehicleSpec, WheelBrake,
     },
 };
 use std::collections::BTreeMap;
@@ -69,6 +70,7 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
         Axle::Reduced(axle) => write_reduced(data, *axle),
         Axle::Rigid(axle) => write_rigid(data, axle),
         Axle::Semi(axle) => write_semi(data, *axle),
+        Axle::Single(axle) => write_single(data, *axle),
         Axle::Three(axle) => write_three(data, *axle),
         Axle::Strut(axle) => write_strut(data, *axle),
         Axle::Multi(axle) => write_multi(data, *axle),
@@ -142,6 +144,17 @@ fn install<L, B>(
     })
 }
 
+fn save_driveline(_: &mut Vec<f64>, line: ShaftDriveline) {
+    save_ids(Some(line));
+}
+
+fn write_brake(data: &mut Vec<f64>, brake: WheelBrake) {
+    match brake {
+        WheelBrake::Hub(id) => data.extend([id as f64, -1., -1.]),
+        WheelBrake::Shaft(b) => data.extend([b.shaft, b.clutch, b.coupling].map(|id| id as f64)),
+    }
+}
+
 /// DATA contains total body count, wheelbase, chassis, length-prefixed
 /// steering (rack, Pitman or rear chassis plus joint and actuator) and axle
 /// records, four wheels, four brakes, two anti-roll bars
@@ -180,9 +193,46 @@ pub extern "C" fn wheeled_add(
             spec.install(world, train, couplings, frame, speed, [fl, fr, rl, rr])
         },
         |data, id| data.push(id as f64),
-        |_, line| {
-            save_ids(Some(line));
+        save_driveline,
+    )
+}
+
+/// Shaft drive with brake triples (hub, -1, -1) or (shaft, clutch, coupling).
+/// As for wheeled_add, retrieve the shaft IDs using driveline_id.
+#[no_mangle]
+pub extern "C" fn wheeled_with_brakes_add(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    fl: f64,
+    fr: f64,
+    rl: f64,
+    rr: f64,
+    omit_contact: u32,
+) -> usize {
+    let Some(spec) = parse(
+        omit_contact,
+        ShaftVehicleSpec::from_json,
+        ShaftVehicleSpec::from_json_without_contact,
+    ) else {
+        return 0;
+    };
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    install(
+        4 * 3,
+        |world, train, couplings| {
+            spec.install(world, train, couplings, frame, speed, [fl, fr, rl, rr])
         },
+        write_brake,
+        save_driveline,
     )
 }
 
@@ -220,12 +270,7 @@ pub extern "C" fn simple_vehicle_add(
         |world, train, couplings| {
             spec.install(world, train, couplings, frame, speed, [fl, fr, rl, rr])
         },
-        |data, brake| match brake {
-            WheelBrake::Hub(id) => data.extend([id as f64, -1., -1.]),
-            WheelBrake::Shaft(b) => {
-                data.extend([b.shaft, b.clutch, b.coupling].map(|id| id as f64))
-            }
-        },
+        write_brake,
         |data, line| {
             let (fraction, ratios, biases) = line.model.parameters();
             data.extend(line.axles.map(|id| id as f64));

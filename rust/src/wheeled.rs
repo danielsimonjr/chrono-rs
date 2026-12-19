@@ -6,7 +6,8 @@ use crate::{
     antiroll::{AntirollBar, AntirollBarSpec},
     axle::{
         DoubleAxle, DoubleSpec, MultiLinkAxle, MultiLinkSpec, ReducedAxle, ReducedSpec, RigidAxle,
-        RigidAxleSpec, SemiAxle, SemiSpec, StrutAxle, StrutSpec, ThreeLinkAxle, ThreeLinkSpec,
+        RigidAxleSpec, SemiAxle, SemiSpec, SingleAxle, SingleSpec, StrutAxle, StrutSpec,
+        ThreeLinkAxle, ThreeLinkSpec,
     },
     brake::{BrakeSpec, ShaftBrake, SimpleBrakeSpec},
     chassis::{Chassis, ChassisSpec, ConnectorSpec},
@@ -24,7 +25,7 @@ mod json;
 mod simple;
 pub use simple::SimpleDrive;
 
-/// Brake configuration for an analytical driveline.
+/// Wheel brake configuration for a shaft or analytical driveline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BrakePart {
     Hub(SimpleBrakeSpec),
@@ -40,10 +41,14 @@ pub enum WheelBrake {
 
 /// A 2WD or 4WD shaft driveline with simple hub brakes.
 pub type VehicleSpec = VehicleDefinition<ShaftSpec, SimpleBrakeSpec>;
+/// A 2WD or 4WD shaft driveline with hub or shaft brakes at each corner.
+pub type ShaftVehicleSpec = VehicleDefinition<ShaftSpec, BrakePart>;
 /// A four-wheel torque split with either kind of wheel brake.
 pub type SimpleVehicleSpec = VehicleDefinition<Driveline, BrakePart>;
 /// Installed shaft-driven vehicle.
 pub type Vehicle = VehicleAssembly<ShaftDriveline, usize>;
+/// Installed shaft driveline with typed brake handles.
+pub type ShaftVehicle = VehicleAssembly<ShaftDriveline, WheelBrake>;
 /// Installed vehicle using [SimpleDrive::apply] for propulsion.
 pub type SimpleVehicle = VehicleAssembly<SimpleDrive, WheelBrake>;
 
@@ -64,6 +69,7 @@ pub enum SuspensionSpec {
     Reduced(Box<ReducedSpec>),
     Double(Box<DoubleSpec>),
     Strut(Box<StrutSpec>),
+    Single(Box<SingleSpec>),
     Multi(Box<MultiLinkSpec>),
     Three(Box<ThreeLinkSpec>),
     Semi(Box<SemiSpec>),
@@ -135,6 +141,7 @@ pub enum Axle {
     Reduced(Box<ReducedAxle>),
     Double(Box<DoubleAxle>),
     Strut(Box<StrutAxle>),
+    Single(Box<SingleAxle>),
     Multi(Box<MultiLinkAxle>),
     Three(Box<ThreeLinkAxle>),
     Semi(Box<SemiAxle>),
@@ -148,6 +155,7 @@ impl Axle {
             Self::Reduced(a) => Some(a.uprights),
             Self::Double(a) => Some(a.lower),
             Self::Strut(a) => Some(a.lower),
+            Self::Single(a) => Some(a.arms),
             Self::Multi(a) => Some(a.trailing),
             Self::Three(a) => Some(a.arms),
             Self::Semi(a) => Some(a.arms),
@@ -160,6 +168,7 @@ impl Axle {
             Self::Reduced(a) => a.spindles,
             Self::Double(a) => a.spindles,
             Self::Strut(a) => a.spindles,
+            Self::Single(a) => a.spindles,
             Self::Multi(a) => a.spindles,
             Self::Three(a) => a.spindles,
             Self::Semi(a) => a.spindles,
@@ -172,6 +181,7 @@ impl Axle {
             Self::Reduced(a) => a.hubs,
             Self::Double(a) => a.hubs,
             Self::Strut(a) => a.hubs,
+            Self::Single(a) => a.hubs,
             Self::Multi(a) => a.hubs,
             Self::Three(a) => a.hubs,
             Self::Semi(a) => a.hubs,
@@ -184,6 +194,7 @@ impl Axle {
             Self::Reduced(a) => a.shafts,
             Self::Double(a) => a.shafts,
             Self::Strut(a) => a.shafts,
+            Self::Single(a) => a.shafts,
             Self::Multi(a) => a.shafts,
             Self::Three(a) => a.shafts,
             Self::Semi(a) => a.shafts,
@@ -243,21 +254,13 @@ impl VehicleSpec {
         spin: [f64; 4],
         finish: impl FnOnce(Vehicle, &System, &mut Train, &mut Couplings) -> Option<T>,
     ) -> Option<T> {
-        if self.wheelbase <= 0. || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1]) {
-            return None;
-        }
         self.assemble(
             (world, train, couplings),
             frame,
             speed,
             spin,
-            |scene, shafts, links, body, axles| {
-                let driven: Vec<_> = self
-                    .driven
-                    .iter()
-                    .flat_map(|&i| axles[i].shafts())
-                    .collect();
-                let line = self.line.install(scene, shafts, links, body, &driven)?;
+            |scene, shafts, links, supports, axles| {
+                let line = self.install_line(scene, shafts, links, supports[0], axles)?;
                 let mut brakes = [0; 4];
                 for (i, axle) in axles.into_iter().enumerate() {
                     for (j, part) in self.axles[i].brakes.iter().enumerate() {
@@ -270,6 +273,86 @@ impl VehicleSpec {
                 Some((line, brakes))
             },
             finish,
+        )
+    }
+}
+
+impl<B> VehicleDefinition<ShaftSpec, B> {
+    fn install_line(
+        &self,
+        scene: &System,
+        shafts: &mut Train,
+        links: &mut Couplings,
+        body: usize,
+        axles: [&Axle; 2],
+    ) -> Option<ShaftDriveline> {
+        if self.wheelbase <= 0. || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1]) {
+            return None;
+        }
+        let driven: Vec<_> = self
+            .driven
+            .iter()
+            .flat_map(|&i| axles[i].shafts())
+            .collect();
+        self.line.install(scene, shafts, links, body, &driven)
+    }
+}
+
+impl<D> VehicleDefinition<D, BrakePart> {
+    fn install_brakes(
+        &self,
+        scene: &mut System,
+        shafts: &mut Train,
+        links: &mut Couplings,
+        supports: [usize; 2],
+        axles: [&Axle; 2],
+    ) -> Option<[WheelBrake; 4]> {
+        let mut brakes = [WheelBrake::Hub(0); 4];
+        for (i, axle) in axles.into_iter().enumerate() {
+            for (j, part) in self.axles[i].brakes.iter().enumerate() {
+                brakes[2 * i + j] = match part {
+                    BrakePart::Hub(b) if !b.tracked => {
+                        WheelBrake::Hub(b.install(scene, axle.hubs()[j], false)?)
+                    }
+                    // These suspensions use ChBrakeShafts' chassis fallback.
+                    BrakePart::Shaft(b) if !b.tracked => WheelBrake::Shaft(b.install(
+                        scene,
+                        shafts,
+                        links,
+                        supports[i],
+                        axle.shafts()[j],
+                    )?),
+                    _ => return None,
+                };
+            }
+        }
+        Some(brakes)
+    }
+}
+
+impl ShaftVehicleSpec {
+    /// Install a shaft driveline and the brake model declared for each wheel.
+    /// Brake shafts react against the chassis that supports their axle.
+    pub fn install(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        frame: Frame,
+        speed: f64,
+        spin: [f64; 4],
+    ) -> Option<ShaftVehicle> {
+        self.assemble(
+            (world, train, couplings),
+            frame,
+            speed,
+            spin,
+            |scene, shafts, links, supports, axles| {
+                let line = self.install_line(scene, shafts, links, supports[0], axles)?;
+                let brakes = self.install_brakes(scene, shafts, links, supports, axles)?;
+                Some((line, brakes))
+            },
+            |car, _, _, _| Some(car),
         )
     }
 }
@@ -297,32 +380,14 @@ impl SimpleVehicleSpec {
             frame,
             speed,
             spin,
-            |scene, shafts, links, body, axles| {
+            |scene, shafts, links, supports, axles| {
                 let [fl, fr] = axles[0].shafts();
                 let [rl, rr] = axles[1].shafts();
                 let line = SimpleDrive {
                     model: self.line,
                     axles: [fl, fr, rl, rr],
                 };
-                let mut brakes = [WheelBrake::Hub(0); 4];
-                for (i, axle) in axles.into_iter().enumerate() {
-                    for (j, part) in self.axles[i].brakes.iter().enumerate() {
-                        brakes[2 * i + j] = match part {
-                            BrakePart::Hub(b) if !b.tracked => {
-                                WheelBrake::Hub(b.install(scene, axle.hubs()[j], false)?)
-                            }
-                            // These suspensions use ChBrakeShafts' chassis fallback.
-                            BrakePart::Shaft(b) if !b.tracked => WheelBrake::Shaft(b.install(
-                                scene,
-                                shafts,
-                                links,
-                                body,
-                                axle.shafts()[j],
-                            )?),
-                            _ => return None,
-                        };
-                    }
-                }
+                let brakes = self.install_brakes(scene, shafts, links, supports, axles)?;
                 Some((line, brakes))
             },
             |car, _, _, _| Some(car),
@@ -343,7 +408,7 @@ impl<D, B> VehicleDefinition<D, B> {
             &mut System,
             &mut Train,
             &mut Couplings,
-            usize,
+            [usize; 2],
             [&Axle; 2],
         ) -> Option<(L, [H; 4])>,
         finish: impl FnOnce(VehicleAssembly<L, H>, &System, &mut Train, &mut Couplings) -> Option<T>,
@@ -455,6 +520,15 @@ impl<D, B> VehicleDefinition<D, B> {
                     rates,
                     link,
                 )?)),
+                SuspensionSpec::Single(s) => Axle::Single(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                    link,
+                )?)),
                 SuspensionSpec::Multi(s) => Axle::Multi(Box::new(s.install(
                     &mut scene,
                     &mut shafts,
@@ -470,7 +544,8 @@ impl<D, B> VehicleDefinition<D, B> {
         let front = install_axle(0, [spin[0], spin[1]], tie_rod)?;
         let rear = install_axle(1, [spin[2], spin[3]], None)?;
         let axles = [&front, &rear];
-        let (line, brakes) = drive(&mut scene, &mut shafts, &mut links, body, axles)?;
+        let supports = [body, rear_chassis.unwrap_or(chassis).body];
+        let (line, brakes) = drive(&mut scene, &mut shafts, &mut links, supports, axles)?;
         let mut wheels = [0; 4];
         let mut bars = [None; 2];
         for (i, axle) in axles.into_iter().enumerate() {

@@ -1,12 +1,13 @@
 //! Two-axle WheeledVehicle manifests with front or articulated steering.
 use super::{
-    AxleSpec, BrakePart, SimpleVehicleSpec, SteeringSpec, SuspensionSpec, VehicleDefinition,
-    VehicleSpec,
+    AxleSpec, BrakePart, ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec,
+    VehicleDefinition, VehicleSpec,
 };
 use crate::{
     antiroll::AntirollBarSpec,
     axle::{
-        DoubleSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec, StrutSpec, ThreeLinkSpec,
+        DoubleSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec, SingleSpec, StrutSpec,
+        ThreeLinkSpec,
     },
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::{ChassisSpec, ConnectorSpec},
@@ -109,6 +110,9 @@ impl SuspensionSpec {
             ("Suspension", "MacPhersonStrut") => {
                 Self::Strut(Box::new(StrutSpec::from_object(&part)?))
             }
+            ("Suspension", "SingleWishbone") => {
+                Self::Single(Box::new(SingleSpec::from_object(&part)?))
+            }
             ("Suspension", "MultiLink") => {
                 Self::Multi(Box::new(MultiLinkSpec::from_object(&part)?))
             }
@@ -198,21 +202,40 @@ impl VehicleSpec {
     /// Resolve every input file by its exact key in the supplied map. No
     /// filesystem access or path normalization is performed. Tires are separate.
     pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
-        Self::parse(text, parts, false)
+        Self::shaft_manifest(text, parts, false, hub_brake)
     }
 
     /// Explicitly omit chassis collision geometry when loading the vehicle.
     /// Tire contact with the road is independent of this setting.
     pub fn from_json_without_contact(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
-        Self::parse(text, parts, true)
+        Self::shaft_manifest(text, parts, true, hub_brake)
+    }
+}
+
+impl ShaftVehicleSpec {
+    /// Load a shaft driveline with a simple hub or shaft brake per wheel.
+    pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::shaft_manifest(text, parts, false, brake_part)
     }
 
-    fn parse(text: &str, parts: &BTreeMap<&str, &str>, omit_contact: bool) -> Option<Self> {
+    /// Omit chassis contact geometry while retaining wheel contact.
+    pub fn from_json_without_contact(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::shaft_manifest(text, parts, true, brake_part)
+    }
+}
+
+impl<B> VehicleDefinition<ShaftSpec, B> {
+    fn shaft_manifest(
+        text: &str,
+        parts: &BTreeMap<&str, &str>,
+        omit_contact: bool,
+        brake: fn(&str) -> Option<B>,
+    ) -> Option<Self> {
         Self::manifest(
             text,
             parts,
             omit_contact,
-            hub_brake,
+            brake,
             |file| {
                 let line = ShaftSpec::from_json(file)?;
                 Some((line, line.wheel_count()))

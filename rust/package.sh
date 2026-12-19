@@ -44,6 +44,14 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneRear.json \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json \
+    data/vehicle/gator/json/Gator_Vehicle.json \
+    data/vehicle/gator/json/Gator_Chassis.json \
+    data/vehicle/gator/json/Gator_SingleWishboneFront.json \
+    data/vehicle/gator/json/Gator_RigidSuspensionRear.json \
+    data/vehicle/gator/json/Gator_Wheel.json \
+    data/vehicle/gator/json/Gator_BrakeShafts.json \
+    data/vehicle/gator/json/Gator_RackPinion.json \
+    data/vehicle/gator/json/Gator_Driveline2WD.json \
     data/vehicle/generic/suspension/MacPhersonStrut.json \
     data/vehicle/generic/suspension/MultiLink.json \
     data/vehicle/generic/steering/PitmanArm.json \
