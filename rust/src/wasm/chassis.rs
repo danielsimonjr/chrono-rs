@@ -15,6 +15,17 @@ fn frame_values(frame: Frame) -> [f64; 7] {
     [p.x, p.y, p.z, q.w, q.x, q.y, q.z]
 }
 
+pub(super) fn write_chassis(data: &mut Vec<f64>, chassis: Chassis) {
+    data.push(chassis.body as f64);
+    data.extend(frame_values(chassis.reference));
+    data.push(f64::from(chassis.driver.is_some()));
+    data.extend(chassis.driver.map_or([0.; 7], frame_values));
+    data.push(f64::from(chassis.front.is_some()));
+    for point in [chassis.front.unwrap_or(Vec3::ZERO), chassis.rear] {
+        data.extend([point.x, point.y, point.z]);
+    }
+}
+
 fn install<const N: usize>(
     build: impl FnOnce(&mut System) -> Option<(Chassis, [f64; N])>,
 ) -> usize {
@@ -28,14 +39,7 @@ fn install<const N: usize>(
         let Some((chassis, extra)) = WORLD.with_borrow_mut(build) else {
             return 0;
         };
-        data.push(chassis.body as f64);
-        data.extend(frame_values(chassis.reference));
-        data.push(f64::from(chassis.driver.is_some()));
-        data.extend(chassis.driver.map_or([0.; 7], frame_values));
-        data.push(f64::from(chassis.front.is_some()));
-        for point in [chassis.front.unwrap_or(Vec3::ZERO), chassis.rear] {
-            data.extend([point.x, point.y, point.z]);
-        }
+        write_chassis(data, chassis);
         data.extend(extra);
         debug_assert_eq!(data.len(), size);
         data.len()

@@ -18,6 +18,9 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/articulated_chassis/ACV_FrontChassis.json \
     data/vehicle/articulated_chassis/ACV_RearChassis.json \
     data/vehicle/articulated_chassis/ACV_Connector.json \
+    data/vehicle/hmmwv/vehicle/HMMWV_Vehicle_4WD.json \
+    data/vehicle/hmmwv/driveline/HMMWV_Driveline4WD.json \
+    data/vehicle/hmmwv/brake/HMMWV_BrakeSimple_Rear.json \
     data/vehicle/hmmwv/chassis/HMMWV_Chassis.json \
     data/vehicle/hmmwv/steering/HMMWV_PitmanArm.json \
     data/vehicle/hmmwv/steering/HMMWV_RackPinion.json \

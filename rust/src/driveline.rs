@@ -49,18 +49,18 @@ impl Driveline4WD {
         axles: [usize; 4],
     ) -> Option<Self> {
         let ids = ShaftDriveline::hmmwv(world, train, couplings, chassis, &axles)?;
-        // Preserve the fixed-size 4WD API and its original checkpoint order.
+        Self::from_ids(&ids)
+    }
+
+    // Preserve the fixed-size 4WD API and its original checkpoint order.
+    pub(crate) fn from_ids(ids: &ShaftDriveline) -> Option<Self> {
         Some(Self {
             drive: ids.drive,
-            branches: [ids.branches[0], ids.branches[1]],
-            carriers: [ids.carriers[0], ids.carriers[1]],
-            differentials: [
-                ids.differentials[0],
-                ids.differentials[1],
-                ids.differentials[2],
-            ],
-            locks: [ids.locks[0], ids.locks[1], ids.locks[2]],
-            gears: [ids.gears[0], ids.gears[1]],
+            branches: ids.branches.as_slice().try_into().ok()?,
+            carriers: ids.carriers.as_slice().try_into().ok()?,
+            differentials: ids.differentials.as_slice().try_into().ok()?,
+            locks: ids.locks.as_slice().try_into().ok()?,
+            gears: ids.gears.as_slice().try_into().ok()?,
         })
     }
 }

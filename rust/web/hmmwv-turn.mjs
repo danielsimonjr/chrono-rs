@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "./chrono.mjs";
 
-export async function runTurn(full) {
+export async function runTurn(install) {
     const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
     const system = await createShaftCoupledSystem(bytes, [0, 0, -9.81]);
     const { world, train } = system;
@@ -11,9 +11,8 @@ export async function runTurn(full) {
 
     // Both models start with spindle centers 440 mm above the road.
     const speed = 4.5;
-    const car = full ? system.addHmmwvFull({ speed }) : system.addHmmwvReduced({
-        position: [0, 0, 0.44 - 1.039 * 0.0254 + 0.026], speed,
-    });
+    const car = install(system, speed);
+    const full = car.pitman !== undefined;
     const { chassis, front, rear, wheels, brakes, power } = car;
     const { actuator } = full ? car.pitman : car.rack;
     const shafts = [...front.shafts, ...rear.shafts];

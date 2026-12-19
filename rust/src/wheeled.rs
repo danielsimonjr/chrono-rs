@@ -1,0 +1,269 @@
+//! Assemble two-axle vehicles from Chrono WheeledVehicle manifests.
+//!
+//! Callers provide the parts by their exact names. The library never opens
+//! paths from a manifest. The tire and powertrain are chosen separately.
+use crate::{
+    axle::{DoubleAxle, DoubleSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec},
+    brake::SimpleBrakeSpec,
+    chassis::{Chassis, ChassisSpec},
+    coupled::Couplings,
+    driveline::{ShaftDriveline, ShaftSpec},
+    math::{Frame, Quat, Vec3},
+    physics::System,
+    shaft::checkpoint::Train,
+    steering::{PitmanArm, PitmanSpec, Rack, RackSpec},
+    wheel::{FialaTire, WheelSpec},
+};
+
+mod json;
+
+#[derive(Clone, Debug)]
+pub enum SteeringSpec {
+    Rack(RackSpec),
+    Pitman(Box<PitmanSpec>),
+}
+
+#[derive(Clone, Debug)]
+pub enum SuspensionSpec {
+    Rigid(RigidAxleSpec),
+    Reduced(Box<ReducedSpec>),
+    Double(Box<DoubleSpec>),
+}
+
+/// The suspension origin is in the vehicle reference frame. Wheel and
+/// brake pairs are left first.
+#[derive(Clone, Debug)]
+pub struct AxleSpec {
+    pub suspension: SuspensionSpec,
+    pub location: Vec3,
+    pub wheels: [WheelSpec; 2],
+    pub brakes: [SimpleBrakeSpec; 2],
+}
+
+/// A free chassis with front steering, two axles, and a shaft driveline.
+#[derive(Clone, Debug)]
+pub struct VehicleSpec {
+    pub chassis: ChassisSpec,
+    pub steering: SteeringSpec,
+    /// Steering mount in the vehicle reference frame.
+    pub mount: Frame,
+    pub axles: [AxleSpec; 2],
+    pub line: ShaftSpec,
+    /// Axle indices in driveline order. Front is 0, rear is 1.
+    pub driven: Vec<usize>,
+    /// Optional tire model for all four wheels. Defaults to bare rims.
+    pub tire: Option<FialaTire>,
+    /// Declared wheelbase in metres.
+    pub wheelbase: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Steering {
+    Rack(Rack),
+    Pitman(PitmanArm),
+}
+
+impl Steering {
+    pub fn link(self) -> usize {
+        match self {
+            Self::Rack(r) => r.link,
+            Self::Pitman(p) => p.link,
+        }
+    }
+
+    /// ID for [crate::steering::set_steering].
+    pub fn actuator(self) -> usize {
+        match self {
+            Self::Rack(r) => r.actuator,
+            Self::Pitman(p) => p.actuator,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Axle {
+    Rigid(RigidAxle),
+    Reduced(Box<ReducedAxle>),
+    Double(Box<DoubleAxle>),
+}
+
+impl Axle {
+    pub fn spindles(&self) -> [usize; 2] {
+        match self {
+            Self::Rigid(a) => a.spindles,
+            Self::Reduced(a) => a.spindles,
+            Self::Double(a) => a.spindles,
+        }
+    }
+
+    pub fn hubs(&self) -> [usize; 2] {
+        match self {
+            Self::Rigid(a) => a.hubs,
+            Self::Reduced(a) => a.hubs,
+            Self::Double(a) => a.hubs,
+        }
+    }
+
+    pub fn shafts(&self) -> [usize; 2] {
+        match self {
+            Self::Rigid(a) => a.shafts,
+            Self::Reduced(a) => a.shafts,
+            Self::Double(a) => a.shafts,
+        }
+    }
+}
+
+/// Keep these component IDs with the coupled checkpoint. Four-element
+/// arrays are ordered front left, front right, rear left, rear right.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vehicle {
+    pub chassis: Chassis,
+    pub steering: Steering,
+    pub front: Axle,
+    pub rear: Axle,
+    pub wheels: [usize; 4],
+    pub brakes: [usize; 4],
+    pub line: ShaftDriveline,
+    pub driven: Vec<usize>,
+    pub wheelbase: f64,
+}
+
+impl VehicleSpec {
+    /// Place the vehicle reference frame in the world. Set the forward
+    /// speed in m/s and the four spindle speeds in rad/s. To add an engine
+    /// and transmission, use the resulting chassis body and line.drive.
+    /// If any part fails, all three systems are unchanged.
+    pub fn install(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        frame: Frame,
+        speed: f64,
+        spin: [f64; 4],
+    ) -> Option<Vehicle> {
+        self.install_with(
+            (world, train, couplings),
+            frame,
+            speed,
+            spin,
+            |car, _, _, _| Some(car),
+        )
+    }
+
+    // Vehicle-specific constructors can add the powertrain and extract typed
+    // component IDs before committing the assembly, without another world copy.
+    pub(crate) fn install_with<T>(
+        &self,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        spin: [f64; 4],
+        finish: impl FnOnce(Vehicle, &System, &mut Train, &mut Couplings) -> Option<T>,
+    ) -> Option<T> {
+        if !self.wheelbase.is_finite()
+            || self.wheelbase <= 0.
+            || self.chassis.driver.is_none()
+            || !self.mount.rotation.is_finite()
+            || self.mount.rotation.norm() < f64::MIN_POSITIVE
+            || !matches!(self.driven.as_slice(), [0] | [1] | [0, 1])
+            || !spin.iter().all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let mut scene = world.clone();
+        let mut shafts = train.clone();
+        let mut links = couplings.clone();
+        let chassis = self.chassis.install(&mut scene, frame, speed, false)?;
+        // The suspension constructors use chassis-local directions. Reject a
+        // principal frame rotated away from the declared vehicle axes.
+        if chassis.reference.rotation != Quat::IDENTITY {
+            return None;
+        }
+        let body = chassis.body;
+        let mount = chassis.reference * Frame::new(self.mount.position, self.mount.rotation);
+        let steering = match &self.steering {
+            SteeringSpec::Rack(s) => Steering::Rack(s.install(&mut scene, body, mount)?),
+            SteeringSpec::Pitman(s) => Steering::Pitman(s.install(&mut scene, body, mount)?),
+        };
+        let mut install_axle = |index: usize, rates, link| {
+            let spec = &self.axles[index];
+            let origin = chassis.reference.transform_point(spec.location);
+            Some(match &spec.suspension {
+                SuspensionSpec::Rigid(s) if index == 1 => Axle::Rigid(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                )?),
+                SuspensionSpec::Rigid(_) => return None,
+                SuspensionSpec::Reduced(s) => Axle::Reduced(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                    link,
+                )?)),
+                SuspensionSpec::Double(s) => Axle::Double(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                    link,
+                )?)),
+            })
+        };
+        let front = install_axle(0, [spin[0], spin[1]], Some(steering.link()))?;
+        let rear = install_axle(1, [spin[2], spin[3]], None)?;
+        let axles = [&front, &rear];
+        let driven: Vec<_> = self
+            .driven
+            .iter()
+            .flat_map(|&i| axles[i].shafts())
+            .collect();
+        let line = self
+            .line
+            .install(&scene, &mut shafts, &mut links, body, &driven)?;
+        let mut wheels = [0; 4];
+        let mut brakes = [0; 4];
+        for (i, axle) in axles.into_iter().enumerate() {
+            let parts = &self.axles[i];
+            for side in 0..2 {
+                let corner = 2 * i + side;
+                let brake = parts.brakes[side];
+                if brake.tracked {
+                    return None;
+                }
+                brakes[corner] = brake.install(&mut scene, axle.hubs()[side], false)?;
+                wheels[corner] = scene.add_wheel(
+                    axle.spindles()[side],
+                    parts.wheels[side],
+                    0.,
+                    self.tire.clone(),
+                )?;
+            }
+        }
+        let vehicle = Vehicle {
+            chassis,
+            steering,
+            front,
+            rear,
+            wheels,
+            brakes,
+            line,
+            driven: self.driven.clone(),
+            wheelbase: self.wheelbase,
+        };
+        let result = finish(vehicle, &scene, &mut shafts, &mut links)?;
+        *world = scene;
+        *train = shafts;
+        *couplings = links;
+        Some(result)
+    }
+}

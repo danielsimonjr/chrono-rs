@@ -214,6 +214,7 @@ mod shafts;
 mod steering;
 mod urdf;
 mod wheel;
+mod wheeled;
 
 #[no_mangle]
 pub extern "C" fn set_solver(bb: bool) {

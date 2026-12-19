@@ -140,6 +140,19 @@ function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
     return { noise, points, clusters };
 }
 
+function vehicleRotation(rotation) {
+    check(rotation?.length === 4);
+    const q = Array.from(rotation);
+    check(q.length === 4 && q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    return q;
+}
+
+function chassisHandles(data) {
+    const frame = i => ({ position: data.slice(i, i + 3), rotation: data.slice(i + 3, i + 7) });
+    return { body: data[0], reference: frame(1), driver: data[8] ? frame(9) : null,
+        front: data[16] ? data.slice(17, 20) : null, rear: data.slice(20, 23) };
+}
+
 function rackHandles([link, guide, actuator]) {
     return { link, guide, actuator };
 }
@@ -205,18 +218,6 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const query = (i, kind, v = [0, 0, 0]) =>
         Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
-    function chassisRotation(rotation) {
-        check(rotation?.length === 4);
-        const q = Array.from(rotation);
-        check(q.length === 4 && q.every(Number.isFinite) && Math.hypot(...q) > 0);
-        return q;
-    }
-    function readChassis(data) {
-        counts.bodies++;
-        const frame = i => ({ position: data.slice(i, i + 3), rotation: data.slice(i + 3, i + 7) });
-        return { body: data[0], reference: frame(1), driver: data[8] ? frame(9) : null,
-            front: data[16] ? data.slice(17, 20) : null, rear: data.slice(20, 23) };
-    }
     function installSteering(chassis, json, location, rotation, pitman) {
         id(chassis);
         const point = vector(location);
@@ -253,19 +254,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const { position = [0, 0, 0], rotation = [1, 0, 0, 0], speed = 0,
                 fixed = false, omitContact = false } = options;
             const p = vector(position);
-            const q = chassisRotation(rotation);
+            const q = vehicleRotation(rotation);
             check(Number.isFinite(speed) && typeof fixed === "boolean" && typeof omitContact === "boolean");
             check(!fixed || speed === 0);
             writeText(wasm, json);
             const size = wasm.chassis_add(...p, ...q, speed, fixed, omitContact);
             check(size === 23);
-            return readChassis(Array.from(geometryResult(wasm, size)));
+            counts.bodies++;
+            return chassisHandles(Array.from(geometryResult(wasm, size)));
         },
         // Align the rear chassis front connector with the parent's rear connector.
         addRearChassis(parent, rearJSON, connectorJSON) {
             const body = id(parent?.body);
             const p = vector(parent.reference?.position);
-            const q = chassisRotation(parent.reference.rotation);
+            const q = vehicleRotation(parent.reference.rotation);
             const rear = vector(parent.rear);
             check([rearJSON, connectorJSON].every(text => typeof text === "string" && text.length > 0));
             const encoder = new TextEncoder();
@@ -274,7 +276,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const size = wasm.rear_chassis_add(body, ...p, ...q, ...rear, part.length);
             check(size === 25);
             const data = Array.from(geometryResult(wasm, size));
-            return { chassis: readChassis(data), joint: data[23], actuator: data[24] < 0 ? null : data[24] };
+            counts.bodies++;
+            return { chassis: chassisHandles(data), joint: data[23], actuator: data[24] < 0 ? null : data[24] };
         },
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box, capsule } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
@@ -1957,18 +1960,19 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
             transmission, clutch: clutch < 0 ? null : clutch, coupling };
     }
-    function installHmmwv(options, full) {
+    function vehicleMotion(options, height = 0, rolling = false) {
         check(options && typeof options === "object" && !Array.isArray(options));
-        const { position = [0, 0, full ? 0.466 : 0.44], rotation = [1, 0, 0, 0], speed = 0 } = options;
+        const { position = [0, 0, height], rotation = [1, 0, 0, 0], speed = 0 } = options;
         check(Number.isFinite(speed));
-        const { spin = Array(4).fill(speed / 0.44) } = options;
-        check(rotation?.length === 4 && spin?.length === 4);
-        const q = Array.from(rotation);
+        const { spin = Array(4).fill(rolling ? speed / 0.44 : 0) } = options;
+        check(spin?.length === 4);
         const rates = Array.from(spin);
-        check(q.length === 4 && q.every(Number.isFinite) && Math.hypot(...q) > 0);
         check(rates.length === 4 && rates.every(Number.isFinite));
+        return [...vector(position), ...vehicleRotation(rotation), speed, ...rates];
+    }
+    function installHmmwv(options, full) {
         const install = full ? wasm.hmmwv_full_add : wasm.hmmwv_reduced_add;
-        const size = install(...vector(position), ...q, speed, ...rates);
+        const size = install(...vehicleMotion(options, full ? 0.466 : 0.44, true));
         check(size === (full ? 114 : 79));
         const data = Array.from(geometryResult(wasm, size));
         const chassis = data[0];
@@ -2065,6 +2069,41 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addDoubleWishbone(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "double", steering);
+        },
+        // Resolve each manifest filename against the supplied JSON texts, without any file I/O.
+        addWheeledVehicle(manifestJson, parts, options = {}) {
+            const motion = vehicleMotion(options);
+            const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+            check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
+            const { tire } = options;
+            check(tire === undefined || validText(tire));
+            const fields = [manifestJson, tire ?? ""];
+            for (const [name, text] of Object.entries(parts)) {
+                check(validText(name) && validText(text));
+                fields.push(name, text);
+            }
+            writeText(wasm, fields.join("\0"));
+            const data = Array.from(geometryResult(wasm, wasm.wheeled_add(...motion)));
+            counts.bodies = data[0];
+            const line = readDriveline();
+            const wheelbase = data[1];
+            const chassis = chassisHandles(data.slice(2, 25));
+            // Steering and axle records are length-prefixed to support mixed suspension types.
+            let offset = 25;
+            function take(count) {
+                const start = offset;
+                offset += count;
+                return data.slice(start, offset);
+            }
+            const record = () => take(data[offset++]);
+            const ids = record();
+            const steering = ids.length === 3 ? rackHandles(ids) : pitmanHandles(ids);
+            const front = axleHandles(record());
+            const rear = axleHandles(record());
+            const wheels = take(4);
+            const brakes = take(4);
+            const driven = data.slice(offset);
+            return { chassis, steering, front, rear, wheels, brakes, line, wheelbase, driven };
         },
         // Four wheel spins in rad/s, front left/right then rear left/right.
         addHmmwvReduced(options = {}) { return installHmmwv(options, false); },

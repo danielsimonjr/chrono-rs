@@ -1,7 +1,7 @@
 // Run against the source tree so every supported vehicle definition is checked.
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createShaftCoupledSystem, createSystem } from "../web/chrono.mjs";
 
 const wasm = await WebAssembly.compile(await readFile(
@@ -68,6 +68,75 @@ for (const { file, text, template } of chassisFiles) {
     }
 }
 assert.ok(contactCount >= 5);
+
+const manifests = [
+    ...["", "_4WD", "_balanced", "_bushings", "_mapShock"].map(s => `hmmwv/vehicle/HMMWV_Vehicle${s}.json`),
+    ...["DoubleWishbones", "RigidPinnedAxle", "RigidSuspension"].map(s => `generic/vehicle/Vehicle_${s}.json`),
+    "fmi/wheeled_vehicle/Vehicle.json", "fmi/wheeled_vehicle_ptrain/Vehicle.json",
+    "Nissan_Patrol/json/suv_Vehicle.json", "audi/json/audi_Vehicle.json", "sedan/vehicle/Sedan_Vehicle.json",
+];
+for (const file of manifests) {
+    const text = await readFile(join(root, file), "utf8");
+    const spec = JSON.parse(text.replace(/\/\/.*$/gm, ""));
+    // The FMI catalogs live beside their manifests. Keep keys exactly as written.
+    const folder = file.startsWith("fmi/") ? join(root, dirname(file)) : root;
+    const parts = Object.create(null);
+    for (const part of [spec.Chassis, ...spec.Axles, ...spec["Steering Subsystems"], spec.Driveline]) {
+        for (const [key, name] of Object.entries(part)) {
+            if (key.endsWith("Input File")) parts[name] ??= await readFile(join(folder, name), "utf8");
+        }
+    }
+    const sim = await createShaftCoupledSystem(wasm);
+    const { world, train } = sim;
+    world.setJointSolver("bb");
+    world.addBody({ fixed: true });
+    train.addShaft({ inertia: 1 });
+    const options = {};
+    if (file === manifests[0]) {
+        const before = sim.checkpoint();
+        const missing = { ...parts };
+        delete missing[spec.Chassis["Input File"]];
+        for (const args of [[text, missing], [text, Object.create(parts)], ["{}", parts],
+            [text, { ...parts, "bad\0name": "{}" }], [text, parts, { spin: [0, 0, 0, NaN] }],
+            [text, parts, { tire: "{}" }], [text, parts, { rotation: [0, 0, 0, 0] }]]) {
+            assert.throws(() => sim.addWheeledVehicle(...args), RangeError);
+            assert.deepEqual(sim.checkpoint(), before);
+        }
+        options.position = [2, 3, 0.466];
+        options.rotation = [Math.SQRT1_2, 0, 0, Math.SQRT1_2];
+        options.speed = 1;
+        options.spin = [1, 2, 3, 4];
+        options.tire = await readFile(join(root, "hmmwv/tire/HMMWV_FialaTire.json"), "utf8");
+    }
+    const model = sim.addWheeledVehicle(text, parts, options);
+    const { chassis, steering, front, rear, wheels, brakes, line, wheelbase, driven } = model;
+    assert.equal(chassis.body, 1, file);
+    assert.ok(Math.abs(world.state(chassis.body).velocity[1] - (options.speed ?? 0)) < 1e-9, file);
+    assert.deepEqual(driven, spec.Driveline["Suspension Indexes"], file);
+    assert.equal(wheelbase, spec.Wheelbase, file);
+    assert.equal(line.gears.length, driven.length, file);
+    assert.equal(new Set(wheels).size, 4, file);
+    assert.equal(new Set(brakes).size, 4, file);
+    assert.ok(Number.isFinite(train.state(line.drive).speed), file);
+    assert.equal(world.steeringState(steering.actuator).input, 0, file);
+    for (const [i, id] of wheels.entries()) {
+        const axle = i < 2 ? front : rear;
+        const state = world.wheelState(id);
+        const expected = options.spin?.[i] ?? 0;
+        assert.ok(Math.abs(state.omega - expected) < 1e-9, file);
+        assert.ok(Math.abs(train.state(axle.shafts[i % 2]).speed + expected) < 1e-9, file);
+        assert.equal(world.brakeState(brakes[i]).modulation, 0, file);
+        assert.equal(state.depth > 0, !!options.tire, file);
+    }
+    const replay = await createShaftCoupledSystem(wasm);
+    replay.restore(sim.checkpoint());
+    for (const system of [sim, replay]) {
+        system.train.setTorque(line.drive, 10);
+        system.step(0.0001);
+        assert.equal(system.spindleTorques(line).length, 2 * driven.length, file);
+    }
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint(), file);
+}
 
 // These combinations test assembly and deterministic restore, independent of
 // which engine and transmission a particular vehicle uses in service.
@@ -213,7 +282,7 @@ for (const tire of tires) {
         assert.ok(world.state(spindle).velocity[2] > 0);
     }
 }
-console.log("Checked", chassisFiles.length, "chassis,", engines.length * transmissions.length, "shaft powertrain combinations,",
+console.log("Checked", manifests.length, "vehicle manifests,", chassisFiles.length, "chassis,", engines.length * transmissions.length, "shaft powertrain combinations,",
     brakes.length, "brakes,", suspensions.length, "rigid suspensions,", racks.length, "steering racks,",
     pitmanArms.length, "Pitman arms,", wishbones.length, "reduced and",
     doubleWishbones.length, "full double wishbone suspensions and",

@@ -2,17 +2,18 @@
 //! transmission, simple hub brakes and Fiala tires. Use the coupled solver
 //! to advance either vehicle.
 use crate::{
-    axle::{DoubleAxle, DoubleSpec, ReducedAxle, ReducedSpec},
+    axle::{DoubleAxle, ReducedAxle, ReducedSpec},
     brake::SimpleBrakeSpec,
-    chassis::{Chassis, ChassisSpec},
+    chassis::ChassisSpec,
     coupled::Couplings,
-    driveline::Driveline4WD,
+    driveline::{Driveline4WD, ShaftSpec},
     math::{Frame, Quat, Vec3},
     physics::System,
     powertrain::{ShaftPowertrain, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
-    steering::{PitmanArm, PitmanSpec, Rack, RackSpec},
+    steering::{PitmanArm, Rack, RackSpec},
     wheel::{FialaTire, WheelSpec},
+    wheeled::{Axle, AxleSpec, Steering, SteeringSpec, SuspensionSpec, Vehicle, VehicleSpec},
 };
 
 // Embed the same part files for both the native and browser targets.
@@ -53,61 +54,60 @@ impl HmmwvReduced {
         speed: f64,
         spin: [f64; 4],
     ) -> Option<Self> {
-        let mut scene = world.clone();
-        let mut shafts = train.clone();
-        let mut links = couplings.clone();
-        let mount_frame = install_chassis(&mut scene, frame, speed, spin)?;
-        let chassis = mount_frame.body;
-        let reference = mount_frame.reference;
-        // Convert the original mounts in inches to chassis COM coordinates.
-        let mount = |x, z| reference.transform_point(0.0254 * Vec3::new(x, 0., z));
-        let rack = RackSpec::from_json(part!("steering/HMMWV_RackPinion"))?.install(
-            &mut scene,
-            chassis,
-            Frame::new(mount(56.735, 3.174), Quat::IDENTITY),
-        )?;
-        let front = ReducedSpec::from_json(part!("suspension/HMMWV_DoubleWishboneReducedFront"))?
-            .install(
-            &mut scene,
-            &mut shafts,
-            &mut links,
-            chassis,
-            mount(66.59, 1.039),
-            [spin[0], spin[1]],
-            Some(rack.link),
-        )?;
-        let rear = ReducedSpec::from_json(part!("suspension/HMMWV_DoubleWishboneReducedRear"))?
-            .install(
-                &mut scene,
-                &mut shafts,
-                &mut links,
-                chassis,
-                mount(-66.4, 1.039),
-                [spin[2], spin[3]],
-                None,
-            )?;
-        let gear = running_gear(
-            &mut scene,
-            &mut shafts,
-            &mut links,
-            chassis,
-            [front.shafts, rear.shafts],
-            [front.hubs, rear.hubs],
-            [front.spindles, rear.spindles],
-        )?;
-        *world = scene;
-        *train = shafts;
-        *couplings = links;
-        Some(Self {
-            chassis,
-            rack,
-            front,
-            rear,
-            wheels: gear.wheels,
-            brakes: gear.brakes,
-            line: gear.line,
-            power: gear.power,
-        })
+        let mount = |x, z| 0.0254 * Vec3::new(x, 0., z);
+        let wheels = [WheelSpec::from_json(part!("wheel/HMMWV_Wheel"))?; 2];
+        let spec = VehicleSpec {
+            chassis: ChassisSpec::from_json(part!("chassis/HMMWV_Chassis"))?,
+            steering: SteeringSpec::Rack(RackSpec::from_json(part!("steering/HMMWV_RackPinion"))?),
+            mount: Frame::new(mount(56.735, 3.174), Quat::IDENTITY),
+            axles: [
+                AxleSpec {
+                    suspension: SuspensionSpec::Reduced(Box::new(ReducedSpec::from_json(part!(
+                        "suspension/HMMWV_DoubleWishboneReducedFront"
+                    ))?)),
+                    location: mount(66.59, 1.039),
+                    wheels,
+                    brakes: [SimpleBrakeSpec::from_json(part!("brake/HMMWV_BrakeSimple_Front"))?;
+                        2],
+                },
+                AxleSpec {
+                    suspension: SuspensionSpec::Reduced(Box::new(ReducedSpec::from_json(part!(
+                        "suspension/HMMWV_DoubleWishboneReducedRear"
+                    ))?)),
+                    location: mount(-66.4, 1.039),
+                    wheels,
+                    brakes: [SimpleBrakeSpec::from_json(part!("brake/HMMWV_BrakeSimple_Rear"))?; 2],
+                },
+            ],
+            line: ShaftSpec::from_json(part!("driveline/HMMWV_Driveline4WD"))?,
+            driven: vec![0, 1],
+            tire: Some(FialaTire::from_json(part!("tire/HMMWV_FialaTire"))?),
+            wheelbase: 3.378,
+        };
+        spec.install_with(
+            (world, train, couplings),
+            frame,
+            speed,
+            spin,
+            |car, world, train, links| {
+                let (line, power) = powertrain(&car, world, train, links)?;
+                let (Steering::Rack(rack), Axle::Reduced(front), Axle::Reduced(rear)) =
+                    (car.steering, car.front, car.rear)
+                else {
+                    return None;
+                };
+                Some(Self {
+                    chassis: car.chassis.body,
+                    rack,
+                    front: *front,
+                    rear: *rear,
+                    wheels: car.wheels,
+                    brakes: car.brakes,
+                    line,
+                    power,
+                })
+            },
+        )
     }
 }
 
@@ -142,127 +142,62 @@ impl HmmwvFull {
         speed: f64,
         spin: [f64; 4],
     ) -> Option<Self> {
-        let mut scene = world.clone();
-        let mut shafts = train.clone();
-        let mut links = couplings.clone();
-        let mount_frame = install_chassis(&mut scene, frame, speed, spin)?;
-        let chassis = mount_frame.body;
-        let reference = mount_frame.reference;
-        // HMMWV_Vehicle_4WD.json specifies mounts in the chassis reference frame.
-        let pitman = PitmanSpec::from_json(part!("steering/HMMWV_PitmanArm"))?.install(
-            &mut scene,
-            chassis,
-            Frame::new(
-                reference.transform_point(Vec3::new(1.24498, 0., 0.101322)),
-                Quat::new(0.98699637, 0., 0.16074256, 0.),
-            ),
-        )?;
-        let front = DoubleSpec::from_json(part!("suspension/HMMWV_DoubleWishboneFront"))?.install(
-            &mut scene,
-            &mut shafts,
-            &mut links,
-            chassis,
-            reference.transform_point(Vec3::new(1.688965, 0., 0.)),
-            [spin[0], spin[1]],
-            Some(pitman.link),
-        )?;
-        let rear = DoubleSpec::from_json(part!("suspension/HMMWV_DoubleWishboneRear"))?.install(
-            &mut scene,
-            &mut shafts,
-            &mut links,
-            chassis,
-            reference.transform_point(Vec3::new(-1.688965, 0., 0.)),
-            [spin[2], spin[3]],
-            None,
-        )?;
-        let gear = running_gear(
-            &mut scene,
-            &mut shafts,
-            &mut links,
-            chassis,
-            [front.shafts, rear.shafts],
-            [front.hubs, rear.hubs],
-            [front.spindles, rear.spindles],
-        )?;
-        *world = scene;
-        *train = shafts;
-        *couplings = links;
-        Some(Self {
-            chassis,
-            pitman,
-            front,
-            rear,
-            wheels: gear.wheels,
-            brakes: gear.brakes,
-            line: gear.line,
-            power: gear.power,
-        })
+        // Use the same manifest, part names and parser as a caller supplying a catalog.
+        macro_rules! catalog {
+            ($($name:literal),+) => {
+                std::collections::BTreeMap::from([$((concat!("hmmwv/", $name, ".json"), part!($name))),+])
+            };
+        }
+        let parts = catalog!(
+            "chassis/HMMWV_Chassis",
+            "steering/HMMWV_PitmanArm",
+            "suspension/HMMWV_DoubleWishboneFront",
+            "suspension/HMMWV_DoubleWishboneRear",
+            "wheel/HMMWV_Wheel",
+            "brake/HMMWV_BrakeSimple_Front",
+            "brake/HMMWV_BrakeSimple_Rear",
+            "driveline/HMMWV_Driveline4WD"
+        );
+        let mut spec = VehicleSpec::from_json(part!("vehicle/HMMWV_Vehicle_4WD"), &parts)?;
+        spec.tire = Some(FialaTire::from_json(part!("tire/HMMWV_FialaTire"))?);
+        spec.install_with(
+            (world, train, couplings),
+            frame,
+            speed,
+            spin,
+            |car, world, train, links| {
+                let (line, power) = powertrain(&car, world, train, links)?;
+                let (Steering::Pitman(pitman), Axle::Double(front), Axle::Double(rear)) =
+                    (car.steering, car.front, car.rear)
+                else {
+                    return None;
+                };
+                Some(Self {
+                    chassis: car.chassis.body,
+                    pitman,
+                    front: *front,
+                    rear: *rear,
+                    wheels: car.wheels,
+                    brakes: car.brakes,
+                    line,
+                    power,
+                })
+            },
+        )
     }
 }
 
-fn install_chassis(
-    world: &mut System,
-    frame: Frame,
-    speed: f64,
-    spin: [f64; 4],
-) -> Option<Chassis> {
-    if !spin.into_iter().all(f64::is_finite) {
-        return None;
-    }
-    let spec = ChassisSpec::from_json(part!("chassis/HMMWV_Chassis"))?;
-    let chassis = spec.install(world, frame, speed, false)?;
-    // Suspension and driveline axes are aligned with the body for this model.
-    (chassis.reference.rotation == Quat::IDENTITY).then_some(chassis)
-}
-
-struct RunningGear {
-    wheels: [usize; 4],
-    brakes: [usize; 4],
-    line: Driveline4WD,
-    power: ShaftPowertrain,
-}
-
-fn running_gear(
-    scene: &mut System,
-    shafts: &mut Train,
+fn powertrain(
+    vehicle: &Vehicle,
+    world: &System,
+    train: &mut Train,
     links: &mut Couplings,
-    chassis: usize,
-    axles: [[usize; 2]; 2],
-    hubs: [[usize; 2]; 2],
-    spindles: [[usize; 2]; 2],
-) -> Option<RunningGear> {
-    let line = Driveline4WD::hmmwv(
-        scene,
-        shafts,
-        links,
-        chassis,
-        [axles[0][0], axles[0][1], axles[1][0], axles[1][1]],
-    )?;
+) -> Option<(Driveline4WD, ShaftPowertrain)> {
+    let line = Driveline4WD::from_ids(&vehicle.line)?;
     let power = ShaftPowertrainSpec::from_json(
         part!("powertrain/HMMWV_EngineShafts"),
         part!("powertrain/HMMWV_AutomaticTransmissionShafts"),
     )?
-    .install(scene, shafts, links, chassis, line.drive)?;
-
-    let rim = WheelSpec::from_json(part!("wheel/HMMWV_Wheel"))?;
-    let tire = FialaTire::from_json(part!("tire/HMMWV_FialaTire"))?;
-    let pads = [
-        SimpleBrakeSpec::from_json(part!("brake/HMMWV_BrakeSimple_Front"))?,
-        SimpleBrakeSpec::from_json(part!("brake/HMMWV_BrakeSimple_Rear"))?,
-    ];
-    let mut wheels = [0; 4];
-    let mut brakes = [0; 4];
-    for i in 0..2 {
-        for j in 0..2 {
-            let corner = 2 * i + j;
-            brakes[corner] = pads[i].install(scene, hubs[i][j], false)?;
-            wheels[corner] = scene.add_wheel(spindles[i][j], rim, 0., Some(tire.clone()))?;
-        }
-    }
-    Some(RunningGear {
-        wheels,
-        brakes,
-        line,
-        power,
-    })
+    .install(world, train, links, vehicle.chassis.body, line.drive)?;
+    Some((line, power))
 }

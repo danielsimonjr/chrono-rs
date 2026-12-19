@@ -937,6 +937,99 @@ for (const end of ["Front", "Rear"]) {
     if (rack) assert.ok(world.steeringState(rack.actuator).displacement < 0);
 }
 
+{
+    // The package flattens asset paths. The manifest itself resolves exact
+    // relative names, including shared wheel and brake specifications.
+    const json = await vehiclePartFile("hmmwv", "vehicle", "HMMWV_Vehicle_4WD.json");
+    const manifest = JSON.parse(json);
+    const names = new Set([manifest.Chassis, ...manifest["Steering Subsystems"],
+        ...manifest.Axles, manifest.Driveline].flatMap(section => Object.entries(section)
+        .filter(([key]) => key.endsWith("Input File")).map(([, name]) => name)));
+    const parts = Object.fromEntries(await Promise.all([...names].map(async name =>
+        [name, await vehiclePartFile(...name.split("/"))])));
+    const tire = await vehiclePartFile("hmmwv", "tire", "HMMWV_FialaTire.json");
+    const sim = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const { world, train } = sim;
+    world.setJointSolver("bb");
+    const spare = world.addBody({ fixed: true });
+    const shaft = train.addShaft({ inertia: 1 });
+    const saved = sim.checkpoint();
+    function reject(...args) {
+        assert.throws(() => sim.addWheeledVehicle(...args), RangeError);
+        assert.deepEqual(sim.checkpoint(), saved);
+    }
+    reject("{}", parts);
+    reject(JSON.stringify({ ...manifest, Driveline: { ...manifest.Driveline, "Suspension Indexes": [0, 0] } }), parts);
+    reject(json, null);
+    reject(json, Object.create(parts));
+    reject(json, { ...parts, ["invalid\0key"]: "{}" });
+    for (const name of names) {
+        const { [name]: text, ...rest } = parts;
+        reject(json, { ...rest, [name.split("/").at(-1)]: text });
+        reject(json, { ...parts, [name]: "{}" });
+    }
+    for (const options of [null, { position: [1, 2] }, { position: [1e18, 1e18, 1e18] },
+        { rotation: [0, 0, 0, 0] }, { speed: Infinity }, { spin: [0, 0, , 0] }, { tire: "{}" }, { tire: tire + "\0" }]) {
+        reject(json, parts, options);
+    }
+
+    // Deliberately nonuniform corner speeds expose any wheel-order swaps.
+    const spin = [3, 5, 6, 2];
+    const { chassis, steering, front, rear, wheels, brakes, line, wheelbase, driven } =
+        sim.addWheeledVehicle(json, parts, { position: [3, -2, 0.476], speed: 1.8,
+            rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], spin, tire });
+    near(wheelbase, 3.378);
+    assert.deepEqual(driven, [0, 1]);
+    assert.equal(chassis.body, spare + 1);
+    assert.equal(Math.min(...front.shafts, ...rear.shafts), shaft + 1);
+    assert.equal(line.differentials.length, 3);
+    assert.equal(line.gears.length, 2);
+    assert.equal(new Set(brakes).size, 4);
+    [3, -2, 0.476].forEach((x, i) => near(world.pointToWorld(chassis.body, chassis.reference.position)[i], x));
+    near(world.state(chassis.body).velocity[1], 1.8);
+    near(world.state(steering.arm).position[0], 3 - 0.249);
+    for (const [i, rate] of spin.entries()) {
+        const axle = i < 2 ? front : rear;
+        const wheel = world.wheelState(wheels[i]);
+        const side = i % 2;
+        near(wheel.position[0], 3 + (side ? 0.91 : -0.91));
+        near(wheel.position[1], -2 + (i < 2 ? 1.688965 - 0.040 : -1.688965 + 0.036));
+        near(wheel.omega, rate);
+        near(train.state(axle.shafts[side]).speed, -rate);
+        near(wheel.depth, 0.02);
+        near(wheel.force[2], 3477);
+        assert.ok(world.springState(axle.springs[side]).force > 0);
+        world.setBraking(brakes[i], 0.1);
+        near(world.brakeState(brakes[i]).capacity, 400);
+    }
+    const power = sim.addShaftPowertrain(chassis.body, line.drive,
+        await vehiclePartFile("hmmwv", "powertrain", "HMMWV_EngineShafts.json"),
+        await vehiclePartFile("hmmwv", "powertrain", "HMMWV_AutomaticTransmissionShafts.json"));
+    sim.controlShaftPowertrain(power, 0.25, 1);
+    world.setSteering(steering.actuator, 0.0001);
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    for (const run of [sim, replay]) {
+        run.step(0.0001);
+        near(run.train.engineState(power.engine).throttle, 0.25);
+        near(run.world.steeringState(steering.actuator).displacement, -0.0001 * Math.PI / 6);
+    }
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+
+    // Prototype names are ordinary part keys only when explicitly supplied.
+    const path = manifest.Chassis["Input File"];
+    const custom = json.replace(path, "__proto__");
+    const bare = await createShaftCoupledSystem(module);
+    assert.throws(() => bare.addWheeledVehicle(custom, parts), RangeError);
+    const car = bare.addWheeledVehicle(custom, { ...parts, ["__proto__"]: parts[path] });
+    assert.equal(car.chassis.body, 0);
+    near(bare.world.state(car.chassis.body).position[2], 0.213);
+    for (const wheel of car.wheels) {
+        near(bare.world.wheelState(wheel).omega, 0);
+        assert.throws(() => bare.world.setWheelRoad(wheel), RangeError);
+    }
+}
+
 for (const full of [false, true]) {
     const sim = await createShaftCoupledSystem(module);
     const install = full ? sim.addHmmwvFull : sim.addHmmwvReduced;

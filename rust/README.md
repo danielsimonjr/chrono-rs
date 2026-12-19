@@ -621,11 +621,50 @@ const { target, displacement, velocity } = world.steeringState(pitman.actuator);
 
 Run `node pitman.mjs chrono_rs.wasm pitman.bin > pitman.csv` to sweep through both steering directions. Run `cargo run --locked --example pitman -- path/to/pitman.bin path/to/pitman.csv` from the repository root to compare all 101 samples with Rust, including a restart during the sweep.
 
+### Assemble a vehicle from JSON files
+
+`system.addWheeledVehicle(manifest, parts, options)` loads a two-axle Chrono `WheeledVehicle` in a shaft-coupled system. Supply the manifest as JSON text and a JavaScript object mapping each exact input filename to its JSON text. The loader never opens files or fetches URLs from the manifest. A missing part or rejected assembly leaves the world, train and couplings unchanged.
+
+This example loads the packaged 4WD vehicle. The package stores all files in a single directory. Keys in the catalog preserve the original paths from the manifest.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+system.world.setJointSolver("bb");
+async function read(name) {
+    const response = await fetch("./" + name + ".json");
+    if (!response.ok) throw new Error(name);
+    return response.text();
+}
+const names = [
+    "chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm",
+    "suspension/HMMWV_DoubleWishboneFront", "suspension/HMMWV_DoubleWishboneRear",
+    "brake/HMMWV_BrakeSimple_Front", "brake/HMMWV_BrakeSimple_Rear",
+    "wheel/HMMWV_Wheel", "driveline/HMMWV_Driveline4WD",
+];
+const parts = Object.fromEntries(await Promise.all(names.map(async name =>
+    [`hmmwv/${name}.json`, await read(name.split("/")[1])])));
+const car = system.addWheeledVehicle(await read("HMMWV_Vehicle_4WD"), parts, {
+    position: [0, 0, 0.466], speed: 4.5, spin: Array(4).fill(4.5 / 0.44),
+    tire: await read("HMMWV_FialaTire"),
+});
+const power = system.addShaftPowertrain(car.chassis.body, car.line.drive,
+    await read("HMMWV_EngineShafts"), await read("HMMWV_AutomaticTransmissionShafts"));
+system.controlShaftPowertrain(power, 1, "auto");
+system.step(0.00025);
+```
+
+- Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to all four wheels.
+- The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. `wheelbase` is the declared distance in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
+- Supported manifests use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, double wishbones in front, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full wishbones. The rear can also use a rigid or pinned axle. Additional systems such as anti-roll bars and multiple chassis sections require separate support.
+- Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::VehicleSpec::from_json(manifest, &parts)`. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
+
+Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
+
 ### Full and reduced HMMWV in three dimensions
 
 `addHmmwvReduced` installs a free chassis with two reduced double wishbone suspensions, rack steering, Fiala tires, simple hub brakes, a four-wheel shaft driveline, an engine and an automatic transmission. It reads `HMMWV_Chassis.json` and uses the attachment points from `HMMWV_VehicleReduced.cpp`.
 
-`addHmmwvFull` uses 19 rigid bodies. It replaces the rack with a Pitman linkage and models the eight control arms as rigid bodies. The steering mount and suspension origins follow `HMMWV_Vehicle_4WD.json`. Both constructors embed component definitions and use the same drivetrain, brakes and Fiala tires. They do not load arbitrary vehicle manifests.
+`addHmmwvFull` uses 19 rigid bodies. It replaces the rack with a Pitman linkage and models the eight control arms as rigid bodies. The steering mount and suspension origins follow `HMMWV_Vehicle_4WD.json`. Both constructors embed the component definitions and use the same assembly code as the JSON loader. They include the shaft powertrain and Fiala tires.
 
 ```js
 const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
@@ -1719,7 +1758,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, rack and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Two-axle vehicle manifests, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, rack and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

@@ -6,7 +6,7 @@ use super::{
     WORLD,
 };
 use crate::{
-    axle::{ReducedAxle, ReducedSpec, RigidAxleSpec},
+    axle::{ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec},
     joints::{Joint, Mode},
     math::Vec3,
 };
@@ -48,17 +48,21 @@ pub extern "C" fn rigid_axle_add(
         let Some(axle) = axle else {
             return 0;
         };
-        // Every wasm32 index is exactly representable as an f64.
-        for pair in [axle.spindles, axle.hubs, axle.shafts, axle.couplings] {
-            data.extend(pair.map(|id| id as f64));
-        }
-        data.extend([
-            axle.tube.map_or(-1., |id| id as f64),
-            axle.pin.map_or(-1., |id| id as f64),
-            axle.track,
-        ]);
+        write_rigid(data, axle);
         data.len()
     })
+}
+
+pub(super) fn write_rigid(data: &mut Vec<f64>, axle: RigidAxle) {
+    // Every wasm32 index is exactly representable as an f64.
+    for pair in [axle.spindles, axle.hubs, axle.shafts, axle.couplings] {
+        data.extend(pair.map(|id| id as f64));
+    }
+    data.extend([
+        axle.tube.map_or(-1., |id| id as f64),
+        axle.pin.map_or(-1., |id| id as f64),
+        axle.track,
+    ]);
 }
 
 /// Install a reduced suspension. A steering body of -1 attaches the tie rods

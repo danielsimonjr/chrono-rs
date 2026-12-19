@@ -78,6 +78,7 @@ pub mod vehicle;
 mod vehicle_json;
 pub mod vibration;
 pub mod wheel;
+pub mod wheeled;
 mod xml;
 
 #[cfg(target_arch = "wasm32")]

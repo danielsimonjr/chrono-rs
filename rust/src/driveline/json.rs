@@ -58,6 +58,11 @@ impl ShaftSpec {
         Some(Self { wheels, parameters })
     }
 
+    /// Number of driven wheels required by this driveline.
+    pub fn wheel_count(&self) -> usize {
+        self.wheels
+    }
+
     /// Attach existing axle shafts in left/right pairs from front to back.
     pub fn install(
         &self,

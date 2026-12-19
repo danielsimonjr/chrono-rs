@@ -58,7 +58,7 @@ pub extern "C" fn driveline_add(
     save_ids(drive)
 }
 
-fn save_ids(drive: Option<ShaftDriveline>) -> bool {
+pub(super) fn save_ids(drive: Option<ShaftDriveline>) -> bool {
     let success = drive.is_some();
     LAST.set(drive);
     success

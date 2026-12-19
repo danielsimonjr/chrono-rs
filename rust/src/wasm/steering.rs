@@ -6,8 +6,23 @@ use super::{
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::System,
-    steering::{set_steering, steering_state, PitmanSpec, RackSpec},
+    steering::{set_steering, steering_state, PitmanArm, PitmanSpec, Rack, RackSpec},
 };
+
+pub(super) fn rack_ids(rack: Rack) -> [usize; 3] {
+    [rack.link, rack.guide, rack.actuator]
+}
+
+pub(super) fn pitman_ids(pitman: PitmanArm) -> [usize; 6] {
+    [
+        pitman.link,
+        pitman.arm,
+        pitman.hinge,
+        pitman.actuator,
+        pitman.universal,
+        pitman.idler,
+    ]
+}
 
 fn install<const N: usize>(mount: impl FnOnce(&str, &mut System) -> Option<[usize; N]>) -> usize {
     DATA.with_borrow_mut(|data| {
@@ -47,7 +62,7 @@ pub extern "C" fn steering_add(
     };
     install(|text, world| {
         let rack = RackSpec::from_json(text)?.install(world, chassis, frame)?;
-        Some([rack.link, rack.guide, rack.actuator])
+        Some(rack_ids(rack))
     })
 }
 
@@ -70,14 +85,7 @@ pub extern "C" fn pitman_arm_add(
     };
     install(|text, world| {
         let pitman = PitmanSpec::from_json(text)?.install(world, chassis, frame)?;
-        Some([
-            pitman.link,
-            pitman.arm,
-            pitman.hinge,
-            pitman.actuator,
-            pitman.universal,
-            pitman.idler,
-        ])
+        Some(pitman_ids(pitman))
     })
 }
 

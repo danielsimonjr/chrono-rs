@@ -80,6 +80,12 @@ impl Object {
         input.rest.is_empty().then_some(object)
     }
 
+    /// Restrict a manifest section to supported fields so extra mechanisms
+    /// cannot be silently dropped when the vehicle is assembled.
+    pub(crate) fn only_keys(&self, allowed: &[&str]) -> bool {
+        self.0.keys().all(|key| allowed.contains(&key.as_str()))
+    }
+
     pub(crate) fn contains(&self, key: &str) -> bool {
         self.0.contains_key(key)
     }
