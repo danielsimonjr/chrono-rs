@@ -11,6 +11,55 @@ pub(crate) enum Primitive {
 }
 
 impl Primitive {
+    /// Bullet enlarges the radius of round shapes and each half-extent
+    /// of boxes and cylinders. The capsule's axis segment stays fixed.
+    pub(crate) fn expanded(self, margin: f64) -> Option<Self> {
+        if margin == 0. {
+            return Some(self);
+        }
+        if !margin.is_finite() || margin < 0. {
+            return None;
+        }
+        Some(match self {
+            Self::Sphere(s) => Self::Sphere(Sphere::new(s.radius() + margin)?),
+            Self::Cuboid(s) => Self::Cuboid(Cuboid::new(s.lengths() + super::splat(2. * margin))?),
+            Self::Cylinder(s) => Self::Cylinder(Cylinder::new(
+                s.radius() + margin,
+                s.height() + 2. * margin,
+            )?),
+            Self::Capsule(s) => Self::Capsule(Capsule::new(s.radius() + margin, s.height())?),
+        })
+    }
+
+    /// Physical witnesses for sphere pairs within a separation band.
+    pub(crate) fn sphere_with_margin(
+        self,
+        fa: Frame,
+        b: Sphere,
+        fb: Frame,
+        margin: f64,
+    ) -> Option<Contact> {
+        // The geometry helpers use a strict cutoff. For positive NSC
+        // envelopes Bullet includes the outer boundary on sphere/box
+        // and sphere/sphere. Widen only the preliminary distance check
+        // and enforce the exact signed gap on the returned witnesses.
+        let inclusive = margin > 0. && matches!(self, Self::Cuboid(_) | Self::Sphere(_));
+        let limit = if inclusive {
+            margin + b.radius()
+        } else {
+            margin
+        };
+        let contact = match self {
+            Self::Cylinder(a) => a.contact_sphere(fa, fb.position, b.radius(), limit),
+            Self::Capsule(a) => a.contact_sphere(fa, fb.position, b.radius(), limit),
+            Self::Cuboid(a) => a.contact_sphere(fa, fb.position, b, limit),
+            Self::Sphere(a) => {
+                sphere_sphere(fa.position, a.radius(), fb.position, b.radius(), limit)
+            }
+        }?;
+        (!inclusive || contact.depth <= margin).then_some(contact)
+    }
+
     pub(crate) fn bounds(self, frame: Frame) -> Aabb {
         match self {
             Self::Sphere(s) => {
@@ -38,14 +87,7 @@ impl Primitive {
             (Cuboid(a), Capsule(b)) => a.contact_capsule(fa, b, fb),
             (Capsule(a), Capsule(b)) => a.contact_capsule(fa, b, fb),
             (a, Sphere(b)) => {
-                let contact = match a {
-                    Cylinder(a) => a.contact_sphere(fa, fb.position, b.radius(), 0.),
-                    Capsule(a) => a.contact_sphere(fa, fb.position, b.radius(), 0.),
-                    Cuboid(a) => a.contact_sphere(fa, fb.position, b, 0.),
-                    Sphere(a) => {
-                        sphere_sphere(fa.position, a.radius(), fb.position, b.radius(), 0.)
-                    }
-                };
+                let contact = a.sphere_with_margin(fa, b, fb, 0.);
                 if let Some(hit) = contact {
                     emit(hit);
                 }

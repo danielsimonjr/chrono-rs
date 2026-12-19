@@ -24,7 +24,11 @@ pub(crate) struct Sweep {
 impl Sweep {
     /// Return (higher ID, lower ID) in the original nested-loop order to
     /// preserve floating-point force accumulation even if the axis changes.
-    pub(crate) fn try_candidates(&mut self, bodies: &[Body]) -> Option<&[(usize, usize)]> {
+    pub(crate) fn try_candidates(
+        &mut self,
+        bodies: &[Body],
+        nsc: bool,
+    ) -> Option<&[(usize, usize)]> {
         self.intervals.clear();
         self.pairs.clear();
         let mut bounds = Aabb::default();
@@ -36,10 +40,13 @@ impl Sweep {
             if body.mask == 0 {
                 continue;
             }
+            let envelope = body.active_envelope(nsc);
             let aabb = if let Some(mesh) = &body.mesh {
                 vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
                 let mut bounds = mesh.bounds(body.frame())?;
-                let r = body.mesh_sweep_radius;
+                // Mesh-primitive queries transfer the envelope to the
+                // primitive. A rotated box can grow by sqrt(3) times it.
+                let r = body.mesh_sweep_radius + 3_f64.sqrt() * envelope;
                 let margin = Vec3::new(r, r, r);
                 bounds.min -= margin;
                 bounds.max += margin;
@@ -48,7 +55,11 @@ impl Sweep {
                 }
                 bounds
             } else if let Some((shape, frame)) = body.primitive() {
-                shape.bounds(frame)
+                let bounds = shape.expanded(envelope)?.bounds(frame);
+                if !bounds.min.is_finite() || !bounds.max.is_finite() {
+                    return None;
+                }
+                bounds
             } else {
                 continue;
             };
@@ -93,7 +104,22 @@ impl Sweep {
                 {
                     continue;
                 }
-                if first.bounds.overlaps(second.bounds) {
+                // Positive NSC envelopes admit some exact boundary contacts.
+                // Leave the public asymmetric overlap convention unchanged.
+                let x = first.bounds;
+                let y = second.bounds;
+                let overlaps = if nsc && (a.collision_envelope > 0.0 || b.collision_envelope > 0.0)
+                {
+                    x.min.x <= y.max.x
+                        && y.min.x <= x.max.x
+                        && x.min.y <= y.max.y
+                        && y.min.y <= x.max.y
+                        && x.min.z <= y.max.z
+                        && y.min.z <= x.max.z
+                } else {
+                    x.overlaps(y)
+                };
+                if overlaps {
                     self.pairs
                         .push((first.id.max(second.id), first.id.min(second.id)));
                 }
@@ -105,7 +131,7 @@ impl Sweep {
 
     #[cfg(test)]
     fn candidates(&mut self, bodies: &[Body]) -> &[(usize, usize)] {
-        self.try_candidates(bodies).unwrap()
+        self.try_candidates(bodies, false).unwrap()
     }
 }
 

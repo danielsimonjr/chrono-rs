@@ -30,6 +30,14 @@ pub struct Hit {
 }
 
 impl Body {
+    pub(crate) fn active_envelope(&self, nsc: bool) -> f64 {
+        if nsc {
+            self.collision_envelope
+        } else {
+            0.
+        }
+    }
+
     // Only validated bodies reach the sweep. Spheres don't require a
     // quaternion normalization for every neighbor.
     pub(crate) fn primitive(&self) -> Option<(Primitive, Frame)> {
@@ -50,12 +58,35 @@ impl Body {
     }
 }
 
+// Undo the collision-only offsets, leaving physical sweep radii intact.
+fn physical(mut c: Contact, a: f64, b: f64) -> Contact {
+    if a > 0. || b > 0. {
+        c.point_a -= c.normal * a;
+        c.point_b += c.normal * b;
+        c.depth += a + b;
+    }
+    c
+}
+
 /// Preserve sweep order between pairs and narrow-phase order within a manifold.
-pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) -> Result<(), Error> {
+pub(super) fn detect(
+    sweep: &mut Sweep,
+    bodies: &[Body],
+    hits: &mut Vec<Hit>,
+    nsc: bool,
+) -> Result<(), Error> {
     hits.clear();
     // Limit narrow-phase mesh work even if many bodies share one surface.
     let mut remaining = 1usize << 24;
-    for &(i, j) in sweep.try_candidates(bodies).ok_or(Error::InvalidBody)? {
+    for &(i, j) in sweep
+        .try_candidates(bodies, nsc)
+        .ok_or(Error::InvalidBody)?
+    {
+        let envelope = |id: usize| bodies[id].active_envelope(nsc);
+        let total = envelope(i) + envelope(j);
+        if !total.is_finite() {
+            return Err(Error::InvalidBody);
+        }
         if bodies[i].mesh.is_some() || bodies[j].mesh.is_some() {
             let (a, b) = if bodies[i].mesh.is_some() {
                 (i, j)
@@ -65,7 +96,7 @@ pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) ->
             let mesh = bodies[a].mesh.as_ref().ok_or(Error::InvalidBody)?;
             if let Some(other) = &bodies[b].mesh {
                 let (first, second) = (&bodies[a], &bodies[b]);
-                if first.mesh_sweep_radius == 0. && second.mesh_sweep_radius == 0. {
+                if total == 0. && first.mesh_sweep_radius == 0. && second.mesh_sweep_radius == 0. {
                     continue;
                 }
                 let contacts = mesh
@@ -73,12 +104,16 @@ pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) ->
                         first.frame(),
                         other,
                         second.frame(),
-                        first.mesh_sweep_radius,
-                        second.mesh_sweep_radius,
+                        first.mesh_sweep_radius + envelope(a),
+                        second.mesh_sweep_radius + envelope(b),
                         &mut remaining,
                     )
                     .ok_or(Error::InvalidBody)?;
-                hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));
+                hits.extend(contacts.into_iter().map(|contact| Hit {
+                    a,
+                    b,
+                    contact: physical(contact, envelope(a), envelope(b)),
+                }));
                 continue;
             }
             remaining = remaining
@@ -86,9 +121,23 @@ pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) ->
                 .ok_or(Error::InvalidBody)?;
             let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
             let contacts = mesh
-                .primitive_contacts(bodies[a].frame(), shape, other)
+                .primitive_contacts(
+                    bodies[a].frame(),
+                    shape.expanded(total).ok_or(Error::InvalidBody)?,
+                    other,
+                )
                 .ok_or(Error::InvalidBody)?;
-            hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));
+            hits.extend(contacts.into_iter().map(|contact| {
+                let mut contact = physical(contact, 0., total);
+                if total > 0. {
+                    match shape {
+                        Primitive::Sphere(s) => contact.effective_radius = s.radius(),
+                        Primitive::Capsule(s) => contact.effective_radius = s.radius(),
+                        _ => {}
+                    }
+                }
+                Hit { a, b, contact }
+            }));
             continue;
         }
         // Cylinder, box, capsule, sphere. For two cylinders or two boxes,
@@ -105,13 +154,33 @@ pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) ->
         let (Some((first, fa)), Some((second, fb))) = (a.primitive(), b.primitive()) else {
             continue;
         };
+        if let Primitive::Sphere(sphere) = second {
+            if let Some(contact) = first.sphere_with_margin(fa, sphere, fb, total) {
+                hits.push(Hit {
+                    a: i,
+                    b: j,
+                    contact,
+                });
+            }
+            continue;
+        }
+        let first = first.expanded(envelope(i)).ok_or(Error::InvalidBody)?;
+        let second = second.expanded(envelope(j)).ok_or(Error::InvalidBody)?;
         first.contacts(fa, second, fb, &mut |contact| {
             hits.push(Hit {
                 a: i,
                 b: j,
-                contact,
+                contact: physical(contact, envelope(i), envelope(j)),
             });
         });
+    }
+    if nsc
+        && hits.iter().any(|hit| {
+            let c = hit.contact;
+            !c.point_a.is_finite() || !c.point_b.is_finite() || !c.depth.is_finite()
+        })
+    {
+        return Err(Error::InvalidBody);
     }
     Ok(())
 }
@@ -172,7 +241,7 @@ mod tests {
             [cylinder(Vec3::ZERO), capsule(offset)],
         ] {
             for bodies in [[a.clone(), b.clone()], [b, a]] {
-                detect(&mut sweep, &bodies, &mut hits).unwrap();
+                detect(&mut sweep, &bodies, &mut hits, false).unwrap();
                 assert!(!hits.is_empty());
                 for hit in &hits {
                     assert_eq!(bodies[hit.a].position, Vec3::ZERO);
@@ -184,7 +253,7 @@ mod tests {
                 }
             }
         }
-        detect(&mut sweep, &[], &mut hits).unwrap();
+        detect(&mut sweep, &[], &mut hits, false).unwrap();
         assert!(hits.is_empty());
     }
 
@@ -200,7 +269,7 @@ mod tests {
             capsule(Vec3::Z * 15.5),
         ];
         let mut hits = Vec::new();
-        detect(&mut Sweep::default(), &bodies, &mut hits).unwrap();
+        detect(&mut Sweep::default(), &bodies, &mut hits, false).unwrap();
         let ids: Vec<_> = hits.iter().map(|h| (h.a, h.b)).collect();
         assert_eq!(
             ids,

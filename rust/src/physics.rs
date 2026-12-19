@@ -74,6 +74,8 @@ pub struct Body {
     /// Sweep radius in metres for mesh-to-mesh contacts. A zero sum
     /// leaves two triangle surfaces without a penetrating contact band.
     pub mesh_sweep_radius: f64,
+    /// Additional NSC collision detection distance in metres.
+    pub collision_envelope: f64,
     /// Per-surface overrides of the world's contact parameters.
     pub material: Material,
     /// Rolling and spinning resistance for non-smooth rigid contact.
@@ -115,6 +117,7 @@ impl Body {
             cylinder: None,
             mesh: None,
             mesh_sweep_radius: 0.,
+            collision_envelope: 0.,
             material: Material::default(),
             resistance: ContactResistance::default(),
             compliance: ContactCompliance::default(),
@@ -228,6 +231,7 @@ impl Body {
             && self.smc_material.valid()
             && nonnegative(self.radius)
             && nonnegative(self.mesh_sweep_radius)
+            && nonnegative(self.collision_envelope)
             && (self.mesh_sweep_radius == 0. || self.mesh.is_some())
             && u8::from(self.radius > 0.)
                 + u8::from(self.cuboid.is_some())
@@ -810,7 +814,12 @@ impl System {
         for body in &self.bodies {
             body.validate()?;
         }
-        contact::detect(&mut self.sweep, &self.bodies, &mut self.hits)?;
+        contact::detect(
+            &mut self.sweep,
+            &self.bodies,
+            &mut self.hits,
+            self.nsc.is_some(),
+        )?;
         Ok(&self.hits)
     }
 
@@ -997,7 +1006,12 @@ impl System {
             .as_ref()
             .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
             .transpose()?;
-        contact::detect(&mut self.sweep, &self.next, &mut self.hits)?;
+        contact::detect(
+            &mut self.sweep,
+            &self.next,
+            &mut self.hits,
+            self.nsc.is_some(),
+        )?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();

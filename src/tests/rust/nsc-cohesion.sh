@@ -212,7 +212,7 @@ for(const row of rows) {
     assert.equal(Boolean(converged),residual<=1e-11);
     if(!converged) assert.equal(iterations,300);
     // The default Bullet envelope can connect separated surfaces.
-    // Rust has strict penetration and cannot represent this envelope.
+    // nsc-envelope.sh checks explicit Rust envelopes separately.
     if(depth<0) {
         assert.equal(contacts,Number(envelope>0));
         near(Jz,envelope>0?-.125:0);

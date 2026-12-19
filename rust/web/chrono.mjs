@@ -550,6 +550,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
+        // Extra contact detection distance in metres, active only in NSC mode.
+        setCollisionEnvelope(body, length) {
+            check(Number.isFinite(length) && wasm.set_collision_envelope?.(id(body), length));
+        },
+        collisionEnvelope(body) {
+            const value = wasm.collision_envelope?.(id(body));
+            check(Number.isFinite(value));
+            return value;
+        },
         setCollisionFilter(body, family = 0, mask = 0xffff) {
             check(Number.isInteger(family) && family >= 0 && family < 16);
             check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);

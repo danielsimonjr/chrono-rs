@@ -154,7 +154,7 @@ In a 100-step sticking test, oblique gravity and an external torque simultaneous
 
 A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. Both implementations exhausted the iteration budget on 94 steps. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
 
-Open work includes implicit stiff contact, positive collision envelopes and broader full-system comparisons.
+Open work includes implicit stiff contact, penalty contact envelopes and broader full-system comparisons.
 
 ### Rebound and penetration recovery
 
@@ -174,4 +174,14 @@ Run `bash src/tests/rust/nsc-cohesion.sh build out/cohesion dist-runtime`. This 
 
 Of 158 shared trials, 115 converged in both implementations. The maximum normal impulse difference in those trials was below 1.15 × 10⁻⁸ N s. Both exhausted the iteration limit in 42 other trials. At the cone tip with tangential and separating speeds of 0.25 m/s, Bullet and Wasm differed by less than 1.47 × 10⁻¹³ N s but only Wasm met the relative tolerance. With exact contact points the C++ test also converged in 11 iterations. The coupled solver uses differences of successive gradients for cohesive systems and preserves the existing spectral calculation when cohesion is absent.
 
-Eight additional C++ gap probes illustrate the effect of Bullet's collision envelope. A positive envelope can sustain attraction across a small gap. Rust currently requires a detected contact and does not reproduce this envelope.
+Eight additional C++ gap probes in the cohesion script isolate the effect of Bullet's collision envelope. The following tests exercise that behavior in Wasm.
+
+### NSC collision envelopes
+
+Run each script with a shared Chrono_core build directory, a separate output directory and a packaged Wasm runtime directory. Body envelopes default to zero and apply only to NSC. They change the detection range while mesh sweep radii change the physical surface.
+
+- `src/tests/rust/mesh-envelope.sh` compares 672 placements against ChSystemNSC. All 882 contacts agreed exactly on signed gap, witnesses, normal and effective radius. The 108 positive-gap cases included 36 with pre-contact impulses. Maximum impulse difference was below 1.48 × 10⁻¹² N s. Connected triangles exclude the outer limit.
+- `src/tests/rust/nsc-envelope.sh` compares sphere pairs and spheres against boxes across axes and insertion orders. In 324 shared cases, 288 produced contacts including 12 at the positive outer limit. The maximum impulse difference was below 3.95 × 10⁻¹² N s. In 12 separate zero-envelope tangency checks Bullet reported contact and Rust retained its strict overlap rule.
+- `envelope.rs` exercises native contact geometry and predictive response. `envelope.mjs` covers both solvers, checkpoint persistence and the public JS interface. The earlier mixed, compliance, recovery, resistance and cohesion comparison tables were byte-identical with envelopes disabled.
+
+Open work includes zero-envelope tangency, arbitrary orientations, curved edges and corners of expanded primitives, mesh–primitive manifolds and long trajectories. Native tests cover aligned primitive pairs. The reference comparisons above do not establish Bullet parity for all geometries.

@@ -249,6 +249,7 @@ impl Body {
             || self.resistance.spinning != 0.
             || self.compliance != ContactCompliance::default()
             || self.cohesion_impulse != 0.
+            || self.collision_envelope != 0.
     }
 
     fn write_contact(&self, w: &mut Writer) -> Option<()> {
@@ -259,7 +260,10 @@ impl Body {
         let m = self.material;
         // The low four BM01 flags retain their original meaning. Only
         // positive rolling and spinning lengths need an extra field.
-        if !self.resistance.valid() || !self.compliance.valid() {
+        if !self.resistance.valid()
+            || !self.compliance.valid()
+            || !nonnegative(self.collision_envelope)
+        {
             return None;
         }
         let fields = [
@@ -274,15 +278,22 @@ impl Body {
         for (bit, field) in fields.iter().enumerate() {
             flags |= u8::from(field.is_some()) << bit;
         }
-        // BM01 bit 6 appends a second mask only for nonzero compliance.
+        // BM01 bit 6 appends a mask for compliance and collision envelope.
         // Older records (including resistance) retain their exact layout.
         let c = self.compliance;
-        let values = [c.normal, c.tangential, c.rolling, c.spinning, c.damping];
+        let values = [
+            c.normal,
+            c.tangential,
+            c.rolling,
+            c.spinning,
+            c.damping,
+            self.collision_envelope,
+        ];
         let mut mask = 0;
         for (bit, &value) in values.iter().enumerate() {
             mask |= u8::from(value != 0.) << bit;
         }
-        // Bit 7 appends the cohesion impulse after any compliance values.
+        // Bit 7 appends the cohesion impulse after the masked values.
         flags |= u8::from(mask != 0) << 6;
         flags |= u8::from(self.cohesion_impulse != 0.) << 7;
         w.u8(flags)?;
@@ -330,7 +341,7 @@ impl Body {
         }
         if flags & 0x40 != 0 {
             let mask = r.u8()?;
-            if !(1..=0x1f).contains(&mask) {
+            if !(1..=0x3f).contains(&mask) {
                 return None;
             }
             let c = &mut self.compliance;
@@ -340,6 +351,7 @@ impl Body {
                 &mut c.rolling,
                 &mut c.spinning,
                 &mut c.damping,
+                &mut self.collision_envelope,
             ];
             for (bit, field) in fields.into_iter().enumerate() {
                 if mask & (1 << bit) != 0 {
@@ -1433,7 +1445,7 @@ mod tests {
     }
 
     #[test]
-    fn compliance_mask_is_sparse_and_canonical() {
+    fn compliance_and_envelope_mask_is_sparse_and_canonical() {
         let archive = |mask: u8, values: &[f64]| {
             let mut w = legacy_bodies(1);
             for byte in BODY_TAG {
@@ -1464,9 +1476,22 @@ mod tests {
         assert_eq!(world.checkpoint().unwrap(), bytes);
         world.bodies[0].compliance.normal = -1.;
         assert!(world.checkpoint().is_none());
+        for value in [f64::from_bits(1), 0.01, f64::MAX] {
+            let bytes = archive(0x20, &[value]);
+            let mut restored = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.bodies[0].collision_envelope, value);
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            restored.bodies[0].collision_envelope = 0.;
+            assert_eq!(restored.checkpoint().unwrap(), legacy_bodies(1).finish());
+        }
+        for value in [0., -0., -1., f64::NAN, f64::INFINITY] {
+            assert!(System::from_checkpoint(&archive(0x20, &[value])).is_none());
+        }
         for bytes in [
             archive(0, &[]),
-            archive(0x20, &[1.]),
+            archive(0x40, &[1.]),
+            archive(0x20, &[]),
+            archive(0x21, &[1.]),
             archive(0x11, &[1.]),
             archive(1, &[0.]),
             archive(2, &[-0.]),
@@ -1475,6 +1500,28 @@ mod tests {
             archive(16, &[f64::INFINITY]),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn envelope_persists_between_compliance_and_cohesion() {
+        let mut world = System::from_checkpoint(&legacy_bodies(1).finish()).unwrap();
+        world.bodies[0].compliance.damping = 0.001;
+        world.bodies[0].cohesion_impulse = 0.25;
+        let legacy = world.checkpoint().unwrap();
+        world.bodies[0].collision_envelope = 0.0125;
+        let bytes = world.checkpoint().unwrap();
+        assert_eq!(bytes.len(), legacy.len() + 8);
+        let mut restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.bodies[0].compliance.damping, 0.001);
+        assert_eq!(restored.bodies[0].collision_envelope, 0.0125);
+        assert_eq!(restored.bodies[0].cohesion_impulse, 0.25);
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        restored.bodies[0].collision_envelope = 0.;
+        assert_eq!(restored.checkpoint().unwrap(), legacy);
+        for value in [-1., f64::NAN, f64::INFINITY] {
+            restored.bodies[0].collision_envelope = value;
+            assert!(restored.checkpoint().is_none());
         }
     }
 

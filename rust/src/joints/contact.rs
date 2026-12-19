@@ -70,19 +70,32 @@ pub(super) fn append(
     let bouncing = rebound > material.bounce_threshold && contact.depth < rebound * dt;
     let compliant = c.normal > 0. && !bouncing;
     let damped_dt = dt + c.damping;
+    // ChContactMaterialNSC combines the raw per-contact impulse in
+    // single precision. Keep the rigid zero bound for one-sided settings.
+    let cohesion = a.cohesion_impulse.min(b.cohesion_impulse) as f32;
     let target = if compliant {
         (-contact.depth / damped_dt).min(material.max_recovery_speed)
-    } else if coupled || c.normal > 0. {
-        if bouncing {
-            rebound
-        } else {
-            (-contact.depth * material.recovery / dt).min(material.max_recovery_speed)
-        }
-    } else {
+    } else if !coupled && c.normal == 0. && contact.depth < 0. {
+        // Preserve the disk solver's penetration recovery and bounce rule.
         material
             .separation_speed(speed, -contact.depth, dt)
             .ok_or(())?
+    } else if bouncing {
+        rebound
+    } else if contact.depth >= 0. {
+        // Permit closure up to the gap in this step. A cohesive contact
+        // instead resists separation without pulling across a resting gap.
+        if cohesion > 0. {
+            0.
+        } else {
+            -contact.depth / dt
+        }
+    } else {
+        (-contact.depth * material.recovery / dt).min(material.max_recovery_speed)
     };
+    if !target.is_finite() {
+        return Err(());
+    }
 
     // ChContactNSCrolling applies rotational compliance independently,
     // even on a bouncing step. Rx resists spin, Ru and Rv resist roll.
@@ -120,9 +133,6 @@ pub(super) fn append(
         jac.extend(components(6 * hit.b + 3, to_b.rotate(rb.cross(n))));
         jac
     };
-    // ChContactMaterialNSC combines the raw per-contact impulse in
-    // single precision. Keep the rigid zero bound for one-sided settings.
-    let cohesion = a.cohesion_impulse.min(b.cohesion_impulse) as f32;
     let mut row = if cohesion > 0. {
         Constraint::bounded(
             jacobian(normal),
@@ -248,6 +258,71 @@ mod tests {
             free[6] = speed;
             let result = Psor::default().solve(&inv, &free, &mut rows).unwrap();
             assert!((result.velocity[6] - speed.max(target)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn separated_contacts_allow_gap_closure_until_rebound_crosses() {
+        let mut bodies = [
+            Body::new(1., -Vec3::X).unwrap(),
+            Body::new(1., Vec3::X).unwrap(),
+        ];
+        bodies[0].fixed = true;
+        let mut candidate = hit();
+        for coupled in [false, true] {
+            // dt=1/8, restitution=1/2. At speed -2 the predicted rebound
+            // travels exactly the gap, so the strict crossing test is false.
+            for (gap, speed, target) in [
+                (0.125, -0.25, -1.),
+                (0.125, -2., -1.),
+                (0.125, -2.5, 1.25),
+                (0., -0.5, 0.),
+                (0., -1., 0.5),
+            ] {
+                candidate.contact.depth = gap;
+                candidate.contact.point_a = Vec3::ZERO;
+                candidate.contact.point_b = Vec3::X * gap;
+                bodies[1].velocity = Vec3::X * speed;
+                let mut rows = Vec::new();
+                append(&candidate, material(), &bodies, 0.125, &mut rows, coupled).unwrap();
+                assert_eq!(rows[0].bias, -target);
+                let mut inv = [1.; 12];
+                inv[..6].fill(0.);
+                let mut free = [0.; 12];
+                free[6] = speed;
+                let result = Psor::default().solve(&inv, &free, &mut rows).unwrap();
+                assert_eq!(result.velocity[6], speed.max(target));
+            }
+        }
+    }
+
+    #[test]
+    fn only_rigid_cohesive_contacts_clamp_a_positive_gap_to_zero() {
+        let mut candidate = hit();
+        candidate.contact.depth = 0.125;
+        candidate.contact.point_a = Vec3::ZERO;
+        candidate.contact.point_b = Vec3::X * 0.125;
+        for coupled in [false, true] {
+            let mut bodies = [
+                Body::new(1., -Vec3::X).unwrap(),
+                Body::new(1., Vec3::X).unwrap(),
+            ];
+            bodies[0].cohesion_impulse = 1.;
+            let row = |bodies: &[Body]| {
+                let mut rows = Vec::new();
+                append(&candidate, material(), bodies, 0.125, &mut rows, coupled).unwrap();
+                (rows[0].bias, rows[0].compliance)
+            };
+            assert_eq!(row(&bodies), (1., 0.));
+            bodies[1].cohesion_impulse = 0.5;
+            assert_eq!(row(&bodies), (0., 0.));
+            for body in &mut bodies {
+                body.compliance.normal = 1. / 64.;
+                body.compliance.damping = 0.125;
+            }
+            assert_eq!(row(&bodies), (0.5, 1.));
+            bodies[1].velocity = -Vec3::X * 2.5;
+            assert_eq!(row(&bodies), (-1.25, 0.));
         }
     }
 
