@@ -42,7 +42,7 @@ fi
 node --input-type=module <<'JS'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createDem, createFluid, createImageFilters, createSystem, parseObj } from "./rust/web/chrono.mjs";
+import { createDem, createFluid, createImageFilters, createSystem, parseObj, parseUrdf } from "./rust/web/chrono.mjs";
 
 const { packages } = JSON.parse(readFileSync("metadata.json", "utf8"));
 assert.deepEqual(packages.map(p => p.name), ["chrono_rs"]);
@@ -115,6 +115,30 @@ for (const { force, torque } of loads) {
     assert.ok(Math.hypot(force[0], force[1], force[2] - 1250) < 1e-10);
     assert.ok(Math.hypot(...torque) < 1e-10);
 }
+
+const plate = "v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3 4";
+const press = await parseUrdf(wasm, `<robot name="press">
+  <link name="rail"/>
+  <link name="pad"><collision><geometry><mesh filename="pad.obj"/></geometry></collision></link>
+  <link name="ball"><collision><geometry><sphere radius="0.5"/></geometry></collision></link>
+  <joint name="bottom" type="prismatic">
+    <parent link="rail"/><child link="pad"/><axis xyz="0 0 1"/>
+    <limit lower="-1" upper="1"/>
+  </joint>
+  <joint name="top" type="prismatic">
+    <parent link="rail"/><child link="ball"/><axis xyz="0 0 1"/>
+    <origin xyz="0 0 0.375"/><limit lower="-1" upper="1"/>
+  </joint>
+</robot>`, new Map([["pad.obj", plate]]));
+const pressPairs = press.selfPairs({ meshes: true });
+const jawLoad = press.forward().selfLoads({
+    selfContact: { pairs: pressPairs, stiffness: 1000 },
+});
+assert.deepEqual(press.selfPairs(), []);
+assert.deepEqual(pressPairs, [["pad", "ball"]]);
+assert.equal(jawLoad.contacts, 1);
+assert.ok(Math.abs(jawLoad.effort.get("bottom") + 125) < 1e-10);
+assert.ok(Math.abs(jawLoad.effort.get("top") - 125) < 1e-10);
 
 const dirt = await createSystem(wasm);
 const soilPlate = dirt.addBody({ fixed: true, box: [0.375, 0.375, 0.125] });

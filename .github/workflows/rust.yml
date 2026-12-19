@@ -44,6 +44,7 @@ jobs:
       - run: node rust/web/test.mjs
       - run: node rust/tests/image.mjs
       - run: node rust/tests/mesh_contact.mjs
+      - run: node rust/tests/urdf_mesh.mjs
       - run: node rust/tests/scm.mjs
       - run: node rust/tests/scm_heights.mjs
       - run: node rust/tests/scm_terrain.mjs
@@ -128,6 +129,8 @@ jobs:
           node crane.mjs > ../crane.csv
           node hydraulic.mjs > ../hydraulic.csv
           node self-contact.mjs > ../self-contact.csv
+          node mesh-gripper.mjs > ../mesh-gripper.csv
+          (cd .. && cargo run --locked --example mesh_gripper -- mesh-gripper.csv)
           node gripper.mjs > ../gripper.csv
           node sled.mjs > ../sled.csv
           node landing.mjs > ../landing.csv

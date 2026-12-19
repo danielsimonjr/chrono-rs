@@ -10,18 +10,33 @@ impl Robot {
     /// excludes rigid attachments and immediate neighbors while retaining
     /// siblings. The result is independent of pose and geometric overlap.
     pub fn self_pairs(&self) -> Result<Vec<(usize, usize)>> {
+        self.candidate_pairs(false)
+    }
+
+    /// Include links with attached triangle meshes against primitives.
+    /// All colliders on both links must be usable. Pairs with a mesh on
+    /// both links are omitted because they would require mesh-mesh contact.
+    /// The topology and link limits are the same as for [Self::self_pairs].
+    pub fn self_pairs_with_meshes(&self) -> Result<Vec<(usize, usize)>> {
+        self.candidate_pairs(true)
+    }
+
+    fn candidate_pairs(&self, include_meshes: bool) -> Result<Vec<(usize, usize)>> {
         let incoming = self.incoming_joints()?;
         let mut eligible = Vec::new();
         for (id, link) in self.links.iter().enumerate() {
+            let mut has_mesh = false;
             if !link.collisions.is_empty()
-                && link.collisions.iter().all(|collider| {
-                    matches!(
-                        collider.shape,
-                        Shape::Sphere { .. } | Shape::Box { .. } | Shape::Cylinder { .. }
-                    )
+                && link.collisions.iter().all(|c| match &c.shape {
+                    Shape::Sphere { .. } | Shape::Box { .. } | Shape::Cylinder { .. } => true,
+                    Shape::Mesh { .. } if include_meshes => {
+                        has_mesh = true;
+                        self.collision_mesh(&c.shape).is_some()
+                    }
+                    _ => false,
                 })
             {
-                eligible.push(id);
+                eligible.push((id, has_mesh));
                 if eligible.len() > 707 {
                     return Err("self-collision requires at most 707 eligible links".into());
                 }
@@ -39,9 +54,12 @@ impl Robot {
         }
         let parent = |root: usize| incoming[root].map(|id| cluster[self.joints[id].parent]);
         let mut pairs = Vec::new();
-        for (i, &a) in eligible.iter().enumerate() {
+        for (i, &(a, mesh_a)) in eligible.iter().enumerate() {
             let ca = cluster[a];
-            for &b in &eligible[i + 1..] {
+            for &(b, mesh_b) in &eligible[i + 1..] {
+                if mesh_a && mesh_b {
+                    continue;
+                }
                 let cb = cluster[b];
                 if ca != cb && parent(ca) != Some(cb) && parent(cb) != Some(ca) {
                     pairs.push((a, b));
@@ -96,6 +114,35 @@ mod tests {
         };
         robot.links[4].collisions.push(other);
         assert_eq!(robot.self_pairs().unwrap(), [(0, 1)]);
+    }
+
+    #[test]
+    fn loaded_mesh_pairs_require_primitive_partners_and_valid_assets() {
+        let mut robot = tree();
+        let sheet = Shape::Mesh {
+            filename: "pad.obj".into(),
+            scale: crate::math::Vec3::new(1., 1., 1.),
+            vertices: Vec::new(),
+        };
+        robot.links[0].collisions[0].shape = sheet.clone();
+        let mut extra = robot.links[4].collisions[0].clone();
+        extra.shape = sheet;
+        robot.links[4].collisions.push(extra);
+        assert!(robot.self_pairs_with_meshes().unwrap().is_empty());
+        let mesh =
+            crate::surface::TriangleMesh::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3").unwrap();
+        assert_eq!(robot.attach_mesh("pad.obj", &mesh).unwrap(), 3);
+        assert!(robot.self_pairs().unwrap().is_empty());
+        // (0,4) would require a mesh-mesh query on the mixed link.
+        assert_eq!(
+            robot.self_pairs_with_meshes().unwrap(),
+            [(0, 1), (3, 4), (4, 5)]
+        );
+        let Shape::Mesh { vertices, .. } = &mut robot.links[4].collisions[1].shape else {
+            unreachable!()
+        };
+        vertices.clear();
+        assert_eq!(robot.self_pairs_with_meshes().unwrap(), [(0, 1)]);
     }
 
     #[test]

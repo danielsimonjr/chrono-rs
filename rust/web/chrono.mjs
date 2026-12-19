@@ -3766,8 +3766,13 @@ export async function parseUrdf(source, text, assets = new Map()) {
     }
     return {
         name: names[0], root: linkNames[rootIndex], links, joints,
-        selfPairs() {
-            const ids = result(wasm.urdf_self_pairs());
+        selfPairs(options = {}) {
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { meshes = false } = options;
+            check(typeof meshes === "boolean");
+            const pairs = meshes ? wasm.urdf_self_pairs_with_meshes : wasm.urdf_self_pairs;
+            check(typeof pairs === "function");
+            const ids = result(pairs());
             return Array.from({ length: ids.length / 2 }, (_, i) =>
                 [linkNames[ids[2 * i]], linkNames[ids[2 * i + 1]]]);
         },

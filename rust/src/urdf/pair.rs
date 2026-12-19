@@ -1,9 +1,10 @@
-//! Narrow-phase queries between URDF collision primitives.
-use super::{Result, Shape};
+//! Narrow-phase queries for selected pairs of URDF colliders.
+use super::{Result, Robot, Shape};
 use crate::{
-    geometry::{Contact, Cuboid, Cylinder, Primitive, Sphere},
+    geometry::{Aabb, CollisionMesh, Contact, Cuboid, Cylinder, Primitive, Sphere},
     math::Frame,
 };
+use std::collections::{btree_map::Entry, BTreeMap};
 
 fn primitive(shape: &Shape) -> Result<Primitive> {
     match *shape {
@@ -19,7 +20,7 @@ fn primitive(shape: &Shape) -> Result<Primitive> {
     .ok_or_else(|| "invalid URDF collision dimensions".into())
 }
 
-pub(super) fn contacts(a: &Shape, fa: Frame, b: &Shape, fb: Frame) -> Result<Vec<Contact>> {
+fn contacts(a: &Shape, fa: Frame, b: &Shape, fb: Frame) -> Result<Vec<Contact>> {
     let mut hits = Vec::new();
     let (first, second) = (primitive(a)?, primitive(b)?);
     // Self-contact visits user-selected link pairs without a rigid-body
@@ -30,10 +31,191 @@ pub(super) fn contacts(a: &Shape, fa: Frame, b: &Shape, fb: Frame) -> Result<Vec
     Ok(hits)
 }
 
+type ColliderId = (usize, usize); // (link, collider in link)
+
+struct Surface<'a> {
+    mesh: &'a CollisionMesh,
+    frame: Frame,
+    bounds: Aabb,
+}
+
+impl<'a> Surface<'a> {
+    fn new(mesh: &'a CollisionMesh, frame: Frame) -> Result<Self> {
+        let bounds = mesh
+            .bounds(frame)
+            .ok_or("invalid self-contact mesh bounds")?;
+        Ok(Self {
+            mesh,
+            frame,
+            bounds,
+        })
+    }
+}
+
+/// One budget per self-load evaluation, including pairs culled by bounds.
+/// A mesh's current vertex samples are compared during asset lookup.
+pub(super) struct Query<'a> {
+    robot: &'a Robot,
+    remaining: usize,
+    meshes: BTreeMap<ColliderId, Surface<'a>>,
+}
+
+impl<'a> Query<'a> {
+    pub(super) fn new(robot: &'a Robot) -> Self {
+        Self {
+            robot,
+            remaining: 1 << 24,
+            meshes: BTreeMap::new(),
+        }
+    }
+
+    fn charge(&mut self, count: usize) -> Result<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(count)
+            .ok_or("self-contact mesh work limit exceeded")?;
+        Ok(())
+    }
+
+    pub(super) fn contacts(
+        &mut self,
+        first: ColliderId,
+        fa: Frame,
+        second: ColliderId,
+        fb: Frame,
+    ) -> Result<Vec<Contact>> {
+        let a = &self.robot.links[first.0].collisions[first.1].shape;
+        let b = &self.robot.links[second.0].collisions[second.1].shape;
+        let (id, mesh_shape, vertices, frame, other, pose, reverse) = match (a, b) {
+            (Shape::Mesh { .. }, Shape::Mesh { .. }) => {
+                return Err("mesh-mesh self-contact is unsupported".into())
+            }
+            (Shape::Mesh { vertices, .. }, _) => (first, a, vertices, fa, b, fb, false),
+            (_, Shape::Mesh { vertices, .. }) => (second, b, vertices, fb, a, fa, true),
+            _ => return contacts(a, fa, b, fb),
+        };
+        let shape = primitive(other)?;
+        if vertices.is_empty() || vertices.len() > CollisionMesh::MAX_ELEMENTS {
+            return Err("self-contact requires an attached mesh within collision limits".into());
+        }
+        self.charge(vertices.len())?;
+        // The robot is immutable for this query. Validate the filename,
+        // scale and sample list just once per mesh collider. Computing the
+        // bounds transforms every vertex, so reuse them at the same pose.
+        let surface = match self.meshes.entry(id) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let mesh = self
+                    .robot
+                    .collision_mesh(mesh_shape)
+                    .ok_or("self-contact mesh is unavailable, stale or exceeds collision limits")?;
+                entry.insert(Surface::new(mesh, frame)?)
+            }
+        };
+        if surface.frame != frame {
+            *surface = Surface::new(surface.mesh, frame)?;
+        }
+        let (mesh, bounds) = (surface.mesh, surface.bounds);
+        self.charge(mesh.faces().len())?;
+
+        let other_bounds = shape.bounds(pose);
+        if !other_bounds.min.is_finite() || !other_bounds.max.is_finite() {
+            return Err("invalid self-contact primitive bounds".into());
+        }
+        if !bounds.overlaps(other_bounds) {
+            return Ok(Vec::new());
+        }
+        let mut hits = mesh
+            .primitive_contacts(frame, shape, pose)
+            .ok_or("self-contact mesh query failed")?;
+        if reverse {
+            for hit in &mut hits {
+                std::mem::swap(&mut hit.point_a, &mut hit.point_b);
+                hit.normal = -hit.normal;
+            }
+        }
+        Ok(hits)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::math::{Quat, Vec3};
+
+    fn fixture() -> Robot {
+        let mut robot = Robot::parse(
+            r#"<robot name="query">
+            <link name="plate">
+              <collision><geometry><mesh filename="plate.obj"/></geometry></collision>
+            </link>
+            <link name="probe">
+              <collision><geometry><sphere radius="1"/></geometry></collision>
+              <collision><geometry><box size="2 2 2"/></geometry></collision>
+              <collision><geometry><cylinder radius="1" length="2"/></geometry></collision>
+            </link>
+            <joint name="fixed" type="fixed"><parent link="plate"/><child link="probe"/></joint>
+        </robot>"#,
+        )
+        .unwrap();
+        let mesh = crate::surface::TriangleMesh::from_obj(
+            "v -4 -4 0\nv 4 -4 0\nv 4 4 0\nv -4 4 0\nf 1 2 3 4",
+        )
+        .unwrap();
+        robot.attach_mesh("plate.obj", &mesh).unwrap();
+        robot
+    }
+
+    #[test]
+    fn a_moved_mesh_uses_its_new_bounds() {
+        let robot = fixture();
+        let mut query = Query::new(&robot);
+        let pose = Frame::new(0.75 * Vec3::Z, Quat::IDENTITY);
+        for (z, count) in [(5., 0), (0., 1), (0., 1), (-5., 0)] {
+            let frame = Frame::new(z * Vec3::Z, Quat::IDENTITY);
+            let hits = query.contacts((0, 0), frame, (1, 0), pose).unwrap();
+            assert_eq!(hits.len(), count);
+        }
+    }
+
+    #[test]
+    fn mesh_contact_order_reverses_every_witness() {
+        let robot = fixture();
+        let mut query = Query::new(&robot);
+        let origin = Frame::IDENTITY;
+        let pose = Frame::new(0.75 * Vec3::Z, Quat::IDENTITY);
+        for (i, count) in [1, 4, 4].into_iter().enumerate() {
+            let forward = query.contacts((0, 0), origin, (1, i), pose).unwrap();
+            let reverse = query.contacts((1, i), pose, (0, 0), origin).unwrap();
+            assert_eq!(forward.len(), count);
+            assert_eq!(reverse.len(), count);
+            for (a, b) in forward.iter().zip(&reverse) {
+                assert_eq!(a.normal, Vec3::Z);
+                assert_eq!(a.normal, -b.normal);
+                assert_eq!(a.point_a, b.point_b);
+                assert_eq!(a.point_b, b.point_a);
+                assert!((a.depth + 0.25).abs() < 1e-12);
+                assert_eq!(b.depth, a.depth);
+                assert_eq!(a.effective_radius, b.effective_radius);
+            }
+        }
+    }
+
+    #[test]
+    fn bounds_cull_still_charges_each_pair_for_vertices_and_faces() {
+        let robot = fixture();
+        let far = Frame::new(10. * Vec3::Z, Quat::IDENTITY);
+        let mut query = Query::new(&robot);
+        query.remaining = 2 * (4 + 2) - 1;
+        assert!(query
+            .contacts((0, 0), Frame::IDENTITY, (1, 0), far)
+            .unwrap()
+            .is_empty());
+        assert_eq!(query.remaining, 5);
+        assert!(query
+            .contacts((1, 1), far, (0, 0), Frame::IDENTITY)
+            .is_err());
+    }
 
     const SPHERE: Shape = Shape::Sphere { radius: 1. };
     const BOX: Shape = Shape::Box {

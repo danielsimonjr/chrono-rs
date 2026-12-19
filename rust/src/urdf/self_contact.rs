@@ -81,6 +81,9 @@ impl Robot {
     /// both forces act at the same midpoint. Common base motion cancels.
     /// At most 250,000 link pairs, 250,000 collider pairs and four million
     /// link visits across contact Jacobians are supported per query.
+    /// A mesh needs attached triangle data and a primitive counterpart.
+    /// Selected collider pairs may visit at most 2^24 mesh vertices plus
+    /// faces in total, counting each pair even if the bounds are disjoint.
     pub fn self_loads(
         &self,
         root: Frame,
@@ -105,16 +108,17 @@ impl Robot {
             max_depth: 0.,
             effort: vec![0.; self.joints.len()],
         };
+        let mut query = pair::Query::new(self);
         let max_contacts = MAX_LINK_VISITS / self.links.len() / 2;
         for &(a, b) in &config.pairs {
             if self.links[b].collisions.is_empty() {
                 continue;
             }
-            for ca in &self.links[a].collisions {
+            for (i, ca) in self.links[a].collisions.iter().enumerate() {
                 let fa = world_pose(poses[a], ca.origin)?;
-                for cb in &self.links[b].collisions {
+                for (j, cb) in self.links[b].collisions.iter().enumerate() {
                     let fb = world_pose(poses[b], cb.origin)?;
-                    for hit in pair::contacts(&ca.shape, fa, &cb.shape, fb)? {
+                    for hit in query.contacts((a, i), fa, (b, j), fb)? {
                         if !hit.depth.is_finite() || !hit.normal.is_finite() {
                             return Err("invalid self-contact geometry".into());
                         }
@@ -222,6 +226,85 @@ mod tests {
         assert_eq!(run([0., -1., 0., 0.], [0.; 4], &config).contacts, 0);
         config.pairs.clear();
         assert_eq!(run([0.; 4], [0.; 4], &config).contacts, 0);
+    }
+
+    fn arm() -> (Robot, SelfContact) {
+        let robot = Robot::parse(
+            r#"<robot name="hinge">
+            <link name="base"><collision><origin xyz="0 0 0.25"/>
+                <geometry><mesh filename="plate.obj" scale="-4 4 1"/></geometry></collision></link>
+            <link name="arm"><collision><origin xyz="2 0 0"/>
+                <geometry><sphere radius="0.75"/></geometry></collision></link>
+            <joint name="pivot" type="continuous"><parent link="base"/><child link="arm"/>
+                <origin xyz="0 0 0.75"/><axis xyz="0 1 0"/></joint>
+        </robot>"#,
+        )
+        .unwrap();
+        (
+            robot,
+            SelfContact {
+                pairs: vec![(0, 1)],
+                stiffness: 20.,
+                damping: 2.,
+                friction: 0.5,
+                slip_speed: 1.,
+            },
+        )
+    }
+
+    fn plate() -> crate::surface::TriangleMesh {
+        crate::surface::TriangleMesh::from_obj("v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3 4")
+            .unwrap()
+    }
+
+    #[test]
+    fn scaled_plate_and_sphere_use_the_common_midpoint_for_joint_torque() {
+        let (mut robot, mut config) = arm();
+        robot.attach_mesh("plate.obj", &plate()).unwrap();
+        let root = Frame::new(1e20 * Vec3::Z, Quat::from_axis_angle(Vec3::X, 0.6));
+        for pair in [(0, 1), (1, 0)] {
+            config.pairs[0] = pair;
+            let loads = robot.self_loads(root, &[0.], &[0.2], &config).unwrap();
+            assert_eq!(loads.contacts, 1);
+            assert!((loads.max_depth - 0.25).abs() < 1e-12);
+            // Relative velocity is (-0.125, 0, -0.4) in the root frame.
+            // Normal force 5.8 N and friction +0.3625 N both oppose
+            // rotation about Y at the midpoint arm (2, 0, -0.625).
+            let moment = -2. * 5.8 - 0.625 * 0.3625;
+            assert!((loads.effort[0] - moment).abs() < 1e-11);
+        }
+    }
+
+    #[test]
+    fn selected_pairs_reject_missing_stale_and_unsupported_colliders_even_far_apart() {
+        use crate::urdf::Shape;
+        let (mut robot, config) = arm();
+        robot.links[1].collisions[0].origin.position = 100. * Vec3::Z;
+        let loads = |robot: &Robot| robot.self_loads(Frame::IDENTITY, &[0.], &[0.], &config);
+        assert!(loads(&robot).is_err());
+        robot.attach_mesh("plate.obj", &plate()).unwrap();
+        assert_eq!(loads(&robot).unwrap().contacts, 0);
+        let probe = robot.links[1].collisions[0].shape.clone();
+        robot.links[1].collisions[0].shape = robot.links[0].collisions[0].shape.clone();
+        assert!(loads(&robot).is_err());
+        robot.links[1].collisions[0].shape = Shape::Unsupported;
+        assert!(loads(&robot).is_err());
+        robot.links[1].collisions[0].shape = probe;
+        let Shape::Mesh { vertices, .. } = &mut robot.links[0].collisions[0].shape else {
+            unreachable!()
+        };
+        vertices[0].x += 0.5;
+        assert!(loads(&robot).is_err());
+
+        // Ground sampling can retain all three distinct vertices even
+        // when there are too many faces for the rigid narrow phase.
+        let oversized = crate::surface::TriangleMesh::new(
+            vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            vec![[0, 1, 2]; crate::geometry::CollisionMesh::MAX_ELEMENTS + 1],
+        )
+        .unwrap();
+        robot.attach_mesh("plate.obj", &oversized).unwrap();
+        assert!(loads(&robot).is_err());
     }
 
     #[test]

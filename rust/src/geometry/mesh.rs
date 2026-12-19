@@ -1,5 +1,5 @@
 //! Indexed, two-sided triangle surfaces for rigid contact.
-use super::{Aabb, Contact, Cuboid};
+use super::{Aabb, Contact, Cuboid, Primitive};
 use crate::{
     math::{Frame, Vec3},
     surface::TriangleMesh,
@@ -36,6 +36,22 @@ fn checked_frame(frame: Frame) -> Option<Frame> {
 }
 
 impl CollisionMesh {
+    /// Common narrow phase for rigid bodies and URDF collision instances.
+    /// The mesh is always first. Callers handle bounds and work limits.
+    pub(crate) fn primitive_contacts(
+        &self,
+        frame: Frame,
+        primitive: Primitive,
+        other: Frame,
+    ) -> Option<Vec<Contact>> {
+        match primitive {
+            Primitive::Sphere(s) => self.sphere_contacts(frame, other.position, s.radius()),
+            Primitive::Cuboid(s) => self.box_contacts(frame, other, s),
+            Primitive::Capsule(s) => self.capsule_contacts(frame, other, s),
+            Primitive::Cylinder(s) => self.cylinder_contacts(frame, other, s),
+        }
+    }
+
     /// Maximum input vertices and faces per collider, counted separately.
     pub const MAX_ELEMENTS: usize = 1 << 16;
 

@@ -22,6 +22,7 @@ node rust/tests/scm_heights.mjs
 node rust/tests/scm_terrain.mjs
 node rust/tests/scm_soil_map.mjs
 node rust/tests/mesh_contact.mjs
+node rust/tests/urdf_mesh.mjs
 node rust/tests/particles.mjs
 node rust/tests/fluid_options.mjs
 node rust/tests/fluid_shifting.mjs
@@ -408,7 +409,7 @@ The packaged RoboSimian starts with no self-contact. At the folded pose above, t
 - `robot.selfPairs()` returns candidate link-name pairs in declaration order. It skips links without geometry, links with any mesh or unsupported collider, rigidly connected links and clusters joined by just one moving joint. It includes siblings. Inspect the candidates for intended overlaps before enabling contact. A custom array of pairs can include neighbors. Repeated pairs in either order and pairs with identical names are rejected.
 - `selfLoads({ selfContact, velocity })` returns the number of penetrating contact points, maximum depth in metres and a map of joint efforts. Each point contributes equal and opposite forces at the midpoint of the two surface points. Common rigid motion cancels. The penalty stiffness, damping, friction and slip speed use the same units and defaults as the ground model.
 - Pass `selfContact` to `step` or `stepFloating` to apply those loads separately from actuator effort. Floating steps can also include `ground`. Omitting `selfContact` disables internal contact. Resolve impacts with small time steps. There is no continuous collision detection.
-- Spheres, oriented boxes and flat-ended cylinders share the rigid-body contact routines. Short cylinders keep their full radius and both flat ends. This changes self-contact results for some robot models that previously used inscribed capsules. Ground contact still uses sampled support points. Coincident centers may lack a unique normal. Mesh pairs are unsupported.
+- Spheres, oriented boxes and flat-ended cylinders share the rigid-body contact routines. Short cylinders keep their full radius and both flat ends. This changes self-contact results for some robot models that previously used inscribed capsules. Ground contact still uses sampled support points. Coincident centers may lack a unique normal. Two mesh colliders cannot contact one another.
 - Candidate generation accepts up to 707 eligible links. A load query allows 250,000 link pairs and 250,000 collider combinations, with a four-million-link budget for contact Jacobians.
 - In Rust, `Robot::self_pairs()` returns link indices. Supply a `urdf::SelfContact` to `self_loads(root, q, qd, &config)`, `step_self(root, &joints, effort, gravity, dt, &config)` or `step_contacts(&state, effort, gravity, dt, ground, &config)`. The last method takes an optional ground plane.
 
@@ -425,8 +426,41 @@ console.log(equipped.links.get("sled").collisions);
 
 - The optional third argument maps **exact collision filenames** in the XML to OBJ, STL or COLLADA (.dae) data. Pass a string for text or use a Uint8Array or ArrayBuffer. The JavaScript loader selects the format by extension and accepts up to 8 MiB per supplied asset. It rejects unknown keys, unsupported formats and invalid geometry. It does no path resolution or network access.
 - A mesh entry reports `filename`, local `origin`, XYZ `scale` and `vertexCount`. An omitted asset has zero vertices. Repeated references share the same input, each with its own nonzero scale applied before the local transform. Negative components mirror the geometry.
-- Ground contact samples each distinct position referenced by a triangle once per instance. The robot supports 250,000 mesh samples in total. Finer tessellation can increase the total force at a given penetration. This method does not compute triangle intersections or collisions between links.
+- Ground contact samples each distinct position referenced by a triangle once per instance. The robot supports 250,000 mesh samples in total. Finer tessellation can increase the total force at a given penetration. For contact between links, use the triangle surfaces described below.
 - Native Rust accepts `robot.attach_mesh(filename, &mesh)` with a `surface::TriangleMesh` from `from_obj(text)`, `from_stl(bytes)`, `from_collada(text)` or `new(vertices, faces)`. Replacement affects all matching references and validation errors leave the previous samples intact.
+
+#### Mesh contact between robot links
+
+After supplying the collision files to `parseUrdf`, use `robot.selfPairs({ meshes: true })` to include links with attached triangle meshes. The default `robot.selfPairs()` keeps the primitive-only selection. You can also name specific link pairs directly in `selfContact.pairs`. The contact routines accept a mesh on either link against a sphere, box or flat-ended cylinder on the other.
+
+This static load example places a sphere over the shared diagonal of a square. A penetration of 0.125 m produces one contact. The `bottom` joint carries −125 N and `top` carries +125 N. Add inertial properties before using a moving model.
+
+```js
+const plate = "v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nf 1 2 3 4";
+const press = await parseUrdf(source, `<robot name="press">
+  <link name="rail"/>
+  <link name="pad"><collision><geometry><mesh filename="pad.obj"/></geometry></collision></link>
+  <link name="ball"><collision><geometry><sphere radius="0.5"/></geometry></collision></link>
+  <joint name="bottom" type="prismatic">
+    <parent link="rail"/><child link="pad"/><axis xyz="0 0 1"/>
+    <limit lower="-1" upper="1"/>
+  </joint>
+  <joint name="top" type="prismatic">
+    <parent link="rail"/><child link="ball"/><axis xyz="0 0 1"/>
+    <origin xyz="0 0 0.375"/><limit lower="-1" upper="1"/>
+  </joint>
+</robot>`, new Map([["pad.obj", plate]]));
+const pressPairs = press.selfPairs({ meshes: true });
+const jawLoad = press.forward().selfLoads({
+    selfContact: { pairs: pressPairs, stiffness: 1000 },
+});
+```
+
+- Each mesh uses its declared scale, including reflections, followed by its collision origin and link pose. Both sides of a triangle can contact a primitive. Connected coplanar triangles share contact points. A closed shell has no solid interior. Contacts are discrete in time.
+- Automatic selection skips a link if any of its colliders is unsupported or missing its rigid collision surface. It skips pairs with meshes on both links. An explicit pair requiring unsupported geometry fails, even when those colliders are far apart. Reversing a valid pair gives the same joint efforts.
+- A surface may use up to 65,536 distinct referenced positions and 65,536 faces. Equal filenames and scales share the surface. Each robot can retain 250,000 vertices and 250,000 faces across distinct surfaces. The loader processes scales in declaration order when attaching a file. An oversized asset, a degenerate scaled triangle or exhausted surface capacity can leave only ground samples available. The number of samples in `vertexCount` describes ground contact. Each self-contact query allows 2²⁴ combined mesh vertices and faces across the requested collider pairs, including pairs ruled out by bounds.
+- In Rust, call `Robot::attach_mesh` before `Robot::self_pairs_with_meshes()`. Replacing a file refreshes all matching instances. If you directly change a collider's scale or sampled positions, attach the file again so its surface matches. The public `Shape::Mesh` fields are unchanged.
+- Run `node mesh-gripper.mjs > mesh-gripper.csv` in the full package. Two jaws close a 1 mm gap under opposing 10 N drives. The script checks the force against a critically damped spring, momentum balance and energy dissipation. From the source tree, compare 41 samples with `cargo run --locked --example mesh_gripper -- path/to/mesh-gripper.csv`.
 
 #### COLLADA gripper example
 
@@ -2780,7 +2814,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, spatial soil maps, terrain meshes, height maps and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
-| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
+| chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 
 JavaScript exposes the simulation operations listed above. Rust callers can also use the individual numerical modules. The inclined slider test adapts the setup in `src/tests/unit_tests/physics/utest_CH_prismatic_spring.cpp` and checks an independent scalar equation. The test suite does not establish full numerical equivalence with C++.

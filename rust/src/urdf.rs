@@ -46,6 +46,8 @@ pub struct Robot {
     pub root: usize,
     // Joint indices in parent-first traversal order.
     order: Vec<usize>,
+    // Validated triangle surfaces for the attached collision assets.
+    surfaces: assets::Surfaces,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -248,6 +250,7 @@ impl Robot {
             joints,
             root,
             order,
+            surfaces: assets::Surfaces::default(),
         })
     }
 }
