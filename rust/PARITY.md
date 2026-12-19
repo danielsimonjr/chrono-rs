@@ -578,7 +578,12 @@ The smaller top triangle faces down. The spin variants give the
 middle and top bodies angular velocities of +0.5 and −0.5 rad/s about Z.
 The crossing variants launch both at 1.375 m/s from x = −0.6875 m.
 
-Each row covers 1,024 C++ steps across both insertion orders and friction
+Native Rust and Wasm match each other exactly across these eight modes.
+Both reproduce the C++ positions, velocities, spins, ordered contact
+geometry and iteration counts exactly. After normalizing the C++
+quaternions, each orientation component differs by less than 1e−15.
+
+Each row covers 1,024 steps across both insertion orders and friction
 coefficients 0 and 0.5. An active step reports at least one contact.
 “Both” counts steps with contacts above and below the middle body,
 including contacts with zero impulse. “At limit” counts steps that
@@ -644,9 +649,12 @@ Skewed trees can exhaust the mesh work budget. The general compound path
 limits dispatched and retained pairs to 65,536 each per body pair.
 The direct double-precision query above remains available independently of scalar mode.
 
-With a shared Chrono_core build using single-precision Bullet, run
+With a shared Chrono_core build using single-precision Bullet, run the
+following from the checkout root. The loop reuses the C++ executable
+built for the first drop.
 
 ```sh
+set -e
 cargo build --locked -p chrono_rs
 sh rust/package.sh --runtime dist-runtime
 bash src/tests/rust/mesh-drop.sh build out/drop
