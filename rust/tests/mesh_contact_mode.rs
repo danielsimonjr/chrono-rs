@@ -1273,3 +1273,36 @@ fn frictional_edge_crossing_preserves_witness_order_and_motion() {
         assert!((body.angular_velocity - spin).norm() < 1e-9);
     }
 }
+
+// mesh-drop.sh --bare-envelope. The C++ plate loses support after step 52
+// with friction, despite four contacts on the previous step.
+#[test]
+fn unswept_strip_restarts_at_the_last_frictional_contact() {
+    let mut floor = split_floor(0.9375, 1.0625);
+    let mut plate = crossing_plate(false);
+    for body in [&mut floor, &mut plate] {
+        body.mesh_sweep_radius = 0.;
+        body.collision_envelope = 1. / 128.;
+    }
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&floor, &plate, reverse, 0.5);
+        for step in 0..52 {
+            assert_eq!(
+                world.contacts().unwrap().len(),
+                if step < 38 { 0 } else { 4 }
+            );
+            world.step(1. / 256.).unwrap();
+        }
+        let mut resumed = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        for step in 52..256 {
+            assert_eq!(
+                resumed.contacts().unwrap().len(),
+                if step == 52 { 4 } else { 0 }
+            );
+            resumed.step(1. / 256.).unwrap();
+            world.step(1. / 256.).unwrap();
+        }
+        assert_eq!(world.checkpoint().unwrap(), resumed.checkpoint().unwrap());
+        assert!((world.body(id).unwrap().position.z + 3.102809683144083).abs() < 1e-12);
+    }
+}

@@ -370,7 +370,7 @@ for (const reverse of [false, true]) {
 
 async function meshDrop(reverse, mode = "single") {
     const fanPlate = mode === "double-fan" || mode === "tilted-fan";
-    const edge = mode === "edge-crossing";
+    const edge = mode === "edge-crossing" || mode === "bare-envelope";
     const crossing = fanPlate || edge || mode === "crossing" || mode === "plate-crossing";
     const seam = mode !== "single";
     const square = fanPlate || edge || mode === "square" || mode === "plate-crossing";
@@ -396,6 +396,10 @@ async function meshDrop(reverse, mode = "single") {
     if (fanPlate) {
         mesh.vertices.push([0, 0, 0]);
         mesh.triangles = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
+    }
+    if (mode === "bare-envelope") {
+        floor.mesh.sweepRadius = 0;
+        mesh.sweepRadius = 0;
     }
     if (!reverse) world.addBody(floor);
     const id = world.addBody({
@@ -663,6 +667,19 @@ for (const reverse of [false, true]) {
         ? [0.9998802856116996, 0.014670522291303624, 0.0045206721789224965, 0.0019374580818650473]
         : [0.9998765156055124, 0.014000001674646103, 0.006815617707518096, 0.002121520434931834];
     orientation.forEach((q, i) => near(end.orientation[i], q));
+}
+
+// --bare-envelope, mu=0.5. Restore just before the last four contacts.
+for (const reverse of [false, true]) {
+    const { world, id } = await meshDrop(reverse, "bare-envelope");
+    world.setCollisionEnvelope(id, 1 / 128);
+    world.setCollisionEnvelope(1 - id, 1 / 128);
+    for (let step = 0; step < 256; step++) {
+        if (step === 52) world.restore(world.checkpoint());
+        assert.equal(world.contacts().length, step >= 38 && step <= 52 ? 4 : 0);
+        world.step(1 / 256);
+    }
+    near(world.state(id).position[2], -3.102809683144083);
 }
 
 // --edge-crossing, mu=0.5. Four edge intersections support the plate.

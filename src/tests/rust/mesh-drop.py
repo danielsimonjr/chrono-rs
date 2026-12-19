@@ -1,4 +1,4 @@
-"""Compare uninterrupted swept-mesh drops from Chrono, native Rust and Wasm."""
+"""Compare uninterrupted mesh drops from Chrono, native Rust and Wasm."""
 import argparse
 import csv
 import math
@@ -38,7 +38,19 @@ def square_order(rows, step, centers=False):
 
 
 def compare(folder, mode):
-    if mode == "edge-envelope":
+    if mode == "bare-crossing":
+        max_hits = 0
+        expected = [(0, 0, 0)] * 4
+    elif mode == "bare-envelope":
+        max_hits = 16
+        expected = [(218, 872, 0)] * 2 + [(15, 60, 0)] * 2
+    elif mode == "bare-floor":
+        max_hits = 16
+        expected = [(105, 420, 0)] * 2 + [(169, 472, 38), (84, 225, 10)]
+    elif mode == "bare-plate":
+        max_hits = 16
+        expected = [(105, 420, 0)] * 2 + [(180, 466, 32), (173, 465, 28)]
+    elif mode == "edge-envelope":
         max_hits = 16
         expected = [(231, 924, 0)] * 4
     elif mode == "edge-crossing":
@@ -84,13 +96,23 @@ def compare(folder, mode):
         assert a[3:6] == ref[3:6] and a[10:16] == ref[10:16], (i, "body motion")
         # Chrono exports the raw quaternion, the ports expose a unit rotation.
         assert max(abs(a[j] - ref[j]) for j in range(6, 10)) < 1e-14, (i, "orientation")
-    impact = {"tilted-fan": 19, "tilt": 24, "edge-envelope": 25}.get(mode, 29)
+    impact = {
+        "tilted-fan": 19, "tilt": 24, "edge-envelope": 25,
+        "bare-floor": 35, "bare-plate": 35, "bare-envelope": 38,
+    }.get(mode, 29)
     for scene, target in enumerate(expected):
         rows = reference[256 * scene:256 * (scene + 1)]
         active = [r for r in rows if r[16]]
         counts = len(active), sum(int(r[16]) for r in active), sum(r[17] == 300 for r in active)
-        assert counts == target and active[0][2] == impact, (scene, counts)
-        if mode in ("edge-crossing", "edge-envelope"):
+        assert counts == target, (scene, counts)
+        if mode == "bare-crossing":
+            # With no sweep or envelope the strict upper distance bound is zero.
+            for n, row in enumerate(rows, 1):
+                z = 0.125 - 9.81 * n * (n + 1) / (2 * 256**2)
+                assert abs(row[5] - z) < 1e-12, (scene, n, "free fall")
+            continue
+        assert active[0][2] == impact, (scene, "first contact")
+        if mode in ("edge-crossing", "edge-envelope", "bare-floor", "bare-plate", "bare-envelope"):
             # The plate overhangs both sides. The four contacts are on the
             # strip edges, halfway between the plate center and its corners in Y.
             order = [2, 3, 1, 0] if scene % 2 == 0 else [2, 1, 3, 0]
@@ -98,13 +120,20 @@ def compare(folder, mode):
             first = rows[impact]
             x = rows[impact - 1][3]
             points = {(x + dx, y) for dx in (-0.25, 0.25) for y in (0.9375, 1.0625)}
+            floor_z = 0 if mode in ("bare-floor", "bare-envelope") else 1 / 32
             for k in range(18, len(first), 10):
                 gap, px, py, pz, qx, qy, qz, nx, ny, nz = first[k:k + 10]
                 assert (px, py) == (qx, qy) and (nx, ny, nz) == (0, 0, 1)
-                assert pz == 1 / 32 and abs(gap - (qz - pz)) < 1e-12
+                assert pz == floor_z and abs(gap - (qz - pz)) < 1e-12
                 points.remove((px, py))
             assert not points, (scene, "missing strip edge")
-            if mode == "edge-envelope":
+            if mode == "bare-envelope":
+                # Friction changes whether the plate passes through the strip.
+                last = 255 if scene < 2 else 52
+                assert all(r[16] == 4 for r in rows[impact:last + 1])
+                assert min(first[18::10]) > 0
+                assert abs(rows[-1][5]) < 1e-9 if scene < 2 else rows[-1][5] < -3
+            elif mode == "edge-envelope":
                 # Four contacts persist after entering the combined envelopes.
                 # The first normal impulse acts while the surfaces are separated.
                 assert all(r[16] == 4 for r in rows[impact:]), (scene, "persistent contacts")
@@ -220,6 +249,10 @@ if __name__ == "__main__":
         ("plate-crossing", "check a two-triangle plate moving across the centered fan at 1 m/s"),
         ("double-fan", "check a four-triangle plate moving across the centered fan at 1 m/s"),
         ("tilted-fan", "check the four-triangle plate tilted about both X and Y"),
+        ("bare-floor", "sweep only the moving plate"),
+        ("bare-plate", "sweep only the fixed strip"),
+        ("bare-envelope", "use only collision envelopes on the strip and plate"),
+        ("bare-crossing", "drop the plate without sweeps or envelopes"),
         ("edge-crossing", "check a two-triangle plate overhanging both sides of a narrow strip"),
         ("edge-envelope", "check the strip and plate with a 1/128 m envelope on each"),
     ]:

@@ -1,29 +1,38 @@
-// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--crossing|--plate-crossing|--edge-crossing|--edge-envelope|--double-fan|--tilted-fan|--square|--tilt]
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime [one mesh-drop.sh mode]
 // Write wasm.csv with one post-step state and all pre-step contacts per row.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const tilt = process.argv[3] === "--tilt";
-const tiltedFan = process.argv[3] === "--tilted-fan";
-const doubleFan = tiltedFan || process.argv[3] === "--double-fan";
-const edgeEnvelope = process.argv[3] === "--edge-envelope";
-const edgeCrossing = edgeEnvelope || process.argv[3] === "--edge-crossing";
-const plateCrossing = edgeCrossing || doubleFan || process.argv[3] === "--plate-crossing";
-const square = plateCrossing || tilt || process.argv[3] === "--square";
-const offsetFan = process.argv[3] === "--offset-fan";
-const crossing = plateCrossing || process.argv[3] === "--crossing";
-const fan = (crossing && !edgeCrossing) || offsetFan || process.argv[3] === "--fan";
-const seam = fan || square || process.argv[3] === "--seam";
-assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --crossing, --plate-crossing, --edge-crossing, --edge-envelope, --double-fan, --tilted-fan, --square or --tilt");
+const mode = process.argv[3];
+// Narrow strip variants (floor sweep, plate sweep, shared envelope).
+const edge = new Map([
+    ["--edge-crossing", [1 / 32, 1 / 32, 0]],
+    ["--edge-envelope", [1 / 32, 1 / 32, 1 / 128]],
+    ["--bare-floor", [0, 1 / 32, 0]],
+    ["--bare-plate", [1 / 32, 0, 0]],
+    ["--bare-envelope", [0, 0, 1 / 128]],
+    ["--bare-crossing", [0, 0, 0]],
+]).get(mode);
+const tilt = mode === "--tilt";
+const tiltedFan = mode === "--tilted-fan";
+const doubleFan = tiltedFan || mode === "--double-fan";
+const edgeCrossing = edge !== undefined;
+const plateCrossing = edgeCrossing || doubleFan || mode === "--plate-crossing";
+const square = plateCrossing || tilt || mode === "--square";
+const offsetFan = mode === "--offset-fan";
+const crossing = plateCrossing || mode === "--crossing";
+const fan = (crossing && !edgeCrossing) || offsetFan || mode === "--fan";
+const seam = fan || square || mode === "--seam";
+assert.equal(process.argv.length, seam ? 4 : 3, "expected a runtime directory and one optional mesh-drop.sh mode");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
 const dt = 1 / 256;
 const gravity = [0, 0, -9.81];
 const world = await createSystem(module, gravity);
-const mesh = (vertices, triangles = [[0, 1, 2]]) => ({ vertices, triangles, sweepRadius: 1 / 32 });
+const mesh = (vertices, triangles = [[0, 1, 2]]) => ({ vertices, triangles });
 const floor = {
     fixed: true,
     mesh: seam
@@ -51,6 +60,9 @@ if (doubleFan) {
     moving.mesh.triangles = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
 }
 
+const [floorSweep, plateSweep, envelope] = edge ?? [1 / 32, 1 / 32, 0];
+floor.mesh.sweepRadius = floorSweep;
+moving.mesh.sweepRadius = plateSweep;
 const rows = [];
 for (const friction of [0, 0.5]) {
     for (const reverse of [0, 1]) {
@@ -61,7 +73,6 @@ for (const friction of [0, 0.5]) {
         if (!reverse) world.addBody(floor);
         const id = world.addBody(moving);
         if (reverse) world.addBody(floor);
-        const envelope = edgeEnvelope ? 1 / 128 : 0;
         world.setCollisionEnvelope(id, envelope);
         world.setCollisionEnvelope(1 - id, envelope);
         world.setInertia(id, [1, 1, 1]);
@@ -101,7 +112,8 @@ for (const friction of [0, 0.5]) {
             assert.ok(row.every(Number.isFinite));
             rows.push(row.join(","));
         }
-        assert.ok(touched, "moving mesh never reached the floor");
+        // Without sweep or envelope the two zero-thickness surfaces pass through.
+        assert.equal(touched, mode !== "--bare-crossing", "unexpected mesh contact history");
     }
 }
 await writeFile("wasm.csv", rows.join("\n") + "\n");

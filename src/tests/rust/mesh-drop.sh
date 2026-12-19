@@ -12,6 +12,10 @@
 # --tilted-fan rotates that plate by 0.12 radians around X then 0.08 around Y.
 # --edge-crossing sends the two-face plate along a 0.125 m wide strip at 1 m/s.
 # --edge-envelope adds a 1/128 m collision envelope to both strip and plate.
+# --bare-floor removes the strip's 1/32 m sweep from --edge-crossing.
+# --bare-plate removes the plate's 1/32 m sweep from --edge-crossing.
+# --bare-envelope removes both sweeps and keeps the 1/128 m envelopes.
+# --bare-crossing removes both sweeps and envelopes, so the plate falls through.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -20,6 +24,7 @@
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
 modes='seam|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan|edge-crossing|edge-envelope'
+modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
     echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
     exit 2
@@ -98,10 +103,10 @@ struct Report : ChContactContainer::ReportContactCallback {
 };
 
 std::shared_ptr<ChBody> mesh_body(std::shared_ptr<ChContactMaterialNSC> material, bool fixed,
-                                  std::shared_ptr<ChTriangleMeshConnected> mesh, double envelope) {
+                                  std::shared_ptr<ChTriangleMeshConnected> mesh, double envelope, double sweep) {
     auto body = std::make_shared<ChBody>();
     body->SetFixed(fixed);
-    body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, fixed, false, 1. / 32.));
+    body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, fixed, false, sweep));
     body->GetCollisionModel()->SetEnvelope(envelope);
     body->EnableCollision(true);
     return body;
@@ -113,7 +118,10 @@ void xyz(const V& v) {
 
 void run(double friction, bool reverse, std::string_view mode) {
     const bool fan_plate = mode == "--double-fan" || mode == "--tilted-fan";
-    const bool strip = mode == "--edge-crossing" || mode == "--edge-envelope";
+    const bool both_bare = mode == "--bare-envelope" || mode == "--bare-crossing";
+    const bool bare_floor = both_bare || mode == "--bare-floor";
+    const bool bare_plate = both_bare || mode == "--bare-plate";
+    const bool strip = bare_floor || bare_plate || mode == "--edge-crossing" || mode == "--edge-envelope";
     const bool crossing_plate = fan_plate || mode == "--plate-crossing" || strip;
     const bool square = crossing_plate || mode == "--square" || mode == "--tilt";
     const bool seam = !mode.empty();
@@ -164,9 +172,9 @@ void run(double friction, bool reverse, std::string_view mode) {
         plate->AddTriangle({-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
     }
     const auto max_hits = 4 * ground->GetIndicesVertices().size() * plate->GetIndicesVertices().size();
-    const double envelope = mode == "--edge-envelope" ? 1. / 128. : 0.;
-    auto floor = mesh_body(material, true, ground, envelope);
-    auto body = mesh_body(material, false, plate, envelope);
+    const double envelope = (mode == "--edge-envelope" || mode == "--bare-envelope") ? 1. / 128. : 0.;
+    auto floor = mesh_body(material, true, ground, envelope, bare_floor ? 0. : 1. / 32.);
+    auto body = mesh_body(material, false, plate, envelope, bare_plate ? 0. : 1. / 32.);
     body->SetMass(2.);
     body->SetInertiaXX({1, 1, 1});
     body->SetPos(seam ? V(crossing ? 0.5 : 0.875, 1, 0.125) : V(0.75, 0.75, 0.125));
@@ -208,7 +216,9 @@ void run(double friction, bool reverse, std::string_view mode) {
         }
         std::cout << '\n';
     }
-    if (!contacts)
+    if (mode == "--bare-crossing" && contacts)
+        throw std::runtime_error("Unexpected contact without sweeps or envelopes");
+    if (mode != "--bare-crossing" && !contacts)
         throw std::runtime_error("No mesh contacts during drop");
     std::cerr << "C++ mu=" << friction << " reverse=" << reverse << " contacts=" << contacts
               << " steps at iteration limit=" << at_limit << '\n';
@@ -218,7 +228,8 @@ int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (argc != 1 && mode != "--seam" && mode != "--square" && mode != "--tilt" &&
         mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing" &&
-        mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing" && mode != "--edge-envelope")
+        mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing" && mode != "--edge-envelope" &&
+        mode != "--bare-floor" && mode != "--bare-plate" && mode != "--bare-envelope" && mode != "--bare-crossing")
         throw std::runtime_error("Expected one optional mesh-drop mode");
     std::cout << std::setprecision(17);
     for (double friction : {0., 0.5})
