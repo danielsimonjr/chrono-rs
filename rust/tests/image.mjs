@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createImageFilters, createSystem } from "../web/chrono.mjs";
 
-const source = await readFile("target/wasm32-unknown-unknown/release/chrono_rs.wasm");
+const source = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(source);
 const image = await createImageFilters(module);
 const scene = await createSystem(module);

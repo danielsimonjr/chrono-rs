@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSoilNode, createSystem } from "../web/chrono.mjs";
 
-const module = await WebAssembly.compile(await readFile("target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const module = await WebAssembly.compile(await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-10, x + " != " + y);
 const zeroLoad = { force: [0, 0, 0], torque: [0, 0, 0] };
 const zeroStats = { hits: 0, patches: 0, active: 0 };

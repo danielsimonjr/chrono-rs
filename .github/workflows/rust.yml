@@ -1,9 +1,9 @@
 name: Rust and WebAssembly
 on:
   push:
-    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'README.md', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
   pull_request:
-    paths: ['rust/**', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'README.md', 'data/robot/**/*.urdf', 'data/robot/r2d2/meshes/l_finger*.dae', 'data/robot/robosimian/stl/robosim_sled_coll.stl', 'data/urdf/meshes/box.obj', 'data/urdf/*.urdf', 'data/fea/beam.*', 'data/fea/electrostatics.INP', 'data/fea/*.mesh', 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp', 'data/colormaps/*.csv', 'data/models/cube.obj', 'data/vehicle/terrain/meshes/test_terrain_irregular.obj', 'data/vehicle/VW_microbus/van_chassis_col.obj', 'data/vehicle/truck/truck_chassis_col.obj', 'data/vehicle/**/*.json', 'data/vehicle/paths/*.txt', 'data/vehicle/generic/driver/Sample_Maneuver.txt', 'Cargo.*', '.github/workflows/rust.yml']
 permissions:
   contents: read
 jobs:
@@ -36,39 +36,18 @@ jobs:
       - name: Build and test the application runtime
         run: |
           sh rust/package.sh --runtime
-          node rust/tests/runtime.mjs dist-runtime
+          sh rust/check-wasm.sh dist-runtime
       - uses: actions/upload-artifact@v4
         with:
           name: chrono-wasm-runtime
           path: dist-runtime/
-      - run: node rust/web/test.mjs
-      - run: node rust/tests/image.mjs
-      - run: node rust/tests/mesh_contact.mjs
-      - run: node rust/tests/urdf_mesh.mjs
-      - run: node rust/tests/scm.mjs
-      - run: node rust/tests/scm_heights.mjs
-      - run: node rust/tests/scm_terrain.mjs
-      - run: node rust/tests/scm_soil_map.mjs
-      - run: node rust/tests/scm_frame.mjs
-      - run: node rust/tests/scm_bulldozing.mjs
-      - run: node rust/tests/particles.mjs
-      - run: node rust/tests/fluid_options.mjs
-      - run: node rust/tests/fluid_shifting.mjs
-      - run: node rust/tests/fluid_density.mjs
-      - run: node rust/tests/fluid_consistency.mjs
-      - run: node rust/tests/dem_integration.mjs
-      - run: node rust/tests/dem_planes.mjs
-      - run: node rust/tests/dem_curved.mjs
-      - run: node rust/tests/dem_spheres.mjs
-      - run: node rust/tests/dem_meshes.mjs
-      - run: node rust/tests/vehicle_files.mjs
       - name: Verify native and WebAssembly checkpoint exchange
         run: |
           cargo run --locked --example checkpoint -- save target/native.bin
-          node rust/tests/checkpoint.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm target/native.bin target/wasm.bin
+          node rust/tests/checkpoint.mjs dist-runtime/chrono_rs.wasm target/native.bin target/wasm.bin
           cargo run --locked --example checkpoint -- verify target/wasm.bin
           cargo run --locked --example grains -- target
-          node rust/tests/grains.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm target
+          node rust/tests/grains.mjs dist-runtime/chrono_rs.wasm target
       - name: Prepare standalone package
         run: |
           sh rust/package.sh
@@ -270,3 +249,24 @@ jobs:
         with:
           name: chrono-wasm
           path: dist/
+  browser:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: rust
+      - uses: actions/download-artifact@v4
+        with:
+          name: chrono-wasm-runtime
+          path: dist-runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: chrono-wasm
+          path: dist
+      - name: Run packaged examples in Chrome
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node rust/tests/runtime-browser.cjs dist-runtime rust/README.md
+          node rust/tests/viewer.cjs dist

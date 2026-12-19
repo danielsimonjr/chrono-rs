@@ -11,7 +11,8 @@ trap 'exit 1' HUP INT TERM
 # embeds component JSON. No C++ tree, CMake files or integration tests.
 cp --parents Cargo.toml Cargo.lock rust/Cargo.toml rust/README.md rust/build.rs \
     data/colormaps/*-table-float-0512.csv data/vehicle/hmmwv/*/*.json \
-    rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs "$tmp"
+    rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs \
+    rust/web/periodic.mjs rust/examples/periodic.rs "$tmp"
 find rust/src -type f -name '*.rs' -exec cp --parents -t "$tmp" {} +
 
 # Resolve the active toolchain before isolating Cargo's cache and config.
@@ -33,6 +34,8 @@ export PATH="$tmp/bin:$PATH" CXX=/bin/false CUDACXX=/bin/false NVCC=/bin/false C
 cargo metadata --locked --offline --format-version 1 > metadata.json
 cargo build --locked --offline --lib
 cargo build --locked --offline --lib --target wasm32-unknown-unknown
+node rust/web/periodic.mjs target/wasm32-unknown-unknown/debug/chrono_rs.wasm > periodic.csv
+cargo run --locked --offline --example periodic -- periodic.csv
 readelf -d target/debug/libchrono_rs.so > dynamic.txt
 if grep -E 'NEEDED.*(libstdc\+\+|libc\+\+|libcuda|libnvrtc|libcublas)' dynamic.txt; then
     echo "Unexpected C++ or CUDA runtime dependency" >&2

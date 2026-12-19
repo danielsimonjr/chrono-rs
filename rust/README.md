@@ -14,30 +14,11 @@ From the repository root, with Rust installed through rustup and Node.js 20 or n
 rustup target add wasm32-unknown-unknown
 cargo test --locked
 sh rust/package.sh --runtime
-node rust/tests/runtime.mjs dist-runtime
-node rust/web/test.mjs
-node rust/tests/image.mjs
-node rust/tests/scm.mjs
-node rust/tests/scm_heights.mjs
-node rust/tests/scm_terrain.mjs
-node rust/tests/scm_soil_map.mjs
-node rust/tests/scm_frame.mjs
-node rust/tests/scm_bulldozing.mjs
-node rust/tests/mesh_contact.mjs
-node rust/tests/urdf_mesh.mjs
-node rust/tests/particles.mjs
-node rust/tests/fluid_options.mjs
-node rust/tests/fluid_shifting.mjs
-node rust/tests/fluid_density.mjs
-node rust/tests/fluid_consistency.mjs
-node rust/tests/dem_integration.mjs
-node rust/tests/dem_planes.mjs
-node rust/tests/dem_curved.mjs
-node rust/tests/dem_spheres.mjs
-node rust/tests/dem_meshes.mjs
-node rust/tests/vehicle_files.mjs
+sh rust/check-wasm.sh dist-runtime
 cargo doc --no-deps
 ```
+
+The Wasm checks run the runtime smoke test and the JavaScript suites against the module in the specified package. This works with a custom `CARGO_TARGET_DIR`. To run one suite, pass that module directly, for example `node rust/tests/scm_bulldozing.mjs dist-runtime/chrono_rs.wasm`.
 
 The build embeds the original palette CSV files in `data/colormaps` and HMMWV component files in `data/vehicle/hmmwv`. Native tests read the cube, beam, plate, torus, tire, terrain and vehicle path fixtures under `data`. Keep the repository layout when building from source.
 
