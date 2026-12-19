@@ -42,7 +42,7 @@ fi
 node --input-type=module <<'JS'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createImageFilters, createSystem } from "./rust/web/chrono.mjs";
+import { createDem, createFluid, createImageFilters, createSystem } from "./rust/web/chrono.mjs";
 
 const { packages } = JSON.parse(readFileSync("metadata.json", "utf8"));
 assert.deepEqual(packages.map(p => p.name), ["chrono_rs"]);
@@ -76,5 +76,25 @@ world.setScm({
 world.step(0.001);
 assert.equal(world.scmLoad(body).force[2], 8);
 assert.equal(world.scmNode(0, 0).level, 0.5);
+
+// These particle options work on the CPU without a WebGPU adapter.
+const fluid = await createFluid(wasm, {
+    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0,
+    deltaSph: 0.1, xsph: 0.5,
+});
+fluid.addParticle([0, 0, 0], [0, 1, 0], 1010);
+fluid.addParticle([0.1, 0, 0], [0, -1, 0], 990);
+fluid.step(0.0001, "euler");
+const p = fluid.particle(0);
+assert.ok(p.density < 1010 && p.position[1] < 0.0001 && p.velocity[1] === 1);
+const grains = await createDem(wasm, {
+    radius: 1, mass: 2, gravity: [0, 3, -4], stiffness: 100, damping: 0,
+    min: [-5, -5, -5], max: [5, 5, 5], cohesionRatio: 2, adhesionRatio: 3,
+    particles: [-4.25, -0.875, 0.875].map(x => ({ position: [x, 0, 0] })),
+});
+await grains.step(0.001);
+assert.equal(grains.wallForces()[0], 17.5);
+assert.ok(Math.abs(grains.particle(1).velocity[0] - 0.00375) < 1e-14);
+grains.dispose();
 console.log("Offline native and Wasm builds passed, with no Cargo dependencies or Wasm imports.");
 JS

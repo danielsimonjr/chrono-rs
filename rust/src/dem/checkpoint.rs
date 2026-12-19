@@ -13,6 +13,7 @@ const SPINS: u8 = 2;
 const HISTORY: u8 = 4;
 const ROLLING: u8 = 8;
 const MATERIALS: u8 = 16;
+const ATTRACTION: u8 = 32;
 // Contact kind, two u32 indices and the world-space tangential displacement.
 const CONTACT_BYTES: usize = 1 + 2 * 4 + 3 * 8;
 const PARTICLE_BYTES: usize = 6 * size_of::<f64>();
@@ -20,9 +21,9 @@ const PARTICLE_BYTES: usize = 6 * size_of::<f64>();
 impl Dem {
     /// Save parameters, time, wall reactions and particles in stable ID order.
     /// Multi-step friction also preserves the previous contact displacements.
-    /// Rolling resistance coefficients are stored only when enabled.
+    /// Rolling resistance and attraction ratios are stored only when enabled.
     /// Material mode stores sphere and wall properties independently.
-    /// The default coefficient model with no friction, rolling resistance
+    /// The default coefficient model with no friction, rolling resistance, attraction
     /// or spin preserves the original format byte for byte.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -67,6 +68,9 @@ impl Dem {
         if self.rolling != [0.; 2] {
             flags |= ROLLING;
         }
+        if self.attraction != [0.; 2] {
+            flags |= ATTRACTION;
+        }
         if flags != 0 {
             for byte in FRICTION_TAG {
                 w.u8(byte)?;
@@ -106,12 +110,16 @@ impl Dem {
                 w.f64(self.rolling[0])?;
                 w.f64(self.rolling[1])?;
             }
+            if flags & ATTRACTION != 0 {
+                w.f64(self.attraction[0])?;
+                w.f64(self.attraction[1])?;
+            }
         }
         Some(w.finish())
     }
 
     /// Restore a complete DEM checkpoint. Particle overlap is legal, including
-    /// overlap with a wall. Wall reactions can reverse under signed damping.
+    /// overlap with a wall. Signed damping or adhesion can reverse wall reactions.
     pub fn from_checkpoint(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader::new(bytes, TAG)?;
         let mut dem = Self::new(
@@ -146,7 +154,7 @@ impl Dem {
             let flags = r.u8()?;
             let multi_step = flags & HISTORY != 0;
             if flags == 0
-                || flags & !(FRICTION | SPINS | HISTORY | ROLLING | MATERIALS) != 0
+                || flags & !(FRICTION | SPINS | HISTORY | ROLLING | MATERIALS | ATTRACTION) != 0
                 || (multi_step && flags & (FRICTION | MATERIALS) == 0)
                 || (flags & FRICTION != 0 && flags & MATERIALS != 0)
             {
@@ -204,6 +212,13 @@ impl Dem {
                 let pair = r.f64()?;
                 let wall = r.f64()?;
                 if (pair == 0. && wall == 0.) || !dem.set_rolling_resistance(pair, wall) {
+                    return None;
+                }
+            }
+            if flags & ATTRACTION != 0 {
+                let pair = r.f64()?;
+                let wall = r.f64()?;
+                if (pair == 0. && wall == 0.) || !dem.set_attraction(pair, wall) {
                     return None;
                 }
             }
@@ -442,6 +457,55 @@ mod tests {
     }
 
     #[test]
+    fn attraction_extension_is_optional_and_changes_are_atomic() {
+        let legacy = legacy_particle().finish();
+        for [pair, wall] in [[2., 0.], [0., 3.], [2., 3.]] {
+            let mut dem = Dem::from_checkpoint(&legacy).unwrap();
+            assert!(dem.set_attraction(pair, wall));
+            let bytes = dem.checkpoint().unwrap();
+            assert_eq!(&bytes[legacy.len() - 4..legacy.len() + 1], b"DF01\x20");
+            let mut restored = Dem::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.attraction, [pair, wall]);
+            for invalid in [-1., f64::INFINITY, f64::NAN] {
+                assert!(!restored.set_attraction(invalid, 0.));
+                assert!(!restored.set_attraction(0., invalid));
+            }
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            assert!(restored.set_attraction(0., 0.));
+            assert_eq!(restored.checkpoint().unwrap(), legacy);
+        }
+    }
+
+    #[test]
+    fn attraction_replays_with_material_friction_and_rolling() {
+        let mut dem = setup();
+        assert!(dem.set_materials(SPHERE, WALL, 0.4));
+        assert!(dem.set_rolling_resistance(0.02, 0.03));
+        dem.add_particle(Vec3::X * 4.05, Vec3::Y).unwrap();
+        dem.add_particle(Vec3::X * 2.1, Vec3::ZERO).unwrap();
+        assert!(dem.set_angular_velocity(0, Vec3::Z));
+        let mut plain = dem.clone();
+        assert!(dem.set_attraction(2., 3.));
+        let dt = 1e-5;
+        dem.step(dt).unwrap();
+        plain.step(dt).unwrap();
+        // Particle 1 is pulled towards particle 0. The upper wall
+        // reaction drops by three weights. Neither changes contact torque.
+        let change = dem.particles()[1].velocity - plain.particles()[1].velocity;
+        assert!((change - 2. * dt * Vec3::X).norm() < 1e-12);
+        assert!((dem.wall_forces()[1] - plain.wall_forces()[1] + 6. * Vec3::X).norm() < 1e-12);
+        assert_eq!(dem.spins, plain.spins);
+        assert_eq!(dem.history, plain.history);
+        let saved = dem.checkpoint().unwrap();
+        let mut copy = Dem::from_checkpoint(&saved).unwrap();
+        for _ in 0..5 {
+            dem.step(dt).unwrap();
+            copy.step(dt).unwrap();
+            assert_eq!(copy.checkpoint().unwrap(), dem.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
     fn rolling_replays_with_and_without_tangential_history() {
         for history in [false, true] {
             let mut dem = setup();
@@ -539,7 +603,13 @@ mod tests {
         for (flags, data) in [
             (0, &[][..]),
             (HISTORY, &[]),
-            (32, &[]),
+            (64, &[]),
+            (ATTRACTION, &[]),
+            (ATTRACTION, &[1.]),
+            (ATTRACTION, &[0., 0.]),
+            (ATTRACTION, &[-1., 0.]),
+            (ATTRACTION, &[0., -1.]),
+            (ATTRACTION, &[0., 1., 2.]),
             (MATERIALS, &[]),
             (ROLLING, &[]),
             (ROLLING, &[0.1]),

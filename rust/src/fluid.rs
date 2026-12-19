@@ -3,8 +3,9 @@
 //! Implements the laminar branch of `CfdCalcDvDt_D` in
 //! `src/chrono_fsi/sph/physics/SphForceWCSPH.cu`. Uses continuity to evolve
 //! density. Defaults to an isothermal equation of state and cubic spline.
-//! The caller selects a stable time step. Density diffusion and particle
-//! shifting are disabled. Use [Fluid::step_markers] for Adami boundaries.
+//! The caller selects a stable time step. [Fluid::set_stabilization] enables
+//! optional delta-SPH density diffusion and XSPH transport. Both default to
+//! zero. Use [Fluid::step_markers] for Adami boundaries.
 
 use crate::{
     math::Vec3,
@@ -103,6 +104,8 @@ struct Model {
     rest_density: f64,
     sound_speed: f64,
     viscosity: f64,
+    delta_sph: f64,
+    xsph: f64,
     gravity: Vec3,
 }
 
@@ -130,6 +133,7 @@ impl Model {
 
 #[derive(Clone, Copy, Debug)]
 struct Rate {
+    // Transport velocity for position integration, including any XSPH shift.
     velocity: Vec3,
     acceleration: Vec3,
     density_rate: f64,
@@ -217,19 +221,60 @@ impl Workspace {
             let grad = kernel.gradient(r, model.h);
 
             // Reversing the pair changes both v and grad signs, so each
-            // particle gets the same density rate and opposite acceleration.
+            // particle gets the same continuity term and opposite acceleration.
             let drho = model.mass * v.dot(grad);
             self.rates[i].density_rate += drho;
+            if j < n {
+                self.rates[j].density_rate += drho;
+            }
+            let r2 = r.norm_squared();
+            // Chrono's default epsMinMarkersDis regularizes diffusion and viscosity.
+            let regularizer = 0.01 * model.h.powi(2);
+
+            if model.delta_sph > 0. || (model.xsph > 0. && j < n) {
+                // SphGeneral.cuh::Distance clamps near-coincident markers.
+                // Apply this only to the new terms, leaving legacy forces intact.
+                let min_d = 0.01 * model.h;
+                let d2 = r2.max(min_d * min_d);
+                if model.delta_sph > 0. {
+                    // CfdCalcDvDt_D includes Adami ghosts. Reversing the pair
+                    // negates the density difference and swaps the denominator.
+                    let radial = if r2 < d2 {
+                        let offset = Vec3::X * min_d;
+                        offset.dot(kernel.gradient(offset, model.h))
+                    } else {
+                        r.dot(grad)
+                    };
+                    let diffusion = 2.
+                        * model.delta_sph
+                        * model.h
+                        * model.sound_speed
+                        * model.mass
+                        * (a.density - b.density)
+                        * radial
+                        / (d2 + regularizer);
+                    self.rates[i].density_rate += diffusion / b.density;
+                    if j < n {
+                        self.rates[j].density_rate -= diffusion / a.density;
+                    }
+                }
+                // Pure XSPH in Calc_Shifting_D excludes boundary markers.
+                if model.xsph > 0. && j < n {
+                    let mean = 0.5 * (a.density + b.density);
+                    let shift =
+                        v * (model.xsph * model.mass * kernel.value(d2.sqrt(), model.h) / mean);
+                    self.rates[i].velocity -= shift;
+                    self.rates[j].velocity += shift;
+                }
+            }
 
             let pressure = a.pressure / a.density.powi(2) + b.pressure / b.density.powi(2);
-            // Chrono's default epsMinMarkersDis regularizes the viscous term.
-            let distance_sq = r.norm_squared() + 0.01 * model.h.powi(2);
+            let distance_sq = r2 + regularizer;
             let viscous =
                 8. * model.viscosity * r.dot(grad) / distance_sq / (a.density + b.density).powi(2);
             let acceleration = model.mass * (viscous * v - pressure * grad);
             self.rates[i].acceleration += acceleration;
             if j < n {
-                self.rates[j].density_rate += drho;
                 self.rates[j].acceleration -= acceleration;
             } else {
                 reactions[j - n] -= model.mass * acceleration;
@@ -282,6 +327,8 @@ impl Fluid {
                 rest_density,
                 sound_speed,
                 viscosity,
+                delta_sph: 0.,
+                xsph: 0.,
                 gravity,
             },
             particles: Vec::new(),
@@ -305,6 +352,18 @@ impl Fluid {
         self.model.eos = eos;
         self.model.base_pressure = base_pressure;
         Ok(())
+    }
+
+    /// Set dimensionless delta-SPH diffusion and XSPH transport coefficients.
+    /// Each must be in [0, 1]. Invalid input leaves both settings unchanged.
+    /// Zero disables the corresponding term. XSPH changes only advection.
+    pub fn set_stabilization(&mut self, delta_sph: f64, xsph: f64) -> bool {
+        if !(0.0..=1.0).contains(&delta_sph) || !(0.0..=1.0).contains(&xsph) {
+            return false;
+        }
+        self.model.delta_sph = delta_sph;
+        self.model.xsph = xsph;
+        true
     }
 
     /// Add a particle and return its stable zero-based index.
@@ -425,6 +484,115 @@ mod tests {
         assert!((a.density - (2. + 0.04 * g)).abs() < 1e-12);
         assert_eq!(a.density, b.density);
         assert_eq!(a.pressure, 9. * (a.density - 1.));
+    }
+
+    #[test]
+    fn delta_sph_diffuses_density_with_the_neighbors_volume() {
+        let mut f = Fluid::new(2., 2., 2., 3., 0., Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::ZERO, Vec3::ZERO, 4.).unwrap();
+        f.add_particle(2. * Vec3::X, Vec3::ZERO, 2.).unwrap();
+        let mut baseline = f.clone();
+        assert!(f.set_stabilization(0.1, 0.));
+        f.step_euler(0.01).unwrap();
+        baseline.step_euler(0.01).unwrap();
+        // At r = h, r dot grad W = -3 / (4 pi h^3).
+        let radial = -0.75 / (std::f64::consts::PI * 8.);
+        let change = 0.01 * 2. * 0.1 * 2. * 3. * 2. * (4. - 2.) * radial / 4.04;
+        let a = f.particle(0).unwrap();
+        let b = f.particle(1).unwrap();
+        assert!((a.density - (4. + change / 2.)).abs() < 1e-12);
+        assert!((b.density - (2. - change / 4.)).abs() < 1e-12);
+        for (p, q) in f.particles().iter().zip(baseline.particles()) {
+            assert_eq!(p.velocity, q.velocity);
+            assert_eq!(p.position, q.position);
+        }
+    }
+
+    #[test]
+    fn xsph_advects_without_changing_euler_momentum_or_continuity() {
+        let mut f = Fluid::new(1., 2., 2., 3., 0., Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::ZERO, 2. * Vec3::Y, 4.).unwrap();
+        f.add_particle(Vec3::X, -Vec3::Y, 2.).unwrap();
+        assert!(f.set_stabilization(0., 0.5));
+        f.step_euler(0.01).unwrap();
+        // W(h) = 1 / (4 pi), relative speed = 3, mean density = 3.
+        let shift = 0.25 / std::f64::consts::PI;
+        let a = f.particle(0).unwrap();
+        let b = f.particle(1).unwrap();
+        assert!((a.position.y - 0.01 * (2. - shift)).abs() < 1e-12);
+        assert!((b.position.y - 0.01 * (-1. + shift)).abs() < 1e-12);
+        assert_eq!(a.velocity + b.velocity, Vec3::Y);
+        assert_eq!((a.velocity.y, b.velocity.y), (2., -1.));
+        assert_eq!((a.density, b.density), (4., 2.));
+    }
+
+    #[test]
+    fn midpoint_recomputes_xsph_at_the_shifted_separation() {
+        let mut f = Fluid::new(1., 1., 1., 1., 0., Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::ZERO, Vec3::Y, 1.).unwrap();
+        f.add_particle(Vec3::X, -Vec3::Y, 1.).unwrap();
+        assert!(f.set_stabilization(0., 0.5));
+        let dt = 0.2;
+        f.step(dt).unwrap();
+        // No initial acceleration or density rate. At the half step the
+        // separation in Y is dt times the first transport speed.
+        let w = |d: f64| (2. - d).powi(3) / (4. * std::f64::consts::PI);
+        let distance = 1_f64.hypot(dt * (1. - w(1.)));
+        let y = dt * (1. - w(distance));
+        assert!((f.particles()[0].position.y - y).abs() < 1e-12);
+        assert!((f.particles()[1].position.y + y).abs() < 1e-12);
+    }
+
+    #[test]
+    fn coincident_particles_use_chronos_minimum_distance_for_stabilization() {
+        let mut f = Fluid::new(1., 1., 1., 1., 0., Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::ZERO, Vec3::Y, 2.).unwrap();
+        f.add_particle(Vec3::ZERO, -Vec3::Y, 1.).unwrap();
+        assert!(f.set_stabilization(0.1, 0.5));
+        f.step_euler(0.01).unwrap();
+        let r = 0.01 * Vec3::X;
+        let kernel = Kernel::CubicSpline;
+        let diffusion = 0.2 * r.dot(kernel.gradient(r, 1.)) / 0.0101;
+        let transport = 1. - kernel.value(0.01, 1.) / 1.5;
+        let p = f.particles()[0];
+        assert!((p.density - (2. + 0.01 * diffusion)).abs() < 1e-12);
+        assert!((p.position.y - 0.01 * transport).abs() < 1e-12);
+    }
+
+    #[test]
+    fn adami_ghost_contributes_to_diffusion_but_not_xsph() {
+        let mut f = Fluid::new(1., 2., 1., 10., 0., -10. * Vec3::Y).unwrap();
+        f.add_particle(Vec3::Y, Vec3::X, 1.).unwrap();
+        let mut baseline = f.clone();
+        assert!(f.set_stabilization(0.1, 1.));
+        let wall = [Marker::default()];
+        let loads = f.advance(0.01, false, &wall).unwrap();
+        assert_eq!(loads, baseline.advance(0.01, false, &wall).unwrap());
+        // Ghost velocity is -X, density 1.1. Only diffusion changes density.
+        let change = 0.01 * 2. * 0.1 * 10. * 2. * 0.1 * 0.75 / (std::f64::consts::PI * 1.01 * 1.1);
+        let p = f.particle(0).unwrap();
+        assert!((p.density - (1. + change)).abs() < 1e-12);
+        assert_eq!(p.position, Vec3::Y + Vec3::X * 0.01);
+    }
+
+    #[test]
+    fn stabilization_rejects_invalid_settings_and_rolls_back_failed_midpoints() {
+        let mut f = Fluid::new(1., 2., 2., 3., 0., Vec3::ZERO).unwrap();
+        f.add_particle(Vec3::ZERO, Vec3::Y, 4.).unwrap();
+        f.add_particle(Vec3::X, -Vec3::Y, 2.).unwrap();
+        assert!(f.set_stabilization(1., 1.));
+        let mut control = f.clone();
+        for x in [f64::NAN, f64::INFINITY, -0.1, 1.01] {
+            assert!(!f.set_stabilization(x, 0.));
+            assert!(!f.set_stabilization(0., x));
+        }
+        // Excessive diffusion would drive the denser particle below zero.
+        assert_eq!(f.step(4.), Err(Error::InvalidState));
+        assert_eq!(f.time(), 0.);
+        assert_eq!(f.particles(), control.particles());
+        f.step(0.001).unwrap();
+        control.step(0.001).unwrap();
+        assert_eq!(f.particles(), control.particles());
     }
 
     #[test]

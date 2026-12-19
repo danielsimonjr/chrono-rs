@@ -18,9 +18,12 @@ fn main() {
         sim.add_particle(Vec3::new(x, 0.5, 0.049), Vec3::Y).unwrap();
     }
     assert!(sim.set_angular_velocity(0, 5. * Vec3::Z));
-    for mode in ["single", "multi", "rolling", "material"] {
+    for mode in ["single", "multi", "rolling", "material", "attraction"] {
         let mut sim = sim.clone();
-        if mode == "rolling" {
+        if mode == "attraction" {
+            assert!(sim.set_attraction(0.4, 0.15));
+        }
+        if matches!(mode, "rolling" | "attraction") {
             assert!(sim.set_rolling_resistance(0.01, 0.02));
         }
         if mode == "material" {

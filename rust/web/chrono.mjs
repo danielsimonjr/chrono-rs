@@ -840,12 +840,16 @@ export async function createFluid(source, options) {
 
 function fluidApi(wasm, {
     h, mass, restDensity, soundSpeed, viscosity, gravity = [0, 0, 0],
-    kernel = "cubic", eos = "isothermal", basePressure = 0,
+    kernel = "cubic", eos = "isothermal", basePressure = 0, deltaSph = 0, xsph = 0,
 }) {
     check([h, mass, restDensity, soundSpeed, viscosity, basePressure].every(Number.isFinite));
+    check([deltaSph, xsph].every(x => Number.isFinite(x) && x >= 0 && x <= 1));
     check(wasm.fluid_init(h, mass, restDensity, soundSpeed, viscosity, ...vector(gravity),
         ["cubic", "quadratic", "quintic", "wendland"].indexOf(kernel),
         ["isothermal", "tait"].indexOf(eos), basePressure));
+    if (deltaSph || xsph) {
+        check(typeof wasm.fluid_stabilization === "function" && wasm.fluid_stabilization(deltaSph, xsph));
+    }
     let count = 0;
     return {
         get time() { return wasm.fluid_time(); },
@@ -2932,9 +2936,11 @@ function demMaterial(material) {
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
 export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
-    min, max, particles, material, wallMaterial = material, friction, rollingResistance, backend = "wasm", device }) {
+    min, max, particles, material, wallMaterial = material, friction, rollingResistance,
+    cohesionRatio = 0, adhesionRatio = 0, backend = "wasm", device }) {
     const wasm = await instantiate(source);
     check(["wasm", "webgpu"].includes(backend) && particles.length > 0);
+    check([cohesionRatio, adhesionRatio].every(x => Number.isFinite(x) && x >= 0));
     if (material !== undefined) {
         // dem_init requires a positive stiffness until dem_material replaces the contact law.
         check(stiffness === undefined && damping === undefined);
@@ -2975,6 +2981,9 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         check(wasm.dem_rolling(pair, wall));
         rollingResistance = { pair, wall };
     }
+    if (cohesionRatio || adhesionRatio) {
+        check(typeof wasm.dem_attraction === "function" && wasm.dem_attraction(cohesionRatio, adhesionRatio));
+    }
     const data = new Float64Array(particles.length * 6);
     const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;
     for (const [i, particle] of particles.entries()) {
@@ -2989,7 +2998,8 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         data.set([...p, ...v], i * 6);
     }
     const gpu = backend === "webgpu" ? await (await import("./dem-gpu.mjs")).gpuSolver(
-        { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance, materialParameters },
+        { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance,
+            cohesionRatio, adhesionRatio, materialParameters },
         data, device) : null;
     return demApi(wasm, gpu, data);
 }

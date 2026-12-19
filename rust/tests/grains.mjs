@@ -8,7 +8,7 @@ const [modulePath, directory] = process.argv.slice(2);
 const source = await WebAssembly.compile(await readFile(modulePath));
 const load = async name => resumeDem(source, await readFile(join(directory, name)));
 const state = s => [...s.snapshot(), ...s.angularVelocity(0), ...s.angularVelocity(1), ...s.wallForces()];
-for (const mode of ["single", "multi", "rolling", "material"]) {
+for (const mode of ["single", "multi", "rolling", "material", "attraction"]) {
     const sim = await load(`grains-${mode}-start.bin`);
     const expected = await load(`grains-${mode}-end.bin`);
     assert.ok(sim.angularVelocity(1)[2] < 0);

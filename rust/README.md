@@ -6,7 +6,7 @@ This experimental port runs the same Rust simulation on native platforms and in 
 
 To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the Rust and WebAssembly workflow. Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. The `chrono-wasm` artifact contains the ready-to-run browser and Node.js package.
 
-On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera and deformable terrain in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
+On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, fluid stabilization and granular attraction in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
@@ -17,6 +17,7 @@ cargo build --locked --release --target wasm32-unknown-unknown
 node rust/web/test.mjs
 node rust/tests/image.mjs
 node rust/tests/scm.mjs
+node rust/tests/particles.mjs
 node rust/tests/vehicle_files.mjs
 cargo doc --no-deps
 ```
@@ -1794,6 +1795,29 @@ console.log(grains.time, grains.particle(1));
 grains.dispose();
 ```
 
+#### Grain cohesion and wall adhesion
+
+Set `cohesionRatio` for sphere pairs and `adhesionRatio` for the six box walls. Use finite, nonnegative ratios. A ratio of one attracts an overlapping particle with a force equal to its weight. Both ratios default to zero and can be used with either contact model. Gravity sets the magnitude. The force follows the contact normal even if gravity is perpendicular to it.
+
+```js
+const sim = await createDem(source, {
+    radius: 1, mass: 2, gravity: [0, 3, -4], stiffness: 100, damping: 0,
+    min: [-5, -5, -5], max: [5, 5, 5],
+    cohesionRatio: 2, adhesionRatio: 3,
+    particles: [-4.25, -0.875, 0.875, 4.25].map(x => ({ position: [x, 0, 0] })),
+});
+await sim.step(0.001);
+const pairSpeed = sim.particle(1).velocity[0];
+const wallForce = sim.wallForces()[0];
+sim.dispose();
+```
+
+Here all three contacts have 0.25 m of overlap, giving a repulsive force of 12.5 N. Attraction contributes 20 N for the pair and 30 N at either wall. The left grain of the pair moves to the right at 0.00375 m/s, and the left wall feels 17.5 N to the right.
+
+- The signed normal force is the Hertz load minus the attraction. Both sliding friction and rolling resistance still use the original Hertz load. Exact tangency, separation and zero gravity produce no attraction.
+- Use `Dem::set_attraction(cohesion_ratio, adhesion_ratio)` in Rust. Changing the ratios preserves tangential history. Native and Wasm checkpoints store nonzero settings and preserve the older format when both are zero.
+- Sphere cohesion follows `ChDemSMC.cuh`. The upstream API exposes a wall adhesion ratio, but the CUDA plane kernels leave it unused. The Rust and WebGPU implementations extend the same weight-based rule to those planes. Wall reaction readback requires the CPU solver.
+
 #### Material-based contacts
 
 Run `node rebound.mjs > rebound.csv` to compare head-on sphere collisions and wall impacts at three restitution settings and two time steps. To use the material model, omit the explicit stiffness and damping options.
@@ -1828,12 +1852,12 @@ Run `node shear.mjs > shear.csv` to compare both friction laws after a small hor
 - Use `rollingResistance: { pair: 0.01, wall: 0.02 }` or Rust's `Dem::set_rolling_resistance(0.01, 0.02)` to apply Schwartz rolling resistance at sphere and wall contacts. Both dimensionless coefficients default to zero. The rolling torque opposes relative rotation in the contact plane. Its magnitude is the coefficient times the absolute normal load times the distance from the particle center to the contact. Twist about the normal is unaffected.
 - As in `ChDemHelpers.cuh`, rolling resistance switches off below a rotational contact speed of 0.0001 m/s. Small time steps help avoid spin reversal near this cutoff. The Rust port also allows rolling resistance alone. Without sliding friction, the torque slows rotation but leaves the center velocity unchanged.
 - Set a particle's optional `angularVelocity` to a world-space XYZ vector in rad/s and read it with `grains.angularVelocity(id)`. The default is zero. In Rust use `Dem::set_friction` with `dem::Friction`, `set_angular_velocity` and `angular_velocity`.
-- Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
+- Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force before attraction. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
 - Set `friction: { mode: "multi", coefficient: 0.35, stiffness: 5000, damping: 30 }` for persistent contact springs. This requires positive tangential stiffness. Each step adds the slip increment to the previous displacement, projects it onto the current contact plane and adjusts it if the Coulomb limit clips the force. Separation clears the spring when the solver next evaluates contacts. Changing the law with Rust's `Dem::set_friction` or `Dem::set_multi_step_friction` also clears all springs.
 - Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode reserves two dense history buffers to allow a failed batch to roll back. Together these use `32 * n * (n + 6)` bytes for `n` particles, capped at 64 MiB (1,445 particles) and subject to device limits. Use Wasm for larger history-dependent simulations.
 - Await each batch of 1–4096 steps before starting the next. `snapshot()` copies XYZ positions followed by XYZ velocities per particle. The default Wasm solver uses double precision and a neighbor grid. `wallForces()` returns XYZ reactions in newtons for the lower and upper X, Y and Z walls in sequence.
 - For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work and no wall reaction readback. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
-- Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, a spinning pair and a sliding wall contact. The test enables software rendering.
+- Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts and adhesive walls. The test enables software rendering.
 
 ### Fluid particles
 
@@ -1853,6 +1877,30 @@ console.log(fluid.time, fluid.particle(0));
 Use a smoothing length `h` in metres, particle mass in kg, density in kg/m³, sound speed in m/s and dynamic viscosity in Pa·s. Particle velocity defaults to zero and density defaults to the reference density. The result includes position, velocity, density and pressure in Pa. Choose a step small enough to resolve acoustic and viscous time scales. Midpoint RK2 is the default. Use `step(dt, "euler")` for forward Euler.
 
 Set `kernel` to "cubic" (default), "quadratic", "wendland" or "quintic". The first three have support radius 2h and the last has radius 3h. Set `eos` to "isothermal" (default) or "tait". Only Tait accepts nonzero `basePressure` in Pa. The standalone fluid model uses equal-mass particles in free space.
+
+#### Density diffusion and particle transport
+
+The fluid, rigid coupling and flexible coupling APIs accept two optional dimensionless coefficients from 0 to 1. Both default to zero. In native Rust, call `Fluid::set_stabilization(delta_sph, xsph)` before stepping.
+
+- `deltaSph` enables δ-SPH diffusion of density differences between neighbors. It also uses the interpolated density of Adami boundary markers.
+- `xsph` smooths the velocity used to advance particle positions. It averages only over other fluid particles. Pressure, viscosity and momentum use the physical velocities. At a midpoint stage, the new positions can change the subsequent forces.
+- Both terms use Chrono's minimum separation of 0.01 times the smoothing length. The existing force and continuity calculations retain the actual displacement. Reduce the step size if density changes become too large.
+
+Here two neighbors have a small initial density contrast and opposite transverse velocities. After one Euler step the contrast shrinks. The particles move less than 0.1 mm in Y while their transverse speeds remain 1 m/s.
+
+```js
+const liquid = await createFluid(source, {
+    h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0,
+    deltaSph: 0.1, xsph: 0.5,
+});
+liquid.addParticle([0, 0, 0], [0, 1, 0], 1010);
+liquid.addParticle([0.1, 0, 0], [0, -1, 0], 990);
+liquid.step(0.0001, "euler");
+const left = liquid.particle(0);
+const right = liquid.particle(1);
+```
+
+Run `node fluid.mjs chrono_rs.wasm > fluid.csv` in the Wasm package for a multi-step comparison with both terms enabled and disabled. In this 64-particle example, the final density range at 10 ms falls from 15.68 to 7.92 kg/m³ with stabilization. Both runs conserve total momentum. From the source root run `cargo run --locked --example fluid -- path/to/fluid.csv` to compare the same samples in Rust.
 
 ### Fluid boundaries and rigid bodies
 
@@ -2272,9 +2320,9 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
-| chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
+| chrono_fsi | Weakly compressible SPH, spatial grid, four kernels, two pressure laws, δ-SPH density diffusion and XSPH transport | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
-| chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
+| chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Fixed box, no twisting resistance. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |

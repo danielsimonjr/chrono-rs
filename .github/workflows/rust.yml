@@ -37,6 +37,7 @@ jobs:
       - run: node rust/web/test.mjs
       - run: node rust/tests/image.mjs
       - run: node rust/tests/scm.mjs
+      - run: node rust/tests/particles.mjs
       - run: node rust/tests/vehicle_files.mjs
       - name: Verify native and WebAssembly checkpoint exchange
         run: |
@@ -50,6 +51,8 @@ jobs:
           sh rust/package.sh
           cd dist
           node test.mjs chrono_rs.wasm
+          node fluid.mjs chrono_rs.wasm > ../fluid.csv
+          (cd .. && cargo run --locked --example fluid -- fluid.csv)
           node scm.mjs chrono_rs.wasm ../scm.bin > ../scm.csv
           (cd .. && cargo run --locked --example scm -- scm.bin scm.csv)
           node color-camera.mjs > ../color-camera.ppm

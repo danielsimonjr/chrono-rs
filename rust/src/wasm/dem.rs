@@ -118,6 +118,14 @@ fn set_friction(
 }
 
 #[no_mangle]
+pub extern "C" fn dem_attraction(cohesion_ratio: f64, adhesion_ratio: f64) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sim| sim.set_attraction(cohesion_ratio, adhesion_ratio))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn dem_rolling(pair: f64, wall: f64) -> bool {
     SYSTEM.with_borrow_mut(|slot| {
         slot.as_mut()

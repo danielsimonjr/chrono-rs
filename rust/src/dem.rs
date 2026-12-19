@@ -117,6 +117,7 @@ pub struct Dem {
     effective: Option<[material::Effective; 2]>,
     friction: Option<Friction>,
     rolling: [f64; 2],
+    attraction: [f64; 2],
     multi_step: bool,
     history: BTreeMap<Contact, Vec3>,
     spins: Vec<Vec3>,
@@ -171,6 +172,7 @@ impl Dem {
             effective: None,
             friction: None,
             rolling: [0.; 2],
+            attraction: [0.; 2],
             multi_step: false,
             history: BTreeMap::new(),
             spins: Vec::new(),
@@ -234,6 +236,23 @@ impl Dem {
         true
     }
 
+    /// Set dimensionless sphere cohesion and plane adhesion ratios.
+    /// Each overlapping contact attracts with the full particle weight
+    /// (mass times gravity magnitude) multiplied by its ratio. Both default
+    /// to zero. Attraction leaves the sliding and rolling limits unchanged.
+    ///
+    /// Pair cohesion follows ChDemSMC.cuh. Plane adhesion extends Chrono's
+    /// exposed SetAdhesionRatio_SPH2WALL option, which the upstream plane
+    /// kernels currently leave unused.
+    pub fn set_attraction(&mut self, cohesion_ratio: f64, adhesion_ratio: f64) -> bool {
+        let ratios = [cohesion_ratio, adhesion_ratio];
+        if !ratios.iter().all(|&r| r.is_finite() && r >= 0.) {
+            return false;
+        }
+        self.attraction = ratios;
+        true
+    }
+
     /// Set a particle's world-space angular velocity (rad/s).
     pub fn set_angular_velocity(&mut self, id: usize, spin: Vec3) -> bool {
         let Some(value) = self.spins.get_mut(id) else {
@@ -294,6 +313,13 @@ impl Dem {
         // Rebuild from active contacts only. Separation drops an entry and
         // a rejected step leaves the previous history intact.
         let mut next_history = BTreeMap::new();
+        let [cohesion, adhesion] = if self.attraction == [0.; 2] {
+            [0.; 2]
+        } else {
+            let weight = self.mass * self.gravity.norm();
+            self.attraction
+                .map(|ratio| if ratio == 0. { 0. } else { ratio * weight })
+        };
         let mut contact = |key: Contact,
                            normal: Vec3,
                            overlap: f64,
@@ -316,12 +342,14 @@ impl Dem {
                         scale * (self.stiffness * overlap - self.damping * effective_mass * speed);
                     (load, self.friction, scale)
                 };
-            let (mine, other, coefficient) = match key {
-                Contact::Pair(i, j) => (self.spins[i], self.spins[j], self.rolling[0]),
-                Contact::Wall(i, _) => (self.spins[i], Vec3::ZERO, self.rolling[1]),
+            let (mine, other, coefficient, attraction) = match key {
+                Contact::Pair(i, j) => (self.spins[i], self.spins[j], self.rolling[0], cohesion),
+                Contact::Wall(i, _) => (self.spins[i], Vec3::ZERO, self.rolling[1], adhesion),
             };
+            // Only the signed normal force includes attraction. Coulomb
+            // friction and rolling resistance both use the original load.
             let mut result = ContactLoad {
-                force: normal * load,
+                force: normal * (load - attraction),
                 shear_torque: Vec3::ZERO,
                 rolling_torque: rolling_torque(coefficient, load, arm, other - mine)?,
             };
@@ -509,6 +537,67 @@ mod tests {
         // The coefficient law gives (25 - 4 * 2 * 4)/2 = -3.5 N.
         assert_eq!(d.wall_forces()[1], -3.5 * Vec3::X);
         assert!(d.particles()[0].velocity.x > -4.);
+    }
+
+    #[test]
+    fn attraction_scales_with_full_weight_only_during_overlap() {
+        let g = Vec3::new(0., 3., -4.);
+        let mut d = setup(g);
+        assert!(d.set_attraction(2., 3.));
+        for x in [-4.25, -0.875, 0.875, 4.25] {
+            d.add_particle(Vec3::X * x, Vec3::ZERO).unwrap();
+        }
+        d.step(0.01).unwrap();
+        // With overlap 0.25 the Hertz load is 12.5 N. Each particle
+        // weighs 10 N, so the net loads are -7.5 N and -17.5 N.
+        for (p, fx) in d.particles().iter().zip([-17.5, 7.5, -7.5, 17.5]) {
+            assert!((p.velocity - (g + Vec3::X * (fx / 2.)) * 0.01).norm() < 1e-12);
+        }
+        assert_eq!(d.wall_forces()[0], 17.5 * Vec3::X);
+        assert_eq!(d.wall_forces()[1], -17.5 * Vec3::X);
+
+        // Exact touch, a gap and zero gravity all give zero attraction.
+        for (gravity, x, other) in [(g, 4., 2.), (g, 3.9, 1.8), (Vec3::ZERO, 4.25, 2.5)] {
+            let mut plain = setup(gravity);
+            plain.add_particle(x * Vec3::X, Vec3::ZERO).unwrap();
+            plain.add_particle(other * Vec3::X, Vec3::ZERO).unwrap();
+            let mut attracted = plain.clone();
+            assert!(attracted.set_attraction(2., 3.));
+            plain.step(0.01).unwrap();
+            attracted.step(0.01).unwrap();
+            assert_eq!(plain.particles(), attracted.particles());
+            assert_eq!(plain.wall_forces(), attracted.wall_forces());
+        }
+    }
+
+    #[test]
+    fn wall_adhesion_preserves_signed_damping_and_friction_limits() {
+        for multi in [false, true] {
+            let mut d = setup(-5. * Vec3::Z);
+            d.add_particle(4.25 * Vec3::X, Vec3::new(-4., 10., 0.))
+                .unwrap();
+            let friction = Friction {
+                coefficient: 0.5,
+                stiffness: 500.,
+                damping: 2.,
+            };
+            assert!(if multi {
+                d.set_multi_step_friction(friction)
+            } else {
+                d.set_friction(friction)
+            });
+            assert!(d.set_angular_velocity(0, Vec3::Z));
+            assert!(d.set_rolling_resistance(0., 0.1));
+            let mut plain = d.clone();
+            assert!(d.set_attraction(0., 2.));
+            d.step(0.001).unwrap();
+            plain.step(0.001).unwrap();
+            // Damping already makes the wall load -3.5 N. Adhesion
+            // subtracts 20 N and the shear cap remains 0.5 * 3.5 N.
+            assert!((d.wall_forces()[1] - Vec3::new(-23.5, 1.75, 0.)).norm() < 1e-12);
+            assert_eq!(d.spins, plain.spins);
+            assert_eq!(d.history, plain.history);
+        }
     }
 
     #[test]

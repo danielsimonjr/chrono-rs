@@ -43,6 +43,14 @@ pub extern "C" fn fluid_init(
 }
 
 #[no_mangle]
+pub extern "C" fn fluid_stabilization(delta_sph: f64, xsph: f64) -> bool {
+    FLUID.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|fluid| fluid.set_stabilization(delta_sph, xsph))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn fluid_particle(
     x: f64,
     y: f64,

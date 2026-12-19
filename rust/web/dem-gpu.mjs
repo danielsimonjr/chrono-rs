@@ -20,10 +20,20 @@ export async function gpuSolver(options, initial, providedDevice) {
     if (![pair, wall].every(x => Number.isFinite(x) && x >= 0)) {
         throw new RangeError("Invalid DEM rolling resistance");
     }
+    const { cohesionRatio = 0, adhesionRatio = 0 } = options;
+    if (![cohesionRatio, adhesionRatio].every(x => Number.isFinite(x) && x >= 0 && Number.isFinite(Math.fround(x)))) {
+        throw new RangeError("Invalid DEM cohesion or adhesion ratio");
+    }
+    // Each overlap attracts with a fraction of one full particle's weight.
+    // Compute once on the host to avoid overflow when squaring gravity in f32.
+    const weight = mass * Math.hypot(...gravity);
+    const cohesion = cohesionRatio === 0 ? 0 : cohesionRatio * weight;
+    const adhesion = adhesionRatio === 0 ? 0 : adhesionRatio * weight;
     const [pairE, pairG, pairBeta, wallE, wallG, wallBeta] = material ?? [0, 0, 0, 0, 0, 0];
     const params = new Float32Array([radius, mass, stiffness, damping, ...gravity, 0, ...min, pair, ...max, wall,
         coefficient, kt, gamma, Number(multi),
-        pairE, pairG, pairBeta, radius / 2, wallE, wallG, wallBeta, radius]);
+        pairE, pairG, pairBeta, radius / 2, wallE, wallG, wallBeta, radius,
+        cohesion, adhesion, 0, 0]); // Pad the final uniform block to 16 bytes.
     const count = initial.length / 6;
     // Each particle owns one row of ordered pair displacements plus six walls.
     // Bound both GPU copies together to 64 MiB. Single-step uses a dummy vec4.

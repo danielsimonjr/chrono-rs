@@ -148,6 +148,51 @@ const assert = require("node:assert/strict");
                 rollingError = Math.max(rollingError, error);
             }
 
+            // Both ratios are large enough to make the net normal loads tensile.
+            // The original Hertz load must still set the sliding and rolling torques.
+            const gravity = [3, -4, -12], cohesionRatio = 6, adhesionRatio = 8;
+            const attraction = { gravity, cohesionRatio, adhesionRatio };
+            const weight = options.mass * 13;
+            const mu = 0.01;
+            const attractionError = await frictionStep("cohesion and adhesion", [
+                rollers[0], rollers[1], { ...rollers[2], velocity: [1, 0, 0] },
+                { position: [1, 0, options.max[2] - wallArm] },
+                // Tangency to another particle and the floor carries no load.
+                { position: [-1 - options.radius, 0, options.radius] },
+                { position: [-1 + options.radius, 0, options.radius] },
+            ], { ...attraction, friction: sliding(mu), rollingResistance }, sim => {
+                const [a, b, floor, ceiling, left, right] = Array.from({length: 6}, (_, i) => sim.particle(i).velocity);
+                const [gx, gy, gz] = gravity.map(g => 0.001 * g);
+                const pair = (normalImpulse - 0.001 * weight * cohesionRatio) / options.mass;
+                const wall = (normalImpulse - 0.001 * weight * adhesionRatio) / options.mass;
+                const slip = mu * normalImpulse / options.mass;
+                const pairTorque = normalImpulse * pairArm / inertia;
+                const wallTorque = normalImpulse * wallArm / inertia;
+                const near = (v, expected) => Math.abs(v - expected) < 1e-6;
+                return near(a[0], gx - pair) && near(b[0], gx + pair)
+                    && near(a[1], gy - slip) && near(b[1], gy + slip)
+                    && near(floor[2], gz + wall) && near(ceiling[2], gz - wall)
+                    && near(floor[0], 1 + gx - slip)
+                    && near(sim.angularVelocity(0)[2], 2 - (mu + rollingResistance.pair) * pairTorque)
+                    && near(sim.angularVelocity(1)[2], 1 + (rollingResistance.pair - mu) * pairTorque)
+                    && near(sim.angularVelocity(2)[1], 2 + (mu - rollingResistance.wall) * wallTorque)
+                    && [left, right].every(v => near(v[0], gx) && near(v[1], gy) && near(v[2], gz));
+            });
+
+            // Reject ratios beyond float32 even at zero gravity, and separately
+            // reject a representable ratio whose resulting force overflows.
+            for (const invalid of [
+                { cohesionRatio: -1 }, { adhesionRatio: NaN },
+                { gravity: [0, 0, 0], cohesionRatio: 1e40 }, { gravity, adhesionRatio: 1e38 },
+            ]) {
+                const rejected = await createDem(source, { ...options, particles: [rollers[0]],
+                    ...invalid, backend: "webgpu", device }).then(sim => {
+                    sim.dispose();
+                    return false;
+                }, error => error instanceof RangeError);
+                if (!rejected) throw new Error("Invalid DEM attraction parameters accepted");
+            }
+
             // Two isolated persistent contacts, both below the Coulomb cap.
             // The pair slips along Y and the floor contact slips along X.
             const historyOptions = {
@@ -267,6 +312,21 @@ const assert = require("node:assert/strict");
                 }
             });
 
+            // Keep both overlaps through multiple batches to exercise the
+            // material model's persistent springs with attraction enabled.
+            const adhesiveMaterialError = await materialRun({
+                particles: historyOptions.particles, wallMaterial, friction: { coefficient: 0.6 }, ...attraction,
+            }, materialDt, [1, 3, 5], 1e-4, (sim, n) => {
+                if (n !== 1) return;
+                const pair = hertz(material, options.radius / 2) - weight * cohesionRatio;
+                const wall = hertz(wallMaterial, options.radius) - weight * adhesionRatio;
+                const vx = sim.particle(0).velocity[0], vz = sim.particle(2).velocity[2];
+                if (!(Math.abs(vx - materialDt * (gravity[0] - pair / options.mass)) < 1e-6 &&
+                    Math.abs(vz - materialDt * (gravity[2] + wall / options.mass)) < 1e-6)) {
+                    throw new Error(`Incorrect material attraction on ${sim.backend}`);
+                }
+            });
+
             // Both contacts begin at tangency, closing at 1 m/s. In the absence
             // of gravity or friction, the outgoing speeds should approach e.
             const reboundError = await materialRun({
@@ -285,8 +345,8 @@ const assert = require("node:assert/strict");
                 }
             });
             device.destroy();
-            return { maxError, pairError, wallError, rollingError, historyError,
-                materialError, reboundError, fallback: adapter.info.isFallbackAdapter };
+            return { maxError, pairError, wallError, rollingError, attractionError, historyError,
+                materialError, adhesiveMaterialError, reboundError, fallback: adapter.info.isFallbackAdapter };
         });
         console.log(result);
         assert.ok(result.maxError < 0.0001);
