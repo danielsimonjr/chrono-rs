@@ -6,7 +6,7 @@ import { createSystem, createShaftCoupledSystem } from "../web/chrono.mjs";
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + " != " + b);
-const modes = ["auto", "patch", "per-triangle"];
+const modes = ["auto", "patch", "per-triangle", "scalar"];
 const sheet = {
     vertices: [[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]],
     triangles: [[0, 1, 2], [0, 2, 3]],
@@ -19,7 +19,7 @@ const overlap = 1 / 64;
     const legacy = world.checkpoint();
     world.setMeshContactMode("patch");
     const saved = world.checkpoint();
-    for (const bad of [undefined, null, 0, 1, true, {}, ["patch"], "Patch", "triangle", "perTriangle"]) {
+    for (const bad of [undefined, null, 0, 1, 3, true, {}, ["patch"], "Patch", "triangle", "perTriangle", "Scalar"]) {
         assert.throws(() => world.setMeshContactMode(bad), RangeError);
     }
     assert.deepEqual(world.checkpoint(), saved);
@@ -32,12 +32,12 @@ const overlap = 1 / 64;
 
     const { exports: wasm } = await WebAssembly.instantiate(module);
     assert.equal(wasm.mesh_contact_mode(), 0);
-    for (const i of [1, 0, 2]) {
+    for (const i of [1, 0, 2, 3]) {
         assert.equal(wasm.set_mesh_contact_mode(i), 1);
         assert.equal(wasm.mesh_contact_mode(), i);
     }
-    for (const bad of [3, -1, 256]) assert.equal(wasm.set_mesh_contact_mode(bad), 0);
-    assert.equal(wasm.mesh_contact_mode(), 2);
+    for (const bad of [4, -1, 256]) assert.equal(wasm.set_mesh_contact_mode(bad), 0);
+    assert.equal(wasm.mesh_contact_mode(), 3);
 }
 
 // On a diagonal seam, independent children return two contacts. A patch
@@ -52,6 +52,7 @@ for (const [shape, patchCount, patchRadius] of [
     world.addBody({ fixed: true, mesh: sheet });
     world.addBody({ ...shape, position: [0, 0, 0.5 - overlap] });
     for (const mode of modes) {
+        if (mode === "scalar" && (shape.box || shape.cylinder)) continue; // Tested below after refresh.
         world.setMeshContactMode(mode);
         for (const solver of ["psor", "bb", "bb-contact"]) {
             world.setJointSolver(solver);
@@ -61,7 +62,8 @@ for (const [shape, patchCount, patchRadius] of [
                 if (law === "smc") world.setSmc();
                 if (law === "nsc") world.setNsc();
                 assert.equal(world.meshContactMode(), mode);
-                const each = mode === "per-triangle" || (mode === "auto" && solver === "bb-contact" && law === "nsc");
+                const each = mode === "per-triangle" || mode === "scalar" ||
+                    (mode === "auto" && solver === "bb-contact" && law === "nsc");
                 const hits = world.contacts();
                 assert.equal(hits.length, each ? 2 : patchCount, `${mode}, ${solver}, ${law}`);
                 for (const hit of hits) {
@@ -69,6 +71,33 @@ for (const [shape, patchCount, patchRadius] of [
                     near(hit.effectiveRadius, each ? 0.1 : patchRadius);
                 }
             }
+        }
+    }
+}
+
+// Zero breaking threshold, oblique cores. C++ trials 1921 and 2081
+// retain the cylinder only when the mesh is first, and the box only last.
+for (const [shape, z, keepMeshFirst, depth] of [
+    [{ box: [0.5, 0.25, 0.375] }, 0.2607393060535722, false, -0.0390625],
+    [{ cylinder: [0.1875, 0.5] }, 0.2709196986639234, true, -0.03906181454658508],
+]) {
+    for (const meshFirst of [true, false]) {
+        const world = await createSystem(module);
+        const face = { vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0]], triangles: [[0, 1, 2]] };
+        const bodies = [{ fixed: true, mesh: face }, { ...shape, position: [0.5, 0.5, z] }];
+        for (const body of meshFirst ? bodies : bodies.reverse()) world.addBody(body);
+        const probe = meshFirst ? 1 : 0;
+        world.setOrientation(probe, [0.961845118048074, 0.12189438920792808, 0.22440840626909309, 0.09816615487263644]);
+        world.setMeshContactMode("per-triangle");
+        assert.equal(world.contacts().length, 1);
+        world.setMeshContactMode("scalar");
+        const hits = world.contacts();
+        assert.equal(hits.length, Number(meshFirst === keepMeshFirst));
+        for (const hit of hits) {
+            assert.equal(hit.b, probe);
+            assert.equal(hit.depth, depth);
+            assert.equal(hit.effectiveRadius, 0.1);
+            assert.ok(hit.normal[2] > 0.999);
         }
     }
 }
@@ -88,7 +117,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         for (const id of [a, b]) world.setSmcMaterial(id, { kn: 4096 });
         const copy = await create(module);
         copy.restore(sim.checkpoint());
-        const expected = mode === "per-triangle" ? 2 * 8 * 0.1 : 8 * 0.5;
+        const expected = mode === "per-triangle" || mode === "scalar" ? 2 * 8 * 0.1 : 8 * 0.5;
         for (const instance of [sim, copy]) {
             const rigid = instance.world ?? instance;
             assert.equal(rigid.meshContactMode(), mode);

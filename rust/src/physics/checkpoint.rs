@@ -698,6 +698,7 @@ impl System {
             MeshContactMode::Auto => None,
             MeshContactMode::Patch => Some(1),
             MeshContactMode::PerTriangle => Some(2),
+            MeshContactMode::Scalar => Some(3),
         };
         if let Some(code) = mode {
             for byte in MESH_MODE_TAG {
@@ -1035,6 +1036,7 @@ impl System {
                     system.mesh_contact_mode = match r.u8()? {
                         1 => MeshContactMode::Patch,
                         2 => MeshContactMode::PerTriangle,
+                        3 => MeshContactMode::Scalar,
                         _ => return None,
                     };
                 }
@@ -1768,6 +1770,7 @@ mod tests {
             for (mode, code) in [
                 (MeshContactMode::Patch, 1),
                 (MeshContactMode::PerTriangle, 2),
+                (MeshContactMode::Scalar, 3),
             ] {
                 system.mesh_contact_mode = mode;
                 let bytes = system.checkpoint().unwrap();
@@ -1788,7 +1791,7 @@ mod tests {
         for tail in [
             &b"MC01"[..],
             b"MC01\x00",
-            b"MC01\x03",
+            b"MC01\x04",
             b"MC01\x01MC01\x02",
             b"MC01\x02HZ01\x01\0\0\0\0",
         ] {

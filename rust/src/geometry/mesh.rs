@@ -13,6 +13,7 @@ pub(super) mod epa;
 mod gjk;
 mod mesh_pair;
 mod patch;
+mod scalar_query;
 mod sphere;
 
 #[derive(Debug, PartialEq)]

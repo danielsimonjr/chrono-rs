@@ -365,6 +365,7 @@ pub extern "C" fn set_mesh_contact_mode(mode: u32) -> bool {
         0 => MeshContactMode::Auto,
         1 => MeshContactMode::Patch,
         2 => MeshContactMode::PerTriangle,
+        3 => MeshContactMode::Scalar,
         _ => return false,
     };
     WORLD.with_borrow_mut(|world| world.mesh_contact_mode = mode);
@@ -377,6 +378,7 @@ pub extern "C" fn mesh_contact_mode() -> u32 {
         MeshContactMode::Auto => 0,
         MeshContactMode::Patch => 1,
         MeshContactMode::PerTriangle => 2,
+        MeshContactMode::Scalar => 3,
     })
 }
 

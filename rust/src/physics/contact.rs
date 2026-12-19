@@ -16,6 +16,9 @@ pub enum MeshContactMode {
     Patch,
     /// Test independent triangle children with Chrono's 0.1 m effective radius.
     PerTriangle,
+    /// Rebuild scalar Bullet witnesses and refresh box and cylinder contacts
+    /// each step. Other primitives use the per-triangle path.
+    Scalar,
 }
 
 /// Resultant rigid contact load in world axes over one accepted step.
@@ -99,13 +102,19 @@ pub(super) fn detect(
     let per_triangle = match mesh_mode {
         MeshContactMode::Auto => bullet,
         MeshContactMode::Patch => false,
-        MeshContactMode::PerTriangle => true,
+        MeshContactMode::PerTriangle | MeshContactMode::Scalar => true,
     };
     hits.clear();
     // Limit narrow-phase mesh work even if many bodies share one surface.
     let mut remaining = 1usize << 24;
     for &(i, j) in sweep
-        .try_candidates(bodies, nsc, bullet, per_triangle)
+        .try_candidates(
+            bodies,
+            nsc,
+            bullet,
+            per_triangle,
+            mesh_mode == MeshContactMode::Scalar,
+        )
         .ok_or(Error::InvalidBody)?
     {
         let envelope = |id: usize| bodies[id].active_envelope(nsc);
@@ -153,6 +162,13 @@ pub(super) fn detect(
             let threshold = |radius: f64| {
                 per_triangle.then(|| 0.3 * (sweep + envelope(a)).min(radius + envelope(b)))
             };
+            let options = |rounding| MeshContactOptions {
+                sweep,
+                rounding,
+                mesh_envelope: envelope(a),
+                primitive_envelope: envelope(b),
+                mesh_first: per_triangle.then_some(a < b),
+            };
             let contacts = match shape {
                 Primitive::Sphere(s) => mesh.sphere_query(
                     frame,
@@ -170,30 +186,23 @@ pub(super) fn detect(
                     total,
                     threshold(c.radius()).map(|extra| (extra, a < b)),
                 ),
-                Primitive::Cuboid(c) => mesh.box_query(
-                    frame,
-                    other,
-                    c,
-                    MeshContactOptions {
-                        sweep,
-                        rounding: bodies[b].mesh_box_margin,
-                        mesh_envelope: envelope(a),
-                        primitive_envelope: envelope(b),
-                        mesh_first: per_triangle.then_some(a < b),
-                    },
-                ),
-                Primitive::Cylinder(c) => mesh.cylinder_query(
-                    frame,
-                    other,
-                    c,
-                    MeshContactOptions {
-                        sweep,
-                        rounding: bodies[b].mesh_cylinder_margin,
-                        mesh_envelope: envelope(a),
-                        primitive_envelope: envelope(b),
-                        mesh_first: per_triangle.then_some(a < b),
-                    },
-                ),
+                Primitive::Cuboid(c) => {
+                    let settings = options(bodies[b].mesh_box_margin);
+                    if mesh_mode == MeshContactMode::Scalar {
+                        mesh.scalar_query(frame, other, c.lengths() * 0.5, false, settings)
+                    } else {
+                        mesh.box_query(frame, other, c, settings)
+                    }
+                }
+                Primitive::Cylinder(c) => {
+                    let settings = options(bodies[b].mesh_cylinder_margin);
+                    if mesh_mode == MeshContactMode::Scalar {
+                        let half = Vec3::new(c.radius(), c.radius(), 0.5 * c.height());
+                        mesh.scalar_query(frame, other, half, true, settings)
+                    } else {
+                        mesh.cylinder_query(frame, other, c, settings)
+                    }
+                }
             }
             .ok_or(Error::InvalidBody)?;
             // A Bullet manifold may retain separated witnesses. Smooth

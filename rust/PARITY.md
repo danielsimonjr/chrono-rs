@@ -233,7 +233,7 @@ The single-precision Bullet callback traces separate initial contact generation,
 | Box at cutoff | 256 | 264 | 260 | 209 | 296 |
 | Cylinder at cutoff | 256 | 231 | 230 | 188 | 298 |
 
-Away from the cutoff the Rust count agrees with the initial count in every trial. All 218 losses came from transverse drift at zero breaking threshold. They account for 103 box and 111 cylinder count differences. At the cutoff five contacts failed refresh and 93 more failed Chrono's strict safe-margin test. The initial counts also differ there. The separate scalar query below generates the initial witnesses before refresh. Refreshing the analytical points directly can remove valid contacts. The solver retains the existing analytical path.
+Away from the cutoff the Rust count agrees with the initial count in every trial. All 218 losses came from transverse drift at zero breaking threshold. They account for 103 box and 111 cylinder count differences. At the cutoff five contacts failed refresh and 93 more failed Chrono's strict safe-margin test. The initial counts also differ there. The separate scalar query below generates the initial witnesses before refresh. Refreshing the analytical points directly can remove valid contacts. The default mode retains the analytical path.
 
 To reproduce from the checkout root, prepare a shared scalar Chrono_core build and a Wasm runtime. Use a separate directory for each shape. The trace uses one contact per child manifold and observes one step.
 
@@ -257,7 +257,7 @@ The Rust and Wasm replays below start from the triangle vertices, primitive dime
 | Box | 1,349 | 1,325 | 1,274 |
 | Cylinder | 1,306 | 1,288 | 1,246 |
 
-All 2,655 initial point pairs, normal components and signed distances matched exactly. Neither target generated missing or extra points in these trials. Both also matched the cached local coordinates and subsequent refresh decisions. The standalone query requires a positive separating plane and defers very close cores to a penetration query. The existing simulation continues to use the analytical contact path. Of the other 1,728 recorded contacts, 1,408 involved intersecting cores and 320 involved exact core tangency.
+All 2,655 initial point pairs, normal components and signed distances matched exactly. Neither target generated missing or extra points in these trials. Both also matched the cached local coordinates and subsequent refresh decisions. The standalone query requires a positive separating plane and defers very close cores to a penetration query. Of the other 1,728 recorded contacts, 1,408 involved intersecting cores and 320 involved exact core tangency.
 
 ```sh
 rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-separated-native.rs -o out/refresh/separated
@@ -279,7 +279,20 @@ Run both full replays from the checkout root after generating the fixtures and c
 | Box | 2,880 | 2,208 | 2,099 | 2,048 |
 | Cylinder | 2,880 | 2,175 | 2,061 | 2,019 |
 
-Both native Rust and Wasm matched all 4,383 contacts exactly, with zero missing or extra witnesses. The comparison checks initial points, normal, depth, local anchors, refreshed positions, transverse drift and reporting decisions. It treats each compound's contacts as an unordered set. These one-step fixtures do not test persistent manifold replacement, broad-phase ordering or solver impulses. The simulation still uses its analytical contact path.
+Both native Rust and Wasm matched all 4,383 contacts exactly, with zero missing or extra witnesses. The comparison checks initial points, normal, depth, local anchors, refreshed positions, transverse drift and reporting decisions. It treats each compound's contacts as an unordered set. These one-step fixtures do not test persistent manifold replacement, broad-phase ordering or solver impulses.
+
+### Scalar contacts in the rigid solver
+
+Native Rust and Wasm matched the C++ counts in all 5,760 placements. All 2,048 box and 2,019 cylinder contacts had identical depths and effective radii. Maximum absolute errors across both targets were 6.94e-18 m for point coordinates, 3.34e-16 for normal components, 1.78e-11 N·s for normal impulse, 8.87e-12 m/s for normal speed and 2.41e-12 rad/s for angular velocity components.
+
+Set `System.mesh_contact_mode` to `MeshContactMode::Scalar` or call `world.setMeshContactMode("scalar")`. The mode uses the scalar generator, refresh and strict safe-margin test in the box and cylinder narrow phase. A small allowance in the sweep prevents double-precision bounds from dropping contacts at rotated tips. The solver receives mesh-first witnesses with the envelopes removed.
+
+The replays below reconstruct each scene from `raw.csv`, query reported contacts, then advance the frictionless coupled NSC simulation by 1/64 s. They require matching counts per scene, geometry within 1e-12 and normal impulse, normal speed and angular velocity components within 1e-9 of C++. They also check momentum balance. These are single-step results. Multi-step contact persistence, compound contact ordering and large-coordinate accuracy remain open.
+
+```sh
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-scalar-native.rs -o out/refresh/scalar
+(cd out/refresh && ./scalar && node ../../src/tests/rust/mesh-scalar-wasm.mjs ../../dist-runtime)
+```
 
 ### Smooth contact on a shared edge
 

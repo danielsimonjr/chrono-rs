@@ -11,6 +11,7 @@ struct Interval {
     id: usize,
     family_bit: u16,
     bounds: Aabb,
+    scalar_pad: f64,
     min: f64,
     max: f64,
 }
@@ -30,6 +31,7 @@ impl Sweep {
         nsc: bool,
         bullet: bool,
         per_triangle: bool,
+        scalar: bool,
     ) -> Option<&[(usize, usize)]> {
         self.intervals.clear();
         self.pairs.clear();
@@ -67,7 +69,19 @@ impl Sweep {
                 continue;
             };
             bounds.include(center);
+            // A rotated f64 support can fall just outside the mesh even
+            // when the f32 transforms and margin arithmetic yield overlap.
+            // Widen the sweep only for candidates of the scalar query.
+            let scalar_pad = if scalar
+                && (body.mesh.is_some() || body.cuboid.is_some() || body.cylinder.is_some())
+            {
+                let scale = aabb.min.norm().max(aabb.max.norm()).max(center.norm());
+                16. * f64::from(f32::EPSILON) * scale
+            } else {
+                0.
+            };
             self.intervals.push(Interval {
+                scalar_pad,
                 id,
                 family_bit,
                 bounds: aabb,
@@ -87,8 +101,8 @@ impl Sweep {
             |p| p.z
         };
         for interval in &mut self.intervals {
-            interval.min = project(interval.bounds.min);
-            interval.max = project(interval.bounds.max);
+            interval.min = project(interval.bounds.min) - interval.scalar_pad;
+            interval.max = project(interval.bounds.max) + interval.scalar_pad;
         }
         self.intervals
             .sort_unstable_by(|a, b| a.min.total_cmp(&b.min));
@@ -111,16 +125,25 @@ impl Sweep {
                 // Leave the public asymmetric overlap convention unchanged.
                 let x = first.bounds;
                 let y = second.bounds;
-                let overlaps = if bullet
+                let scalar_pair = scalar
+                    && ((a.mesh.is_some() && (b.cuboid.is_some() || b.cylinder.is_some()))
+                        || (b.mesh.is_some() && (a.cuboid.is_some() || a.cylinder.is_some())));
+                let overlaps = if scalar_pair
+                    || bullet
                     || nsc && per_triangle && a.mesh.is_some() != b.mesh.is_some()
                     || nsc && (a.collision_envelope > 0.0 || b.collision_envelope > 0.0)
                 {
-                    x.min.x <= y.max.x
-                        && y.min.x <= x.max.x
-                        && x.min.y <= y.max.y
-                        && y.min.y <= x.max.y
-                        && x.min.z <= y.max.z
-                        && y.min.z <= x.max.z
+                    let pad = if scalar_pair {
+                        first.scalar_pad + second.scalar_pad
+                    } else {
+                        0.
+                    };
+                    x.min.x <= y.max.x + pad
+                        && y.min.x <= x.max.x + pad
+                        && x.min.y <= y.max.y + pad
+                        && y.min.y <= x.max.y + pad
+                        && x.min.z <= y.max.z + pad
+                        && y.min.z <= x.max.z + pad
                 } else {
                     x.overlaps(y)
                 };
@@ -136,7 +159,8 @@ impl Sweep {
 
     #[cfg(test)]
     fn candidates(&mut self, bodies: &[Body]) -> &[(usize, usize)] {
-        self.try_candidates(bodies, false, false, false).unwrap()
+        self.try_candidates(bodies, false, false, false, false)
+            .unwrap()
     }
 }
 

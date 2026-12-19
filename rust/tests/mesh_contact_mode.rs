@@ -2,15 +2,15 @@
 use chrono_rs::{
     geometry::CollisionMesh,
     joints::Solver,
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::{Body, HertzMaterial, MeshContactMode, Nsc, System},
     surface::TriangleMesh,
 };
-use MeshContactMode::{Auto, Patch, PerTriangle};
+use MeshContactMode::{Auto, Patch, PerTriangle, Scalar};
 
 const SWEEP: f64 = 1. / 16.;
 const DEPTH: f64 = 1. / 32.;
-const MODES: [MeshContactMode; 3] = [Auto, Patch, PerTriangle];
+const MODES: [MeshContactMode; 4] = [Auto, Patch, PerTriangle, Scalar];
 const SOLVERS: [Solver; 3] = [
     Solver::Psor,
     Solver::BarzilaiBorwein,
@@ -61,8 +61,12 @@ fn grouping_on_a_shared_diagonal_tracks_mode_and_active_solver() {
                 for nsc in [false, true] {
                     assert!(world.set_nsc(nsc.then(Nsc::default)));
                     for mode in MODES {
+                        // Scalar boxes and cylinders use the refresh test below.
+                        if mode == Scalar && (probe.cuboid.is_some() || probe.cylinder.is_some()) {
+                            continue;
+                        }
                         world.mesh_contact_mode = mode;
-                        let triangles = mode == PerTriangle
+                        let triangles = matches!(mode, PerTriangle | Scalar)
                             || mode == Auto && nsc && solver == Solver::BarzilaiBorweinContact;
                         let hits = world.contacts().unwrap();
                         assert_eq!(
@@ -80,6 +84,57 @@ fn grouping_on_a_shared_diagonal_tracks_mode_and_active_solver() {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_refresh_preserves_the_dispatch_order_at_zero_threshold() {
+    // C++ mesh refresh trials 1921 and 2081. With no margins, a lateral
+    // displacement of just one float ulp removes one of the two orderings.
+    let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    plate.fixed = true;
+    let face = TriangleMesh::from_obj("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3").unwrap();
+    plate.mesh = Some(CollisionMesh::new(face).unwrap());
+    let block = Body::cuboid(
+        2.,
+        Vec3::new(0.5, 0.5, 0.2607393060535722),
+        Vec3::new(0.5, 0.25, 0.375),
+    )
+    .unwrap();
+    let cylinder =
+        Body::cylinder(2., Vec3::new(0.5, 0.5, 0.2709196986639234), 0.1875, 0.5).unwrap();
+    for (mut probe, keep_mesh_first, depth) in [
+        (block, false, -0.0390625),
+        (cylinder, true, -0.03906181454658508),
+    ] {
+        probe.orientation = Quat::new(
+            0.961845118048074,
+            0.12189438920792808,
+            0.22440840626909309,
+            0.09816615487263644,
+        );
+        for mesh_first in [false, true] {
+            let mut world = System::default();
+            let (a, b) = if mesh_first {
+                (&plate, &probe)
+            } else {
+                (&probe, &plate)
+            };
+            world.add_body(a.clone());
+            world.add_body(b.clone());
+            world.mesh_contact_mode = Scalar;
+            for nsc in [None, Some(Nsc::default())] {
+                assert!(world.set_nsc(nsc));
+                let hits = world.contacts().unwrap();
+                assert_eq!(hits.len(), usize::from(keep_mesh_first == mesh_first));
+                if let Some(hit) = hits.first() {
+                    assert_eq!((hit.a, hit.b), if mesh_first { (0, 1) } else { (1, 0) });
+                    assert_eq!(hit.contact.depth, depth);
+                    assert_eq!(hit.contact.effective_radius, 0.1);
+                    assert!(hit.contact.normal.z > 0.999);
                 }
             }
         }
@@ -105,7 +160,7 @@ fn hertz_uses_each_selected_radius_and_replays_the_seam_force() {
         }
         let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
         assert_eq!(replay.mesh_contact_mode, mode);
-        let (count, radius) = if mode == PerTriangle {
+        let (count, radius) = if matches!(mode, PerTriangle | Scalar) {
             (2, 0.1)
         } else {
             (1, 0.5)
@@ -198,9 +253,39 @@ fn grouping_does_not_change_mesh_pairs_or_primitive_pairs() {
         let original = contacts(&mut world);
         assert!(original.iter().any(|&(a, b, _)| a < 2 && b < 2));
         assert!(original.iter().any(|&(a, b, _)| a >= 2 && b >= 2));
-        for mode in [Patch, PerTriangle] {
+        for mode in [Patch, PerTriangle, Scalar] {
             world.mesh_contact_mode = mode;
             assert_eq!(contacts(&mut world), original);
         }
     }
+}
+
+#[test]
+fn scalar_sweep_keeps_a_rotated_tip_at_the_rounding_boundary() {
+    // C++ box trial 2007. Double precision bounds miss the sheet even
+    // though the scalar detector produces a small penetration.
+    let face = TriangleMesh::from_obj("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3").unwrap();
+    let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    plate.fixed = true;
+    plate.mesh = Some(CollisionMesh::new(face).unwrap());
+    plate.mesh_sweep_radius = 0.03125;
+    let mut block = Body::cuboid(
+        2.,
+        Vec3::new(0.5, 0.5, 0.3310518060535722),
+        Vec3::new(0.5, 0.25, 0.375),
+    )
+    .unwrap();
+    block.orientation = Quat::new(
+        0.961845118048074,
+        0.12189438920792808,
+        0.22440840626909309,
+        0.09816615487263644,
+    );
+    let mut world = System::default();
+    world.add_body(plate);
+    world.add_body(block);
+    world.mesh_contact_mode = Scalar;
+    let hits = world.contacts().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].contact.depth, -2f64.powi(-25));
 }
