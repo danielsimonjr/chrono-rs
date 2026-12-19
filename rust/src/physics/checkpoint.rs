@@ -1318,6 +1318,44 @@ mod tests {
     }
 
     #[test]
+    fn legacy_hertz_keeps_f64_bytes_with_f32_material_limits() {
+        // HZ01 stores f64 inputs, but the original solver checked each
+        // coefficient after conversion to the precision of Chrono materials.
+        let archive = |enabled, young, poisson| {
+            let mut w = legacy_bodies(1);
+            for byte in *b"HZ01" {
+                w.u8(byte).unwrap();
+            }
+            w.bool(enabled).unwrap();
+            w.usize(1).unwrap();
+            w.usize(0).unwrap();
+            w.f64(young).unwrap();
+            w.f64(poisson).unwrap();
+            w.finish()
+        };
+        for enabled in [false, true] {
+            for (young, poisson) in [
+                (123_456.789_123, 0.499_999_97),
+                (f64::from(f32::MAX), -0.999_999_94),
+                (f64::from(f32::from_bits(1)), 0.125),
+            ] {
+                let bytes = archive(enabled, young, poisson);
+                let restored = System::from_checkpoint(&bytes).unwrap();
+                assert_eq!(restored.hertz(), enabled);
+                assert_eq!(restored.checkpoint().unwrap(), bytes);
+            }
+            for (young, poisson) in [
+                (f64::MAX, 0.3),
+                (f64::MIN_POSITIVE, 0.3),
+                (1e5, 0.5 - f64::EPSILON),
+                (1e5, -1. + f64::EPSILON),
+            ] {
+                assert!(System::from_checkpoint(&archive(enabled, young, poisson)).is_none());
+            }
+        }
+    }
+
+    #[test]
     fn hertz_preserves_legacy_layout_and_dormant_materials() {
         let legacy = legacy_bodies(3).finish();
         let mut world = System::from_checkpoint(&legacy).unwrap();
