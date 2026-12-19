@@ -1,13 +1,14 @@
 //! WheeledVehicle manifests with steering links or articulated chassis.
 use super::{
-    AxleSpec, BrakePart, DualWheels, MultiAxleSpec, ShaftVehicleSpec, SimpleVehicleSpec,
-    SteeringSpec, SuspensionSpec, VehicleDefinition, VehicleSpec,
+    AxleSpec, BrakePart, DualWheels, MultiAxleDefinition, MultiAxleSpec, ShaftVehicleSpec,
+    SimpleVehicleSpec, SteeringSpec, SuspensionSpec, VehicleDefinition, VehicleSpec,
+    XwdVehicleSpec,
 };
 use crate::{
     antiroll::AntirollBarSpec,
     axle::{
         DoubleSpec, GuidedSpec, LeafSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec,
-        SingleSpec, SolidSpec, StrutSpec, ThreeLinkSpec,
+        SingleSpec, SolidSpec, StrutSpec, ThreeLinkSpec, TruckSpec,
     },
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::{ChassisSpec, ConnectorSpec},
@@ -113,6 +114,9 @@ impl SuspensionSpec {
                 Self::Strut(Box::new(StrutSpec::from_object(&part)?))
             }
             ("Suspension", "SolidAxle") => Self::Solid(Box::new(SolidSpec::from_object(&part)?)),
+            ("Suspension", "SolidThreeLinkAxle" | "SolidBellcrankThreeLinkAxle") => {
+                Self::Truck(Box::new(TruckSpec::from_object(&part)?))
+            }
             ("Suspension", "SingleWishbone") => {
                 Self::Single(Box::new(SingleSpec::from_object(&part)?))
             }
@@ -186,6 +190,7 @@ fn axle<B>(
         && match &suspension {
             SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_) => true,
             SuspensionSpec::Leaf(spec) => spec.steering.is_none(),
+            SuspensionSpec::Truck(spec) => spec.steering.is_none(),
             SuspensionSpec::Guided(spec) => spec.base.steering.is_none(),
             _ => false,
         }
@@ -200,6 +205,7 @@ fn axle<B>(
                 | SuspensionSpec::Leaf(_)
                 | SuspensionSpec::Guided(_)
                 | SuspensionSpec::Solid(_)
+                | SuspensionSpec::Truck(_)
         ) {
             return None;
         }
@@ -382,9 +388,9 @@ fn index(value: f64, count: usize) -> Option<usize> {
     (0..count).find(|&i| value == i as f64)
 }
 
-fn driven_axles(drive: &Object, wheels: usize, count: usize) -> Option<Vec<usize>> {
+fn driven_axles(drive: &Object, wheels: Option<usize>, count: usize) -> Option<Vec<usize>> {
     let values = drive.numbers("Suspension Indexes")?;
-    if values.len() * 2 != wheels {
+    if !(1..=count).contains(&values.len()) || wheels.is_some_and(|n| 2 * values.len() != n) {
         return None;
     }
     let indices = values
@@ -397,15 +403,46 @@ fn driven_axles(drive: &Object, wheels: usize, count: usize) -> Option<Vec<usize
 impl MultiAxleSpec {
     /// Load two to four axles and their steering assignments from the supplied part catalog.
     pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
-        Self::parse(text, parts, false)
+        Self::parse(text, parts, false, shaft_line)
     }
 
     /// Explicitly omit chassis collision geometry while retaining tire contact.
     pub fn from_json_without_contact(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
-        Self::parse(text, parts, true)
+        Self::parse(text, parts, true, shaft_line)
+    }
+}
+
+fn shaft_line(text: &str) -> Option<(ShaftSpec, Option<usize>)> {
+    let spec = ShaftSpec::from_json(text)?;
+    Some((spec, Some(spec.wheel_count())))
+}
+
+impl XwdVehicleSpec {
+    /// Read a SimpleDrivelineXWD vehicle, retaining the selected axle indices.
+    pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, false, xwd_line)
     }
 
-    fn parse(text: &str, parts: &BTreeMap<&str, &str>, omit_contact: bool) -> Option<Self> {
+    /// Explicitly omit chassis collision geometry while retaining tire contact.
+    pub fn from_json_without_contact(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, true, xwd_line)
+    }
+}
+
+fn xwd_line(text: &str) -> Option<(f64, Option<usize>)> {
+    let SimpleDriveline::Xwd { bias } = SimpleDriveline::from_json(text)? else {
+        return None;
+    };
+    Some((bias, None))
+}
+
+impl<D> MultiAxleDefinition<D> {
+    fn parse(
+        text: &str,
+        parts: &BTreeMap<&str, &str>,
+        omit_contact: bool,
+        driveline: impl FnOnce(&str) -> Option<(D, Option<usize>)>,
+    ) -> Option<Self> {
         let (root, chassis) = vehicle(text, parts, omit_contact)?;
         let entries = root.objects("Axles")?;
         let mounts = root.objects("Steering Subsystems")?;
@@ -417,8 +454,8 @@ impl MultiAxleSpec {
             return None;
         }
         let drive = root.object("Driveline")?;
-        let line = ShaftSpec::from_json(resolve(drive, "Input File", parts)?)?;
-        let driven = driven_axles(drive, line.wheel_count(), entries.len())?;
+        let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
+        let driven = driven_axles(drive, wheels, entries.len())?;
         // Identical catalog entries can have different mounts and actuators.
         let steering = mounts
             .iter()
@@ -523,7 +560,7 @@ impl<D, B> VehicleDefinition<D, B> {
             local
         };
         let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
-        let driven = driven_axles(drive, wheels, axles.len())?;
+        let driven = driven_axles(drive, Some(wheels), axles.len())?;
         Some(Self {
             chassis,
             steering,

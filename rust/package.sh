@@ -115,6 +115,30 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/M113/brake/M113_TrackBrakeSimple.json \
     data/vehicle/mtv/brake/FMTV_BrakeShafts.json \
     data/vehicle/generic/driveline/DrivelineSimple.json \
+    data/vehicle/MAN/brake/MAN_5t_BrakeSimple.json \
+    data/vehicle/MAN/chassis/MAN_10t_Chassis.json \
+    data/vehicle/MAN/chassis/MAN_5t_Chassis.json \
+    data/vehicle/MAN/chassis/MAN_7t_Chassis.json \
+    data/vehicle/MAN/driveline/MAN_5t_DrivelineSimple.json \
+    data/vehicle/MAN/driveline/MAN_5t_DrivelineSimpleXWD.json \
+    data/vehicle/MAN/steering/MAN_10t_RotaryArm2.json \
+    data/vehicle/MAN/steering/MAN_5t_RotaryArm.json \
+    data/vehicle/MAN/suspension/MAN_10t_Front1SolidThreeLinkAxle.json \
+    data/vehicle/MAN/suspension/MAN_10t_Front2SolidThreeLinkAxle.json \
+    data/vehicle/MAN/suspension/MAN_5t_FrontSolidThreeLinkAxle.json \
+    data/vehicle/MAN/suspension/MAN_5t_RearSolidThreeLinkAxle.json \
+    data/vehicle/MAN/suspension/MAN_7t_RearSolidThreeLinkAxle.json \
+    data/vehicle/MAN/vehicle/MAN_10t_Vehicle_8WD.json \
+    data/vehicle/MAN/vehicle/MAN_5t_Vehicle_4WD.json \
+    data/vehicle/MAN/vehicle/MAN_7t_Vehicle_6WD.json \
+    data/vehicle/MAN/wheel/MAN_5t_Wheel.json \
+    data/vehicle/truck/json/truck_BrakeSimple.json \
+    data/vehicle/truck/json/truck_Chassis.json \
+    data/vehicle/truck/json/truck_FrontSolidThreeLinkAxle.json \
+    data/vehicle/truck/json/truck_RearSolidThreeLinkAxle.json \
+    data/vehicle/truck/json/truck_RotaryArm.json \
+    data/vehicle/truck/json/truck_Vehicle.json \
+    data/vehicle/truck/json/truck_Wheel.json \
     data/vehicle/truck/json/truck_DrivelineSimpleXWD.json \
     data/vehicle/M113/driveline/M113_TrackDrivelineBDS.json \
     data/vehicle/M113/driveline/M113_SimpleTrackDriveline.json \

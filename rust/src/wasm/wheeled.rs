@@ -1,7 +1,9 @@
 //! Assemble a wheeled vehicle from a manifest and an in-memory part catalog.
 use super::{
     antiroll::write_bar,
-    axle::{write_guided, write_leaf, write_reduced, write_rigid, write_solid, SOLID_SIZE},
+    axle::{
+        write_guided, write_leaf, write_reduced, write_rigid, write_solid, write_truck, SOLID_SIZE,
+    },
     chassis::write_chassis,
     coupled::COUPLINGS,
     double::write_double,
@@ -25,8 +27,8 @@ use crate::{
     shaft::checkpoint::Train,
     wheel::FialaTire,
     wheeled::{
-        Axle, MultiAxleSpec, ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec, Steering,
-        VehicleAssembly, VehicleSpec, WheelBrake,
+        Axle, MultiAxleAssembly, MultiAxleSpec, ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec,
+        Steering, VehicleAssembly, VehicleSpec, WheelBrake, XwdDrive, XwdVehicleSpec,
     },
 };
 use std::collections::BTreeMap;
@@ -77,6 +79,7 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
         Axle::Rigid(axle) => write_rigid(data, axle),
         Axle::Semi(axle) => write_semi(data, *axle),
         Axle::Solid(axle) => write_solid(data, *axle),
+        Axle::Truck(axle) => write_truck(data, *axle),
         Axle::Single(axle) => write_single(data, *axle),
         Axle::Three(axle) => write_three(data, *axle),
         Axle::Strut(axle) => write_strut(data, *axle),
@@ -85,15 +88,15 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
     data[start] = (data.len() - start - 1) as f64;
 }
 
-fn write_steering(data: &mut Vec<f64>, ids: &[usize]) {
+fn write_ids(data: &mut Vec<f64>, ids: &[usize]) {
     data.push(ids.len() as f64);
     data.extend(ids.iter().map(|&id| id as f64));
 }
 
 fn write_steering_system(data: &mut Vec<f64>, steering: Steering, rear: Option<Chassis>) {
     match steering {
-        Steering::Rack(rack) => write_steering(data, &rack_ids(rack)),
-        Steering::Pitman(pitman) => write_steering(data, &pitman_ids(pitman)),
+        Steering::Rack(rack) => write_ids(data, &rack_ids(rack)),
+        Steering::Pitman(pitman) => write_ids(data, &pitman_ids(pitman)),
         Steering::Rotary(arm) => {
             // A reserved slot distinguishes the rotary record from six Pitman IDs.
             data.push(7.);
@@ -280,6 +283,64 @@ pub extern "C" fn wheeled_with_brakes_add(
     )
 }
 
+fn install_multi<L>(
+    n: usize,
+    extra: usize,
+    build: impl FnOnce(&mut System, &mut Train, &mut Couplings, &[f64]) -> Option<MultiAxleAssembly<L>>,
+    write_line: impl FnOnce(&mut Vec<f64>, L),
+) -> usize {
+    if !(2..=4).contains(&n) {
+        return 0;
+    }
+    let mut rates = [0.; 8];
+    let spin = &mut rates[..2 * n];
+    let valid = DATA.with_borrow(|input| {
+        if input.is_empty() {
+            return true;
+        }
+        if input.len() != spin.len() || !input.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        spin.copy_from_slice(input);
+        true
+    });
+    if !valid {
+        return 0;
+    }
+    // At most one steering record (up to seven values plus length)
+    // per axle. Each axle also reserves two brake triples and a bar.
+    const PER_AXLE: usize = (1 + 7) + 1 + MAX_AXLE + 2 + 2 * 3 + 6 + 2 + 1;
+    assemble(
+        HEADER + 2 + n * PER_AXLE + extra,
+        |world, train, couplings| build(world, train, couplings, spin),
+        |data, vehicle| {
+            data.push(vehicle.wheelbase);
+            write_chassis(data, vehicle.chassis);
+            data.extend([n as f64, vehicle.steering.len() as f64]);
+            for steering in vehicle.steering {
+                write_steering_system(data, steering, None);
+            }
+            data.extend(
+                vehicle
+                    .steering_indices
+                    .into_iter()
+                    .map(|index| index.map_or(-1., |id| id as f64)),
+            );
+            for axle in vehicle.axles {
+                write_axle(data, axle);
+            }
+            data.extend(vehicle.wheels.into_iter().map(|id| id as f64));
+            for brake in vehicle.brakes {
+                write_brake(data, brake);
+            }
+            write_bars(data, vehicle.bars);
+            write_outer(data, vehicle.outer_wheels);
+            write_line(data, vehicle.line);
+            data.extend(vehicle.driven.into_iter().map(|id| id as f64));
+        },
+    )
+}
+
 /// Two to four axles. INPUT holds the manifest and parts as in wheeled_add.
 /// DATA initially holds 2*N wheel speeds in axle order, or an empty array
 /// for zero initial spin. On success the common header is followed by axle
@@ -306,61 +367,94 @@ pub extern "C" fn multi_axle_vehicle_add(
         return 0;
     };
     spec.tire = tire;
-    let n = spec.axles.len();
-    if !(2..=4).contains(&n) {
-        return 0;
-    }
-    let mut rates = [0.; 8];
-    let spin = &mut rates[..2 * n];
-    let valid = DATA.with_borrow(|input| {
-        if input.is_empty() {
-            return true;
-        }
-        if input.len() != spin.len() || !input.iter().all(|v| v.is_finite()) {
-            return false;
-        }
-        spin.copy_from_slice(input);
-        true
-    });
-    if !valid {
-        return 0;
-    }
     let frame = Frame {
         position: Vec3::new(x, y, z),
         rotation: Quat::new(qw, qx, qy, qz),
     };
-    // At most one steering record (up to seven values plus length)
-    // per axle. Each axle also reserves two brake triples and a bar.
-    const PER_AXLE: usize = (1 + 7) + 1 + MAX_AXLE + 2 + 2 * 3 + 6 + 2 + 1;
-    assemble(
-        HEADER + 2 + n * PER_AXLE,
-        |world, train, couplings| spec.install(world, train, couplings, frame, speed, spin),
-        |data, vehicle| {
-            data.push(vehicle.wheelbase);
-            write_chassis(data, vehicle.chassis);
-            data.extend([n as f64, vehicle.steering.len() as f64]);
-            for steering in vehicle.steering {
-                write_steering_system(data, steering, None);
-            }
-            data.extend(
-                vehicle
-                    .steering_indices
-                    .into_iter()
-                    .map(|index| index.map_or(-1., |id| id as f64)),
-            );
-            for axle in vehicle.axles {
-                write_axle(data, axle);
-            }
-            data.extend(vehicle.wheels.into_iter().map(|id| id as f64));
-            for brake in vehicle.brakes {
-                write_brake(data, brake);
-            }
-            write_bars(data, vehicle.bars);
-            write_outer(data, vehicle.outer_wheels);
-            data.extend(vehicle.driven.into_iter().map(|id| id as f64));
-            save_ids(Some(vehicle.line));
+    install_multi(
+        spec.axles.len(),
+        0,
+        |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
+        save_driveline,
+    )
+}
+
+/// Same records as multi_axle_vehicle_add, with bias and a length-prefixed
+/// list of driven spindle shafts immediately before the driven axle indices.
+#[no_mangle]
+pub extern "C" fn xwd_vehicle_add(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    omit_contact: u32,
+) -> usize {
+    let Some((mut spec, tire)) = parse(
+        omit_contact,
+        XwdVehicleSpec::from_json,
+        XwdVehicleSpec::from_json_without_contact,
+    ) else {
+        return 0;
+    };
+    spec.tire = tire;
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    let n = spec.axles.len();
+    install_multi(
+        n,
+        2 + 2 * n,
+        |world, train, couplings, spin| spec.install(world, train, couplings, frame, speed, spin),
+        |data, line| {
+            data.push(line.bias);
+            write_ids(data, &line.axles);
         },
     )
+}
+
+// The command uses the returned IDs so it works with restored shaft trains.
+fn xwd_drive(bias: f64) -> Option<XwdDrive> {
+    DATA.with_borrow(|data| {
+        if data.len() > 8 || data.iter().any(|&id| id as usize as f64 != id) {
+            return None;
+        }
+        XwdDrive::new(bias, data.iter().map(|&id| id as usize).collect())
+    })
+}
+
+/// Replace the driven shaft IDs in DATA with speed and spindle torques.
+#[no_mangle]
+pub extern "C" fn xwd_drive_apply(bias: f64, torque: f64) -> usize {
+    let Some(line) = xwd_drive(bias) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        if data.try_reserve_exact(1).is_err() {
+            return 0;
+        }
+        let Some((speed, torques)) = TRAIN.with_borrow_mut(|train| line.apply(train, torque))
+        else {
+            return 0;
+        };
+        data.clear();
+        data.push(speed);
+        data.extend(torques);
+        data.len()
+    })
+}
+
+/// Clear the loads on the driven shaft IDs in DATA.
+#[no_mangle]
+pub extern "C" fn xwd_drive_release(bias: f64) -> bool {
+    let Some(line) = xwd_drive(bias) else {
+        return false;
+    };
+    TRAIN.with_borrow_mut(|train| line.release(train))
 }
 
 /// Same records as wheeled_add, with brake triples (hub, -1, -1) or

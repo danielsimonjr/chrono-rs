@@ -31,6 +31,8 @@ mod semi;
 pub use semi::{SemiArm, SemiAxle, SemiSpec};
 mod three;
 pub use three::{SideLink, ThreeLinkAxle, ThreeLinkSpec, TrailingArm};
+mod truck;
+pub use truck::{TruckAxle, TruckBody, TruckLink, TruckSpec, TruckSteering, TruckSteeringSpec};
 mod reduced;
 pub use reduced::{Arm, ReducedAxle, ReducedSpec, Shock, Upright};
 

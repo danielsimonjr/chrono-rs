@@ -1977,6 +1977,18 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [tube, pin, track] = data.slice(8);
             return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
+        if (data.length === 38) {
+            const steering = data[22] < 0 ? null : {
+                knuckles: data.slice(22, 24), kingpins: data.slice(24, 26), tierods: data.slice(26, 28),
+                knuckleBalls: data.slice(28, 30), bellBalls: data.slice(30, 32),
+                bellCrank: data[32], bellHinge: data[33], draglink: data[34],
+                draglinkBall: data[35], draglinkUniversal: data[36],
+            };
+            return { ...axle, springs: data.slice(8, 10), shocks: data.slice(10, 12),
+                links: data.slice(12, 14), balls: data.slice(14, 16), universals: data.slice(16, 18),
+                tube: data[18], triangle: data[19], triangleHinge: data[20], triangleBall: data[21],
+                steering, track: data[37] };
+        }
         if (data.length === 42) {
             // Four longitudinal links. Joint pairs are upper/lower on each side.
             return { ...axle, springs: data.slice(8, 10), shocks: data.slice(10, 12),
@@ -2103,6 +2115,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             leaf: [wasm.leaf_axle_add, 26, true],
             guided: [wasm.guided_axle_add, 36, true],
             solid: [wasm.solid_axle_add, 42, true],
+            truck: [wasm.truck_axle_add, 38, true],
             three: [wasm.three_axle_add, 29, false],
             semi: [wasm.semi_axle_add, 17, false],
             reduced: [wasm.reduced_axle_add, 23, true],
@@ -2161,9 +2174,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     }
     // Resolve each manifest filename against the supplied JSON texts, without any file I/O.
     function installVehicle(manifestJson, parts, options, mode) {
-        const multi = mode === "multi";
+        const xwd = mode === "xwd";
+        const multi = xwd || mode === "multi";
         const simple = mode === "simple";
-        const add = multi ? wasm.multi_axle_vehicle_add
+        const add = xwd ? wasm.xwd_vehicle_add : multi ? wasm.multi_axle_vehicle_add
             : simple ? wasm.simple_vehicle_add : wasm.wheeled_with_brakes_add;
         check(typeof add === "function");
         const motion = multi ? vehiclePose(options) : vehicleMotion(options);
@@ -2222,8 +2236,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         };
         if (multi) {
             const outerWheels = Array.from({ length: n }, outerPair);
+            let line;
+            if (xwd) {
+                refreshTrain();
+                line = { bias: take(1)[0], axles: record() };
+            } else {
+                line = readDriveline();
+            }
             const driven = data.slice(offset);
-            const line = readDriveline();
             return { chassis, steering, steeringIndices, axles, wheels, outerWheels, brakes, bars, line, wheelbase, driven };
         }
         let line;
@@ -2249,6 +2269,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         const params = [frontFraction, ratios[0], ratios[1], biases[0], biases[1]];
         check(params.every(Number.isFinite));
         return [...ids, ...params];
+    }
+    function writeXwdDrive(line) {
+        const n = line?.axles?.length;
+        check([2, 4, 6, 8].includes(n) && Number.isFinite(line.bias));
+        writeVectors(wasm, wasm.mesh_values, axleIds(line.axles, n));
+        return n;
     }
     function splitResult(size, n) {
         check(size === 1 || size === n + 1);
@@ -2286,6 +2312,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addSolidAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "solid", steering);
         },
+        addTruckAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            return installAxle(chassis, json, location, spin, "truck", steering);
+        },
         addSemiTrailingArm(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
             return installAxle(chassis, json, location, spin, "semi");
         },
@@ -2312,6 +2341,19 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addMultiAxleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "multi");
+        },
+        addXwdVehicle(manifestJson, parts, options = {}) {
+            return installVehicle(manifestJson, parts, options, "xwd");
+        },
+        applyXwdDrive(line, torque) {
+            check(typeof wasm.xwd_drive_apply === "function" && Number.isFinite(torque));
+            const n = writeXwdDrive(line);
+            return splitResult(wasm.xwd_drive_apply(line.bias, torque), n);
+        },
+        releaseXwdDrive(line) {
+            check(typeof wasm.xwd_drive_release === "function");
+            writeXwdDrive(line);
+            check(wasm.xwd_drive_release(line.bias));
         },
         addSimpleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "simple");

@@ -1,22 +1,32 @@
-//! Shaft-driven vehicles with repeated or independently steered axles.
+//! Vehicles with repeated or independently steered axles.
 use super::{
     AntirollBar, Axle, AxleSpec, BrakePart, Chassis, ChassisSpec, Couplings, FialaTire, Frame,
     MountedWheels, Quat, ShaftDriveline, ShaftSpec, Steering, SteeringSpec, System, Train,
-    WheelBrake,
+    WheelBrake, XwdDrive,
 };
 
-/// One rigid chassis, two to four axles and a 2WD or 4WD shaft driveline.
-/// Axle indices follow the manifest from front to back.
+/// Two to four axles and a 2WD or 4WD shaft driveline.
+pub type MultiAxleSpec = MultiAxleDefinition<ShaftSpec>;
+/// A SimpleDrivelineXWD with an equal torque share per driven axle.
+/// The line parameter is the maximum differential bias, at least 1.
+pub type XwdVehicleSpec = MultiAxleDefinition<f64>;
+/// Installed vehicle with a shaft driveline.
+pub type MultiAxleVehicle = MultiAxleAssembly<ShaftDriveline>;
+/// Installed vehicle with an analytical driveline. Apply the input torque
+/// with [XwdDrive::apply] using the returned line.
+pub type XwdVehicle = MultiAxleAssembly<XwdDrive>;
+
+/// One rigid chassis with axle indices running from front to back.
 #[derive(Clone, Debug)]
-pub struct MultiAxleSpec {
+pub struct MultiAxleDefinition<D> {
     pub chassis: ChassisSpec,
     /// Each entry installs a separate actuator at its own chassis-relative mount.
     pub steering: Vec<(SteeringSpec, Frame)>,
     /// Each axle can use a steering subsystem by index or attach to the chassis.
     pub steering_indices: Vec<Option<usize>>,
     pub axles: Vec<AxleSpec<BrakePart>>,
-    pub line: ShaftSpec,
-    /// One or two distinct axle indices in increasing order.
+    pub line: D,
+    /// Driven axle indices in increasing order.
     pub driven: Vec<usize>,
     /// A single tire model applied to all rims. None means bare rims.
     pub tire: Option<FialaTire>,
@@ -24,10 +34,10 @@ pub struct MultiAxleSpec {
     pub wheelbase: f64,
 }
 
-/// Installed component IDs for a [MultiAxleSpec]. The wheels and brakes
+/// Installed component IDs for a [MultiAxleDefinition]. The wheels and brakes
 /// contain one left/right pair per axle. Retain the IDs with a checkpoint.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MultiAxleVehicle {
+pub struct MultiAxleAssembly<L> {
     pub chassis: Chassis,
     pub steering: Vec<Steering>,
     pub steering_indices: Vec<Option<usize>>,
@@ -36,12 +46,58 @@ pub struct MultiAxleVehicle {
     pub outer_wheels: Vec<Option<[usize; 2]>>,
     pub brakes: Vec<WheelBrake>,
     pub bars: Vec<Option<AntirollBar>>,
-    pub line: ShaftDriveline,
+    pub line: L,
     pub driven: Vec<usize>,
     pub wheelbase: f64,
 }
 
 impl MultiAxleSpec {
+    /// Set forward speed in m/s and supply left and right spindle speeds in
+    /// rad/s for every axle. An invalid part leaves all three systems intact.
+    pub fn install(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        frame: Frame,
+        speed: f64,
+        spin: &[f64],
+    ) -> Option<MultiAxleVehicle> {
+        self.assemble(
+            (world, train, couplings),
+            frame,
+            speed,
+            spin,
+            |scene, shafts, links, chassis, inputs| {
+                self.line.install(scene, shafts, links, chassis, &inputs)
+            },
+        )
+    }
+}
+
+impl XwdVehicleSpec {
+    /// Set forward speed in m/s and supply left and right spindle speeds in
+    /// rad/s for every axle. An invalid part leaves all three systems intact.
+    pub fn install(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        frame: Frame,
+        speed: f64,
+        spin: &[f64],
+    ) -> Option<XwdVehicle> {
+        self.assemble(
+            (world, train, couplings),
+            frame,
+            speed,
+            spin,
+            |_, _, _, _, inputs| XwdDrive::new(self.line, inputs),
+        )
+    }
+}
+
+impl<D> MultiAxleDefinition<D> {
     pub(super) fn valid_layout(&self) -> bool {
         let n = self.axles.len();
         let m = self.steering.len();
@@ -57,22 +113,19 @@ impl MultiAxleSpec {
             && self.steering_indices.len() == n
             && self.steering_indices.iter().flatten().all(|&i| i < m)
             && (0..m).all(|i| self.steering_indices.contains(&Some(i)))
-            && self.driven.len() * 2 == self.line.wheel_count()
+            && !self.driven.is_empty()
             && self.driven.iter().all(|&i| i < n)
             && self.driven.windows(2).all(|p| p[0] < p[1])
     }
 
-    /// Set forward speed in m/s and supply left and right spindle speeds in
-    /// rad/s for every axle. An invalid part leaves all three systems intact.
-    pub fn install(
+    fn assemble<L>(
         &self,
-        world: &mut System,
-        train: &mut Train,
-        couplings: &mut Couplings,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
         frame: Frame,
         speed: f64,
         spin: &[f64],
-    ) -> Option<MultiAxleVehicle> {
+        drive: impl FnOnce(&System, &mut Train, &mut Couplings, usize, Vec<usize>) -> Option<L>,
+    ) -> Option<MultiAxleAssembly<L>> {
         let n = self.axles.len();
         if !self.valid_layout() || spin.len() != 2 * n || !spin.iter().all(|v| v.is_finite()) {
             return None;
@@ -106,9 +159,7 @@ impl MultiAxleSpec {
             .iter()
             .flat_map(|&i| axles[i].shafts())
             .collect::<Vec<_>>();
-        let line = self
-            .line
-            .install(&scene, &mut shafts, &mut links, chassis.body, &inputs)?;
+        let line = drive(&scene, &mut shafts, &mut links, chassis.body, inputs)?;
         let mut brakes = Vec::with_capacity(2 * n);
         for (parts, axle) in self.axles.iter().zip(&axles) {
             brakes.extend(parts.install_brake_pair(
@@ -132,7 +183,7 @@ impl MultiAxleSpec {
         *world = scene;
         *train = shafts;
         *couplings = links;
-        Some(MultiAxleVehicle {
+        Some(MultiAxleAssembly {
             chassis,
             steering,
             steering_indices: self.steering_indices.clone(),
@@ -150,3 +201,5 @@ impl MultiAxleSpec {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod truck_tests;

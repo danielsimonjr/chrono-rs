@@ -1,4 +1,4 @@
-//! Rigid, leaf-spring, guided and reduced axle installation in the coupled rigid-body and shaft system.
+//! Axle installation in the coupled rigid-body and shaft system.
 use super::{
     coupled::COUPLINGS,
     geometry::{DATA, INPUT},
@@ -8,7 +8,7 @@ use super::{
 use crate::{
     axle::{
         AxleGuidance, GuidedAxle, GuidedSpec, LeafAxle, LeafSpec, ReducedAxle, ReducedSpec,
-        RigidAxle, RigidAxleSpec, SolidAxle, SolidSpec,
+        RigidAxle, RigidAxleSpec, SolidAxle, SolidSpec, TruckAxle, TruckSpec,
     },
     joints::{Joint, Mode},
     math::Vec3,
@@ -267,6 +267,86 @@ pub(super) fn write_solid(data: &mut Vec<f64>, axle: SolidAxle) {
         ]
         .map(|id| id as f64),
     );
+    data.push(axle.track);
+}
+
+/// Install a solid three-link truck axle, optionally with bell-crank steering.
+#[no_mangle]
+pub extern "C" fn truck_axle_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> usize {
+    super::independent::install(
+        38,
+        steering,
+        TruckSpec::from_json,
+        |spec, world, train, couplings, link| {
+            spec.install(
+                world,
+                train,
+                couplings,
+                chassis,
+                Vec3::new(x, y, z),
+                [left, right],
+                link,
+            )
+        },
+        write_truck,
+    )
+}
+
+/// Nine left/right pairs, four central IDs, fifteen steering IDs and track.
+pub(super) fn write_truck(data: &mut Vec<f64>, axle: TruckAxle) {
+    for pair in [
+        axle.spindles,
+        axle.hubs,
+        axle.shafts,
+        axle.couplings,
+        axle.springs,
+        axle.shocks,
+        axle.links,
+        axle.balls,
+        axle.universals,
+    ] {
+        data.extend(pair.map(|id| id as f64));
+    }
+    data.extend(
+        [
+            axle.tube,
+            axle.triangle,
+            axle.triangle_hinge,
+            axle.triangle_ball,
+        ]
+        .map(|id| id as f64),
+    );
+    if let Some(steering) = axle.steering {
+        for pair in [
+            steering.knuckles,
+            steering.kingpins,
+            steering.tierods,
+            steering.knuckle_balls,
+            steering.bell_balls,
+        ] {
+            data.extend(pair.map(|id| id as f64));
+        }
+        data.extend(
+            [
+                steering.bell_crank,
+                steering.bell_hinge,
+                steering.draglink,
+                steering.draglink_ball,
+                steering.draglink_universal,
+            ]
+            .map(|id| id as f64),
+        );
+    } else {
+        data.extend([-1.; 15]);
+    }
     data.push(axle.track);
 }
 
