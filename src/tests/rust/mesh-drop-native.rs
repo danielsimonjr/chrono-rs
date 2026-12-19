@@ -46,6 +46,7 @@ enum Scene {
         spin: bool,
     },
     Stack {
+        append: bool,
         gravity: bool,
         spin: bool,
         mixed: bool,
@@ -127,7 +128,9 @@ impl Scene {
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
     let append = matches!(
         scene,
-        Scene::Dual { append: true, .. } | Scene::Trio { append: true, .. }
+        Scene::Dual { append: true, .. }
+            | Scene::Trio { append: true, .. }
+            | Scene::Stack { append: true, .. }
     );
     let dual = matches!(scene, Scene::Dual { .. });
     let late = matches!(scene, Scene::Dual { late: true, .. });
@@ -137,12 +140,14 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     let interleaved = matches!(scene, Scene::Interleaved { .. });
     let scene = match scene {
         Scene::FanStack { spin, .. } => Scene::Stack {
+            append: false,
             gravity: true,
             late: false,
             mixed: true,
             spin,
         },
         Scene::Interleaved { spin } => Scene::Stack {
+            append: false,
             gravity: true,
             late: true,
             mixed: true,
@@ -480,7 +485,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             world.step(1. / 256.).unwrap();
         }
         mover_ids.push(world.add_body(body));
-        // The new leaf joins the existing three-body tree on the next step.
+        // The new leaf joins the existing tree on the next step.
         let saved = world.checkpoint().unwrap();
         assert!(saved.windows(4).any(|tag| tag == b"MT03"));
         world = System::from_checkpoint(&saved).unwrap();
@@ -668,6 +673,8 @@ fn main() -> std::io::Result<()> {
                     | "--stack-spin"
                     | "--stack-gravity"
                     | "--stack-gravity-spin"
+                    | "--stack-append"
+                    | "--stack-append-spin"
                     | "--mixed"
                     | "--mixed-spin"
                     | "--mixed-gravity"
@@ -681,7 +688,8 @@ fn main() -> std::io::Result<()> {
             Scene::Stack {
                 mixed: mode.starts_with("--mixed"),
                 late: mode.contains("-late"),
-                gravity: mode.contains("-gravity"),
+                append: mode.contains("-append"),
+                gravity: mode.contains("-gravity") || mode.contains("-append"),
                 spin: mode.ends_with("-spin"),
             }
         }

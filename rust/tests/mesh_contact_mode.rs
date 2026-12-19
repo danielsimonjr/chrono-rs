@@ -2027,3 +2027,36 @@ fn appended_triangle_hits_a_moving_stack_after_restart() {
         assert_eq!(world.body(id).unwrap().position.z, z);
     }
 }
+
+// mesh-drop.sh --stack-append-spin, floor first and no friction. Contact
+// below the new mesh must not interrupt its free-flight spin update.
+#[test]
+fn appended_spinning_mesh_keeps_its_rate_during_a_floor_solve() {
+    let (mut world, [floor, mut middle, mut top]) = triangle_stack(-9.81 * Vec3::Z, true);
+    middle.angular_velocity = 0.5 * Vec3::Z;
+    top.angular_velocity = -0.5 * Vec3::Z;
+    world.add_body(floor);
+    world.add_body(middle);
+    let dt = 1. / 256.;
+    for _ in 0..32 {
+        world.step(dt).unwrap();
+    }
+    world.add_body(top);
+    let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+    for step in 0..256 {
+        world.step(dt).unwrap();
+        replay.step(dt).unwrap();
+        if step == 0 {
+            assert_eq!(replay.contact_solve_stats().unwrap().iterations, 4);
+            assert_eq!(
+                replay.body(2).unwrap().angular_velocity.z,
+                -0.49999999999999994
+            );
+        } else if step == 16 {
+            assert_eq!(replay.contact_solve_stats().unwrap().iterations, 46);
+        }
+    }
+    assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+    assert_eq!(replay.body(1).unwrap().position.z, 0.06249239402095847);
+    assert_eq!(replay.body(2).unwrap().position.z, 0.14009237926796142);
+}

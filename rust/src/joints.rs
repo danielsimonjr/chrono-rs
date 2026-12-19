@@ -670,7 +670,11 @@ pub(crate) fn project(
         .enumerate()
     {
         let sliding = sliding_bodies.get(id).copied().unwrap_or(false)
-            || (coupled && old.rotation_state().is_some());
+            // A newly inserted spinning mesh needs the same quaternion
+            // derivative as in free flight, even if other bodies collide.
+            || (coupled
+                && (old.rotation_state().is_some()
+                    || (old.mesh.is_some() && old.angular_velocity != Vec3::ZERO)));
         if !body.fixed {
             let velocity = Vec3::new(v[0], v[1], v[2]);
             body.position = old.position + velocity * dt;

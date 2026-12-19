@@ -42,6 +42,7 @@
 # --stack sends both triangles down toward a larger fixed triangle in zero gravity.
 # --stack-spin adds opposite spins. --stack-gravity and --stack-gravity-spin
 # repeat those cases with gravity to exercise repeated collisions.
+# --stack-append and --stack-append-spin add the top triangle after 32 gravity steps.
 # --mixed, --mixed-spin, --mixed-gravity and --mixed-gravity-spin repeat the
 # stack cases with a fixed two-face floor. One vertex starts over its diagonal.
 # --mixed-late, --mixed-late-spin, --mixed-late-gravity and --mixed-late-gravity-spin
@@ -85,7 +86,7 @@ modes+='|dual|dual-late|dual-split|dual-split-late'
 modes+='|dual-append|dual-append-late'
 modes+='|impact|impact-spin|impact-edge|impact-edge-spin'
 modes+='|plates|plates-spin|plates-offset|plates-offset-spin'
-modes+='|stack|stack-spin|stack-gravity|stack-gravity-spin'
+modes+='|stack|stack-spin|stack-gravity|stack-gravity-spin|stack-append|stack-append-spin'
 modes+='|mixed|mixed-spin|mixed-gravity|mixed-gravity-spin'
 modes+='|mixed-late|mixed-late-spin|mixed-late-gravity|mixed-late-gravity-spin'
 modes+='|interleaved|interleaved-spin'
@@ -236,12 +237,13 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool mixed_late = late_gravity || mode == "--mixed-late" || mode == "--mixed-late-spin";
     const bool mixed_gravity = fan_stack || late_gravity || mode == "--mixed-gravity" || mode == "--mixed-gravity-spin";
     const bool mixed = mixed_late || mixed_gravity || mode == "--mixed" || mode == "--mixed-spin";
+    const bool stack_append = mode == "--stack-append" || mode == "--stack-append-spin";
     const bool stack_gravity =
-        trio_floor || mixed_gravity || mode == "--stack-gravity" || mode == "--stack-gravity-spin";
+        stack_append || trio_floor || mixed_gravity || mode == "--stack-gravity" || mode == "--stack-gravity-spin";
     const bool stack = trio || mixed || stack_gravity || mode == "--stack" || mode == "--stack-spin";
     const bool spin = mode == "--impact-spin" || mode == "--impact-edge-spin" ||
                       mode == "--plates-spin" || mode == "--plates-offset-spin" ||
-                      mode == "--stack-spin" || mode == "--stack-gravity-spin" ||
+                      mode == "--stack-spin" || mode == "--stack-gravity-spin" || mode == "--stack-append-spin" ||
                       mode == "--mixed-spin" || mode == "--mixed-gravity-spin" ||
                       mode == "--mixed-late-spin" || mode == "--mixed-late-gravity-spin" ||
                       mode == "--interleaved-spin" ||
@@ -420,7 +422,7 @@ void run(double friction, bool reverse, std::string_view mode) {
             support->SetPos({0, 0, -0.09375});
             layers.insert(layers.begin(), support);
         }
-        const size_t initial_layers = layers.size() - (trio_append ? 1 : 0);
+        const size_t initial_layers = layers.size() - (trio_append || stack_append ? 1 : 0);
         for (size_t i = 0; i < initial_layers; ++i)
             sys.AddBody(layers[reverse ? initial_layers - 1 - i : i]);
         // Each supported contact pairs lower[i] with upper[i].
@@ -433,7 +435,7 @@ void run(double friction, bool reverse, std::string_view mode) {
             sys.AddBody(body);
     }
 
-    if (dual_append || trio_append) {
+    if (dual_append || trio_append || stack_append) {
         for (int i = 0; i < 32; ++i)
             if (!sys.DoStepDynamics(dt))
                 throw std::runtime_error("Warm-up failed");
@@ -521,6 +523,7 @@ int main(int argc, char** argv) {
         mode != "--dual-append" && mode != "--dual-append-late" &&
         mode != "--impact" && mode != "--impact-spin" && mode != "--impact-edge" && mode != "--impact-edge-spin" &&
         mode != "--plates" && mode != "--plates-spin" && mode != "--plates-offset" && mode != "--plates-offset-spin" &&
+        mode != "--stack-append" && mode != "--stack-append-spin" &&
         mode != "--stack" && mode != "--stack-spin" && mode != "--stack-gravity" && mode != "--stack-gravity-spin" &&
         mode != "--mixed" && mode != "--mixed-spin" && mode != "--mixed-gravity" && mode != "--mixed-gravity-spin" &&
         mode != "--mixed-late" && mode != "--mixed-late-spin" &&

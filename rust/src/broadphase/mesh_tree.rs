@@ -76,7 +76,7 @@ fn expand(bounds: Aabb) -> Aabb {
 
 impl MeshTree {
     pub(super) fn supports(bodies: &[Body]) -> bool {
-        bodies.len() >= 3
+        bodies.len() >= 2
             && bodies.iter().any(|b| !b.fixed)
             && bodies
                 .iter()
@@ -387,7 +387,7 @@ impl MeshTree {
         // Reverse preorder makes both children available before a branch.
         // Avoid recursion even for a malformed or skewed tree.
         let n = entries.len() / 2 + 1;
-        if n < 3 || entries.len() != 2 * n - 1 {
+        if n < 2 || entries.len() != 2 * n - 1 {
             return None;
         }
         let mut nodes = vec![Node::leaf(Aabb::default()); n];

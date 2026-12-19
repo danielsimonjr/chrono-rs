@@ -806,3 +806,20 @@ for (const fixedLast of [false, true]) {
     world.step(1 / 256);
     checkProxyOrder(world, "MP02", [[3, 1], [0, 2], [3, 0], [3, 2], [0, 1]]);
 }
+
+// A two-leaf tree has already completed one optimization pass when
+// the third mover joins. Its order differs from creating all three at once.
+{
+    const world = await proxyScene([0, 0]);
+    assert.ok(Buffer.from(world.checkpoint()).includes("MT01"));
+    checkProxyOrder(world, "MP02", [[1, 0]]);
+    world.addBody({ mesh: {
+        vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
+    } });
+    const pending = world.checkpoint();
+    assert.ok(Buffer.from(pending).includes("MT03"));
+    world.restore(pending);
+    world.step(1 / 256);
+    checkProxyOrder(world, "MP02", [[1, 0], [2, 0], [2, 1]]);
+}

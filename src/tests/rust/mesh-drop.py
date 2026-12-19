@@ -39,6 +39,11 @@ STACK_COUNTS = {
         (211, 419, 0, 2040, 85, 74), (210, 433, 0, 2140, 80, 72),
         (170, 361, 34, 13818, 62, 51), (204, 432, 52, 19382, 62, 49),
     ],
+    "stack-append": [(96, 297, 0, 383, 3, 3)] * 4,
+    "stack-append-spin": [
+        (196, 399, 0, 1957, 67, 57), (185, 392, 0, 2031, 80, 72),
+        (185, 386, 36, 14248, 31, 27), (177, 358, 23, 10554, 37, 31),
+    ],
     "mixed": [(2, 10, 0, 315, 2, 1)] * 2 + [(2, 9, 0, 346, 2, 1)] * 2,
     "mixed-spin": [(2, 8, 0, 274, 2, 1)] * 2 + [(2, 8, 1, 555, 1, 1)] * 2,
     "mixed-gravity": [
@@ -394,12 +399,17 @@ def check_stack(rows, mode, scene):
     interleaved = mode in INTERLEAVED_ORDER
     fan = mode.startswith("fan-stack")
     plate = mode in PLATE_PAIR_ORDERS
-    gravity = 9.81 if "gravity" in mode or interleaved or fan or plate else 0
+    append = mode.startswith("stack-append")
+    gravity = 9.81 if "gravity" in mode or interleaved or fan or plate or append else 0
     floor_limit = stack_floor_limit(mode)
     spin = mode.endswith("-spin")
     mixed = mode.startswith("mixed")
     late = mode.startswith("mixed-late")
-    assert abs(rows[0][15] - (0.5 if spin else 0)) < 1e-15 and rows[0][15] == -rows[0][28]
+    if append:
+        assert abs(rows[0][15] - (0.5 if spin and scene < 2 else 0)) < 1e-9, (scene, "warm-up spin")
+        assert abs(rows[0][28] - (-0.5 if spin else 0)) < 1e-15, (scene, "appended spin")
+    else:
+        assert abs(rows[0][15] - (0.5 if spin else 0)) < 1e-15 and rows[0][15] == -rows[0][28]
     for i, column in enumerate((5, 18), 1):
         initial = 0.5 if (late or interleaved) and i == 2 else i * 3 / 32
         for n, row in enumerate(rows, 1):
@@ -423,7 +433,7 @@ def check_stack(rows, mode, scene):
         upper, lower = pairs.count((1, 2)), pairs.count((0, 1))
         assert upper <= (8 if plate else 4) and lower <= floor_limit, (scene, step, "stack manifold size")
         expected = [(1, 2)] * upper + [(0, 1)] * lower
-        if step in floor_first:
+        if append or step in floor_first:
             expected.reverse()
         if step in crossing:
             # The vertical seam at X = 1.5 separates the floor witnesses.
@@ -439,6 +449,14 @@ def check_stack(rows, mode, scene):
             assert pairs == expected, (scene, step, "stack dispatch order")
         if upper and lower:
             together.append(step)
+        if append and step == 0:
+            # The pre-step speed of the middle triangle is outside the trace.
+            # Check its penetration recovery and the top's free fall directly.
+            assert lower == 3 and not upper and row[33::12] == [-0.00013322010636329651] * 3
+            assert abs(row[12] + 256 * row[33]) < 1e-12, (scene, "floor recovery")
+            assert row[25] == top_v - gravity / 256
+            mid_v, top_v = row[12], row[25]
+            continue
         # Both movers have mass 2. The top receives only the upper impulse,
         # and summing their momenta cancels the middle-top interaction.
         top_impulse = 2 * (row[25] - top_v + gravity / 256)
@@ -463,7 +481,14 @@ def check_stack(rows, mode, scene):
         top_step = 54 if gravity else (99 if spin and scene >= 2 else 102)
         assert not any(1 in row[31::12] for row in rows[:top_step]), (scene, "early upper impact")
         assert rows[top_step][31::12].count(1) == 3, (scene, "first upper impact")
-    if gravity:
+    if append:
+        assert not any(1 in row[31::12] for row in rows[:16]), (scene, "early upper impact")
+        assert rows[16][31::12] == [0] * (2 if spin and scene < 2 else 3) + [1] * 3
+        if spin:
+            assert together[:3] == [16, 17, 61 if scene < 2 else 80], (scene, "first joint solves")
+        else:
+            assert together == [16, 80, 201], (scene, "joint solves")
+    elif gravity:
         assert rows[13][31::12] == [0] * floor_hits
         if plate:
             check_plate_stack(rows, mode, scene, together)
@@ -755,6 +780,7 @@ def compare(folder, mode):
         "raised-floor": 25, "raised-reversed": 25,
         "bare-floor": 35, "bare-plate": 35, "bare-envelope": 38,
         "stack": 22, "stack-spin": 22, "stack-gravity": 13, "stack-gravity-spin": 13,
+        "stack-append": 0, "stack-append-spin": 0,
         "mixed": 22, "mixed-spin": 22, "mixed-gravity": 13, "mixed-gravity-spin": 13,
         "mixed-late": 22, "mixed-late-spin": 22, "mixed-late-gravity": 13, "mixed-late-gravity-spin": 13,
         "interleaved": 13, "interleaved-spin": 13,
@@ -1001,6 +1027,8 @@ if __name__ == "__main__":
         ("stack-spin", "check simultaneous impacts with counter-rotating triangles"),
         ("stack-gravity", "drop two vertically stacked triangles under gravity"),
         ("stack-gravity-spin", "drop two counter-rotating stacked triangles under gravity"),
+        ("stack-append", "add the top triangle after 32 steps of the middle triangle on a fixed floor"),
+        ("stack-append-spin", "warm up the spinning middle triangle and add a counter-rotating top triangle"),
         ("impact", "collide two moving triangles in zero gravity"),
         ("impact-spin", "collide two counter-rotating triangles"),
         ("impact-edge", "check the edge intersections of two moving triangles"),

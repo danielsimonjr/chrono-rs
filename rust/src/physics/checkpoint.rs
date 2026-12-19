@@ -871,7 +871,7 @@ fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opti
     let leaves = count / 2 + 1;
     let partial = tag == PARTIAL_MESH_TREE_TAG;
     if count.is_multiple_of(2)
-        || leaves < 3
+        || leaves < 2
         || leaves > system.bodies.len()
         || partial != (leaves < system.bodies.len())
     {
@@ -3418,6 +3418,85 @@ mod tests {
         };
         assert!(System::from_checkpoint(&section(COMPOUND_MESH_ORDER_TAG, 0)).is_none());
         assert!(System::from_checkpoint(&section(LARGE_MESH_ORDER_TAG, 2)).is_none());
+    }
+
+    #[test]
+    fn two_leaf_tree_replays_through_pending_third_mesh() {
+        let mut world = mesh_tree_scene();
+        let third = world.bodies.pop().unwrap();
+        world.gravity = Vec3::ZERO;
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        assert_eq!(world.sweep.mesh_order, [(1, 0)]);
+        let tree = world.sweep.mesh_tree.as_ref().unwrap();
+        let snapshot = tree.snapshot();
+        assert_eq!(tree.leaf_count(), 2);
+        assert_eq!(tree.cleanup, 0);
+        let saved = world.checkpoint().unwrap();
+        // Tag, path, cursor, node count, three node flags and two leaves.
+        let tree_bytes = 16 + 3 + 2 * (4 + 6 * 8);
+        let start = saved.len() - 4 - tree_bytes;
+        assert_eq!(&saved[start..start + 4], b"MT01");
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        assert_eq!(
+            replay.sweep.mesh_tree.as_ref().unwrap().snapshot(),
+            snapshot
+        );
+
+        world.add_body(third.clone());
+        replay.add_body(third);
+        let pending = world.checkpoint().unwrap();
+        let at = pending.len() - 4 - tree_bytes - 4;
+        assert_eq!(&pending[at..at + 4], b"MT03");
+        assert_eq!(
+            &pending[at + 4..pending.len() - 8],
+            &saved[start + 4..saved.len() - 4]
+        );
+        assert_eq!(&pending[pending.len() - 8..pending.len() - 4], &[0; 4]);
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        let mut resumed = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(resumed.checkpoint().unwrap(), pending);
+        world.step(dt).unwrap();
+        resumed.step(dt).unwrap();
+        assert_eq!(resumed.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 3);
+        assert_eq!(resumed.checkpoint().unwrap(), world.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn two_leaf_tree_rejects_nonzero_cursor_and_one_leaf_prefix() {
+        let mut world = mesh_tree_scene();
+        let third = world.bodies.pop().unwrap();
+        let two = world.checkpoint().unwrap();
+        world.add_body(third);
+        let three = world.checkpoint().unwrap();
+        let record = |prefix: &[u8], tag: [u8; 4], leaves, cleanup| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in tag {
+                w.u8(byte).unwrap();
+            }
+            w.usize(0).unwrap();
+            w.usize(cleanup).unwrap();
+            w.usize(2 * leaves - 1).unwrap();
+            if leaves == 2 {
+                w.bool(false).unwrap();
+            }
+            for id in 0..leaves {
+                w.bool(true).unwrap();
+                w.usize(id).unwrap();
+                w.vec3(Vec3::ZERO).unwrap();
+                w.vec3(Vec3::X + Vec3::Y).unwrap();
+            }
+            if tag == PARTIAL_MESH_TREE_TAG {
+                w.usize(0).unwrap();
+            }
+            w.finish()
+        };
+        for (prefix, tag) in [(&two, MESH_TREE_TAG), (&three, PARTIAL_MESH_TREE_TAG)] {
+            assert!(System::from_checkpoint(&record(prefix, tag, 2, 0)).is_some());
+            assert!(System::from_checkpoint(&record(prefix, tag, 2, 1)).is_none());
+        }
+        assert!(System::from_checkpoint(&record(&two, PARTIAL_MESH_TREE_TAG, 1, 0)).is_none());
     }
 
     #[test]

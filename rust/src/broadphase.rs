@@ -381,7 +381,9 @@ impl Sweep {
                 .map(|&(pair, _)| pair)
                 .filter(|&p| seen.insert(p)),
         );
-        if hits.len() > 1 {
+        // A single pair already emits its children in local cache order.
+        // Keep its slots for later insertions without globally sorting.
+        if bodies.len() >= 3 && hits.len() > 1 {
             let mut ranked: Vec<_> = hits
                 .iter()
                 .copied()

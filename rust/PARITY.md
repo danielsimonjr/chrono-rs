@@ -480,7 +480,7 @@ the three body states, ordered contacts and iteration counts. The
 orientation check uses unit quaternions within 1e−15 and bounds raw
 C++ norm drift separately at 1.25e−14.
 
-The global tree runs in scalar `bb-contact` scenes with at least three
+The global tree runs in scalar `bb-contact` scenes with at least two
 bodies, including at least one mover. Every body must have a nonempty
 collision mesh and a nonzero collision mask. Face counts can differ.
 On initial insertion, each mesh proxy queries the tree before the next
@@ -567,6 +567,39 @@ checks their order, the final positions against C++, and byte-identical
 final checkpoints with and without the restart. The full replays check
 both moving bodies, ordered witnesses and iteration counts against C++.
 The two movers contact separate regions of the same floor.
+
+### Starting with two mesh bodies
+
+The two-body tree preserves the order needed by a future third body.
+In `mesh-proxies.sh`, Chrono starts with two coincident movers and
+performs one collision pass. Inserting a third coincident mover then
+produces 0–1, 0–2, 1–2. Inserting all three before the first pass
+produces 0–1, 1–2, 0–2. The Wasm test checks the first sequence
+across a two-leaf `MT01` checkpoint and a pending `MT03` insertion.
+Readers that require three leaves cannot read these new records.
+Older checkpoints without a tree can still be loaded, but they lack
+the original optimization history.
+
+The motion replays start a middle triangle above a fixed floor under
+gravity. After 32 steps, the upper triangle enters at 3/16 m with
+vertical velocity −0.75 m/s. Both ports restart immediately after
+insertion and before recorded steps 10, 22 and 100. Each mode runs
+both initial body orders with friction coefficients 0 and 0.5.
+
+| Mode | Active steps | Contacts | Both pairs touching | At 300 iterations |
+| --- | ---: | ---: | ---: | ---: |
+| `--stack-append` | 384 | 1,188 | 12 | 0 |
+| `--stack-append-spin` | 743 | 1,535 | 215 | 59 |
+
+The middle triangle touches the floor on the first recorded step.
+The newly inserted upper mesh is still in flight. Its spin update
+uses the quaternion derivative even while the other bodies solve
+contacts. In the spinning replay that changes the first angular
+speed from 0.5 to 0.49999999999999994 rad/s. Both pairs touch at
+step 16. In the frictionless floor-first spinning run the solver
+takes 46 iterations. The native regression
+`appended_spinning_mesh_keeps_its_rate_during_a_floor_solve` also
+checks both final heights and exact checkpoint continuity.
 
 ### Direct impact after adding a third moving triangle
 
@@ -750,10 +783,10 @@ checks that replacing the mesh discards stale child slots.
 
 ### Reproducing the mesh replays
 
-The 75 C++ reference modes cover 76,800 steps and 129,322 ordered
-contacts. Of those steps, 35,316 report contacts and 41,484 are empty.
-The solver uses 2,682,537 iterations in total and reaches 300 iterations
-on 6,937 steps. The replays compare iteration counts on every step.
+The 77 C++ reference modes cover 78,848 steps and 132,045 ordered
+contacts. Of those steps, 36,443 report contacts and 42,405 are empty.
+The solver uses 2,712,859 iterations in total and reaches 300 iterations
+on 6,996 steps. The replays compare iteration counts on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and no contact impulse.
@@ -787,7 +820,7 @@ for mode in \
     dual dual-late dual-split dual-split-late dual-append dual-append-late \
     impact impact-spin impact-edge impact-edge-spin \
     plates plates-spin plates-offset plates-offset-spin \
-    stack stack-spin stack-gravity stack-gravity-spin \
+    stack stack-spin stack-gravity stack-gravity-spin stack-append stack-append-spin \
     mixed mixed-spin mixed-gravity mixed-gravity-spin \
     mixed-late mixed-late-spin mixed-late-gravity mixed-late-gravity-spin \
     interleaved interleaved-spin \

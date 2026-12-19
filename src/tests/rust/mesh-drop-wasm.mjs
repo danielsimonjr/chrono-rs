@@ -13,11 +13,11 @@ const interleaved = /^--interleaved(-spin)?$/.exec(process.argv[3]);
 const mixedMode = interleaved ? "--mixed-late-gravity" + (interleaved[1] ?? "") : process.argv[3];
 const mixed = /^--mixed(?:-late)?(-gravity)?(-spin)?$/.exec(mixedMode);
 const lateMixed = mixed && mixed[0].startsWith("--mixed-late");
-const stack = fanStack ?? trio ?? mixed ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
+const stack = fanStack ?? trio ?? mixed ?? /^--stack(-gravity|-append)?(-spin)?$/.exec(process.argv[3]);
 const plates = /^--plates(-offset)?(-spin)?$/.exec(process.argv[3]);
 const impact = plates ?? /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
 const dual = /^--dual(-split|-append)?(-late)?$/.exec(process.argv[3]);
-const append = dual?.[1] === "-append" || trio?.[1] === "-append";
+const append = dual?.[1] === "-append" || stack?.[1] === "-append";
 const mode = dual ? (dual[1] ? "--split-floor" : undefined) : process.argv[3];
 // Narrow strip variants (floor sweep, plate sweep, shared envelope).
 const edge = new Map([
@@ -51,7 +51,7 @@ const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
 const dt = 1 / 256;
-const freeStack = stack && !fanStack && stack[1] !== "-gravity" && !trioFloor;
+const freeStack = stack && !fanStack && stack[1] !== "-gravity" && !trioFloor && !append;
 const gravity = [0, 0, impact || freeStack ? 0 : -9.81];
 const world = await createSystem(module, gravity);
 const mesh = (vertices, triangles = [[0, 1, 2]]) => ({ vertices, triangles });
