@@ -1,15 +1,19 @@
 //! CPU weakly compressible SPH for equal-mass fluid particles and prescribed walls.
 //!
-//! Implements the laminar branch of `CfdCalcDvDt_D` in
+//! Implements the laminar and unilateral artificial viscosity laws of `CfdCalcDvDt_D` in
 //! `src/chrono_fsi/sph/physics/SphForceWCSPH.cu`. Uses continuity to evolve
 //! density. Defaults to an isothermal equation of state and cubic spline.
-//! The caller selects a stable time step. [Fluid::set_stabilization] enables
+//! Use a fixed step or [Fluid::step_adaptive]. [Fluid::set_stabilization] enables
 //! optional delta-SPH density diffusion and XSPH transport. Both default to
-//! zero. Use [Fluid::step_markers] for Adami boundaries.
+//! zero. Use [Fluid::step_markers] for Adami boundaries and
+//! [Fluid::set_periodic_domain] to connect opposite sides of the domain.
+
+mod timestep;
+pub use timestep::StepLimits;
 
 use crate::{
     math::Vec3,
-    neighbors::NeighborGrid,
+    neighbors::{NeighborGrid, PeriodicDomain},
     sph::{Eos, Kernel},
 };
 
@@ -104,13 +108,23 @@ struct Model {
     rest_density: f64,
     sound_speed: f64,
     viscosity: f64,
+    artificial_viscosity: Option<f64>,
+    domain: Option<PeriodicDomain>,
     delta_sph: f64,
     xsph: f64,
     gravity: Vec3,
 }
 
 impl Model {
+    fn displacement(self, a: Vec3, b: Vec3) -> Vec3 {
+        match self.domain {
+            Some(domain) => domain.displacement(a, b),
+            None => a - b,
+        }
+    }
+
     fn particle(self, position: Vec3, velocity: Vec3, density: f64) -> Option<Particle> {
+        let position = self.domain.map_or(position, |domain| domain.wrap(position));
         let pressure = self.eos.pressure(
             density,
             self.rest_density,
@@ -158,7 +172,9 @@ impl Workspace {
         markers: &[Marker],
         offset: f64,
         reactions: &mut [Vec3],
-    ) -> Result<(), Error> {
+        measure_speed: bool,
+    ) -> Result<f64, Error> {
+        let mut max_speed: f64 = 0.;
         self.positions.clear();
         self.rates.clear();
         for p in particles {
@@ -182,10 +198,11 @@ impl Workspace {
         }
         let kernel = model.kernel;
         let radius = kernel.support_radius(model.h);
-        let pairs = self
-            .grid
-            .pairs(&self.positions, radius)
-            .ok_or(Error::InvalidGrid)?;
+        let pairs = match model.domain {
+            Some(domain) => self.grid.periodic_pairs(&self.positions, radius, domain),
+            None => self.grid.pairs(&self.positions, radius),
+        }
+        .ok_or(Error::InvalidGrid)?;
         // The grid returns i < j. Appending walls after fluid particles
         // ensures every mixed pair has its wall at j.
         if !markers.is_empty() {
@@ -194,7 +211,7 @@ impl Workspace {
                     continue;
                 }
                 let p = particles[i];
-                let r = self.positions[j] - p.position;
+                let r = model.displacement(self.positions[j], p.position);
                 let w = kernel.value(r.norm(), model.h);
                 let sum = &mut self.averages[j - n];
                 sum.weight += w;
@@ -216,7 +233,7 @@ impl Workspace {
             } else {
                 self.ghosts[j - n]
             };
-            let r = a.position - b.position;
+            let r = model.displacement(a.position, b.position);
             let v = a.velocity - b.velocity;
             let grad = kernel.gradient(r, model.h);
 
@@ -270,9 +287,35 @@ impl Workspace {
 
             let pressure = a.pressure / a.density.powi(2) + b.pressure / b.density.powi(2);
             let distance_sq = r2 + regularizer;
-            let viscous =
-                8. * model.viscosity * r.dot(grad) / distance_sq / (a.density + b.density).powi(2);
-            let acceleration = model.mass * (viscous * v - pressure * grad);
+            // CfdCalcDvDt_D estimates the Courant limit from fluid pairs
+            // only. Artificial viscosity also applies to approaching ghosts.
+            let radial_speed = if model.artificial_viscosity.is_some() || (measure_speed && j < n) {
+                let speed = model.h * v.dot(r) / distance_sq;
+                if !speed.is_finite() {
+                    return Err(Error::InvalidState);
+                }
+                if measure_speed && j < n {
+                    max_speed = max_speed.max(speed.abs());
+                }
+                speed
+            } else {
+                0.
+            };
+            let acceleration = if let Some(alpha) = model.artificial_viscosity {
+                // Monaghan's unilateral law damps compression only. It has
+                // no component transverse to the line between particles.
+                let pi = if radial_speed < 0. {
+                    -alpha * model.sound_speed * 2. / (a.density + b.density) * radial_speed
+                } else {
+                    0.
+                };
+                -model.mass * (pressure + pi) * grad
+            } else {
+                let viscous = 8. * model.viscosity * r.dot(grad)
+                    / distance_sq
+                    / (a.density + b.density).powi(2);
+                model.mass * (viscous * v - pressure * grad)
+            };
             self.rates[i].acceleration += acceleration;
             if j < n {
                 self.rates[j].acceleration -= acceleration;
@@ -283,7 +326,7 @@ impl Workspace {
                 }
             }
         }
-        Ok(())
+        Ok(max_speed)
     }
 }
 
@@ -298,7 +341,7 @@ pub struct Fluid {
 
 impl Fluid {
     /// Construct an empty system. Units are m, kg, kg/m³, m/s, Pa·s and m/s².
-    /// The smoothing length h gives a full support radius of 2h.
+    /// The default cubic spline has a full support radius of 2h.
     pub fn new(
         h: f64,
         mass: f64,
@@ -327,6 +370,8 @@ impl Fluid {
                 rest_density,
                 sound_speed,
                 viscosity,
+                artificial_viscosity: None,
+                domain: None,
                 delta_sph: 0.,
                 xsph: 0.,
                 gravity,
@@ -343,6 +388,10 @@ impl Fluid {
     pub fn configure(&mut self, kernel: Kernel, eos: Eos, base_pressure: f64) -> Result<(), Error> {
         if !self.particles.is_empty()
             || !kernel.support_radius(self.model.h).is_finite()
+            || self
+                .model
+                .domain
+                .is_some_and(|d| !d.supports(kernel.support_radius(self.model.h)))
             || !base_pressure.is_finite()
             || (eos == Eos::Isothermal && base_pressure != 0.)
         {
@@ -352,6 +401,34 @@ impl Fluid {
         self.model.eos = eos;
         self.model.base_pressure = base_pressure;
         Ok(())
+    }
+
+    /// Set periodic axes before adding particles. The full kernel support
+    /// must fit at least three times along each periodic axis. Other axes
+    /// remain unbounded. Positions wrap to `[min, max)` at each stage.
+    /// A rejected configuration leaves the previous domain intact.
+    pub fn set_periodic_domain(&mut self, min: Vec3, max: Vec3, axes: [bool; 3]) -> bool {
+        let Some(domain) = PeriodicDomain::new(min, max, axes) else {
+            return false;
+        };
+        if !self.particles.is_empty()
+            || !domain.supports(self.model.kernel.support_radius(self.model.h))
+        {
+            return false;
+        }
+        self.model.domain = axes.into_iter().any(|x| x).then_some(domain);
+        true
+    }
+
+    /// Select unilateral artificial viscosity with dimensionless alpha >= 0.
+    /// Some(0) turns off viscous forces. None restores the laminar dynamic
+    /// viscosity given to [Fluid::new]. Invalid settings leave the law intact.
+    pub fn set_artificial_viscosity(&mut self, alpha: Option<f64>) -> bool {
+        if alpha.is_some_and(|a| !a.is_finite() || a < 0.) {
+            return false;
+        }
+        self.model.artificial_viscosity = alpha;
+        true
     }
 
     /// Set dimensionless delta-SPH diffusion and XSPH transport coefficients.
@@ -413,17 +490,40 @@ impl Fluid {
             return Err(Error::InvalidStep);
         }
         let mut reactions = vec![Vec3::ZERO; markers.len()];
-        self.workspace
-            .evaluate(self.model, &self.particles, markers, 0., &mut reactions)?;
+        self.workspace.evaluate(
+            self.model,
+            &self.particles,
+            markers,
+            0.,
+            &mut reactions,
+            false,
+        )?;
+        self.finish_step(dt, midpoint, markers, &mut reactions)?;
+        Ok(reactions)
+    }
+
+    // The start-of-step rates are already available, including when used
+    // for the step size estimate. Only the midpoint needs another evaluation.
+    fn finish_step(
+        &mut self,
+        dt: f64,
+        midpoint: bool,
+        markers: &[Marker],
+        reactions: &mut [Vec3],
+    ) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
         if midpoint {
             self.write_stage(dt / 2.)?;
             self.workspace
-                .evaluate(self.model, &self.stage, markers, dt / 2., &mut reactions)?;
+                .evaluate(self.model, &self.stage, markers, dt / 2., reactions, false)?;
         }
         self.write_stage(dt)?;
         std::mem::swap(&mut self.particles, &mut self.stage);
         self.time = time;
-        Ok(reactions)
+        Ok(())
     }
 
     /// Restore the previous state immediately after a successful fluid step

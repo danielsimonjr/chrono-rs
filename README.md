@@ -1,5 +1,25 @@
-Project CHRONO
-==============
+# chrono_rs
+
+The [Rust library](rust/README.md) runs natively and as WebAssembly in browsers and Node.js. Its Cargo workspace builds offline with the installed Rust targets and has no third-party Rust packages, C++ library dependencies or CUDA requirement. The [coverage table](rust/README.md#coverage) lists the supported Chrono features and current limits.
+
+## Run the same simulation in Wasm and Rust
+
+From the repository root with rustup, a POSIX shell and Node.js 20 or newer, run
+
+```sh
+rustup target add wasm32-unknown-unknown
+sh rust/package.sh dist
+node dist/periodic.mjs > periodic.csv
+cargo run --locked --example periodic -- periodic.csv
+```
+
+The example sends a compression pulse through a periodic channel. The native solver compares all 41 samples against the Wasm output. Serve the contents of `dist` over HTTP to open the browser viewer. For a native build alone, run `cargo build --locked --release`.
+
+The [Rust and WebAssembly workflow](.github/workflows/rust.yml) produces two downloads. Use `chrono-rust-source` for the standalone workspace and example data or `chrono-wasm` for the browser viewer, JavaScript API and examples. See the [build and verification guide](rust/README.md#build-and-verify) and [Rust integration example](rust/README.md#rust-users).
+
+## Project Chrono
+
+The original C++ sources and their build instructions remain available below for features still being ported.
 
 [![pipeline status](https://gitlab.com/uwsbel/chrono/badges/main/pipeline.svg)](https://gitlab.com/uwsbel/chrono/commits/main)
 [![BSD License](http://www.projectchrono.org/assets/logos/chrono-bsd.svg)](https://projectchrono.org/license-chrono.txt)
@@ -22,10 +42,6 @@ Implemented almost entirely in C++, Chrono also provides Python and C# APIs. The
 - [Project website](http://projectchrono.org/)
 - [Build and install instructions](https://api.projectchrono.org/install_guides.html)
 
-
-### Rust and WebAssembly
-
-The [Rust port](rust/README.md) provides native and JavaScript APIs for a subset of Chrono. Cargo builds it without CUDA, CMake or C++ libraries. The [Rust and WebAssembly workflow](.github/workflows/rust.yml) produces a standalone source archive and a browser and Node.js package. See the [coverage and limitations](rust/README.md#coverage) before migrating a simulation.
 
 ### Documentation
 

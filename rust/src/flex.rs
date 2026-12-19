@@ -80,8 +80,36 @@ impl Coupling {
     /// Reuse the same mesh and fluid between calls. A failed step preserves
     /// both states and the last successful interface forces.
     pub fn step(&mut self, fluid: &mut Fluid, mesh: &mut Mesh, dt: f64) -> Result<(), Error> {
-        let time = fluid.time();
-        if time != mesh.time() {
+        self.advance(fluid, mesh, dt, false).map(|_| ())
+    }
+
+    /// Estimate the fluid limits with the current moving boundary markers.
+    /// This does not advance either system or bound the shell's step.
+    pub fn fluid_time_step_limits(
+        &mut self,
+        fluid: &mut Fluid,
+        mesh: &Mesh,
+    ) -> Result<fluid::StepLimits, Error> {
+        self.prepare(fluid, mesh)?;
+        fluid
+            .time_step_limits_with_markers(&self.markers)
+            .map_err(Error::Fluid)
+    }
+
+    /// Advance both systems by the recommended fluid step capped at `max_dt`.
+    /// Choose the cap to respect the shell's stability requirements.
+    /// Returns the accepted duration, with the same rollback as [Self::step].
+    pub fn step_adaptive(
+        &mut self,
+        fluid: &mut Fluid,
+        mesh: &mut Mesh,
+        max_dt: f64,
+    ) -> Result<f64, Error> {
+        self.advance(fluid, mesh, max_dt, true)
+    }
+
+    fn prepare(&mut self, fluid: &Fluid, mesh: &Mesh) -> Result<(), Error> {
+        if fluid.time() != mesh.time() {
             return Err(Error::ClockMismatch);
         }
         self.markers.clear();
@@ -100,12 +128,28 @@ impl Coupling {
             }
             self.markers.push(marker);
         }
+        Ok(())
+    }
 
+    fn advance(
+        &mut self,
+        fluid: &mut Fluid,
+        mesh: &mut Mesh,
+        dt: f64,
+        adaptive: bool,
+    ) -> Result<f64, Error> {
+        self.prepare(fluid, mesh)?;
+        let time = fluid.time();
         self.trial_loads.clear();
         self.trial_loads.resize(mesh.node_count(), Vec3::ZERO);
-        let forces = fluid
-            .step_markers(dt, &self.markers)
-            .map_err(Error::Fluid)?;
+        let (dt, forces) = if adaptive {
+            fluid.step_markers_adaptive(dt, &self.markers)
+        } else {
+            fluid
+                .step_markers(dt, &self.markers)
+                .map(|forces| (dt, forces))
+        }
+        .map_err(Error::Fluid)?;
         for (a, &force) in self.attachments.iter().zip(&forces) {
             for (id, weight) in a.nodes.into_iter().zip(a.weights) {
                 self.trial_loads[id] += force * weight;
@@ -125,7 +169,7 @@ impl Coupling {
             a.acceleration = (velocity - marker.velocity) / dt;
             a.force = force;
         }
-        Ok(())
+        Ok(dt)
     }
 }
 

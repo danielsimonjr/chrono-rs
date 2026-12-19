@@ -838,10 +838,27 @@ export async function createFluid(source, options) {
     return fluidApi(await instantiate(source), options);
 }
 
+function fluidLimits(wasm, estimate) {
+    check(estimate?.() === 3);
+    const [courant, acceleration, recommended] = geometryResult(wasm, 3);
+    return { courant, acceleration, recommended };
+}
+
+function adaptiveFluidStep(advance, maxDt, ...args) {
+    check(Number.isFinite(maxDt) && maxDt > 0);
+    const used = advance?.(maxDt, ...args);
+    check(Number.isFinite(used) && used > 0 && used <= maxDt);
+    return used;
+}
+
 function fluidApi(wasm, {
-    h, mass, restDensity, soundSpeed, viscosity, gravity = [0, 0, 0],
+    h, mass, restDensity, soundSpeed, viscosity, artificialViscosity, periodic, gravity = [0, 0, 0],
     kernel = "cubic", eos = "isothermal", basePressure = 0, deltaSph = 0, xsph = 0,
 }) {
+    if (artificialViscosity !== undefined) {
+        check(Number.isFinite(artificialViscosity) && artificialViscosity >= 0);
+        if (viscosity === undefined) viscosity = 0;
+    }
     check([h, mass, restDensity, soundSpeed, viscosity, basePressure].every(Number.isFinite));
     check([deltaSph, xsph].every(x => Number.isFinite(x) && x >= 0 && x <= 1));
     check(wasm.fluid_init(h, mass, restDensity, soundSpeed, viscosity, ...vector(gravity),
@@ -849,6 +866,15 @@ function fluidApi(wasm, {
         ["isothermal", "tait"].indexOf(eos), basePressure));
     if (deltaSph || xsph) {
         check(typeof wasm.fluid_stabilization === "function" && wasm.fluid_stabilization(deltaSph, xsph));
+    }
+    if (artificialViscosity !== undefined) {
+        check(wasm.fluid_artificial_viscosity?.(artificialViscosity));
+    }
+    if (periodic !== undefined) {
+        check(periodic && typeof periodic === "object" && !Array.isArray(periodic));
+        const { min, max, axes = [true, true, true] } = periodic;
+        check(Array.isArray(axes) && axes.length === 3 && Array.from(axes).every(x => typeof x === "boolean"));
+        check(wasm.fluid_periodic_domain?.(...vector(min), ...vector(max), ...axes));
     }
     let count = 0;
     return {
@@ -877,6 +903,11 @@ function fluidApi(wasm, {
         step(dt, method = "midpoint") {
             check(Number.isFinite(dt) && ["midpoint", "euler"].includes(method));
             check(wasm.fluid_step(dt, method === "euler"));
+        },
+        timeStepLimits() { return fluidLimits(wasm, wasm.fluid_time_step_limits); },
+        stepAdaptive(maxDt, method = "midpoint") {
+            check(["midpoint", "euler"].includes(method));
+            return adaptiveFluidStep(wasm.fluid_step_adaptive, maxDt, method === "euler");
         },
     };
 }
@@ -1640,11 +1671,24 @@ function dynamicsApi(wasm, dofs, modes, loads, values = modes ? geometryResult(w
     };
 }
 
-// A coupled system exposes just one clock and step operation.
+// Coupled estimates include marker kinematics. Adaptive midpoint stepping
+// advances the fluid and its solid together using one clock.
+function coupledFluidApi(wasm, options, estimate, advance) {
+    const { addParticle, particle, seed } = fluidApi(wasm, options);
+    return {
+        addParticle, particle, seed,
+        fluidTimeStepLimits() { return fluidLimits(wasm, estimate); },
+        stepAdaptive(maxDt, method = "midpoint") {
+            check(method === "midpoint");
+            return adaptiveFluidStep(advance, maxDt);
+        },
+    };
+}
+
 export async function createCoupledSystem(source, options) {
     const wasm = await instantiate(source);
     const rigid = rigidApi(wasm, options.gravity);
-    const fluid = fluidApi(wasm, options);
+    const fluid = coupledFluidApi(wasm, options, wasm.coupled_fluid_time_step_limits, wasm.coupled_step_adaptive);
     let bodies = 0;
     const { reset, step, time, ...operations } = rigid;
     return {
@@ -1654,9 +1698,7 @@ export async function createCoupledSystem(source, options) {
             bodies++;
             return id;
         },
-        addParticle: fluid.addParticle,
-        particle: fluid.particle,
-        seed: fluid.seed,
+        ...fluid,
         get time() { return rigid.time; },
         step(dt) { check(Number.isFinite(dt) && wasm.coupled_step(dt)); },
         attachMarker(i, point) { check(wasm.attach_marker(index(i, bodies), ...vector(point))); },
@@ -1727,14 +1769,12 @@ function shellApi(wasm, gravity) {
 export async function createFlexibleSystem(source, options) {
     const wasm = await instantiate(source);
     const shell = shellApi(wasm, options.gravity ?? [0, 0, 0]);
-    const fluid = fluidApi(wasm, options);
+    const fluid = coupledFluidApi(wasm, options, wasm.flex_fluid_time_step_limits, wasm.flex_step_adaptive);
     let markers = 0;
     return {
         ...shell,
         get time() { return shell.time; },
-        addParticle: fluid.addParticle,
-        particle: fluid.particle,
-        seed: fluid.seed,
+        ...fluid,
         attachMarker(triangle, weights) {
             check(wasm.flex_attach(index(triangle, 0x100000000), ...vector(weights)) === markers);
             return markers++;

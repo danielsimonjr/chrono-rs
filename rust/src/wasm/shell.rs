@@ -103,7 +103,7 @@ pub extern "C" fn shell_read_triangle(i: usize, j: usize) -> f64 {
     })
 }
 
-use super::fluid::FLUID;
+use super::fluid::{adaptive_step, fluid_limits, FLUID};
 use crate::flex::Coupling;
 thread_local! {
     static FLEX:RefCell<Coupling>=RefCell::new(Coupling::default());
@@ -123,6 +123,20 @@ pub extern "C" fn flex_step(dt: f64) -> bool {
             f.as_mut()
                 .is_some_and(|fluid| FLEX.with_borrow_mut(|c| c.step(fluid, m, dt).is_ok()))
         })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn flex_fluid_time_step_limits() -> usize {
+    MESH.with_borrow(|mesh| {
+        fluid_limits(|fluid| FLEX.with_borrow_mut(|c| c.fluid_time_step_limits(fluid, mesh)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn flex_step_adaptive(max_dt: f64) -> f64 {
+    MESH.with_borrow_mut(|mesh| {
+        adaptive_step(|fluid| FLEX.with_borrow_mut(|c| c.step_adaptive(fluid, mesh, max_dt)))
     })
 }
 

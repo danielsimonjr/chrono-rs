@@ -60,8 +60,36 @@ impl Coupling {
     /// Integrate fluid and rigid bodies on a common clock, rolling both back
     /// if either update fails. Keep the same systems attached between calls.
     pub fn step(&mut self, fluid: &mut Fluid, system: &mut System, dt: f64) -> Result<(), Error> {
-        let time = fluid.time();
-        if time != system.time() {
+        self.advance(fluid, system, dt, false).map(|_| ())
+    }
+
+    /// Estimate the fluid limits with the current moving boundary markers.
+    /// This does not advance either system or bound the rigid system's step.
+    pub fn fluid_time_step_limits(
+        &mut self,
+        fluid: &mut Fluid,
+        system: &System,
+    ) -> Result<fluid::StepLimits, Error> {
+        self.prepare(fluid, system)?;
+        fluid
+            .time_step_limits_with_markers(&self.markers)
+            .map_err(Error::Fluid)
+    }
+
+    /// Advance both systems by the recommended fluid step capped at `max_dt`.
+    /// Choose the cap to respect the rigid system's stability requirements.
+    /// Returns the accepted duration, with the same rollback as [Self::step].
+    pub fn step_adaptive(
+        &mut self,
+        fluid: &mut Fluid,
+        system: &mut System,
+        max_dt: f64,
+    ) -> Result<f64, Error> {
+        self.advance(fluid, system, max_dt, true)
+    }
+
+    fn prepare(&mut self, fluid: &Fluid, system: &System) -> Result<Vec<(Vec3, Vec3)>, Error> {
+        if fluid.time() != system.time() {
             return Err(Error::ClockMismatch);
         }
         self.markers.clear();
@@ -89,9 +117,26 @@ impl Coupling {
                 });
             }
         }
-        let forces = fluid
-            .step_markers(dt, &self.markers)
-            .map_err(Error::Fluid)?;
+        Ok(motion)
+    }
+
+    fn advance(
+        &mut self,
+        fluid: &mut Fluid,
+        system: &mut System,
+        dt: f64,
+        adaptive: bool,
+    ) -> Result<f64, Error> {
+        let motion = self.prepare(fluid, system)?;
+        let time = fluid.time();
+        let (dt, forces) = if adaptive {
+            fluid.step_markers_adaptive(dt, &self.markers)
+        } else {
+            fluid
+                .step_markers(dt, &self.markers)
+                .map(|forces| (dt, forces))
+        }
+        .map_err(Error::Fluid)?;
         let mut offset = 0;
         let mut loads = Vec::with_capacity(motion.len());
         for (&id, wall) in &self.boundaries {
@@ -122,7 +167,7 @@ impl Coupling {
             wall.angular_acceleration = (b.angular_velocity - w) / dt;
             wall.load = load;
         }
-        Ok(())
+        Ok(dt)
     }
 }
 

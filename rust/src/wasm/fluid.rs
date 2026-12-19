@@ -1,5 +1,10 @@
-use crate::sph::{Eos, Kernel};
-use crate::{fluid::Fluid, math::Vec3};
+use super::{geometry::DATA, WORLD};
+use crate::{
+    fluid::{Fluid, StepLimits},
+    fsi::Coupling,
+    math::Vec3,
+    sph::{Eos, Kernel},
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -51,6 +56,38 @@ pub extern "C" fn fluid_stabilization(delta_sph: f64, xsph: f64) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn fluid_artificial_viscosity(alpha: f64) -> bool {
+    FLUID.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|fluid| fluid.set_artificial_viscosity(Some(alpha)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_periodic_domain(
+    xmin: f64,
+    ymin: f64,
+    zmin: f64,
+    xmax: f64,
+    ymax: f64,
+    zmax: f64,
+    x: u32,
+    y: u32,
+    z: u32,
+) -> bool {
+    if x > 1 || y > 1 || z > 1 {
+        return false;
+    }
+    let min = Vec3::new(xmin, ymin, zmin);
+    let max = Vec3::new(xmax, ymax, zmax);
+    let axes = [x != 0, y != 0, z != 0];
+    FLUID.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|fluid| fluid.set_periodic_domain(min, max, axes))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn fluid_particle(
     x: f64,
     y: f64,
@@ -80,6 +117,37 @@ pub extern "C" fn fluid_step(dt: f64, euler: bool) -> bool {
     })
 }
 
+// Export the same three values for standalone and marker-aware estimates.
+// The acceleration limit may be positive infinity.
+pub(super) fn fluid_limits<E>(estimate: impl FnOnce(&mut Fluid) -> Result<StepLimits, E>) -> usize {
+    let Some(limits) = FLUID.with_borrow_mut(|slot| estimate(slot.as_mut()?).ok()) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([limits.courant, limits.acceleration, limits.recommended]);
+        out.len()
+    })
+}
+
+pub(super) fn adaptive_step<E>(advance: impl FnOnce(&mut Fluid) -> Result<f64, E>) -> f64 {
+    FLUID.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|fluid| advance(fluid).ok())
+            .unwrap_or(f64::NAN)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_time_step_limits() -> usize {
+    fluid_limits(Fluid::time_step_limits)
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_step_adaptive(max_dt: f64, euler: bool) -> f64 {
+    adaptive_step(|fluid| fluid.step_adaptive(max_dt, !euler))
+}
+
 #[no_mangle]
 pub extern "C" fn fluid_read(id: usize, i: usize) -> f64 {
     FLUID.with_borrow(|f| {
@@ -99,9 +167,6 @@ pub extern "C" fn fluid_time() -> f64 {
     FLUID.with_borrow(|f| f.as_ref().map_or(f64::NAN, Fluid::time))
 }
 
-use super::WORLD;
-use crate::fsi::Coupling;
-
 thread_local! {
     pub(super) static COUPLING:RefCell<Coupling>=RefCell::new(Coupling::default());
 }
@@ -120,6 +185,20 @@ pub extern "C" fn coupled_step(dt: f64) -> bool {
             f.as_mut()
                 .is_some_and(|fluid| COUPLING.with_borrow_mut(|c| c.step(fluid, s, dt).is_ok()))
         })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coupled_fluid_time_step_limits() -> usize {
+    WORLD.with_borrow(|world| {
+        fluid_limits(|fluid| COUPLING.with_borrow_mut(|c| c.fluid_time_step_limits(fluid, world)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coupled_step_adaptive(max_dt: f64) -> f64 {
+    WORLD.with_borrow_mut(|world| {
+        adaptive_step(|fluid| COUPLING.with_borrow_mut(|c| c.step_adaptive(fluid, world, max_dt)))
     })
 }
 

@@ -87,6 +87,21 @@ fluid.addParticle([0.1, 0, 0], [0, -1, 0], 990);
 fluid.step(0.0001, "euler");
 const p = fluid.particle(0);
 assert.ok(p.density < 1010 && p.position[1] < 0.0001 && p.velocity[1] === 1);
+const stream = await createFluid(wasm, {
+    h: 0.125, mass: 2, restDensity: 1024, soundSpeed: 8,
+    artificialViscosity: 0.1,
+    periodic: { min: [0, -1, -1], max: [1, 1, 1], axes: [true, false, false] },
+});
+stream.addParticle([0.0625, 0, 0], [-1, 0, 0]);
+stream.addParticle([-0.0625, 0, 0], [1, 0, 0]);
+const wrappedX = stream.particle(1).position[0];
+const limits = stream.timeStepLimits();
+const used = stream.stepAdaptive(0.002, "euler");
+const after = stream.particle(0);
+assert.equal(wrappedX, 0.9375);
+assert.equal(used, 0.002);
+assert.ok(Math.abs(limits.recommended - 0.0037574404761904763) < 1e-15);
+assert.ok(Math.abs(after.velocity[0] + 0.9939489605794765) < 1e-12);
 const grains = await createDem(wasm, {
     radius: 1, mass: 2, gravity: [0, 3, -4], stiffness: 100, damping: 0,
     min: [-5, -5, -5], max: [5, 5, 5], cohesionRatio: 2, adhesionRatio: 3,
