@@ -1,5 +1,5 @@
 //! Rigid bodies with principal-axis inertia, translational spring dampers and
-//! sphere, capsule and cuboid contacts with optional sliding friction. Quantities are
+//! sphere, capsule, cylinder and cuboid contacts with optional sliding friction. Quantities are
 //! in world coordinates unless noted.
 
 mod contact;
@@ -7,7 +7,7 @@ mod material;
 pub use material::Material;
 
 use crate::broadphase::Sweep;
-use crate::geometry::{Capsule, Cuboid};
+use crate::geometry::{Capsule, Cuboid, Cylinder};
 use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
@@ -60,6 +60,8 @@ pub struct Body {
     pub cuboid: Option<Cuboid>,
     /// Centered capsule with its axis along local Z. Exclusive with other shapes.
     pub capsule: Option<Capsule>,
+    /// Centered flat-ended cylinder along local Z. Exclusive with other shapes.
+    pub cylinder: Option<Cylinder>,
     /// Per-surface overrides of the world's contact parameters.
     pub material: Material,
     /// Collision family in 0..=15.
@@ -87,6 +89,7 @@ impl Body {
             radius: 0.0,
             cuboid: None,
             capsule: None,
+            cylinder: None,
             material: Material::default(),
             family: 0,
             mask: u16::MAX,
@@ -113,6 +116,16 @@ impl Body {
         let mut body = Self::new(mass, position)?;
         body.inertia = shape.gyration() * mass;
         body.capsule = Some(shape);
+        body.validate()?;
+        Ok(body)
+    }
+
+    /// Homogeneous cylinder with two flat faces at ±height/2 on local Z.
+    pub fn cylinder(mass: f64, position: Vec3, radius: f64, height: f64) -> Result<Self, Error> {
+        let shape = Cylinder::new(radius, height).ok_or(Error::InvalidBody)?;
+        let mut body = Self::new(mass, position)?;
+        body.inertia = shape.gyration() * mass;
+        body.cylinder = Some(shape);
         body.validate()?;
         Ok(body)
     }
@@ -179,8 +192,11 @@ impl Body {
             && self.family < 16
             && self.material.valid()
             && nonnegative(self.radius)
-            && (self.radius == 0.0 || (self.cuboid.is_none() && self.capsule.is_none()))
-            && (self.cuboid.is_none() || self.capsule.is_none())
+            && u8::from(self.radius > 0.)
+                + u8::from(self.cuboid.is_some())
+                + u8::from(self.capsule.is_some())
+                + u8::from(self.cylinder.is_some())
+                <= 1
         {
             Ok(())
         } else {

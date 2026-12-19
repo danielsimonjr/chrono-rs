@@ -1,9 +1,8 @@
-//! Sphere and box generators based on ChRandomShapeCreatorSpheres,
-//! ChRandomShapeCreatorBoxes and ChRandomShapeCreatorFromFamilies.
+//! Rigid particle generators based on ChRandomShapeCreatorFromFamilies.
 //! Each draw is independent, using count weights and a uniform scale.
 
 use super::random::Rng;
-use crate::geometry::{Capsule, Cuboid, Sphere};
+use crate::geometry::{Capsule, Cuboid, Cylinder, Sphere};
 use crate::math::Vec3;
 use crate::physics::Body;
 
@@ -14,6 +13,8 @@ pub enum Shape {
     Sphere(f64),
     /// Straight length excludes the two caps.
     Capsule { radius: f64, height: f64 },
+    /// Full height between flat ends along the local Z axis.
+    Cylinder { radius: f64, height: f64 },
     /// Full local side lengths.
     Box(Vec3),
 }
@@ -46,6 +47,16 @@ impl Family {
             Shape::Capsule { radius, height } => {
                 let shape = Capsule::new(radius * scale, height * scale)?;
                 Body::capsule(
+                    shape.volume() * self.density,
+                    Vec3::ZERO,
+                    shape.radius(),
+                    shape.height(),
+                )
+                .ok()
+            }
+            Shape::Cylinder { radius, height } => {
+                let shape = Cylinder::new(radius * scale, height * scale)?;
+                Body::cylinder(
                     shape.volume() * self.density,
                     Vec3::ZERO,
                     shape.radius(),
@@ -124,6 +135,15 @@ mod tests {
         density: 2.,
         ..BALL
     };
+    const CYLINDER: Family = Family {
+        shape: Shape::Cylinder {
+            radius: 0.25,
+            height: 1.,
+        },
+        min_scale: 2.,
+        max_scale: 2.,
+        ..BALL
+    };
 
     #[test]
     fn homogeneous_mass_inertia_and_collision_shape() {
@@ -140,6 +160,19 @@ mod tests {
         assert_eq!(block.radius, 0.);
         assert_eq!(block.mass(), 12.);
         assert_eq!(block.inertia, Vec3::new(13., 10., 5.));
+    }
+
+    #[test]
+    fn scaled_flat_cylinder_has_axial_and_transverse_inertia() {
+        let body = sample(&[CYLINDER], &mut Rng::new(12)).unwrap();
+        let cylinder = body.cylinder.unwrap();
+        assert_eq!(cylinder.radius(), 0.5);
+        assert_eq!(cylinder.height(), 2.);
+        assert!(body.capsule.is_none() && body.cuboid.is_none() && body.radius == 0.);
+        let mass = 3. * PI;
+        let transverse = mass * (3. * 0.25 + 4.) / 12.;
+        assert!((body.mass() - mass).abs() < 1e-12);
+        assert!((body.inertia - Vec3::new(transverse, transverse, mass / 8.)).norm() < 1e-12);
     }
 
     #[test]
@@ -186,6 +219,17 @@ mod tests {
             Family {
                 shape: Shape::Box(Vec3::X),
                 ..BLOCK
+            },
+            Family {
+                shape: Shape::Cylinder {
+                    radius: 1.,
+                    height: 0.,
+                },
+                ..CYLINDER
+            },
+            Family {
+                max_scale: 1e70,
+                ..CYLINDER
             },
             Family {
                 density: f64::INFINITY,

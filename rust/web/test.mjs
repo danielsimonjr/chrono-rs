@@ -3941,6 +3941,25 @@ for (const helix of [-0.3, 0, 0.3]) {
     near(first.particles[0].position[0], 0.25);
 }
 {
+    const family = { shape: "cylinder", radius: 0.1, height: 0.8, density: 100, scale: [2, 2] };
+    const emitter = await createEmitter(module, { families: [family], rate: 10 });
+    const { totalMass, particles: [particle] } = emitter.step(0.1);
+    assert.equal(particle.shape, "cylinder");
+    near(particle.radius, 0.2);
+    near(particle.height, 1.6);
+    near(particle.mass, 100 * Math.PI * 0.2 ** 2 * 1.6);
+    near(totalMass, particle.mass);
+    for (const invalid of [{ height: 0 }, { height: -1 }, { height: Infinity }, { height: undefined },
+        { radius: 0 }, { scale: [1, 1e70] }]) {
+        await assert.rejects(createEmitter(module, { families: [{ ...family, ...invalid }] }), RangeError);
+    }
+    // The shared snapshot layout must still distinguish a zero-length capsule.
+    const capsule = await createEmitter(module, { families: [{ ...family, shape: "capsule", height: 0 }] });
+    const [rounded] = capsule.step(1).particles;
+    assert.equal(rounded.shape, "capsule");
+    near(rounded.height, 0);
+}
+{
     const origin = [0, 0, 0], x = [1, 0, 0], y = [0, 1, 0], z = [0, 0, 1];
     const initial = [1, 2, 3];
     for (const [method, args, position, linear, spin] of [
@@ -4014,6 +4033,93 @@ for (const helix of [-0.3, 0, 0.3]) {
     stiffness[6] = 4;
     const coupled = world.addBushing(mass, base, { stiffness, neutralPosition: [0.5, 0, 0] });
     near(world.bushingState(coupled).wrench[1], 2);
+}
+{
+    const world = await createSystem(module);
+    const cylinder = [0.1, 0.8];
+    const empty = world.checkpoint();
+    for (const args of [
+        { cylinder: null }, { cylinder: [1] }, { cylinder: [1, 2, 3] },
+        { cylinder: [0, 1] }, { cylinder: [1, 0] }, { cylinder: [1, -1] },
+        { cylinder: [NaN, 1] }, { cylinder: [1, Infinity] }, { cylinder: [1e300, 1] },
+        { cylinder, mass: 0 }, { cylinder, fixed: 1 }, { cylinder, radius: 1 },
+        { cylinder, box: [1, 1, 1] }, { cylinder, capsule: [0.1, 0.8] },
+    ]) {
+        assert.throws(() => world.addBody(args), RangeError);
+        assert.deepEqual(world.checkpoint(), empty);
+    }
+    const id = world.addBody({ mass: 6, cylinder: new Float64Array(cylinder), position: [2, 0, 0] });
+    assert.equal(id, 0);
+    const { inertia } = world.massProperties();
+    near(inertia[0][0], 6 * (3 * 0.1 ** 2 + 0.8 ** 2) / 12);
+    near(inertia[1][1], inertia[0][0]);
+    near(inertia[2][2], 6 * 0.1 ** 2 / 2);
+    near(world.scan().hit(0).range, 1.9);
+    assert.equal(world.scan({ position: [0, 0, 0.45] }).hit(0), null);
+
+    // The cap stays flat away from its center, even after a checkpoint.
+    world.setOrientation(id, [Math.SQRT1_2, 0, Math.SQRT1_2, 0]);
+    const saved = world.checkpoint();
+    world.reset();
+    world.restore(saved);
+    const cap = world.surfaceCamera({ position: [0, 0.06, 0], labels: [[7, 9]] });
+    near(cap.depth(0), 1.6);
+    near(cap.normal(0)[0], -1);
+    assert.deepEqual(cap.label(0), [7, 9]);
+    near(world.radar().hit(0).range, 1.6);
+    assert.deepEqual(world.checkpoint(), saved);
+
+    // Place three different shapes 1 cm into the same flat cap.
+    for (const [shape, z] of [[{ cylinder }, 0.79], [{ capsule: [0.1, 0.8] }, 0.89],
+        [{ box: [0.4, 0.4, 0.2] }, 0.49]]) {
+        world.reset();
+        world.addBody({ cylinder, fixed: true });
+        world.addBody({ ...shape, position: [0, 0, z] });
+        const hits = world.contacts();
+        assert.ok(hits.length > 0);
+        for (const hit of hits) {
+            near(hit.depth, -0.01);
+            near(Math.abs(hit.normal[2]), 1);
+            near(hit.pointA[2], hit.a === 0 ? 0.4 : 0.39);
+        }
+    }
+
+    // The finite side wall produces an off-center impulse in either insertion order.
+    for (const reverse of [false, true]) {
+        world.reset();
+        const pair = [{ cylinder }, { radius: 0.1, position: [0.19, 0, 0.3] }];
+        if (reverse) pair.reverse();
+        for (const body of pair) world.addBody(body);
+        const [hit] = world.contacts();
+        near(hit.depth, -0.01);
+        near(hit.effectiveRadius, 0.05);
+        world.step(0.001);
+        const state = world.state(Number(reverse));
+        near(state.velocity[0], -0.1);
+        near(state.angularVelocity[1], -0.03 / (inertia[1][1] / 6));
+    }
+}
+{
+    // Reconstruct the flat cap and contact settings from a coupled checkpoint.
+    const sim = await createShaftCoupledSystem(module);
+    const { world } = sim;
+    const base = world.addBody({ cylinder: [0.3, 1], fixed: true });
+    const ball = world.addBody({ radius: 0.1, position: [0.18, 0, 0.59] });
+    world.setNsc({ friction: 0, recovery: 0, restitution: 0.5 });
+    world.setVelocity(ball, [0, 0, -2]);
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    for (const scene of [sim, replay]) {
+        const [hit] = scene.world.contacts();
+        assert.deepEqual([hit.a, hit.b], [base, ball]);
+        near(hit.normal[2], 1);
+        near(hit.pointA[2], 0.5);
+        near(hit.pointB[2], 0.49);
+        near(hit.effectiveRadius, 0.1);
+        scene.step(0.001);
+        near(scene.world.state(ball).velocity[2], 1);
+    }
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
 }
 {
     const world = await createSystem(module);
@@ -4330,6 +4436,31 @@ for (const helix of [-0.3, 0, 0.3]) {
         assert.throws(() => pose.selfLoads({ selfContact: { ...selfContact, pairs: invalid } }));
     }
     assert.throws(() => pose.step(0.001, { selfContact: { ...selfContact, stiffness: -1 } }));
+}
+{
+    // A short wheel still has a full-radius side wall and a sharp rim.
+    const origin = '<origin xyz="0.2 -0.1 0.3" rpy="0.4 -0.3 0.7"/>';
+    const robot = await parseUrdf(module, `<robot name="wheel_probe">
+        <link name="wheel"><collision>${origin}
+            <geometry><cylinder radius="0.12" length="0.123"/></geometry></collision></link>
+        <link name="slide"/>
+        <link name="probe"><collision><geometry><sphere radius="0.02"/></geometry></collision></link>
+        <joint name="radial" type="prismatic"><parent link="wheel"/><child link="slide"/>
+            ${origin}<axis xyz="1 0 0"/><limit lower="-1" upper="1"/></joint>
+        <joint name="axial" type="prismatic"><parent link="slide"/><child link="probe"/>
+            <axis xyz="0 0 1"/><limit lower="-1" upper="1"/></joint>
+    </robot>`);
+    const selfContact = { pairs: robot.selfPairs(), stiffness: 1000 };
+    for (const [r, z, radial, axial] of [
+        [0.13, 0, 10, 0], [0.1, 0.0715, 0, 10], [0.126, 0.0695, 6, 8],
+    ]) {
+        const pose = robot.forward(new Map([["radial", r], ["axial", z]]));
+        const loads = pose.selfLoads({ selfContact });
+        assert.equal(loads.contacts, 1);
+        near(loads.maxDepth, 0.01);
+        near(loads.effort.get("radial"), radial);
+        near(loads.effort.get("axial"), axial);
+    }
 }
 {
     const two = await createHydraulic(module);

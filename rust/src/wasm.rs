@@ -209,6 +209,25 @@ pub extern "C" fn add_capsule(
     body.fixed = fixed;
     WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
 }
+
+/// A flat-ended cylinder, centered at the body origin and aligned with local Z.
+#[no_mangle]
+pub extern "C" fn add_cylinder(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    radius: f64,
+    height: f64,
+) -> i32 {
+    let Ok(mut body) = Body::cylinder(mass, Vec3::new(x, y, z), radius, height) else {
+        return -1;
+    };
+    body.fixed = fixed;
+    WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
+
 mod dem;
 mod driveline;
 mod driving;

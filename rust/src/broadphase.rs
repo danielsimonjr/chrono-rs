@@ -35,19 +35,10 @@ impl Sweep {
             if body.mask == 0 {
                 continue;
             }
-            let aabb = if let Some(shape) = body.cuboid {
-                shape.bounds().transform(body.frame())
-            } else if let Some(shape) = body.capsule {
-                shape.bounds(body.frame())
-            } else if body.radius > 0.0 {
-                let extent = Vec3::new(body.radius, body.radius, body.radius);
-                Aabb {
-                    min: body.position - extent,
-                    max: body.position + extent,
-                }
-            } else {
+            let Some((shape, frame)) = body.primitive() else {
                 continue;
             };
+            let aabb = shape.bounds(frame);
             bounds.include(body.position);
             self.intervals.push(Interval {
                 id,
@@ -193,6 +184,22 @@ mod tests {
             sweep.candidates(&[box_body.clone(), box_body, ball]),
             &[(1, 0), (2, 0), (2, 1)]
         );
+    }
+
+    #[test]
+    fn short_disk_rotates_its_wide_dimension_into_the_sweep() {
+        let disk = Body::cylinder(1., Vec3::ZERO, 0.12, 0.123).unwrap();
+        let mut ball = Body::new(1., Vec3::Z * 0.13).unwrap();
+        ball.radius = 0.02;
+        let mut bodies = [disk, ball];
+        let mut sweep = Sweep::default();
+        assert!(sweep.candidates(&bodies).is_empty());
+        bodies[0].orientation =
+            crate::math::Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
+        assert_eq!(sweep.candidates(&bodies), &[(1, 0)]);
+        bodies[0].family = 4;
+        bodies[1].mask = !(1 << 4);
+        assert!(sweep.candidates(&bodies).is_empty());
     }
 
     #[test]

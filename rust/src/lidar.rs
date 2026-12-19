@@ -173,9 +173,9 @@ impl Scene {
         // Precompute the origin in each shape's local frame once per scan.
         let mut shapes = Vec::new();
         for (id, body) in system.bodies().iter().enumerate() {
-            if Some(id) == ignore
-                || (body.radius == 0. && body.cuboid.is_none() && body.capsule.is_none())
-            {
+            let oriented =
+                body.cuboid.is_some() || body.capsule.is_some() || body.cylinder.is_some();
+            if Some(id) == ignore || (body.radius == 0. && !oriented) {
                 continue;
             }
             if !body.position.is_finite() || !body.radius.is_finite() || body.radius < 0. {
@@ -185,7 +185,7 @@ impl Scene {
             if !center.is_finite() {
                 return None;
             }
-            let shape = if body.cuboid.is_some() || body.capsule.is_some() {
+            let shape = if oriented {
                 if body.radius != 0. || !valid_rotation(body.orientation) {
                     return None;
                 }
@@ -194,21 +194,29 @@ impl Scene {
                 if !origin.is_finite() {
                     return None;
                 }
-                match (body.cuboid, body.capsule) {
-                    (Some(cuboid), None) => Shape::Box {
+                match (body.cuboid, body.capsule, body.cylinder) {
+                    (Some(cuboid), None, None) => Shape::Box {
                         origin,
                         inverse,
                         half: cuboid.lengths() * 0.5,
                     },
-                    (None, Some(capsule)) if capsule.height() == 0. => Shape::Sphere {
+                    (None, Some(capsule), None) if capsule.height() == 0. => Shape::Sphere {
                         center,
                         radius: capsule.radius(),
                     },
-                    (None, Some(capsule)) => Shape::Capsule {
+                    (None, Some(capsule), None) => Shape::Cylinder {
                         origin,
                         inverse,
                         half_height: capsule.height() * 0.5,
                         radius: capsule.radius(),
+                        ends: Endcaps::Hemispheres,
+                    },
+                    (None, None, Some(cylinder)) => Shape::Cylinder {
+                        origin,
+                        inverse,
+                        half_height: cylinder.height() * 0.5,
+                        radius: cylinder.radius(),
+                        ends: Endcaps::Disks,
                     },
                     _ => return None,
                 }
@@ -269,12 +277,19 @@ enum Shape {
         inverse: Quat,
         half: Vec3,
     },
-    Capsule {
+    Cylinder {
         origin: Vec3,
         inverse: Quat,
         half_height: f64,
         radius: f64,
+        ends: Endcaps,
     },
+}
+
+#[derive(Clone, Copy)]
+enum Endcaps {
+    Disks,
+    Hemispheres,
 }
 
 // Project onto a unit ray to avoid subtracting large squared ranges for
@@ -291,11 +306,12 @@ fn radial_normal(axis: Vec3, center: Vec3, offset: f64) -> Vec3 {
     (axis * offset - axis.cross(center.cross(axis))).normalized()
 }
 
-fn capsule_hit<const SURFACE: bool>(
+fn cylinder_hit<const SURFACE: bool>(
     origin: Vec3,
     d: Vec3,
     half_height: f64,
     radius: f64,
+    ends: Endcaps,
     near: f64,
     far: f64,
 ) -> Option<(f64, f64, Vec3)> {
@@ -327,6 +343,26 @@ fn capsule_hit<const SURFACE: bool>(
                 }
             }
         }
+    }
+    // Local Z is the cylinder axis. Either disk can be the first visible
+    // surface after clipping. An exact rim tie keeps the wall normal.
+    if let Endcaps::Disks = ends {
+        if d.z == 0. {
+            return hit;
+        }
+        // Test the entry face first even if both ranges round to the same value.
+        let entry = -d.z.signum();
+        for sign in [entry, -entry] {
+            let range = (sign * half_height - origin.z) / d.z;
+            if range > near && range < nearest {
+                let x = origin.x + d.x * range;
+                let y = origin.y + d.y * range;
+                if x.hypot(y) <= radius {
+                    return Some((range, d.z.abs(), sign * Vec3::Z));
+                }
+            }
+        }
+        return hit;
     }
     // Test both roots of each sphere. Only its outer hemisphere
     // belongs to the capsule, including for a ray starting inside.
@@ -391,15 +427,16 @@ impl Shape {
                 let offset = if along - half > near { -half } else { half };
                 radial_normal(direction, center, offset)
             }
-            Self::Capsule {
+            Self::Cylinder {
                 origin,
                 inverse,
                 half_height,
                 radius,
+                ends,
             } => {
                 let d = inverse.rotate(direction).normalized();
                 let (_, _, normal) =
-                    capsule_hit::<true>(origin, d, half_height, radius, near, f64::INFINITY)
+                    cylinder_hit::<true>(origin, d, half_height, radius, ends, near, f64::INFINITY)
                         .unwrap();
                 inverse.conjugate().rotate(normal).normalized()
             }
@@ -428,14 +465,15 @@ impl Shape {
                 };
                 (range > near && range < far).then_some((range, chord / radius))
             }
-            Self::Capsule {
+            Self::Cylinder {
                 origin,
                 inverse,
                 half_height,
                 radius,
+                ends,
             } => {
                 let d = inverse.rotate(direction).normalized();
-                capsule_hit::<false>(origin, d, half_height, radius, near, far)
+                cylinder_hit::<false>(origin, d, half_height, radius, ends, near, far)
                     .map(|(r, i, _)| (r, i))
             }
             Self::Box {
@@ -594,6 +632,99 @@ mod tests {
         assert!((normal - expected).norm() < 1e-12, "{normal:?}");
         let direction = scene.rotation.rotate(local);
         assert!((normal.dot(direction).abs() - hit.intensity).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rotated_cylinder_wall_and_disk_agree_across_sensors() {
+        use crate::{
+            camera::{DepthCamera, Label, Lens},
+            radar::Radar,
+        };
+        let camera = DepthCamera::new(1, 1, FRAC_PI_2, 0., 10., Lens::Pinhole).unwrap();
+        let radar = Radar::new(1, 1, 0., 0., 0., 10.).unwrap();
+        let label = Label {
+            class_id: 3,
+            instance_id: 7,
+        };
+        let rotation = Quat::from_axis_angle(Vec3::Y, FRAC_PI_4);
+        // The long cylinder presents its curved wall. Shortening the same
+        // solid makes the ray enter through the flat local -Z disk.
+        for (height, axis, distance) in [(4., Vec3::X, 1.), (1., Vec3::Z, 0.5)] {
+            let mut system = System::default();
+            let mut cylinder = Body::cylinder(1., 5. * Vec3::X, 1., height).unwrap();
+            cylinder.orientation = rotation;
+            cylinder.velocity = 2. * Vec3::X;
+            let id = system.add_body(cylinder);
+            let pose = Frame::IDENTITY;
+            let hit = scanner(0., 10.).scan(&system, pose, None).unwrap()[0];
+            assert_eq!(hit.body, Some(id));
+            assert!((hit.range - (5. - distance * 2_f64.sqrt())).abs() < 1e-12);
+            assert!((hit.intensity - FRAC_PI_4.cos()).abs() < 1e-12);
+            let pixel = camera.surfaces(&system, pose, None, &[label]).unwrap()[0];
+            assert_eq!(pixel.label, label);
+            assert_eq!(pixel.depth, hit.range);
+            assert!((pixel.normal - rotation.rotate(-axis)).norm() < 1e-12);
+            let echo = radar.scan(&system, pose, Vec3::ZERO, None, &[3.]).unwrap()[0];
+            assert_eq!(echo.range, hit.range);
+            assert_eq!(echo.rcs, 3. * hit.intensity);
+            assert_eq!(echo.radial_speed, 2.);
+        }
+    }
+
+    #[test]
+    fn cylinder_inside_exits_and_strict_ray_limits() {
+        let mut system = System::default();
+        system.add_body(Body::cylinder(1., Vec3::ZERO, 1., 4.).unwrap());
+        let inside = Scene::new(&system, Frame::IDENTITY, None).unwrap();
+        for axis in [Vec3::Z, -Vec3::Z, Vec3::Y, -Vec3::Y] {
+            let distance = if axis.z == 0. { 1. } else { 2. };
+            assert_eq!(inside.trace(axis, 0., 10.).range, distance);
+            check_surface(&inside, axis, 0., axis);
+            let pose = Frame::new(-5. * axis, Quat::IDENTITY);
+            let scene = Scene::new(&system, pose, None).unwrap();
+            let (entry, exit) = (5. - distance, 5. + distance);
+            assert_eq!(scene.trace(axis, 0., entry), Return::default());
+            assert_eq!(scene.trace(axis, 0., 10.).range, entry);
+            assert_eq!(scene.trace(axis, entry, 10.).range, exit);
+            assert_eq!(scene.trace(axis, exit, 10.), Return::default());
+            check_surface(&scene, axis, 0., -axis);
+            check_surface(&scene, axis, entry, axis);
+        }
+    }
+
+    #[test]
+    fn cylinder_rim_tangency_and_finite_extents() {
+        let mut system = System::default();
+        system.add_body(Body::cylinder(1., Vec3::ZERO, 1., 4.).unwrap());
+        let from = |p| Scene::new(&system, Frame::new(p, Quat::IDENTITY), None).unwrap();
+        let rim = from(Vec3::new(-4., 0., 6.));
+        let direction = Vec3::new(0.6, 0., -0.8);
+        assert_eq!(rim.trace(direction, 0., 10.).range, 5.);
+        check_surface(&rim, direction, 0., -Vec3::X);
+        let tangent = from(Vec3::new(-4., 1., 0.));
+        assert_eq!(tangent.trace(Vec3::X, 0., 10.), Return::default());
+        for sign in [-1., 1.] {
+            let above = from(Vec3::new(-4., 0., sign * 2.001));
+            assert_eq!(above.trace(Vec3::X, 0., 10.), Return::default());
+            let outside = from(Vec3::new(1.001, 0., sign * 5.));
+            assert_eq!(outside.trace(-sign * Vec3::Z, 0., 10.), Return::default());
+            let disk = from(Vec3::new(0.999, 0., sign * 5.));
+            assert_eq!(disk.trace(-sign * Vec3::Z, 0., 10.).range, 3.);
+            let distant = from(sign * 1e17 * Vec3::Z);
+            check_surface(&distant, -sign * Vec3::Z, 0., sign * Vec3::Z);
+        }
+    }
+
+    #[test]
+    fn cylinder_conflicts_are_rejected_unless_hidden() {
+        let mut system = System::default();
+        let id = system.add_body(Body::cylinder(1., 3. * Vec3::X, 1., 2.).unwrap());
+        let behind = system.add_body(sphere(7. * Vec3::X, 1.));
+        let scan = |s: &System, ignore| scanner(0., 10.).scan(s, Frame::IDENTITY, ignore);
+        assert_eq!(scan(&system, None).unwrap()[0].body, Some(id));
+        system.body_mut(id).unwrap().capsule = crate::geometry::Capsule::new(1., 2.);
+        assert!(scan(&system, None).is_none());
+        assert_eq!(scan(&system, Some(id)).unwrap()[0].body, Some(behind));
     }
 
     #[test]

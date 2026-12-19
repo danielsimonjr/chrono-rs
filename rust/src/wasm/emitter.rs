@@ -117,6 +117,10 @@ fn decode(a: &Input) -> Option<Config> {
                 radius: a[i + 1],
                 height: a[i + 2],
             },
+            3 => Shape::Cylinder {
+                radius: a[i + 1],
+                height: a[i + 2],
+            },
             _ => return None,
         };
         families.push(Family {
@@ -192,9 +196,12 @@ fn snapshot(model: &Emitter, data: &mut Vec<f64>) -> Option<*const f64> {
             body.angular_velocity,
         );
         // Preserve the original 18-value stride. Positive radii denote spheres,
-        // zero denotes boxes, and negative radii denote capsules with length in X.
+        // zero denotes boxes. Negative radii use Z for a cylinder's positive
+        // height, or X for a capsule's possibly zero straight length.
         let (radius, size) = if let Some(c) = body.capsule {
             (-c.radius(), Vec3::X * c.height())
+        } else if let Some(c) = body.cylinder {
+            (-c.radius(), Vec3::Z * c.height())
         } else {
             (body.radius, body.cuboid.map_or(Vec3::ZERO, |b| b.lengths()))
         };

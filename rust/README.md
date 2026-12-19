@@ -98,9 +98,30 @@ Rust callers can set `Body::material`, `family` and `mask` directly. Use `physic
 
 Use `world.addBody({ mass: 0.5, capsule: [0.1, 0.4] })` to create a solid with a radius of 0.1 m and a straight section of 0.4 m along local Z. The hemispherical ends bring the total length to 0.6 m. Radius must be positive. A zero straight length gives the inertia of a solid sphere. Choose only one collision shape per body. The native constructor is `Body::capsule(mass, position, radius, height)`.
 
-Capsules interact with spheres, oriented boxes and other capsules. Parallel contact can produce two contact points, each receiving a separate force or impulse. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
+Capsules interact with spheres, oriented boxes, flat-ended cylinders and other capsules. Parallel contact can produce two contact points, each receiving a separate force or impulse. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
 
 Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
+
+### Flat-ended cylinders
+
+Use `world.addBody({ cylinder: [radius, height] })` or `Body::cylinder(mass, position, radius, height)`. The height spans the two flat ends along local Z. Both dimensions must be finite and positive. The principal moments are `m(3r² + h²)/12` across the axis and `mr²/2` about it. `geometry::Cylinder` also provides volume, unit-mass inertia, rotated bounds and contact queries in Rust.
+
+This example puts a small sphere 10 mm into the tread of a wheel with the dimensions of a RoboSimian wheel. The sphere starts at rest and moves outward after one penalty step.
+
+```js
+const world = await createSystem(source);
+const wheel = world.addBody({ fixed: true, cylinder: [0.12, 0.123] });
+const ball = world.addBody({ mass: 1, position: [0.13, 0, 0], radius: 0.02 });
+const [hit] = world.contacts();
+world.step(0.0001);
+console.log(hit.depth, hit.pointA, hit.pointB, world.state(ball).velocity);
+```
+
+- The cylinder touches the sphere along +X. The two surface points are at X = 0.12 m and 0.11 m. For a sphere centered inside the cylinder, Rust chooses the nearest exit, favoring a flat end on a tie. The C++ primitive query skips embedded centers.
+- Parallel cylinders and capsules, and cylinders parallel to a box axis, use analytical contacts. A wheel resting on a plane can have two contacts, and a disk resting on a flat face can have four. Other orientations use a bounded expanding polytope algorithm with a single contact. This differs from Chrono’s Minkowski portal refinement. Deep overlaps and nearly degenerate geometry can reduce accuracy. Start solids separated and use a small step.
+- Sensors see the cylindrical wall and both flat ends. Cylinders use a new body record in checkpoints. Older readers reject these records. Existing sphere, box and capsule records keep their original layout.
+
+Run `node cylinder.mjs chrono_rs.wasm cylinder.bin > cylinder.csv` in the package to compare a rolling wheel and a disk on its flat face. Both start 10 mm above the floor. Friction slows the wheel from 1.5 m/s to a rolling speed of 1 m/s. From the Rust source tree run `cargo run --locked --example cylinder -- path/to/cylinder.bin path/to/cylinder.csv` to compare all 201 samples and resume the checkpoint at 0.25 s.
 
 ### Hydraulic cylinders and valves
 
@@ -274,7 +295,7 @@ const moved = folded.stepFloating(0.001, { selfContact });
 - `robot.selfPairs()` returns candidate link-name pairs in declaration order. It skips links without geometry, links with any mesh or unsupported collider, rigidly connected links and clusters joined by just one moving joint. It includes siblings. Inspect the candidates for intended overlaps before enabling contact. A custom array of pairs can include neighbors. Repeated pairs in either order and pairs with identical names are rejected.
 - `selfLoads({ selfContact, velocity })` returns the number of penetrating contact points, maximum depth in metres and a map of joint efforts. Each point contributes equal and opposite forces at the midpoint of the two surface points. Common rigid motion cancels. The penalty stiffness, damping, friction and slip speed use the same units and defaults as the ground model.
 - Pass `selfContact` to `step` or `stepFloating` to apply those loads separately from actuator effort. Floating steps can also include `ground`. Omitting `selfContact` disables internal contact. Resolve impacts with small time steps. There is no continuous collision detection.
-- Spheres and oriented boxes use the rigid-body contact routines. A cylinder uses an inscribed capsule with radius limited to half its length. This can miss contacts near the rims, particularly for short cylinders. Coincident centers may lack a contact normal. Mesh pairs are unsupported.
+- Spheres, oriented boxes and flat-ended cylinders share the rigid-body contact routines. Short cylinders keep their full radius and both flat ends. This changes self-contact results for some robot models that previously used inscribed capsules. Ground contact still uses sampled support points. Coincident centers may lack a unique normal. Mesh pairs are unsupported.
 - Candidate generation accepts up to 707 eligible links. A load query allows 250,000 link pairs and 250,000 collider combinations, with a four-million-link budget for contact Jacobians.
 - In Rust, `Robot::self_pairs()` returns link indices. Supply a `urdf::SelfContact` to `self_loads(root, q, qd, &config)`, `step_self(root, &joints, effort, gravity, dt, &config)` or `step_contacts(&state, effort, gravity, dt, ground, &config)`. The last method takes an optional ground plane.
 
@@ -388,9 +409,9 @@ The first argument accepts Wasm bytes or a compiled module. Each instance has a 
 - `source.shape` accepts `point` (default), `rectangle` (XY size), `disk` (XY radius) and `box` (XYZ size). The source pose stays fixed at `position` and `rotation`. Gravity defaults to `[0,0,-9.81]`.
 - Supply a local velocity vector, a direction and speed interval, or just a speed interval for isotropic motion. Local `angularVelocity` is in rad/s. Particles inherit world `ownerVelocity` and `ownerAngularVelocity` at birth. Set `uniformRotation` for random alignment or `jitter` for a randomized offset along the velocity during emission.
 - Set `rateMode` to `count` (particles/s) or `mass` (kg/s). Optional `countLimit` and `massLimit` stop emission when either is reached. One whole particle can overshoot the mass limit. A step permits up to 2,048 active bodies before removal.
-- Supply one to four families with nonnegative selection weights, density in kg/m³ and optional uniform `scale: [min, max]`. For capsules use `{ shape: "capsule", radius, height }`. Scaling multiplies both dimensions. The default family is a 0.01 m radius sphere of density 1,000 kg/m³.
+- Supply one to four families with nonnegative selection weights, density in kg/m³ and optional uniform `scale: [min, max]`. For capsules use `{ shape: "capsule", radius, height }`. Flat-ended cylinders use `{ shape: "cylinder", radius, height }` with positive height. Their axis follows local Z. Chrono’s C++ particle generator uses local Y. Scaling multiplies both dimensions. The default family is a 0.01 m radius sphere of density 1,000 kg/m³.
 - An optional trigger has its own `position`, `rotation` and `size`. A `rectangle` detects crossings toward negative local Z. `insideBox` and `outsideBox` test each step. Set `remove: true` to discard matching particles.
-- `step(dt)` returns `time`, cumulative `totalCount`, `totalMass`, `eventCount`, `eventMass`, and a copied array of active `particles`. Each particle has `mass`, `position`, `velocity`, `orientation`, `angularVelocity`, `shape` and `radius` for spheres, `size` for boxes or `radius` and `height` for capsules.
+- `step(dt)` returns `time`, cumulative `totalCount`, `totalMass`, `eventCount`, `eventMass`, and a copied array of active `particles`. Each particle has `mass`, `position`, `velocity`, `orientation`, `angularVelocity`, `shape` and `radius` for spheres, `size` for boxes or `radius` and `height` for capsules and cylinders.
 
 Native Rust exposes `particle::Emitter`, `Config` and a separate `event::MassDistribution` histogram for rectangular detectors. Seeded sampling uses SplitMix64 and uniform orientations. Results are repeatable within a build but differ from Chrono’s C++ random sequence. Use a small time step for the explicit penalty contacts, particularly with light particles. An oversized batch fails without advancing time or consuming random samples.
 
@@ -1994,7 +2015,7 @@ Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(
 
 ### Range and motion sensors
 
-- `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres, boxes and capsules. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
+- `system.scan({ width, height, fov, minElevation, maxElevation, near, far, position, rotation, mount })` casts instantaneous CPU LiDAR rays against spheres, boxes, capsules and cylinders. Position and scalar-first quaternion are world coordinates unless a mounting body ID is supplied. A mounted scan skips its own body. The default is a single forward ray. Angles use radians and distances use metres.
 - `car.addObstacle({ position, radius })` or `car.addObstacle({ position, box })` adds a fixed LiDAR or camera target. These objects are sensor geometry only. Use `car.scan(options)` with a car-local offset and rotation, and `car.gps(reference)` for the vehicle center.
 - Use `scan.hit(column, row)` for a return or null. The flat `scan.data` array contains range, intensity, body ID (−1 for misses or mixed-body means) and three local coordinates per pixel. Rows start at minimum elevation and columns at minimum azimuth. Intensity is the absolute incidence cosine with unit reflectivity.
 - `system.rpm(id)` reports local rotation in rpm about each axis. For timed readings, use `await createSampler(source, { rate, lag, model, seed })` and call `update(time, vector)` in timestamp order. It returns the newest delivered reading with acquisition time, or null. Rate is in Hz, lag in seconds. The first call starts the sample clock.
@@ -2094,7 +2115,7 @@ console.log(frame.label(160, 120));  // [5, 42]
 
 - `surfaceCamera` traces one ray per pixel and returns a row-major `Float64Array` in `frame.data` with six values per pixel in the order `[depth, nx, ny, nz, classId, instanceId]`. Normals are outward unit vectors in world coordinates, including on exit surfaces. A miss has a zero normal.
 - For individual outputs, use `depthCamera(camera)`, `normalCamera(camera)` or `segmentationCamera({ ...camera, labels })`. They expose the matching pixel accessor and store only the requested channels. The vehicle API supports all four methods.
-- These calls take a snapshot of spheres, boxes and capsules at the current time. Use the same `position`, scalar-first `rotation` and optional `mount` as LiDAR. The mounting body is hidden. Vehicle methods use offsets in the car frame. The camera faces +X with +Y to its left and +Z above it.
+- These calls take a snapshot of spheres, boxes, capsules and cylinders at the current time. Use the same `position`, scalar-first `rotation` and optional `mount` as LiDAR. The mounting body is hidden. Vehicle methods use offsets in the car frame. The camera faces +X with +Y to its left and +Z above it.
 - Pixels sample their centres. Row zero is the bottom row, and column zero is on the left. Each image supports up to 2,097,152 pixels. The horizontal field of view `fov` is in radians between zero and π, excluding the endpoints. The default is π/2.
 - Depth is distance along a unit ray in metres. The nearest surface strictly between `near` (default 0) and `maxDepth` (default 100) wins. Misses return `maxDepth`. Segmentation uses the same clipping distances. Pass one unsigned 16-bit `[classId, instanceId]` pair per body in insertion order, including hidden bodies. Background pixels read `[0, 0]`. Each image's `data` contains row-major values, with label pairs interleaved.
 - The default `lens` is `"pinhole"`. Select `"radial"` and pass `radial: [k1, k2, k3]` for Chrono's nine-term inverse radial series. Use mild distortion and check calibration at the image edges. Nonpositive scale factors fail the capture. The `"fov"` lens applies the same distortion on both sides of the optical axis, correcting the asymmetric centre-row condition in Chrono's OptiX shader. If the tangent argument reaches π/2, reduce the field of view.
@@ -2142,8 +2163,8 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Sphere, cuboid and capsule properties, bounds and queries | Linear penalty or non-smooth impulses with Coulomb friction. Dense overlaps may require quadratic storage. |
-| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes and capsules with a fixed source pose. Up to 2,048 active particles. |
+| geometry, collision | Sphere, cuboid, capsule and cylinder properties, bounds and queries | Linear penalty or non-smooth impulses with Coulomb friction. Dense overlaps may require quadratic storage. |
+| particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
 | solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |

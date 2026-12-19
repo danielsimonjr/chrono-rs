@@ -6,7 +6,7 @@ mod hydraulic;
 use super::{nonnegative, Body, Cuboid, Material, Nsc, Spring, System};
 use crate::{
     archive::{Reader, Writer},
-    geometry::Capsule,
+    geometry::{Capsule, Cylinder},
     hydraulic::Mount,
     joints::{Joint, Solver},
     links::Link,
@@ -179,14 +179,19 @@ impl Body {
         w.bool(self.fixed)?;
         w.f64(self.radius)?;
         // Tags 0 and 1 retain the original one-byte cuboid flag.
-        match (&self.cuboid, &self.capsule) {
-            (None, None) => w.u8(0)?,
-            (Some(shape), None) if self.radius == 0.0 => {
+        match (&self.cuboid, &self.capsule, &self.cylinder) {
+            (None, None, None) => w.u8(0)?,
+            (Some(shape), None, None) if self.radius == 0.0 => {
                 w.u8(1)?;
                 w.vec3(shape.lengths())?;
             }
-            (None, Some(shape)) if self.radius == 0.0 => {
+            (None, Some(shape), None) if self.radius == 0.0 => {
                 w.u8(2)?;
+                w.f64(shape.radius())?;
+                w.f64(shape.height())?;
+            }
+            (None, None, Some(shape)) if self.radius == 0.0 => {
+                w.u8(3)?;
                 w.f64(shape.radius())?;
                 w.f64(shape.height())?;
             }
@@ -208,6 +213,7 @@ impl Body {
             0 => {}
             1 if body.radius == 0.0 => body.cuboid = Some(Cuboid::new(r.vec3()?)?),
             2 if body.radius == 0.0 => body.capsule = Some(Capsule::new(r.f64()?, r.f64()?)?),
+            3 if body.radius == 0.0 => body.cylinder = Some(Cylinder::new(r.f64()?, r.f64()?)?),
             _ => return None,
         }
         body.force = r.vec3()?;
@@ -1154,11 +1160,13 @@ mod tests {
             shape_record(0., 0, &[]),
             shape_record(0.25, 0, &[]),
             shape_record(0., 1, &[1., 2., 3.]),
+            shape_record(0., 2, &[0.25, 0.]),
+            shape_record(0., 2, &[0.25, 1.5]),
         ] {
             let mut r = Reader::new(&bytes, TAG).unwrap();
             let body = Body::read(&mut r).unwrap();
             assert!(r.done());
-            assert!(body.capsule.is_none());
+            assert!(body.cylinder.is_none());
             let mut w = Writer::new(TAG);
             body.write(&mut w).unwrap();
             assert_eq!(w.finish(), bytes);
@@ -1189,6 +1197,39 @@ mod tests {
     }
 
     #[test]
+    fn cylinder_checkpoint_preserves_shape_and_replays_contacts() {
+        let record = shape_record(0., 3, &[0.12, 0.123]);
+        let mut reader = Reader::new(&record, TAG).unwrap();
+        let wheel = Body::read(&mut reader).unwrap();
+        assert!(reader.done());
+        assert_eq!(wheel.cylinder, Cylinder::new(0.12, 0.123));
+        assert!(wheel.capsule.is_none() && wheel.cuboid.is_none());
+        let mut writer = Writer::new(TAG);
+        wheel.write(&mut writer).unwrap();
+        assert_eq!(writer.finish(), record);
+
+        for mode in [None, Some(Nsc::default())] {
+            let mut world = System::new(-Vec3::Z * 9.81);
+            assert!(world.set_nsc(mode));
+            let mut floor = Body::cuboid(1., -Vec3::Z * 0.1, Vec3::new(2., 2., 0.2)).unwrap();
+            floor.fixed = true;
+            world.add_body(floor);
+            let mut disk = Body::cylinder(1., Vec3::Z * 0.0614, 0.12, 0.123).unwrap();
+            disk.apply_torque(Vec3::Z);
+            world.add_body(disk);
+            let state = world.checkpoint().unwrap();
+            let mut copy = System::from_checkpoint(&state).unwrap();
+            assert_eq!(copy.checkpoint().unwrap(), state);
+            assert_eq!(copy.contacts().unwrap().len(), 4);
+            for _ in 0..10 {
+                world.step(0.0001).unwrap();
+                copy.step(0.0001).unwrap();
+            }
+            assert_eq!(world.checkpoint(), copy.checkpoint());
+        }
+    }
+
+    #[test]
     fn rejects_conflicting_and_invalid_shapes() {
         let mut system = System::default();
         system.add_body(Body::capsule(1., Vec3::ZERO, 0.5, 1.).unwrap());
@@ -1204,6 +1245,11 @@ mod tests {
             shape_record(0., 2, &[0.5, -1.]),
             shape_record(0., 2, &[0.5]),
             shape_record(0., 3, &[]),
+            shape_record(0., 3, &[0., 1.]),
+            shape_record(0., 3, &[0.5, 0.]),
+            shape_record(0., 3, &[0.5, -1.]),
+            shape_record(0.5, 3, &[0.5, 1.]),
+            shape_record(0., 4, &[0.5, 1.]),
         ] {
             let mut r = Reader::new(&bytes, TAG).unwrap();
             assert!(Body::read(&mut r).is_none());

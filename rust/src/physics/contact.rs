@@ -2,7 +2,8 @@
 
 use super::Body;
 use crate::broadphase::Sweep;
-use crate::geometry::{sphere_sphere, Contact, Sphere};
+use crate::geometry::{Contact, Primitive, Sphere};
+use crate::math::Frame;
 
 /// Body IDs are ordered to match the witness points and A-to-B normal.
 #[derive(Clone, Copy, Debug)]
@@ -12,13 +13,35 @@ pub struct Hit {
     pub contact: Contact,
 }
 
+impl Body {
+    // Only validated bodies reach the sweep. Spheres don't require a
+    // quaternion normalization for every neighbor.
+    pub(crate) fn primitive(&self) -> Option<(Primitive, Frame)> {
+        let shape = if let Some(s) = self.cuboid {
+            Primitive::Cuboid(s)
+        } else if let Some(s) = self.capsule {
+            Primitive::Capsule(s)
+        } else if let Some(s) = self.cylinder {
+            Primitive::Cylinder(s)
+        } else {
+            let frame = Frame {
+                position: self.position,
+                ..Frame::IDENTITY
+            };
+            return Some((Primitive::Sphere(Sphere::new(self.radius)?), frame));
+        };
+        Some((shape, self.frame()))
+    }
+}
+
 /// Preserve sweep order between pairs and narrow-phase order within a manifold.
 pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) {
     hits.clear();
     for &(i, j) in sweep.candidates(bodies) {
-        // Cuboids precede capsules and spheres. Box pairs use the lower ID
-        // first, while equal sphere or capsule pairs retain sweep orientation.
-        let (i, j) = if bodies[j].cuboid.is_some()
+        // Cylinder, box, capsule, sphere. For two cylinders or two boxes,
+        // use the lower ID first. Preserve the historic sweep order otherwise.
+        let (i, j) = if bodies[j].cylinder.is_some()
+            || (bodies[i].cylinder.is_none() && bodies[j].cuboid.is_some())
             || (bodies[i].radius > 0. && bodies[j].capsule.is_some())
         {
             (j, i)
@@ -26,44 +49,16 @@ pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) {
             (i, j)
         };
         let (a, b) = (&bodies[i], &bodies[j]);
-        let hit = |contact| Hit {
-            a: i,
-            b: j,
-            contact,
+        let (Some((first, fa)), Some((second, fb))) = (a.primitive(), b.primitive()) else {
+            continue;
         };
-        match (a.cuboid, b.cuboid, a.capsule, b.capsule) {
-            (Some(first), _, _, Some(second)) => hits.extend(
-                first
-                    .contact_capsule(a.frame(), second, b.frame())
-                    .into_iter()
-                    .map(hit),
-            ),
-            (_, _, Some(first), Some(second)) => hits.extend(
-                first
-                    .contact_capsule(a.frame(), second, b.frame())
-                    .into_iter()
-                    .map(hit),
-            ),
-            (_, _, Some(first), None) => hits.extend(
-                first
-                    .contact_sphere(a.frame(), b.position, b.radius, 0.)
-                    .map(hit),
-            ),
-            (Some(first), Some(second), _, _) => hits.extend(
-                first
-                    .contact_cuboid(a.frame(), second, b.frame())
-                    .into_iter()
-                    .map(hit),
-            ),
-            (Some(shape), None, _, _) => hits.extend(
-                Sphere::new(b.radius)
-                    .and_then(|s| shape.contact_sphere(a.frame(), b.position, s, 0.))
-                    .map(hit),
-            ),
-            _ => {
-                hits.extend(sphere_sphere(a.position, a.radius, b.position, b.radius, 0.).map(hit))
-            }
-        }
+        first.contacts(fa, second, fb, &mut |contact| {
+            hits.push(Hit {
+                a: i,
+                b: j,
+                contact,
+            });
+        });
     }
 }
 
@@ -86,6 +81,29 @@ mod tests {
         Body::capsule(1., position, 1., 1.).unwrap()
     }
 
+    fn cylinder(position: Vec3) -> Body {
+        Body::cylinder(1., position, 1., 1.).unwrap()
+    }
+
+    #[test]
+    fn cylinder_dimensions_and_exclusive_shape_checks() {
+        use crate::physics::System;
+        for (mass, radius, height) in [(0., 1., 1.), (1., 0., 1.), (1., 1., 0.), (1., f64::MAX, 1.)]
+        {
+            assert!(Body::cylinder(mass, Vec3::ZERO, radius, height).is_err());
+        }
+        let mut world = System::default();
+        let id = world.add_body(cylinder(Vec3::ZERO));
+        for mut b in [ball(Vec3::X), block(Vec3::X), capsule(Vec3::X)] {
+            b.cylinder = world.bodies()[id].cylinder;
+            *world.body_mut(id).unwrap() = b;
+            assert!(world.contacts().is_err());
+            assert!(world.checkpoint().is_none());
+            assert!(world.step(0.01).is_err());
+            assert_eq!(world.time(), 0.);
+        }
+    }
+
     #[test]
     fn mixed_contacts_keep_shape_orientation_in_either_insertion_order() {
         let mut sweep = Sweep::default();
@@ -95,6 +113,9 @@ mod tests {
             [block(Vec3::ZERO), ball(offset)],
             [capsule(Vec3::ZERO), ball(offset)],
             [block(Vec3::ZERO), capsule(offset)],
+            [cylinder(Vec3::ZERO), ball(offset)],
+            [cylinder(Vec3::ZERO), block(offset)],
+            [cylinder(Vec3::ZERO), capsule(offset)],
         ] {
             for bodies in [[a.clone(), b.clone()], [b, a]] {
                 detect(&mut sweep, &bodies, &mut hits);

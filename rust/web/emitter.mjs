@@ -84,15 +84,16 @@ function configure({
     requireValue(Array.isArray(families) && families.length >= 1 && families.length <= 4, "families");
     data[41] = families.length;
     for (const [i, family] of families.entries()) {
-        const shape = code(["sphere", "box", "capsule"], family?.shape, "family shape");
+        const shape = code(["sphere", "box", "capsule", "cylinder"], family?.shape, "family shape");
         const { density = 1000, weight = 1, scale = [1, 1] } = family;
         requireValue(Number.isFinite(density) && density > 0, "density");
         requireValue(Number.isFinite(weight) && weight >= 0, "weight");
         const [low, high] = dimensions(scale, 2);
         requireValue(high >= low, "scale interval");
         const size = shape === 1 ? dimensions(family.size, 3) : [...dimensions([family.radius], 1), 0, 0];
-        if (shape === 2) {
-            requireValue(Number.isFinite(family.height) && family.height >= 0, "capsule height");
+        if (shape === 2 || shape === 3) {
+            requireValue(Number.isFinite(family.height) && (shape === 2 ? family.height >= 0 : family.height > 0),
+                `${family.shape} height`);
             size[1] = family.height;
         }
         data.set([shape, ...size, density, weight, low, high], 42 + 8 * i);
@@ -124,10 +125,12 @@ export async function createEmitter(source, config = {}) {
             const particles = Array.from({ length: count }, (_, i) => {
                 const k = 5 + 18 * i;
                 const radius = rows[k + 14];
+                const cylinder = radius < 0 && rows[k + 17] > 0;
                 return {
                     mass: rows[k], position: read(k + 1), velocity: read(k + 4),
                     orientation: read(k + 7, 4), angularVelocity: read(k + 11),
-                    ...(radius < 0 ? { shape: "capsule", radius: -radius, height: rows[k + 15] }
+                    ...(cylinder ? { shape: "cylinder", radius: -radius, height: rows[k + 17] }
+                        : radius < 0 ? { shape: "capsule", radius: -radius, height: rows[k + 15] }
                         : radius > 0 ? { shape: "sphere", radius } : { shape: "box", size: read(k + 15) }),
                 };
             });

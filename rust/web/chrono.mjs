@@ -294,14 +294,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             counts.bodies++;
             return rearChassisHandles(data);
         },
-        addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box, capsule } = {}) {
+        // Local Z is the axis. Height spans the flat faces of a cylinder
+        // or the centers of the two hemispheres of a capsule.
+        addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0, box, capsule, cylinder } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
             const p = vector(position);
             let i;
-            if (capsule !== undefined) {
-                check(radius === 0 && box === undefined);
-                check(capsule?.length === 2 && Array.from(capsule).every(Number.isFinite));
-                i = wasm.add_capsule(mass, ...p, fixed, ...capsule);
+            if (capsule !== undefined || cylinder !== undefined) {
+                check(radius === 0 && box === undefined && (capsule === undefined || cylinder === undefined));
+                const dimensions = cylinder === undefined ? capsule : cylinder;
+                const add = cylinder === undefined ? wasm.add_capsule : wasm.add_cylinder;
+                check(typeof add === "function" && dimensions?.length === 2);
+                const r = dimensions[0], h = dimensions[1];
+                check(Number.isFinite(r) && Number.isFinite(h));
+                i = add(mass, ...p, fixed, r, h);
             } else if (box !== undefined) {
                 check(radius === 0);
                 i = wasm.add_box(mass, ...p, fixed, ...vector(box));
