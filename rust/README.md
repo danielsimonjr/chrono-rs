@@ -292,6 +292,8 @@ console.log(internal.contacts, internal.maxDepth, internal.effort.get("limb1_joi
 const moved = folded.stepFloating(0.001, { selfContact });
 ```
 
+The packaged RoboSimian starts with no self-contact. At the folded pose above, the wheel on limb 1 overlaps all three cylinders on link 6 of limb 2. The adjacent link on limb 1 adds one more contact. The deepest penetration is about 80.6 mm. This deliberately overlapping pose exercises collision queries.
+
 - `robot.selfPairs()` returns candidate link-name pairs in declaration order. It skips links without geometry, links with any mesh or unsupported collider, rigidly connected links and clusters joined by just one moving joint. It includes siblings. Inspect the candidates for intended overlaps before enabling contact. A custom array of pairs can include neighbors. Repeated pairs in either order and pairs with identical names are rejected.
 - `selfLoads({ selfContact, velocity })` returns the number of penetrating contact points, maximum depth in metres and a map of joint efforts. Each point contributes equal and opposite forces at the midpoint of the two surface points. Common rigid motion cancels. The penalty stiffness, damping, friction and slip speed use the same units and defaults as the ground model.
 - Pass `selfContact` to `step` or `stepFloating` to apply those loads separately from actuator effort. Floating steps can also include `ground`. Omitting `selfContact` disables internal contact. Resolve impacts with small time steps. There is no continuous collision detection.

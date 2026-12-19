@@ -188,8 +188,19 @@ const fs = require("node:fs");
             const selfContact = { pairs: robot.selfPairs(), stiffness: 100 };
             const folded = robot.forward(new Map([["limb1_joint2", -1]]));
             const collision = folded.selfLoads({ selfContact });
-            if (collision.contacts !== 1 || !(collision.maxDepth > 0 && collision.maxDepth < 0.02)) {
-                throw Error("unexpected folded limb contact");
+            // At -1 rad, link 7 intersects one cylinder on link 6. The wheel
+            // on link 8 overlaps all three cylinders on the opposing link.
+            // Reference depths minimize the projected overlap of each pair
+            // over unit directions using the URDF radii and axial lengths.
+            for (const [link, count, depth] of [["limb1_link7", 1, 0.021093742],
+                                                ["limb1_link8", 3, 0.080602908]]) {
+                const pair = folded.selfLoads({ selfContact: { ...selfContact, pairs: [[link, "limb2_link6"]] } });
+                if (pair.contacts !== count || !(Math.abs(pair.maxDepth - depth) < 1e-6)) {
+                    throw Error(`${link} has ${pair.contacts} contacts at depth ${pair.maxDepth}`);
+                }
+            }
+            if (collision.contacts !== 4 || !(Math.abs(collision.maxDepth - 0.080602908) < 1e-6)) {
+                throw Error(`unexpected folded limb contact count ${collision.contacts} or depth ${collision.maxDepth}`);
             }
             if (robot.forward().selfLoads({ selfContact }).contacts) throw Error("unexpected rest contact");
             const fall = state.stepFloating(0.01);
