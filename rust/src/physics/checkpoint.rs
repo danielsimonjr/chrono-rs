@@ -283,7 +283,7 @@ fn two_face_meshes(bodies: &[Body], pair: (usize, usize)) -> bool {
     })
 }
 
-// CS01 (one triangle) and PC01 (box or cylinder) store only the compound's
+// CS01 (one triangle) and PC01 (a primitive) store only the compound's
 // index, regardless of body order. CC01 stores both face indices in body
 // order. The 2x2 case belongs to CP01.
 fn dispatch_bounds(
@@ -292,7 +292,7 @@ fn dispatch_bounds(
     tag: [u8; 4],
 ) -> Option<(usize, usize)> {
     let (a, b) = (bodies.get(a)?, bodies.get(b)?);
-    let primitive = |body: &Body| body.cuboid.is_some() || body.cylinder.is_some();
+    let primitive = |body: &Body| body.mesh.is_none() && MeshTree::order_faces(body) == 1;
     let faces = |body: &Body| body.mesh.as_ref().map_or(0, |mesh| mesh.faces().len());
     match (tag, faces(a), faces(b)) {
         (PRIMITIVE_CHILD_TAG, 0, n) if n > 1 && primitive(a) => Some((n, 1)),
@@ -3263,7 +3263,7 @@ mod tests {
         assert_eq!(swapped.checkpoint().unwrap(), bytes);
         // Direct shape changes make the affected history stale.
         world.bodies[mesh].mesh = Some(fan_mesh(4));
-        world.bodies[box_id] = Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap();
+        world.bodies[box_id] = Body::new(1., Vec3::ZERO).unwrap();
         let saved = world.checkpoint().unwrap();
         world.child_pairs.remove(&(0, box_id));
         world.child_pairs.remove(&(cylinder, mesh));
@@ -3275,13 +3275,14 @@ mod tests {
         let mut world = child_pair_scene();
         let probe = world.add_body(Body::cylinder(1., Vec3::ZERO, 0.2, 0.5).unwrap());
         let capsule = world.add_body(Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap());
+        let empty = world.add_body(Body::new(1., Vec3::ZERO).unwrap());
         world.bodies[4].radius = 0.1;
         let base = world.checkpoint().unwrap();
         let record = |entries: &[(usize, usize, &[usize])], n: usize| {
             single_record(PRIMITIVE_CHILD_TAG, &base, entries, n, -0.125)
         };
         let key: (usize, usize, &[usize]) = (0, probe, &[1, 0]);
-        let valid = record(&[key], 1);
+        let valid = record(&[(0, 4, &[1]), key, (0, capsule, &[0])], 1);
         let replay = System::from_checkpoint(&valid).unwrap();
         assert_eq!(replay.checkpoint().unwrap(), valid);
         for bytes in [
@@ -3291,8 +3292,9 @@ mod tests {
             record(&[(0, probe, &[2])], 0),
             record(&[(0, probe, &[1, 1])], 1),
             record(&[(0, 3, &[1])], 0),
-            record(&[(0, 4, &[1])], 0),
-            record(&[(0, capsule, &[0])], 0),
+            record(&[(0, empty, &[1])], 0),
+            record(&[(0, 4, &[1])], 2),
+            record(&[(0, capsule, &[0])], 2),
             record(&[(3, probe, &[0])], 0),
             record(&[(probe, 0, &[0])], 0),
             single_record(SINGLE_CHILD_TAG, &base, &[key], 1, 0.),
@@ -4259,6 +4261,69 @@ mod tests {
             );
             assert_eq!(restored.checkpoint().unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn sphere_and_capsule_slots_require_mesh_only_filters_for_mixed_trees() {
+        let mut world = mixed_proxy_scene();
+        world.bodies[0].mesh = Some(fan_mesh(2));
+        world.bodies[1] = Body::new(1., Vec3::ZERO).unwrap();
+        world.bodies[1].radius = 0.25;
+        world.bodies[2] = Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap();
+        world.bodies[2].fixed = true;
+        for id in [1, 2] {
+            world.bodies[id].family = 1;
+            world.bodies[id].mask = !2;
+            let h = world.child_pairs.entry((0, id)).or_default();
+            h.primitive = true;
+            h.single = vec![(id - 1, Default::default())];
+        }
+        world.sweep.dispatch_order = vec![(1, 0), (0, 2), (1, 3)];
+        world.sweep.manifold_order = vec![((1, 0), 0), ((0, 2), 1), ((1, 3), 0)];
+        let saved = world.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        assert_eq!(restored.child_pairs, world.child_pairs);
+        assert_eq!(restored.sweep.manifold_order, world.sweep.manifold_order);
+        assert_eq!(restored.sweep.mesh_tree.unwrap().fixed_slots, [(1, 0, 2)]);
+
+        // The current filters are eligible, but an MF01 record must also
+        // describe a possible previous tree.
+        let mut w = append_to_checkpoint(&saved);
+        for byte in MESH_FILTER_TAG {
+            w.u8(byte).unwrap();
+        }
+        w.usize(2).unwrap();
+        for id in [1, 2] {
+            write_filter(&mut w, (id, 1, u16::MAX)).unwrap();
+        }
+        assert!(System::from_checkpoint(&w.finish()).is_none());
+
+        // A mask does not authorize a direct sphere/capsule proxy, even
+        // though both primitives can share a tree with meshes.
+        let base = System {
+            bodies: world.bodies.clone(),
+            mesh_contact_mode: MeshContactMode::Scalar,
+            ..System::default()
+        };
+        let mut w = append_to_checkpoint(&base.checkpoint().unwrap());
+        write_order(&mut w, MESH_ORDER_TAG, std::iter::once((1, 2))).unwrap();
+        assert!(System::from_checkpoint(&w.finish()).is_none());
+
+        // Losing eligibility drops ordering records, while PC01 remains
+        // valid for a compound against either primitive in isolation.
+        for id in [1, 2] {
+            world.bodies[id].mask = u16::MAX;
+        }
+        let bytes = world.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&bytes).unwrap();
+        assert!(restored.sweep.mesh_tree.is_none());
+        assert!(restored.sweep.mesh_order.is_empty());
+        assert!(restored.sweep.dispatch_order.is_empty());
+        assert_eq!(restored.child_pairs, world.child_pairs);
+        let mut w = append_to_checkpoint(&bytes);
+        write_order(&mut w, MESH_ORDER_TAG, std::iter::once((1, 3))).unwrap();
+        assert!(System::from_checkpoint(&w.finish()).is_none());
     }
 
     fn direct_scene() -> System {

@@ -80,6 +80,8 @@ impl V {
 #[derive(Clone, Copy)]
 pub(super) enum Core {
     Triangle([V; 3]),
+    Sphere,
+    Capsule { half_height: f32 },
     Box(V),
     Cylinder { radius: f32, half_height: f32 },
 }
@@ -96,6 +98,17 @@ impl Core {
                     }
                 }
                 p
+            }
+            Self::Sphere => V::default(),
+            Self::Capsule { half_height } => {
+                // Nonvirtual Bullet support normalizes before comparing
+                // endpoints. Tiny directions become +X, and ties choose +Z.
+                let z = if d.sq() < f32::EPSILON * f32::EPSILON {
+                    0.
+                } else {
+                    d.unit().2 * half_height
+                };
+                V(0., 0., sign(z, half_height))
             }
             Self::Box(h) => V(sign(d.0, h.0), sign(d.1, h.1), sign(d.2, h.2)),
             Self::Cylinder {

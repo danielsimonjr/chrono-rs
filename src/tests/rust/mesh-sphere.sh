@@ -6,7 +6,7 @@
 #   cmake --build build --target Chrono_core
 #   bash mesh-sphere.sh /path/to/chrono-build /path/to/output [/path/to/wasm-runtime]
 # Add --measure after the runtime path to report older builds without enforcing parity.
-# Compare Chrono connected triangles to the Rust mesh-sphere kernel.
+# Compare Chrono connected triangles to both analytic and scalar Rust mesh-sphere kernels.
 # Collect both witness and load errors, keeping seam multiplicity and
 # strict admission thresholds separate from swept geometry errors.
 set -euo pipefail
@@ -159,12 +159,13 @@ assert.ok(!mode || mode==="--measure");
 const world=js && await (await import(pathToFileURL(js))).createSystem(await readFile(wasm));
 const dt=1/64, radius=0.25, mass=2;
 const rows=(await readFile(out+"/mesh-sphere.csv","utf8")).trim().split(/\r?\n/).slice(1);
-const result=["case,feature,reverse,sweep,meshEnvelope,sphereEnvelope,bare,cppCount,wasmCount,cppDepth,wasmDepth,cppJ,wasmJ,exception"];
+const result=["case,feature,reverse,sweep,meshEnvelope,sphereEnvelope,bare,cppCount,wasmCount,cppDepth,wasmDepth,cppJ,wasmJ,exception,scalarCount,scalarDepth,scalarJ"];
 const shift=(p,n,t)=>p.map((x,i)=>x+n[i]*t);
 const dot=(p,n)=>p.reduce((s,x,i)=>s+x*n[i],0);
 const error=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 const max={}, failure={};
 let contacts=0, shared=0, sharedContacts=0, wasmContacts=0, countDifferences=0;
+const scalar={cases:0,contacts:0,countDifferences:0};
 const exceptions={zeroThreshold:0,obliqueLimit:0,breakingBand:0};
 function check(key,delta,limit,id) {
     max[key]=Math.max(max[key]??0,delta);
@@ -211,18 +212,30 @@ for (const [id,line] of rows.entries()) {
     check("cppImpulse",Math.abs(impulse-mass*(finalSpeed+2)),2e-4,id);
     check("cppSpeed",Math.abs(after-finalSpeed),1e-4,id);
     if (!world) continue;
-    world.reset();
-    world.setNsc({friction:0,restitution:0,recovery:1,maxRecoverySpeed:8});
-    world.setJointSolver("bb-contact");
-    const mesh={vertices:[[0,0,0],[2,0,0],[0,2,0],[2,2,0]],
-        triangles:feature==="seam"?[[0,1,2],[1,3,2]]:[[0,1,2]],sweepRadius:sweep};
-    const floor=()=>world.addBody({fixed:true,mesh});
-    const ball=()=>world.addBody({mass,radius,position:shift(p,n,radius+bare)});
-    const [m,s]=reverse?[ball(),floor()].reverse():[floor(),ball()];
-    world.setCollisionEnvelope(m,em);
-    world.setCollisionEnvelope(s,es);
-    world.setVelocity(s,n.map(x=>-2*x));
-    const hits=world.contacts();
+    function run(useScalar) {
+        world.reset();
+        if (useScalar) world.setMeshContactMode("scalar");
+        world.setNsc({friction:0,restitution:0,recovery:1,maxRecoverySpeed:8});
+        world.setJointSolver("bb-contact");
+        const mesh={vertices:[[0,0,0],[2,0,0],[0,2,0],[2,2,0]],
+            triangles:feature==="seam"?[[0,1,2],[1,3,2]]:[[0,1,2]],sweepRadius:sweep};
+        const floor=()=>world.addBody({fixed:true,mesh});
+        const ball=()=>world.addBody({mass,radius,position:shift(p,n,radius+bare)});
+        const [m,s]=reverse?[ball(),floor()].reverse():[floor(),ball()];
+        world.setCollisionEnvelope(m,em);
+        world.setCollisionEnvelope(s,es);
+        world.setVelocity(s,n.map(x=>-2*x));
+        const hits=world.contacts().map(hit=>{
+            const top=hit.b===s;
+            return {depth:hit.depth,effectiveRadius:hit.effectiveRadius,
+                pa:top?hit.pointA:hit.pointB,pb:top?hit.pointB:hit.pointA,
+                direction:hit.normal.map(x=>top?x:-x)};
+        });
+        world.step(dt);
+        return {hits,J:dt*dot(world.contactLoad(s).force,n),velocity:dot(world.state(s).velocity,n),
+            floorImpulse:dt*dot(world.contactLoad(m).force,n)};
+    }
+    const {hits,J,velocity,floorImpulse}=run(false);
     wasmContacts+=hits.length;
     if (hits.length!==count) countDifferences++;
     // All oblique fixtures have overlapping child bounds. The Bullet
@@ -231,9 +244,7 @@ for (const [id,line] of rows.entries()) {
     const analytic=oblique && excess<=threshold ? 1 : expected;
     check("count",Math.abs(analytic-hits.length),0,id);
     for (const hit of hits) {
-        const top=hit.b===s;
-        const [pa,pb]=top?[hit.pointA,hit.pointB]:[hit.pointB,hit.pointA];
-        const direction=hit.normal.map(x=>top?x:-x);
+        const {pa,pb,direction}=hit;
         check("analyticGap",Math.abs(hit.depth-gap),1e-12,id);
         check("analyticMeshPoint",error(pa,shift(p,n,sweep)),1e-12,id);
         check("analyticSpherePoint",error(pb,shift(p,n,bare)),1e-12,id);
@@ -246,22 +257,43 @@ for (const [id,line] of rows.entries()) {
             check("effectiveRadius",Math.abs(hit.effectiveRadius-effective),1e-12,id);
         }
     }
-    world.step(dt);
-    const J=dt*dot(world.contactLoad(s).force,n);
-    const velocity=dot(world.state(s).velocity,n);
     const expectedV=hits.length?Math.max(-2,-gap/dt):-2;
     check("analyticImpulse",Math.abs(J-mass*(expectedV+2)),1e-8,id);
     check("analyticSpeed",Math.abs(velocity-expectedV),1e-8,id);
-    check("balance",Math.abs(J+dt*dot(world.contactLoad(m).force,n)),1e-12,id);
+    check("balance",Math.abs(J+floorImpulse),1e-12,id);
     if (count===hits.length) {
         if (count) shared++;
         sharedContacts+=count;
         check("impulse",Math.abs(impulse-J),2e-4,id);
         check("speed",Math.abs(after-velocity),1e-4,id);
     }
-    result.push([id,feature,reverse,sweep,em,es,bare,count,hits.length,depth,hits[0]?.depth??0,impulse,J,exception].join(","));
+    const row=[id,feature,reverse,sweep,em,es,bare,count,hits.length,depth,hits[0]?.depth??0,impulse,J,exception];
+    if (mode && !world.setMeshContactMode) {
+        result.push(row.join(",")+",,,");
+        continue;
+    }
+    // Require Bullet's exact admission decisions, including zero
+    // thresholds, oblique edges and both witnesses on a diagonal seam.
+    const ref=run(true);
+    scalar.cases++;
+    scalar.contacts+=ref.hits.length;
+    if (ref.hits.length!==count) scalar.countDifferences++;
+    check("scalarCount",Math.abs(ref.hits.length-count),0,id);
+    // A C++ miss has placeholder zero witnesses in the CSV. Do not
+    // include those in the geometry statistics for older builds.
+    if (count) for (const hit of ref.hits) {
+        check("scalarDepth",Math.abs(hit.depth-depth),1e-12,id);
+        check("scalarMeshPoint",error(hit.pa,a),1e-12,id);
+        check("scalarSpherePoint",error(hit.pb,b),1e-12,id);
+        check("scalarNormal",error(hit.direction,normal),1e-12,id);
+        check("scalarRadius",Math.abs(hit.effectiveRadius-effective),1e-12,id);
+    }
+    check("scalarImpulse",Math.abs(ref.J-impulse),1e-8,id);
+    check("scalarSpeed",Math.abs(ref.velocity-after),1e-8,id);
+    check("scalarBalance",Math.abs(ref.J+ref.floorImpulse),1e-12,id);
+    result.push([...row,ref.hits.length,ref.hits[0]?.depth??0,ref.J].join(","));
 }
 if (world) await writeFile(out+"/mesh-sphere-comparison.csv",result.join("\n")+"\n");
 assert.equal(rows.length,1120);
-console.log({cases:rows.length,contacts,wasm:Boolean(world),wasmContacts,shared,sharedContacts,countDifferences,exceptions,max,failure});
+console.log({cases:rows.length,contacts,wasm:Boolean(world),wasmContacts,shared,sharedContacts,countDifferences,exceptions,scalar,max,failure});
 JS

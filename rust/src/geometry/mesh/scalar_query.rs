@@ -1,9 +1,9 @@
-//! Scalar Bullet contact generation for direct and compound box and cylinder pairs.
+//! Scalar Bullet contact generation for direct and compound convex pairs.
 use super::{mesh_pair, Aabb, CollisionMesh};
 use crate::geometry::scalar::{Core, Transform, V};
 use crate::geometry::{
     CachedContact, ChildHistory, Contact, ContactManifold, ManifoldPoint, MeshContactOptions,
-    TrianglePair,
+    Primitive,
 };
 use crate::math::{Frame, Vec3};
 
@@ -54,16 +54,67 @@ fn primitive_core(half: Vec3, envelope: f32, margin: f32) -> V {
     V(x, y, z)
 }
 
-impl crate::geometry::Primitive {
-    fn core_half(self, envelope: f32, margin: f32) -> Option<V> {
+impl Core {
+    fn bounds(self, frame: &Transform, margin: f32) -> Option<Bounds> {
+        let half = match self {
+            // Sphere bounds are rotation-independent. Bullet rotates a
+            // containing box for capsules as well as boxes and cylinders.
+            Self::Sphere => {
+                let extent = V(margin, margin, margin);
+                return Some(Bounds {
+                    min: frame.origin - extent,
+                    max: frame.origin + extent,
+                });
+            }
+            Self::Capsule { half_height } => V(0., 0., half_height),
+            Self::Box(half) => half,
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => V(radius, radius, half_height),
+            Self::Triangle(_) => return None,
+        };
+        Some(Bounds::primitive(frame, half + V(margin, margin, margin)))
+    }
+}
+
+impl Primitive {
+    fn scalar_core(self, envelope: f32, rounding: f32) -> Option<(Core, f32)> {
+        let margin = rounding + envelope;
         let half = match self {
             Self::Cuboid(shape) => shape.lengths() * 0.5,
             Self::Cylinder(shape) => {
                 Vec3::new(shape.radius(), shape.radius(), shape.height() * 0.5)
             }
-            _ => return None,
+            // cbtSphereShape and cbtCapsuleShape use the enlarged radius
+            // as the entire support margin. The capsule axis is unchanged.
+            Self::Sphere(s) => {
+                let radius = (s.radius() + f64::from(envelope)) as f32;
+                return (radius.is_normal() && radius > 0.).then_some((Core::Sphere, radius));
+            }
+            Self::Capsule(s) => {
+                let radius = (s.radius() + f64::from(envelope)) as f32;
+                let half_height = s.height() as f32 * 0.5;
+                return (radius.is_normal() && radius > 0. && half_height.is_finite())
+                    .then_some((Core::Capsule { half_height }, radius));
+            }
         };
-        Some(primitive_core(half, envelope, margin))
+        let half = primitive_core(half, envelope, margin);
+        if ![half.0, half.1, half.2]
+            .into_iter()
+            .all(|s| s > 0. && s.is_normal())
+        {
+            return None;
+        }
+        let core = if matches!(self, Self::Cuboid(_)) {
+            Core::Box(half)
+        } else {
+            Core::Cylinder {
+                radius: half.0,
+                half_height: half.2,
+            }
+        };
+        Some((core, margin))
     }
 
     // Chrono registers no custom box-cylinder or cylinder-cylinder
@@ -91,24 +142,13 @@ impl crate::geometry::Primitive {
         if !(limit * limit).is_finite() {
             return None;
         }
-        let core = |shape: Self, i: usize| {
-            let half = shape.core_half(envelopes[i] as f32, full[i])?;
-            if ![half.0, half.1, half.2]
-                .into_iter()
-                .all(|s| s > 0. && s.is_normal())
-            {
-                return None;
-            }
-            Some(match shape {
-                Self::Cuboid(_) => Core::Box(half),
-                Self::Cylinder(_) => Core::Cylinder {
-                    radius: half.0,
-                    half_height: half.2,
-                },
-                _ => return None,
-            })
-        };
-        let cores = [core(self, 0)?, core(other, 1)?];
+        if ![self, other]
+            .iter()
+            .all(|s| matches!(s, Self::Cuboid(_) | Self::Cylinder(_)))
+        {
+            return None;
+        }
+        let cores = [self.scalar_core(ea, ma)?.0, other.scalar_core(eb, mb)?.0];
         let [a, b] = frames;
         for frame in frames {
             if !Transform::new(frame)?.origin.widened().is_finite() {
@@ -156,29 +196,25 @@ impl crate::geometry::Primitive {
         Some(contacts)
     }
 
-    // cbtCylinderShape uses the same transformed box as cbtBoxShape,
-    // including for rotations where the true cylinder bounds are tighter.
+    // Keep broadphase and compound-child bounds in the same scalar precision.
     pub(crate) fn scalar_proxy_bounds(
         self,
         frame: Frame,
         envelope: f32,
         rounding: f32,
     ) -> Option<Aabb> {
-        let margin = envelope + rounding;
-        let outer = self.core_half(envelope, margin)? + V(margin, margin, margin);
-        let bounds = Bounds::primitive(&Transform::new(frame)?, outer).aabb();
+        let (core, margin) = self.scalar_core(envelope, rounding)?;
+        let bounds = core.bounds(&Transform::new(frame)?, margin)?.aabb();
         (bounds.min.is_finite() && bounds.max.is_finite()).then_some(bounds)
     }
 }
 
 impl CollisionMesh {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn scalar_query(
         &self,
         mesh_frame: Frame,
         primitive_frame: Frame,
-        half: Vec3,
-        cylinder: bool,
+        shape: Primitive,
         options: MeshContactOptions,
         remaining: &mut usize,
         history: Option<(&mut ChildHistory, &mut Vec<u64>)>,
@@ -201,42 +237,46 @@ impl CollisionMesh {
         let sweep = options.sweep as f32;
         let rounding = options.rounding as f32;
         let mesh_margin = sweep + em;
-        let primitive_margin = rounding + ep;
-        let threshold = f64::from(0.3 * mesh_margin.min(primitive_margin));
-        let report_margin = f64::from(sweep) + f64::from(rounding);
-
-        let core = primitive_core(half, ep, primitive_margin);
-        let half = core.widened();
+        let (core, primitive_margin) = shape.scalar_core(ep, rounding)?;
+        let threshold = 0.3 * mesh_margin.min(primitive_margin);
+        // ChCollisionModelBullet::Populate sets the sphere's reporting
+        // margin to its radius and caps the NSC capsule safe margin.
+        let safe = match shape {
+            Primitive::Capsule(c) => (0.2 * c.radius().min(c.height() * 0.5)).min(0.01) as f32,
+            Primitive::Sphere(s) => s.radius() as f32,
+            _ => rounding,
+        };
+        let report_margin = f64::from(sweep) + f64::from(safe);
+        let limit = mesh_margin + primitive_margin + threshold;
+        let mesh = Transform::new(mesh_frame)?;
+        let primitive = Transform::new(primitive_frame)?;
+        if ![em, ep, sweep, rounding]
+            .into_iter()
+            .all(|x| x >= 0. && x.is_finite())
+            || !(limit * limit).is_finite()
+            || !mesh.origin.widened().is_finite()
+            || !primitive.origin.widened().is_finite()
+        {
+            return None;
+        }
         // cbtCompoundCollisionAlgorithm first queries the local child tree,
         // then tests each candidate in world space. Single faces dispatch
         // directly to the convex solver and do not use either child test.
         let compound = if self.faces().len() > 1 {
-            let mesh = Transform::new(mesh_frame)?;
-            let primitive = Transform::new(primitive_frame)?;
-            let outer = core + V(primitive_margin, primitive_margin, primitive_margin);
-            let local = Bounds::primitive(&mesh.inverse_product(&primitive), outer);
-            let world = Bounds::primitive(&primitive, outer);
+            let local = core.bounds(&mesh.inverse_product(&primitive), primitive_margin)?;
+            let world = core.bounds(&primitive, primitive_margin)?;
             Some((mesh, local, world))
         } else {
             None
         };
-        let pair_for = |face: [usize; 3]| TrianglePair {
-            triangle: face.map(|i| self.vertices()[i]),
-            mesh_frame,
-            primitive_frame,
-            half,
-            cylinder,
-            mesh_first,
-            mesh_margin: mesh_margin.into(),
-            primitive_margin: primitive_margin.into(),
-        };
+        let triangle = |face: [usize; 3]| face.map(|i| V::narrow(self.vertices()[i]));
         // Keep rejecting invalid scalar triangles even if the tree would
         // prune their entire branch before reaching narrow phase.
-        if !self
-            .faces()
-            .iter()
-            .all(|&face| pair_for(face).valid(threshold))
-        {
+        if !self.faces().iter().all(|&face| {
+            let [x, y, z] = triangle(face);
+            let area = (y - x).cross(z - x).sq();
+            area > 0. && area.is_finite()
+        }) {
             return None;
         }
         let (history, mut reported) = history.unzip();
@@ -247,7 +287,7 @@ impl CollisionMesh {
                 [1, 0]
                     .into_iter()
                     .filter(|&id| {
-                        let triangle = self.faces()[id].map(|i| V::narrow(self.vertices()[i]));
+                        let triangle = triangle(self.faces()[id]);
                         local.overlaps_triangle(triangle, em, sweep)
                             && world.overlaps_triangle(triangle.map(|v| mesh.apply(v)), em, sweep)
                     })
@@ -286,8 +326,15 @@ impl CollisionMesh {
             let mut manifold = if let Some(index) = old {
                 previous[index].1.clone()
             } else {
-                let pair = pair_for(self.faces()[id]);
-                if let Some(hit) = pair.scalar_contact(threshold) {
+                let tri = Core::Triangle(triangle(self.faces()[id]));
+                if let Some(hit) = crate::geometry::separated::detect_pair(
+                    [tri, core],
+                    [mesh_frame, primitive_frame],
+                    [mesh_margin, primitive_margin],
+                    mesh_first,
+                    threshold,
+                    true,
+                ) {
                     let point =
                         ManifoldPoint::from_world(a, b, hit.point_a, hit.point_b, hit.normal_on_b)?;
                     ContactManifold::from_points(&[CachedContact {
@@ -298,7 +345,9 @@ impl CollisionMesh {
                     ContactManifold::default()
                 }
             };
-            for (normal_on_b, refreshed) in manifold.report_pair(a, b, threshold, report_margin)? {
+            for (normal_on_b, refreshed) in
+                manifold.report_pair(a, b, f64::from(threshold), report_margin)?
+            {
                 // The solver always receives mesh first. Undo only the collision
                 // envelopes, retaining the physical sweep and rounded corners.
                 let (p, q, n) = if mesh_first {
@@ -415,6 +464,75 @@ mod tests {
     }
 
     #[test]
+    fn rounded_support_and_proxy_envelopes() {
+        use crate::geometry::{Capsule, Sphere};
+        let sphere = Primitive::Sphere(Sphere::new(0.25).unwrap());
+        let capsule = Primitive::Capsule(Capsule::new(0.25, 0.5).unwrap());
+        let frame = Frame::new(
+            Vec3::X,
+            Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_4),
+        );
+        let bounds = sphere.scalar_proxy_bounds(frame, 0.125, 0.25).unwrap();
+        assert_eq!(bounds.max, Vec3::new(1.375, 0.375, 0.375));
+        let bounds = capsule.scalar_proxy_bounds(frame, 0.125, 0.25).unwrap();
+        assert_eq!(bounds.max.z, 0.625);
+        assert!((bounds.max.y - 0.375 * 2_f64.sqrt()).abs() < 1e-7);
+        let (core, margin) = capsule.scalar_core(0.125, 0.25).unwrap();
+        assert_eq!(margin, 0.375);
+        assert_eq!(core.support(V(0., 1., 0.)).2, 0.25);
+        assert_eq!(core.support(V(0., 0., -1.)).2, -0.25);
+        assert_eq!(core.support(V(0., 0., -1e-9)).2, 0.25);
+    }
+
+    #[test]
+    fn scalar_triangle_round_contacts_match_bullet_in_both_orders() {
+        use crate::geometry::{Capsule, Sphere};
+        use crate::surface::TriangleMesh;
+        // mesh-sphere.sh face and mesh-capsule.sh parallel cases. The
+        // direction of the initial simplex changes the tied axial witness.
+        let mesh = CollisionMesh::new(
+            TriangleMesh::new(
+                vec![Vec3::ZERO, 2. * Vec3::X, 2. * Vec3::Y],
+                vec![[0, 1, 2]],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        for mesh_first in [true, false] {
+            let pose = Frame::new(
+                Vec3::new(0.5, 0.5, 0.2109375),
+                Quat::new(0.5, 0.5, 0.5, 0.5),
+            );
+            let query = |shape| {
+                mesh.scalar_query(
+                    Frame::IDENTITY,
+                    pose,
+                    shape,
+                    MeshContactOptions {
+                        mesh_first: Some(mesh_first),
+                        sweep: 1. / 32.,
+                        mesh_envelope: 1. / 256.,
+                        primitive_envelope: 3. / 256.,
+                        rounding: 0.25,
+                    },
+                    &mut 100,
+                    None,
+                )
+                .unwrap()
+            };
+            let sphere = query(Primitive::Sphere(Sphere::new(0.25).unwrap()));
+            assert_eq!(sphere.len(), 1);
+            assert!((sphere[0].depth + 0.0703125).abs() < 1e-6);
+            assert!((sphere[0].point_a - Vec3::new(0.5, 0.5, 1. / 32.)).norm() < 1e-6);
+            let capsule = query(Primitive::Capsule(Capsule::new(0.25, 0.5).unwrap()));
+            assert_eq!(capsule.len(), 1);
+            assert_eq!(capsule[0].depth, -0.0703125);
+            let x = if mesh_first { 0.75 } else { 0.5999999631334234 };
+            assert!((capsule[0].point_a.x - x).abs() < 1e-13, "{capsule:?}");
+        }
+    }
+
+    #[test]
     fn scalar_box_follows_square_fan_tree_order() {
         use crate::surface::TriangleMesh;
         let center = Vec3::new(0.5, 0.5, 0.);
@@ -425,8 +543,7 @@ mod tests {
                     center + (0.1875 + 1. / 32. - 1. / 512.) * Vec3::Z,
                     Quat::IDENTITY,
                 ),
-                Vec3::new(0.25, 0.125, 0.1875),
-                false,
+                box_and_cylinder()[0],
                 MeshContactOptions {
                     sweep: 0.03125,
                     mesh_first: Some(false),
@@ -482,8 +599,13 @@ mod tests {
                 mesh.scalar_query(
                     Frame::new(Vec3::ZERO, rotation),
                     Frame::new(rotation.rotate(height * Vec3::Z), rotation),
-                    Vec3::new(0.25, 0.25, 0.25),
-                    cylinder,
+                    if cylinder {
+                        Primitive::Cylinder(crate::geometry::Cylinder::new(0.25, 0.5).unwrap())
+                    } else {
+                        Primitive::Cuboid(
+                            crate::geometry::Cuboid::new(Vec3::new(0.5, 0.5, 0.5)).unwrap(),
+                        )
+                    },
                     MeshContactOptions {
                         sweep: 0.0625,
                         rounding: 0.0625,

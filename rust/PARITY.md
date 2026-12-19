@@ -728,8 +728,9 @@ frictionless, floor-first run without spin. It checks the final heights
 against C++ and compares the uninterrupted and restored checkpoints
 byte for byte.
 
-Mixed scenes outside the [box and cylinder cases](#a-box-and-cylinder-sharing-one-mesh)
-use approximate global order. The 2²⁴
+The tree supports [boxes and cylinders](#a-box-and-cylinder-sharing-one-mesh) and
+[filtered spheres and capsules](#moving-mesh-with-a-sphere-and-a-capsule).
+Other mixed scenes use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
 The moving-body replays exercise up to three movers and up to four faces
 per body. Larger groups and larger meshes have no equivalent trajectory
@@ -1017,13 +1018,51 @@ Open work includes arbitrary orientations, curved edges and corners of expanded 
 
 - Contact counts agreed in 1,095 placements, including all 800 axial cases and all 104 two-contact seams. Wasm reproduced all 811 C++ contacts. Maximum differences on shared contacts were below 9.32 × 10⁻⁸ m in signed gap, 1.03 × 10⁻⁷ m in witness location and 1.20 × 10⁻⁵ N s in normal impulse. Effective radii matched exactly.
 - Coupled NSC tests each triangle independently. When the child bounds overlap, the smaller Bullet breaking threshold admits four additional oblique cases in both implementations. A native regression checks this bound and rejects the same gap along a separating axis.
-- Wasm retained 25 additional oblique contacts. Bullet missed 21 inside the detection range at zero breaking threshold and four at the outer limit. Rust uses double-precision analytic distances and does not mimic single-precision GJK roundoff or post-refresh point loss. The script reports these cases separately and checks the analytic result for every placement. Long trajectories, rotating meshes and other primitive types still need comparison.
+- Wasm retained 25 additional oblique contacts. Bullet missed 21 inside the detection range at zero breaking threshold and four at the outer limit. The default mode uses double-precision analytic distances and does not mimic single-precision GJK roundoff or post-refresh point loss. The script reports these cases separately and checks the analytic result for every placement. Long trajectories, rotating meshes and other primitive types still need comparison.
+
+With `scalar` and `bb-contact`, the same script checks a second Wasm
+run for every placement. All 1,120 counts matched, including the 25
+oblique exceptions above. The 811 reported contacts agreed exactly in
+gap, witnesses, normal and effective radius. The projected normal impulse
+and velocity also matched exactly.
 
 ### Connected triangles against capsules
 
 `src/tests/rust/mesh-capsule.sh` compares C++ ChSystemNSC with coupled Wasm for 1,120 placements in both body orders. It checks forward and back end caps, seams, parallel supports, edge contacts and overhangs. All 936 contacts and all separated placements agreed on multiplicity. The largest witness difference was below 1.83 × 10⁻⁷ m. The largest differences in impulse and angular velocity were below 1.91 × 10⁻⁶ N s and 4.77 × 10⁻⁶ rad/s. A native replay matched Wasm impulses exactly.
 
-For a parallel interval the coupled solver searches the triangle and segment supports, then clamps the selected point to the analytic interval. A single triangle dispatches in body order. Compound children dispatch mesh-first. This choice matters for torque. The default solver retains two supports. If the support search is degenerate or needs a fourth improving vertex, Rust retains the analytic endpoints. General oblique configurations, deeply piercing axes and sustained sliding still need independent comparisons.
+In the default mode, for a parallel interval the coupled solver searches the triangle and segment supports, then clamps the selected point to the analytic interval. A single triangle dispatches in body order. Compound children dispatch mesh-first. This choice matters for torque. The default solver retains two supports. If the support search is degenerate or needs a fourth improving vertex, Rust retains the analytic endpoints. General oblique configurations, deeply piercing axes and sustained sliding still need independent comparisons.
+
+The separate `scalar` run of the same script matched all 1,120 counts and
+936 contacts. The largest normal error was below 2.23 × 10⁻¹⁶. Both
+witnesses, gap, effective radius, normal impulse, normal speed and angular
+velocity matched exactly. The comparison sorts seam witnesses along
+the capsule axis.
+
+### Moving mesh with a sphere and a capsule
+
+The scalar BB tree accepts a sphere or capsule when every permitted
+partner is a mesh. The collision envelope expands the radius without
+lengthening the capsule axis. For single triangles, a new contact
+requires overlapping proxy bounds. The breaking distance applies to
+retained contacts. For example, a 1/128 m axial gap with a 1/32 m mesh
+sweep is inside the breaking distance but cannot start a new pair.
+
+A moving four-face fan, a sphere and a capsule run through 12 prescribed
+placements, with six insertion orders and two envelope settings. Their
+masks exclude direct contact between the two probes. The fixture changes
+the capsule orientation, moves the fan clear of both probes and returns
+it to contact. Native Rust and Wasm match the C++ order, gap, witnesses
+and normal to 1e−14 across 360 sphere and 432 capsule contacts. There
+are 18 empty passes and 108 reported contacts with positive gaps. The
+tests restore after each step, then reset all three poses and velocities.
+Free trajectories remain unverified for this scene.
+
+```sh
+bash src/tests/rust/mesh-rounded-repeat.sh build out/rounded
+diff -u rust/tests/mesh-rounded-repeat.csv out/rounded/rounded.csv
+bash src/tests/rust/mesh-sphere.sh build out/sphere dist-runtime
+bash src/tests/rust/mesh-capsule.sh build out/capsule dist-runtime
+```
 
 ### Connected triangles against boxes
 

@@ -15,9 +15,8 @@ pub enum MeshContactMode {
     Patch,
     /// Test independent triangle children with Chrono's 0.1 m effective radius.
     PerTriangle,
-    /// Refresh scalar Bullet witnesses for mesh pairs and for boxes and
-    /// cylinders against meshes. The coupled BB mesh tree also refreshes
-    /// direct contacts among boxes and cylinders. Other primitives use the per-triangle path.
+    /// Refresh scalar Bullet contacts between meshes and with rigid primitives.
+    /// The coupled BB mesh tree also refreshes direct box and cylinder pairs.
     Scalar,
 }
 
@@ -51,6 +50,20 @@ impl Body {
             self.collision_envelope
         } else {
             0.
+        }
+    }
+
+    pub(crate) fn scalar_margin(&self) -> f64 {
+        if self.mesh.is_some() {
+            self.mesh_sweep_radius
+        } else if self.cuboid.is_some() {
+            self.mesh_box_margin
+        } else if self.cylinder.is_some() {
+            self.mesh_cylinder_margin
+        } else if let Some(capsule) = self.capsule {
+            capsule.radius()
+        } else {
+            self.radius
         }
     }
 
@@ -262,16 +275,14 @@ pub(super) fn detect(
                 .ok_or(Error::InvalidBody)?;
             let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
             let key = (i.min(j), i.max(j));
-            let mut history = (mesh_mode == MeshContactMode::Scalar
-                && mesh.faces().len() > 1
-                && matches!(shape, Primitive::Cuboid(_) | Primitive::Cylinder(_)))
-            .then(|| {
-                previous
-                    .get(&key)
-                    .filter(|state| state.primitive && !rebound(a) && !rebound(b))
-                    .cloned()
-                    .unwrap_or_default()
-            });
+            let mut history = (mesh_mode == MeshContactMode::Scalar && mesh.faces().len() > 1)
+                .then(|| {
+                    previous
+                        .get(&key)
+                        .filter(|state| state.primitive && !rebound(a) && !rebound(b))
+                        .cloned()
+                        .unwrap_or_default()
+                });
             let frame = bodies[a].collision_frame();
             let sweep = bodies[a].mesh_sweep_radius;
             // cbtCollisionDispatcher takes the smaller of the two
@@ -291,55 +302,37 @@ pub(super) fn detect(
             if history.is_some() && bullet && bodies.len() >= 3 && !fixed_pair {
                 child_hits.resize(hits.len(), 0);
             }
-            let contacts = match shape {
-                Primitive::Sphere(s) => mesh.sphere_query(
+            let settings = options(bodies[b].scalar_margin());
+            let contacts = if mesh_mode == MeshContactMode::Scalar {
+                // Keep sphere orientation for Bullet's local-anchor round trip.
+                mesh.scalar_query(
                     frame,
-                    other.position,
-                    s.radius(),
-                    sweep,
-                    total,
-                    threshold(s.radius()),
-                ),
-                Primitive::Capsule(c) => mesh.capsule_query(
-                    frame,
-                    other,
-                    c,
-                    sweep,
-                    total,
-                    threshold(c.radius()).map(|extra| (extra, a < b)),
-                ),
-                Primitive::Cuboid(c) => {
-                    let settings = options(bodies[b].mesh_box_margin);
-                    if mesh_mode == MeshContactMode::Scalar {
-                        mesh.scalar_query(
-                            frame,
-                            other,
-                            c.lengths() * 0.5,
-                            false,
-                            settings,
-                            &mut remaining,
-                            history.as_mut().map(|h| (h, &mut child_hits)),
-                        )
-                    } else {
-                        mesh.box_query(frame, other, c, settings)
-                    }
-                }
-                Primitive::Cylinder(c) => {
-                    let settings = options(bodies[b].mesh_cylinder_margin);
-                    if mesh_mode == MeshContactMode::Scalar {
-                        let half = Vec3::new(c.radius(), c.radius(), 0.5 * c.height());
-                        mesh.scalar_query(
-                            frame,
-                            other,
-                            half,
-                            true,
-                            settings,
-                            &mut remaining,
-                            history.as_mut().map(|h| (h, &mut child_hits)),
-                        )
-                    } else {
-                        mesh.cylinder_query(frame, other, c, settings)
-                    }
+                    bodies[b].collision_frame(),
+                    shape,
+                    settings,
+                    &mut remaining,
+                    history.as_mut().map(|h| (h, &mut child_hits)),
+                )
+            } else {
+                match shape {
+                    Primitive::Sphere(s) => mesh.sphere_query(
+                        frame,
+                        other.position,
+                        s.radius(),
+                        sweep,
+                        total,
+                        threshold(s.radius()),
+                    ),
+                    Primitive::Capsule(c) => mesh.capsule_query(
+                        frame,
+                        other,
+                        c,
+                        sweep,
+                        total,
+                        threshold(c.radius()).map(|extra| (extra, a < b)),
+                    ),
+                    Primitive::Cuboid(c) => mesh.box_query(frame, other, c, settings),
+                    Primitive::Cylinder(c) => mesh.cylinder_query(frame, other, c, settings),
                 }
             }
             .ok_or(Error::InvalidBody)?;
@@ -372,13 +365,6 @@ pub(super) fn detect(
             };
             let (first, fa) = bodies[a].primitive().ok_or(Error::InvalidBody)?;
             let (second, fb) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
-            let margin = |id: usize| {
-                if bodies[id].cylinder.is_some() {
-                    bodies[id].mesh_cylinder_margin
-                } else {
-                    bodies[id].mesh_box_margin
-                }
-            };
             let key = (a.min(b), a.max(b));
             let mut direct = previous
                 .get(&key)
@@ -390,7 +376,7 @@ pub(super) fn detect(
                     second,
                     [fa, fb],
                     [envelope(a), envelope(b)],
-                    [margin(a), margin(b)],
+                    [bodies[a].scalar_margin(), bodies[b].scalar_margin()],
                     &mut direct,
                 )
                 .ok_or(Error::InvalidBody)?;

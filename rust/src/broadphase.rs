@@ -63,6 +63,11 @@ impl Sweep {
         self.trial_manifolds.clear();
         self.trial_tree = None;
         let use_tree = scalar && bullet && MeshTree::supports(bodies);
+        // The breaking distance can retain a rounded contact, but it
+        // cannot create a proxy across separated axis-aligned bounds.
+        let tree_pair = |a: &Body, b: &Body| {
+            MeshTree::direct_pair(a, b) || MeshTree::rounded(a) || MeshTree::rounded(b)
+        };
         let mut bounds = Aabb::default();
         let mut vertices_left = 1usize << 24;
         for (id, body) in bodies.iter().enumerate() {
@@ -111,20 +116,17 @@ impl Sweep {
             // A rotated f64 support can fall just outside the mesh even
             // when the f32 transforms and margin arithmetic yield overlap.
             // Widen the sweep only for candidates of the scalar query.
-            let (scalar_pad, breaking) = if scalar
-                && (body.mesh.is_some() || body.cuboid.is_some() || body.cylinder.is_some())
-            {
+            let (scalar_pad, breaking) = if scalar {
                 let scale = aabb.min.norm().max(aabb.max.norm()).max(center.norm());
                 // The scalar detector accepts contacts beyond the outer
                 // envelope, up to the smaller of the two breaking distances.
-                let radius = if body.mesh.is_some() {
-                    body.mesh_sweep_radius
-                } else if body.cuboid.is_some() {
-                    body.mesh_box_margin
+                let breaking = if MeshTree::rounded(body) {
+                    // Rounded pairs use retained tree proxies when available.
+                    // In the fallback sweep only allow for scalar roundoff.
+                    0.
                 } else {
-                    body.mesh_cylinder_margin
+                    0.3 * (body.scalar_margin() as f32 + envelope as f32)
                 };
-                let breaking = 0.3 * (radius as f32 + envelope as f32);
                 (16. * f64::from(f32::EPSILON) * scale, f64::from(breaking))
             } else {
                 (0., 0.)
@@ -193,7 +195,7 @@ impl Sweep {
                 }
                 // Direct convex manifolds follow the tree's persistent
                 // proxies, including empty and fixed slots.
-                if use_tree && MeshTree::direct_pair(a, b) {
+                if use_tree && tree_pair(a, b) {
                     continue;
                 }
                 // Compound algorithms own child manifolds before either
@@ -209,10 +211,7 @@ impl Sweep {
                 // Leave the public asymmetric overlap convention unchanged.
                 let x = first.bounds;
                 let y = second.bounds;
-                let scalar_pair = scalar
-                    && ((a.mesh.is_some()
-                        && (b.mesh.is_some() || b.cuboid.is_some() || b.cylinder.is_some()))
-                        || (b.mesh.is_some() && (a.cuboid.is_some() || a.cylinder.is_some())));
+                let scalar_pair = scalar && (a.mesh.is_some() || b.mesh.is_some());
                 let overlaps = if scalar_pair
                     || bullet
                     || nsc && per_triangle && a.mesh.is_some() != b.mesh.is_some()
@@ -268,7 +267,7 @@ impl Sweep {
             )?;
             self.pairs.extend(
                 tree.retained_pairs(bodies, &self.trial_order)
-                    .filter(|&(a, b)| MeshTree::direct_pair(&bodies[a], &bodies[b]))
+                    .filter(|&(a, b)| tree_pair(&bodies[a], &bodies[b]))
                     .map(|(a, b)| (a.max(b), a.min(b))),
             );
             self.trial_tree = Some(tree);

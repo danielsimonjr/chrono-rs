@@ -82,9 +82,20 @@ fn expand(bounds: Aabb) -> Aabb {
 impl MeshTree {
     pub(crate) fn order_faces(body: &Body) -> usize {
         body.mesh.as_ref().map_or_else(
-            || usize::from(body.cuboid.is_some() || body.cylinder.is_some()),
+            || {
+                usize::from(
+                    body.cuboid.is_some()
+                        || body.cylinder.is_some()
+                        || body.capsule.is_some()
+                        || body.radius > 0.,
+                )
+            },
             |mesh| mesh.faces().len(),
         )
+    }
+
+    pub(super) fn rounded(body: &Body) -> bool {
+        body.capsule.is_some() || body.radius > 0.
     }
 
     pub(crate) fn direct_pair(a: &Body, b: &Body) -> bool {
@@ -102,13 +113,35 @@ impl MeshTree {
     }
 
     fn supported_scene(bodies: &[Body], filters: impl Iterator<Item = (u8, u16)>) -> bool {
-        bodies.len() >= 2
-            && bodies.iter().any(|body| body.mesh.is_some())
-            && (bodies.len() >= 3 || bodies.iter().all(|body| body.mesh.is_some()))
-            && bodies
+        // Spheres and capsules can share the tree when their only
+        // partners are meshes. Track accepted families in both directions
+        // without enumerating all pairs or depending on insertion order.
+        let mut all = [0u16; 16];
+        let mut rounded = [0u16; 16];
+        let mut meshes = 0;
+        for (body, (family, mask)) in bodies.iter().zip(filters) {
+            if family >= 16 || Self::order_faces(body) == 0 {
+                return false;
+            }
+            if body.mesh.is_some() {
+                meshes += 1;
+                continue;
+            }
+            let restricted = Self::rounded(body);
+            let prior = if restricted { &all } else { &rounded };
+            if prior
                 .iter()
-                .zip(filters)
-                .all(|(body, (family, _))| family < 16 && Self::order_faces(body) != 0)
+                .enumerate()
+                .any(|(id, accepted)| mask & (1 << id) != 0 && accepted & (1 << family) != 0)
+            {
+                return false;
+            }
+            all[family as usize] |= mask;
+            if restricted {
+                rounded[family as usize] |= mask;
+            }
+        }
+        meshes > 0 && (bodies.len() >= 3 || meshes == 2 || bodies.iter().any(Self::rounded))
     }
 
     pub(super) fn binding_rank(&self, id: usize) -> usize {
@@ -157,12 +190,7 @@ impl MeshTree {
             );
         }
         let (shape, frame) = b.primitive()?;
-        let rounding = if b.cuboid.is_some() {
-            b.mesh_box_margin
-        } else {
-            b.mesh_cylinder_margin
-        };
-        shape.scalar_proxy_bounds(frame, envelope, rounding as f32)
+        shape.scalar_proxy_bounds(frame, envelope, b.scalar_margin() as f32)
     }
 
     pub(crate) fn compatible(&self, bodies: &[Body]) -> bool {
@@ -633,6 +661,36 @@ mod tests {
         bodies[3] = Body::new(1., Vec3::ZERO).unwrap();
         bodies[3].radius = 1.;
         assert!(!MeshTree::supports(&bodies));
+    }
+
+    #[test]
+    fn rounded_tree_checks_both_masks_in_either_insertion_order() {
+        let [mesh, ..] = triangles([0.; 3]);
+        let mut sphere = Body::new(1., Vec3::ZERO).unwrap();
+        sphere.radius = 0.25;
+        sphere.family = 1;
+        sphere.mask = 1;
+        let capsule = Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap();
+        for other in [primitive(false), primitive(true), capsule, sphere.clone()] {
+            for reverse in [false, true] {
+                let mut bodies = [mesh.clone(), sphere.clone(), other.clone()];
+                bodies[2].family = 15;
+                bodies[2].mask = 1 | (1 << 1);
+                let sphere_id = if reverse {
+                    bodies.swap(1, 2);
+                    2
+                } else {
+                    1
+                };
+                assert!(MeshTree::supports(&bodies));
+                let saved = bodies.each_ref().map(|b| (b.family, b.mask));
+                bodies[sphere_id].mask |= 1 << 15;
+                assert!(!MeshTree::supports(&bodies));
+                assert!(MeshTree::supports_filters(&bodies, &saved));
+                bodies[3 - sphere_id].mask = 1;
+                assert!(MeshTree::supports(&bodies));
+            }
+        }
     }
 
     #[test]
