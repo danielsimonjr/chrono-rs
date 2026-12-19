@@ -1977,6 +1977,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [tube, pin, track] = data.slice(8);
             return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
+        if (data.length === 42) {
+            // Four longitudinal links. Joint pairs are upper/lower on each side.
+            return { ...axle, springs: data.slice(8, 10), shocks: data.slice(10, 12),
+                tube: data[12], trackbar: data[13], tierod: data[14], draglink: data[15], bellCrank: data[16],
+                knuckles: data.slice(17, 19), kingpins: data.slice(19, 21),
+                upper: data.slice(21, 23), lower: data.slice(23, 25),
+                universals: [data.slice(25, 27), data.slice(27, 29)],
+                balls: [data.slice(29, 31), data.slice(31, 33)], trackbarBalls: data.slice(33, 35),
+                tierodBall: data[35], tierodUniversal: data[36], draglinkBall: data[37],
+                draglinkUniversal: data[38], bellHinge: data[39], bellPlane: data[40], track: data[41] };
+        }
         if (data.length === 26 || data.length === 36) {
             const deDion = data[26] === 1;
             const steering = data[14] < 0 ? null : {
@@ -2044,15 +2055,19 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
             transmission, clutch: clutch < 0 ? null : clutch, coupling };
     }
-    function vehicleMotion(options, height = 0, rolling = false) {
+    function vehiclePose(options, height = 0) {
         check(options && typeof options === "object" && !Array.isArray(options));
         const { position = [0, 0, height], rotation = [1, 0, 0, 0], speed = 0 } = options;
         check(Number.isFinite(speed));
-        const { spin = Array(4).fill(rolling ? speed / 0.44 : 0) } = options;
+        return [...vector(position), ...vehicleRotation(rotation), speed];
+    }
+    function vehicleMotion(options, height = 0, rolling = false) {
+        const pose = vehiclePose(options, height);
+        const { spin = Array(4).fill(rolling ? pose[7] / 0.44 : 0) } = options;
         check(spin?.length === 4);
         const rates = Array.from(spin);
         check(rates.length === 4 && rates.every(Number.isFinite));
-        return [...vector(position), ...vehicleRotation(rotation), speed, ...rates];
+        return [...pose, ...rates];
     }
     function installHmmwv(options, full) {
         const install = full ? wasm.hmmwv_full_add : wasm.hmmwv_reduced_add;
@@ -2087,6 +2102,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             rigid: [wasm.rigid_axle_add, 11, false],
             leaf: [wasm.leaf_axle_add, 26, true],
             guided: [wasm.guided_axle_add, 36, true],
+            solid: [wasm.solid_axle_add, 42, true],
             three: [wasm.three_axle_add, 29, false],
             semi: [wasm.semi_axle_add, 17, false],
             reduced: [wasm.reduced_axle_add, 23, true],
@@ -2144,8 +2160,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         return driveline;
     }
     // Resolve each manifest filename against the supplied JSON texts, without any file I/O.
-    function installVehicle(manifestJson, parts, options, simple) {
-        const motion = vehicleMotion(options);
+    function installVehicle(manifestJson, parts, options, mode) {
+        const multi = mode === "multi";
+        const simple = mode === "simple";
+        const add = multi ? wasm.multi_axle_vehicle_add
+            : simple ? wasm.simple_vehicle_add : wasm.wheeled_with_brakes_add;
+        check(typeof add === "function");
+        const motion = multi ? vehiclePose(options) : vehicleMotion(options);
         const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
         check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
         const { tire, omitContact = false } = options;
@@ -2156,7 +2177,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             fields.push(name, text);
         }
         writeText(wasm, fields.join("\0"));
-        const add = simple ? wasm.simple_vehicle_add : wasm.wheeled_with_brakes_add;
+        if (multi) {
+            // Rust checks the exact length against the decoded axle count.
+            const { spin } = options;
+            if (spin !== undefined) check([4, 6, 8].includes(spin?.length));
+            writeVectors(wasm, wasm.mesh_values, spin ?? []);
+        }
         const data = Array.from(geometryResult(wasm, add(...motion, Number(omitContact))));
         counts.bodies = data[0];
         const wheelbase = data[1];
@@ -2169,25 +2195,37 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return data.slice(start, offset);
         }
         const record = () => take(data[offset++]);
-        const ids = record();
-        let steering, rearChassis;
-        if (ids.length === 25) {
-            // An articulated vehicle steers at the joint between its two chassis bodies.
-            const connector = rearChassisHandles(ids);
-            rearChassis = connector.chassis;
-            steering = { link: rearChassis.body, joint: connector.joint, actuator: connector.actuator };
-        } else {
-            steering = ids.length === 3 ? rackHandles(ids)
+        const [n, steeringCount] = multi ? take(2) : [2, 1];
+        let rearChassis;
+        const steering = Array.from({ length: steeringCount }, () => {
+            const ids = record();
+            if (ids.length === 25) {
+                // An articulated vehicle steers at the joint between its two chassis bodies.
+                const connector = rearChassisHandles(ids);
+                rearChassis = connector.chassis;
+                return { link: rearChassis.body, joint: connector.joint, actuator: connector.actuator };
+            }
+            return ids.length === 3 ? rackHandles(ids)
                 : ids.length === 7 ? rotaryHandles(ids) : pitmanHandles(ids);
-        }
-        const front = axleHandles(record());
-        const rear = axleHandles(record());
-        const wheels = take(4);
-        const brakes = Array.from({ length: 4 }, () => {
+        });
+        const steeringIndices = multi ? take(n).map(i => i < 0 ? null : i) : undefined;
+        const axles = Array.from({ length: n }, () => axleHandles(record()));
+        const wheels = take(2 * n);
+        const brakes = Array.from({ length: 2 * n }, () => {
             const [shaft, clutch, coupling] = take(3);
             return clutch < 0 ? shaft : { shaft, clutch, coupling };
         });
-        const bars = [antirollHandles(take(6)), antirollHandles(take(6))];
+        const bars = Array.from({ length: n }, () => antirollHandles(take(6)));
+        const outerPair = () => {
+            const pair = take(2);
+            return pair[0] < 0 ? null : pair;
+        };
+        if (multi) {
+            const outerWheels = Array.from({ length: n }, outerPair);
+            const driven = data.slice(offset);
+            const line = readDriveline();
+            return { chassis, steering, steeringIndices, axles, wheels, outerWheels, brakes, bars, line, wheelbase, driven };
+        }
         let line;
         if (simple) {
             refreshTrain();
@@ -2198,8 +2236,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // The one or two driven indices are followed by two outer wheel pairs only on duals.
         const hasDuals = data.length - offset > 2;
         const driven = take(data.length - offset - (hasDuals ? 4 : 0));
-        const outerWheels = hasDuals ? [take(2), take(2)].map(pair => pair[0] < 0 ? null : pair) : [null, null];
-        const vehicle = { chassis, steering, front, rear, wheels, outerWheels, brakes, bars, line, wheelbase, driven };
+        const outerWheels = hasDuals ? [outerPair(), outerPair()] : [null, null];
+        const vehicle = { chassis, steering: steering[0], front: axles[0], rear: axles[1],
+            wheels, outerWheels, brakes, bars, line, wheelbase, driven };
         if (rearChassis) vehicle.rearChassis = rearChassis;
         return vehicle;
     }
@@ -2244,6 +2283,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addGuidedAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "guided", steering);
         },
+        addSolidAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            return installAxle(chassis, json, location, spin, "solid", steering);
+        },
         addSemiTrailingArm(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
             return installAxle(chassis, json, location, spin, "semi");
         },
@@ -2266,10 +2308,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return installAxle(chassis, json, location, spin, "double", steering);
         },
         addWheeledVehicle(manifestJson, parts, options = {}) {
-            return installVehicle(manifestJson, parts, options, false);
+            return installVehicle(manifestJson, parts, options, "shaft");
+        },
+        addMultiAxleVehicle(manifestJson, parts, options = {}) {
+            return installVehicle(manifestJson, parts, options, "multi");
         },
         addSimpleVehicle(manifestJson, parts, options = {}) {
-            return installVehicle(manifestJson, parts, options, true);
+            return installVehicle(manifestJson, parts, options, "simple");
         },
         // Commands below 20 Nm in magnitude leave all four previous shaft loads in place.
         applySimpleTorque(line, torque) {

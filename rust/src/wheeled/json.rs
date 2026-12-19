@@ -1,13 +1,13 @@
-//! Two-axle WheeledVehicle manifests with front or articulated steering.
+//! WheeledVehicle manifests with steering links or articulated chassis.
 use super::{
-    AxleSpec, BrakePart, DualWheels, ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec,
-    SuspensionSpec, VehicleDefinition, VehicleSpec,
+    AxleSpec, BrakePart, DualWheels, MultiAxleSpec, ShaftVehicleSpec, SimpleVehicleSpec,
+    SteeringSpec, SuspensionSpec, VehicleDefinition, VehicleSpec,
 };
 use crate::{
     antiroll::AntirollBarSpec,
     axle::{
         DoubleSpec, GuidedSpec, LeafSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec,
-        SingleSpec, StrutSpec, ThreeLinkSpec,
+        SingleSpec, SolidSpec, StrutSpec, ThreeLinkSpec,
     },
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::{ChassisSpec, ConnectorSpec},
@@ -112,6 +112,7 @@ impl SuspensionSpec {
             ("Suspension", "MacPhersonStrut") => {
                 Self::Strut(Box::new(StrutSpec::from_object(&part)?))
             }
+            ("Suspension", "SolidAxle") => Self::Solid(Box::new(SolidSpec::from_object(&part)?)),
             ("Suspension", "SingleWishbone") => {
                 Self::Single(Box::new(SingleSpec::from_object(&part)?))
             }
@@ -135,15 +136,23 @@ impl SuspensionSpec {
     }
 }
 
+enum Mount {
+    Main(Option<usize>),
+    ArticulatedFront,
+    ArticulatedRear,
+}
+
 fn axle<B>(
     part: &Object,
     parts: &BTreeMap<&str, &str>,
-    front: bool,
-    articulated: bool,
+    mount: Mount,
     brake: fn(&str) -> Option<B>,
 ) -> Option<AxleSpec<B>> {
-    let steering_index = if front && !articulated { 0. } else { -1. };
-    let chassis_index = if !front && articulated { 0. } else { -1. };
+    let (steering_index, chassis_index) = match mount {
+        Mount::Main(link) => (link.map_or(-1., |i| i as f64), -1.),
+        Mount::ArticulatedFront => (-1., -1.),
+        Mount::ArticulatedRear => (-1., 0.),
+    };
     if !part.only_keys(&[
         "Chassis Index",
         "Subchassis Index",
@@ -169,11 +178,11 @@ fn axle<B>(
     }
     let input = |key| resolve(part, key, parts);
     let suspension = SuspensionSpec::from_json(input("Suspension Input File")?)?;
-    if articulated {
+    if !matches!(mount, Mount::Main(_)) {
         if !matches!(suspension, SuspensionSpec::Rigid(_)) {
             return None;
         }
-    } else if front
+    } else if steering_index >= 0.
         && match &suspension {
             SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_) => true,
             SuspensionSpec::Leaf(spec) => spec.steering.is_none(),
@@ -181,13 +190,16 @@ fn axle<B>(
             _ => false,
         }
     {
-        // A steered front axle requires a tie rod or drag link.
+        // A steered axle requires a tie rod or drag link.
         return None;
     }
     let bar = if part.contains("Antirollbar Input File") || part.contains("Antirollbar Location") {
         if matches!(
             suspension,
-            SuspensionSpec::Rigid(_) | SuspensionSpec::Leaf(_) | SuspensionSpec::Guided(_)
+            SuspensionSpec::Rigid(_)
+                | SuspensionSpec::Leaf(_)
+                | SuspensionSpec::Guided(_)
+                | SuspensionSpec::Solid(_)
         ) {
             return None;
         }
@@ -329,6 +341,117 @@ impl SimpleVehicleSpec {
     }
 }
 
+fn vehicle(
+    text: &str,
+    parts: &BTreeMap<&str, &str>,
+    omit_contact: bool,
+) -> Option<(Object, ChassisSpec)> {
+    let root = Object::parse_vehicle(text)?;
+    if root.part()? != ("Vehicle", "WheeledVehicle")
+        || !root.only_keys(&[
+            "Type",
+            "Template",
+            "Name",
+            "Chassis",
+            "Rear Chassis",
+            "Axles",
+            "Steering Subsystems",
+            "Driveline",
+            "Wheelbase",
+            "Minimum Turning Radius",
+            "Maximum Steering Angle (deg)",
+        ])
+    {
+        return None;
+    }
+    if root.number_or("Minimum Turning Radius", 1.)? <= 0. {
+        return None;
+    }
+    let base = root.object("Chassis")?;
+    let drive = root.object("Driveline")?;
+    if !base.only_keys(&["Input File"]) || !drive.only_keys(&["Input File", "Suspension Indexes"]) {
+        return None;
+    }
+    let chassis = chassis(base, parts, omit_contact)?;
+    chassis.driver?;
+    Some((root, chassis))
+}
+
+// Avoid truncating fractional indices or saturating negative values to zero.
+fn index(value: f64, count: usize) -> Option<usize> {
+    (0..count).find(|&i| value == i as f64)
+}
+
+fn driven_axles(drive: &Object, wheels: usize, count: usize) -> Option<Vec<usize>> {
+    let values = drive.numbers("Suspension Indexes")?;
+    if values.len() * 2 != wheels {
+        return None;
+    }
+    let indices = values
+        .iter()
+        .map(|&v| index(v, count))
+        .collect::<Option<Vec<_>>>()?;
+    indices.windows(2).all(|p| p[0] < p[1]).then_some(indices)
+}
+
+impl MultiAxleSpec {
+    /// Load two to four axles and their steering assignments from the supplied part catalog.
+    pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, false)
+    }
+
+    /// Explicitly omit chassis collision geometry while retaining tire contact.
+    pub fn from_json_without_contact(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, true)
+    }
+
+    fn parse(text: &str, parts: &BTreeMap<&str, &str>, omit_contact: bool) -> Option<Self> {
+        let (root, chassis) = vehicle(text, parts, omit_contact)?;
+        let entries = root.objects("Axles")?;
+        let mounts = root.objects("Steering Subsystems")?;
+        if root.contains("Rear Chassis")
+            || !(2..=4).contains(&entries.len())
+            || !(1..=entries.len()).contains(&mounts.len())
+            || root.number_or("Maximum Steering Angle (deg)", 1.)? <= 0.
+        {
+            return None;
+        }
+        let drive = root.object("Driveline")?;
+        let line = ShaftSpec::from_json(resolve(drive, "Input File", parts)?)?;
+        let driven = driven_axles(drive, line.wheel_count(), entries.len())?;
+        // Identical catalog entries can have different mounts and actuators.
+        let steering = mounts
+            .iter()
+            .map(|part| steering(part, parts))
+            .collect::<Option<Vec<_>>>()?;
+        let mut axles = Vec::with_capacity(entries.len());
+        let mut steering_indices = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let link = match entry.number_or("Steering Index", -1.)? {
+                -1. => None,
+                value => Some(index(value, steering.len())?),
+            };
+            axles.push(axle(entry, parts, Mount::Main(link), brake_part)?);
+            steering_indices.push(link);
+        }
+        let wheelbase = root.number_or(
+            "Wheelbase",
+            axles.first()?.location.x - axles.last()?.location.x,
+        )?;
+        let result = Self {
+            chassis,
+            steering,
+            steering_indices,
+            axles,
+            line,
+            driven,
+            tire: None,
+            wheelbase,
+        };
+        result.valid_layout().then_some(result)
+    }
+}
+
 enum LineKind {
     Shaft,
     Simple,
@@ -343,38 +466,10 @@ impl<D, B> VehicleDefinition<D, B> {
         driveline: fn(&str) -> Option<(D, usize)>,
         kind: LineKind,
     ) -> Option<Self> {
-        let root = Object::parse_vehicle(text)?;
-        if root.part()? != ("Vehicle", "WheeledVehicle")
-            || !root.only_keys(&[
-                "Type",
-                "Template",
-                "Name",
-                "Chassis",
-                "Rear Chassis",
-                "Axles",
-                "Steering Subsystems",
-                "Driveline",
-                "Wheelbase",
-                "Minimum Turning Radius",
-                "Maximum Steering Angle (deg)",
-            ])
-        {
-            return None;
-        }
+        let (root, chassis) = vehicle(text, parts, omit_contact)?;
+        let drive = root.object("Driveline")?;
         let articulated = root.contains("Rear Chassis");
         let simple = matches!(kind, LineKind::Simple);
-        if root.number_or("Minimum Turning Radius", 1.)? <= 0. {
-            return None;
-        }
-        let base = root.object("Chassis")?;
-        let drive = root.object("Driveline")?;
-        if !base.only_keys(&["Input File"])
-            || !drive.only_keys(&["Input File", "Suspension Indexes"])
-        {
-            return None;
-        }
-        let chassis = chassis(base, parts, omit_contact)?;
-        chassis.driver?;
         let (steering, mount) = if articulated {
             // The connector, not a steering subsystem, defines the yaw limit.
             if simple || root.number_or("Maximum Steering Angle (deg)", 0.)? != 0. {
@@ -393,9 +488,14 @@ impl<D, B> VehicleDefinition<D, B> {
         let [front, rear] = root.objects("Axles")? else {
             return None;
         };
+        let (front_mount, rear_mount) = if articulated {
+            (Mount::ArticulatedFront, Mount::ArticulatedRear)
+        } else {
+            (Mount::Main(Some(0)), Mount::Main(None))
+        };
         let axles = [
-            axle(front, parts, true, articulated, brake)?,
-            axle(rear, parts, false, articulated, brake)?,
+            axle(front, parts, front_mount, brake)?,
+            axle(rear, parts, rear_mount, brake)?,
         ];
         // Compare suspension mounts in the main chassis frame at zero yaw.
         let rear_origin = match &steering {
@@ -423,12 +523,7 @@ impl<D, B> VehicleDefinition<D, B> {
             local
         };
         let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
-        let driven = match (wheels, drive.numbers("Suspension Indexes")?) {
-            (2, [0.]) => vec![0],
-            (2, [1.]) => vec![1],
-            (4, [0., 1.]) => vec![0, 1],
-            _ => return None,
-        };
+        let driven = driven_axles(drive, wheels, axles.len())?;
         Some(Self {
             chassis,
             steering,

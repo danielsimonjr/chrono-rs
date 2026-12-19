@@ -8,7 +8,7 @@ use super::{
 use crate::{
     axle::{
         AxleGuidance, GuidedAxle, GuidedSpec, LeafAxle, LeafSpec, ReducedAxle, ReducedSpec,
-        RigidAxle, RigidAxleSpec,
+        RigidAxle, RigidAxleSpec, SolidAxle, SolidSpec,
     },
     joints::{Joint, Mode},
     math::Vec3,
@@ -187,6 +187,87 @@ pub(super) fn write_guided(data: &mut Vec<f64>, axle: GuidedAxle) {
             data.push(-1.);
         }
     }
+}
+
+/// Install a solid axle with a bell crank and track bar from INPUT JSON.
+#[no_mangle]
+pub extern "C" fn solid_axle_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> usize {
+    super::independent::install(
+        SOLID_SIZE,
+        steering,
+        SolidSpec::from_json,
+        |spec, world, train, couplings, link| {
+            spec.install(
+                world,
+                train,
+                couplings,
+                chassis,
+                Vec3::new(x, y, z),
+                [left, right],
+                link,
+            )
+        },
+        write_solid,
+    )
+}
+
+pub(super) const SOLID_SIZE: usize = 42;
+
+/// Both installations use the same left/right pairs and joint ordering.
+pub(super) fn write_solid(data: &mut Vec<f64>, axle: SolidAxle) {
+    for pair in [
+        axle.spindles,
+        axle.hubs,
+        axle.shafts,
+        axle.couplings,
+        axle.springs,
+        axle.shocks,
+    ] {
+        data.extend(pair.map(|id| id as f64));
+    }
+    data.extend(
+        [
+            axle.tube,
+            axle.trackbar,
+            axle.tierod,
+            axle.draglink,
+            axle.bell_crank,
+        ]
+        .map(|id| id as f64),
+    );
+    for pair in [
+        axle.knuckles,
+        axle.kingpins,
+        axle.upper,
+        axle.lower,
+        axle.universals[0],
+        axle.universals[1],
+        axle.balls[0],
+        axle.balls[1],
+        axle.trackbar_balls,
+    ] {
+        data.extend(pair.map(|id| id as f64));
+    }
+    data.extend(
+        [
+            axle.tierod_ball,
+            axle.tierod_universal,
+            axle.draglink_ball,
+            axle.draglink_universal,
+            axle.bell_hinge,
+            axle.bell_plane,
+        ]
+        .map(|id| id as f64),
+    );
+    data.push(axle.track);
 }
 
 /// Install a reduced suspension. A steering body of -1 attaches the tie rods

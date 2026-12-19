@@ -1,7 +1,7 @@
 //! Assemble a wheeled vehicle from a manifest and an in-memory part catalog.
 use super::{
     antiroll::write_bar,
-    axle::{write_guided, write_leaf, write_reduced, write_rigid},
+    axle::{write_guided, write_leaf, write_reduced, write_rigid, write_solid, SOLID_SIZE},
     chassis::write_chassis,
     coupled::COUPLINGS,
     double::write_double,
@@ -15,6 +15,8 @@ use super::{
     WORLD,
 };
 use crate::{
+    antiroll::AntirollBar,
+    chassis::Chassis,
     coupled::Couplings,
     driveline::ShaftDriveline,
     math::{Frame, Quat, Vec3},
@@ -23,18 +25,18 @@ use crate::{
     shaft::checkpoint::Train,
     wheel::FialaTire,
     wheeled::{
-        Axle, ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec, Steering, VehicleAssembly,
-        VehicleDefinition, VehicleSpec, WheelBrake,
+        Axle, MultiAxleSpec, ShaftVehicleSpec, SimpleDrive, SimpleVehicleSpec, Steering,
+        VehicleAssembly, VehicleSpec, WheelBrake,
     },
 };
 use std::collections::BTreeMap;
 
 // NUL-separated UTF-8 fields: manifest, optional tire, then filename/JSON pairs.
-fn parse<D, B>(
+fn parse<S>(
     omit_contact: u32,
-    from_json: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<VehicleDefinition<D, B>>,
-    without_contact: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<VehicleDefinition<D, B>>,
-) -> Option<VehicleDefinition<D, B>> {
+    from_json: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<S>,
+    without_contact: impl FnOnce(&str, &BTreeMap<&str, &str>) -> Option<S>,
+) -> Option<(S, Option<FialaTire>)> {
     if omit_contact > 1 {
         return None;
     }
@@ -49,15 +51,17 @@ fn parse<D, B>(
                 return None;
             }
         }
-        let mut spec = if omit_contact == 1 {
+        let spec = if omit_contact == 1 {
             without_contact(manifest, &parts)?
         } else {
             from_json(manifest, &parts)?
         };
-        if !tire.is_empty() {
-            spec.tire = Some(FialaTire::from_json(tire)?);
-        }
-        Some(spec)
+        let tire = if tire.is_empty() {
+            None
+        } else {
+            Some(FialaTire::from_json(tire)?)
+        };
+        Some((spec, tire))
     })
 }
 
@@ -72,6 +76,7 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
         Axle::Leaf(axle) => write_leaf(data, *axle),
         Axle::Rigid(axle) => write_rigid(data, axle),
         Axle::Semi(axle) => write_semi(data, *axle),
+        Axle::Solid(axle) => write_solid(data, *axle),
         Axle::Single(axle) => write_single(data, *axle),
         Axle::Three(axle) => write_three(data, *axle),
         Axle::Strut(axle) => write_strut(data, *axle),
@@ -85,22 +90,52 @@ fn write_steering(data: &mut Vec<f64>, ids: &[usize]) {
     data.extend(ids.iter().map(|&id| id as f64));
 }
 
-// Body count, wheelbase, chassis, prefixed steering and axle records,
-// four wheels, two optional bars, up to two driven axle indices and
-// optional outer wheel handles for both axles. The largest axle record
-// is a double wishbone (39 values), followed by a guided axle (36).
-const COMMON: usize = 2 + 23 + (1 + 25) + 2 * (1 + 39) + 4 + 2 * 6 + 2 + 4;
+fn write_steering_system(data: &mut Vec<f64>, steering: Steering, rear: Option<Chassis>) {
+    match steering {
+        Steering::Rack(rack) => write_steering(data, &rack_ids(rack)),
+        Steering::Pitman(pitman) => write_steering(data, &pitman_ids(pitman)),
+        Steering::Rotary(arm) => {
+            // A reserved slot distinguishes the rotary record from six Pitman IDs.
+            data.push(7.);
+            data.extend(rotary_values(arm));
+            data.push(0.);
+        }
+        Steering::Articulated {
+            joint, actuator, ..
+        } => {
+            data.push(25.);
+            write_chassis(data, rear.expect("articulated rear chassis"));
+            data.extend([joint as f64, actuator as f64]);
+        }
+    }
+}
 
-fn install<L, B>(
-    extra: usize,
-    build: impl FnOnce(&mut System, &mut Train, &mut Couplings) -> Option<VehicleAssembly<L, B>>,
-    write_brake: impl Fn(&mut Vec<f64>, B),
-    write_line: impl FnOnce(&mut Vec<f64>, L),
+fn write_bars(data: &mut Vec<f64>, bars: impl IntoIterator<Item = Option<AntirollBar>>) {
+    for bar in bars {
+        if let Some(bar) = bar {
+            write_bar(data, bar);
+        } else {
+            data.extend([-1.; 6]);
+        }
+    }
+}
+
+fn write_outer(data: &mut Vec<f64>, wheels: impl IntoIterator<Item = Option<[usize; 2]>>) {
+    for pair in wheels {
+        data.extend(pair.map_or([-1.; 2], |ids| ids.map(|id| id as f64)));
+    }
+}
+
+// Reserve the largest record before the world can be changed. Both vehicle
+// APIs publish the final body count and use the same coupled installation.
+fn assemble<V>(
+    capacity: usize,
+    build: impl FnOnce(&mut System, &mut Train, &mut Couplings) -> Option<V>,
+    write: impl FnOnce(&mut Vec<f64>, V),
 ) -> usize {
     DATA.with_borrow_mut(|data| {
-        // Reserve the largest record before the world can be changed.
         data.clear();
-        if data.try_reserve_exact(COMMON + extra).is_err() {
+        if data.try_reserve_exact(capacity).is_err() {
             return 0;
         }
         let result = WORLD.with_borrow_mut(|world| {
@@ -112,51 +147,41 @@ fn install<L, B>(
         let Some((vehicle, count)) = result else {
             return 0;
         };
-        data.extend([count as f64, vehicle.wheelbase]);
+        data.push(count as f64);
+        write(data, vehicle);
+        debug_assert!(data.len() <= capacity);
+        data.len()
+    })
+}
+
+// The longest axle record has 42 values plus its length prefix.
+const MAX_AXLE: usize = 1 + SOLID_SIZE;
+const HEADER: usize = 2 + 23; // body count, wheelbase and chassis
+const COMMON: usize = HEADER + (1 + 25) + 2 * MAX_AXLE + 4 + 2 * 6 + 2 + 4;
+
+fn install<L, B>(
+    extra: usize,
+    build: impl FnOnce(&mut System, &mut Train, &mut Couplings) -> Option<VehicleAssembly<L, B>>,
+    write_brake: impl Fn(&mut Vec<f64>, B),
+    write_line: impl FnOnce(&mut Vec<f64>, L),
+) -> usize {
+    assemble(COMMON + extra, build, |data, vehicle| {
+        data.push(vehicle.wheelbase);
         write_chassis(data, vehicle.chassis);
-        match vehicle.steering {
-            Steering::Rack(rack) => write_steering(data, &rack_ids(rack)),
-            Steering::Pitman(pitman) => write_steering(data, &pitman_ids(pitman)),
-            Steering::Rotary(arm) => {
-                // A reserved slot distinguishes the rotary record from six Pitman IDs.
-                data.push(7.);
-                data.extend(rotary_values(arm));
-                data.push(0.);
-            }
-            Steering::Articulated {
-                joint, actuator, ..
-            } => {
-                data.push(25.);
-                write_chassis(
-                    data,
-                    vehicle.rear_chassis.expect("articulated rear chassis"),
-                );
-                data.extend([joint as f64, actuator as f64]);
-            }
-        }
+        write_steering_system(data, vehicle.steering, vehicle.rear_chassis);
         write_axle(data, vehicle.front);
         write_axle(data, vehicle.rear);
         data.extend(vehicle.wheels.map(|id| id as f64));
         for brake in vehicle.brakes {
             write_brake(data, brake);
         }
-        for bar in vehicle.bars {
-            if let Some(bar) = bar {
-                write_bar(data, bar);
-            } else {
-                data.extend([-1.; 6]);
-            }
-        }
+        write_bars(data, vehicle.bars);
         write_line(data, vehicle.line);
         data.extend(vehicle.driven.into_iter().map(|id| id as f64));
         // Keep the original one- or two-index tail on single-wheel vehicles.
         if vehicle.outer_wheels.iter().any(Option::is_some) {
-            for pair in vehicle.outer_wheels {
-                data.extend(pair.map_or([-1.; 2], |ids| ids.map(|id| id as f64)));
-            }
+            write_outer(data, vehicle.outer_wheels);
         }
-        debug_assert!(data.len() <= COMMON + extra);
-        data.len()
     })
 }
 
@@ -193,13 +218,14 @@ pub extern "C" fn wheeled_add(
     rr: f64,
     omit_contact: u32,
 ) -> usize {
-    let Some(spec) = parse(
+    let Some((mut spec, tire)) = parse(
         omit_contact,
         VehicleSpec::from_json,
         VehicleSpec::from_json_without_contact,
     ) else {
         return 0;
     };
+    spec.tire = tire;
     let frame = Frame {
         position: Vec3::new(x, y, z),
         rotation: Quat::new(qw, qx, qy, qz),
@@ -232,13 +258,14 @@ pub extern "C" fn wheeled_with_brakes_add(
     rr: f64,
     omit_contact: u32,
 ) -> usize {
-    let Some(spec) = parse(
+    let Some((mut spec, tire)) = parse(
         omit_contact,
         ShaftVehicleSpec::from_json,
         ShaftVehicleSpec::from_json_without_contact,
     ) else {
         return 0;
     };
+    spec.tire = tire;
     let frame = Frame {
         position: Vec3::new(x, y, z),
         rotation: Quat::new(qw, qx, qy, qz),
@@ -250,6 +277,89 @@ pub extern "C" fn wheeled_with_brakes_add(
         },
         write_brake,
         save_driveline,
+    )
+}
+
+/// Two to four axles. INPUT holds the manifest and parts as in wheeled_add.
+/// DATA initially holds 2*N wheel speeds in axle order, or an empty array
+/// for zero initial spin. On success the common header is followed by axle
+/// and steering counts, steering records, steering indices (-1 for none),
+/// axle records, wheel pairs, brake triples, bar records, outer wheel pairs
+/// and the remaining driven indices. Read the shaft handles via driveline_id.
+#[no_mangle]
+pub extern "C" fn multi_axle_vehicle_add(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    omit_contact: u32,
+) -> usize {
+    let Some((mut spec, tire)) = parse(
+        omit_contact,
+        MultiAxleSpec::from_json,
+        MultiAxleSpec::from_json_without_contact,
+    ) else {
+        return 0;
+    };
+    spec.tire = tire;
+    let n = spec.axles.len();
+    if !(2..=4).contains(&n) {
+        return 0;
+    }
+    let mut rates = [0.; 8];
+    let spin = &mut rates[..2 * n];
+    let valid = DATA.with_borrow(|input| {
+        if input.is_empty() {
+            return true;
+        }
+        if input.len() != spin.len() || !input.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        spin.copy_from_slice(input);
+        true
+    });
+    if !valid {
+        return 0;
+    }
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    // At most one steering record (up to seven values plus length)
+    // per axle. Each axle also reserves two brake triples and a bar.
+    const PER_AXLE: usize = (1 + 7) + 1 + MAX_AXLE + 2 + 2 * 3 + 6 + 2 + 1;
+    assemble(
+        HEADER + 2 + n * PER_AXLE,
+        |world, train, couplings| spec.install(world, train, couplings, frame, speed, spin),
+        |data, vehicle| {
+            data.push(vehicle.wheelbase);
+            write_chassis(data, vehicle.chassis);
+            data.extend([n as f64, vehicle.steering.len() as f64]);
+            for steering in vehicle.steering {
+                write_steering_system(data, steering, None);
+            }
+            data.extend(
+                vehicle
+                    .steering_indices
+                    .into_iter()
+                    .map(|index| index.map_or(-1., |id| id as f64)),
+            );
+            for axle in vehicle.axles {
+                write_axle(data, axle);
+            }
+            data.extend(vehicle.wheels.into_iter().map(|id| id as f64));
+            for brake in vehicle.brakes {
+                write_brake(data, brake);
+            }
+            write_bars(data, vehicle.bars);
+            write_outer(data, vehicle.outer_wheels);
+            data.extend(vehicle.driven.into_iter().map(|id| id as f64));
+            save_ids(Some(vehicle.line));
+        },
     )
 }
 
@@ -271,13 +381,14 @@ pub extern "C" fn simple_vehicle_add(
     rr: f64,
     omit_contact: u32,
 ) -> usize {
-    let Some(spec) = parse(
+    let Some((mut spec, tire)) = parse(
         omit_contact,
         SimpleVehicleSpec::from_json,
         SimpleVehicleSpec::from_json_without_contact,
     ) else {
         return 0;
     };
+    spec.tire = tire;
     let frame = Frame {
         position: Vec3::new(x, y, z),
         rotation: Quat::new(qw, qx, qy, qz),

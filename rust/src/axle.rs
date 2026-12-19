@@ -23,6 +23,8 @@ mod multi;
 pub use multi::{MultiLinkAxle, MultiLinkRod, MultiLinkSpec};
 mod single;
 pub use single::{SingleArm, SingleAxle, SingleSpec};
+mod solid;
+pub use solid::{SolidAxle, SolidLink, SolidSpec};
 mod strut;
 pub use strut::{StrutAxle, StrutBody, StrutElement, StrutSpec};
 mod semi;

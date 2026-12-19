@@ -4,8 +4,12 @@ use crate::linear::LinearError;
 pub(crate) const MAX_DOF: usize = 256;
 
 pub(crate) fn validate(matrix: &[f64]) -> Result<usize, LinearError> {
+    validate_with_limit(matrix, MAX_DOF)
+}
+
+fn validate_with_limit(matrix: &[f64], limit: usize) -> Result<usize, LinearError> {
     let n = matrix.len().isqrt();
-    if n == 0 || n > MAX_DOF || n * n != matrix.len() || matrix.iter().any(|x| !x.is_finite()) {
+    if n == 0 || n > limit || n * n != matrix.len() || matrix.iter().any(|x| !x.is_finite()) {
         return Err(LinearError::InvalidInput);
     }
     let scale = matrix.iter().fold(0_f64, |s, x| s.max(x.abs()));
@@ -27,7 +31,11 @@ pub(crate) struct Cholesky {
 
 impl Cholesky {
     pub(crate) fn new(matrix: &[f64]) -> Result<Self, LinearError> {
-        let n = validate(matrix)?;
+        Self::with_limit(matrix, MAX_DOF)
+    }
+
+    pub(crate) fn with_limit(matrix: &[f64], limit: usize) -> Result<Self, LinearError> {
+        let n = validate_with_limit(matrix, limit)?;
         let mut l = vec![0.; n * n];
         for i in 0..n {
             for j in 0..=i {

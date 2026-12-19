@@ -2,7 +2,12 @@
 //! Start with the projected impulses and update which rows are at a bound.
 //! Free rows enforce equality, including compliance on the Schur diagonal.
 use super::{initialize, Constraint};
-use crate::dense::{Cholesky, MAX_DOF};
+use crate::dense::Cholesky;
+
+// Four solid axles alone contribute 296 rows, before steering and
+// driveline constraints. Bound each dense f64 matrix to 2 MiB without
+// changing the coordinate limit used by modal and structural models.
+const MAX_ROWS: usize = 512;
 
 /// Correct the active set, leaving every impulse untouched on failure.
 /// Only independent scalar bounds are supported, never Coulomb triples.
@@ -12,7 +17,7 @@ pub(crate) fn refine(
     constraints: &mut [Constraint],
     tolerance: f64,
 ) -> Option<Vec<f64>> {
-    if constraints.len() > MAX_DOF || !tolerance.is_finite() || tolerance < 0. {
+    if constraints.len() > MAX_ROWS || !tolerance.is_finite() || tolerance < 0. {
         return None;
     }
     let initial = initialize(inverse, free, constraints, true).ok()?;
@@ -141,7 +146,7 @@ fn free_step(
 
 fn correction(matrix: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
     let n = rhs.len();
-    if let Ok(factor) = Cholesky::new(matrix) {
+    if let Ok(factor) = Cholesky::with_limit(matrix, MAX_ROWS) {
         // Reject tiny pivots that could yield large cancelling reactions.
         if (0..n).all(|i| factor.lower()[i * n + i].powi(2) > n as f64 * f64::EPSILON) {
             return factor.solve(rhs).ok();
@@ -164,6 +169,25 @@ fn correction(matrix: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_joint_systems_have_a_separate_bounded_correction_budget() {
+        let n = crate::dense::MAX_DOF + 1;
+        let mut rows: Vec<_> = (0..n)
+            .map(|i| Constraint::bilateral(vec![(i, 1.)], -1.))
+            .collect();
+        let v = refine(&vec![1.; n], &vec![0.; n], &mut rows, 1e-12).unwrap();
+        assert_eq!(v, vec![1.; n]);
+        assert_eq!(
+            crate::dense::validate(&vec![0.; n * n]),
+            Err(crate::linear::LinearError::InvalidInput)
+        );
+
+        let mut oversized = vec![Constraint::bounded(vec![(0, 1.)], 0., 0., 0.); MAX_ROWS + 1];
+        oversized[0].lambda = 1.;
+        assert!(refine(&[1.], &[0.], &mut oversized, 1e-12).is_none());
+        assert_eq!(oversized[0].lambda, 1.);
+    }
 
     #[test]
     fn scaled_rows_compliance_and_prescribed_impulses() {

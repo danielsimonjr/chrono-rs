@@ -1,4 +1,4 @@
-//! Assemble two-axle vehicles from Chrono WheeledVehicle manifests.
+//! Assemble vehicles from Chrono WheeledVehicle manifests.
 //!
 //! Callers provide the parts by their exact names. The library never opens
 //! paths from a manifest. The tire and powertrain are chosen separately.
@@ -7,7 +7,8 @@ use crate::{
     axle::{
         DoubleAxle, DoubleSpec, GuidedAxle, GuidedSpec, LeafAxle, LeafSpec, MultiLinkAxle,
         MultiLinkSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec, SemiAxle, SemiSpec,
-        SingleAxle, SingleSpec, StrutAxle, StrutSpec, ThreeLinkAxle, ThreeLinkSpec,
+        SingleAxle, SingleSpec, SolidAxle, SolidSpec, StrutAxle, StrutSpec, ThreeLinkAxle,
+        ThreeLinkSpec,
     },
     brake::{BrakeSpec, ShaftBrake, SimpleBrakeSpec},
     chassis::{Chassis, ChassisSpec, ConnectorSpec},
@@ -23,7 +24,9 @@ use crate::{
 
 mod json;
 mod simple;
+mod tandem;
 pub use simple::SimpleDrive;
+pub use tandem::{MultiAxleSpec, MultiAxleVehicle};
 
 /// Wheel brake configuration for a shaft or analytical driveline.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,6 +74,7 @@ pub enum SuspensionSpec {
     Guided(Box<GuidedSpec>),
     Reduced(Box<ReducedSpec>),
     Double(Box<DoubleSpec>),
+    Solid(Box<SolidSpec>),
     Strut(Box<StrutSpec>),
     Single(Box<SingleSpec>),
     Multi(Box<MultiLinkSpec>),
@@ -159,6 +163,7 @@ pub enum Axle {
     Guided(Box<GuidedAxle>),
     Reduced(Box<ReducedAxle>),
     Double(Box<DoubleAxle>),
+    Solid(Box<SolidAxle>),
     Strut(Box<StrutAxle>),
     Single(Box<SingleAxle>),
     Multi(Box<MultiLinkAxle>),
@@ -170,7 +175,7 @@ impl Axle {
     /// Left and right bodies used by ChSuspension::GetAntirollBody.
     pub fn antiroll_supports(&self) -> Option<[usize; 2]> {
         match self {
-            Self::Rigid(_) | Self::Leaf(_) | Self::Guided(_) => None,
+            Self::Rigid(_) | Self::Leaf(_) | Self::Guided(_) | Self::Solid(_) => None,
             Self::Reduced(a) => Some(a.uprights),
             Self::Double(a) => Some(a.lower),
             Self::Strut(a) => Some(a.lower),
@@ -189,6 +194,7 @@ impl Axle {
             Self::Reduced(a) => a.spindles,
             Self::Double(a) => a.spindles,
             Self::Strut(a) => a.spindles,
+            Self::Solid(a) => a.spindles,
             Self::Single(a) => a.spindles,
             Self::Multi(a) => a.spindles,
             Self::Three(a) => a.spindles,
@@ -204,6 +210,7 @@ impl Axle {
             Self::Reduced(a) => a.hubs,
             Self::Double(a) => a.hubs,
             Self::Strut(a) => a.hubs,
+            Self::Solid(a) => a.hubs,
             Self::Single(a) => a.hubs,
             Self::Multi(a) => a.hubs,
             Self::Three(a) => a.hubs,
@@ -219,6 +226,7 @@ impl Axle {
             Self::Reduced(a) => a.shafts,
             Self::Double(a) => a.shafts,
             Self::Strut(a) => a.shafts,
+            Self::Solid(a) => a.shafts,
             Self::Single(a) => a.shafts,
             Self::Multi(a) => a.shafts,
             Self::Three(a) => a.shafts,
@@ -337,22 +345,8 @@ impl<D> VehicleDefinition<D, BrakePart> {
     ) -> Option<[WheelBrake; 4]> {
         let mut brakes = [WheelBrake::Hub(0); 4];
         for (i, axle) in axles.into_iter().enumerate() {
-            for (j, part) in self.axles[i].brakes.iter().enumerate() {
-                brakes[2 * i + j] = match part {
-                    BrakePart::Hub(b) if !b.tracked => {
-                        WheelBrake::Hub(b.install(scene, axle.hubs()[j], false)?)
-                    }
-                    // These suspensions use ChBrakeShafts' chassis fallback.
-                    BrakePart::Shaft(b) if !b.tracked => WheelBrake::Shaft(b.install(
-                        scene,
-                        shafts,
-                        links,
-                        supports[i],
-                        axle.shafts()[j],
-                    )?),
-                    _ => return None,
-                };
-            }
+            let pair = self.axles[i].install_brake_pair(scene, shafts, links, supports[i], axle)?;
+            brakes[2 * i..2 * i + 2].copy_from_slice(&pair);
         }
         Some(brakes)
     }
@@ -443,8 +437,6 @@ impl<D, B> VehicleDefinition<D, B> {
     ) -> Option<T> {
         if !self.wheelbase.is_finite()
             || self.chassis.driver.is_none()
-            || !self.mount.rotation.is_finite()
-            || self.mount.rotation.norm() < f64::MIN_POSITIVE
             || !spin.iter().all(|v| v.is_finite())
         {
             return None;
@@ -459,12 +451,8 @@ impl<D, B> VehicleDefinition<D, B> {
             return None;
         }
         let body = chassis.body;
-        let mount = chassis.reference * Frame::new(self.mount.position, self.mount.rotation);
         let mut rear_chassis = None;
         let steering = match &self.steering {
-            SteeringSpec::Rack(s) => Steering::Rack(s.install(&mut scene, body, mount)?),
-            SteeringSpec::Rotary(s) => Steering::Rotary(s.install(&mut scene, body, mount)?),
-            SteeringSpec::Pitman(s) => Steering::Pitman(s.install(&mut scene, body, mount)?),
             SteeringSpec::Articulated { rear, connector } => {
                 if self.mount != Frame::IDENTITY
                     || self.axles.iter().any(|a| {
@@ -484,112 +472,25 @@ impl<D, B> VehicleDefinition<D, B> {
                     actuator: attached.actuator?,
                 }
             }
-        };
-        let mut install_axle = |index: usize, rates, link: Option<usize>| {
-            let spec = &self.axles[index];
-            let support = if index == 0 {
-                chassis
-            } else {
-                rear_chassis.unwrap_or(chassis)
-            };
-            let body = support.body;
-            let origin = support.reference.transform_point(spec.location);
-            Some(match &spec.suspension {
-                SuspensionSpec::Three(s) if index == 1 => Axle::Three(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                )?)),
-                SuspensionSpec::Semi(s) if index == 1 => Axle::Semi(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                )?)),
-                SuspensionSpec::Rigid(s) if link.is_none() => Axle::Rigid(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                )?),
-                SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_) => {
-                    return None
-                }
-                SuspensionSpec::Reduced(s) => Axle::Reduced(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                    link,
-                )?)),
-                SuspensionSpec::Double(s) => Axle::Double(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                    link,
-                )?)),
-                SuspensionSpec::Strut(s) => Axle::Strut(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                    link,
-                )?)),
-                SuspensionSpec::Single(s) => Axle::Single(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                    link,
-                )?)),
-                SuspensionSpec::Leaf(s) => Axle::Leaf(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                    link,
-                )?)),
-                SuspensionSpec::Guided(s) => Axle::Guided(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                    link,
-                )?)),
-                SuspensionSpec::Multi(s) => Axle::Multi(Box::new(s.install(
-                    &mut scene,
-                    &mut shafts,
-                    &mut links,
-                    body,
-                    origin,
-                    rates,
-                    link,
-                )?)),
-            })
+            other => other.install_link(&mut scene, chassis, self.mount)?,
         };
         let tie_rod = rear_chassis.is_none().then_some(steering.link());
-        let front = install_axle(0, [spin[0], spin[1]], tie_rod)?;
-        let rear = install_axle(1, [spin[2], spin[3]], None)?;
+        let front = self.axles[0].install_suspension(
+            &mut scene,
+            &mut shafts,
+            &mut links,
+            chassis,
+            [spin[0], spin[1]],
+            tie_rod,
+        )?;
+        let rear = self.axles[1].install_suspension(
+            &mut scene,
+            &mut shafts,
+            &mut links,
+            rear_chassis.unwrap_or(chassis),
+            [spin[2], spin[3]],
+            None,
+        )?;
         let axles = [&front, &rear];
         let supports = [body, rear_chassis.unwrap_or(chassis).body];
         let (line, brakes) = drive(&mut scene, &mut shafts, &mut links, supports, axles)?;
@@ -598,34 +499,10 @@ impl<D, B> VehicleDefinition<D, B> {
         let mut bars = [None; 2];
         for (i, axle) in axles.into_iter().enumerate() {
             let parts = &self.axles[i];
-            if let Some((bar, location)) = parts.bar {
-                bars[i] = Some(bar.install(
-                    &mut scene,
-                    body,
-                    axle.antiroll_supports()?,
-                    chassis.reference.transform_point(location),
-                )?);
-            }
-            // ChAxle installs the inside pair first. Right-side offsets
-            // have the opposite sign in the spindle's local Y direction.
-            let [left, right] = axle.spindles();
-            let mut pair = |[l, r]: [WheelSpec; 2], [lo, ro]: [f64; 2]| {
-                Some([
-                    scene.add_wheel(left, l, lo, self.tire.clone())?,
-                    scene.add_wheel(right, r, ro, self.tire.clone())?,
-                ])
-            };
-            let inner = if let Some(dual) = parts.dual {
-                let half = 0.5 * dual.separation;
-                if !half.is_finite() || half <= 0. {
-                    return None;
-                }
-                let inside = pair(parts.wheels, [-half, half])?;
-                outer_wheels[i] = Some(pair(dual.outer, [half, -half])?);
-                inside
-            } else {
-                pair(parts.wheels, [0.; 2])?
-            };
+            let MountedWheels { bar, inner, outer } =
+                parts.install_wheels(&mut scene, chassis, axle, self.tire.as_ref())?;
+            bars[i] = bar;
+            outer_wheels[i] = outer;
             wheels[2 * i..2 * i + 2].copy_from_slice(&inner);
         }
         let vehicle = VehicleAssembly {
@@ -647,5 +524,151 @@ impl<D, B> VehicleDefinition<D, B> {
         *train = shafts;
         *couplings = links;
         Some(result)
+    }
+}
+
+impl SteeringSpec {
+    fn install_link(&self, scene: &mut System, chassis: Chassis, mount: Frame) -> Option<Steering> {
+        if !mount.rotation.is_finite() || mount.rotation.norm() < f64::MIN_POSITIVE {
+            return None;
+        }
+        let mount = chassis.reference * Frame::new(mount.position, mount.rotation);
+        let body = chassis.body;
+        Some(match self {
+            Self::Rack(s) => Steering::Rack(s.install(scene, body, mount)?),
+            Self::Rotary(s) => Steering::Rotary(s.install(scene, body, mount)?),
+            Self::Pitman(s) => Steering::Pitman(s.install(scene, body, mount)?),
+            Self::Articulated { .. } => return None,
+        })
+    }
+}
+
+impl AxleSpec<BrakePart> {
+    fn install_brake_pair(
+        &self,
+        scene: &mut System,
+        shafts: &mut Train,
+        links: &mut Couplings,
+        support: usize,
+        axle: &Axle,
+    ) -> Option<[WheelBrake; 2]> {
+        let mut brakes = [WheelBrake::Hub(0); 2];
+        for (j, part) in self.brakes.iter().enumerate() {
+            brakes[j] = match part {
+                BrakePart::Hub(b) if !b.tracked => {
+                    WheelBrake::Hub(b.install(scene, axle.hubs()[j], false)?)
+                }
+                // These suspensions use ChBrakeShafts' chassis fallback.
+                BrakePart::Shaft(b) if !b.tracked => {
+                    WheelBrake::Shaft(b.install(scene, shafts, links, support, axle.shafts()[j])?)
+                }
+                _ => return None,
+            };
+        }
+        Some(brakes)
+    }
+}
+
+struct MountedWheels {
+    bar: Option<AntirollBar>,
+    inner: [usize; 2],
+    outer: Option<[usize; 2]>,
+}
+
+impl<B> AxleSpec<B> {
+    fn install_suspension(
+        &self,
+        scene: &mut System,
+        shafts: &mut Train,
+        links: &mut Couplings,
+        support: Chassis,
+        rates: [f64; 2],
+        link: Option<usize>,
+    ) -> Option<Axle> {
+        let body = support.body;
+        let origin = support.reference.transform_point(self.location);
+        Some(match &self.suspension {
+            SuspensionSpec::Rigid(s) if link.is_none() => {
+                Axle::Rigid(s.install(scene, shafts, links, body, origin, rates)?)
+            }
+            SuspensionSpec::Three(s) if link.is_none() => Axle::Three(Box::new(
+                s.install(scene, shafts, links, body, origin, rates)?,
+            )),
+            SuspensionSpec::Semi(s) if link.is_none() => Axle::Semi(Box::new(
+                s.install(scene, shafts, links, body, origin, rates)?,
+            )),
+            SuspensionSpec::Reduced(s) => Axle::Reduced(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Double(s) => Axle::Double(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Strut(s) => Axle::Strut(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Single(s) => Axle::Single(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Leaf(s) => Axle::Leaf(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Guided(s) => Axle::Guided(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Multi(s) => Axle::Multi(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Solid(s) => Axle::Solid(Box::new(
+                s.install(scene, shafts, links, body, origin, rates, link)?,
+            )),
+            SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_) => {
+                return None
+            }
+        })
+    }
+
+    fn install_wheels(
+        &self,
+        scene: &mut System,
+        chassis: Chassis,
+        axle: &Axle,
+        tire: Option<&FialaTire>,
+    ) -> Option<MountedWheels> {
+        let mut bar_id = None;
+        let mut outer = None;
+        if let Some((bar, location)) = self.bar {
+            bar_id = Some(bar.install(
+                scene,
+                chassis.body,
+                axle.antiroll_supports()?,
+                chassis.reference.transform_point(location),
+            )?);
+        }
+        // ChAxle installs the inside pair first. Right-side offsets
+        // have the opposite sign in the spindle's local Y direction.
+        let [left, right] = axle.spindles();
+        let mut pair = |[l, r]: [WheelSpec; 2], [lo, ro]: [f64; 2]| {
+            Some([
+                scene.add_wheel(left, l, lo, tire.cloned())?,
+                scene.add_wheel(right, r, ro, tire.cloned())?,
+            ])
+        };
+        let inner = if let Some(dual) = self.dual {
+            let half = 0.5 * dual.separation;
+            if !half.is_finite() || half <= 0. {
+                return None;
+            }
+            let inside = pair(self.wheels, [-half, half])?;
+            outer = Some(pair(dual.outer, [half, -half])?);
+            inside
+        } else {
+            pair(self.wheels, [0.; 2])?
+        };
+
+        Some(MountedWheels {
+            bar: bar_id,
+            inner,
+            outer,
+        })
     }
 }

@@ -93,6 +93,17 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/gator/json/Gator_BrakeShafts.json \
     data/vehicle/gator/json/Gator_RackPinion.json \
     data/vehicle/gator/json/Gator_Driveline2WD.json \
+    data/vehicle/generic/vehicle/Vehicle_ThreeAxles.json \
+    data/vehicle/generic/vehicle/Vehicle_SolidAxles.json \
+    data/vehicle/generic/vehicle_multisteer/Vehicle_DualFront_Independent.json \
+    data/vehicle/generic/vehicle_multisteer/Vehicle_DualFront_Shared.json \
+    data/vehicle/generic/chassis/Chassis.json \
+    data/vehicle/generic/wheel/WheelSimple.json \
+    data/vehicle/generic/brake/BrakeSimple.json \
+    data/vehicle/generic/driveline/Driveline4WD.json \
+    data/vehicle/generic/driveline/Driveline2WD.json \
+    data/vehicle/generic/steering/RackPinion.json \
+    data/vehicle/generic/suspension/SolidAxle.json \
     data/vehicle/generic/suspension/MacPhersonStrut.json \
     data/vehicle/generic/suspension/MultiLink.json \
     data/vehicle/generic/steering/PitmanArm.json \
