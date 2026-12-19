@@ -3,13 +3,14 @@
 //! Combines the SCM ray and force kernels with the four-connected contact
 //! patches of SCMLoader. Each selected body uses its collision primitive or
 //! a local triangle mesh. Use [SoilMap] for position-dependent parameters.
-//! Bulldozing is not modeled.
+//! Enable [Bulldozing] to displace soil into berms next to loaded nodes.
 //!
 //! Configure a flat [Grid] or use [Grid::from_heights], [Grid::from_height_map]
 //! or [Grid::from_mesh] for uneven ground. Call [Grid::add_body] for each participant, then
 //! install it with [crate::physics::System::set_scm]. Each accepted step
 //! updates terrain history and [crate::physics::System::scm_load] together.
 
+mod bulldozing;
 mod checkpoint;
 mod elevation;
 mod mesh;
@@ -22,6 +23,7 @@ use crate::{
     physics::{Body, ContactLoad},
     soil::{Contact, Node, Soil, Stress},
 };
+pub use bulldozing::{Bulldozing, SoilMovement};
 pub use elevation::{HeightMap, Surface, WorldSurface};
 pub use mesh::Mesh;
 use std::{collections::BTreeMap, ops::Range};
@@ -97,7 +99,7 @@ impl Material {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cell {
-    /// Terrain-local Z of the last active surface, initially the reference height.
+    /// Current terrain-local Z, including sinkage and displaced soil.
     pub level: f64,
     /// Persistent plastic and shear history, including after separation.
     pub history: Node,
@@ -138,10 +140,11 @@ struct State {
     stats: Stats,
 }
 
-// Only stage nodes in contact. Rolling back a step discards these records
-// without copying or reversing the history of the rest of the terrain.
+// Contact history is sparse. Only the optional bulldozing pass needs a
+// second set of levels, because it can move soil outside the footprint.
 pub(crate) struct Trial {
     updates: Vec<(usize, Cell)>,
+    erosion: Option<bulldozing::Erosion>,
     loads: Vec<ContactLoad>,
     stats: Stats,
 }
@@ -158,6 +161,9 @@ pub struct Grid {
     spacing: f64,
     soil: Soil,
     soil_map: Option<SoilMap>,
+    bulldozing: Option<Bulldozing>,
+    movement: Vec<SoilMovement>,
+    erosion_nodes: usize,
     // Terrain-local starting levels. None preserves Chrono's flat-patch
     // behavior, which always returns +Z even after a rut has formed.
     initial: Option<Vec<f64>>,
@@ -212,6 +218,9 @@ impl Grid {
             spacing,
             soil,
             soil_map: None,
+            bulldozing: None,
+            movement: Vec::new(),
+            erosion_nodes: 0,
             initial: None,
             colliders: BTreeMap::new(),
             vertices: 0,
@@ -240,7 +249,7 @@ impl Grid {
             let pose = self.placement();
             for (i, cell) in self.state.cells.iter().enumerate() {
                 let p = self.point(i);
-                for z in [self.initial_level(i), cell.level] {
+                for z in [self.initial_level(i), self.reference_level(i), cell.level] {
                     if !pose.transform_point(Vec3 { z, ..p }).is_finite() {
                         return None;
                     }
@@ -248,6 +257,7 @@ impl Grid {
             }
             self.commit(Trial {
                 updates: Vec::new(),
+                erosion: None,
                 loads: Vec::new(),
                 stats: Stats::default(),
             });
@@ -481,14 +491,14 @@ impl Grid {
         let mut loads = vec![ContactLoad::default(); bodies.len()];
         let mut updates = Vec::new();
         let placement = self.placement();
-        for (i, hit) in hits.into_iter().enumerate() {
+        for (i, hit) in hits.iter().enumerate() {
             let Some(hit) = hit else { continue };
             stats.hits += 1;
             let mut cell = self.state.cells[i];
             // Project the vertical hit offset onto the undeformed surface
             // normal. The evolving surface determines the next ray origin.
             let normal = self.normal(i, true)?;
-            let sinkage = normal.z * (self.initial_level(i) - hit.level);
+            let sinkage = normal.z * (self.reference_level(i) - hit.level);
             if !sinkage.is_finite() {
                 return None;
             }
@@ -549,8 +559,20 @@ impl Grid {
             bodies[id].apply_torque(load.torque);
         }
         stats.active = updates.len();
+        // Even with no load, lifting a collider can release stored material.
+        let erosion = match self.bulldozing {
+            Some(_)
+                if !updates.iter().any(|(_, cell)| cell.stress.pressure > 0.)
+                    && !self.movement.iter().any(|m| m.remainder > 0.) =>
+            {
+                None
+            }
+            Some(settings) => Some(settings.erode(self, &hits, &updates, stats.patches, dt)?),
+            None => None,
+        };
         Some(Trial {
             updates,
+            erosion,
             loads,
             stats,
         })
@@ -566,6 +588,7 @@ impl Grid {
             self.state.cells[i] = cell;
             self.state.active.push(i);
         }
+        self.erosion_nodes = trial.erosion.map_or(0, |erosion| erosion.commit(self));
         self.state.loads = trial.loads;
         self.state.stats = trial.stats;
     }

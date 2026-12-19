@@ -21,6 +21,8 @@ node rust/tests/scm.mjs
 node rust/tests/scm_heights.mjs
 node rust/tests/scm_terrain.mjs
 node rust/tests/scm_soil_map.mjs
+node rust/tests/scm_frame.mjs
+node rust/tests/scm_bulldozing.mjs
 node rust/tests/mesh_contact.mjs
 node rust/tests/urdf_mesh.mjs
 node rust/tests/particles.mjs
@@ -2643,13 +2645,43 @@ After 0.2 s the skid has moved about 0.295 m. The probe at (0.02, −0.02) m has
 - `scmStats()` counts hit nodes, patches and nodes passing the unilateral contact test. `scmNode(column, row)` returns `level`, `plasticSinkage`, `yieldPressure`, `shearDisplacement`, `pressure`, blended `shear`, `elasticSinkage`, `plasticFlow` and the active `body` or `null`. The solver uses the previous surface height for contact speed and torque. Zero tangential speed gives zero tangential force even with accumulated shear.
 - `scmLoad(id)` returns force in N and torque about the body centre in N·m, both in world axes. Fixed supports report loads too. These loads are separate from `contactLoad`. Rigid collision masks do not change SCM participation. Other loads, including Fiala tire forces, still apply independently. Avoid supporting a wheel twice.
 - A failed step preserves the previous state and loads. Checkpoints include geometry and node history. The next successful step recomputes stresses, contact IDs, loads and counts. `setScm(null)` removes the grid. Installing a new grid starts with fresh history.
-- Limits per grid are 262,144 nodes, 262,144 bodies, 262,144 mesh vertices, 262,144 triangles and 16,777,216 projected node tests per step. Exceeding the work limit rejects the step. The stationary grid uses a uniform soil by default. Moving domains, bulldozing and deformable contacting bodies remain outside its scope.
+- Limits per grid are 262,144 nodes, 262,144 bodies, 262,144 mesh vertices, 262,144 triangles and 16,777,216 projected node tests per step. Exceeding the work limit rejects the step. The stationary grid uses a uniform soil by default. Moving domains and deformable contacting bodies remain outside its scope.
 
 In Rust, construct `scm::Grid::new(origin, columns, rows, spacing, soil)`, call `add_body(id, mesh, material)` with optional `scm::Mesh` and `scm::Material`, then `world.set_scm(Some(grid))`. Use `world.scm()` and `world.scm_load(id)` to read committed results. Run the skid example and continue its midpoint checkpoint in native Rust from the repository root with a release Wasm build and unused output filenames.
 
 ```sh
 node rust/web/scm.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm scm.bin > scm.csv
 cargo run --locked --example scm -- scm.bin scm.csv
+```
+
+#### Soil bulldozing
+
+Enable `bulldozing` to build ridges beside loaded ground. In this example an 8 N load produces 3/32 m of plastic sinkage at the center node. A flow factor of two doubles the displaced volume. Each of four neighbors rises by 3/64 m.
+
+```js
+const rutWorld = await createSystem(source);
+const tool = rutWorld.addBody({ fixed: true, position: [0, 0, 0.125], box: [0.125, 0.125, 0.5] });
+rutWorld.setScm({
+    origin: [-0.25, -0.25, 0], columns: 3, rows: 3, spacing: 0.25,
+    soil: { kPhi: 1024, n: 1, elastic: 4096 }, bodies: [tool],
+    bulldozing: { flowFactor: 2, iterations: 0, propagations: 0 },
+});
+rutWorld.step(1 / 64);
+const berm = rutWorld.scmSoilMovement(2, 1);
+const erosion = rutWorld.scmBulldozing();
+```
+
+- Omit `bulldozing` to disable redistribution. Pass `{}` for Chrono's defaults of `erosionAngleDegrees: 40`, `flowFactor: 1.2`, `iterations: 3` and `propagations: 10`. Use an angle from 0 up to but excluding 90 degrees, a finite nonnegative factor, 0–16 smoothing passes and 0–262,144 extra rings of neighbors.
+- Each patch distributes positive plastic flow from nodes under positive pressure evenly among its distinct unloaded four-neighbors. With zero iterations, the soil stays there. Smoothing moves one eighth of the height difference above the angle-of-repose limit per neighboring pair visit. A zero flow factor still permits smoothing.
+- `scmBulldozing()` returns the settings and `erosionNodes` (boundary and propagated nodes in the last step), or `null` when disabled. On enabled grids, `scmSoilMovement(column, row)` returns the stress-free `referenceLevel` and any blocked `remainder` in metres. Sum `referenceLevel - initialLevel + remainder` over all nodes and multiply by spacing squared for the net volume added. New contacts use the adjusted reference. The original heights and normals stay fixed.
+- Rust uses a finite grid and row-major sweeps for reproducible results. Heights can differ from C++ unordered sweeps. A fully loaded grid retains displaced material until space opens. Transfers consume blocked soil first and clearance releases the balance. Checkpoints retain both heights and settings. The erosion count resets on restore. Disabled grids keep their previous checkpoint layout.
+- In Rust, call `grid.with_bulldozing(scm::Bulldozing::default())` before installation and check the returned `Option<Grid>`. Read `grid.bulldozing()`, `grid.soil_movement(column, row)` and `grid.erosion_node_count()`.
+
+Compare the 40° and 3° ridges under an 18 kg stamp. Use fresh output filenames. Native Rust checks 41 Wasm samples and replays the last 200 steps from the checkpoint.
+
+```sh
+node rust/web/side-ruts.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm side-ruts.bin > side-ruts.csv
+cargo run --locked --example side_ruts -- side-ruts.bin side-ruts.csv
 ```
 
 #### Terrain reference frames
@@ -2843,7 +2875,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, bulldozing, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 

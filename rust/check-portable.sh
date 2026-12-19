@@ -140,6 +140,21 @@ assert.equal(jawLoad.contacts, 1);
 assert.ok(Math.abs(jawLoad.effort.get("bottom") + 125) < 1e-10);
 assert.ok(Math.abs(jawLoad.effort.get("top") - 125) < 1e-10);
 
+const rutWorld = await createSystem(wasm);
+const tool = rutWorld.addBody({ fixed: true, position: [0, 0, 0.125], box: [0.125, 0.125, 0.5] });
+rutWorld.setScm({
+    origin: [-0.25, -0.25, 0], columns: 3, rows: 3, spacing: 0.25,
+    soil: { kPhi: 1024, n: 1, elastic: 4096 }, bodies: [tool],
+    bulldozing: { flowFactor: 2, iterations: 0, propagations: 0 },
+});
+rutWorld.step(1 / 64);
+const berm = rutWorld.scmSoilMovement(2, 1);
+const erosion = rutWorld.scmBulldozing();
+assert.equal(erosion.erosionNodes, 4);
+assert.equal(berm.referenceLevel, 3 / 64);
+assert.equal(berm.remainder, 0);
+assert.equal(rutWorld.scmLoad(tool).force[2], 8);
+
 const bed = await createSystem(wasm, [0, -9.81, 0]);
 const stamp = bed.addBody({ mass: 1, position: [0.0625, 0.325, 0.3], box: [0.2, 0.5, 0.2] });
 const q = Math.SQRT1_2;

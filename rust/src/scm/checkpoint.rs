@@ -1,6 +1,11 @@
 //! SCM section of a rigid system checkpoint. Save persistent soil history
 //! in grid order. The next contact evaluation rebuilds stress and hit data.
 //!
+//! A zero before the column count (invalid in older archives) enables
+//! bulldozing. Its angle and flow factor (f64), iterations and propagations
+//! (u32) follow the base soil. Only this variant appends a reference level
+//! and a remainder to each sparse cell. Erosion counts are transient.
+//!
 //! Three zero u32s (an invalid empty soil table in older archives) after
 //! the grid parameters introduce a nonidentity reference frame, stored as
 //! XYZ position and WXYZ rotation. Identity frames add no bytes.
@@ -9,7 +14,7 @@
 //! of eight-f64 soils and a counted array of u32 indices in grid order.
 //! The original optional height map and collider records follow unchanged.
 
-use super::{Cell, Grid, Material, Mesh, SoilMap, MAX_NODES};
+use super::{Bulldozing, Cell, Grid, Material, Mesh, SoilMap, SoilMovement, MAX_NODES};
 use crate::{
     archive::{Reader, Writer},
     math::Frame,
@@ -17,17 +22,23 @@ use crate::{
 };
 
 // Preserve signed zero in the persistent state, including the original level.
-fn changed(cell: &Cell, initial: f64) -> bool {
+fn changed(cell: &Cell, initial: f64, movement: Option<&SoilMovement>) -> bool {
     cell.level.to_bits() != initial.to_bits()
         || cell.history.plastic_sinkage.to_bits() != 0
         || cell.history.yield_pressure.to_bits() != 0
         || cell.history.shear_displacement.to_bits() != 0
+        || movement.is_some_and(|m| {
+            m.reference_level.to_bits() != initial.to_bits() || m.remainder.to_bits() != 0
+        })
 }
 
 // The archive checks each float for finiteness. The Bekker correction can
 // give negative plastic sinkage, but yield pressure and slip stay nonnegative.
-fn valid(cell: &Cell, initial: f64) -> bool {
-    cell.level <= initial
+fn valid(cell: &Cell, initial: f64, movement: Option<&SoilMovement>) -> bool {
+    // Deposition may raise both the reference and actual level above
+    // the immutable starting surface, without erasing plastic history.
+    cell.level <= movement.map_or(initial, |m| m.reference_level)
+        && movement.is_none_or(|m| m.remainder >= 0. && (cell.level + m.remainder).is_finite())
         && cell.history.yield_pressure >= 0.
         && cell.history.shear_displacement >= 0.
 }
@@ -102,10 +113,25 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<Mesh> {
 impl Grid {
     fn write_parameters(&self, w: &mut Writer) -> Option<()> {
         w.vec3(self.origin)?;
+        if self.bulldozing.is_some() {
+            w.usize(0)?;
+        }
         w.usize(self.columns)?;
         w.usize(self.rows)?;
         w.f64(self.spacing)?;
-        write_soil(w, &self.soil)
+        write_soil(w, &self.soil)?;
+        if let Some(config) = self.bulldozing {
+            if !config.valid() || self.movement.len() != self.state.cells.len() {
+                return None;
+            }
+            w.f64(config.erosion_angle_deg)?;
+            w.f64(config.flow_factor)?;
+            w.usize(config.iterations)?;
+            w.usize(config.propagations)?;
+        } else if !self.movement.is_empty() {
+            return None;
+        }
+        Some(())
     }
 
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
@@ -176,15 +202,13 @@ impl Grid {
                 }
             }
         }
-        let records = self
-            .state
-            .cells
-            .iter()
-            .enumerate()
-            .filter(|(index, cell)| changed(cell, self.initial_level(*index)));
+        let records = self.state.cells.iter().enumerate().filter(|(index, cell)| {
+            changed(cell, self.initial_level(*index), self.movement.get(*index))
+        });
         w.usize(records.clone().count())?;
         for (index, cell) in records {
-            if !valid(cell, self.initial_level(index)) {
+            let movement = self.movement.get(index);
+            if !valid(cell, self.initial_level(index), movement) {
                 return None;
             }
             w.usize(index)?;
@@ -192,16 +216,35 @@ impl Grid {
             w.f64(cell.history.plastic_sinkage)?;
             w.f64(cell.history.yield_pressure)?;
             w.f64(cell.history.shear_displacement)?;
+            if let Some(m) = movement {
+                w.f64(m.reference_level)?;
+                w.f64(m.remainder)?;
+            }
         }
         Some(())
     }
 
     pub(crate) fn read(r: &mut Reader<'_>) -> Option<Self> {
         let origin = r.vec3()?;
-        let columns = r.usize()?;
+        let first = r.usize()?;
+        let columns = if first == 0 { r.usize()? } else { first };
         let rows = r.usize()?;
         let spacing = r.f64()?;
         let soil = read_soil(r)?;
+        let bulldozing = if first == 0 {
+            let settings = Bulldozing {
+                erosion_angle_deg: r.f64()?,
+                flow_factor: r.f64()?,
+                iterations: r.usize()?,
+                propagations: r.usize()?,
+            };
+            if !settings.valid() {
+                return None;
+            }
+            Some(settings)
+        } else {
+            None
+        };
         let nodes = columns.checked_mul(rows)?;
         if !(1..=MAX_NODES).contains(&nodes) {
             return None;
@@ -258,6 +301,9 @@ impl Grid {
         if let Some(levels) = levels {
             grid = grid.with_initial_levels(levels)?;
         }
+        if let Some(config) = bulldozing {
+            grid = grid.with_bulldozing(config)?;
+        }
         if !grid.set_soil_map(soil_map) {
             return None;
         }
@@ -281,7 +327,8 @@ impl Grid {
             let mesh = if r.bool()? { Some(read_mesh(r)?) } else { None };
             grid.add_body(id, mesh, material)?;
         }
-        let count = r.count(4 + 4 * 8)?;
+        let fields = if bulldozing.is_some() { 6 } else { 4 };
+        let count = r.count(4 + fields * 8)?;
         if count > grid.state.cells.len() {
             return None;
         }
@@ -300,7 +347,14 @@ impl Grid {
                 yield_pressure: r.f64()?,
                 shear_displacement: r.f64()?,
             };
-            if !valid(cell, initial) || !changed(cell, initial) {
+            if bulldozing.is_some() {
+                grid.movement[index] = SoilMovement {
+                    reference_level: r.f64()?,
+                    remainder: r.f64()?,
+                };
+            }
+            let movement = grid.movement.get(index);
+            if !valid(cell, initial, movement) || !changed(cell, initial, movement) {
                 return None;
             }
         }
@@ -334,6 +388,160 @@ mod tests {
         let mut r = Reader::new(bytes, *b"GRID")?;
         let grid = Grid::read(&mut r)?;
         r.done().then_some(grid)
+    }
+
+    fn settings() -> Bulldozing {
+        Bulldozing {
+            erosion_angle_deg: 28.,
+            flow_factor: 0.75,
+            iterations: 2,
+            propagations: 3,
+        }
+    }
+
+    #[test]
+    fn deposited_level_and_movement_only_records_round_trip_on_placed_terrain() {
+        let frame = Frame::new(Vec3::X, Quat::from_axis_angle(Vec3::Y, 0.35));
+        let mut g = grid()
+            .with_initial_levels((0..12).map(|i| 3. + i as f64 / 8.).collect())
+            .unwrap()
+            .with_reference_frame(frame)
+            .unwrap();
+        let soils = SoilMap::new(vec![Soil::default()], vec![0; 12]).unwrap();
+        assert!(g.set_soil_map(Some(soils)));
+        g.add_body(4, None, None).unwrap();
+        let legacy = save(&g).unwrap();
+        let mut g = g.with_bulldozing(settings()).unwrap();
+        let virgin = save(&g).unwrap();
+        assert_eq!(virgin.len(), legacy.len() + 4 + 2 * 8 + 2 * 4);
+        let loaded = load(&virgin).unwrap();
+        assert_eq!(loaded.movement.len(), 12);
+        for (i, movement) in loaded.movement.iter().enumerate() {
+            assert_eq!(movement.reference_level, g.initial_level(i));
+            assert_eq!(movement.remainder, 0.);
+        }
+
+        g.movement[0].reference_level += 0.5;
+        g.state.cells[0].level += 0.25;
+        g.state.cells[0].history.plastic_sinkage = 0.125;
+        g.movement[2].reference_level += 0.0625;
+        g.movement[4].remainder = 0.25;
+        g.movement[11].remainder = -0.;
+        let bytes = save(&g).unwrap();
+        assert_eq!(bytes.len(), virgin.len() + 4 * (4 + 6 * 8));
+        let restored = load(&bytes).unwrap();
+        assert_eq!(restored.bulldozing, Some(settings()));
+        assert_eq!(restored.reference_frame(), frame);
+        assert_eq!(restored.initial, g.initial);
+        assert!(restored.soil_map.is_some());
+        assert_eq!(restored.movement, g.movement);
+        assert_eq!(restored.state.cells[0].level, 3.25);
+        assert_eq!(restored.state.cells[0].history, g.state.cells[0].history);
+        assert_eq!(save(&restored).unwrap(), bytes);
+        g.movement[0].reference_level = 3.;
+        assert!(save(&g).is_none());
+        g.movement[0].reference_level = 3.5;
+        g.movement[4].remainder = -0.25;
+        assert!(save(&g).is_none());
+    }
+
+    #[test]
+    fn malformed_bulldozing_sections_fail_with_valid_archive_checksums() {
+        // Write the extended header independently to exercise the reader
+        // even for nonfinite floating-point values and incomplete records.
+        let decode = |s: Bulldozing, indices: &[usize], values: &[f64]| {
+            let mut w = Writer::new(*b"GRID");
+            let g = grid();
+            w.vec3(g.origin)?;
+            w.usize(0)?;
+            w.usize(g.columns)?;
+            w.usize(g.rows)?;
+            w.f64(g.spacing)?;
+            write_soil(&mut w, &g.soil)?;
+            let raw = |w: &mut Writer, v: f64| {
+                for b in v.to_le_bytes() {
+                    w.u8(b)?;
+                }
+                Some(())
+            };
+            raw(&mut w, s.erosion_angle_deg)?;
+            raw(&mut w, s.flow_factor)?;
+            w.usize(s.iterations)?;
+            w.usize(s.propagations)?;
+            w.usize(1)?;
+            w.usize(4)?;
+            w.bool(false)?;
+            w.bool(false)?;
+            w.usize(indices.len())?;
+            for &i in indices {
+                w.usize(i)?;
+                for &v in values {
+                    raw(&mut w, v)?;
+                }
+            }
+            load(&w.finish())
+        };
+        let s = settings();
+        let values = [3., 0., 0., 0., 3., 0.125];
+        assert!(decode(s, &[0, 11], &values).is_some());
+        for (iterations, propagations) in [(0, 0), (16, MAX_NODES)] {
+            let ok = Bulldozing {
+                iterations,
+                propagations,
+                ..s
+            };
+            assert_eq!(decode(ok, &[], &[]).unwrap().bulldozing, Some(ok));
+        }
+        for invalid in [
+            Bulldozing {
+                iterations: 17,
+                ..s
+            },
+            Bulldozing {
+                propagations: MAX_NODES + 1,
+                ..s
+            },
+            Bulldozing {
+                erosion_angle_deg: -0.1,
+                ..s
+            },
+            Bulldozing {
+                erosion_angle_deg: 90.,
+                ..s
+            },
+            Bulldozing {
+                flow_factor: -0.5,
+                ..s
+            },
+            Bulldozing {
+                flow_factor: f64::INFINITY,
+                ..s
+            },
+            Bulldozing {
+                erosion_angle_deg: f64::NAN,
+                ..s
+            },
+        ] {
+            assert!(decode(invalid, &[], &[]).is_none());
+        }
+        for ids in [[1, 1], [2, 1], [0, 12]] {
+            assert!(decode(s, &ids, &values).is_none());
+        }
+        assert!(decode(s, &[1], &values[..5]).is_none());
+        let overflow = [f64::MAX, 0., 0., 0., f64::MAX, f64::MAX];
+        assert!(decode(s, &[1], &overflow).is_none());
+        for (i, value) in [
+            (0, 3.5),
+            (4, 2.99),
+            (4, f64::NAN),
+            (5, -1.),
+            (5, 0.),
+            (5, f64::INFINITY),
+        ] {
+            let mut bad = values;
+            bad[i] = value;
+            assert!(decode(s, &[1], &bad).is_none());
+        }
     }
 
     #[test]
@@ -580,6 +788,11 @@ mod tests {
 
     #[test]
     fn mapped_system_replays_after_a_failed_trial() {
+        replay_mapped_system(false);
+        replay_mapped_system(true);
+    }
+
+    fn replay_mapped_system(bulldozing: bool) {
         use crate::physics::{Body, System};
         let mut system = System::default();
         let shoe = Body::cuboid(2., Vec3::new(0.1, 0.1, 0.19), Vec3::new(0.4, 0.4, 0.4)).unwrap();
@@ -600,6 +813,9 @@ mod tests {
         let map =
             SoilMap::new(vec![soft, Soil::default()], vec![0, 1, 0, 0, 1, 0, 1, 1, 1]).unwrap();
         assert!(grid.set_soil_map(Some(map)));
+        if bulldozing {
+            grid = grid.with_bulldozing(settings()).unwrap();
+        }
         grid.add_body(id, None, None).unwrap();
         assert!(system.set_scm(Some(grid)));
         system.step(1e-5).unwrap();

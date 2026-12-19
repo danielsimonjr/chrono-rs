@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     math::{Frame, Quat, Vec3},
-    scm::{Grid, HeightMap, Material, Mesh, SoilMap, Surface},
+    scm::{Bulldozing, Grid, HeightMap, Material, Mesh, SoilMap, Surface},
     soil::Soil,
 };
 
@@ -66,6 +66,7 @@ enum Elevation<'a> {
 // mesh sizes, margin and material flag, then the optional four material
 // parameters followed by local vertices and triangle indices.
 // An optional -1 marker and reference frame (XYZ, WXYZ) follow the bodies.
+// Optional bulldozing uses -2 followed by angle, flow, iterations, propagations.
 // The soil map, if present, starts with a positive count. Heights come last.
 // Image pixels use INPUT bytes.
 fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid> {
@@ -121,6 +122,15 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
         grid = grid.with_reference_frame(Frame {
             position: Vec3::new(x, y, z),
             rotation: Quat::new(w, i, j, k),
+        })?;
+    }
+    if data.first() == Some(&-2.) {
+        let [_, erosion_angle_deg, flow_factor, iterations, propagations] = take(&mut data)?;
+        grid = grid.with_bulldozing(Bulldozing {
+            erosion_angle_deg,
+            flow_factor,
+            iterations: index(iterations)?,
+            propagations: index(propagations)?,
         })?;
     }
     if !data.is_empty() && !grid.set_soil_map(Some(read_soil_map(data)?)) {
@@ -256,6 +266,42 @@ pub extern "C" fn scm_reference_frame() -> usize {
         DATA.with_borrow_mut(|out| {
             out.clear();
             out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            out.len()
+        })
+    })
+}
+
+// Distinguish an absent grid (-1) from a grid with bulldozing off (0).
+#[no_mangle]
+pub extern "C" fn scm_bulldozing() -> i32 {
+    WORLD.with_borrow(|world| {
+        let Some(grid) = world.scm() else { return -1 };
+        let Some(settings) = grid.bulldozing() else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                settings.erosion_angle_deg,
+                settings.flow_factor,
+                settings.iterations as f64,
+                settings.propagations as f64,
+                grid.erosion_node_count() as f64,
+            ]);
+            out.len() as i32
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn scm_soil_movement(column: usize, row: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(movement) = world.scm().and_then(|grid| grid.soil_movement(column, row)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([movement.reference_level, movement.remainder]);
             out.len()
         })
     })

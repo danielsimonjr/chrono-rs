@@ -501,6 +501,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [x, y, z, ...rotation] = geometryResult(wasm, 7);
             return { position: [x, y, z], rotation };
         },
+        scmBulldozing() {
+            const count = wasm.scm_bulldozing?.();
+            if (count === 0) return null;
+            check(count === 5);
+            const [erosionAngleDegrees, flowFactor, iterations, propagations, erosionNodes] = geometryResult(wasm, count);
+            return { erosionAngleDegrees, flowFactor, iterations, propagations, erosionNodes };
+        },
+        scmSoilMovement(column, row) {
+            check(wasm.scm_soil_movement?.(index(column, 2 ** 32), index(row, 2 ** 32)) === 2);
+            const [referenceLevel, remainder] = geometryResult(wasm, 2);
+            return { referenceLevel, remainder };
+        },
         scmWorldSurface(column, row) {
             check(wasm.scm_world_surface?.(index(column, 2 ** 32), index(row, 2 ** 32)) === 12);
             const data = Array.from(geometryResult(wasm, 12));
@@ -3109,6 +3121,16 @@ function scmFrameData(wasm, frame) {
     return [-1, ...vector(position), ...q];
 }
 
+function scmBulldozingData(wasm, settings) {
+    check(typeof wasm.scm_bulldozing === "function" && typeof wasm.scm_soil_movement === "function");
+    check(settings && typeof settings === "object" && Object.prototype.toString.call(settings) === "[object Object]");
+    const { erosionAngleDegrees = 40, flowFactor = 1.2, iterations = 3, propagations = 10, ...extra } = settings;
+    check(Object.keys(extra).length === 0);
+    check(Number.isFinite(erosionAngleDegrees) && erosionAngleDegrees >= 0 && erosionAngleDegrees < 90);
+    check(Number.isFinite(flowFactor) && flowFactor >= 0);
+    return [-2, erosionAngleDegrees, flowFactor, index(iterations, 17), index(propagations, 2 ** 18 + 1)];
+}
+
 function setScm(wasm, id, options) {
     if (options === null) {
         check(typeof wasm.scm_clear === "function" && wasm.scm_clear());
@@ -3155,6 +3177,7 @@ function setScm(wasm, id, options) {
         appendTriangles(values, vertices, triangles);
     }
     if (options.referenceFrame !== undefined) values.push(...scmFrameData(wasm, options.referenceFrame));
+    if (options.bulldozing !== undefined) values.push(...scmBulldozingData(wasm, options.bulldozing));
     // Heights are relative to local origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.
     if (terrain) {
