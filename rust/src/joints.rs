@@ -3,7 +3,7 @@
 //! keeping the principal inertia block diagonal even for rotated bodies.
 use crate::{
     math::{Quat, Vec3},
-    physics::Body,
+    physics::{Body, ContactLoad, Hit, Nsc},
     solver::{Bb, Constraint, Psor},
 };
 
@@ -334,7 +334,7 @@ pub(crate) fn project(
     solver: Solver,
     (joints, previous_reactions): (&[Joint], &[f64]),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
-    contacts: Option<(crate::physics::Nsc, &[crate::physics::Hit])>,
+    contacts: Option<(Nsc, &[Hit], &mut [ContactLoad])>,
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
@@ -514,10 +514,10 @@ pub(crate) fn project(
     if let Some(extra) = &mut shafts {
         extra.append(previous, &mut inv, &mut free, &mut constraints)?;
     }
-    let solution = if let Some((material, hits)) = contacts {
+    let contact_start = constraints.len();
+    let solution = if let Some(&(material, hits, _)) = contacts.as_ref() {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
-        let joint_rows = constraints.len();
         let mut friction = Vec::with_capacity(hits.len());
         for hit in hits {
             let pair = previous
@@ -532,7 +532,7 @@ pub(crate) fn project(
             &inv,
             &free,
             &mut constraints,
-            joint_rows,
+            contact_start,
             &friction,
             1e-9,
             4096,
@@ -572,7 +572,11 @@ pub(crate) fn project(
         return Err(());
     };
     if let Some(extra) = shafts {
-        extra.finish(&velocity[6 * bodies.len()..], &constraints[start..], dt)?;
+        extra.finish(
+            &velocity[6 * bodies.len()..],
+            &constraints[start..contact_start],
+            dt,
+        )?;
     }
     for ((body, old), v) in bodies
         .iter_mut()
@@ -604,6 +608,9 @@ pub(crate) fn project(
             return Err(());
         }
         reactions[index] = effort;
+    }
+    if let Some((_, hits, loads)) = contacts {
+        contact::accumulate(hits, &constraints[contact_start..], previous, dt, loads)?;
     }
     Ok(reactions)
 }

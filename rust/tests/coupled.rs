@@ -163,6 +163,12 @@ fn nsc_restitution_transmits_the_impact_to_the_attached_shaft() {
     near(world.body(1).unwrap().velocity, 0.5 * Vec3::X);
     close(train.shafts[0].speed, 0.5);
     close(coupling.reactions[id], 1.5 / DT);
+    // The stop changes momentum of the ball and the attached shaft.
+    // Its contact row follows the shaft coupling row in the mixed solve.
+    let force = 3. * (1.5 / DT) * Vec3::X;
+    near(world.contact_load(0).unwrap().force, -force);
+    near(world.contact_load(1).unwrap().force, force);
+    near(world.contact_load(1).unwrap().torque, Vec3::ZERO);
 }
 
 #[test]

@@ -3,7 +3,23 @@
 use super::Body;
 use crate::broadphase::Sweep;
 use crate::geometry::{Contact, Primitive, Sphere};
-use crate::math::Frame;
+use crate::math::{Frame, Vec3};
+
+/// Resultant rigid contact load in world axes over one accepted step.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContactLoad {
+    /// Total force in newtons, including sliding or static friction.
+    pub force: Vec3,
+    /// Moment in N·m about the center of mass at the start of the step.
+    pub torque: Vec3,
+}
+
+impl ContactLoad {
+    pub(crate) fn add(&mut self, force: Vec3, arm: Vec3) {
+        self.force += force;
+        self.torque += arm.cross(force);
+    }
+}
 
 /// Body IDs are ordered to match the witness points and A-to-B normal.
 #[derive(Clone, Copy, Debug)]

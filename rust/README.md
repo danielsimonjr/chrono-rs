@@ -94,6 +94,28 @@ console.log(world.surfaceSettings(block), world.contacts());
 
 Rust callers can set `Body::material`, `family` and `mask` directly. Use `physics::Material::default()` to inherit all coefficients. `System::contacts()` returns a borrowed slice of `physics::Hit` records on success.
 
+### Measuring contact forces and torques
+
+To measure the load on a fixed support, step the world and query the support body. Here a 1 kg ball hits a floor 0.25 m from its center at 2 m/s. With restitution 0.5 the impulse on the floor is −3 N·s along Z. Over a 1 ms step that gives a force of −3000 N and a moment of +750 N·m about Y.
+
+```js
+const world = await createSystem(source);
+world.setNsc({ friction: 0, recovery: 0, restitution: 0.5 });
+const floor = world.addBody({ fixed: true, position: [0, 0, -0.5], box: [2, 2, 1] });
+const ball = world.addBody({ mass: 1, radius: 0.1, position: [0.25, 0, 0.099] });
+world.setVelocity(ball, [0, 0, -2]);
+world.step(0.001);
+const { force, torque } = world.contactLoad(floor);
+console.log(force, torque);
+```
+
+- `System::contact_load(id)` returns `Option<physics::ContactLoad>` in Rust. JavaScript's `world.contactLoad(id)` returns two three-component arrays and throws a `RangeError` for an unknown body.
+- Both vectors use world axes. Torque is about the body's center of mass at the start of the step. Results sum rigid contacts, including friction. They exclude gravity, joints, applied loads and tire forces.
+- The penalty model reports the forces applied at each body's surface point. NSC divides the solved impulses by the step duration and applies them at the midpoint between the two surfaces. Chrono's C++ reporting uses the separate points, so tangential impulses during penetration can give different torques.
+- The last successful step determines the reading. A failed step or a fresh `contacts()` query leaves it intact. A step without contact resets it to zero. The reading is diagnostic and omitted from checkpoints. New and restored bodies start with zero readings.
+
+Run `node contact-load.mjs > contact-load.csv` in the package to measure a tilted cylinder and its support under both contact models. Compare the results with native Rust using `cargo run --locked --example contact_load -- path/to/contact-load.csv` from the source tree.
+
 ### Capsule collisions
 
 Use `world.addBody({ mass: 0.5, capsule: [0.1, 0.4] })` to create a solid with a radius of 0.1 m and a straight section of 0.4 m along local Z. The hemispherical ends bring the total length to 0.6 m. Radius must be positive. A zero straight length gives the inertia of a solid sphere. Choose only one collision shape per body. The native constructor is `Body::capsule(mass, position, radius, height)`.

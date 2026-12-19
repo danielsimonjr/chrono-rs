@@ -451,6 +451,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             return { family, mask, material };
         },
+        // World-space contact force and torque about the body center from the last successful step.
+        contactLoad(body) {
+            check(typeof wasm.body_contact_load === "function" && wasm.body_contact_load(id(body)) === 6);
+            const data = Array.from(geometryResult(wasm, 6));
+            return { force: data.slice(0, 3), torque: data.slice(3) };
+        },
         contacts() {
             const count = wasm.contact_geometry();
             if (!count) return [];

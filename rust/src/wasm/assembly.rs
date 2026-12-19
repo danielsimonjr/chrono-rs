@@ -396,6 +396,23 @@ pub extern "C" fn surface_settings(id: usize) -> usize {
     })
 }
 
+/// Net contact force and torque about the body center, both in world space.
+#[no_mangle]
+pub extern "C" fn body_contact_load(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(load) = world.contact_load(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for v in [load.force, load.torque] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.len()
+        })
+    })
+}
+
 /// Return 13 scalars per active witness, zero for no contact and -1 on error.
 #[no_mangle]
 pub extern "C" fn contact_geometry() -> i32 {

@@ -67,6 +67,8 @@ jobs:
           node capsule.mjs > ../capsule.csv
           node cylinder.mjs chrono_rs.wasm ../cylinder.bin > ../cylinder.csv
           (cd .. && cargo run --locked --example cylinder -- cylinder.bin cylinder.csv)
+          node contact-load.mjs > ../contact-load.csv
+          (cd .. && cargo run --locked --example contact_load -- contact-load.csv)
           node bushing.mjs > ../bushing.csv
           node cardan.mjs > ../cardan.csv
           node powertrain.mjs > ../powertrain.csv

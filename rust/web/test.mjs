@@ -4214,6 +4214,37 @@ for (const helix of [-0.3, 0, 0.3]) {
         assert.ok(Math.abs(position[2] - (id - 0.5)) < 1e-5);
     }
 }
+for (const nsc of [false, true]) {
+    const world = await createSystem(module);
+    const floor = world.addBody({ fixed: true, box: [2, 2, 1], position: [2, 0, -0.5] });
+    const ball = world.addBody({ radius: 0.1, position: [2.25, 0, 0.09] });
+    const zero = { force: [0, 0, 0], torque: [0, 0, 0] };
+    for (const bad of [-1, 0.5, 2, 2 ** 32]) assert.throws(() => world.contactLoad(bad), RangeError);
+    if (nsc) {
+        world.setNsc({ friction: 0, recovery: 0, restitution: 0.5 });
+        world.setVelocity(ball, [0, 0, -2]);
+    }
+    assert.deepEqual(world.contactLoad(ball), zero);
+    world.step(0.001);
+    // A 3 N·s impulse over 1 ms, or a 10 kN/m spring compressed by 1 cm.
+    const expected = nsc ? 3000 : 100;
+    const load = world.contactLoad(floor);
+    near(load.force[2], -expected);
+    near(load.torque[1], 0.25 * expected);
+    near(world.contactLoad(ball).force[2], expected);
+    const saved = world.checkpoint();
+
+    // Recomputing geometry and failing a trial step must preserve the committed load.
+    world.setCollisionFilter(floor, 0, 0);
+    assert.deepEqual(world.contacts(), []);
+    assert.deepEqual(world.contactLoad(floor), load);
+    world.applyForce(ball, [0, 0, Number.MAX_VALUE]);
+    assert.throws(() => world.step(2), RangeError);
+    assert.deepEqual(world.contactLoad(floor), load);
+    world.restore(saved);
+    assert.deepEqual(world.contactLoad(floor), zero);
+    assert.deepEqual(world.checkpoint(), saved);
+}
 {
     const world = await createSystem(module);
     world.setNsc({ friction: 1, recovery: 0, restitution: 1 });

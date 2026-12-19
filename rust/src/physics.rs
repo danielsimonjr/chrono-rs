@@ -12,7 +12,7 @@ use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
 use crate::tsda::ForceLaw;
-pub use contact::Hit;
+pub use contact::{ContactLoad, Hit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -401,6 +401,8 @@ pub struct System {
     next: Vec<Body>,
     sweep: Sweep,
     hits: Vec<Hit>,
+    contact_loads: Vec<ContactLoad>,
+    trial_contact_loads: Vec<ContactLoad>,
     pub(crate) nsc: Option<Nsc>,
 }
 
@@ -435,6 +437,8 @@ impl System {
             next: Vec::new(),
             sweep: Sweep::default(),
             hits: Vec::new(),
+            contact_loads: Vec::new(),
+            trial_contact_loads: Vec::new(),
             nsc: None,
         }
     }
@@ -731,11 +735,26 @@ impl System {
         Ok(&self.hits)
     }
 
+    /// Net rigid contact force and torque on a body, including fixed supports,
+    /// during the last successful step. NSC impulses are divided by the step
+    /// duration. Penalty contacts use the forces applied at the two witnesses.
+    /// A newly added or restored body reports zero until it takes a step.
+    /// Returns `None` for an unknown body. Calling [Self::contacts] has no effect.
+    pub fn contact_load(&self, id: usize) -> Option<ContactLoad> {
+        self.bodies.get(id)?;
+        Some(self.contact_loads.get(id).copied().unwrap_or_default())
+    }
+
     fn apply_contacts(&mut self) {
-        for &Hit { a, b, contact: c } in &self.hits {
+        for &Hit {
+            a: i,
+            b: j,
+            contact: c,
+        } in &self.hits
+        {
             let [a, b] = self
                 .next
-                .get_disjoint_mut([a, b])
+                .get_disjoint_mut([i, j])
                 .expect("sweep pairs refer to distinct bodies");
             let (friction, stiffness, damping) = a.material.penalty(
                 b.material,
@@ -775,6 +794,8 @@ impl System {
                 a.torque -= ra.cross(force);
                 b.force += force;
                 b.torque += rb.cross(force);
+                self.trial_contact_loads[i].add(-force, ra);
+                self.trial_contact_loads[j].add(force, rb);
             }
         }
     }
@@ -850,16 +871,26 @@ impl System {
             }
         }
         contact::detect(&mut self.sweep, &self.next, &mut self.hits);
+        // Most mechanisms have no collision geometry. Use an empty load
+        // buffer in contact-free steps, including the first after separation.
+        self.trial_contact_loads.clear();
+        if !self.hits.is_empty() {
+            self.trial_contact_loads
+                .resize(self.bodies.len(), ContactLoad::default());
+        }
         if self.nsc.is_none() {
             self.apply_contacts();
         }
         for body in &mut self.next {
             body.advance(self.gravity, dt)?;
         }
-        let contacts = self
-            .nsc
-            .filter(|_| !self.hits.is_empty())
-            .map(|m| (m, self.hits.as_slice()));
+        let contacts = self.nsc.filter(|_| !self.hits.is_empty()).map(|m| {
+            (
+                m,
+                self.hits.as_slice(),
+                self.trial_contact_loads.as_mut_slice(),
+            )
+        });
         let reactions = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
             let reactions = crate::joints::project(
                 self.joint_solver,
@@ -883,6 +914,14 @@ impl System {
         for mount in &self.trial_hydraulics {
             mount.sample(&self.next).ok_or(Error::InvalidHydraulic)?;
         }
+        if self
+            .trial_contact_loads
+            .iter()
+            .any(|load| !load.force.is_finite() || !load.torque.is_finite())
+        {
+            return Err(Error::InvalidBody);
+        }
+        std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         self.reactions = reactions;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
