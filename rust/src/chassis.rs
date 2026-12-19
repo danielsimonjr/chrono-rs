@@ -6,6 +6,7 @@
 use crate::{
     composite::MassProperties,
     geometry::CollisionMesh,
+    kinematics::MovingFrame,
     math::{Frame, Vec3},
     physics::{Material, System},
     surface::TriangleMesh,
@@ -70,6 +71,28 @@ impl Chassis {
     /// Current pose of the vehicle reference frame in world coordinates.
     pub fn reference_frame(&self, world: &System) -> Option<Frame> {
         Some(world.body(self.body)?.frame() * self.reference)
+    }
+
+    /// Reference pose, velocity and acceleration in world axes, including
+    /// motion of the reference origin about the chassis center of mass.
+    pub fn reference_moving_frame(&self, world: &System) -> Option<MovingFrame> {
+        Some(
+            world
+                .body(self.body)?
+                .moving_frame()
+                .to_world(self.reference.into()),
+        )
+    }
+
+    /// Driver pose, velocity and acceleration in world axes. Returns `None`
+    /// for chassis without a driver mount or if the body is absent.
+    pub fn driver_moving_frame(&self, world: &System) -> Option<MovingFrame> {
+        Some(
+            world
+                .body(self.body)?
+                .moving_frame()
+                .to_world(self.driver?.into()),
+        )
     }
 }
 
@@ -157,5 +180,68 @@ impl ChassisSpec {
             front,
             rear,
         })
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+    use crate::math::Quat;
+    use std::f64::consts::FRAC_PI_2;
+
+    fn near(a: Vec3, b: Vec3) {
+        assert!((a - b).norm() < 1e-12, "{a:?} vs {b:?}");
+    }
+
+    #[test]
+    fn rotating_chassis_transports_reference_and_driver_about_mass_center() {
+        let spec = ChassisSpec {
+            properties: MassProperties {
+                mass: 2.,
+                com: Vec3::X,
+                inertia: [[2., 0., 0.], [0., 3., 0.], [0., 0., 4.]],
+            },
+            driver: Some(Frame::new(
+                Vec3::X + Vec3::Y,
+                Quat::from_axis_angle(Vec3::Z, -FRAC_PI_2),
+            )),
+            front: None,
+            rear: Vec3::ZERO,
+            has_contact: false,
+            contact: None,
+        };
+        let mut world = System::new(Vec3::ZERO);
+        let pose = Frame::new(Vec3::Z, Quat::from_axis_angle(Vec3::Z, FRAC_PI_2));
+        let chassis = spec.install(&mut world, pose, 5., false).unwrap();
+        let body = world.body_mut(chassis.body).unwrap();
+        body.angular_velocity = 2. * Vec3::Z;
+        body.angular_acceleration = 3. * Vec3::Z;
+        body.acceleration = Vec3::Z;
+
+        // In world axes the reference origin is one metre along -Y from
+        // the mass center, while the driver's offset is one metre along -X.
+        let reference = chassis.reference_moving_frame(&world).unwrap();
+        let driver = chassis.driver_moving_frame(&world).unwrap();
+        near(reference.frame.position, Vec3::Z);
+        near(reference.frame.rotation.rotate(Vec3::X), Vec3::Y);
+        near(reference.velocity, Vec3::new(2., 5., 0.));
+        near(reference.acceleration, Vec3::new(3., 4., 1.));
+        near(driver.frame.position, Vec3::new(-1., 1., 1.));
+        near(driver.frame.rotation.rotate(Vec3::X), Vec3::X);
+        near(driver.velocity, 3. * Vec3::Y);
+        near(driver.acceleration, Vec3::new(4., -3., 1.));
+        for mount in [reference, driver] {
+            near(mount.angular_velocity, 2. * Vec3::Z);
+            near(mount.angular_acceleration, 3. * Vec3::Z);
+        }
+
+        let rear = Chassis {
+            driver: None,
+            ..chassis
+        };
+        assert!(rear.driver_moving_frame(&world).is_none());
+        let empty = System::new(Vec3::ZERO);
+        assert!(chassis.reference_moving_frame(&empty).is_none());
+        assert!(chassis.driver_moving_frame(&empty).is_none());
     }
 }

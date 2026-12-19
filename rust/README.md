@@ -642,6 +642,25 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - For a moving point use `velocityToWorld(id, p, v)` and `accelerationToWorld(id, p, v, a)` with local position, velocity and acceleration. The inverse methods `velocityToLocal` and `accelerationToLocal` take all inputs in world coordinates. Acceleration includes the tangential, centripetal and Coriolis terms. The equivalent Rust methods on `Body` use snake case.
 - Checkpoints include nonzero accelerations in an optional `AA01` section. Earlier checkpoints load with zero acceleration until the next step. Older runtimes cannot read the new section.
 
+### Moving frames
+
+A moving frame describes a pose plus linear and angular velocity and acceleration. Each vector uses the parent axes. For example, a camera mounted on a spinning arm has an offset from the arm center. If the camera also pans, its spin axis turns with the arm.
+
+```js
+const armMotion = world.movingFrame(arm);
+const camera = world.frameToWorld(arm, {
+    position: [0.5, 0, 0.1],
+    angularVelocity: [0, 0, 1.2]
+});
+const localCamera = world.frameToLocal(arm, camera);
+const armInSupport = world.relativeFrame(support, arm);
+```
+
+- `movingFrame(id)` returns a snapshot with `position`, `orientation` (scalar-first quaternion), `velocity`, `angularVelocity`, `acceleration` and `angularAcceleration`. These queries leave the simulation unchanged.
+- `frameToWorld(id, local)` composes a relative motion with the body. Omitted vectors default to zero and orientation to identity. An offset alone describes a rigid attachment. Inputs also accept `rotation` in place of `orientation`, so a chassis mount works directly with `world.frameToWorld(chassis.body, chassis.reference)`. The transformation includes Coriolis acceleration and the change of the relative spin axis as the parent turns.
+- `frameToLocal(id, worldFrame)` reverses that transformation. `relativeFrame(referenceId, targetId)` expresses the target body’s motion in the reference body’s axes. Use `frameToLocal(id, {})` for the motion of the world origin and axes relative to that body.
+- In Rust, `Body::moving_frame()` returns a `kinematics::MovingFrame`. Use `to_world`, `to_local` and `inverse` to compose and invert motion. Convert a static `math::Frame` with `MovingFrame::from`. A chassis also provides `reference_moving_frame(&world)` and `driver_moving_frame(&world)` for its mounts.
+
 ### Persistent loads and bushings
 
 Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation mount with the analytical displacement and transmitted force over five cycles.

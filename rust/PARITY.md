@@ -32,7 +32,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 
 | C++ area | Status | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- |
-| core, functions | Partial P0 | `math`, `functions`, `composite`, `chassis.rs` | Compare transforms, moving reference frames and products of inertia with `utest_CH_body_auxref.cpp` and `utest_CH_composite_inertia.cpp`. Include a rotated asymmetric body and an offset force. |
+| core, functions | Partial P0 | `math`, `kinematics`, `functions`, `composite`, `chassis.rs` | Compare transforms, moving reference frames and products of inertia with `utest_CH_body_auxref.cpp` and `utest_CH_composite_inertia.cpp`. Include a rotated asymmetric body and an offset force. |
 | physics, bodies and joints | Partial P0 | `physics`, `joints`, `loads`, `double_pendulum.rs`, `slider_crank.rs` | Compare joint drift, body poses and signed reactions against `utest_CH_double_pend.cpp` and the prismatic and universal joint tests. Repeat with the entire scene rotated. |
 | collision, physics contact | Partial P0 | `broadphase`, `surface`, `nsc.rs`, `mesh_contact.rs` | Compare penetration, slip onset, restitution and impulse for the same material pairs under smooth and non-smooth contact separately. Check mesh pairs at zero and positive sweep radii with separated, touching and overlapping triangle fixtures. Document unsupported cases. |
 | solver | Partial P0 | `solver`, `linear`, `krylov.rs`, `sparse_lu.rs`, `sparse_qr.rs` | Compare constrained residuals and friction-cone violations on stacked bodies. Verify singular systems and iteration exhaustion are reported. Check transpose solves independently of the forward residual. |
@@ -266,3 +266,10 @@ Run `bash src/tests/rust/body-acceleration.sh build out/body-acceleration dist-r
 - Over 800 samples, the largest acceleration component differences from C++ were below 2.50 × 10⁻¹¹ m/s² for point queries and 4.52 × 10⁻¹² rad/s² for angular acceleration. Native and Wasm point accelerations agreed within 1.02 × 10⁻¹² m/s².
 - Both trials restart after step 200. The native checks compare every subsequent checkpoint byte for byte with the uninterrupted simulation. The optional AA01 section preserves nonzero linear and angular accelerations. Legacy archives omit both values and resume with zeros.
 - Contact impulse acceleration has separate native tests for both PSOR and coupled BB. The C++ moving-point fixture uses a free body and does not cover constrained acceleration recovery.
+
+## Composition of moving frames
+
+Run `bash src/tests/rust/moving-frame.sh build out/moving-frame dist-runtime` to compare ChFrameMoving transformations for two spinning, accelerating rigid bodies, a rigid attachment and a frame moving relative to its parent. The fixture checks eight queries per step over 400 steps and restarts after step 200. It exercises both directions of relative motion.
+
+- Across 3,200 samples, maximum component differences from C++ were below 1.51 × 10⁻¹² m in position, 6.30 × 10⁻¹² m/s in velocity, 1.58 × 10⁻¹² rad/s in spin, 4.11 × 10⁻¹¹ m/s² in acceleration and 1.21 × 10⁻¹¹ rad/s² in angular acceleration.
+- Native and Wasm linear accelerations agreed within 2.27 × 10⁻¹² m/s². Independent Rust tests differentiate nested trajectories with nonparallel spin axes. Chassis tests cover a driver and reference origin offset from the mass center. General ChBodyAuxRef support and its constrained pendulum test remain separate work.

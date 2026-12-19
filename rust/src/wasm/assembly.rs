@@ -2,6 +2,8 @@
 use super::{geometry::DATA, Joint, Vec3, WORLD};
 use crate::{
     drive::Drive,
+    kinematics::MovingFrame,
+    math::{Frame, Quat},
     physics::{
         ContactCompliance, ContactResistance, HertzMaterial, Smc, SmcAdhesion, SmcMaterial,
         SmcModel, Spring, System,
@@ -250,6 +252,72 @@ pub extern "C" fn body_motion(
             _ => return 0,
         };
         write_body_vector(result)
+    })
+}
+
+fn read_moving_frame(data: &[f64]) -> Option<MovingFrame> {
+    if data.len() != 19 || !data.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let xyz = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
+    let q = Quat::new(data[3], data[4], data[5], data[6]);
+    if !q.norm().is_normal() {
+        return None;
+    }
+    Some(MovingFrame {
+        frame: Frame::new(xyz(0), q),
+        velocity: xyz(7),
+        angular_velocity: xyz(10),
+        acceleration: xyz(13),
+        angular_acceleration: xyz(16),
+    })
+}
+
+/// Read a body frame, transform DATA to world/local axes, or express another
+/// body in this frame. The wire order is position, wxyz, v, omega, a, alpha.
+#[no_mangle]
+pub extern "C" fn moving_frame(id: usize, kind: u32, other: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let reference = body.moving_frame();
+        let result = match kind {
+            0 => reference,
+            1 | 2 => {
+                let Some(input) = DATA.with_borrow(|data| read_moving_frame(data)) else {
+                    return 0;
+                };
+                if kind == 1 {
+                    reference.to_world(input)
+                } else {
+                    reference.to_local(input)
+                }
+            }
+            3 => {
+                let Some(target) = world.body(other) else {
+                    return 0;
+                };
+                reference.to_local(target.moving_frame())
+            }
+            _ => return 0,
+        };
+        if !result.is_finite() {
+            return 0;
+        }
+        DATA.with_borrow_mut(|out| {
+            let p = result.frame.position;
+            let q = result.frame.rotation;
+            out.clear();
+            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            for v in [
+                result.velocity,
+                result.angular_velocity,
+                result.acceleration,
+                result.angular_acceleration,
+            ] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.len()
+        })
     })
 }
 

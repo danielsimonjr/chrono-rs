@@ -260,6 +260,26 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const acceleration = i => query(i, 7, zero);
     const angularAcceleration = i => query(i, 8, zero);
+    function readFrame(body, kind, other = 0) {
+        check(wasm.moving_frame?.(id(body), kind, other) === 19);
+        const data = Array.from(geometryResult(wasm, 19));
+        return {
+            position: data.slice(0, 3), orientation: data.slice(3, 7),
+            velocity: data.slice(7, 10), angularVelocity: data.slice(10, 13),
+            acceleration: data.slice(13, 16), angularAcceleration: data.slice(16, 19),
+        };
+    }
+    function transformFrame(body, kind, frame) {
+        check(typeof wasm.moving_frame === "function" && Object.prototype.toString.call(frame) === "[object Object]");
+        // Chassis reference and driver frames name their quaternion rotation.
+        check(!("rotation" in frame && "orientation" in frame));
+        const { position = zero, rotation = [1, 0, 0, 0], orientation = rotation, velocity = zero,
+            angularVelocity = zero, acceleration = zero, angularAcceleration = zero, ...unknown } = frame;
+        check(Object.keys(unknown).length === 0);
+        writeVectors(wasm, wasm.mesh_values, vector(position), vehicleRotation(orientation), vector(velocity),
+            vector(angularVelocity), vector(acceleration), vector(angularAcceleration));
+        return readFrame(body, kind);
+    }
     function bodyLoad(read, body, ...args) {
         check(typeof read === "function" && read(id(body), ...args) === 6);
         const data = Array.from(geometryResult(wasm, 6));
@@ -787,6 +807,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         velocityToLocal: (i, p, v) => motion(i, 1, p, v, zero),
         accelerationToWorld: (i, p, v, a) => motion(i, 2, p, v, a),
         accelerationToLocal: (i, p, v, a) => motion(i, 3, p, v, a),
+        // Moving frames carry a pose and its first and second derivatives.
+        movingFrame: i => readFrame(i, 0),
+        frameToWorld: (i, local) => transformFrame(i, 1, local),
+        frameToLocal: (i, world) => transformFrame(i, 2, world),
+        relativeFrame: (reference, body) => readFrame(reference, 3, id(body)),
         linearMomentum: i => query(i, 5, zero),
         angularMomentum: i => query(i, 6, zero),
         kineticEnergy: i => wasm.kinetic_energy(id(i)),

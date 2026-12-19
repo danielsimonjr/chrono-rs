@@ -2,11 +2,112 @@
 //! Local coordinates are relative to the center of mass in principal axes.
 
 use crate::{
-    math::Vec3,
+    math::{Frame, Vec3},
     physics::{Body, Error},
 };
 
+/// Pose and motion of a frame relative to its parent. All vectors,
+/// including both angular quantities, are expressed in parent axes.
+/// Use a unit quaternion for the frame rotation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MovingFrame {
+    pub frame: Frame,
+    pub velocity: Vec3,
+    pub angular_velocity: Vec3,
+    pub acceleration: Vec3,
+    pub angular_acceleration: Vec3,
+}
+
+impl From<Frame> for MovingFrame {
+    /// A rigid attachment with no motion relative to its parent.
+    fn from(frame: Frame) -> Self {
+        Self {
+            frame,
+            ..Self::default()
+        }
+    }
+}
+
+impl MovingFrame {
+    pub fn is_finite(self) -> bool {
+        self.frame.position.is_finite()
+            && self.frame.rotation.is_finite()
+            && self.velocity.is_finite()
+            && self.angular_velocity.is_finite()
+            && self.acceleration.is_finite()
+            && self.angular_acceleration.is_finite()
+    }
+
+    fn acceleration_at_offset(self, arm: Vec3) -> Vec3 {
+        let w = self.angular_velocity;
+        self.acceleration + self.angular_acceleration.cross(arm) + w.cross(w.cross(arm))
+    }
+
+    /// Compose a child with this moving frame, including the transport
+    /// of its relative angular velocity by the parent's rotation.
+    #[must_use]
+    pub fn to_world(self, local: Self) -> Self {
+        let q = self.frame.rotation;
+        let arm = q.rotate(local.frame.position);
+        let v = q.rotate(local.velocity);
+        let w = q.rotate(local.angular_velocity);
+        Self {
+            frame: self.frame * local.frame,
+            velocity: self.velocity + self.angular_velocity.cross(arm) + v,
+            angular_velocity: self.angular_velocity + w,
+            acceleration: self.acceleration_at_offset(arm)
+                + 2. * self.angular_velocity.cross(v)
+                + q.rotate(local.acceleration),
+            angular_acceleration: self.angular_acceleration
+                + self.angular_velocity.cross(w)
+                + q.rotate(local.angular_acceleration),
+        }
+    }
+
+    /// Express another frame relative to this one. Subtract origin
+    /// positions before rotation to preserve small offsets far from zero.
+    #[must_use]
+    pub fn to_local(self, world: Self) -> Self {
+        let q = self.frame.rotation.conjugate();
+        let arm = world.frame.position - self.frame.position;
+        let v = world.velocity - (self.velocity + self.angular_velocity.cross(arm));
+        let w = world.angular_velocity - self.angular_velocity;
+        Self {
+            frame: Frame::new(q.rotate(arm), q * world.frame.rotation),
+            velocity: q.rotate(v),
+            angular_velocity: q.rotate(w),
+            acceleration: q.rotate(
+                world.acceleration
+                    - self.acceleration_at_offset(arm)
+                    - 2. * self.angular_velocity.cross(v),
+            ),
+            angular_acceleration: q.rotate(
+                world.angular_acceleration
+                    - self.angular_acceleration
+                    - self.angular_velocity.cross(w),
+            ),
+        }
+    }
+
+    /// Motion of the parent expressed in this frame.
+    #[must_use]
+    pub fn inverse(self) -> Self {
+        self.to_local(Self::default())
+    }
+}
+
 impl Body {
+    /// Current center-of-mass pose and motion in world axes.
+    pub fn moving_frame(&self) -> MovingFrame {
+        MovingFrame {
+            frame: self.frame(),
+            velocity: self.velocity,
+            angular_velocity: self.angular_velocity,
+            acceleration: self.acceleration,
+            angular_acceleration: self.angular_acceleration,
+        }
+    }
+
     pub fn point_to_world(&self, local: Vec3) -> Vec3 {
         self.frame().transform_point(local)
     }
@@ -43,19 +144,16 @@ impl Body {
         self.direction_to_local(world_velocity - self.velocity_at(world_point))
     }
 
-    fn acceleration_at_offset(&self, arm: Vec3) -> Vec3 {
-        let w = self.angular_velocity;
-        self.acceleration + self.angular_acceleration.cross(arm) + w.cross(w.cross(arm))
-    }
-
     /// World acceleration of a body-fixed point given its local coordinates.
     pub fn point_acceleration(&self, local: Vec3) -> Vec3 {
-        self.acceleration_at_offset(self.direction_to_world(local))
+        self.moving_frame()
+            .acceleration_at_offset(self.direction_to_world(local))
     }
 
     /// World acceleration of the material point at a world position.
     pub fn acceleration_at(&self, world: Vec3) -> Vec3 {
-        self.acceleration_at_offset(world - self.position)
+        self.moving_frame()
+            .acceleration_at_offset(world - self.position)
     }
 
     /// World acceleration of a point moving relative to the body. All inputs
