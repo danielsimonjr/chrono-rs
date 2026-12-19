@@ -1885,10 +1885,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         if (data.length === 23) {
             return { ...axle, rods: [data.slice(12, 17), data.slice(17, 22)], track: data[22] };
         }
+        const optionalPair = i => data.slice(i, i + 2).map(id => id < 0 ? null : id);
+        const link = i => ({ body: data[i], universal: data[i + 1], ball: data[i + 2] });
         return { ...axle, upper: data.slice(12, 14), lower: data.slice(14, 16),
-            springs: data.slice(16, 18), tierods: data.slice(18, 20),
-            hinges: [data.slice(20, 22), data.slice(22, 24)],
-            balls: [data.slice(24, 26), data.slice(26, 28)], track: data[28] };
+            springs: data.slice(16, 18), tierods: optionalPair(18),
+            hinges: [optionalPair(20), optionalPair(22)],
+            balls: [data.slice(24, 26), data.slice(26, 28)], track: data[28],
+            bushings: [optionalPair(29), optionalPair(31)],
+            links: data[33] < 0 ? null : [link(33), link(36)] };
     }
     function powerHandles([motor, block, input, engine, converter, transmission, clutch, coupling]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
@@ -1904,11 +1908,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         const [add, size, bodies] = {
             rigid: [wasm.rigid_axle_add, 11],
             reduced: [wasm.reduced_axle_add, 23, 4],
-            double: [wasm.double_axle_add, 29, 8],
+            double: [wasm.double_axle_add, 39, 8],
         }[kind];
         check(add(...args) === size);
         const axle = axleHandles(Array.from(geometryResult(wasm, size)));
-        counts.bodies += bodies ?? (axle.tube === null ? 2 : 3);
+        counts.bodies += (bodies ?? (axle.tube === null ? 2 : 3)) + (axle.links?.length ?? 0);
         refreshTrain();
         return axle;
     }

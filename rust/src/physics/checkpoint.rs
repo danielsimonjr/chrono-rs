@@ -42,6 +42,34 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             }
             Some(())
         }
+        Response::Map { deformation, rows } => {
+            w.u8(2)?;
+            w.usize(deformation.len())?;
+            for &x in deformation {
+                w.f64(x)?;
+            }
+            // The shared column count fixes the number of forces per velocity.
+            w.usize(rows.len())?;
+            for row in rows {
+                if row.len() != deformation.len().checked_add(1)? {
+                    return None;
+                }
+                for &value in row {
+                    w.f64(value)?;
+                }
+            }
+            Some(())
+        }
+        Response::Degressive {
+            coefficient,
+            compression,
+            expansion,
+        } => {
+            w.u8(3)?;
+            w.f64(*coefficient)?;
+            w.f64(*compression)?;
+            w.f64(*expansion)
+        }
     }
 }
 
@@ -57,6 +85,40 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
             }
             Some(Response::Curve(points))
         }
+        2 => {
+            // Each column needs a deformation and at least two force values.
+            let columns = r.count(3 * 8)?;
+            if columns < 2 {
+                return None;
+            }
+            let width = columns.checked_add(1)?;
+            let mut deformation = Vec::new();
+            deformation.try_reserve_exact(columns).ok()?;
+            for _ in 0..columns {
+                deformation.push(r.f64()?);
+            }
+            // Include the leading velocity when bounding all rows before allocation.
+            let count = r.count(width.checked_mul(8)?)?;
+            if count < 2 {
+                return None;
+            }
+            let mut rows = Vec::new();
+            rows.try_reserve_exact(count).ok()?;
+            for _ in 0..count {
+                let mut row = Vec::new();
+                row.try_reserve_exact(width).ok()?;
+                for _ in 0..width {
+                    row.push(r.f64()?);
+                }
+                rows.push(row);
+            }
+            Some(Response::Map { deformation, rows })
+        }
+        3 => Some(Response::Degressive {
+            coefficient: r.f64()?,
+            compression: r.f64()?,
+            expansion: r.f64()?,
+        }),
         _ => None,
     }
 }
@@ -703,6 +765,135 @@ mod tests {
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
         }
+    }
+
+    fn damper_map() -> Response {
+        Response::Map {
+            deformation: vec![-0.2, 0., 0.4],
+            rows: vec![vec![-1., -10., -8., -5.], vec![1., 3., 6., 9.]],
+        }
+    }
+
+    #[test]
+    fn map_and_degressive_dampers_roundtrip_and_replay() {
+        let mut system = System::from_checkpoint(&legacy_springs(1., 0.).finish()).unwrap();
+        system.body_mut(1).unwrap().velocity = 0.3 * Vec3::X;
+        let dampers = [
+            damper_map(),
+            Response::Degressive {
+                coefficient: 30.,
+                compression: 0.5,
+                expansion: 0.25,
+            },
+        ];
+        for damper in &dampers {
+            let law = ForceLaw {
+                rest_length: 1.,
+                spring: Response::Linear(0.),
+                damper: damper.clone(),
+                stops: None,
+                preload: 0.,
+            };
+            system.add_tsda(0, 1, Vec3::ZERO, Vec3::X, law).unwrap();
+        }
+        let bytes = system.checkpoint().unwrap();
+        let mut copy = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), bytes);
+        for (i, damper) in dampers.iter().enumerate() {
+            assert_eq!(&copy.springs[i + 2].law.as_ref().unwrap().damper, damper);
+        }
+        for _ in 0..3 {
+            system.step(0.001).unwrap();
+            copy.step(0.001).unwrap();
+            assert_eq!(copy.checkpoint().unwrap(), system.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_damper_laws_in_checked_records() {
+        let record = |spring: Response, damper: Response, stops: bool| {
+            let mut w = legacy_springs(0., 0.);
+            for byte in TSDA_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.usize(0).unwrap();
+            write_response(&mut w, &spring).unwrap();
+            write_response(&mut w, &damper).unwrap();
+            w.bool(stops).unwrap();
+            if stops {
+                w.f64(0.5).unwrap();
+                w.f64(1.5).unwrap();
+            }
+            w.f64(0.).unwrap();
+            w.finish()
+        };
+        let zero = Response::Linear(0.);
+        let degressive = Response::Degressive {
+            coefficient: 1.,
+            compression: 1.,
+            expansion: 2.,
+        };
+        let mut duplicate = damper_map();
+        if let Response::Map { rows, .. } = &mut duplicate {
+            rows[1][0] = rows[0][0];
+        }
+        let mut descending = damper_map();
+        if let Response::Map { deformation, .. } = &mut descending {
+            deformation.reverse();
+        }
+        for bytes in [
+            record(damper_map(), zero.clone(), false),
+            record(degressive, zero.clone(), false),
+            record(Response::Linear(1.), damper_map(), false),
+            record(zero.clone(), damper_map(), true),
+            record(zero.clone(), duplicate, false),
+            record(zero.clone(), descending, false),
+            record(
+                zero,
+                Response::Degressive {
+                    coefficient: -1.,
+                    compression: 1.,
+                    expansion: 1.,
+                },
+                false,
+            ),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn response_reader_rejects_impossible_map_sizes_and_short_payloads() {
+        for (columns, rows) in [
+            (u32::MAX as usize, 2),
+            (1, 2),
+            (2, u32::MAX as usize),
+            (2, 1),
+            (2, 3),
+        ] {
+            let mut w = Writer::new(TAG);
+            w.u8(2).unwrap();
+            w.usize(columns).unwrap();
+            for i in 0..columns.min(2) {
+                w.f64(i as f64).unwrap();
+            }
+            w.usize(rows).unwrap();
+            // At most two complete rows fit in this buffer.
+            for value in [-1., -2., -3., 1., 2., 3.] {
+                w.f64(value).unwrap();
+            }
+            let bytes = w.finish();
+            let mut r = Reader::new(&bytes, TAG).unwrap();
+            assert!(read_response(&mut r).is_none());
+        }
+        let mut w = Writer::new(TAG);
+        w.u8(3).unwrap();
+        w.f64(1.).unwrap();
+        w.f64(0.5).unwrap();
+        let bytes = w.finish();
+        let mut r = Reader::new(&bytes, TAG).unwrap();
+        assert!(read_response(&mut r).is_none());
     }
 
     #[test]

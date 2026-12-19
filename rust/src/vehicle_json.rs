@@ -21,6 +21,7 @@ enum Value {
     Vector(Vec3),
     Numbers(Vec<f64>),
     Pairs(Vec<[f64; 2]>),
+    Table(Vec<Vec<f64>>),
 }
 
 pub(crate) struct Object(BTreeMap<String, Value>);
@@ -43,7 +44,7 @@ impl Object {
     }
 
     /// Suspension definitions mix hardpoint triples, scalar coefficients,
-    /// boolean flags, line comments and two-column force curves.
+    /// boolean flags, line comments, force curves and rectangular shock maps.
     pub(crate) fn parse_suspension(text: &str) -> Option<Self> {
         Self::document(text, Mode::Suspension)
     }
@@ -70,6 +71,13 @@ impl Object {
     pub(crate) fn numbers(&self, key: &str) -> Option<&[f64]> {
         match self.0.get(key)? {
             Value::Numbers(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn table(&self, key: &str) -> Option<&[Vec<f64>]> {
+        match self.0.get(key)? {
+            Value::Table(v) => Some(v),
             _ => None,
         }
     }
@@ -155,7 +163,9 @@ impl Input<'_> {
                     let [x, y, z] = self.fixed_array()?;
                     Value::Vector(Vec3::new(x, y, z))
                 }
-                b'[' if matches!(self.mode, Mode::Tabulated | Mode::Suspension) => self.array()?,
+                b'[' if matches!(self.mode, Mode::Tabulated | Mode::Suspension) => {
+                    self.array(&key)?
+                }
                 b't' if self.mode == Mode::Suspension => {
                     self.rest = self.rest.strip_prefix("true")?;
                     Value::Boolean(true)
@@ -199,9 +209,27 @@ impl Input<'_> {
 
     // Choose the row type once. A table cannot mix scalars, pairs or
     // longer rows and its entries never recurse through the object reader.
-    fn array(&mut self) -> Option<Value> {
+    fn array(&mut self, key: &str) -> Option<Value> {
         self.take('[')?;
         self.space();
+        if self.mode == Mode::Suspension {
+            match key {
+                "Deformation" => return Some(Value::Numbers(self.items(Self::number)?)),
+                "Map Data" => {
+                    let rows = self.items(|input| {
+                        input.take('[')?;
+                        input.space();
+                        input.items(Self::number)
+                    })?;
+                    let width = rows.first()?.len();
+                    return rows
+                        .iter()
+                        .all(|row| row.len() == width)
+                        .then_some(Value::Table(rows));
+                }
+                _ => {}
+            }
+        }
         if self.rest.starts_with('[') {
             Some(Value::Pairs(self.items(Self::fixed_array)?))
         } else if self.mode == Mode::Suspension {
@@ -326,6 +354,29 @@ impl Input<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangular_shock_maps_are_specific_to_suspensions() {
+        let text = r#"{"Deformation":[0,1,2],"Map Data":[[0,2,3,4],[1,5,6,7]],
+                       "curve":[[0,0],[1,1]],"point":[0,1,2]}"#;
+        let part = Object::parse_suspension(text).unwrap();
+        assert_eq!(part.numbers("Deformation").unwrap(), &[0., 1., 2.]);
+        assert_eq!(part.table("Map Data").unwrap()[1], [1., 5., 6., 7.]);
+        assert_eq!(part.pairs("curve").unwrap()[1], [1., 1.]);
+        assert_eq!(part.vector("point"), Some(Vec3::new(0., 1., 2.)));
+        assert!(Object::parse_tabulated(text).is_none());
+        assert!(Object::parse_nested(text).is_none());
+        for invalid in [
+            r#"{"Map Data":[[0,1],[1,2,3]]}"#,
+            r#"{"Map Data":[[],[]]}"#,
+            r#"{"Map Data":[1,2,3]}"#,
+            r#"{"Map Data":[[1,2],[2,1e999]]}"#,
+            r#"{"Deformation":[[1,2]]}"#,
+            r#"{"curve":[[1,2,3]]}"#,
+        ] {
+            assert!(Object::parse_suspension(invalid).is_none(), "{invalid}");
+        }
+    }
 
     #[test]
     fn suspension_flags_hardpoints_and_curves() {

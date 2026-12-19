@@ -33,7 +33,8 @@ pub extern "C" fn tsda_add(
 }
 
 /// Use -1 to anchor the tie rods to the chassis. Each ID pair is left/right,
-/// except the hinge and ball rows, which are upper/lower for each side.
+/// except hinges, balls and bushings, which are upper/lower for each side.
+/// Absent handles are -1. The final two triples describe physical tie rods.
 #[no_mangle]
 pub extern "C" fn double_axle_add(
     chassis: usize,
@@ -44,7 +45,7 @@ pub extern "C" fn double_axle_add(
     right: f64,
     steering: i32,
 ) -> usize {
-    const SIZE: usize = 29;
+    const SIZE: usize = 39;
     let location = Vec3::new(x, y, z);
     if !location.is_finite() || !left.is_finite() || !right.is_finite() || steering < -1 {
         return 0;
@@ -87,15 +88,28 @@ pub extern "C" fn double_axle_add(
             axle.upper,
             axle.lower,
             axle.springs,
-            axle.tierods,
-            axle.hinges[0],
-            axle.hinges[1],
-            axle.balls[0],
-            axle.balls[1],
         ] {
             data.extend(pair.map(|id| id as f64));
         }
+        let optional = |id: Option<usize>| id.map_or(-1., |id| id as f64);
+        data.extend(axle.tierods.map(optional));
+        for pair in axle.hinges {
+            data.extend(pair.map(optional));
+        }
+        for pair in axle.balls {
+            data.extend(pair.map(|id| id as f64));
+        }
         data.push(axle.track);
+        for pair in axle.bushings {
+            data.extend(pair.map(optional));
+        }
+        if let Some(links) = axle.links {
+            for rod in links {
+                data.extend([rod.body, rod.universal, rod.ball].map(|id| id as f64));
+            }
+        } else {
+            data.extend([-1.; 6]);
+        }
         debug_assert_eq!(data.len(), SIZE);
         data.len()
     })

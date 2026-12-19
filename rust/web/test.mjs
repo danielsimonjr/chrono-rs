@@ -711,6 +711,69 @@ async function vehiclePartFile(vehicle, folder, file) {
 
 {
     const world = await createSystem(module);
+    const a = world.addBody({ fixed: true });
+    const b = world.addBody({ position: [1.5, 0, 0] });
+    const anchor = [0, 0, 0];
+    const add = law => world.addTsda(a, b, anchor, anchor, JSON.stringify(law));
+    const map = { Deformation: [1, 2], "Map Data": [[0, 0, 0], [1, 20, 40]], Preload: 5 };
+    const damper = { "Damping Coefficient": 120, "Degressivity Compression": 2, "Degressivity Expansion": 3 };
+    const before = world.checkpoint();
+    for (const law of [{ ...map, Deformation: [1, 1] }, { ...map, "Map Data": [[0, 1], [1, 2]] },
+                       { ...damper, "Degressivity Compression": -1 }]) {
+        assert.throws(() => add(law), RangeError);
+        assert.deepEqual(world.checkpoint(), before);
+    }
+    const ids = [add(map), add(damper)];
+    for (const speed of [0.5, -2, 1.5]) {
+        world.setVelocity(b, [speed, 0, 0]);
+        near(world.springState(ids[0]).force, 5 - 30 * speed);
+        near(world.springState(ids[1]).force, -120 * speed / (1 + Math.abs(speed) * (speed < 0 ? 2 : 3)));
+    }
+    const copy = await createSystem(module);
+    copy.restore(world.checkpoint());
+    for (const scene of [world, copy]) scene.step(0.0001);
+    assert.deepEqual(world.checkpoint(), copy.checkpoint());
+}
+
+for (const variant of ["bushings", "mapShock"]) {
+    const file = `HMMWV_DoubleWishboneFront_${variant}.json`;
+    const text = await vehiclePartFile("hmmwv", "suspension", file);
+    const sim = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const { world } = sim;
+    world.setJointSolver("bb");
+    const base = world.addBody({ fixed: true });
+    const axle = sim.addDoubleWishbone(base, text);
+    assert.deepEqual(axle.tierods, [null, null]);
+    assert.equal(axle.links.length, 2);
+    for (const { body, universal, ball } of axle.links) {
+        assert.ok(world.state(body).position.every(Number.isFinite));
+        assert.ok(Number.isInteger(universal) && Number.isInteger(ball) && universal !== ball);
+    }
+    const compliant = variant === "bushings";
+    if (compliant) {
+        assert.deepEqual(axle.hinges, [[null, null], [null, null]]);
+        assert.deepEqual(axle.bushings, [[0, 1], [2, 3]]);
+    } else {
+        assert.deepEqual(axle.bushings, [[null, null], [null, null]]);
+        assert.ok(axle.hinges.flat().every(Number.isInteger));
+    }
+    assert.equal(world.addBody({ fixed: true }), 11);
+    const dt = 0.00001;
+    for (let i = 0; i < 20; i++) sim.step(dt);
+    if (compliant) {
+        for (const id of axle.bushings.flat()) {
+            const { wrench } = world.bushingState(id);
+            assert.ok(wrench.every(Number.isFinite) && Math.hypot(...wrench) > 0);
+        }
+    }
+    const copy = await createShaftCoupledSystem(module);
+    copy.restore(sim.checkpoint());
+    for (const scene of [sim, copy]) scene.step(dt);
+    assert.deepEqual(sim.checkpoint(), copy.checkpoint());
+}
+
+{
+    const world = await createSystem(module);
     const a = world.addBody({ fixed: true }), b = world.addBody({ position: [1, 0, 0] });
     const origin = [0, 0, 0];
     const law = JSON.stringify({

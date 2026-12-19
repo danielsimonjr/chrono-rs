@@ -4,13 +4,22 @@ use super::{connect, mirror, Hub, Mount};
 use crate::{
     coupled::Couplings,
     joints::Joint,
-    math::{Quat, Vec3},
+    loads::{Bushing, Matrix6},
+    math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
 };
 
 mod json;
-pub use json::{ControlArm, DoubleSpec, Element};
+pub use json::{ControlArm, DoubleSpec, Element, PivotSpec, TierodSpec};
+
+/// A rigid tie rod from the inboard universal joint to the upright ball joint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tierod {
+    pub body: usize,
+    pub universal: usize,
+    pub ball: usize,
+}
 
 /// Component IDs in left, right order. Retain with the coupled checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,23 +35,34 @@ pub struct DoubleAxle {
     /// Upper and lower arm body IDs.
     pub upper: [usize; 2],
     pub lower: [usize; 2],
-    /// Tie rod distance joint IDs.
-    pub tierods: [usize; 2],
-    /// Chassis pivots on each side, upper then lower.
-    pub hinges: [[usize; 2]; 2],
+    /// Distance joint IDs for massless tie rods.
+    pub tierods: [Option<usize>; 2],
+    /// Body and joint IDs when the tie rods have mass.
+    pub links: Option<[Tierod; 2]>,
+    /// Rigid chassis pivots on each side, upper then lower.
+    pub hinges: [[Option<usize>; 2]; 2],
+    /// Compliant chassis pivots in the same order, queried by [System::bushing].
+    pub bushings: [[Option<usize>; 2]; 2],
     /// Upright ball joints on each side, upper then lower.
     pub balls: [[usize; 2]; 2],
     pub track: f64,
 }
 
 #[derive(Clone, Copy)]
+struct ArmAssembly {
+    body: usize,
+    hinge: Option<usize>,
+    bushing: Option<usize>,
+    ball: usize,
+}
+
+#[derive(Clone, Copy)]
 struct Side {
     hub: Hub,
     upright: usize,
-    arms: [usize; 2],
-    hinges: [usize; 2],
-    balls: [usize; 2],
-    tierod: usize,
+    arms: [ArmAssembly; 2],
+    tierod: Option<usize>,
+    link: Option<Tierod>,
     shock: usize,
     spring: usize,
 }
@@ -63,6 +83,57 @@ fn from_axes(x: Vec3, y: Vec3, z: Vec3) -> Quat {
     q.normalized()
 }
 
+// ChJoint::REVOLUTE uses a separate rotational coefficient about local Z.
+fn pivot_matrix([linear, rotational, axial]: [f64; 3]) -> Matrix6 {
+    let mut matrix = [[0.; 6]; 6];
+    for (i, value) in [linear, linear, linear, rotational, rotational, axial]
+        .into_iter()
+        .enumerate()
+    {
+        matrix[i][i] = value;
+    }
+    matrix
+}
+
+impl TierodSpec {
+    fn install(
+        &self,
+        mount: &Mount<'_>,
+        trial: &mut System,
+        support: usize,
+        upright: usize,
+        points: [Vec3; 2],
+    ) -> Option<Tierod> {
+        let [inboard, outboard] = points.map(|p| mount.base.point_to_world(mount.location + p));
+        // ChDoubleWishbone aligns the body's Z with the rod, then projects
+        // chassis X onto the plane normal to it for the first universal axis.
+        let direction = outboard - inboard;
+        if !direction.is_finite() || direction.norm() < f64::MIN_POSITIVE {
+            return None;
+        }
+        let z = direction.normalized();
+        let normal = z.cross(mount.base.direction_to_world(Vec3::X));
+        if normal.norm() <= 1e-12 {
+            return None; // No unique universal frame for a longitudinal rod.
+        }
+        let y = normal.normalized();
+        let x = y.cross(z);
+        let center = (points[0] + points[1]) * 0.5;
+        let mut rod = mount.component(self.mass, self.inertia, center)?;
+        rod.orientation = from_axes(x, y, z);
+        let body = trial.add_body(rod);
+        let ball = trial.joints.len();
+        let spherical = Joint::spherical(upright, body, outboard, trial.bodies())?;
+        let universal = Joint::universal(support, body, inboard, x, y, trial.bodies())?;
+        trial.joints.extend([spherical, universal]);
+        Some(Tierod {
+            body,
+            ball,
+            universal: ball + 1,
+        })
+    }
+}
+
 impl ControlArm {
     fn install(
         &self,
@@ -71,7 +142,7 @@ impl ControlArm {
         chassis: usize,
         upright: usize,
         side: f64,
-    ) -> Option<(usize, usize, usize)> {
+    ) -> Option<ArmAssembly> {
         let point = |v| mount.base.point_to_world(mount.location + mirror(v, side));
         let front = point(self.points.front);
         let back = point(self.points.back);
@@ -93,11 +164,35 @@ impl ControlArm {
         let mut body = mount.component(self.mass, self.inertia, mirror(self.com, side))?;
         body.orientation = from_axes(x, y, z);
         let arm = trial.add_body(body);
-        let hinge = trial.joints.len();
-        let pivot = Joint::revolute(chassis, arm, (front + back) * 0.5, x, trial.bodies())?;
-        let ball = Joint::spherical(upright, arm, tip, trial.bodies())?;
-        trial.joints.extend([pivot, ball]);
-        Some((arm, hinge, hinge + 1))
+        let center = (front + back) * 0.5;
+        let (hinge, bushing) = if let Some(spec) = &self.bushing {
+            // The arm body uses X for the pivot axis and Z for the arm
+            // plane normal. The joint uses Z and Y respectively.
+            let frame = Frame::new(center, from_axes(y, z, x));
+            let pivot = Bushing::new(
+                chassis,
+                arm,
+                frame,
+                pivot_matrix(spec.stiffness),
+                pivot_matrix(spec.damping),
+                trial.bodies(),
+            )?;
+            (None, Some(trial.add_bushing(pivot)?))
+        } else {
+            let id = trial.joints.len();
+            let pivot = Joint::revolute(chassis, arm, center, x, trial.bodies())?;
+            trial.joints.push(pivot);
+            (Some(id), None)
+        };
+        let ball = trial.joints.len();
+        let spherical = Joint::spherical(upright, arm, tip, trial.bodies())?;
+        trial.joints.push(spherical);
+        Some(ArmAssembly {
+            body: arm,
+            hinge,
+            bushing,
+            ball,
+        })
     }
 }
 
@@ -135,20 +230,27 @@ impl DoubleSpec {
             let local = |point| location + mirror(point, side);
             let (upright, hub) =
                 mount.add_upright(&mut trial, self.upright, side, self.toe, self.camber, speed)?;
-            let (upper, uh, ub) = self
+            let upper = self
                 .upper
                 .install(&mount, &mut trial, chassis, upright, side)?;
-            let (lower, lh, lb) = self
+            let lower = self
                 .lower
                 .install(&mount, &mut trial, chassis, upright, side)?;
-            let tierod = mount.rod(&mut trial, tie_mount, upright, side, self.tierod)?;
+            let (tierod, link) = if let Some(spec) = &self.tierod_body {
+                let points = self.tierod.map(|p| mirror(p, side));
+                let link = spec.install(&mount, &mut trial, tie_mount, upright, points)?;
+                (None, Some(link))
+            } else {
+                let rod = mount.rod(&mut trial, tie_mount, upright, side, self.tierod)?;
+                (Some(rod), None)
+            };
             let mut add_element = |element: &Element| {
                 let point = base.point_to_world(local(element.arm));
-                let anchor = trial.body(lower)?.point_to_local(point);
+                let anchor = trial.body(lower.body)?.point_to_local(point);
                 let id = trial
                     .add_tsda(
                         chassis,
-                        lower,
+                        lower.body,
                         local(element.chassis),
                         anchor,
                         element.law.clone(),
@@ -160,14 +262,18 @@ impl DoubleSpec {
                 hub,
                 upright,
                 arms: [upper, lower],
-                hinges: [uh, lh],
-                balls: [ub, lb],
                 tierod,
+                link,
                 shock: add_element(&self.shock)?,
                 spring: add_element(&self.spring)?,
             })
         };
         let sides = [add_side(1., spin[0])?, add_side(-1., spin[1])?];
+        let links = match sides.map(|s| s.link) {
+            [Some(left), Some(right)] => Some([left, right]),
+            [None, None] => None,
+            _ => return None,
+        };
         let hubs = sides.map(|s| s.hub);
         *world = trial;
         let (shafts, couplings) = connect(hubs, train, couplings);
@@ -177,13 +283,15 @@ impl DoubleSpec {
             shafts,
             couplings,
             uprights: sides.map(|s| s.upright),
-            upper: sides.map(|s| s.arms[0]),
-            lower: sides.map(|s| s.arms[1]),
+            upper: sides.map(|s| s.arms[0].body),
+            lower: sides.map(|s| s.arms[1].body),
             tierods: sides.map(|s| s.tierod),
+            links,
             springs: sides.map(|s| s.spring),
             shocks: sides.map(|s| s.shock),
-            hinges: sides.map(|s| s.hinges),
-            balls: sides.map(|s| s.balls),
+            hinges: sides.map(|s| s.arms.map(|arm| arm.hinge)),
+            bushings: sides.map(|s| s.arms.map(|arm| arm.bushing)),
+            balls: sides.map(|s| s.arms.map(|arm| arm.ball)),
             track: 2. * self.spindle.com.y,
         })
     }

@@ -119,6 +119,13 @@ const fs = require("node:fs");
                 || !(suspensionRig.world.springState(arms.shocks[0]).velocity > 0)) {
                 throw Error("unexpected full wishbone spring or shock response");
             }
+            const bushingFile = await (await fetch("./HMMWV_DoubleWishboneFront_bushings.json")).text();
+            const compliant = suspensionRig.addDoubleWishbone(stand, bushingFile, [-3, 0, 0]);
+            for (let step = 0; step < 5; step++) suspensionRig.step(0.00001);
+            const pivot = suspensionRig.world.bushingState(compliant.bushings[0][0]);
+            if (!(Math.hypot(...pivot.wrench) > 0) || compliant.links.length !== 2) {
+                throw Error("expected bushing load and two tie rod bodies");
+            }
             const road = await createShaftCoupledSystem(source, [0, 0, -9.81]);
             road.world.setJointSolver("bb");
             const truck = road.addHmmwvReduced({ speed: 4.5 });

@@ -492,7 +492,7 @@ Run `node wishbone.mjs chrono_rs.wasm wishbone.bin > wishbone.csv` in the packag
 
 ### Double wishbones with rigid control arms
 
-`system.addDoubleWishbone(chassis, json, location, spin, steering)` uses the same optional arguments as `addReducedAxle`. Each arm has its own mass and inertia. The two inner hardpoints define the hinge axis on the chassis, and the outer hardpoint defines a ball joint on the upright. The spring and shock attach separately to the lower arm.
+`system.addDoubleWishbone(chassis, json, location, spin, steering)` uses the same optional arguments as `addReducedAxle`. Each arm has its own mass and inertia. The two inner hardpoints define the pivot axis on the chassis, and the outer hardpoint defines a ball joint on the upright. The spring and shock attach separately to the lower arm.
 
 ```js
 const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
@@ -506,8 +506,10 @@ const spring = world.springState(axle.springs[0]);
 const damper = world.springState(axle.shocks[0]);
 ```
 
-- Read `upper`, `lower` and `uprights` for body IDs and `tierods` for distance joints. Each pair is in left, right order. For `hinges` and `balls`, select the side first and then the arm, upper first. Spindles, hub joints, shafts, couplings and track use the reduced axle conventions.
-- Native Rust uses `axle::DoubleSpec::from_json` and `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. The model assumes diagonal inertia in each body frame, rigid pivots and massless tie rods. The bundled HMMWV variants with bushings or shock maps and separate tie rod bodies are unsupported.
+- Read `upper`, `lower` and `uprights` for body IDs. Each pair is in left, right order. For `hinges`, `bushings` and `balls`, select the side first and then the arm, upper first. Each chassis pivot has either a hinge or a bushing ID. The other is `null`. Read a bushing with `world.bushingState(id)`. Spindles, hub joints, shafts, couplings and track use the reduced axle conventions.
+- Native Rust uses `axle::DoubleSpec::from_json` and `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. The model assumes diagonal inertia in each body frame. Arm pivots can use revolute bushings. Tie rod bushings and inertia specified in the vehicle frame are unsupported.
+- Massless tie rods use distance joints in `tierods`, with `links` set to `null`. With mass, inertia and radius specified, each rod has a body, an inboard universal joint and an outboard ball joint. Use `links[side].body`, `links[side].universal` and `links[side].ball`. In this case both `tierods` entries are `null`.
+- Stiff bushings can require much shorter steps than hinges. Run `node pivots.mjs > pivots.csv` in the package to compare 10 µs and 5 µs steps over a 20 ms steering ramp. The file reports left spindle motion, damper load and upper pivot displacement for the HMMWV bushing and shock map variants. The last column measures the distance between spindle positions at matching times.
 - Run `node double-wishbone.mjs chrono_rs.wasm double-wishbone.bin > double-wishbone.csv` in the package. A 6 kN pulse acts on the left spindle. The example checks tie rod lengths and computes the expected spring and damper loads from the original curves. Replay with `cargo run --locked --example double_wishbone -- path/to/double-wishbone.bin path/to/double-wishbone.csv` from the repository root.
 
 ### Spring and damper curves
@@ -523,7 +525,10 @@ const law = JSON.stringify({
 const shock = world.addTsda(a, b, [0, 0, 0], [0, 0, 0], law);
 ```
 
-Each row gives extension from free length in metres or extension speed in m/s, followed by force in newtons. Curves interpolate linearly and hold the nearest endpoint outside the table. Total force is preload minus the two curve values plus the bump or rebound stop force. Stops use absolute lengths and Chrono’s standard force curve. For a linear law supply `Spring Coefficient` or `Damping Coefficient` or both. A spring needs `Free Length` and may include `Preload` and both stop lengths. The parser rejects mixed coefficient and curve fields, degressive damping and two-dimensional maps.
+Each row gives extension from free length in metres or extension speed in m/s, followed by force in newtons. Curves interpolate linearly and hold the nearest endpoint outside the table. Total force is preload minus the two curve values plus the bump or rebound stop force. Stops use absolute lengths and Chrono’s standard force curve. For a linear law supply `Spring Coefficient` or `Damping Coefficient` or both. A spring needs `Free Length` and may include `Preload` and both stop lengths. The parser rejects mixed coefficient and curve fields.
+
+- For a degressive damper supply `Damping Coefficient`, `Degressivity Compression` and `Degressivity Expansion`. The force opposes extension speed and is divided by one plus the stroke’s degressivity times the absolute speed.
+- For a shock map, supply `Deformation` as increasing lengths in metres and `Map Data` as rows of increasing velocity in m/s followed by one force in newtons per length. Each axis needs at least two entries. The map uses bilinear interpolation and extrapolates from edge cells. The JSON convention sets the free length to zero, so the map uses the actual length. The force equals `Preload` (default zero) minus the mapped value. Omit free length, stop lengths and other force laws for a map.
 
 ### Rack-and-pinion steering
 
@@ -1640,7 +1645,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Reduced 3D HMMWV, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, rack steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Suspension bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Reduced 3D HMMWV, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, rack steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

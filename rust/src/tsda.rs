@@ -11,11 +11,65 @@ pub enum Response {
     /// `[argument, force]` rows with strictly increasing arguments.
     /// ChFunctionInterp holds the nearest endpoint outside the table.
     Curve(Vec<[f64; 2]>),
+    /// Combined force map. Each row starts with velocity, then one force
+    /// per deformation. The edge cells extrapolate in both directions.
+    Map {
+        deformation: Vec<f64>,
+        rows: Vec<Vec<f64>>,
+    },
+    /// Velocity-dependent damping with separate degressivity for each stroke.
+    Degressive {
+        coefficient: f64,
+        compression: f64,
+        expansion: f64,
+    },
+}
+
+// MapSpringDamperForce uses the nearest cell even outside the grid.
+// Interpolate each column over velocity first, then over deformation.
+fn map_force(deformation: &[f64], rows: &[Vec<f64>], d: f64, v: f64) -> Option<f64> {
+    if deformation.len() < 2 || rows.len() < 2 {
+        return None;
+    }
+    let j = deformation
+        .partition_point(|&x| x < d)
+        .clamp(1, deformation.len() - 1);
+    let i = rows
+        .partition_point(|row| row.first().is_some_and(|&x| x < v))
+        .clamp(1, rows.len() - 1);
+    let (a, b) = (&rows[i - 1], &rows[i]);
+    if a.len() != deformation.len() + 1 || b.len() != a.len() {
+        return None;
+    }
+    let dv = b[0] - a[0];
+    let dd = deformation[j] - deformation[j - 1];
+    let low = (b[0] - v) / dv;
+    let high = (v - a[0]) / dv;
+    let column = |k: usize| low * a[k] + high * b[k];
+    // Column 0 is the velocity, so deformation[j-1] maps to column j.
+    Some(((deformation[j] - d) / dd) * column(j) + ((d - deformation[j - 1]) / dd) * column(j + 1))
 }
 
 impl Response {
     fn valid(&self) -> bool {
         match self {
+            Self::Map { deformation, rows } => {
+                deformation.len() >= 2
+                    && rows.len() >= 2
+                    && deformation.iter().all(|v| v.is_finite())
+                    && deformation.windows(2).all(|p| p[0] < p[1])
+                    && rows.iter().all(|row| {
+                        row.len() == deformation.len() + 1 && row.iter().all(|x| x.is_finite())
+                    })
+                    && rows.windows(2).all(|p| p[0][0] < p[1][0])
+            }
+            Self::Degressive {
+                coefficient,
+                compression,
+                expansion,
+            } => [coefficient, compression, expansion]
+                .into_iter()
+                .all(|v| v.is_finite() && *v >= 0.),
             Self::Linear(c) => c.is_finite() && *c >= 0.,
             Self::Curve(rows) => {
                 !rows.is_empty()
@@ -25,8 +79,24 @@ impl Response {
         }
     }
 
-    fn evaluate(&self, x: f64) -> f64 {
+    fn evaluate(&self, x: f64, extension: f64) -> f64 {
         match self {
+            Self::Map { deformation, rows } => {
+                map_force(deformation, rows, extension, x).unwrap_or(f64::NAN)
+            }
+            Self::Degressive {
+                coefficient,
+                compression,
+                expansion,
+            } => {
+                let factor = if x < 0. { *compression } else { *expansion };
+                if x.abs() > 1. {
+                    // Divide through by speed to avoid overflow at high rates.
+                    coefficient.copysign(x) / (1. / x.abs() + factor)
+                } else {
+                    coefficient * x / (1. + factor * x.abs())
+                }
+            }
             Self::Linear(c) => c * x,
             Self::Curve(rows) if rows.is_empty() => f64::NAN,
             Self::Curve(rows) => lookup(rows, x),
@@ -78,6 +148,9 @@ impl ForceLaw {
         self.rest_length.is_finite()
             && self.rest_length >= 0.
             && self.preload.is_finite()
+            && matches!(self.spring, Response::Linear(_) | Response::Curve(_))
+            && (!matches!(self.damper, Response::Map { .. })
+                || (self.spring == Response::Linear(0.) && self.stops.is_none()))
             && self.spring.valid()
             && self.damper.valid()
             && self
@@ -95,15 +168,16 @@ impl ForceLaw {
             Some([_, max]) if length > max => -lookup(&STOP, length - max),
             _ => 0.,
         };
+        let extension = length - self.rest_length;
         self.preload
-            - self.spring.evaluate(length - self.rest_length)
-            - self.damper.evaluate(velocity)
+            - self.spring.evaluate(extension, extension)
+            - self.damper.evaluate(velocity, extension)
             + stop
     }
 
     /// Parse a single Chrono spring, shock or combined TSDA object.
     pub fn from_json(text: &str) -> Option<Self> {
-        Self::from_object(&Object::parse_tabulated(text)?)
+        Self::from_object(&Object::parse_suspension(text)?)
     }
 
     pub(crate) fn from_object(part: &Object) -> Option<Self> {
@@ -118,16 +192,34 @@ impl ForceLaw {
         // Reject ambiguous descriptions instead of losing one of the terms.
         let linear = part.contains(K) || part.contains(C);
         let tabulated = part.contains(SPRING) || part.contains(DAMPER);
-        if linear == tabulated
-            || [
-                "Degressivity Compression",
-                "Degressivity Expansion",
-                "Map Data",
-                "Deformation",
-            ]
-            .iter()
-            .any(|k| part.contains(k))
-        {
+        const COMPRESSION: &str = "Degressivity Compression";
+        const EXPANSION: &str = "Degressivity Expansion";
+        let degressive = part.contains(COMPRESSION) || part.contains(EXPANSION);
+        if part.contains("Map Data") || part.contains("Deformation") {
+            // ReadTSDAFunctorJSON leaves free_length at zero for maps.
+            // MapSpringDamperForce does not apply travel stops.
+            if linear
+                || tabulated
+                || degressive
+                || part.contains("Free Length")
+                || part.contains(MIN)
+                || part.contains(MAX)
+            {
+                return None;
+            }
+            let law = Self {
+                rest_length: 0.,
+                spring: Response::Linear(0.),
+                damper: Response::Map {
+                    deformation: part.numbers("Deformation")?.to_vec(),
+                    rows: part.table("Map Data")?.to_vec(),
+                },
+                stops: None,
+                preload: part.number_or("Preload", 0.)?,
+            };
+            return law.valid().then_some(law);
+        }
+        if linear == tabulated || (degressive && (part.contains(K) || tabulated)) {
             return None;
         }
         let rest_length = if part.contains(K) || part.contains(SPRING) {
@@ -150,7 +242,15 @@ impl ForceLaw {
         let law = Self {
             rest_length,
             spring: Response::read(part, K, SPRING)?,
-            damper: Response::read(part, C, DAMPER)?,
+            damper: if degressive {
+                Response::Degressive {
+                    coefficient: part.number(C)?,
+                    compression: part.number(COMPRESSION)?,
+                    expansion: part.number(EXPANSION)?,
+                }
+            } else {
+                Response::read(part, C, DAMPER)?
+            },
             stops,
             preload: part.number_or("Preload", 0.)?,
         };
@@ -231,6 +331,117 @@ mod tests {
             r#"{"Damping Curve Data":[0,1]}"#,
         ] {
             assert!(ForceLaw::from_json(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn hmmwv_shocks_interpolate_across_the_damping_transition() {
+        for (text, compression, inner, outer) in [
+            (
+                include_str!(
+                    "../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json"
+                ),
+                8347.71,
+                7486.67,
+                20022.8,
+            ),
+            (
+                include_str!(
+                    "../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneRear_mapShock.json"
+                ),
+                9690.35,
+                11675.1,
+                21307.1,
+            ),
+        ] {
+            let part = Object::parse_suspension(text).unwrap();
+            let law = ForceLaw::from_object(part.object("Shock").unwrap()).unwrap();
+            close(law.rest_length, 0.);
+            close(law.force(0.361899, -0.666667), compression);
+            close(law.force(0.293624, 0.333333), -outer);
+            // Half speed, halfway between the outer and inner regions.
+            close(law.force(0.308864, 0.333333 / 2.), -(inner + outer) / 4.);
+        }
+    }
+
+    #[test]
+    fn force_map_extrapolates_both_axes_and_preserves_preload() {
+        // F = 7 - (d + 2v + 3dv), including all four exterior corners.
+        let law = ForceLaw::from_json(
+            r#"{
+            "Preload":7, "Deformation":[1,2],
+            "Map Data":[[-1,-4,-6],[1,6,10]]
+        }"#,
+        )
+        .unwrap();
+        for d in [0.5, 1., 1.5, 2., 3.] {
+            for v in [-2., -1., 0., 1., 2.] {
+                close(law.force(d, v), 7. - (d + 2. * v + 3. * d * v));
+            }
+        }
+        let mut offset = law.clone();
+        offset.rest_length = 0.5;
+        close(offset.force(2., 0.), 5.5);
+        offset.stops = Some([1., 2.]);
+        assert!(!offset.valid());
+        offset.stops = None;
+        offset.spring = Response::Linear(1.);
+        assert!(!offset.valid());
+        offset.spring = law.damper;
+        offset.damper = Response::Linear(0.);
+        assert!(!offset.valid());
+    }
+
+    #[test]
+    fn degressive_damping_opposes_motion_with_direction_specific_limits() {
+        let mut law = ForceLaw::from_json(
+            r#"{
+            "Damping Coefficient":12,
+            "Degressivity Compression":3,
+            "Degressivity Expansion":1
+        }"#,
+        )
+        .unwrap();
+        close(law.force(1., 0.), 0.);
+        close(law.force(1., -0.5), 2.4);
+        close(law.force(1., 2.), -8.);
+        close(law.force(1., f64::MAX), -12.);
+        close(law.force(1., -f64::MAX), 4.);
+        std::mem::swap(&mut law.spring, &mut law.damper);
+        assert!(!law.valid());
+        for text in [
+            r#"{"Degressivity Compression":1,"Degressivity Expansion":2}"#,
+            r#"{"Damping Coefficient":2,"Degressivity Compression":1}"#,
+            r#"{"Damping Coefficient":2,"Degressivity Compression":-1,"Degressivity Expansion":2}"#,
+            r#"{"Damping Coefficient":2,"Degressivity Compression":1,"Degressivity Expansion":2,"Free Length":1,"Spring Coefficient":1}"#,
+        ] {
+            assert!(ForceLaw::from_json(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_grid_shapes_axes_and_mixed_functors() {
+        for text in [
+            r#"{"Map Data":[[0,1,2],[1,3,4]]}"#,
+            r#"{"Deformation":[0,1]}"#,
+            r#"{"Deformation":[0],"Map Data":[[0,1],[1,2]]}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2]]}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3]]}"#,
+            r#"{"Deformation":[0,0],"Map Data":[[0,1,2],[1,3,4]]}"#,
+            r#"{"Deformation":[1,0],"Map Data":[[0,1,2],[1,3,4]]}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[0,3,4]]}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[1,1,2],[0,3,4]]}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3,4]],"Damping Coefficient":1}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3,4]],"Minimum Length":1,"Maximum Length":2}"#,
+        ] {
+            assert!(ForceLaw::from_json(text).is_none(), "{text}");
+        }
+        for row in [vec![], vec![1., 0., f64::NAN], vec![f64::INFINITY, 0., 0.]] {
+            assert!(!Response::Map {
+                deformation: vec![0., 1.],
+                rows: vec![vec![0., 1., 2.], row],
+            }
+            .valid());
         }
     }
 }

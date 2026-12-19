@@ -1,6 +1,6 @@
 //! Full HMMWV double wishbones, including arm frames and tabulated springs.
 use chrono_rs::{
-    axle::DoubleSpec,
+    axle::{DoubleAxle, DoubleSpec},
     coupled::Couplings,
     joints::{Joint, Mode, Rotation, Solver},
     math::{Frame, Quat, Vec3},
@@ -92,7 +92,7 @@ fn mirrored_arm_axes_and_pivots_follow_a_moving_chassis() {
                 local_a,
                 local_b,
                 rotation: Rotation::Hinge { axis_a, axis_b },
-            } = world.joints[axle.hinges[i][j]]
+            } = world.joints[axle.hinges[i][j].unwrap()]
             else {
                 panic!("missing arm pivot")
             };
@@ -229,7 +229,7 @@ fn rack_turns_both_spindles_through_the_uprights() {
             local_b,
             length,
             mode: Mode::Rod,
-        } = world.joints[axle.tierods[i]]
+        } = world.joints[axle.tierods[i].unwrap()]
         else {
             panic!("missing tie rod")
         };
@@ -241,4 +241,169 @@ fn rack_turns_both_spindles_through_the_uprights() {
         assert!(shock.velocity.abs() > 1e-6);
         close(shock.force, -19015.5692 * shock.velocity);
     }
+}
+
+const BUSHINGS: &str =
+    include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json");
+const MAP: &str =
+    include_str!("../../data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json");
+
+fn rigid_tierods(world: &System, axle: &DoubleAxle) {
+    assert_eq!(axle.tierods, [None; 2]);
+    let rods = axle.links.as_ref().unwrap();
+    for (i, rod) in rods.iter().enumerate() {
+        let side = if i == 0 { 1. } else { -1. };
+        let base = Vec3::new(-0.250, side * 0.448, 0.054);
+        let tip = Vec3::new(-0.176, side * 0.821, -0.016);
+        let body = world.body(rod.body).unwrap();
+        close(body.mass(), 6.);
+        near(body.inertia, Vec3::new(0.05, 0.05, 0.5));
+        near(body.position, (base + tip) * 0.5);
+        near(body.direction_to_world(Vec3::Z), (tip - base).normalized());
+
+        for (joint, support, point) in [(rod.universal, 0, base), (rod.ball, axle.uprights[i], tip)]
+        {
+            let Joint::Anchored {
+                a,
+                b,
+                local_a,
+                local_b,
+                rotation,
+            } = world.joints[joint]
+            else {
+                panic!("missing tie rod joint")
+            };
+            assert_eq!((a, b), (support, rod.body));
+            let anchor = world.body(a).unwrap();
+            near(anchor.point_to_world(local_a), point);
+            near(body.point_to_world(local_b), point);
+            if joint == rod.universal {
+                let Rotation::Universal { axis_a, axis_b } = rotation else {
+                    panic!("expected universal at the chassis")
+                };
+                near(
+                    anchor.direction_to_world(axis_a),
+                    body.direction_to_world(Vec3::X),
+                );
+                near(axis_b, Vec3::Y);
+            } else {
+                assert_eq!(rotation, Rotation::Free);
+            }
+        }
+    }
+}
+
+fn replay(mut world: System, mut train: Train, mut links: Couplings) {
+    world.joint_solver = Solver::BarzilaiBorwein;
+    for _ in 0..10 {
+        links.step(&mut world, &mut train, 1e-5).unwrap();
+    }
+    let saved = links.checkpoint(&world, &train).unwrap();
+    let (mut copy, mut scene, mut shafts) = Couplings::restore(&saved).unwrap();
+    for _ in 0..10 {
+        links.step(&mut world, &mut train, 1e-5).unwrap();
+        copy.step(&mut scene, &mut shafts, 1e-5).unwrap();
+    }
+    close(world.time(), 2e-4);
+    assert_eq!(
+        links.checkpoint(&world, &train).unwrap(),
+        copy.checkpoint(&scene, &shafts).unwrap()
+    );
+}
+
+#[test]
+fn compliant_pivots_release_only_rotation_about_the_arm_axis() {
+    let (mut world, mut train, mut links) = scene();
+    let spec = DoubleSpec::from_json(BUSHINGS).unwrap();
+    let axle = spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            0,
+            Vec3::ZERO,
+            [0.; 2],
+            None,
+        )
+        .unwrap();
+    rigid_tierods(&world, &axle);
+    assert_eq!(axle.hinges, [[None; 2]; 2]);
+    for (i, side) in [1., -1.].into_iter().enumerate() {
+        let mirror = |p: Vec3| Vec3::new(p.x, side * p.y, p.z);
+        for (j, (part, id)) in [(&spec.upper, axle.upper[i]), (&spec.lower, axle.lower[i])]
+            .into_iter()
+            .enumerate()
+        {
+            let mount = world.bushing(axle.bushings[i][j].unwrap()).unwrap();
+            let pivot = mirror(part.points.front + part.points.back) * 0.5;
+            let axis = mirror(part.points.front - part.points.back).normalized();
+            assert_eq!((mount.a, mount.b), (0, id));
+            let frame = |id| {
+                let body = world.body(id).unwrap();
+                Frame::new(body.position, body.orientation)
+            };
+            let a = frame(mount.a) * mount.local_a;
+            let b = frame(mount.b) * mount.local_b;
+            near(a.position, pivot);
+            near(b.position, pivot);
+            // ChJoint::REVOLUTE places the free rotational DOF on local Z.
+            near(a.rotation.rotate(Vec3::Z), axis);
+            near(b.rotation.rotate(Vec3::Z), axis);
+            for (matrix, diagonal) in [
+                (&mount.stiffness, [7e7, 7e7, 7e7, 1e5, 1e5, 0.]),
+                (&mount.damping, [35000., 35000., 35000., 500., 500., 0.]),
+            ] {
+                for (r, row) in matrix.iter().enumerate() {
+                    for (c, &value) in row.iter().enumerate() {
+                        close(value, if r == c { diagonal[r] } else { 0. });
+                    }
+                }
+            }
+        }
+    }
+    replay(world, train, links);
+}
+
+#[test]
+fn mapped_shocks_interpolate_in_length_and_velocity() {
+    let (mut world, mut train, mut links) = scene();
+    let axle = DoubleSpec::from_json(MAP)
+        .unwrap()
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            0,
+            Vec3::ZERO,
+            [0.; 2],
+            None,
+        )
+        .unwrap();
+    rigid_tierods(&world, &axle);
+    assert_eq!(axle.bushings, [[None; 2]; 2]);
+    assert!(axle.hinges.iter().flatten().all(Option::is_some));
+
+    // Move the shock eye halfway between two deformation columns.
+    // At half the first positive speed the four corners are 0, 0,
+    // 20022.8 and 7486.67 N. Compression uses a different pair.
+    let delta = Vec3::new(-0.007, 0.045, -0.370);
+    let axis = delta.normalized();
+    let length = (0.293624 + 0.324104) * 0.5;
+    let id = axle.lower[0];
+    let original = world.body(id).unwrap().position;
+    world.body_mut(id).unwrap().position = original + axis * (length - delta.norm());
+    for (speed, force) in [
+        (0.333333 * 0.5, -(20022.8 + 7486.67) * 0.25),
+        (-0.333333 * 0.5, (1965.51 + 4173.85) * 0.25),
+    ] {
+        world.body_mut(id).unwrap().velocity = axis * speed;
+        let shock = world.spring_state(axle.shocks[0]).unwrap();
+        close(shock.length, length);
+        close(shock.velocity, speed);
+        close(shock.force, force);
+    }
+    let arm = world.body_mut(id).unwrap();
+    arm.position = original;
+    arm.velocity = Vec3::ZERO;
+    replay(world, train, links);
 }

@@ -10,7 +10,7 @@ use crate::{
 };
 
 mod double;
-pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element};
+pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element, PivotSpec, Tierod, TierodSpec};
 mod json;
 mod reduced;
 pub use reduced::{Arm, ReducedAxle, ReducedSpec, Shock, Upright};
