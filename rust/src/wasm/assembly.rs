@@ -586,6 +586,25 @@ pub extern "C" fn body_contact_load(id: usize) -> usize {
     })
 }
 
+/// Return the iteration count, relative residual and convergence flag, or zero fields.
+#[no_mangle]
+pub extern "C" fn contact_solve_stats() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(stats) = world.contact_solve_stats() else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                stats.iterations as f64,
+                stats.relative_residual,
+                f64::from(stats.converged),
+            ]);
+            out.len()
+        })
+    })
+}
+
 /// Return 13 scalars per active witness, zero for no contact and -1 on error.
 #[no_mangle]
 pub extern "C" fn contact_geometry() -> i32 {

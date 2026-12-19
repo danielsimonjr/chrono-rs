@@ -131,23 +131,42 @@ impl Bb {
         let mut history = [0.0_f64; 10];
         let mut objective = 0.0;
         let metric = |i: usize| if self.precondition { diagonal[i] } else { 1.0 };
+        let coupled = !friction.is_empty();
+        let mut initial_norm = 1.0;
         loop {
             let mut violation = 0.0_f64;
             for (i, c) in constraints.iter().enumerate() {
                 gradient[i] = c.residual(&velocity, lambda[i])?;
-                if i < joint_rows {
+                if !coupled {
                     violation = violation.max(c.violation(gradient[i], diagonal[i], lambda[i]));
-                } else {
-                    direction[i] = finite(lambda[i] - gradient[i])?;
                 }
             }
-            // Saturated friction can leave nonzero normal and angular
-            // velocities. Measure the coupled fixed point, not each row.
-            project_contacts(&mut direction)?;
-            for i in joint_rows..lambda.len() {
-                violation = violation.max(finite(direction[i] - lambda[i])?.abs());
+            if coupled {
+                // ChSolverBB uses a short projected-gradient probe. The
+                // ordered friction projections share a normal, so changing
+                // this distance can change which iterate is retained.
+                const GDIFF: f64 = 1e-6;
+                if iterations == 0 {
+                    initial_norm =
+                        finite(gradient.iter().map(|g| g * g).sum::<f64>().sqrt())?.max(1e-10);
+                }
+                for (i, c) in constraints.iter().enumerate() {
+                    let trial = finite(lambda[i] - GDIFF * gradient[i])?;
+                    direction[i] = if i < joint_rows {
+                        c.project(trial)
+                    } else {
+                        trial
+                    };
+                }
+                project_contacts(&mut direction)?;
+                let squared = direction
+                    .iter()
+                    .zip(&lambda)
+                    .map(|(p, x)| ((p - x) / GDIFF).powi(2))
+                    .sum::<f64>();
+                violation = finite(squared.sqrt() / initial_norm)?;
             }
-            if violation < max_violation {
+            if (!coupled || iterations > 0 || self.warm_start) && violation < max_violation {
                 max_violation = violation;
                 best.copy_from_slice(&lambda);
             }
@@ -187,7 +206,9 @@ impl Bb {
             }
             finite(slope)?;
             finite(curvature)?;
-            let ceiling = history.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            // Chrono's BB line search starts its comparison at 1e30.
+            let floor = if coupled { 1e30 } else { f64::NEG_INFINITY };
+            let ceiling = history.iter().copied().fold(floor, f64::max);
             let mut step = 1.0;
             for _ in 0..3 {
                 if objective + step * (slope + 0.5 * step * curvature)

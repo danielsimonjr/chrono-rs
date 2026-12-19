@@ -291,3 +291,99 @@ fn coupled_solver_matches_chrono_angular_projection() {
         near(load.torque * 0.01, n * (0.2 * (final_speed - omega)));
     }
 }
+
+#[test]
+fn coupled_mixed_contact_reports_best_iterate_and_resets_on_separation() {
+    let mut world = system(-10. * Vec3::Z, 0.5, 0.);
+    world.joint_solver = chrono_rs::joints::Solver::BarzilaiBorweinContact;
+    incline(&mut world, 0.);
+    let resistance = ContactResistance {
+        rolling: 1. / 64.,
+        spinning: 1. / 128.,
+    };
+    world.body_mut(0).unwrap().resistance = resistance;
+    let mut ball = sphere(2., 0.499 * Vec3::Z);
+    ball.resistance = resistance;
+    ball.inertia = Vec3::new(0.2, 0.2, 0.2);
+    ball.velocity = Vec3::X;
+    ball.angular_velocity = Vec3::new(0., 2., 0.5);
+    let id = world.add_body(ball);
+    assert_eq!(world.contact_solve_stats(), None);
+    world.step(0.001).unwrap();
+    let stats = world.contact_solve_stats().unwrap();
+    assert!(!stats.converged);
+    assert_eq!(stats.iterations, 300);
+    assert!(stats.relative_residual.is_finite() && stats.relative_residual > 1e-11);
+    assert!(world.step(-1.).is_err());
+    assert_eq!(world.contact_solve_stats(), Some(stats));
+    world.body_mut(id).unwrap().position = 2. * Vec3::Z;
+    world.step(0.001).unwrap();
+    assert_eq!(world.contact_solve_stats(), None);
+}
+
+#[test]
+fn coupled_contact_holds_oblique_gravity_and_external_spin_torque() {
+    let mut world = system(Vec3::new(0.05, -0.025, -10.), 0.5, 0.);
+    world.joint_solver = chrono_rs::joints::Solver::BarzilaiBorweinContact;
+    incline(&mut world, 0.);
+    let resistance = ContactResistance {
+        rolling: 1. / 64.,
+        spinning: 1. / 128.,
+    };
+    world.body_mut(0).unwrap().resistance = resistance;
+    let start = 0.499 * Vec3::Z;
+    let mut ball = sphere(2., start);
+    ball.resistance = resistance;
+    ball.inertia = Vec3::new(0.2, 0.2, 0.2);
+    ball.velocity = Vec3::new(-0.002, 0.001, 0.);
+    ball.angular_velocity = Vec3::new(0.005, 0.01, 0.00001);
+    let id = world.add_body(ball);
+    for step in 0..100 {
+        world.body_mut(id).unwrap().apply_torque(0.05 * Vec3::Z);
+        world.step(0.001).unwrap();
+        let stats = world.contact_solve_stats().unwrap();
+        assert!(
+            stats.converged && stats.relative_residual <= 1e-11,
+            "{stats:?}"
+        );
+        let body = world.body(id).unwrap();
+        near(body.position, start);
+        near(body.velocity, Vec3::ZERO);
+        near(body.angular_velocity, Vec3::ZERO);
+        let load = world.contact_load(id).unwrap();
+        // The first step also cancels the initial linear and angular momenta.
+        let (force, torque) = if step == 0 {
+            (Vec3::new(3.9, -1.95, 20.), Vec3::new(-1., -2., -0.052))
+        } else {
+            (Vec3::new(-0.1, 0.05, 20.), -0.05 * Vec3::Z)
+        };
+        near(load.force, force);
+        near(load.torque, torque);
+    }
+}
+
+#[test]
+fn coupled_rebound_threshold_and_recovery_are_mutually_exclusive() {
+    for (speed, overlap, target) in [
+        (0.5, 0.01, 0.6),         // post-impact speed exactly at threshold
+        (0.75, 0.01, 0.375),      // bounce takes priority over faster recovery
+        (0.4, 0.001, 0.1),        // below threshold even though approach is faster
+        (0., 0.0000005, 0.00005), // no resting allowance in Chrono mode
+    ] {
+        let mut world = System::new(Vec3::ZERO);
+        world.joint_solver = chrono_rs::joints::Solver::BarzilaiBorweinContact;
+        assert!(world.set_nsc(Some(Nsc {
+            friction: 0.,
+            restitution: 0.5,
+            bounce_threshold: 0.25,
+            recovery: 1.,
+            max_recovery_speed: 0.6,
+        })));
+        incline(&mut world, 0.);
+        let mut ball = sphere(2., (0.5 - overlap) * Vec3::Z);
+        ball.velocity = -speed * Vec3::Z;
+        let id = world.add_body(ball);
+        world.step(0.01).unwrap();
+        near(world.body(id).unwrap().velocity, target * Vec3::Z);
+    }
+}

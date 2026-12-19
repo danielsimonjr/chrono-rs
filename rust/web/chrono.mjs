@@ -544,6 +544,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // World-space contact force and torque about the body center from the last successful step.
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
+        contactSolveStats() {
+            const count = wasm.contact_solve_stats?.();
+            if (count === 0) return null;
+            check(count === 3);
+            const [iterations, relativeResidual, converged] = geometryResult(wasm, count);
+            return { iterations, relativeResidual, converged: Boolean(converged) };
+        },
         // The SCM grid acts only on its explicitly selected rigid bodies.
         setScm: options => setScm(wasm, id, options),
         // Replace only the soil coefficients. Passing null restores the base soil.

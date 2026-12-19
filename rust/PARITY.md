@@ -146,4 +146,18 @@ The same script also checks the default fixed-normal projection against its own 
 - In 24 saturated cases the C++ coupled projection increased normal impulse to 2.378378 N s and angular impulse magnitude to 0.297297 N m s. Rust projects at a fixed normal impulse of 2 N s and limits angular impulse to 0.25 N m s. Final angular speeds were 1.513514 and 1.75 rad/s respectively.
 - In 12 cases with rolling enabled and the spinning coefficient zero, C++ arrested spin. Rust treats zero as disabled and preserved the initial 0.5 rad/s.
 
-Open work includes sliding and angular friction together in sustained contacts, implicit stiff contact, NSC compliance and adhesion, and broader full-system comparisons.
+### Sustained mixed friction
+
+Run `bash src/tests/rust/nsc-mixed.sh build out/mixed dist-runtime`. The unpreconditioned coupled solver uses separate contact witnesses, a projected-gradient probe of 1e-6 and a relative tolerance of 1e-11. Both implementations use the best available iterate after at most 300 iterations. Inspect `contactSolveStats()` before relying on the loads.
+
+In a 100-step sticking test, oblique gravity and an external torque simultaneously load the sliding, rolling and spinning rows. Every step converged. With the original single-precision Bullet witnesses the maximum differences were below 1.21 × 10⁻¹³ N in force and 4.25 × 10⁻¹⁵ N m in total torque. Both implementations also matched the force and torque needed to stop the initial motion and balance the applied loads.
+
+A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. Both implementations exhausted the iteration budget on 94 steps. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
+
+Open work includes implicit stiff contact, NSC compliance and adhesion, and broader full-system comparisons.
+
+### Rebound and penetration recovery
+
+Run `bash src/tests/rust/nsc-recovery.sh build out/recovery dist-runtime`. For the coupled solver, use `recovery: 1` to apply Chrono's full correction. The test uses a fixed box or unequal mobile spheres along each coordinate axis, both body orders, threshold equality, gravity and submicrometre penetration. It compares against C++ and a separate momentum calculation.
+
+The 252 trials include 84 rebounds, 120 uncapped corrections, 36 capped corrections and 12 departures. Maximum differences were below 3.06 × 10⁻¹² N s in impulse, 1.53 × 10⁻¹² m/s in velocity and 1.20 × 10⁻¹⁴ m in position. The test uses binary fractions for the depth comparisons. A 2⁻¹³ m overlap produced a single-precision rounding difference in Bullet in one body order. The strict comparison uses 2⁻¹² m and also covers 2⁻²² m.

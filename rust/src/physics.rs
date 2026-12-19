@@ -399,8 +399,18 @@ impl Nsc {
     }
 }
 
+/// Diagnostics from the last coupled Barzilai–Borwein contact solve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactSolveStats {
+    pub iterations: usize,
+    /// Best projected gradient norm relative to the initial gradient norm.
+    pub relative_residual: f64,
+    pub converged: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct System {
+    contact_stats: Option<ContactSolveStats>,
     pub gravity: Vec3,
     pub joint_solver: crate::joints::Solver,
     pub joints: Vec<crate::joints::Joint>,
@@ -446,6 +456,7 @@ impl System {
             joint_solver: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
+            contact_stats: None,
             contact_stiffness: 1e4,
             contact_damping: 10.0,
             friction: 0.0,
@@ -790,6 +801,12 @@ impl System {
         Ok(&self.hits)
     }
 
+    /// Coupled BB diagnostics for the last successful step, absent on
+    /// other steps and after restoring a checkpoint.
+    pub fn contact_solve_stats(&self) -> Option<ContactSolveStats> {
+        self.contact_stats
+    }
+
     /// Net rigid contact force and torque on a body, including fixed supports,
     /// during the last successful step. NSC impulses are divided by the step
     /// duration. Penalty contacts use the forces applied at the two witnesses.
@@ -988,24 +1005,25 @@ impl System {
                 self.trial_contact_loads.as_mut_slice(),
             )
         });
-        let reactions = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
-            let reactions = crate::joints::project(
-                self.joint_solver,
-                (&self.joints, &self.reactions),
-                shafts,
-                contacts,
-                &self.bodies,
-                &mut self.next,
-                dt,
-            )
-            .map_err(|_| Error::ConstraintFailure)?;
-            for body in &self.next {
-                body.validate()?;
-            }
-            reactions
-        } else {
-            Vec::new()
-        };
+        let (reactions, contact_stats) =
+            if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
+                let reactions = crate::joints::project(
+                    self.joint_solver,
+                    (&self.joints, &self.reactions),
+                    shafts,
+                    contacts,
+                    &self.bodies,
+                    &mut self.next,
+                    dt,
+                )
+                .map_err(|_| Error::ConstraintFailure)?;
+                for body in &self.next {
+                    body.validate()?;
+                }
+                reactions
+            } else {
+                (Vec::new(), None)
+            };
         // Constraints or a large acceleration can push a cylinder beyond its
         // valid chamber lengths even if the prescribed-speed RK4 stages passed.
         for mount in &self.trial_hydraulics {
@@ -1023,6 +1041,7 @@ impl System {
         }
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         self.reactions = reactions;
+        self.contact_stats = contact_stats;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;

@@ -3,7 +3,7 @@
 //! keeping the principal inertia block diagonal even for rotated bodies.
 use crate::{
     math::{Quat, Vec3},
-    physics::{Body, ContactLoad, Hit, Nsc},
+    physics::{Body, ContactLoad, ContactSolveStats, Hit, Nsc},
     solver::{Bb, Constraint, Psor},
 };
 
@@ -340,10 +340,10 @@ pub(crate) fn project(
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
-) -> Result<Vec<f64>, ()> {
+) -> Result<(Vec<f64>, Option<ContactSolveStats>), ()> {
     let mut reactions = vec![0.; joints.len()];
     if joints.is_empty() && contacts.is_none() && shafts.is_none() {
-        return Ok(reactions);
+        return Ok((reactions, None));
     }
     let mut inv = Vec::with_capacity(6 * bodies.len());
     let mut free = Vec::with_capacity(6 * bodies.len());
@@ -517,6 +517,7 @@ pub(crate) fn project(
         extra.append(previous, &mut inv, &mut free, &mut constraints)?;
     }
     let contact_start = constraints.len();
+    let coupled = contacts.is_some() && solver == Solver::BarzilaiBorweinContact;
     let mut friction = Vec::new();
     let solution = if let Some(&(material, hits, _)) = contacts.as_ref() {
         // Keep joint row indices stable so motor reactions still address
@@ -529,12 +530,13 @@ pub(crate) fn project(
                 previous,
                 dt,
                 &mut constraints,
+                coupled,
             )?);
         }
-        if solver == Solver::BarzilaiBorweinContact {
+        if coupled {
             Bb {
-                tolerance: 1e-9,
-                max_iterations: 4096,
+                tolerance: 1e-11,
+                max_iterations: 300,
                 precondition: false,
                 warm_start: false,
             }
@@ -551,7 +553,7 @@ pub(crate) fn project(
             )
         }
     } else if constraints.is_empty() {
-        return Ok(reactions);
+        return Ok((reactions, None));
     } else {
         match solver {
             Solver::Psor => Psor {
@@ -574,7 +576,17 @@ pub(crate) fn project(
     // Near-redundant contact rows on stacked faces can stall at a few
     // nanometres per second. Aim for 1e-9 and reject residuals above
     // 1e-7 after the full sweep budget. Joint-only solves keep their own bound.
-    let velocity = if solution.converged || (contacts.is_some() && solution.max_violation <= 1e-7) {
+    // ChSolverBB returns the candidate with the smallest residual even
+    // when it exhausts the iteration budget. Retain that distinction.
+    let stats = coupled.then_some(ContactSolveStats {
+        iterations: solution.iterations,
+        relative_residual: solution.max_violation,
+        converged: solution.converged,
+    });
+    let velocity = if coupled
+        || solution.converged
+        || (contacts.is_some() && solution.max_violation <= 1e-7)
+    {
         solution.velocity
     } else if contacts.is_none() {
         // Closed steering linkages and locked shaft trains can converge
@@ -630,9 +642,10 @@ pub(crate) fn project(
             previous,
             dt,
             loads,
+            coupled,
         )?;
     }
-    Ok(reactions)
+    Ok((reactions, stats))
 }
 
 mod checkpoint;

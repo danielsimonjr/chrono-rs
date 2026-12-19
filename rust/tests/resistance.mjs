@@ -122,3 +122,58 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
     }
     assert.deepEqual(copy.checkpoint(), sim.checkpoint());
 }
+
+// The first step arrests the ball. Subsequent impulses balance oblique
+// gravity and a constant external torque without slip, rolling or spin.
+{
+    const world = await createSystem(module, [0.05, -0.025, -10]);
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0.5, recovery: 0, restitution: 0 });
+    const floor = world.addBody({ fixed: true, box: [8, 4, 1], position: [0, 0, -0.5] });
+    const ball = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.499] });
+    world.setInertia(ball, [0.2, 0.2, 0.2]);
+    world.setVelocity(ball, [-0.002, 0.001, 0]);
+    world.setAngularVelocity(ball, [0.005, 0.01, 0.00001]);
+    for (const id of [floor, ball]) world.setContactResistance(id, { rolling: 1 / 64, spinning: 1 / 128 });
+    assert.equal(world.contactSolveStats(), null);
+    for (let i = 0; i < 100; i++) {
+        world.applyTorque(ball, [0, 0, 0.05]);
+        world.step(0.001);
+        const stats = world.contactSolveStats();
+        assert.ok(stats.converged && stats.relativeResidual <= 1e-11);
+        assert.ok(stats.iterations > 0 && stats.iterations <= 300);
+        const load = world.contactLoad(ball);
+        near3(load.force, i ? [-0.1, 0.05, 20] : [3.9, -1.95, 20]);
+        near3(load.torque, i ? [0, 0, -0.05] : [-1, -2, -0.052]);
+        near3(world.state(ball).position, [0, 0, 0.499]);
+    }
+    world.restore(world.checkpoint());
+    assert.equal(world.contactSolveStats(), null);
+    world.setJointSolver("psor");
+    world.step(0.001);
+    assert.equal(world.contactSolveStats(), null);
+}
+
+// A saturated roll and spin can exhaust the coupled BB iteration budget.
+// Preserve the diagnostic through failed steps and clear it on separation.
+{
+    const world = await createSystem(module, [0, 0, -10]);
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0.5, recovery: 0 });
+    const floor = world.addBody({ fixed: true, box: [8, 4, 1], position: [0, 0, -0.5] });
+    const ball = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.499] });
+    world.setInertia(ball, [0.2, 0.2, 0.2]);
+    world.setVelocity(ball, [1, 0, 0]);
+    world.setAngularVelocity(ball, [0, 2, 0.5]);
+    for (const id of [floor, ball]) world.setContactResistance(id, { rolling: 1 / 64, spinning: 1 / 128 });
+    world.step(0.001);
+    const stats = world.contactSolveStats();
+    assert.equal(stats.iterations, 300);
+    assert.equal(stats.converged, false);
+    assert.ok(Number.isFinite(stats.relativeResidual) && stats.relativeResidual > 1e-11);
+    assert.throws(() => world.step(-1), RangeError);
+    assert.deepEqual(world.contactSolveStats(), stats);
+    world.setCollisionFilter(ball, 0, 0);
+    world.step(0.001);
+    assert.equal(world.contactSolveStats(), null);
+}
