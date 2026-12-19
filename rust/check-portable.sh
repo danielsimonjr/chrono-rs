@@ -94,6 +94,28 @@ assert.equal(meshHits[0].a, floorMesh);
 assert.ok(Math.abs(meshHits[0].depth + 0.125) < 1e-14);
 assert.ok(Math.abs(meshReaction - 1250) < 1e-10);
 
+const rollers = await createSystem(wasm, [0, 0, 0]);
+rollers.addBody({
+    fixed: true,
+    mesh: {
+        vertices: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+        triangles: [[0, 1, 2], [0, 2, 3]],
+    },
+});
+const wheelId = rollers.addBody({ cylinder: [0.25, 0.75], position: [-0.3125, 0, 0.1875] });
+const pillId = rollers.addBody({ capsule: [0.25, 0.75], position: [0.3125, 0, 0.1875] });
+for (const id of [wheelId, pillId]) {
+    rollers.setOrientation(id, [Math.SQRT1_2, Math.SQRT1_2, 0, 0]);
+}
+const supports = rollers.contacts();
+rollers.step(0.001);
+const loads = [wheelId, pillId].map(id => rollers.contactLoad(id));
+assert.equal(supports.length, 4);
+for (const { force, torque } of loads) {
+    assert.ok(Math.hypot(force[0], force[1], force[2] - 1250) < 1e-10);
+    assert.ok(Math.hypot(...torque) < 1e-10);
+}
+
 const dirt = await createSystem(wasm);
 const soilPlate = dirt.addBody({ fixed: true, box: [0.375, 0.375, 0.125] });
 dirt.setScm({

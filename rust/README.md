@@ -152,13 +152,13 @@ Run `node contact-load.mjs > contact-load.csv` in the package to measure a tilte
 
 Use `world.addBody({ mass: 0.5, capsule: [0.1, 0.4] })` to create a solid with a radius of 0.1 m and a straight section of 0.4 m along local Z. The hemispherical ends bring the total length to 0.6 m. Radius must be positive. A zero straight length gives the inertia of a solid sphere. Choose only one collision shape per body. The native constructor is `Body::capsule(mass, position, radius, height)`.
 
-Capsules interact with spheres, oriented boxes, flat-ended cylinders and other capsules. Parallel contact can produce two contact points, each receiving a separate force or impulse. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
+Capsules interact with spheres, oriented boxes, flat-ended cylinders, other capsules and triangle meshes. Parallel contact can produce two contact points, each receiving a separate force or impulse. For nearly parallel capsules the solver projects both axes onto their bisector. Pairs with coincident closest centers can lack a unique normal and produce no force. Box contacts use a minimum translation direction for embedded centerlines. Use small time steps to avoid deep penetration. Capsule checkpoints require a reader with capsule support.
 
 Run `node capsule.mjs > capsule.csv` in the package to track a horizontal capsule dropping onto a floor and slowing from 2 m/s until it rolls without slipping. The script checks the final speed against the prediction from angular impulse and axial inertia, and checks the indentation due to the compliant floor.
 
 ### Triangle mesh collisions
 
-In a rigid system, a fixed or moving mesh can contact spheres and oriented boxes. This square gives one contact on its shared diagonal. With the default penalty law, 0.125 m of penetration produces 1,250 N on the ball during the first step.
+In a rigid system, a fixed or moving mesh can contact spheres, oriented boxes, capsules and flat-ended cylinders. This square gives one contact on its shared diagonal. With the default penalty law, 0.125 m of penetration produces 1,250 N on the ball during the first step.
 
 ```js
 const shellWorld = await createSystem(source, [0, 0, 0]);
@@ -176,12 +176,42 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 ```
 
 - Supply body-local XYZ vertices and zero-based triangles as above, flat `positions` and `indices`, or the result of `await parseObj(source, text)`. The limit is 65,536 input vertices and 65,536 faces per mesh. Vertices at exactly equal coordinates are welded. For a moving mesh, set `mass` and `inertia` in its principal frame. The defaults are 1 kg and three unit moments in kg·m². The triangles do not determine mass.
-- Both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. A box can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. Contact points stay on the intersecting triangles.
-- An enabled mesh pair with overlapping bounds and a capsule, cylinder or another mesh causes `contacts()` and `step()` to throw a `RangeError`. Fixed pairs and collision masks are respected. Each detection pass allows 2²⁴ mesh vertices for bounds and 2²⁴ combined vertices and faces across candidate pairs. Highly connected box patches also have a 2²² adjacency work limit.
+- Both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. A box or cylinder can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. Contact points stay on the intersecting triangles.
+- Two meshes with overlapping bounds and collision enabled cause `contacts()` and `step()` to throw a `RangeError`. Fixed pairs and collision masks are respected. Each detection pass allows 2²⁴ mesh vertices for bounds and 2²⁴ combined vertices and faces across candidate pairs. Box, capsule and cylinder queries also limit adjacency and sorting work to 2²² operations per pair.
 - LiDAR, radar and cameras see the same surface from either side. Triangle winding determines shading normals. Soil contact uses the surface unless you supply a separate SCM mesh. The granular DEM solver has its own prescribed mesh API.
 - Rust callers construct `geometry::CollisionMesh::new(surface)` from a `surface::TriangleMesh` and assign it to `Body.mesh` with no primitive shape. `Body::new` initializes `mesh` to `None`. Clones share the immutable geometry. Checkpoints store welded meshes in a new body record (tag 4). Older readers reject this record. Primitive records retain their original format.
 
 Run `node mesh-contact.mjs chrono_rs.wasm mesh-contact.bin > mesh-contact.csv` in the example package to roll a sphere along a six-panel channel. Compare all 41 samples and the restart from the source tree with `cargo run --locked --example mesh_contact -- path/to/mesh-contact.bin path/to/mesh-contact.csv`.
+
+### Rolling on a triangle mesh
+
+Lay a cylinder and a capsule across the shared diagonal of two triangles. The dimensions are the radius and the length of the straight section. Local Z runs along each body. The quarter turn about X places both axes parallel to the surface.
+
+```js
+const rollers = await createSystem(source, [0, 0, 0]);
+rollers.addBody({
+    fixed: true,
+    mesh: {
+        vertices: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+        triangles: [[0, 1, 2], [0, 2, 3]],
+    },
+});
+const wheelId = rollers.addBody({ cylinder: [0.25, 0.75], position: [-0.3125, 0, 0.1875] });
+const pillId = rollers.addBody({ capsule: [0.25, 0.75], position: [0.3125, 0, 0.1875] });
+for (const id of [wheelId, pillId]) {
+    rollers.setOrientation(id, [Math.SQRT1_2, Math.SQRT1_2, 0, 0]);
+}
+const supports = rollers.contacts();
+rollers.step(0.001);
+const loads = [wheelId, pillId].map(id => rollers.contactLoad(id));
+```
+
+Each body has two contacts, one at either end of the straight section. Each contact contributes 625 N at the default stiffness, for 1,250 N total upward force and zero net torque on each body. You can inspect the individual points in `supports` and the resultant forces and torques in `loads`.
+
+- In Rust, use `CollisionMesh::cylinder_contacts(mesh_frame, body_frame, cylinder)` and `CollisionMesh::capsule_contacts(mesh_frame, body_frame, capsule)`. The mesh is body A in both cases. As with boxes, the solver groups coplanar triangles so their shared edges do not add extra supports.
+- A capsule with zero straight length behaves like a sphere. For a capsule axis that crosses a triangle, the solver selects one penetration exit. A cylinder has flat circular ends and can rest on an end with up to four contacts on a broad planar patch.
+- Mesh contact uses a length tolerance of 128 times double-precision machine epsilon times the larger of radius and half the straight length. Avoid extreme aspect ratios and relying on exact tangency after a transform. A nonzero-length capsule with radius at or below this tolerance is rejected by the mesh query.
+- Run `node rolling-mesh.mjs chrono_rs.wasm rolling-mesh.bin > rolling-mesh.csv` in the full package to compare two bodies with the same mass, radius and overall length on a slope. The capsule has less inertia about its axis and accelerates faster. From the source tree, run `cargo run --locked --example rolling_mesh -- path/to/rolling-mesh.bin path/to/rolling-mesh.csv` to check the restart and all 41 samples against native Rust.
 
 ### Flat-ended cylinders
 
@@ -199,7 +229,7 @@ console.log(hit.depth, hit.pointA, hit.pointB, world.state(ball).velocity);
 ```
 
 - The cylinder touches the sphere along +X. The two surface points are at X = 0.12 m and 0.11 m. For a sphere centered inside the cylinder, Rust chooses the nearest exit, favoring a flat end on a tie. The C++ primitive query skips embedded centers.
-- Parallel cylinders and capsules, and cylinders parallel to a box axis, use analytical contacts. A wheel resting on a plane can have two contacts, and a disk resting on a flat face can have four. Other orientations use a bounded expanding polytope algorithm with a single contact. This differs from Chrono’s Minkowski portal refinement. Deep overlaps and nearly degenerate geometry can reduce accuracy. Start solids separated and use a small step.
+- Parallel cylinders and capsules, and cylinders parallel to a box axis, use analytical contacts. A wheel resting on a plane can have two contacts, and a disk resting on a flat face can have four. Other orientations of these primitive pairs use a bounded expanding polytope algorithm with a single contact. This differs from Chrono’s Minkowski portal refinement. Deep overlaps and nearly degenerate geometry can reduce accuracy. Start solids separated and use a small step.
 - Sensors see the cylindrical wall and both flat ends. Cylinders use a new body record in checkpoints. Older readers reject these records. Existing sphere, box and capsule records keep their original layout.
 
 Run `node cylinder.mjs chrono_rs.wasm cylinder.bin > cylinder.csv` in the package to compare a rolling wheel and a disk on its flat face. Both start 10 mm above the floor. Friction slows the wheel from 1.5 m/s to a rolling speed of 1 m/s. From the Rust source tree run `cargo run --locked --example cylinder -- path/to/cylinder.bin path/to/cylinder.csv` to compare all 201 samples and resume the checkpoint at 0.25 s.
@@ -2738,7 +2768,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against spheres and boxes | Linear penalty or non-smooth impulses with Coulomb friction. Dense overlaps may require quadratic storage. |
+| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty or non-smooth impulses with Coulomb friction. Mesh-to-mesh contact is unsupported. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |

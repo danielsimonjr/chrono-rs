@@ -95,6 +95,8 @@ jobs:
           (cd .. && cargo run --locked --example scm -- scm.bin scm.csv)
           node mesh-contact.mjs chrono_rs.wasm ../mesh-contact.bin > ../mesh-contact.csv
           (cd .. && cargo run --locked --example mesh_contact -- mesh-contact.bin mesh-contact.csv)
+          node rolling-mesh.mjs chrono_rs.wasm ../rolling-mesh.bin > ../rolling-mesh.csv
+          (cd .. && cargo run --locked --example rolling_mesh -- rolling-mesh.bin rolling-mesh.csv)
           node split-soil.mjs chrono_rs.wasm ../split-soil.bin > ../split-soil.csv
           (cd .. && cargo run --locked --example split_soil -- split-soil.bin split-soil.csv)
           node terrain-mesh.mjs chrono_rs.wasm ../terrain-mesh.bin > ../terrain-mesh.csv

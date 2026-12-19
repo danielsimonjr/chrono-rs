@@ -6,7 +6,10 @@ use crate::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
+mod capsule;
 mod cuboid;
+mod cylinder;
+mod patch;
 mod sphere;
 
 #[derive(Debug, PartialEq)]

@@ -21,7 +21,7 @@ fn edges([a, b, c]: [usize; 3]) -> [[usize; 2]; 3] {
 
 // An interior face has no key. An edge is keyed by its endpoints in
 // ascending order, a vertex by its index twice.
-fn projection(
+pub(super) fn projection(
     vertices: &[Vec3],
     face: [usize; 3],
     p: Vec3,

@@ -1,44 +1,12 @@
 //! Two-sided triangle sheets against an oriented box. All clipping is in
 //! box space. Only triangles actually crossing the box can supply witnesses.
+use super::patch::{clip, group, local_vertices, reduce, to_world};
 use super::{checked_frame, CollisionMesh, Contact, Cuboid, Frame, Vec3};
 use crate::geometry::EDGE_RADIUS;
 
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
-fn clip(points: &[Vec3], distance: impl Fn(Vec3) -> f64) -> Option<Vec<Vec3>> {
-    let mut out = Vec::with_capacity(points.len() + 1);
-    let Some(&last) = points.last() else {
-        return Some(out);
-    };
-    let mut prev = last;
-    let mut a = distance(prev);
-    for &point in points {
-        let b = distance(point);
-        if !b.is_finite() {
-            return None;
-        }
-        if (a < 0. && b > 0.) || (a > 0. && b < 0.) {
-            let cut = prev + (point - prev) * (a / (a - b));
-            if !cut.is_finite() || !(a - b).is_finite() {
-                return None;
-            }
-            out.push(cut);
-        }
-        if b <= 0. {
-            out.push(point);
-        }
-        prev = point;
-        a = b;
-    }
-    Some(out)
-}
-
-struct Hit {
-    plane: Vec3,
-    triangle: [Vec3; 3],
-}
-
-fn intersect(triangle: [Vec3; 3], h: Vec3, tol: f64) -> Option<Option<Hit>> {
+fn intersect(triangle: [Vec3; 3], h: Vec3, tol: f64) -> Option<Option<Vec3>> {
     // The clipped polygon must have a point strictly inside every half-space.
     // Convexity then places its centroid in the open box.
     for axis in AXES {
@@ -69,52 +37,7 @@ fn intersect(triangle: [Vec3; 3], h: Vec3, tol: f64) -> Option<Option<Hit>> {
     if !cross.is_finite() || !cross.norm().is_normal() {
         return None;
     }
-    Some(Some(Hit {
-        plane: cross.normalized(),
-        triangle,
-    }))
-}
-
-// Order the outer edges of a patch in its own plane. These edges define
-// candidate separating axes only. We never fill gaps with the convex hull.
-fn hull(mut points: Vec<Vec3>, plane: Vec3, budget: &mut usize) -> Option<Vec<Vec3>> {
-    let seed = if plane.x.abs() < 0.8 {
-        Vec3::X
-    } else {
-        Vec3::Y
-    };
-    let u = plane.cross(seed).normalized();
-    let v = plane.cross(u);
-    let mut comparisons = 0;
-    points.sort_unstable_by(|a, b| {
-        comparisons += 1;
-        a.dot(u)
-            .total_cmp(&b.dot(u))
-            .then_with(|| a.dot(v).total_cmp(&b.dot(v)))
-    });
-    *budget = budget.checked_sub(comparisons)?;
-    let mut chain: Vec<Vec3> = Vec::new();
-    for _ in 0..2 {
-        let start = chain.len();
-        for &p in &points {
-            while chain.len() >= start + 2 {
-                let b = chain[chain.len() - 1];
-                let a = chain[chain.len() - 2];
-                let turn = (b - a).cross(p - a).dot(plane);
-                if !turn.is_finite() {
-                    return None;
-                }
-                if turn > 0. {
-                    break;
-                }
-                chain.pop();
-            }
-            chain.push(p);
-        }
-        chain.pop();
-        points.reverse();
-    }
-    (chain.len() >= 3).then_some(chain)
+    Some(Some(cross.normalized()))
 }
 
 // Minimum translation of the box away from this sheet. For a single
@@ -219,45 +142,6 @@ fn witnesses(
     Some(())
 }
 
-// Keep a deepest contact, then maximize span, triangle area, and additional
-// area. This also removes duplicate witnesses from shared edges and corners.
-fn reduce(points: &[Contact], tol: f64) -> Vec<Contact> {
-    let mut chosen: Vec<Contact> = Vec::with_capacity(4);
-    let deepest = points.iter().map(|c| c.depth).fold(f64::INFINITY, f64::min);
-    while chosen.len() < 4 {
-        let mut best = None;
-        let mut score = match chosen.as_slice() {
-            [a, b, ..] => tol * (a.point_a - b.point_a).norm(),
-            _ => 0.,
-        };
-        for &c in points {
-            let p = c.point_a;
-            if chosen.iter().any(|a| (p - a.point_a).norm() <= tol) {
-                continue;
-            }
-            let area = |a: &Contact, b: &Contact| (p - a.point_a).cross(p - b.point_a).norm();
-            let value = match chosen.as_slice() {
-                [] if c.depth > deepest + tol => continue,
-                [] => p.norm() + tol,
-                [a] => (p - a.point_a).norm(),
-                [a, b] => area(a, b),
-                [a, b, d] => {
-                    area(a, b) + area(a, d) + area(d, b)
-                        - (b.point_a - a.point_a).cross(d.point_a - a.point_a).norm()
-                }
-                _ => unreachable!(),
-            };
-            if value > score {
-                best = Some(c);
-                score = value;
-            }
-        }
-        let Some(next) = best else { break };
-        chosen.push(next);
-    }
-    chosen
-}
-
 impl CollisionMesh {
     /// Contacts with a solid box from either side of the triangle surface.
     /// Adjacent coplanar hits share a translation axis and up to four
@@ -276,71 +160,25 @@ impl CollisionMesh {
         if !tol.is_normal() {
             return None;
         }
-        let rotation = box_frame.rotation.conjugate();
-        let center = frame.position - box_frame.position;
-        let vertices: Vec<_> = self
-            .vertices()
-            .iter()
-            .map(|&v| rotation.rotate(center + frame.rotation.rotate(v)))
-            .collect();
-        if !vertices.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        let mut hits: Vec<_> = self
+        let vertices = local_vertices(self, frame, box_frame)?;
+        let hits = self
             .faces()
             .iter()
             .map(|face| intersect(face.map(|i| vertices[i]), h, tol))
             .collect::<Option<_>>()?;
         let mut out = Vec::new();
-        let mut visited = vec![usize::MAX; vertices.len()];
-        let mut budget: usize = 1 << 22;
-        for start in 0..hits.len() {
-            let Some(first) = hits[start].take() else {
-                continue;
-            };
-            let plane = first.plane;
-            let mut patch = vec![(start, first)];
-            let mut points = Vec::new();
-            let mut cursor = 0;
-            while cursor < patch.len() {
-                for i in self.faces()[patch[cursor].0] {
-                    if visited[i] == start {
-                        continue;
-                    }
-                    visited[i] = start;
-                    points.push(vertices[i]);
-                    let neighbors = self.vertex_faces(i);
-                    budget = budget.checked_sub(neighbors.len())?;
-                    for &j in neighbors {
-                        if hits[j]
-                            .as_ref()
-                            .is_some_and(|hit| plane.cross(hit.plane).norm() < 1e-10)
-                        {
-                            patch.push((j, hits[j].take()?));
-                        }
-                    }
-                }
-                cursor += 1;
-            }
-            let boundary = hull(points, plane, &mut budget)?;
-            let normal = separating_normal(&boundary, plane, h, tol)?;
+        group(self, &vertices, hits, |patch, boundary, plane| {
+            let normal = separating_normal(boundary, plane, h, tol)?;
             let mut candidates = Vec::new();
-            for (_, hit) in patch {
-                witnesses(&hit.triangle, normal, h, tol, &mut candidates)?;
+            for &index in patch {
+                let triangle = self.faces()[index].map(|i| vertices[i]);
+                witnesses(&triangle, normal, h, tol, &mut candidates)?;
             }
             for c in reduce(&candidates, tol) {
-                let contact = Contact {
-                    point_a: box_frame.transform_point(c.point_a),
-                    point_b: box_frame.transform_point(c.point_b),
-                    normal: box_frame.rotation.rotate(c.normal),
-                    ..c
-                };
-                if !contact.point_a.is_finite() || !contact.point_b.is_finite() {
-                    return None;
-                }
-                out.push(contact);
+                out.push(to_world(c, box_frame)?);
             }
-        }
+            Some(())
+        })?;
         Some(out)
     }
 }

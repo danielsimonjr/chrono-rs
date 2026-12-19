@@ -82,6 +82,84 @@ for (const side of [1, -1]) {
     near3(world.state(box).angularVelocity, [0, 0, 0]);
 }
 
+// Cycle the axes so the sheet is a YZ wall. The side of a horizontal
+// roller spans the diagonal, a cylinder end touches at four rim points,
+// and a zero-length capsule has the single contact of a sphere.
+const cycle = [0.5, 0.5, 0.5, 0.5];
+for (const [shape, count] of [
+    [{ capsule: [0.5, 1] }, 2], [{ cylinder: [0.5, 1] }, 2],
+    [{ cylinder: [0.5, 1] }, 4], [{ capsule: [0.5, 0] }, 1],
+]) {
+    for (const nsc of [false, true]) {
+        const side = nsc ? -1 : 1;
+        const world = await createSystem(module);
+        const roller = world.addBody({ ...shape, mass: 2, position: [2 + side * 0.375, 3, 4] });
+        const wall = world.addBody({ mesh: sheet, mass: 4, position: [2, 3, 4] });
+        world.setOrientation(wall, cycle);
+        if (count === 4) world.setOrientation(roller, cycle);
+        world.setVelocity(wall, [side * 0.5, 0, 0]);
+        world.setVelocity(roller, [-side * 0.5, 0, 0]);
+        if (nsc) world.setNsc({ friction: 0, recovery: 0, restitution: 0.5 });
+        const contacts = world.contacts();
+        assert.equal(contacts.length, count);
+        for (const hit of contacts) {
+            assert.deepEqual([hit.a, hit.b], [wall, roller]);
+            near(hit.depth, -0.125);
+            near3(hit.normal, [side, 0, 0]);
+            const [x, y, z] = hit.pointA;
+            near(x, 2);
+            near3(hit.pointB, [x - side * 0.125, y, z]);
+            near(Math.hypot(y - 3, z - 4), count === 1 ? 0 : 0.5);
+            if (count === 2) near(y, 3);
+        }
+        const replay = await createSystem(module);
+        replay.restore(world.checkpoint());
+        // Penalty uses one 1250 N spring and 10 N of damping per point.
+        // NSC gives 2 N·s from the relative speed and reduced mass of 4/3 kg.
+        const impulse = nsc ? 2 : count * 1260 * dt;
+        for (const sim of [world, replay]) {
+            sim.step(dt);
+            const measured = sim.contactLoad(roller).force[0] * dt;
+            assert.ok(Math.abs(measured - side * impulse) < 1e-6);
+            assert.ok(Math.abs(sim.state(wall).velocity[0] - side * (0.5 - impulse / 4)) < 1e-6);
+            assert.ok(Math.abs(sim.state(roller).velocity[0] - side * (impulse / 2 - 0.5)) < 1e-6);
+            assert.ok(Math.hypot(...sim.state(roller).angularVelocity) < 1e-6);
+        }
+        assert.deepEqual(replay.checkpoint(), world.checkpoint());
+    }
+}
+
+// A rotated, subdivided plane supports both curved shapes at once.
+// Moving the grid edges relative to the rollers cannot change the loads.
+for (const n of [1, 2, 5, 12]) {
+    const vertices = [], triangles = [];
+    for (let i = 0; i <= n; ++i) for (let j = 0; j <= n; ++j) {
+        const a = vertices.length;
+        vertices.push([2 * i / n - 1, 2 * j / n - 1, 0]);
+        if (!i || !j) continue;
+        const b = a - 1, c = a - (n + 1), d = c - 1;
+        if ((i + j) % 2) triangles.push([a, b, c], [b, c, d]);
+        else triangles.push([a, b, d], [d, a, c]);
+    }
+    const world = await createSystem(module);
+    const floor = world.addBody({ fixed: true, mesh: { vertices, triangles } });
+    world.setOrientation(floor, [0.8, 0, 0.6, 0]);
+    const add = (kind, x) => {
+        const position = world.pointToWorld(floor, [x, 0.11, 0.1875]);
+        const id = world.addBody({ position, [kind]: [0.25, 0.75] });
+        world.setOrientation(id, [0.8, 0.8, 0.6, -0.6]);
+        return id;
+    };
+    const bodies = [add("cylinder", -0.375), add("capsule", 0.375)];
+    const contacts = world.contacts();
+    world.step(dt);
+    for (const id of bodies) {
+        assert.equal(contacts.filter(hit => hit.b === id).length, 2);
+        near3(world.contactLoad(id).force, [1200, 0, 350]);
+        near3(world.contactLoad(id).torque, [0, 0, 0]);
+    }
+}
+
 // An off-center load on a moving mesh tests independent mass and principal
 // moments. Both geometry and dynamics must survive an exact restart.
 {
@@ -152,9 +230,9 @@ for (const side of [1, -1]) {
     assert.deepEqual(world.contacts(), []);
 }
 
-// Unimplemented overlapping pairs reject the step. Filtering them out
+// Overlapping mesh pairs reject the step. Filtering them out
 // leaves the same bodies usable for subsequent supported contacts.
-for (const shape of [{ capsule: [0.25, 1] }, { cylinder: [0.5, 1] }, { mesh: sheet }, { mesh: flat }]) {
+for (const shape of [{ mesh: sheet }, { mesh: flat }]) {
     const world = await createSystem(module);
     world.addBody({ fixed: true, mesh: sheet });
     const other = world.addBody(shape);

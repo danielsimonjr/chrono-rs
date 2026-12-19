@@ -1,6 +1,6 @@
 //! Rigid bodies with principal-axis inertia, translational spring dampers and
-//! sphere, capsule, cylinder, cuboid and triangle mesh contacts with optional sliding friction. Quantities are
-//! in world coordinates unless noted.
+//! sphere, capsule, cylinder, cuboid and triangle mesh contacts with optional
+//! sliding friction. Quantities are in world coordinates unless noted.
 
 mod contact;
 mod material;
@@ -62,8 +62,8 @@ pub struct Body {
     pub capsule: Option<Capsule>,
     /// Centered flat-ended cylinder along local Z. Exclusive with other shapes.
     pub cylinder: Option<Cylinder>,
-    /// Two-sided surface in the local principal frame. Supports rigid
-    /// contact with spheres and cuboids. Exclusive with other shapes.
+    /// Two-sided surface in the local principal frame. Supports contact
+    /// with every primitive. Exclusive with other shapes.
     pub mesh: Option<CollisionMesh>,
     /// Per-surface overrides of the world's contact parameters.
     pub material: Material,

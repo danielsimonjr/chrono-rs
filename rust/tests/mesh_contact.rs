@@ -155,6 +155,117 @@ fn small_box_on_a_wide_face_or_across_a_diagonal_has_four_distinct_corners() {
 }
 
 #[test]
+fn lateral_contacts_follow_the_rotating_sheet_at_both_ends() {
+    let center = Vec3::new(2., -3., 5.);
+    let q = Quat::from_axis_angle(Vec3::new(1., 2., 3.), 0.87);
+    let axis = q.rotate(Vec3::X);
+    let spin = q.rotate(Vec3::Y);
+    let horizontal = q * Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2);
+    for side in [-1., 1.] {
+        let normal = side * q.rotate(Vec3::Z);
+        let position = center + 0.375 * normal;
+        for mut roller in [
+            Body::capsule(2., position, 0.5, 1.).unwrap(),
+            Body::cylinder(2., position, 0.5, 1.).unwrap(),
+        ] {
+            let mut world = System::default();
+            world.contact_stiffness = 800.;
+            world.contact_damping = 20.;
+            let mut plate = surface(SHEET);
+            plate.fixed = false;
+            plate.position = center;
+            plate.orientation = q;
+            plate.velocity = 0.5 * normal;
+            plate.angular_velocity = spin;
+            roller.orientation = horizontal;
+            roller.velocity = -0.5 * normal;
+            let b = world.add_body(roller);
+            let a = world.add_body(plate);
+            let hits = world.contacts().unwrap();
+            assert_eq!(hits.len(), 2, "{hits:?}");
+            for x in [-0.5, 0.5] {
+                let point = center + x * axis;
+                let hit = hits
+                    .iter()
+                    .find(|h| (h.contact.point_a - point).norm() < 1e-8)
+                    .unwrap();
+                assert_eq!((hit.a, hit.b), (a, b));
+                witness(hit.contact, point, normal, -0.125);
+            }
+            // Both springs contribute 100 N. Rotation gives approach speeds
+            // of 0.5 and 1.5 m/s, so damping contributes 10 and 30 N.
+            world.step(0.001).unwrap();
+            let top = world.contact_load(b).unwrap();
+            let base = world.contact_load(a).unwrap();
+            near(top.force, 240. * normal);
+            near(top.torque, 10. * spin);
+            near(base.force, -top.force);
+            near(base.torque, -top.torque);
+            near(world.body(a).unwrap().velocity, 0.44 * normal);
+            near(world.body(b).unwrap().velocity, -0.38 * normal);
+        }
+    }
+}
+
+#[test]
+fn cylinder_end_and_zero_length_capsule_rebound_from_a_moving_mesh() {
+    let dt = 0.001;
+    for side in [-1., 1.] {
+        let normal = side * Vec3::Z;
+        let center = 0.5 * normal;
+        for (mut body, count) in [
+            (Body::cylinder(2., center, 0.5, 1.).unwrap(), 4),
+            (Body::capsule(2., center, 0.5, 0.).unwrap(), 1),
+        ] {
+            let mut world = System::default();
+            assert!(world.set_nsc(Some(Nsc {
+                recovery: 0.,
+                friction: 0.,
+                restitution: 0.5,
+                ..Nsc::default()
+            })));
+            let mut plate = surface(SHEET);
+            plate.fixed = false;
+            plate.velocity = normal;
+            body.velocity = -2. * normal;
+            let a = world.add_body(plate);
+            let b = world.add_body(body);
+            assert!(world.contacts().unwrap().is_empty());
+            world.body_mut(b).unwrap().position = 0.375 * normal;
+            let hits = world.contacts().unwrap();
+            assert_eq!(hits.len(), count, "{hits:?}");
+            let mut sum = Vec3::ZERO;
+            for (i, hit) in hits.iter().enumerate() {
+                assert_eq!((hit.a, hit.b), (a, b));
+                let p = hit.contact.point_a;
+                assert!(p.z.abs() < 1e-10);
+                let radius = if count == 1 { 0. } else { 0.5 };
+                assert!((p.norm() - radius).abs() < 1e-9);
+                assert!(hits[..i]
+                    .iter()
+                    .all(|h| (p - h.contact.point_a).norm() > 1e-8));
+                witness(hit.contact, p, normal, -0.125);
+                sum += p;
+            }
+            near(sum, Vec3::ZERO);
+            let saved = world.checkpoint().unwrap();
+            let mut copy = System::from_checkpoint(&saved).unwrap();
+            for sim in [&mut world, &mut copy] {
+                sim.step(dt).unwrap();
+                // A 6 N·s impulse reverses half the 3 m/s closing speed
+                // between the 2 kg body and the 4 kg sheet.
+                let impulse = dt * sim.contact_load(b).unwrap().force;
+                assert!((impulse - 6. * normal).norm() < 1e-6);
+                assert!((sim.body(a).unwrap().velocity + 0.5 * normal).norm() < 1e-6);
+                assert!((sim.body(b).unwrap().velocity - normal).norm() < 1e-6);
+                assert!(sim.body(b).unwrap().angular_velocity.norm() < 1e-6);
+            }
+            assert_eq!(world.checkpoint().unwrap(), copy.checkpoint().unwrap());
+        }
+    }
+}
+
+#[test]
 fn sliding_impact_on_the_diagonal_has_one_normal_load_and_a_friction_moment() {
     for nsc in [false, true] {
         let mut world = System::default();
@@ -246,15 +357,14 @@ fn mesh_cannot_coexist_with_a_primitive_on_one_body() {
 }
 
 #[test]
-fn unsupported_candidates_roll_back_and_filtered_pairs_do_not_block_stepping() {
-    let mut vertical = surface(SHEET);
-    vertical.fixed = false;
-    vertical.orientation = Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2);
-    for partner in [
-        Body::capsule(1., Vec3::ZERO, 0.5, 1.).unwrap(),
-        Body::cylinder(1., Vec3::ZERO, 0.5, 1.).unwrap(),
-        vertical,
+fn mesh_pairs_roll_back_and_filtered_pairs_do_not_block_stepping() {
+    for orientation in [
+        Quat::IDENTITY,
+        Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2),
     ] {
+        let mut partner = surface(SHEET);
+        partner.fixed = false;
+        partner.orientation = orientation;
         let mut world = System::default();
         let sheet = world.add_body(surface(SHEET));
         world.body_mut(sheet).unwrap().family = 9;

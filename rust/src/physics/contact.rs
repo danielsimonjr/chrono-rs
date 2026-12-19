@@ -66,14 +66,14 @@ pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) ->
             remaining = remaining
                 .checked_sub(mesh.faces().len() + mesh.vertices().len())
                 .ok_or(Error::InvalidBody)?;
-            let other = &bodies[b];
-            let contacts = if let Some(cuboid) = other.cuboid {
-                mesh.box_contacts(bodies[a].frame(), other.frame(), cuboid)
-            } else if other.radius > 0. {
-                mesh.sphere_contacts(bodies[a].frame(), other.position, other.radius)
-            } else {
-                // An unsupported overlapping pair must not pass through silently.
-                return Err(Error::InvalidBody);
+            // An overlapping mesh pair has no primitive and remains unsupported.
+            let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
+            let frame = bodies[a].frame();
+            let contacts = match shape {
+                Primitive::Sphere(s) => mesh.sphere_contacts(frame, other.position, s.radius()),
+                Primitive::Cuboid(s) => mesh.box_contacts(frame, other, s),
+                Primitive::Capsule(s) => mesh.capsule_contacts(frame, other, s),
+                Primitive::Cylinder(s) => mesh.cylinder_contacts(frame, other, s),
             }
             .ok_or(Error::InvalidBody)?;
             hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));
