@@ -6,7 +6,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const trio = /^--trio(-late|-floor)?(-spin)?$/.exec(process.argv[3]);
-const stack = trio ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
+const mixed = /^--mixed(?:-late)?(-gravity)?(-spin)?$/.exec(process.argv[3]);
+const lateMixed = mixed && mixed[0].startsWith("--mixed-late");
+const stack = trio ?? mixed ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
 const plates = /^--plates(-offset)?(-spin)?$/.exec(process.argv[3]);
 const impact = plates ?? /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
 const dual = /^--dual(-split)?(-late)?$/.exec(process.argv[3]);
@@ -86,8 +88,12 @@ if (impact) {
     moving.position = [plates?.[1] ? 0.125 : 0, 0, 1 / 16];
 }
 if (stack) {
-    floor.mesh = mesh([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]);
-    moving.position = [0, 0, 0.1875 + (trio?.[1] === "-late" ? 1 / 32 : 0)];
+    floor.mesh = mixed
+        ? mesh([[-1.25, -0.625, 0], [1.25, -0.625, 0], [-1.25, 0.625, 0], [1.25, 0.625, 0]],
+            [[0, 1, 2], [1, 3, 2]])
+        : mesh([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]);
+    const height = trio?.[1] === "-late" ? 0.1875 + 1 / 32 : 0.1875;
+    moving.position = [0, 0, lateMixed ? 0.5 : height];
 }
 if (doubleFan) {
     moving.mesh.vertices.push([0, 0, 0]);
@@ -183,7 +189,7 @@ for (const friction of [0, 0.5]) {
         let touched = false;
         for (let step = 0; step < 256; step++) {
             if (trio && (step === 10 || step === 45 || step === 125)) world.restore(world.checkpoint());
-            if (stack && !trio && (step === 10 || step === 22 || step === 100)) world.restore(world.checkpoint());
+            if (stack && !trio && (step === 10 || step === (lateMixed ? 45 : 22) || step === 100)) world.restore(world.checkpoint());
             if (impact && (step === 22 || step === 23 || step === 100)) world.restore(world.checkpoint());
             if ((dual || fanBodies) && (step === (crossing ? 12 : 24) || step === 100)) world.restore(world.checkpoint());
             if (step === 248 && splitFloor?.[1] === "offset") world.restore(world.checkpoint());
@@ -205,7 +211,7 @@ for (const friction of [0, 0.5]) {
                 assert.ok(Math.hypot(...low.map((v, i) => v + high[i])) < 1e-10);
             }
             if (stack) {
-                assert.ok(contacts.length <= 4 * (levels.length - 1));
+                assert.ok(contacts.length <= 4 * (mixed ? 3 : levels.length - 1));
                 if (trio && !ground.length) {
                     const [a, b, c] = ids.map(id => world.state(id).velocity);
                     const residual = a.map((v, i) => v + b[i] + c[i] + (i === 2 ? 1.125 : 0));

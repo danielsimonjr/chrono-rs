@@ -1,4 +1,4 @@
-//! Incremental scalar broadphase for independent single-triangle bodies.
+//! Incremental scalar broadphase for one- and two-face mesh bodies.
 //! The sweep still decides which narrow phases to run.
 use super::{Aabb, Body, Vec3};
 
@@ -75,13 +75,16 @@ impl MeshTree {
     pub(super) fn supports(bodies: &[Body]) -> bool {
         bodies.len() >= 3
             && bodies.iter().any(|b| !b.fixed)
-            && bodies
-                .iter()
-                .all(|b| b.mask != 0 && b.mesh.as_ref().is_some_and(|m| m.faces().len() == 1))
+            && bodies.iter().all(|b| {
+                b.mask != 0
+                    && b.mesh
+                        .as_ref()
+                        .is_some_and(|m| matches!(m.faces().len(), 1 | 2))
+            })
     }
 
     fn bounds(b: &Body) -> Option<Aabb> {
-        b.mesh.as_ref()?.scalar_face_bounds(
+        b.mesh.as_ref()?.scalar_proxy_bounds(
             b.collision_frame(),
             b.collision_envelope as f32,
             b.mesh_sweep_radius as f32,

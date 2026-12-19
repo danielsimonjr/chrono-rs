@@ -24,6 +24,8 @@ pub(crate) struct Sweep {
     intervals: Vec<Interval>,
     pairs: Vec<(usize, usize)>,
     pub(crate) mesh_order: Vec<(usize, usize)>,
+    pub(crate) dispatch_order: Vec<(usize, usize)>,
+    trial_dispatch: Vec<(usize, usize)>,
     trial_order: Vec<(usize, usize)>,
     pub(crate) mesh_tree: Option<MeshTree>,
     trial_tree: Option<MeshTree>,
@@ -43,6 +45,7 @@ impl Sweep {
         self.intervals.clear();
         self.pairs.clear();
         self.trial_order.clear();
+        self.trial_dispatch.clear();
         self.trial_tree = None;
         let mut bounds = Aabb::default();
         let mut vertices_left = 1usize << 24;
@@ -297,7 +300,56 @@ impl Sweep {
         Some(())
     }
 
+    // Bullet allocates a direct triangle manifold when its proxies
+    // overlap. A compound has no manifold until a child pair is active.
+    // Keep this order separate from the broadphase cache, including
+    // slots without witnesses. Preserve child order within each pair.
+    pub(crate) fn order_manifolds(
+        &mut self,
+        bodies: &[Body],
+        hits: &mut [crate::physics::Hit],
+        active: impl Fn((usize, usize)) -> bool,
+    ) {
+        let compound = |id: usize| {
+            bodies[id]
+                .mesh
+                .as_ref()
+                .is_some_and(|m| m.faces().len() > 1)
+        };
+        if self.trial_tree.is_none() || !(0..bodies.len()).any(compound) {
+            return;
+        }
+        let key = |a: usize, b: usize| (a.min(b), a.max(b));
+        let mut live = std::collections::BTreeSet::new();
+        for &(a, b) in &self.trial_order {
+            if !(compound(a) || compound(b)) || active(key(a, b)) {
+                live.insert((a, b));
+            }
+        }
+        let slots = &mut self.trial_dispatch;
+        slots.extend_from_slice(&self.dispatch_order);
+        // A released manifold is replaced by the last live slot.
+        let mut i = 0;
+        while i < slots.len() {
+            if live.remove(&slots[i]) {
+                i += 1;
+            } else {
+                slots.swap_remove(i);
+            }
+        }
+        slots.extend(self.trial_order.iter().filter(|p| live.contains(p)));
+        if hits.len() > 1 {
+            let ranks: std::collections::BTreeMap<_, _> = slots
+                .iter()
+                .enumerate()
+                .map(|(i, &(a, b))| (key(a, b), i))
+                .collect();
+            hits.sort_by_key(|h| ranks.get(&key(h.a, h.b)).copied().unwrap_or(usize::MAX));
+        }
+    }
+
     pub(crate) fn commit_order(&mut self) {
+        std::mem::swap(&mut self.dispatch_order, &mut self.trial_dispatch);
         std::mem::swap(&mut self.mesh_tree, &mut self.trial_tree);
         std::mem::swap(&mut self.mesh_order, &mut self.trial_order);
     }

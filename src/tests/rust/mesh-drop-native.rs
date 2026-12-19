@@ -31,15 +31,39 @@ enum Upper {
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
-    Trio { floor: bool, late: bool, spin: bool },
-    Stack { gravity: bool, spin: bool },
-    Plates { offset: bool, spin: bool },
-    Impact { edge: bool, spin: bool },
-    Dual { split: bool, late: bool },
+    Trio {
+        floor: bool,
+        late: bool,
+        spin: bool,
+    },
+    Stack {
+        gravity: bool,
+        spin: bool,
+        mixed: bool,
+        late: bool,
+    },
+    Plates {
+        offset: bool,
+        spin: bool,
+    },
+    Impact {
+        edge: bool,
+        spin: bool,
+    },
+    Dual {
+        split: bool,
+        late: bool,
+    },
     Seam,
-    SplitFloor { upper: Upper, reversed: bool },
+    SplitFloor {
+        upper: Upper,
+        reversed: bool,
+    },
     Fan,
-    FanBodies { crossing: bool, reversed: bool },
+    FanBodies {
+        crossing: bool,
+        reversed: bool,
+    },
     OffsetFan,
     Crossing,
     PlateCrossing,
@@ -103,6 +127,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     };
     let impact = matches!(scene, Scene::Impact { .. } | Scene::Plates { .. });
     let trio = matches!(scene, Scene::Trio { .. });
+    let mixed = matches!(scene, Scene::Stack { mixed: true, .. });
     let stack = trio || matches!(scene, Scene::Stack { .. });
     let seam = scene != Scene::Single && !impact && !stack;
     let double_fan = matches!(scene, Scene::DoubleFan | Scene::TiltedFan);
@@ -158,6 +183,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             ],
             vec![[0, 1, 2], [1, 3, 2]],
             false,
+        )
+    } else if mixed {
+        mesh_body(
+            vec![
+                Vec3::new(-1.25, -0.625, 0.),
+                Vec3::new(1.25, -0.625, 0.),
+                Vec3::new(-1.25, 0.625, 0.),
+                Vec3::new(1.25, 0.625, 0.),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+            true,
         )
     } else if stack {
         mesh_body(
@@ -317,6 +353,9 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             middle.angular_velocity = 0.5 * Vec3::Z;
             moving.angular_velocity = -0.5 * Vec3::Z;
         }
+        if matches!(scene, Scene::Stack { late: true, .. }) {
+            moving.position.z = 0.5;
+        }
         if let Scene::Trio { floor, late, .. } = scene {
             // The stack base becomes free. The floor case adds a wider fixed support.
             let lower = floors.pop().unwrap();
@@ -378,6 +417,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     for step in 0..256 {
         let restart = match scene {
             Scene::Trio { .. } => matches!(step, 10 | 45 | 125),
+            Scene::Stack { late: true, .. } => matches!(step, 10 | 45 | 100),
             Scene::Stack { .. } => matches!(step, 10 | 22 | 100),
             _ if impact => matches!(step, 22 | 23 | 100),
             _ if dual => matches!(step, 24 | 100),
@@ -419,7 +459,9 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             assert!(total.norm() < 1e-10);
         }
         if stack {
-            assert!(hits.len() <= 4 * (levels.len() - 1));
+            // Mixed stacks have two floor children and one moving pair.
+            let manifolds = if mixed { 3 } else { levels.len() - 1 };
+            assert!(hits.len() <= 4 * manifolds);
             if trio && ground.is_empty() {
                 let sum = ids.iter().fold(Vec3::ZERO, |sum, &id| {
                     sum + world.body(id).unwrap().velocity
@@ -515,10 +557,23 @@ fn main() -> std::io::Result<()> {
         [mode]
             if matches!(
                 mode.as_str(),
-                "--stack" | "--stack-spin" | "--stack-gravity" | "--stack-gravity-spin"
+                "--stack"
+                    | "--stack-spin"
+                    | "--stack-gravity"
+                    | "--stack-gravity-spin"
+                    | "--mixed"
+                    | "--mixed-spin"
+                    | "--mixed-gravity"
+                    | "--mixed-gravity-spin"
+                    | "--mixed-late"
+                    | "--mixed-late-spin"
+                    | "--mixed-late-gravity"
+                    | "--mixed-late-gravity-spin"
             ) =>
         {
             Scene::Stack {
+                mixed: mode.starts_with("--mixed"),
+                late: mode.contains("-late"),
                 gravity: mode.contains("-gravity"),
                 spin: mode.ends_with("-spin"),
             }

@@ -1706,3 +1706,73 @@ fn opposing_plates_keep_both_seam_witnesses_in_dispatch_order() {
         assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
     }
 }
+
+fn mixed_stack(gravity: Vec3, height: f64) -> System {
+    let (mut world, [mut floor, mid, mut top]) = triangle_stack(gravity, true);
+    top.position.z = height;
+    let vertices = vec![
+        Vec3::new(-1.25, -0.625, 0.),
+        Vec3::new(1.25, -0.625, 0.),
+        Vec3::new(-1.25, 0.625, 0.),
+        Vec3::new(1.25, 0.625, 0.),
+    ];
+    let mesh = TriangleMesh::new(vertices, vec![[0, 1, 2], [1, 3, 2]]).unwrap();
+    floor.mesh = Some(CollisionMesh::new(mesh).unwrap());
+    for body in [floor, mid, top] {
+        world.add_body(body);
+    }
+    world
+}
+
+// mesh-drop.sh --mixed. The upper pair has an empty manifold before
+// either child of the split floor is active. Its slot must survive flight.
+#[test]
+fn split_floor_dispatch_follows_the_earlier_moving_pair() {
+    let mut world = mixed_stack(Vec3::ZERO, 0.1875);
+    let dt = 1. / 256.;
+    for _ in 0..10 {
+        world.step(dt).unwrap();
+    }
+    assert!(world.contacts().unwrap().is_empty());
+    let saved = world.checkpoint().unwrap();
+    let mut restored = System::from_checkpoint(&saved).unwrap();
+    for sim in [&mut world, &mut restored] {
+        for _ in 10..22 {
+            sim.step(dt).unwrap();
+        }
+        let pair_ids = |s: &mut System| {
+            s.contacts()
+                .unwrap()
+                .iter()
+                .map(|h| h.b)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pair_ids(sim), [1, 1, 1, 0, 0, 0, 0]);
+        sim.step(dt).unwrap();
+        assert_eq!(sim.contact_solve_stats().unwrap().iterations, 60);
+        assert_eq!(pair_ids(sim), [1, 0, 0]);
+    }
+    assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}
+
+// mesh-drop.sh --mixed-late-gravity. The floor already has two child
+// manifolds when the upper pair is allocated. Releasing them changes
+// dispatch order without changing the order of the broadphase proxies.
+#[test]
+fn delayed_impact_follows_floor_until_child_manifolds_are_released() {
+    let mut world = mixed_stack(-9.81 * Vec3::Z, 0.5);
+    for step in 0..=159 {
+        if matches!(step, 45 | 132) {
+            world = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        }
+        if matches!(step, 54 | 159) {
+            let ids: Vec<_> = world.contacts().unwrap().iter().map(|h| h.b).collect();
+            if step == 54 {
+                assert_eq!(ids, [0, 0, 0, 1, 1, 1]);
+            } else {
+                assert_eq!(ids, [1, 0, 0]);
+            }
+        }
+        world.step(1. / 256.).unwrap();
+    }
+}

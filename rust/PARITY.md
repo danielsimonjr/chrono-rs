@@ -398,8 +398,8 @@ shared solve against uninterrupted C++.
 | `--dual-split` | 726 | 5,799 | 391 |
 | `--dual-split-late` | 815 | 6,019 | 438 |
 
-The two movers stay more than 1.06 m apart in these tests. Scenes mixing single
-triangles with other collider types still use approximate order.
+The two movers stay more than 1.06 m apart in these tests. Scenes mixing meshes
+with primitives or larger compounds still use approximate order.
 Simultaneous removal and addition of pairs and edits to fixed bodies
 remain unverified by these drops.
 
@@ -481,7 +481,7 @@ the three body states, ordered contacts and iteration counts. The
 orientation check uses unit quaternions within 1e−15 and bounds raw
 C++ norm drift separately at 1.25e−14.
 
-The scalar tree supports any number of movers in single-triangle
+The scalar tree supports any number of movers in one- and two-face mesh
 scenes with at least three active bodies. The 2²⁴ work budget covers
 insertion descents and overlap traversal. The replays verify up to
 three movers. Larger moving groups remain unverified.
@@ -511,9 +511,43 @@ about Z. Six solves reach the 300-iteration limit in C++ and both ports.
 The comparison checks the ordered geometry and iterations exactly,
 with a separate tolerance of 1e−15 on normalized quaternion components.
 
+### Two moving triangles over a two-face floor
+
+These runs replace the stack’s fixed triangle with a 2.5 × 1.25 m
+rectangle split along a diagonal. The moving pair gets a manifold
+when its proxy bounds overlap. The floor gets manifolds only when
+individual faces become active. The optional checkpoint section
+`MP03` records proxy order for pairs involving a two-face mesh.
+`MD01` preserves dispatch order separately, including direct pairs
+with no contact points. The solver keeps each pair’s child order.
+
+With the upper triangle starting at 0.1875 m, the moving pair gets
+its slot at step 1 and reports first on all 560 steps with both
+interfaces touching. The ports restore before steps 10, 22 and 100.
+The late cases raise the upper triangle to 0.5 m and restore before
+steps 10, 45 and 100. With gravity, the floor gets slots at step 13
+and the moving pair at step 44. Both interfaces report at step 54,
+floor first. After the floor releases both children, the moving pair
+takes the first slot. In the frictionless run without spin this
+change is visible at step 159.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--mixed` | 8 | 38 | 0 |
+| `--mixed-spin` | 8 | 32 | 2 |
+| `--mixed-gravity` | 772 | 1,579 | 61 |
+| `--mixed-gravity-spin` | 735 | 1,494 | 56 |
+| `--mixed-late` | 32 | 72 | 0 |
+| `--mixed-late-spin` | 36 | 66 | 0 |
+| `--mixed-late-gravity` | 674 | 1,410 | 102 |
+| `--mixed-late-gravity-spin` | 611 | 1,193 | 53 |
+
+These cases verify contiguous body-pair groups. Interleaved child
+manifolds from different body pairs remain outside this ordering model.
+
 ### Reproducing the mesh replays
 
-The 53 replays cover 54,272 steps and 89,036 contacts. They compare the
+The 61 replays cover 62,464 steps and 94,920 contacts. They compare the
 iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
@@ -544,7 +578,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in plates plates-spin plates-offset plates-offset-spin trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in mixed mixed-spin mixed-gravity mixed-gravity-spin mixed-late mixed-late-spin mixed-late-gravity mixed-late-gravity-spin plates plates-spin plates-offset plates-offset-spin trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

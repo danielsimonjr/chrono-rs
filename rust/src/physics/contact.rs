@@ -305,6 +305,7 @@ pub(super) fn detect(
     {
         return Err(Error::InvalidBody);
     }
+    sweep.order_manifolds(bodies, hits, |pair| active.contains_key(&pair));
     Ok(active)
 }
 

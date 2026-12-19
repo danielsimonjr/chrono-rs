@@ -36,6 +36,45 @@ STACK_COUNTS = {
         (211, 419, 0, 2040, 85, 74), (210, 433, 0, 2140, 80, 72),
         (170, 361, 34, 13818, 62, 51), (204, 432, 52, 19382, 62, 49),
     ],
+    "mixed": [(2, 10, 0, 315, 2, 1)] * 2 + [(2, 9, 0, 346, 2, 1)] * 2,
+    "mixed-spin": [(2, 8, 0, 274, 2, 1)] * 2 + [(2, 8, 1, 555, 1, 1)] * 2,
+    "mixed-gravity": [
+        (208, 450, 0, 2230, 84, 72), (207, 426, 0, 1986, 82, 66),
+        (171, 334, 28, 12356, 39, 34), (186, 369, 33, 14073, 70, 62),
+    ],
+    "mixed-gravity-spin": [
+        (211, 419, 0, 2040, 85, 74), (206, 426, 0, 2204, 93, 85),
+        (160, 319, 23, 10730, 46, 40), (158, 330, 33, 12753, 47, 38),
+    ],
+    "mixed-late": [
+        (8, 18, 0, 280, 0, 0), (8, 18, 0, 280, 0, 0),
+        (8, 18, 0, 348, 0, 0), (8, 18, 0, 350, 0, 0),
+    ],
+    "mixed-late-spin": [
+        (9, 19, 0, 289, 0, 0), (9, 19, 0, 289, 0, 0),
+        (9, 14, 0, 400, 0, 0), (9, 14, 0, 403, 0, 0),
+    ],
+    "mixed-late-gravity": [
+        (169, 356, 0, 1503, 23, 19), (168, 338, 0, 1375, 16, 14),
+        (169, 334, 47, 16582, 18, 14), (168, 382, 55, 18978, 29, 26),
+    ],
+    "mixed-late-gravity-spin": [
+        (159, 291, 0, 1336, 17, 13), (162, 308, 0, 1427, 20, 16),
+        (140, 286, 26, 10449, 28, 25), (150, 308, 27, 11344, 33, 30),
+    ],
+}
+
+# Delaying the top triangle lets the floor manifolds form first. Each scene
+# lists the simultaneous steps with floor witnesses first, followed by the
+# first simultaneous step with the upper pair first after manifold removal.
+LATE_ORDER = {
+    "mixed-late-gravity": [
+        ((54, 55, 128, 129), 159), ((54, 55, 128, 129), 159),
+        ((54, 55, 128), 157), ((54, 55), 128),
+    ],
+    "mixed-late-gravity-spin": [
+        ((54, 55), 92), ((54, 55), 92), ((54,), 112), ((54,), 112),
+    ],
 }
 
 # The first four columns follow STACK_COUNTS. The remaining three count
@@ -134,27 +173,61 @@ def check_trio(rows, mode, scene):
     assert observed == TRIO_COUNTS[mode][scene][3:], (scene, "trio solves and impulses", observed)
 
 
+def check_mixed_floor(rows, scene, gravity, spin, late):
+    first = rows[13 if gravity else 22]
+    hits = [k for k in range(31, len(first), 12) if first[k] == 0]
+    assert all(first[k + 5] == 1 / 32 for k in hits), (scene, "swept floor")
+    points = [(first[k + 3], first[k + 4]) for k in hits]
+    # The right vertex lies on both floor triangles until spin moves it
+    # across the diagonal x + 2y = 0. The two faces report in the same order.
+    if spin:
+        assert [x + 2 * y > 0 for x, y in points] == [True, True, False]
+        assert points[0][0] > points[1][0] > points[2][0]
+    else:
+        assert points == [(0.5, -0.25), (0, 0.5), (-0.5, -0.25), (0.5, -0.25)]
+    if gravity:
+        assert rows[14][31::12] == [0, 0]
+        if late:
+            assert rows[54][31::12] == [0] * (2 if spin else 3) + [1] * 3
+        else:
+            assert rows[17][31::12] == [1] * 3 + [0] * (1 if spin and scene < 2 else 2)
+    else:
+        # The second step retains contacts without another impulse.
+        if late:
+            retained = ([0], []) if spin else ([0, 0], [0, 0])
+        else:
+            retained = ([1, 0], [0, 0]) if spin else ([1, 0, 0], [1, 0])
+        assert rows[23][31::12] == retained[scene // 2]
+        assert rows[23][10:13] == first[10:13] and rows[23][23:26] == first[23:26]
+
+
 def check_stack(rows, mode, scene):
     gravity = 9.81 if "gravity" in mode else 0
     spin = mode.endswith("-spin")
+    mixed = mode.startswith("mixed")
+    late = mode.startswith("mixed-late")
     assert abs(rows[0][15] - (0.5 if spin else 0)) < 1e-15 and rows[0][15] == -rows[0][28]
-    for n, row in enumerate(rows, 1):
-        if row[29]:
-            break
-        for i, column in enumerate((5, 18), 1):
-            z = i * (3 / 32 - n * 0.375 / 256) - gravity * n * (n + 1) / (2 * 256**2)
+    for i, column in enumerate((5, 18), 1):
+        initial = 0.5 if late and i == 2 else i * 3 / 32
+        for n, row in enumerate(rows, 1):
+            if i - 1 in row[31::12]:
+                break
+            z = initial - i * n * 0.375 / 256 - gravity * n * (n + 1) / (2 * 256**2)
             assert abs(row[column] - z) < 1e-15, (scene, n, "free flight")
 
     together = []
+    floor_first, switch = LATE_ORDER[mode][scene] if late and gravity else ((), None)
     loaded = 0
     mid_v, top_v = -0.375, -0.75
     for step, row in enumerate(rows):
-        # The top-middle pair precedes the middle-floor pair in both
-        # insertion orders. Each manifold has at most four witnesses.
+        # Each floor triangle contributes a separate four-point manifold.
         pairs = list(zip(row[31::12], row[32::12]))
         upper, lower = pairs.count((1, 2)), pairs.count((0, 1))
-        assert max(upper, lower) <= 4 and pairs == [(1, 2)] * upper + [(0, 1)] * lower, (
-            scene, step, "stack dispatch order")
+        assert upper <= 4 and lower <= (8 if mixed else 4), (scene, step, "stack manifold size")
+        expected = [(1, 2)] * upper + [(0, 1)] * lower
+        if step in floor_first:
+            expected.reverse()
+        assert pairs == expected, (scene, step, "stack dispatch order")
         if upper and lower:
             together.append(step)
         # Both movers have mass 2. The top receives only the upper impulse,
@@ -166,11 +239,24 @@ def check_stack(rows, mode, scene):
             assert impulse >= -1e-9 and (hits or abs(impulse) < 1e-9), (scene, step, "vertical impulse")
         loaded += min(top_impulse, floor_impulse) > 1e-9
 
+    floor_hits = 4 if mixed and not spin else 3
+    if late:
+        top_step = 54 if gravity else (99 if spin and scene >= 2 else 102)
+        assert not any(1 in row[31::12] for row in rows[:top_step]), (scene, "early upper impact")
+        assert rows[top_step][31::12].count(1) == 3, (scene, "first upper impact")
     if gravity:
-        assert together and together[0] == (17 if spin else 18), (scene, "first joint solve")
-        assert rows[13][31::12] == [0] * 3 and rows[15][31::12] == [1] * 3
+        assert rows[13][31::12] == [0] * floor_hits
+        if late:
+            assert together[:len(floor_first) + 1] == [*floor_first, switch], (scene, "pair order change")
+        else:
+            assert together and together[0] == (17 if spin or mixed else 18), (scene, "first joint solve")
+            assert rows[15][31::12] == [1] * 3
     else:
-        assert rows[22][31::12] == [1] * 3 + [0] * 3 and rows[22][33::12] == [-1 / 1024] * 6
+        upper_hits = 0 if late else 3
+        assert rows[22][31::12] == [1] * upper_hits + [0] * floor_hits
+        assert rows[22][33::12] == [-1 / 1024] * (upper_hits + floor_hits)
+    if mixed:
+        check_mixed_floor(rows, scene, gravity, spin, late)
     observed = sum(row[30] for row in rows), len(together), loaded
     assert observed == STACK_COUNTS[mode][scene][3:], (scene, "stack solves and impulses", observed)
 
@@ -310,7 +396,7 @@ def compare(folder, mode):
         max_hits = 12 if "floor" in mode else 8
         expected = [counts[:3] for counts in TRIO_COUNTS[mode]]
     elif mode in STACK_COUNTS:
-        max_hits = 8
+        max_hits = 12 if mode.startswith("mixed") else 8
         expected = [counts[:3] for counts in STACK_COUNTS[mode]]
     elif mode in IMPACT_SOLVES:
         max_hits = 16 if mode.startswith("plates") else 4
@@ -425,6 +511,8 @@ def compare(folder, mode):
         "raised-floor": 25, "raised-reversed": 25,
         "bare-floor": 35, "bare-plate": 35, "bare-envelope": 38,
         "stack": 22, "stack-spin": 22, "stack-gravity": 13, "stack-gravity-spin": 13,
+        "mixed": 22, "mixed-spin": 22, "mixed-gravity": 13, "mixed-gravity-spin": 13,
+        "mixed-late": 22, "mixed-late-spin": 22, "mixed-late-gravity": 13, "mixed-late-gravity-spin": 13,
         "trio-floor": 20, "trio-floor-spin": 20,
     }.get(mode, 22 if mode in IMPACT_SOLVES or mode in TRIO_COUNTS else 29)
     for scene, target in enumerate(expected):
@@ -631,6 +719,14 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
     for name, help_text in [
+        ("mixed-late", "delay the upper impact above a split floor"),
+        ("mixed-late-spin", "delay the upper spinning triangle above a split floor"),
+        ("mixed-late-gravity", "drop the top triangle from 0.5 m above the split floor"),
+        ("mixed-late-gravity-spin", "drop the top spinning triangle from 0.5 m above the split floor"),
+        ("mixed", "collide two moving triangles above a split floor"),
+        ("mixed-spin", "counter-rotate two moving triangles above a split floor"),
+        ("mixed-gravity", "drop two vertically stacked triangles onto a split floor"),
+        ("mixed-gravity-spin", "drop two counter-rotating stacked triangles onto a split floor"),
         ("plates", "collide two moving two-triangle plates"),
         ("plates-spin", "counter-rotate two moving plates before impact"),
         ("plates-offset", "shift the upper moving plate by 1/8 m along X"),

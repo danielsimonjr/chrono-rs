@@ -547,13 +547,21 @@ fn face_bounds(
 }
 
 impl CollisionMesh {
-    pub(crate) fn scalar_face_bounds(
+    pub(crate) fn scalar_proxy_bounds(
         &self,
         frame: Frame,
         envelope: f32,
         sweep: f32,
     ) -> Option<Aabb> {
-        face_bounds(self, 0, &Transform::new(frame)?, [envelope, sweep])
+        let margins = [envelope, sweep];
+        match self.faces().len() {
+            1 => face_bounds(self, 0, &Transform::new(frame)?, margins),
+            2 => {
+                let [a, b] = child_bounds(self, frame, margins)?;
+                Some(a.union(b))
+            }
+            _ => None,
+        }
     }
 }
 
