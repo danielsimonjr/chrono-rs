@@ -303,7 +303,29 @@ to Z = −3.10281 m in both insertion orders. Native and Wasm checkpoint
 tests resume just before the last contact. Without sweeps or envelopes
 the plate follows free fall for all 256 steps in each run.
 
-All sixteen drop replays compare the iteration count on every step.
+Three more replays widen the strip to the plate’s full width of 0.25 m.
+They rotate the plate about Z before release. The first impact is at
+step 29 with friction 0 and 0.5 in both body orders.
+
+| Replay | Initial yaw (rad) | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: | ---: |
+| `--shallow-crossing` | 2⁻¹⁰ | 675 | 2,060 | 202 |
+| `--micro-crossing` | 2⁻²⁰ | 454 | 1,841 | 41 |
+| `--parallel-crossing` | 0 | 394 | 796 | 7 |
+
+Both yawed plates produce six initial contacts, including two crossings
+of nearly parallel edges. At zero yaw five contacts include the same
+corner in two different face pairs. Scalar mode follows Chrono’s strict
+barycentric inclusion test on projected vertices. In the frictionless
+runs, adding a tolerance admits an extra point at step 83 with the floor
+first and step 85 with the plate first. The standalone double-precision
+query retains its edge tolerance.
+
+With the plate first and friction 0.5, the micro and parallel runs both
+rebound above 1 m after a deep overlap. This also occurs in C++. Matching
+these trajectories does not guarantee stable support for aligned edges.
+
+All nineteen drop replays compare the iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and unchanged free velocity.
@@ -312,8 +334,7 @@ The scalar path rebuilds the spatial trees on each query while preserving
 the order and witnesses of overlapping children across accepted steps.
 Skewed trees can exhaust the mesh work budget. The general compound path
 limits dispatched and retained pairs to 65,536 each per body pair.
-Ordering across multiple body pairs and near-parallel edge impacts
-remain unverified. The direct
+Ordering across multiple body pairs remains unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
 With a shared Chrono_core build using single-precision Bullet, run
@@ -334,7 +355,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing; do
+for mode in fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

@@ -38,7 +38,16 @@ def square_order(rows, step, centers=False):
 
 
 def compare(folder, mode):
-    if mode == "bare-crossing":
+    if mode == "parallel-crossing":
+        max_hits = 16
+        expected = [(75, 136, 1), (57, 118, 0), (175, 359, 0), (87, 183, 6)]
+    elif mode == "shallow-crossing":
+        max_hits = 16
+        expected = [(171, 511, 22), (168, 484, 27), (165, 549, 81), (171, 516, 72)]
+    elif mode == "micro-crossing":
+        max_hits = 16
+        expected = [(97, 582, 0), (97, 582, 0), (165, 463, 33), (95, 214, 8)]
+    elif mode == "bare-crossing":
         max_hits = 0
         expected = [(0, 0, 0)] * 4
     elif mode == "bare-envelope":
@@ -112,7 +121,25 @@ def compare(folder, mode):
                 assert abs(row[5] - z) < 1e-12, (scene, n, "free fall")
             continue
         assert active[0][2] == impact, (scene, "first contact")
-        if mode in ("edge-crossing", "edge-envelope", "bare-floor", "bare-plate", "bare-envelope"):
+        if mode == "parallel-crossing":
+            order = [2, 1, 2, 3, 0] if scene % 2 else [2, 3, 1, 2, 0]
+            assert square_order(rows, impact) == order, (scene, "duplicate corner")
+            if scene == 0:
+                assert rows[83][16:18] == [1, 2]
+            elif scene == 1:
+                assert rows[85][16:18] == [4, 32]
+        elif mode in ("shallow-crossing", "micro-crossing"):
+            first = rows[impact]
+            assert first[16] == 6
+            # The two long edges intersect near the center of the plate.
+            center = rows[impact - 1][3]
+            offset = 1 / 16384 if mode == "shallow-crossing" else (1 / 8388608 if scene % 2 else 0)
+            middle = [(x, y) for x, y in zip(first[19::10], first[20::10]) if abs(x - center) < 0.001]
+            expected_middle = [(center + offset, 0.875), (center - offset, 1.125)]
+            if scene % 2:
+                expected_middle.reverse()
+            assert middle == expected_middle, (scene, "edge intersections")
+        elif mode in ("edge-crossing", "edge-envelope", "bare-floor", "bare-plate", "bare-envelope"):
             # The plate overhangs both sides. The four contacts are on the
             # strip edges, halfway between the plate center and its corners in Y.
             order = [2, 3, 1, 0] if scene % 2 == 0 else [2, 1, 3, 0]
@@ -249,6 +276,9 @@ if __name__ == "__main__":
         ("plate-crossing", "check a two-triangle plate moving across the centered fan at 1 m/s"),
         ("double-fan", "check a four-triangle plate moving across the centered fan at 1 m/s"),
         ("tilted-fan", "check the four-triangle plate tilted about both X and Y"),
+        ("parallel-crossing", "align the plate edges with the strip boundaries"),
+        ("shallow-crossing", "yaw the aligned plate by 1/1024 radian"),
+        ("micro-crossing", "yaw the aligned plate by 1/1048576 radian"),
         ("bare-floor", "sweep only the moving plate"),
         ("bare-plate", "sweep only the fixed strip"),
         ("bare-envelope", "use only collision envelopes on the strip and plate"),

@@ -1306,3 +1306,26 @@ fn unswept_strip_restarts_at_the_last_frictional_contact() {
         assert!((world.body(id).unwrap().position.z + 3.102809683144083).abs() < 1e-12);
     }
 }
+
+// mesh-drop.sh --parallel-crossing. The projected lower-left vertex
+// falls just outside the floor at a different step in each body order.
+#[test]
+fn parallel_plate_does_not_retain_a_vertex_beyond_the_floor() {
+    let floor = split_floor(0.875, 1.125);
+    let plate = crossing_plate(false);
+    for (reverse, step, count, iterations) in [(false, 83, 1, 2), (true, 85, 4, 32)] {
+        let (mut world, id) = scalar_drop(&floor, &plate, reverse, 0.);
+        for _ in 0..step {
+            world.step(1. / 256.).unwrap();
+        }
+        let x = world.body(id).unwrap().position.x - 0.25;
+        let hits = world.contacts().unwrap();
+        assert_eq!(hits.len(), count);
+        assert!(hits.iter().all(|hit| {
+            let p = hit.contact.point_a;
+            p.x != x || p.y != 0.875
+        }));
+        world.step(1. / 256.).unwrap();
+        assert_eq!(world.contact_solve_stats().unwrap().iterations, iterations);
+    }
+}

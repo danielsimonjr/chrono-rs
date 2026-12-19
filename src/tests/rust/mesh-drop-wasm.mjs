@@ -15,10 +15,16 @@ const edge = new Map([
     ["--bare-envelope", [0, 0, 1 / 128]],
     ["--bare-crossing", [0, 0, 0]],
 ]).get(mode);
+// These strip edges align with the unrotated plate, including at zero yaw.
+const yaw = new Map([
+    ["--shallow-crossing", 1 / 1024],
+    ["--micro-crossing", 1 / 1048576],
+    ["--parallel-crossing", 0],
+]).get(mode);
 const tilt = mode === "--tilt";
 const tiltedFan = mode === "--tilted-fan";
 const doubleFan = tiltedFan || mode === "--double-fan";
-const edgeCrossing = edge !== undefined;
+const edgeCrossing = edge !== undefined || yaw !== undefined;
 const plateCrossing = edgeCrossing || doubleFan || mode === "--plate-crossing";
 const square = plateCrossing || tilt || mode === "--square";
 const offsetFan = mode === "--offset-fan";
@@ -40,7 +46,8 @@ const floor = {
         : mesh([[0, 0, 0], [4, 0, 0], [0, 4, 0]]),
 };
 if (edgeCrossing) {
-    floor.mesh.vertices = [[0, 0.9375, 0], [2, 0.9375, 0], [0, 1.0625, 0], [2, 1.0625, 0]];
+    const half = yaw !== undefined ? 0.125 : 0.0625;
+    floor.mesh.vertices = [[0, 1 - half, 0], [2, 1 - half, 0], [0, 1 + half, 0], [2, 1 + half, 0]];
 } else if (fan) {
     floor.mesh.vertices.push([offsetFan ? 1.015625 : 1, 1, 0]);
     const faces = [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
@@ -76,6 +83,7 @@ for (const friction of [0, 0.5]) {
         world.setCollisionEnvelope(id, envelope);
         world.setCollisionEnvelope(1 - id, envelope);
         world.setInertia(id, [1, 1, 1]);
+        if (yaw !== undefined) world.setOrientation(id, [Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)]);
         if (tilt) world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);
         if (tiltedFan) {
             // Compose the Y and X rotations in the same order as the C++ fixture.

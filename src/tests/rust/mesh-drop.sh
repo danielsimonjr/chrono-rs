@@ -16,6 +16,9 @@
 # --bare-plate removes the plate's 1/32 m sweep from --edge-crossing.
 # --bare-envelope removes both sweeps and keeps the 1/128 m envelopes.
 # --bare-crossing removes both sweeps and envelopes, so the plate falls through.
+# --parallel-crossing widens the strip to match the 0.25 m plate width.
+# --shallow-crossing adds 1/1024 radian of yaw on this wider strip.
+# --micro-crossing reduces that yaw to 1/1048576 radian.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -25,6 +28,7 @@
 set -euo pipefail
 modes='seam|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan|edge-crossing|edge-envelope'
 modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
+modes+='|parallel-crossing|shallow-crossing|micro-crossing'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
     echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
     exit 2
@@ -121,7 +125,10 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool both_bare = mode == "--bare-envelope" || mode == "--bare-crossing";
     const bool bare_floor = both_bare || mode == "--bare-floor";
     const bool bare_plate = both_bare || mode == "--bare-plate";
-    const bool strip = bare_floor || bare_plate || mode == "--edge-crossing" || mode == "--edge-envelope";
+    const bool equal_width =
+        mode == "--parallel-crossing" || mode == "--shallow-crossing" || mode == "--micro-crossing";
+    const bool strip =
+        equal_width || bare_floor || bare_plate || mode == "--edge-crossing" || mode == "--edge-envelope";
     const bool crossing_plate = fan_plate || mode == "--plate-crossing" || strip;
     const bool square = crossing_plate || mode == "--square" || mode == "--tilt";
     const bool seam = !mode.empty();
@@ -142,7 +149,8 @@ void run(double friction, bool reverse, std::string_view mode) {
 
     auto ground = std::make_shared<ChTriangleMeshConnected>();
     if (strip) {
-        ground->GetCoordsVertices() = {{0, 0.9375, 0}, {2, 0.9375, 0}, {0, 1.0625, 0}, {2, 1.0625, 0}};
+        const double dy = equal_width ? 0.125 : 0.0625;
+        ground->GetCoordsVertices() = {{0, 1 - dy, 0}, {2, 1 - dy, 0}, {0, 1 + dy, 0}, {2, 1 + dy, 0}};
         ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
     } else if (seam) {
         ground->GetCoordsVertices() = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}, {2, 2, 0}};
@@ -178,7 +186,14 @@ void run(double friction, bool reverse, std::string_view mode) {
     body->SetMass(2.);
     body->SetInertiaXX({1, 1, 1});
     body->SetPos(seam ? V(crossing ? 0.5 : 0.875, 1, 0.125) : V(0.75, 0.75, 0.125));
-    if (mode == "--tilted-fan")
+    if (equal_width) {
+        double yaw = 0;
+        if (mode == "--shallow-crossing")
+            yaw = 1. / 1024.;
+        if (mode == "--micro-crossing")
+            yaw = 1. / 1048576.;
+        body->SetRot(QuatFromAngleZ(yaw));
+    } else if (mode == "--tilted-fan")
         body->SetRot(QuatFromAngleY(0.08) * QuatFromAngleX(0.12));
     else if (mode == "--tilt")
         body->SetRot(QuatFromAngleY(0.08));
@@ -229,7 +244,8 @@ int main(int argc, char** argv) {
     if (argc != 1 && mode != "--seam" && mode != "--square" && mode != "--tilt" &&
         mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing" &&
         mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing" && mode != "--edge-envelope" &&
-        mode != "--bare-floor" && mode != "--bare-plate" && mode != "--bare-envelope" && mode != "--bare-crossing")
+        mode != "--bare-floor" && mode != "--bare-plate" && mode != "--bare-envelope" && mode != "--bare-crossing" &&
+        mode != "--parallel-crossing" && mode != "--shallow-crossing" && mode != "--micro-crossing")
         throw std::runtime_error("Expected one optional mesh-drop mode");
     std::cout << std::setprecision(17);
     for (double friction : {0., 0.5})

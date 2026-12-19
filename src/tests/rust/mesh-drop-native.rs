@@ -29,6 +29,7 @@ enum Scene {
     Crossing,
     PlateCrossing,
     EdgeCrossing,
+    YawCrossing(f64),
     EdgeEnvelope,
     BareFloor,
     BarePlate,
@@ -46,7 +47,7 @@ impl Scene {
         const SWEEP: f64 = 1. / 32.;
         const ENVELOPE: f64 = 1. / 128.;
         match self {
-            Self::EdgeCrossing => Some((SWEEP, SWEEP, 0.)),
+            Self::EdgeCrossing | Self::YawCrossing(_) => Some((SWEEP, SWEEP, 0.)),
             Self::EdgeEnvelope => Some((SWEEP, SWEEP, ENVELOPE)),
             Self::BareFloor => Some((0., SWEEP, 0.)),
             Self::BarePlate => Some((SWEEP, 0., 0.)),
@@ -74,8 +75,14 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         ..Nsc::default()
     })));
     let mut floor = if edge_crossing {
-        let lower = 0.9375 * Vec3::Y;
-        let upper = 1.0625 * Vec3::Y;
+        // Yaw cases align the strip edges with the unrotated plate.
+        let half = if matches!(scene, Scene::YawCrossing(_)) {
+            0.125
+        } else {
+            0.0625
+        };
+        let lower = (1. - half) * Vec3::Y;
+        let upper = (1. + half) * Vec3::Y;
         let width = 2. * Vec3::X;
         mesh_body(
             vec![lower, lower + width, upper, upper + width],
@@ -137,7 +144,9 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     } else {
         Vec3::new(0.75, 0.75, 0.125)
     };
-    if scene == Scene::Tilt {
+    if let Scene::YawCrossing(yaw) = scene {
+        moving.orientation = Quat::from_axis_angle(Vec3::Z, yaw);
+    } else if scene == Scene::Tilt {
         moving.orientation = Quat::from_axis_angle(Vec3::Y, 0.08);
     } else if scene == Scene::TiltedFan {
         moving.orientation =
@@ -216,6 +225,9 @@ fn main() -> std::io::Result<()> {
         [mode] if mode == "--crossing" => Scene::Crossing,
         [mode] if mode == "--plate-crossing" => Scene::PlateCrossing,
         [mode] if mode == "--edge-crossing" => Scene::EdgeCrossing,
+        [mode] if mode == "--shallow-crossing" => Scene::YawCrossing(1. / 1024.),
+        [mode] if mode == "--micro-crossing" => Scene::YawCrossing(1. / 1_048_576.),
+        [mode] if mode == "--parallel-crossing" => Scene::YawCrossing(0.),
         [mode] if mode == "--edge-envelope" => Scene::EdgeEnvelope,
         [mode] if mode == "--bare-floor" => Scene::BareFloor,
         [mode] if mode == "--bare-plate" => Scene::BarePlate,

@@ -88,6 +88,25 @@ fn prepare(mesh: &CollisionMesh, vertices: &[Vec3]) -> Option<Vec<Face>> {
 }
 
 impl Face {
+    // ChUtilsGeometry::PointTrianglePlaneDistance tests these rounded
+    // barycentric coordinates without a tolerance. A projected vertex
+    // one ulp past an edge can otherwise add a second manifold point.
+    fn scalar_contains(&self, p: Vec3) -> bool {
+        let [a, b, c] = self.points;
+        let dx = b - a;
+        let dy = c - a;
+        let wp = p - a;
+        let d00 = dx.dot(dx);
+        let d01 = dx.dot(dy);
+        let d11 = dy.dot(dy);
+        let d20 = wp.dot(dx);
+        let d21 = wp.dot(dy);
+        let denom = d00 * d11 - d01 * d01;
+        let u = (d11 * d20 - d01 * d21) / denom;
+        let v = (d00 * d21 - d01 * d20) / denom;
+        u >= 0. && v >= 0. && u + v <= 1.
+    }
+
     fn contains(&self, p: Vec3) -> bool {
         (0..3).all(|i| {
             let a = self.points[i];
@@ -295,7 +314,12 @@ impl Contacts {
             let distance = (p - target.points[0]).dot(n);
             if distance > 0. && distance < self.radius + self.other_radius {
                 let plane = p - n * distance;
-                if target.contains(plane) {
+                let inside = if self.scalar.is_some() {
+                    target.scalar_contains(plane)
+                } else {
+                    target.contains(plane)
+                };
+                if inside {
                     if flip {
                         self.push(plane, p, n, distance)?;
                     } else {
@@ -806,6 +830,17 @@ mod tests {
 
     fn triangle(p: [Vec3; 3]) -> CollisionMesh {
         CollisionMesh::new(TriangleMesh::new(p.to_vec(), vec![[0, 1, 2]]).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn scalar_projection_distinguishes_a_boundary_from_one_ulp_outside() {
+        let points = [Vec3::Y, Vec3::X + Vec3::Y, Vec3::ZERO];
+        let face = prepare(&triangle(points), &points).unwrap().remove(0);
+        let outside = Vec3::new(0.5, 1. + f64::EPSILON, 0.);
+        assert!(face.scalar_contains(0.5 * Vec3::X + Vec3::Y));
+        assert!(face.scalar_contains(0.5 * (Vec3::X + Vec3::Y)));
+        assert!(!face.scalar_contains(outside));
+        assert!(face.contains(outside));
     }
 
     fn point() -> CollisionMesh {
