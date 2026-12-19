@@ -287,11 +287,32 @@ Native Rust and Wasm matched the C++ counts in all 5,760 placements. All 2,048 b
 
 Set `System.mesh_contact_mode` to `MeshContactMode::Scalar` or call `world.setMeshContactMode("scalar")`. The mode uses the scalar generator, refresh and strict safe-margin test in the box and cylinder narrow phase. A small allowance in the sweep prevents double-precision bounds from dropping contacts at rotated tips. The solver receives mesh-first witnesses with the envelopes removed.
 
-The replays below reconstruct each scene from `raw.csv`, query reported contacts, then advance the frictionless coupled NSC simulation by 1/64 s. They require matching counts per scene, geometry within 1e-12 and normal impulse, normal speed and angular velocity components within 1e-9 of C++. They also check momentum balance. These are single-step results. Multi-step contact persistence, compound contact ordering and large-coordinate accuracy remain open.
+The replays below reconstruct each scene from `raw.csv`, query reported contacts, then advance the frictionless coupled NSC simulation by 1/64 s. They require matching counts per scene, geometry within 1e-12 and normal impulse, normal speed and angular velocity components within 1e-9 of C++. They also check momentum balance. These are single-step results. Compound contact ordering and large-coordinate accuracy remain open.
 
 ```sh
 rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-scalar-native.rs -o out/refresh/scalar
 (cd out/refresh && ./scalar && node ../../src/tests/rust/mesh-scalar-wasm.mjs ../../dist-runtime)
+```
+
+### Repeated mesh contacts and persistent manifolds
+
+Chrono clears a triangle–convex manifold before inserting a new point in `cbtConvexConvexAlgorithm.cpp`. Its triangle–triangle algorithm in `ChCollisionAlgorithmsBullet.cpp` also clears the manifold on each pass. The scalar mesh mode follows that behavior.
+
+The repeated-motion fixture tracks the C++ manifold callbacks over 16 scenes of 80 steps each. Each scene holds the pose for 16 steps and then slides forward and back, with both body orders, box and cylinder probes, and zero and positive breaking thresholds. The same manifold object survived each scene. Its previous contact was cleared before insertion on 1,128 steps. Of 1,280 new contacts, 137 failed refresh and 1,143 were reported. Both native and Wasm matched the reported count on every step. The largest witness or normal component error was below 2.23e-16 and the largest normal impulse error was below 1.74e-11 N·s. Prescribing poses isolates collision history from accumulated integration error. Free-running trajectories still need separate comparisons.
+
+For pairs that retain history, `geometry::ContactManifold` and `world.updateContactManifold` reproduce the geometric cache separately. The direct Bullet fixture contains ten resets, 506 offers and 58 refresh-only updates. Native Rust and Wasm matched all 2,128 stored point records exactly, including slot order and signed distance. The cases include 448 full-cache evictions, a moving frame where the previous depth controls replacement, and a collinear patch where all area scores vanish. The query does not track friction impulses, material data or callback lifetimes.
+
+Run from the checkout root with a shared scalar Chrono_core build, a native Rust library and a Wasm runtime.
+
+```sh
+bash src/tests/rust/mesh-cache.sh build out/cache
+bash src/tests/rust/mesh-repeated.sh build out/cache dist-runtime
+for name in cache repeated; do
+    rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-$name-native.rs -o out/cache/$name-replay
+done
+out/cache/cache-replay out/cache/cache.csv
+node src/tests/rust/mesh-cache-wasm.mjs dist-runtime out/cache/cache.csv
+out/cache/repeated-replay out/cache/steps.csv
 ```
 
 ### Smooth contact on a shared edge

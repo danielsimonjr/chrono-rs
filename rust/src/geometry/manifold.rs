@@ -107,10 +107,206 @@ impl ManifoldPoint {
     }
 }
 
+/// A geometric contact and the signed distance from its last detection or
+/// refresh. Bullet uses this stored distance before projecting the next frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CachedContact {
+    pub point: ManifoldPoint,
+    pub distance: f64,
+}
+
+impl CachedContact {
+    fn scalar(self) -> Option<Self> {
+        let distance = self.distance as f32;
+        let point = ManifoldPoint {
+            local_a: V::narrow(self.point.local_a).widened(),
+            local_b: V::narrow(self.point.local_b).widened(),
+            normal_on_b: V::narrow(self.point.normal_on_b).widened(),
+        };
+        (point.valid() && distance.is_finite()).then_some(Self {
+            point,
+            distance: distance.into(),
+        })
+    }
+}
+
+/// The geometric portion of a persistent Bullet manifold, in slot order.
+/// Keep one per ordered collider pair. Chrono clears triangle-versus-convex
+/// manifolds on each pass, so those pairs do not use persistent history.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContactManifold {
+    points: Vec<CachedContact>,
+}
+
+impl ContactManifold {
+    /// Restore up to four contacts, rounding each component to scalar precision.
+    pub fn from_points(points: &[CachedContact]) -> Option<Self> {
+        if points.len() > 4 {
+            return None;
+        }
+        Some(Self {
+            points: points
+                .iter()
+                .copied()
+                .map(CachedContact::scalar)
+                .collect::<Option<_>>()?,
+        })
+    }
+
+    pub fn points(&self) -> &[CachedContact] {
+        &self.points
+    }
+
+    /// Insert or replace one candidate, then refresh all retained points.
+    /// Pass None to refresh without insertion. Invalid input leaves the
+    /// manifold unchanged. The breaking threshold is in metres.
+    pub fn update(
+        &mut self,
+        a: Frame,
+        b: Frame,
+        candidate: Option<CachedContact>,
+        threshold: f64,
+    ) -> Option<()> {
+        let t = threshold as f32;
+        if threshold < 0. || !(t * t).is_finite() {
+            return None;
+        }
+        for pose in [a, b] {
+            if !Transform::new(pose)?.origin.widened().is_finite() {
+                return None;
+            }
+        }
+        let mut next = self.clone();
+        if let Some(candidate) = candidate {
+            let candidate = candidate.scalar()?;
+            if candidate.distance <= f64::from(t) {
+                next.insert(candidate, t * t)?;
+            }
+        }
+        // Reverse traversal makes swap_remove safe: the moved point has
+        // already been refreshed, and its position in the cache matters.
+        for i in (0..next.points.len()).rev() {
+            let hit = next.points[i].point.refresh(a, b, threshold, 0.)?;
+            if hit.retained {
+                next.points[i].distance = hit.distance;
+            } else {
+                next.points.swap_remove(i);
+            }
+        }
+        *self = next;
+        Some(())
+    }
+
+    fn insert(&mut self, candidate: CachedContact, mut shortest: f32) -> Option<()> {
+        let anchor = |p: CachedContact| V::narrow(p.point.local_a);
+        let p = anchor(candidate);
+        let mut nearest = None;
+        for (i, &old) in self.points.iter().enumerate() {
+            let d = (anchor(old) - p).sq();
+            if d < shortest {
+                shortest = d;
+                nearest = Some(i);
+            }
+        }
+        if let Some(i) = nearest {
+            self.points[i] = candidate;
+        } else if self.points.len() < 4 {
+            self.points.push(candidate);
+        } else {
+            // cbtPersistentManifold::sortCachedPoints with the default
+            // three-point area approximation. Tied scores favor slot zero
+            // even when all four scores vanish on a collinear patch.
+            let mut deepest = candidate.distance;
+            let mut protected = None;
+            for (i, old) in self.points.iter().enumerate() {
+                if old.distance < deepest {
+                    deepest = old.distance;
+                    protected = Some(i);
+                }
+            }
+            let mut best = 0.;
+            let mut slot = 0;
+            for (i, [j, k, l]) in [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]
+                .into_iter()
+                .enumerate()
+            {
+                if protected == Some(i) {
+                    continue;
+                }
+                let area = (p - anchor(self.points[j]))
+                    .cross(anchor(self.points[l]) - anchor(self.points[k]))
+                    .sq();
+                if !area.is_finite() {
+                    return None;
+                }
+                if area > best {
+                    best = area;
+                    slot = i;
+                }
+            }
+            self.points[slot] = candidate;
+        }
+        Some(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::math::Quat;
+
+    fn entry(p: Vec3, distance: f64) -> CachedContact {
+        CachedContact {
+            point: ManifoldPoint {
+                local_a: p,
+                local_b: p,
+                normal_on_b: Vec3::Z,
+            },
+            distance,
+        }
+    }
+
+    #[test]
+    fn cache_uses_strict_nearest_and_inclusive_depth_limits() {
+        let f = Frame::IDENTITY;
+        let mut m = ContactManifold::default();
+        for x in [0., 0.25, 0.125] {
+            m.update(f, f, Some(entry(x * Vec3::X, 0.25)), 0.25)
+                .unwrap();
+        }
+        // The second point is exactly one threshold away. The third
+        // replaces the first of its two equidistant neighbors.
+        assert_eq!(
+            m.points(),
+            &[entry(0.125 * Vec3::X, 0.), entry(0.25 * Vec3::X, 0.)]
+        );
+        let before = m.clone();
+        m.update(f, f, Some(entry(Vec3::Y, 0.5)), 0.25).unwrap();
+        assert_eq!(m, before);
+        assert!(m
+            .update(f, f, Some(entry(Vec3::Y, f64::NAN)), 0.25)
+            .is_none());
+        assert_eq!(m, before);
+        assert!(ContactManifold::from_points(&[entry(Vec3::X, 0.); 5]).is_none());
+    }
+
+    #[test]
+    fn cache_protects_previous_depth_before_refreshing() {
+        let f = Frame::IDENTITY;
+        let square = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y];
+        let mut points = square.map(|p| entry(p, 0.));
+        points[3].distance = -1.;
+        let mut m = ContactManifold::from_points(&points).unwrap();
+        m.update(f, f, Some(entry(-Vec3::X - Vec3::Y, -0.5)), 0.)
+            .unwrap();
+        // Slot three would produce the highest area. Protect it and
+        // choose the first of the remaining three equal scores.
+        assert_eq!(m.points()[3], entry(Vec3::X + Vec3::Y, 0.));
+        assert_eq!(m.points()[0], entry(-Vec3::X - Vec3::Y, 0.));
+        let moved = Frame::new(Vec3::X, crate::math::Quat::IDENTITY);
+        m.update(moved, f, None, 0.).unwrap();
+        assert!(m.points().is_empty());
+    }
 
     #[test]
     fn inclusive_breaking_threshold_and_strict_reporting_margin() {

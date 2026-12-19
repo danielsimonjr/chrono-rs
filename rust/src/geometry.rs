@@ -18,7 +18,7 @@ mod separated;
 mod simplex;
 pub use capsule::Capsule;
 pub use cylinder::Cylinder;
-pub use manifold::{ManifoldPoint, RefreshedPoint};
+pub use manifold::{CachedContact, ContactManifold, ManifoldPoint, RefreshedPoint};
 pub use mesh::CollisionMesh;
 pub(crate) use pair::Primitive;
 pub use separated::{ScalarContact, TrianglePair};

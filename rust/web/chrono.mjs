@@ -295,6 +295,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         writeVectors(wasm, wasm.mesh_values, vector(first), vector(second), vector(third),
             ...manifoldPose(a), ...manifoldPose(b));
     }
+    function manifoldVectors(point, cached) {
+        check(Object.prototype.toString.call(point) === "[object Object]");
+        const { localA, localB, normalOnB, distance, ...unknown } = point;
+        check(Object.keys(unknown).length === 0);
+        if (cached || "distance" in point) check(Number.isFinite(distance));
+        const vectors = [vector(localA), vector(localB), vector(normalOnB)];
+        if (cached) vectors.push([distance]);
+        return vectors;
+    }
+    function manifoldPoint(data, i = 0) {
+        return { localA: data.slice(i, i + 3), localB: data.slice(i + 3, i + 6), normalOnB: data.slice(i + 6, i + 9) };
+    }
     function triangleContact(query, options) {
         check(typeof query === "function" && Object.prototype.toString.call(options) === "[object Object]");
         const { triangle, meshFrame = {}, primitiveFrame = {}, half, cylinder = false, meshFirst = true,
@@ -798,24 +810,37 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         separatedTriangleContact: options => triangleContact(wasm.separated_triangle_contact, options),
         scalarTriangleContact: options => triangleContact(wasm.scalar_triangle_contact, options),
         // A cached point has two body-local anchors and a world-space normal
-        // pointing from B toward A. Neither query changes the simulation.
+        // pointing from B toward A. These queries leave the simulation unchanged.
         manifoldPointFromWorld(pointA, pointB, normalOnB, a, b) {
             check(typeof wasm.manifold_point_from_world === "function");
             contactInput(pointA, pointB, normalOnB, a, b);
             check(wasm.manifold_point_from_world() === 9);
-            const data = Array.from(geometryResult(wasm, 9));
-            return { localA: data.slice(0, 3), localB: data.slice(3, 6), normalOnB: data.slice(6, 9) };
+            return manifoldPoint(Array.from(geometryResult(wasm, 9)));
         },
         refreshManifoldPoint(point, a, b, threshold, reportMargin) {
             check(typeof wasm.refresh_manifold_point === "function" && Number.isFinite(threshold) &&
-                Number.isFinite(reportMargin) && Object.prototype.toString.call(point) === "[object Object]");
-            const { localA, localB, normalOnB, ...unknown } = point;
-            check(Object.keys(unknown).length === 0);
-            contactInput(localA, localB, normalOnB, a, b);
+                Number.isFinite(reportMargin));
+            writeVectors(wasm, wasm.mesh_values, ...manifoldVectors(point, false), ...manifoldPose(a), ...manifoldPose(b));
             check(wasm.refresh_manifold_point(threshold, reportMargin) === 10);
             const data = Array.from(geometryResult(wasm, 10));
             return { pointA: data.slice(0, 3), pointB: data.slice(3, 6), distance: data[6],
                 transverseSquared: data[7], retained: Boolean(data[8]), reported: Boolean(data[9]) };
+        },
+        // The old distances select which point to replace before refresh.
+        // A null candidate refreshes only the existing contacts.
+        updateContactManifold(points, a, b, candidate, threshold) {
+            check(typeof wasm.update_contact_manifold === "function" && Number.isFinite(threshold) &&
+                Array.isArray(points) && points.length <= 4);
+            const count = points.length, vectors = [];
+            for (let i = 0; i < count; i++) vectors.push(...manifoldVectors(points[i], true));
+            if (candidate !== null) vectors.push(...manifoldVectors(candidate, true));
+            writeVectors(wasm, wasm.mesh_values, ...vectors, ...manifoldPose(a), ...manifoldPose(b));
+            const size = wasm.update_contact_manifold(count, candidate !== null, threshold);
+            check(size >= 0 && size <= 40 && size % 10 === 0);
+            if (size === 0) return [];
+            const data = Array.from(geometryResult(wasm, size));
+            return Array.from({ length: size / 10 }, (_, i) =>
+                ({ ...manifoldPoint(data, 10 * i), distance: data[10 * i + 9] }));
         },
         contacts() {
             const count = wasm.contact_geometry();

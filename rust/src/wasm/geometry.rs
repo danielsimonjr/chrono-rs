@@ -2,7 +2,7 @@
 //! each array before any further Wasm operation can grow linear memory.
 use crate::{
     curve::BezierCurve,
-    geometry::{ManifoldPoint, ScalarContact, TrianglePair},
+    geometry::{CachedContact, ContactManifold, ManifoldPoint, ScalarContact, TrianglePair},
     math::{Frame, Quat, Vec3},
     surface::TriangleMesh,
 };
@@ -80,18 +80,47 @@ pub extern "C" fn output_buffer() -> *const f64 {
     DATA.with_borrow(|data| data.as_ptr())
 }
 
-// DATA holds three vectors and two poses (position and wxyz). Keep the
-// original unit vectors and rotations for scalar contact threshold tests.
-fn contact_input(data: &[f64]) -> Option<(Frame, Frame, [Vec3; 3])> {
-    if data.len() != 23 {
+// The final two poses are position and wxyz. Keep the original unit
+// vectors and rotations for scalar contact threshold tests.
+fn contact_poses(data: &[f64]) -> Option<(Frame, Frame)> {
+    let ([a, b], []) = data.as_chunks::<7>() else {
         return None;
-    }
-    let xyz = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
-    let frame = |i: usize| Frame {
-        position: xyz(i),
-        rotation: Quat::new(data[i + 3], data[i + 4], data[i + 5], data[i + 6]),
     };
-    Some((frame(9), frame(16), [xyz(0), xyz(3), xyz(6)]))
+    let frame = |&[x, y, z, w, i, j, k]: &[f64; 7]| Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(w, i, j, k),
+    };
+    Some((frame(a), frame(b)))
+}
+
+fn contact_vectors(data: &[f64]) -> [Vec3; 3] {
+    let xyz = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
+    [xyz(0), xyz(3), xyz(6)]
+}
+
+fn contact_input(data: &[f64]) -> Option<(Frame, Frame, [Vec3; 3])> {
+    let (vectors, poses) = data.split_first_chunk::<9>()?;
+    let (a, b) = contact_poses(poses)?;
+    Some((a, b, contact_vectors(vectors)))
+}
+
+fn write_manifold_point(data: &mut Vec<f64>, point: &ManifoldPoint) {
+    for v in [point.local_a, point.local_b, point.normal_on_b] {
+        data.extend([v.x, v.y, v.z]);
+    }
+}
+
+fn read_cached_contact(record: &[f64; 10]) -> CachedContact {
+    let [local_a, local_b, normal_on_b] = contact_vectors(record);
+    let point = ManifoldPoint {
+        local_a,
+        local_b,
+        normal_on_b,
+    };
+    CachedContact {
+        point,
+        distance: record[9],
+    }
 }
 
 // Both queries have the same ABI. Keep the original separated-only export.
@@ -177,10 +206,41 @@ pub extern "C" fn manifold_point_from_world() -> usize {
             return 0;
         };
         data.clear();
-        for v in [point.local_a, point.local_b, point.normal_on_b] {
-            data.extend([v.x, v.y, v.z]);
-        }
+        write_manifold_point(data, &point);
         data.len()
+    })
+}
+
+/// DATA holds up to four cached points, an optional candidate and two
+/// poses. Return the number of result scalars (possibly zero), or -1.
+#[no_mangle]
+pub extern "C" fn update_contact_manifold(count: usize, has_candidate: u32, threshold: f64) -> i32 {
+    if count > 4 || has_candidate > 1 {
+        return -1;
+    }
+    DATA.with_borrow_mut(|data| {
+        let size = 10 * (count + has_candidate as usize);
+        let Some((records, poses)) = data.split_at_checked(size) else {
+            return -1;
+        };
+        let Some((a, b)) = contact_poses(poses) else {
+            return -1;
+        };
+        let records = records.as_chunks::<10>().0;
+        let points: Vec<_> = records[..count].iter().map(read_cached_contact).collect();
+        let candidate = records.get(count).map(read_cached_contact);
+        let Some(mut manifold) = ContactManifold::from_points(&points) else {
+            return -1;
+        };
+        if manifold.update(a, b, candidate, threshold).is_none() {
+            return -1;
+        }
+        data.clear();
+        for cached in manifold.points() {
+            write_manifold_point(data, &cached.point);
+            data.push(cached.distance);
+        }
+        data.len() as i32
     })
 }
 
