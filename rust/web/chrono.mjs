@@ -235,6 +235,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     };
     const query = (i, kind, v = [0, 0, 0]) =>
         Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
+    function bodyLoad(read, body) {
+        check(typeof read === "function" && read(id(body)) === 6);
+        const data = Array.from(geometryResult(wasm, 6));
+        return { force: data.slice(0, 3), torque: data.slice(3) };
+    }
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
     function installSteering(chassis, json, location, rotation, kind) {
         id(chassis);
@@ -457,10 +462,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { family, mask, material };
         },
         // World-space contact force and torque about the body center from the last successful step.
-        contactLoad(body) {
-            check(typeof wasm.body_contact_load === "function" && wasm.body_contact_load(id(body)) === 6);
-            const data = Array.from(geometryResult(wasm, 6));
-            return { force: data.slice(0, 3), torque: data.slice(3) };
+        contactLoad: body => bodyLoad(wasm.body_contact_load, body),
+        // The SCM grid acts only on its explicitly selected rigid bodies.
+        setScm: options => setScm(wasm, id, options),
+        scmLoad: body => bodyLoad(wasm.scm_load, body),
+        scmNode(column, row) {
+            check(typeof wasm.scm_node === "function");
+            check(wasm.scm_node(index(column, 2 ** 32), index(row, 2 ** 32)) === 9);
+            const [level, plasticSinkage, yieldPressure, shearDisplacement, pressure, shear,
+                elasticSinkage, plasticFlow, body] = geometryResult(wasm, 9);
+            return { level, plasticSinkage, yieldPressure, shearDisplacement, pressure, shear,
+                elasticSinkage, plasticFlow, body: body < 0 ? null : body };
+        },
+        scmStats() {
+            check(typeof wasm.scm_stats === "function" && wasm.scm_stats() === 3);
+            const [hits, patches, active] = geometryResult(wasm, 3);
+            return { hits, patches, active };
         },
         contacts() {
             const count = wasm.contact_geometry();
@@ -2845,11 +2862,55 @@ export async function createDruckerPrager(source, { young, poisson, intercept, a
     return materialPoint(wasm, initialize, wasm.drucker_update, wasm.drucker_state, 67);
 }
 
-export async function createSoilNode(source, { kPhi = 2e6, kC = 0, n = 1.1, cohesion = 50,
+function soilProperties({ kPhi = 2e6, kC = 0, n = 1.1, cohesion = 50,
     frictionDegrees = 20, janosi = 0.01, elastic = 5e7, damping = 0 } = {}) {
-    const wasm = await instantiate(source);
     const properties = [kPhi, kC, n, cohesion, frictionDegrees, janosi, elastic, damping];
     check(properties.every(Number.isFinite));
+    return properties;
+}
+
+function setScm(wasm, id, options) {
+    if (options === null) {
+        check(typeof wasm.scm_clear === "function" && wasm.scm_clear());
+        return;
+    }
+    check(typeof wasm.scm_set === "function" && options && typeof options === "object");
+    const { origin = [0, 0, 0], columns, rows, spacing, soil = {}, bodies } = options;
+    const limit = 2 ** 18;
+    check([columns, rows].every(n => Number.isInteger(n) && n > 0) && columns * rows <= limit);
+    check(Number.isFinite(spacing) && spacing > 0 && soil && typeof soil === "object" && !Array.isArray(soil));
+    check(Array.isArray(bodies) && bodies.length > 0 && bodies.length <= limit);
+    const values = [...vector(origin), spacing, ...soilProperties(soil)];
+    let vertexCount = 0, triangleCount = 0;
+    for (const item of bodies) {
+        const { body, mesh, material } = typeof item === "number" ? { body: item } : item ?? {};
+        const handle = id(body);
+        const { vertices = [], triangles = [], margin = 0 } = mesh ?? {};
+        if (mesh !== undefined) {
+            check(mesh && Array.isArray(vertices) && vertices.length >= 3);
+            check(Array.isArray(triangles) && triangles.length > 0);
+            vertexCount += vertices.length;
+            triangleCount += triangles.length;
+            check(vertexCount <= limit && triangleCount <= limit);
+        }
+        values.push(handle, vertices.length, triangles.length, margin, Number(material !== undefined));
+        if (material !== undefined) {
+            check(material && typeof material === "object" && !Array.isArray(material));
+            values.push(material.cohesion, material.frictionDegrees, material.janosi, material.areaRatio);
+        }
+        for (const v of vertices) values.push(...vector(v));
+        for (const face of triangles) {
+            check(face?.length === 3);
+            for (let j = 0; j < 3; j++) values.push(index(face[j], vertices.length));
+        }
+    }
+    writeVectors(wasm, wasm.mesh_values, values);
+    check(wasm.scm_set(columns, rows, bodies.length));
+}
+
+export async function createSoilNode(source, options) {
+    const wasm = await instantiate(source);
+    const properties = soilProperties(options);
     return {
         step(dt, { sinkage, normalSpeed = 0, slipSpeed = 0, patchArea, patchPerimeter }) {
             const inputs = [sinkage, normalSpeed, slipSpeed, patchArea, patchPerimeter, dt];

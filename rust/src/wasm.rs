@@ -232,6 +232,7 @@ pub extern "C" fn add_cylinder(
 mod dem;
 mod driveline;
 mod driving;
+mod scm;
 mod sensors;
 mod shaft_powertrain;
 mod shafts;

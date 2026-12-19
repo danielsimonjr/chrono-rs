@@ -392,6 +392,7 @@ pub struct System {
     pub(crate) bushings: Vec<Bushing>,
     // Plastic history is committed only after the constraint solve succeeds.
     trial_plastic: Vec<Vec3>,
+    scm: Option<crate::scm::Grid>,
     pub(crate) wheels: Vec<crate::wheel::Wheel>,
     pub(crate) wheel_terrain: crate::terrain::Terrain,
     pub(crate) hydraulics: Vec<Mount>,
@@ -429,6 +430,7 @@ impl System {
             loads: Vec::new(),
             bushings: Vec::new(),
             trial_plastic: Vec::new(),
+            scm: None,
             wheels: Vec::new(),
             wheel_terrain: crate::terrain::Terrain::default(),
             hydraulics: Vec::new(),
@@ -745,6 +747,30 @@ impl System {
         Some(self.contact_loads.get(id).copied().unwrap_or_default())
     }
 
+    /// Install a deformable soil grid, or pass `None` to remove it. The grid
+    /// must select at least one existing body with a primitive or SCM mesh.
+    /// A rejected replacement leaves the current grid and history intact.
+    pub fn set_scm(&mut self, grid: Option<crate::scm::Grid>) -> bool {
+        if grid.as_ref().is_some_and(|g| !g.valid_for(&self.bodies)) {
+            return false;
+        }
+        self.scm = grid;
+        true
+    }
+
+    /// Terrain and node diagnostics, if a grid is installed.
+    pub fn scm(&self) -> Option<&crate::scm::Grid> {
+        self.scm.as_ref()
+    }
+
+    /// Soil force and torque during the last accepted step, separate from
+    /// [Self::contact_load]. Returns zero for bodies outside the grid or
+    /// immediately after restore, and `None` for a missing grid or body.
+    pub fn scm_load(&self, id: usize) -> Option<ContactLoad> {
+        self.bodies.get(id)?;
+        Some(self.scm()?.load(id))
+    }
+
     fn apply_contacts(&mut self) {
         for &Hit {
             a: i,
@@ -870,6 +896,11 @@ impl System {
                 self.next[id].apply_torque(torque);
             }
         }
+        let soil = self
+            .scm
+            .as_ref()
+            .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
+            .transpose()?;
         contact::detect(&mut self.sweep, &self.next, &mut self.hits);
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
@@ -920,6 +951,9 @@ impl System {
             .any(|load| !load.force.is_finite() || !load.torque.is_finite())
         {
             return Err(Error::InvalidBody);
+        }
+        if let (Some(grid), Some(trial)) = (&mut self.scm, soil) {
+            grid.commit(trial);
         }
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         self.reactions = reactions;

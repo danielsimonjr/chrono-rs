@@ -26,6 +26,7 @@ const HYDRAULIC_TAG: [u8; 4] = *b"HY01";
 const WHEEL_TAG: [u8; 4] = *b"WH01";
 const TERRAIN_TAG: [u8; 4] = *b"TR01";
 const TSDA_TAG: [u8; 4] = *b"TS01";
+const SCM_TAG: [u8; 4] = *b"SC01";
 
 fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
     match response {
@@ -366,6 +367,12 @@ impl System {
                 w.f64(law.preload)?;
             }
         }
+        if let Some(grid) = &self.scm {
+            for byte in SCM_TAG {
+                w.u8(byte)?;
+            }
+            grid.write(&mut w)?;
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -439,6 +446,7 @@ impl System {
             WHEEL_TAG,
             TERRAIN_TAG,
             TSDA_TAG,
+            SCM_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -542,6 +550,11 @@ impl System {
                         }
                         link.law = Some(law);
                         previous = Some(id);
+                    }
+                }
+                SCM_TAG => {
+                    if !system.set_scm(Some(crate::scm::Grid::read(&mut r)?)) {
+                        return None;
                     }
                 }
                 WHEEL_TAG => {

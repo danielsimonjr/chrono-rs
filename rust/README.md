@@ -6,7 +6,7 @@ This experimental port runs the same Rust simulation on native platforms and in 
 
 To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the Rust and WebAssembly workflow. Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. The `chrono-wasm` artifact contains the ready-to-run browser and Node.js package.
 
-On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and runs a simulation and camera check in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
+On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera and deformable terrain in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
@@ -16,6 +16,7 @@ cargo test --locked
 cargo build --locked --release --target wasm32-unknown-unknown
 node rust/web/test.mjs
 node rust/tests/image.mjs
+node rust/tests/scm.mjs
 node rust/tests/vehicle_files.mjs
 cargo doc --no-deps
 ```
@@ -2185,7 +2186,45 @@ console.log(frame.label(160, 120));  // [5, 42]
 
 ### Soil contact
 
-`await createSoilNode(source)` creates one stateful SCM node. Call `step(dt, { sinkage, normalSpeed, slipSpeed, patchArea, patchPerimeter })` to compute pressure, shear, elastic and plastic sinkage, plastic flow, yield pressure and shear displacement. Normal speed is positive outward. Use SI units and supply the entire patch convex hull area and perimeter. Terrain grid search, bulldozing and direct vehicle coupling are outside this local model.
+`await createSoilNode(source)` creates one stateful SCM node. Call `step(dt, { sinkage, normalSpeed, slipSpeed, patchArea, patchPerimeter })` to compute pressure, shear, elastic and plastic sinkage, plastic flow, yield pressure and shear displacement. Normal speed is positive outward. Use SI units and supply the entire patch convex hull area and perimeter. For the same law with automatic contact detection and force application, install a grid on the rigid system.
+
+### Deformable soil under rigid bodies
+
+Install one horizontal, Z-up grid per rigid system. A sliding skid leaves a permanent rut as the soil slows it down. The force includes normal stress and tangential traction. This example starts 10 mm below the original surface.
+
+```js
+const world = await createSystem(source, [0, 0, -9.81]);
+const skid = world.addBody({ mass: 200, box: [0.4, 0.4, 0.1], position: [0, 0, 0.04] });
+world.setInertia(skid, [300, 300, 300]);
+world.setVelocity(skid, [2, 0, 0]);
+world.setScm({
+    origin: [-0.3, -0.3, 0], columns: 31, rows: 16, spacing: 0.04,
+    soil: { cohesion: 0, frictionDegrees: 30, elastic: 8e6, damping: 3e4 },
+    bodies: [skid],
+});
+for (let i = 0; i < 400; ++i) world.step(0.0005);
+const { force, torque } = world.scmLoad(skid);
+const probe = world.scmNode(8, 7);
+const { hits, patches, active } = world.scmStats();
+```
+
+After 0.2 s the skid has moved about 0.295 m. The probe at (0.02, −0.02) m has unloaded. Its pressure is zero and its plastic sinkage is about 8.42 mm.
+
+- `origin` defaults to zero and gives the initial world position of node (0, 0). Columns increase along +X and rows along +Y. Both counts must be positive. Use metres and seconds.
+- Soil defaults are `{ kPhi: 2e6, kC: 0, n: 1.1, cohesion: 50, frictionDegrees: 20, janosi: 0.01, elastic: 5e7, damping: 0 }`. These are the Bekker moduli and exponent, cohesion in Pa, friction angle, Janosi length in m, elastic stiffness in Pa/m and damping in Pa·s/m. Damping can give signed pressure during unloading.
+- Supply unique body IDs or `{ body, mesh, material }` entries. A primitive uses the current sphere, box, capsule or flat-ended cylinder. An optional `mesh` replaces it for soil contact only. Give local `vertices` as XYZ triples, zero-based `triangles` as index triples and an optional nonnegative `margin` in metres. An optional `material` requires all four fields `{ cohesion, frictionDegrees, janosi, areaRatio }`. The area fraction from 0 to 1 blends soil shear with contactable shear.
+- Each node searches from 0.4 m below its previous level to 0.1 m above it. The lowest raw hit wins, with ties going to the lowest body ID. Mesh margins shift this hit down by the absolute vertical component of the normal times the margin. Primitive tests use the lower surface and may omit tangencies. All ray hits contribute to four-connected patches, including hits above the soil. The convex hull of each patch supplies the area and perimeter for the pressure calculation.
+- `scmStats()` counts hit nodes, patches and nodes passing the unilateral contact test. `scmNode(column, row)` returns `level`, `plasticSinkage`, `yieldPressure`, `shearDisplacement`, `pressure`, blended `shear`, `elasticSinkage`, `plasticFlow` and the active `body` or `null`. The solver uses the previous surface height for contact speed and torque. Zero tangential speed gives zero tangential force even with accumulated shear.
+- `scmLoad(id)` returns force in N and torque about the body centre in N·m, both in world axes. Fixed supports report loads too. These loads are separate from `contactLoad`. Rigid collision masks do not change SCM participation. Other loads, including Fiala tire forces, still apply independently. Avoid supporting a wheel twice.
+- A failed step preserves the previous state and loads. Checkpoints include geometry and node history. The next successful step recomputes stresses, contact IDs, loads and counts. `setScm(null)` removes the grid. Installing a new grid starts with fresh history.
+- Limits per grid are 262,144 nodes, 262,144 bodies, 262,144 mesh vertices, 262,144 triangles and 16,777,216 projected node tests per step. Exceeding the work limit rejects the step. This model uses a uniform soil and a stationary, initially flat lattice. Moving domains, bulldozing, soil height maps and deformable contacting bodies remain outside its scope.
+
+In Rust, construct `scm::Grid::new(origin, columns, rows, spacing, soil)`, call `add_body(id, mesh, material)` with optional `scm::Mesh` and `scm::Material`, then `world.set_scm(Some(grid))`. Use `world.scm()` and `world.scm_load(id)` to read committed results. Run the skid example and continue its midpoint checkpoint in native Rust from the repository root with a release Wasm build and unused output filenames.
+
+```sh
+node rust/web/scm.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm scm.bin > scm.csv
+cargo run --locked --example scm -- scm.bin scm.csv
+```
 
 ### Vehicle and sensor calculations
 
@@ -2236,7 +2275,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 

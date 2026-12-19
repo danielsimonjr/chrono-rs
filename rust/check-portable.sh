@@ -67,5 +67,14 @@ const rgba = world.colorCamera({
 assert.deepEqual([...rgba], [120, 60, 30, 255]);
 const filters = await createImageFilters(wasm);
 assert.deepEqual([...filters.grayscale(rgba)], [70]);
+// The bottom of the sphere is now at 0.5 m. One 0.25 m grid node
+// with 0.125 m penetration and a linear soil law supports exactly 8 N.
+world.setScm({
+    origin: [0.0625, 0, 0.625], columns: 1, rows: 1, spacing: 0.25,
+    bodies: [body], soil: { kPhi: 1024, n: 1 },
+});
+world.step(0.001);
+assert.equal(world.scmLoad(body).force[2], 8);
+assert.equal(world.scmNode(0, 0).level, 0.5);
 console.log("Offline native and Wasm builds passed, with no Cargo dependencies or Wasm imports.");
 JS

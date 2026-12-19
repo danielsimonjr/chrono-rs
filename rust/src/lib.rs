@@ -56,6 +56,7 @@ pub mod quadratic;
 pub mod radar;
 pub mod reduction;
 pub mod sampling;
+pub mod scm;
 pub mod sensor;
 pub mod shaft;
 pub mod shell;

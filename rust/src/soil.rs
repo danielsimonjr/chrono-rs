@@ -1,7 +1,7 @@
 //! Soil Contact Model (SCM) at one terrain grid node, following
 //! `SCMTerrain::SetSoilParameters` and `SCMLoader::ComputeInternalForces`
 //! in src/chrono_vehicle/terrain/SCMTerrain.cpp. The caller supplies the
-//! contact patch geometry and kinematics. No grid search or bulldozing.
+//! contact patch geometry and kinematics. See [crate::scm] for rigid body contact on a grid.
 
 #[derive(Debug, Copy, Clone)]
 pub struct Soil {
@@ -35,6 +35,26 @@ impl Default for Soil {
             elastic: 5e7,
             damping: 0.0,
         }
+    }
+}
+
+impl Soil {
+    pub(crate) fn valid(&self) -> bool {
+        [
+            self.k_phi,
+            self.k_c,
+            self.n,
+            self.cohesion,
+            self.janosi,
+            self.elastic,
+            self.damping,
+        ]
+        .iter()
+        .all(|v| v.is_finite() && *v >= 0.)
+            && self.n > 0.
+            && self.janosi > 0.
+            && self.elastic.max(self.k_phi) > 0.
+            && (0.0..90.0).contains(&self.friction_deg)
     }
 }
 
@@ -88,22 +108,7 @@ impl Node {
     /// Advance the local constitutive law by dt seconds. Separation preserves
     /// history and returns zero stresses. Errors leave the node unchanged.
     pub fn step(&mut self, soil: &Soil, contact: Contact, dt: f64) -> Result<Stress, Error> {
-        if [
-            soil.k_phi,
-            soil.k_c,
-            soil.n,
-            soil.cohesion,
-            soil.janosi,
-            soil.elastic,
-            soil.damping,
-        ]
-        .iter()
-        .any(|v| !v.is_finite() || *v < 0.0)
-            || soil.n == 0.0
-            || soil.janosi == 0.0
-            || soil.elastic.max(soil.k_phi) == 0.0
-            || !(0.0..90.0).contains(&soil.friction_deg)
-        {
+        if !soil.valid() {
             return Err(Error::InvalidSoil);
         }
         if !dt.is_finite()

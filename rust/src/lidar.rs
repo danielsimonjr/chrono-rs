@@ -418,6 +418,38 @@ fn box_hit(origin: Vec3, d: Vec3, half: Vec3, near: f64) -> Option<(f64, f64, us
     Some(hit)
 }
 
+/// Signed first intersection along an unclipped line in the primitive's local
+/// frame. The direction must have unit length. SCM queries start at the
+/// body's center height, so the entry can be behind the reference point.
+pub(crate) fn line_entry(
+    shape: crate::geometry::Primitive,
+    origin: Vec3,
+    direction: Vec3,
+) -> Option<f64> {
+    use crate::geometry::Primitive;
+    let near = f64::NEG_INFINITY;
+    let sphere = |radius| chord(-origin, radius, direction).map(|(t, half)| t - half);
+    let (height, radius, ends) = match shape {
+        Primitive::Sphere(s) => return sphere(s.radius()),
+        Primitive::Cuboid(b) => {
+            return Some(box_hit(origin, direction, b.lengths() * 0.5, near)?.0)
+        }
+        Primitive::Capsule(c) if c.height() == 0. => return sphere(c.radius()),
+        Primitive::Capsule(c) => (c.height(), c.radius(), Endcaps::Hemispheres),
+        Primitive::Cylinder(c) => (c.height(), c.radius(), Endcaps::Disks),
+    };
+    cylinder_hit::<false>(
+        origin,
+        direction,
+        height * 0.5,
+        radius,
+        ends,
+        near,
+        f64::INFINITY,
+    )
+    .map(|(range, _, _)| range)
+}
+
 impl Shape {
     // Compute normals only on demand and only for the winning shape.
     fn normal(&self, direction: Vec3, near: f64) -> Vec3 {
