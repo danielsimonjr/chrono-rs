@@ -554,14 +554,18 @@ impl CollisionMesh {
         sweep: f32,
     ) -> Option<Aabb> {
         let margins = [envelope, sweep];
-        match self.faces().len() {
-            1 => face_bounds(self, 0, &Transform::new(frame)?, margins),
-            2 => {
-                let [a, b] = child_bounds(self, frame, margins)?;
-                Some(a.union(b))
-            }
-            _ => None,
+        let transform = Transform::new(frame)?;
+        if self.faces().len() == 1 {
+            return face_bounds(self, 0, &transform, margins);
         }
+        // Bullet rotates the compound's local bounding box as a unit.
+        let identity = Transform::new(Frame::IDENTITY)?;
+        let mut bounds = Aabb::default();
+        for id in 0..self.faces().len() {
+            bounds = bounds.union(face_bounds(self, id, &identity, margins)?);
+        }
+        // InjectTriangleProxy sets the compound margin to envelope plus sweep.
+        local::transformed_with_margin(bounds, &transform, envelope + sweep)
     }
 }
 
@@ -662,7 +666,7 @@ impl CollisionMesh {
         [radius, other_radius]: [f64; 2],
         scalar_margins: Option<[[f32; 2]; 2]>,
         remaining: &mut usize,
-        output: Option<(&mut ChildHistory, &mut [usize; 4])>,
+        output: Option<(&mut ChildHistory, &mut Vec<usize>)>,
     ) -> Option<Vec<Contact>> {
         let (history, mut counts) = output.unzip();
         let [frame, other_frame] = frames;
@@ -735,7 +739,7 @@ impl CollisionMesh {
                     scalar.report(&mut hits)?;
                 }
                 if let Some(n) = counts.as_mut() {
-                    n[index] = hits.len() - start;
+                    n.push(hits.len() - start);
                 }
                 next.manifolds[index] = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
             }
@@ -779,12 +783,10 @@ impl CollisionMesh {
                     pair.process(&first[a], &second[b], frame, remaining, &mut hits)?;
                 }
                 let manifold = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
+                if let Some(n) = counts.as_mut() {
+                    n.push(hits.len() - start);
+                }
                 if single {
-                    if first.len() == 2 {
-                        if let Some(n) = counts.as_mut() {
-                            n[a] = hits.len() - start;
-                        }
-                    }
                     next.single.push((a, manifold));
                 } else {
                     next.multiple.push(((a, b), manifold));
@@ -1065,7 +1067,7 @@ mod tests {
                 [D, D],
                 Some([[0., D as f32]; 2]),
                 remaining,
-                Some((order, &mut [0; 4])),
+                Some((order, &mut Vec::new())),
             )
         };
         let hits = query(D, &mut order, &mut 100).unwrap();

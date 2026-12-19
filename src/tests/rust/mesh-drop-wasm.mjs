@@ -6,11 +6,13 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const trio = /^--trio(-late|-floor)?(-spin)?$/.exec(process.argv[3]);
+const plateStack = /^--plate-stack(-crossing)?(-spin)?$/.exec(process.argv[3]);
+const fanStack = plateStack ?? /^--fan-stack(-crossing)?(-spin)?$/.exec(process.argv[3]);
 const interleaved = /^--interleaved(-spin)?$/.exec(process.argv[3]);
 const mixedMode = interleaved ? "--mixed-late-gravity" + (interleaved[1] ?? "") : process.argv[3];
 const mixed = /^--mixed(?:-late)?(-gravity)?(-spin)?$/.exec(mixedMode);
 const lateMixed = mixed && mixed[0].startsWith("--mixed-late");
-const stack = trio ?? mixed ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
+const stack = fanStack ?? trio ?? mixed ?? /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
 const plates = /^--plates(-offset)?(-spin)?$/.exec(process.argv[3]);
 const impact = plates ?? /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
 const dual = /^--dual(-split)?(-late)?$/.exec(process.argv[3]);
@@ -47,7 +49,7 @@ const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
 const dt = 1 / 256;
-const freeStack = stack && stack[1] !== "-gravity" && stack[1] !== "-floor";
+const freeStack = stack && !fanStack && stack[1] !== "-gravity" && stack[1] !== "-floor";
 const gravity = [0, 0, impact || freeStack ? 0 : -9.81];
 const world = await createSystem(module, gravity);
 const mesh = (vertices, triangles = [[0, 1, 2]]) => ({ vertices, triangles });
@@ -93,9 +95,14 @@ if (stack) {
     const points = interleaved
         ? [[-2, 0, 0], [1.5, -2, 0], [1.5, 2, 0], [2, 0, 0]]
         : [[-1.25, -0.625, 0], [1.25, -0.625, 0], [-1.25, 0.625, 0], [1.25, 0.625, 0]];
-    floor.mesh = mixed
-        ? mesh(points, [[0, 1, 2], [1, 3, 2]])
-        : mesh([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]);
+    if (fanStack) {
+        points.push([0, 0, 0]);
+        floor.mesh = mesh(points, [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]]);
+    } else if (mixed) {
+        floor.mesh = mesh(points, [[0, 1, 2], [1, 3, 2]]);
+    } else {
+        floor.mesh = mesh([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]);
+    }
     const height = trio?.[1] === "-late" ? 0.1875 + 1 / 32 : 0.1875;
     moving.position = [0, 0, lateMixed ? 0.5 : height];
 }
@@ -136,9 +143,15 @@ const movers = dual ? [
     { ...moving, position: [1.25, 0.625, dual[2] ? 0.15625 : 0.125] },
 ] : [moving];
 if (stack) {
-    const middle = mesh([[-0.5, -0.25, 0], [0.5, -0.25, 0], [0, 0.5, 0]]);
+    const middle = plateStack
+        ? mesh([[-0.5, -0.25, 0], [-0.5, 0.25, 0], [0.5, 0.25, 0], [0.5, -0.25, 0]],
+            [[0, 2, 1], [0, 3, 2]])
+        : mesh([[-0.5, -0.25, 0], [0.5, -0.25, 0], [0, 0.5, 0]]);
     middle.sweepRadius = plateSweep;
     movers.unshift({ mass: 2, position: [0, 0, 0.09375], mesh: middle });
+    if (fanStack?.[1]) {
+        for (const body of movers) body.position[0] = -0.6875;
+    }
 }
 if (trio) {
     // Release the stack base and optionally add a wider support below it.
@@ -150,7 +163,10 @@ if (trio) {
         floors.push({ fixed: true, position: [0, 0, -0.09375], mesh: support });
     }
 }
-const stackRestarts = interleaved ? [45, 50, 54, 100] : trio ? [10, 45, 125] : [10, lateMixed ? 45 : 22, 100];
+const faceCounts = [...floors, ...movers].map(body => body.mesh.triangles.length);
+const stackManifolds = faceCounts.slice(1).reduce((sum, n, i) => sum + n * faceCounts[i], 0);
+const stackRestarts = interleaved ? [45, 50, 54, 100] : trio ? [10, 45, 125]
+    : fanStack ? [10, 14, 100] : [10, lateMixed ? 45 : 22, 100];
 const rows = [];
 for (const friction of [0, 0.5]) {
     for (const reverse of [0, 1]) {
@@ -172,7 +188,7 @@ for (const friction of [0, 0.5]) {
             world.setInertia(id, [1, 1, 1]);
             if (stack) {
                 const level = moverIds.indexOf(id) + (trio ? 0 : 1);
-                world.setVelocity(id, [interleaved ? 5 : 0, 0, -level * 0.375]);
+                world.setVelocity(id, [interleaved ? 5 : fanStack?.[1] ? 1.375 : 0, 0, -level * 0.375]);
                 if (level && stack[2]) world.setAngularVelocity(id, [0, 0, level === 1 ? 0.5 : -0.5]);
             } else if (impact) {
                 const sign = id === ground[0] ? 1 : -1;
@@ -215,7 +231,7 @@ for (const friction of [0, 0.5]) {
                 assert.ok(Math.hypot(...low.map((v, i) => v + high[i])) < 1e-10);
             }
             if (stack) {
-                assert.ok(contacts.length <= 4 * (mixed ? 3 : levels.length - 1));
+                assert.ok(contacts.length <= 4 * stackManifolds);
                 if (trio && !ground.length) {
                     const [a, b, c] = ids.map(id => world.state(id).velocity);
                     const residual = a.map((v, i) => v + b[i] + c[i] + (i === 2 ? 1.125 : 0));

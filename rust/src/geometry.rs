@@ -24,13 +24,19 @@ pub(crate) struct ChildHistory {
     pub(crate) manifolds: [ContactManifold; 4],
 }
 impl ChildHistory {
-    // Compact IDs used by the dispatcher for one- and two-face meshes.
-    pub(crate) fn child_ids(&self) -> impl Iterator<Item = u8> + '_ {
-        self.order.iter().copied().chain(
-            self.single
-                .iter()
-                .filter_map(|(id, _)| u8::try_from(*id).ok()),
-        )
+    // Preserve the compact legacy IDs for two-by-two meshes. Larger
+    // compound pairs use the two face indices in query order.
+    pub(crate) fn child_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.order
+            .iter()
+            .copied()
+            .map(u64::from)
+            .chain(self.single.iter().map(|(id, _)| *id as u64))
+            .chain(
+                self.multiple
+                    .iter()
+                    .map(|&((a, b), _)| ((a as u64) << 32) | b as u64),
+            )
     }
 }
 mod mesh;

@@ -105,6 +105,7 @@ pub(super) fn detect(
     // Rebuild from candidates so separated bodies lose their child slots.
     let mut active = ChildPairs::new();
     let mut child_hits = Vec::new();
+    let mut counts = Vec::new();
     let nsc = solver.is_some();
     let bullet = solver == Some(crate::joints::Solver::BarzilaiBorweinContact);
     let per_triangle = match mesh_mode {
@@ -160,7 +161,7 @@ pub(super) fn detect(
                 let persistent = mesh.faces().len() > 1 || other.faces().len() > 1;
                 let mut history = (scalar && persistent)
                     .then(|| previous.get(&(b, a)).cloned().unwrap_or_default());
-                let mut counts = [0; 4];
+                counts.clear();
                 let contacts = if swap {
                     other.mesh_pair_query(
                         mesh,
@@ -188,10 +189,10 @@ pub(super) fn detect(
                 }) {
                     // A child may retain points that are outside the reporting
                     // margin. Tag only the witnesses actually emitted.
-                    if mesh.faces().len() <= 2 && other.faces().len() <= 2 {
+                    if bodies.len() >= 3 && bullet {
                         child_hits.resize(hits.len(), 0);
-                        for id in state.child_ids() {
-                            child_hits.extend(std::iter::repeat_n(id, counts[usize::from(id)]));
+                        for (id, &count) in state.child_ids().zip(&counts) {
+                            child_hits.extend(std::iter::repeat_n(id, count));
                         }
                         debug_assert_eq!(child_hits.len(), hits.len() + contacts.len());
                     }
@@ -316,7 +317,7 @@ pub(super) fn detect(
     {
         return Err(Error::InvalidBody);
     }
-    sweep.order_manifolds(bodies, hits, &child_hits, &active);
+    sweep.order_manifolds(bodies, hits, &child_hits, previous, &active);
     Ok(active)
 }
 

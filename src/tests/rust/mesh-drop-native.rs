@@ -31,6 +31,11 @@ enum Upper {
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
+    FanStack {
+        plate: bool,
+        crossing: bool,
+        spin: bool,
+    },
     Interleaved {
         spin: bool,
     },
@@ -120,8 +125,17 @@ impl Scene {
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
     let dual = matches!(scene, Scene::Dual { .. });
     let late = matches!(scene, Scene::Dual { late: true, .. });
+    let plate_stack = matches!(scene, Scene::FanStack { plate: true, .. });
+    let fan_stack = matches!(scene, Scene::FanStack { .. });
+    let fan_crossing = matches!(scene, Scene::FanStack { crossing: true, .. });
     let interleaved = matches!(scene, Scene::Interleaved { .. });
     let scene = match scene {
+        Scene::FanStack { spin, .. } => Scene::Stack {
+            gravity: true,
+            late: false,
+            mixed: true,
+            spin,
+        },
         Scene::Interleaved { spin } => Scene::Stack {
             gravity: true,
             late: true,
@@ -195,7 +209,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             false,
         )
     } else if mixed {
-        let points = if interleaved {
+        let mut points = if interleaved {
             vec![
                 -2. * Vec3::X,
                 Vec3::new(1.5, -2., 0.),
@@ -210,7 +224,13 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
                 Vec3::new(1.25, 0.625, 0.),
             ]
         };
-        mesh_body(points, vec![[0, 1, 2], [1, 3, 2]], true)
+        let faces = if fan_stack {
+            points.push(Vec3::ZERO);
+            vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]]
+        } else {
+            vec![[0, 1, 2], [1, 3, 2]]
+        };
+        mesh_body(points, faces, true)
     } else if stack {
         mesh_body(
             vec![Vec3::new(-1., -0.5, 0.), Vec3::new(1., -0.5, 0.), Vec3::Y],
@@ -352,19 +372,35 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         }
     }
     let mut movers = if let Scene::Stack { spin, .. } | Scene::Trio { spin, .. } = scene {
-        let mut middle = mesh_body(
-            vec![
-                Vec3::new(-0.5, -0.25, 0.),
-                Vec3::new(0.5, -0.25, 0.),
-                0.5 * Vec3::Y,
-            ],
-            vec![[0, 1, 2]],
-            false,
-        );
+        let mut middle = if plate_stack {
+            mesh_body(
+                vec![
+                    Vec3::new(-0.5, -0.25, 0.),
+                    Vec3::new(-0.5, 0.25, 0.),
+                    Vec3::new(0.5, 0.25, 0.),
+                    Vec3::new(0.5, -0.25, 0.),
+                ],
+                vec![[0, 2, 1], [0, 3, 2]],
+                false,
+            )
+        } else {
+            mesh_body(
+                vec![
+                    Vec3::new(-0.5, -0.25, 0.),
+                    Vec3::new(0.5, -0.25, 0.),
+                    0.5 * Vec3::Y,
+                ],
+                vec![[0, 1, 2]],
+                false,
+            )
+        };
         for (body, level) in [(&mut middle, 1.), (&mut moving, 2.)] {
             body.position = (level * 0.09375) * Vec3::Z;
             body.velocity = (-level * 0.375) * Vec3::Z;
-            if interleaved {
+            if fan_crossing {
+                body.position.x = -0.6875;
+                body.velocity.x = 1.375;
+            } else if interleaved {
                 body.velocity.x = 5.;
             }
         }
@@ -406,6 +442,13 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     } else {
         vec![moving]
     };
+    // Each adjacent pair can allocate one manifold per pair of mesh faces.
+    let face_counts: Vec<_> = floors
+        .iter()
+        .chain(&movers)
+        .map(|body| body.mesh.as_ref().unwrap().faces().len())
+        .collect();
+    let stack_manifolds: usize = face_counts.windows(2).map(|n| n[0] * n[1]).sum();
     let add = |world: &mut System, bodies: Vec<Body>| {
         bodies
             .into_iter()
@@ -435,6 +478,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     let mut touched = false;
     for step in 0..256 {
         let restart = match scene {
+            _ if fan_stack => matches!(step, 10 | 14 | 100),
             _ if interleaved => matches!(step, 45 | 50 | 54 | 100),
             Scene::Trio { .. } => matches!(step, 10 | 45 | 125),
             Scene::Stack { late: true, .. } => matches!(step, 10 | 45 | 100),
@@ -479,9 +523,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             assert!(total.norm() < 1e-10);
         }
         if stack {
-            // Mixed stacks have two floor children and one moving pair.
-            let manifolds = if mixed { 3 } else { levels.len() - 1 };
-            assert!(hits.len() <= 4 * manifolds);
+            assert!(hits.len() <= 4 * stack_manifolds);
             if trio && ground.is_empty() {
                 let sum = ids.iter().fold(Vec3::ZERO, |sum, &id| {
                     sum + world.body(id).unwrap().velocity
@@ -546,6 +588,25 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
 fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
+        [mode]
+            if matches!(
+                mode.as_str(),
+                "--fan-stack"
+                    | "--fan-stack-spin"
+                    | "--fan-stack-crossing"
+                    | "--fan-stack-crossing-spin"
+                    | "--plate-stack"
+                    | "--plate-stack-spin"
+                    | "--plate-stack-crossing"
+                    | "--plate-stack-crossing-spin"
+            ) =>
+        {
+            Scene::FanStack {
+                plate: mode.starts_with("--plate-stack"),
+                crossing: mode.contains("-crossing"),
+                spin: mode.ends_with("-spin"),
+            }
+        }
         [mode] if matches!(mode.as_str(), "--interleaved" | "--interleaved-spin") => {
             Scene::Interleaved {
                 spin: mode.ends_with("-spin"),

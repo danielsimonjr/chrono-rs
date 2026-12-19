@@ -51,8 +51,10 @@ const MULTIPLE_CHILD_TAG: [u8; 4] = *b"CC01";
 const MESH_ORDER_TAG: [u8; 4] = *b"MP01";
 const MOVING_MESH_ORDER_TAG: [u8; 4] = *b"MP02";
 const COMPOUND_MESH_ORDER_TAG: [u8; 4] = *b"MP03";
+const LARGE_MESH_ORDER_TAG: [u8; 4] = *b"MP04";
 const DISPATCH_ORDER_TAG: [u8; 4] = *b"MD01";
 const MANIFOLD_ORDER_TAG: [u8; 4] = *b"MD02";
+const WIDE_MANIFOLD_ORDER_TAG: [u8; 4] = *b"MD03";
 const MESH_TREE_TAG: [u8; 4] = *b"MT01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
@@ -490,7 +492,7 @@ fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) 
 
 // All MP versions preserve the sequence of broadphase proxies. MP01 uses
 // (moving, fixed). MP02 adds (higher ID, lower ID) when both move. MP03
-// uses the same keys and allows one or both meshes to have two faces.
+// supports two faces, and MP04 carries pairs with larger meshes.
 fn order_faces(body: &Body) -> usize {
     body.mesh.as_ref().map_or(0, |mesh| mesh.faces().len())
 }
@@ -498,20 +500,20 @@ fn order_faces(body: &Body) -> usize {
 fn valid_mesh_pair(bodies: &[Body], (a, b): (usize, usize)) -> bool {
     bodies
         .get(a)
-        .is_some_and(|body| !body.fixed && matches!(order_faces(body), 1 | 2))
+        .is_some_and(|body| !body.fixed && body.mesh.is_some())
         && bodies
             .get(b)
-            .is_some_and(|body| (body.fixed || a > b) && matches!(order_faces(body), 1 | 2))
+            .is_some_and(|body| (body.fixed || a > b) && body.mesh.is_some())
 }
 
 fn order_tag(bodies: &[Body], pairs: impl Iterator<Item = (usize, usize)>) -> [u8; 4] {
     let mut tag = MESH_ORDER_TAG;
     for (a, b) in pairs {
-        if order_faces(&bodies[a]) == 2 || order_faces(&bodies[b]) == 2 {
-            return COMPOUND_MESH_ORDER_TAG;
-        }
-        if !bodies[b].fixed {
-            tag = MOVING_MESH_ORDER_TAG;
+        match order_faces(&bodies[a]).max(order_faces(&bodies[b])) {
+            1 if tag == MESH_ORDER_TAG && !bodies[b].fixed => tag = MOVING_MESH_ORDER_TAG,
+            1 => (),
+            2 => tag = COMPOUND_MESH_ORDER_TAG,
+            _ => return LARGE_MESH_ORDER_TAG,
         }
     }
     tag
@@ -549,8 +551,7 @@ fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
 
     // MD01 preserves dispatcher slots independently of proxy order. Even
     // direct pairs can change slots in a scene containing a compound.
-    if !system.sweep.dispatch_order.is_empty() && system.bodies.iter().any(|b| order_faces(b) == 2)
-    {
+    if !system.sweep.dispatch_order.is_empty() && system.bodies.iter().any(|b| order_faces(b) > 1) {
         let live: std::collections::BTreeSet<_> = pairs.collect();
         let slots = system
             .sweep
@@ -563,9 +564,13 @@ fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
             // on its next step, retaining the original bytes until then.
             write_order(w, DISPATCH_ORDER_TAG, slots)?;
         } else {
-            let slots = slots.filter(|&key| allocated_children(system, key) != 0);
-            write_order(w, DISPATCH_ORDER_TAG, slots.clone())?;
-            write_manifold_order(w, system, slots)?;
+            let mut children = std::collections::BTreeSet::new();
+            let active: Vec<_> = slots
+                .filter(|&key| allocated_children(system, key, &mut children))
+                .collect();
+            let tag = manifold_tag(system, &active);
+            write_order(w, DISPATCH_ORDER_TAG, active.into_iter())?;
+            write_manifold_order(w, system, tag, children)?;
         }
     }
     Some(())
@@ -578,7 +583,11 @@ fn read_mesh_order(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opt
     }
     let mut fixed = 0_u64;
     let mut moving = 0_u64;
-    let max_faces = if tag == COMPOUND_MESH_ORDER_TAG { 2 } else { 1 };
+    let max_faces = match tag {
+        LARGE_MESH_ORDER_TAG => CollisionMesh::MAX_ELEMENTS,
+        COMPOUND_MESH_ORDER_TAG => 2,
+        _ => 1,
+    };
     for body in system
         .bodies
         .iter()
@@ -615,7 +624,7 @@ fn read_dispatch_order(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
     let count = r.count(2 * 4)?;
     if count == 0
         || count > system.sweep.mesh_order.len()
-        || !system.bodies.iter().any(|b| order_faces(b) == 2)
+        || !system.bodies.iter().any(|b| order_faces(b) > 1)
     {
         return None;
     }
@@ -632,105 +641,130 @@ fn read_dispatch_order(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
     Some(())
 }
 
-// MD02 interleaves slots from distinct MD01 pairs. A child may have
-// no contacts. Allocation follows the stored child order, not point count.
-// Pair order uses moving/fixed keys, while child histories use ascending IDs.
-fn allocated_children(system: &System, (a, b): (usize, usize)) -> u8 {
-    let history = system.child_pairs.get(&(a.min(b), a.max(b)));
-    match (
-        order_faces(&system.bodies[a]),
-        order_faces(&system.bodies[b]),
-    ) {
-        (1, 1) => 1,
-        (1, 2) | (2, 1) => {
-            let Some(h) = history else { return 0 };
-            // A formerly larger mesh may have been replaced. CS01 omits
-            // the entire record if any stored index is out of bounds.
-            if h.single.iter().any(|(id, _)| *id >= 2) {
-                return 0;
-            }
-            h.single.iter().fold(0, |mask, (id, _)| mask | (1 << id))
-        }
-        (2, 2) => history.map_or(0, |h| {
-            h.order
-                .iter()
-                .filter(|&&id| id < 4)
-                .fold(0, |mask, id| mask | (1 << id))
-        }),
-        _ => 0,
+// MD02 interleaves MD01 slots using a single child byte. MD03 widens
+// every ID when any dispatched pair includes a mesh with over two faces.
+// An inactive large proxy alone does not change the manifold record.
+type ManifoldSlot = ((usize, usize), u64);
+
+fn manifold_tag(system: &System, pairs: &[(usize, usize)]) -> [u8; 4] {
+    if order_tag(&system.bodies, pairs.iter().copied()) == LARGE_MESH_ORDER_TAG {
+        WIDE_MANIFOLD_ORDER_TAG
+    } else {
+        MANIFOLD_ORDER_TAG
     }
+}
+
+// An allocated child can have no contact points. Follow the stored history,
+// using ascending body IDs to interpret CC01 face indices even when MD01
+// has the opposite pair orientation. Mirror the CS01 and CC01 validity
+// checks so a mesh edit cannot preserve part of an omitted history.
+fn allocated_children(
+    system: &System,
+    pair @ (a, b): (usize, usize),
+    slots: &mut std::collections::BTreeSet<ManifoldSlot>,
+) -> bool {
+    let key = (a.min(b), a.max(b));
+    let m = order_faces(&system.bodies[key.0]);
+    let n = order_faces(&system.bodies[key.1]);
+    if (m, n) == (1, 1) {
+        return slots.insert((pair, 0));
+    }
+    let Some(h) = system.child_pairs.get(&key) else {
+        return false;
+    };
+    let before = slots.len();
+    match (m, n) {
+        (1, _) | (_, 1) => {
+            if h.single.iter().any(|(id, _)| *id >= m.max(n)) {
+                return false;
+            }
+            slots.extend(h.single.iter().map(|&(id, _)| (pair, id as u64)));
+        }
+        (2, 2) => slots.extend(h.order.iter().map(|&id| (pair, u64::from(id)))),
+        _ => {
+            if h.multiple.iter().any(|&((i, j), _)| i >= m || j >= n) {
+                return false;
+            }
+            slots.extend(
+                h.multiple
+                    .iter()
+                    .map(|&((i, j), _)| (pair, ((i as u64) << 32) | j as u64)),
+            );
+        }
+    }
+    slots.len() > before
 }
 
 fn write_manifold_order(
     w: &mut Writer,
     system: &System,
-    pairs: impl Iterator<Item = (usize, usize)>,
+    tag: [u8; 4],
+    mut children: std::collections::BTreeSet<ManifoldSlot>,
 ) -> Option<()> {
-    let children: std::collections::BTreeMap<_, _> = pairs
-        .map(|pair| (pair, allocated_children(system, pair)))
-        .collect();
-    let slots = system
+    let slots: Vec<_> = system
         .sweep
         .manifold_order
         .iter()
         .copied()
-        .filter(|&(pair, id)| {
-            id < 4
-                && children
-                    .get(&pair)
-                    .is_some_and(|mask| mask & (1 << id) != 0)
-        });
-    let count = slots.clone().count();
+        .filter(|slot| children.remove(slot))
+        .collect();
     // If a mesh edit introduced a new child, no complete ordering exists.
     // Keep MD01 only and use the normal legacy expansion during replay.
-    if count == 0
-        || count
-            != children
-                .values()
-                .map(|mask| mask.count_ones() as usize)
-                .sum::<usize>()
-    {
+    if slots.is_empty() || !children.is_empty() {
         return Some(());
     }
-    for byte in MANIFOLD_ORDER_TAG {
+    for byte in tag {
         w.u8(byte)?;
     }
-    w.usize(count)?;
+    w.usize(slots.len())?;
     for ((a, b), id) in slots {
         w.usize(a)?;
         w.usize(b)?;
-        w.u8(id)?;
+        if tag == WIDE_MANIFOLD_ORDER_TAG {
+            // The mesh size limit keeps both face indices below 2^16.
+            w.i64(i64::try_from(id).ok()?)?;
+        } else {
+            w.u8(u8::try_from(id).ok()?)?;
+        }
     }
     Some(())
 }
 
-fn read_manifold_order(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
-    let count = r.count(4 + 4 + 1)?;
+fn read_manifold_order(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Option<()> {
+    let wide = tag == WIDE_MANIFOLD_ORDER_TAG;
+    let count = r.count(if wide { 16 } else { 9 })?;
     let pairs = &system.sweep.dispatch_order;
-    if count == 0 || count < pairs.len() || count > pairs.len().saturating_mul(4) {
+    if count == 0
+        || count < pairs.len()
+        || !system.sweep.manifold_order.is_empty()
+        || manifold_tag(system, pairs) != tag
+    {
         return None;
     }
-    let mut children = std::collections::BTreeMap::new();
+    let mut children = std::collections::BTreeSet::new();
     for &pair in pairs {
-        let mask = allocated_children(system, pair);
-        if mask == 0 {
+        if !allocated_children(system, pair, &mut children) || children.len() > count {
             return None;
         }
-        children.insert(pair, mask);
+    }
+    if count != children.len() {
+        return None;
     }
     let order = &mut system.sweep.manifold_order;
     order.try_reserve_exact(count).ok()?;
     for _ in 0..count {
         let pair = (r.usize()?, r.usize()?);
-        let id = r.u8()?;
-        let mask = children.get_mut(&pair)?;
-        if id >= 4 || *mask & (1 << id) == 0 {
+        let id = if wide {
+            u64::try_from(r.i64()?).ok()?
+        } else {
+            u64::from(r.u8()?)
+        };
+        if !children.remove(&(pair, id)) {
             return None;
         }
-        *mask &= !(1 << id);
         order.push((pair, id));
     }
-    children.values().all(|mask| *mask == 0).then_some(())
+    Some(())
 }
 
 // Preorder keeps each branch's child order. Only leaf bounds are stored,
@@ -1461,8 +1495,10 @@ impl System {
             MESH_ORDER_TAG,
             MOVING_MESH_ORDER_TAG,
             COMPOUND_MESH_ORDER_TAG,
+            LARGE_MESH_ORDER_TAG,
             DISPATCH_ORDER_TAG,
             MANIFOLD_ORDER_TAG,
+            WIDE_MANIFOLD_ORDER_TAG,
             MESH_TREE_TAG,
         ]
         .into_iter();
@@ -1734,11 +1770,14 @@ impl System {
                 SINGLE_CHILD_TAG | MULTIPLE_CHILD_TAG => {
                     read_dispatch_history(&mut r, &mut system, tag)?
                 }
-                MESH_ORDER_TAG | MOVING_MESH_ORDER_TAG | COMPOUND_MESH_ORDER_TAG => {
-                    read_mesh_order(&mut r, &mut system, tag)?
-                }
+                MESH_ORDER_TAG
+                | MOVING_MESH_ORDER_TAG
+                | COMPOUND_MESH_ORDER_TAG
+                | LARGE_MESH_ORDER_TAG => read_mesh_order(&mut r, &mut system, tag)?,
                 DISPATCH_ORDER_TAG => read_dispatch_order(&mut r, &mut system)?,
-                MANIFOLD_ORDER_TAG => read_manifold_order(&mut r, &mut system)?,
+                MANIFOLD_ORDER_TAG | WIDE_MANIFOLD_ORDER_TAG => {
+                    read_manifold_order(&mut r, &mut system, tag)?
+                }
                 MESH_TREE_TAG => read_mesh_tree(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -2936,11 +2975,13 @@ mod tests {
         assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
         assert_eq!(replay.checkpoint().unwrap(), saved);
 
-        world.body_mut(0).unwrap().mesh = Some(fan_mesh(3));
+        world.body_mut(0).unwrap().mesh = None;
+        world.body_mut(0).unwrap().mesh_sweep_radius = 0.;
         world.sweep.mesh_order.push((usize::MAX, 2));
         let partial = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
         assert_eq!(partial.sweep.mesh_order, [(3, 2), (1, 2)]);
-        world.body_mut(2).unwrap().mesh = Some(fan_mesh(3));
+        world.body_mut(2).unwrap().mesh = None;
+        world.body_mut(2).unwrap().mesh_sweep_radius = 0.;
         let stale = world.checkpoint().unwrap();
         world.sweep.mesh_order.clear();
         assert_eq!(world.checkpoint().unwrap(), stale);
@@ -3128,12 +3169,12 @@ mod tests {
         restored
             .sweep
             .manifold_order
-            .push(((usize::MAX, 0), u8::MAX));
+            .push(((usize::MAX, 0), u64::MAX));
         let edited = System::from_checkpoint(&restored.checkpoint().unwrap()).unwrap();
         assert_eq!(edited.sweep.manifold_order, [slots[1], slots[2], slots[4]]);
         assert_eq!(edited.sweep.dispatch_order, [(3, 0), (1, 2)]);
 
-        let section = |base: &[u8], slots: &[((usize, usize), u8)]| {
+        let section = |base: &[u8], slots: &[ManifoldSlot]| {
             let mut w = append_to_checkpoint(base);
             for byte in MANIFOLD_ORDER_TAG {
                 w.u8(byte).unwrap();
@@ -3142,7 +3183,7 @@ mod tests {
             for &((a, b), id) in slots {
                 w.usize(a).unwrap();
                 w.usize(b).unwrap();
-                w.u8(id).unwrap();
+                w.u8(u8::try_from(id).unwrap()).unwrap();
             }
             w.finish()
         };
@@ -3168,6 +3209,115 @@ mod tests {
         assert!(System::from_checkpoint(&section(&world.checkpoint().unwrap(), &slots)).is_none());
         world.sweep.dispatch_order.clear();
         assert!(System::from_checkpoint(&section(&world.checkpoint().unwrap(), &slots)).is_none());
+    }
+
+    #[test]
+    fn large_mesh_slots_use_both_face_indices_and_prune_stale_histories() {
+        let mut world = mesh_order_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(257));
+        world.body_mut(4).unwrap().fixed = false;
+        world.sweep.mesh_order = vec![(4, 0), (1, 0), (1, 2), (4, 3)];
+        world.sweep.dispatch_order = vec![(4, 0), (1, 2), (1, 0), (4, 3)];
+        world.child_pairs.entry((0, 4)).or_default().multiple =
+            vec![((256, 1), Default::default()), ((0, 1), Default::default())];
+        world.child_pairs.entry((0, 1)).or_default().single =
+            vec![(0, Default::default()), (256, Default::default())];
+        world.child_pairs.entry((3, 4)).or_default().single = vec![(1, Default::default())];
+        let base = world.checkpoint().unwrap();
+        let proxies = base.len() - 4 - 2 * (8 + 8 * 4);
+        assert_eq!(&base[proxies..proxies + 4], b"MP04");
+        assert_eq!(
+            System::from_checkpoint(&base)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            base
+        );
+
+        let packed = (256_u64 << 32) | 1;
+        let slots = [
+            ((4, 0), packed),
+            ((1, 2), 0),
+            ((1, 0), 256),
+            ((4, 3), 1),
+            ((4, 0), 1),
+            ((1, 0), 0),
+        ];
+        world.sweep.manifold_order = slots.to_vec();
+        let saved = world.checkpoint().unwrap();
+        let trailer = base.len() - 4;
+        assert_eq!(&saved[trailer..trailer + 4], b"MD03");
+        assert_eq!(saved.len(), base.len() + 8 + 16 * slots.len());
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.sweep.manifold_order, slots);
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+
+        // The mesh remains a large proxy, but neither history referencing
+        // face 256 can be saved. The surviving slots fit MD02 again.
+        restored.body_mut(0).unwrap().mesh = Some(fan_mesh(3));
+        let compact = restored.checkpoint().unwrap();
+        let at = compact.len() - 4 - 8 - 9 * 2;
+        assert_eq!(&compact[at..at + 4], b"MD02");
+        let replay = System::from_checkpoint(&compact).unwrap();
+        assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(replay.sweep.dispatch_order, [(1, 2), (4, 3)]);
+        assert_eq!(replay.sweep.manifold_order, [slots[1], slots[3]]);
+        assert_eq!(replay.checkpoint().unwrap(), compact);
+
+        let wide = |base: &[u8], records: &[ManifoldSlot]| {
+            let mut w = append_to_checkpoint(base);
+            for byte in WIDE_MANIFOLD_ORDER_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(records.len()).unwrap();
+            for &((a, b), id) in records {
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+                w.i64(id as i64).unwrap();
+            }
+            w.finish()
+        };
+        assert_eq!(wide(&base, &slots), saved);
+        for id in [0, 1, 256, (1 << 32) | 256, packed + 1, u64::MAX] {
+            let mut bad = slots;
+            bad[0].1 = id;
+            assert!(System::from_checkpoint(&wide(&base, &bad)).is_none());
+        }
+        assert!(System::from_checkpoint(&wide(&base, &slots[..5])).is_none());
+        assert!(System::from_checkpoint(&wide(&saved, &slots)).is_none());
+        let mut small = replay;
+        let old_slots = std::mem::take(&mut small.sweep.manifold_order);
+        assert!(System::from_checkpoint(&wide(&small.checkpoint().unwrap(), &old_slots)).is_none());
+    }
+
+    #[test]
+    fn inactive_large_mesh_does_not_widen_direct_slots() {
+        let mut world = mesh_tree_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(4));
+        let prefix = world.checkpoint().unwrap();
+        let at = prefix.len() - 4;
+        world.sweep.mesh_order = vec![(1, 2)];
+        world.sweep.dispatch_order = vec![(1, 2)];
+        world.sweep.manifold_order = vec![((1, 2), 0)];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(&saved[at..at + 4], b"MP01");
+        assert_eq!(&saved[at + 16..at + 20], b"MD01");
+        assert_eq!(&saved[at + 32..at + 36], b"MD02");
+        assert_eq!(
+            System::from_checkpoint(&saved)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            saved
+        );
+
+        let section = |tag: [u8; 4], b| {
+            let mut w = append_to_checkpoint(&prefix);
+            write_order(&mut w, tag, [(1, b)].into_iter()).unwrap();
+            w.finish()
+        };
+        assert!(System::from_checkpoint(&section(COMPOUND_MESH_ORDER_TAG, 0)).is_none());
+        assert!(System::from_checkpoint(&section(LARGE_MESH_ORDER_TAG, 2)).is_none());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 import argparse
 import csv
 import math
+from collections import Counter
 from itertools import groupby
 from pathlib import Path
 
@@ -70,6 +71,48 @@ STACK_COUNTS = {
         (32, 66, 0, 491, 2, 1), (32, 66, 0, 491, 2, 1),
         (10, 13, 2, 990, 0, 0), (10, 13, 0, 412, 0, 0),
     ],
+    "fan-stack": [
+        (173, 464, 0, 1165, 54, 40), (185, 486, 0, 1277, 58, 44),
+        (190, 420, 24, 11973, 48, 41), (187, 433, 24, 10810, 46, 38),
+    ],
+    "fan-stack-spin": [
+        (211, 419, 0, 2040, 85, 74), (206, 426, 0, 2204, 93, 85),
+        (160, 319, 23, 10730, 46, 40), (158, 330, 33, 12753, 47, 38),
+    ],
+    "fan-stack-crossing": [
+        (138, 465, 0, 566, 17, 15), (119, 402, 0, 550, 15, 15),
+        (200, 434, 40, 17293, 77, 69), (184, 385, 29, 13813, 62, 51),
+    ],
+    "fan-stack-crossing-spin": [
+        (201, 420, 0, 2093, 89, 77), (212, 467, 0, 2478, 104, 95),
+        (178, 405, 41, 17920, 71, 61), (184, 411, 47, 17819, 71, 59),
+    ],
+    "plate-stack": [
+        (183, 519, 1, 1845, 68, 52), (212, 454, 0, 2248, 99, 81),
+        (212, 567, 31, 12957, 74, 61), (220, 520, 34, 13552, 52, 44),
+    ],
+    "plate-stack-spin": [
+        (223, 622, 4, 6010, 155, 142), (220, 590, 4, 5449, 152, 136),
+        (208, 541, 48, 17842, 92, 76), (206, 543, 43, 17753, 96, 80),
+    ],
+    "plate-stack-crossing": [
+        (200, 579, 4, 2936, 71, 57), (217, 631, 12, 6486, 118, 103),
+        (202, 516, 44, 17387, 87, 80), (207, 592, 59, 22938, 123, 105),
+    ],
+    "plate-stack-crossing-spin": [
+        (223, 581, 3, 4755, 148, 134), (224, 617, 6, 6118, 161, 150),
+        (211, 621, 58, 22466, 115, 102), (214, 611, 60, 23467, 114, 94),
+    ],
+}
+
+# Counts of consecutive contact groups on steps touching both interfaces.
+# 0 denotes the floor-plate pair, 1 the plate-top pair. Columns follow
+# the orders 10, 01, 010, 101, and 1010.
+PLATE_PAIR_ORDERS = {
+    "plate-stack": [(39, 29, 0, 0, 0), (89, 6, 4, 0, 0), (69, 5, 0, 0, 0), (43, 8, 1, 0, 0)],
+    "plate-stack-spin": [(90, 49, 16, 0, 0), (104, 36, 11, 1, 0), (44, 47, 1, 0, 0), (59, 37, 0, 0, 0)],
+    "plate-stack-crossing": [(42, 29, 0, 0, 0), (81, 27, 10, 0, 0), (56, 29, 2, 0, 0), (59, 54, 10, 0, 0)],
+    "plate-stack-crossing-spin": [(82, 51, 15, 0, 0), (89, 35, 36, 0, 1), (26, 74, 15, 0, 0), (83, 29, 1, 1, 0)],
 }
 
 # In the frictionless scenes the upper pair (T) reports between the left
@@ -216,9 +259,110 @@ def check_mixed_floor(rows, scene, gravity, spin, late):
         assert rows[23][10:13] == first[10:13] and rows[23][23:26] == first[23:26]
 
 
+def stack_floor_limit(mode):
+    # Each triangle pair contributes a separate four-point manifold.
+    if mode in PLATE_PAIR_ORDERS:
+        return 32
+    if mode.startswith("fan-stack"):
+        return 16
+    return 8 if mode.startswith("mixed") or mode in INTERLEAVED_ORDER else 4
+
+
+def check_plate_stack(rows, mode, scene, together):
+    spin = mode.endswith("-spin")
+    crossing = "crossing" in mode
+    reverse = scene % 2
+    sliding = crossing and scene >= 2
+    assert together and together[0] == (40 if sliding else 17), (scene, "first joint solve")
+
+    # At the first floor impact, repeated corners belong to both faces
+    # meeting along the diagonal. Reversing insertion swaps the middle hits.
+    center = rows[12][3]
+    corners = {(False, False): 0, (False, True): 1, (True, True): 2, (True, False): 3}
+    floor = [corners[x > center, y > 0] for x, y in zip(rows[13][37::12], rows[13][38::12])]
+    if crossing:
+        expected = [3, 0, 1, 2]
+    elif spin:
+        expected = [3, 1, 2, 0]
+    else:
+        expected = [3, 2, 3, 0, 1, 2, 1, 0] if reverse else [3, 3, 2, 0, 1, 2, 1, 0]
+        vertices = [(-0.5, -0.25), (-0.5, 0.25), (0.5, 0.25), (0.5, -0.25)]
+        assert list(zip(rows[13][34::12], rows[13][35::12])) == [vertices[i] for i in expected]
+    assert floor == expected, (scene, "plate corners")
+
+    # On step 15 the top triangle's left vertex can touch both plate faces.
+    center = rows[14][16]
+    top = "".join("A" if y > 0 else "L" if x < center else "R"
+                  for x, y in zip(rows[15][37::12], rows[15][38::12]))
+    if spin:
+        expected = "LAR" if reverse and not sliding else "RLA"
+    elif sliding:
+        expected = "LRA"
+    else:
+        expected = "LALR" if reverse else "LRLA"
+    assert rows[15][31::12] == [1] * len(expected) and top == expected, (scene, "top vertices")
+
+    orders = Counter("".join(str(int(pair)) for pair, _ in groupby(rows[j][31::12])) for j in together)
+    patterns = ("10", "01", "010", "101", "1010")
+    assert tuple(orders[p] for p in patterns) == PLATE_PAIR_ORDERS[mode][scene], (scene, orders)
+    if spin and reverse:
+        if crossing and scene == 1:
+            assert rows[181][31::12] == [1, 0, 1, 0, 0, 0]
+        elif crossing:
+            assert rows[223][31::12] == [1, 1, 0, 0, 0, 1]
+        elif scene == 1:
+            assert rows[149][31::12] == [1, 0, 0, 1]
+
+
+def check_fan_stack(rows, mode, scene, together):
+    crossing = "crossing" in mode
+    spin = mode.endswith("-spin")
+    first = (18, 18, 70, 61)[scene] if crossing and not spin else 17
+    assert together and together[0] == first, (scene, "first joint solve")
+    assert rows[15][31::12] == [1] * 3
+    if not crossing and not spin:
+        # Both lower corners lie on seams. The right and left faces report
+        # them first, then the top face reports the apex, then the bottom
+        # face reports the same two corners in reverse order.
+        points = [(0.5, -0.25), (-0.5, -0.25), (0, 0.5), (-0.5, -0.25), (0.5, -0.25)]
+        full = [j for j, row in enumerate(rows) if row[31::12].count(0) == 5]
+        assert full == ([13, 16] if scene < 2 else [13]), (scene, "four-face contacts")
+        for j in full:
+            assert list(zip(rows[j][34::12], rows[j][35::12])) == points, (scene, j, "shared corners")
+        return
+
+    # Away from the seams, the diagonals x = +/-2y identify the reporting
+    # face. Faces 0, 1, 2, 3 are bottom, right, top, left respectively.
+    orders = []
+    for row in rows:
+        order = []
+        for k in range(31, len(row), 12):
+            if row[k] == 0:
+                x, y = row[k + 3:k + 5]
+                assert abs(x) != 2 * abs(y)
+                if abs(x) > 2 * abs(y):
+                    order.append(1 if x > 0 else 3)
+                else:
+                    order.append(2 if y > 0 else 0)
+        orders.append(order)
+    assert orders[13] == ([3, 2, 0] if crossing else [1, 2, 0]), (scene, "first floor faces")
+    if crossing:
+        # Friction stops the lower triangle before it reaches the right face.
+        right = next((j for j, order in enumerate(orders) if 1 in order), None)
+        expected = (94, 90, None, None) if spin else (129, 130, None, None)
+        assert right == expected[scene], (scene, "first right-face contact")
+        if not spin and scene == 0:
+            assert orders[215] == [1, 2, 0] and orders[233] == [1, 0, 2]
+        if spin and scene == 1:
+            assert orders[213] == [1, 0, 2] and orders[216] == [0, 2]
+
+
 def check_stack(rows, mode, scene):
     interleaved = mode in INTERLEAVED_ORDER
-    gravity = 9.81 if "gravity" in mode or interleaved else 0
+    fan = mode.startswith("fan-stack")
+    plate = mode in PLATE_PAIR_ORDERS
+    gravity = 9.81 if "gravity" in mode or interleaved or fan or plate else 0
+    floor_limit = stack_floor_limit(mode)
     spin = mode.endswith("-spin")
     mixed = mode.startswith("mixed")
     late = mode.startswith("mixed-late")
@@ -232,6 +376,9 @@ def check_stack(rows, mode, scene):
             assert abs(row[column] - z) < 1e-15, (scene, n, "free flight")
             if interleaved:
                 assert row[column - 2] == 5 * n / 256 and row[column + 5] == 5, (scene, n, "forward motion")
+            if fan or plate:
+                start, vx = (-0.6875, 1.375) if "crossing" in mode else (0, 0)
+                assert row[column - 2] == start + vx * n / 256 and row[column + 5] == vx, (scene, n, "fan motion")
 
     together = []
     crossing = INTERLEAVED_ORDER[mode] if interleaved and scene < 2 else {}
@@ -239,10 +386,9 @@ def check_stack(rows, mode, scene):
     loaded = 0
     mid_v, top_v = -0.375, -0.75
     for step, row in enumerate(rows):
-        # Each floor triangle contributes a separate four-point manifold.
         pairs = list(zip(row[31::12], row[32::12]))
         upper, lower = pairs.count((1, 2)), pairs.count((0, 1))
-        assert upper <= 4 and lower <= (8 if mixed or interleaved else 4), (scene, step, "stack manifold size")
+        assert upper <= (8 if plate else 4) and lower <= floor_limit, (scene, step, "stack manifold size")
         expected = [(1, 2)] * upper + [(0, 1)] * lower
         if step in floor_first:
             expected.reverse()
@@ -253,7 +399,11 @@ def check_stack(rows, mode, scene):
             for c, x in zip(order, row[34::12]):
                 if c != "T":
                     assert (x < 1.5 if c == "0" else x > 1.5), (scene, step, "floor triangle order")
-        assert pairs == expected, (scene, step, "stack dispatch order")
+        if plate:
+            # Multiple child manifolds can split either body pair into two groups.
+            assert upper + lower == len(pairs), (scene, step, "adjacent plate contacts")
+        else:
+            assert pairs == expected, (scene, step, "stack dispatch order")
         if upper and lower:
             together.append(step)
         # Both movers have mass 2. The top receives only the upper impulse,
@@ -272,13 +422,21 @@ def check_stack(rows, mode, scene):
         loaded += min(abs(top_impulse), abs(floor_impulse)) > 1e-9
 
     floor_hits = 4 if mixed and not spin else 3
+    if mode == "fan-stack":
+        floor_hits = 5
+    if plate:
+        floor_hits = 8 if mode == "plate-stack" else 4
     if late:
         top_step = 54 if gravity else (99 if spin and scene >= 2 else 102)
         assert not any(1 in row[31::12] for row in rows[:top_step]), (scene, "early upper impact")
         assert rows[top_step][31::12].count(1) == 3, (scene, "first upper impact")
     if gravity:
         assert rows[13][31::12] == [0] * floor_hits
-        if interleaved:
+        if plate:
+            check_plate_stack(rows, mode, scene, together)
+        elif fan:
+            check_fan_stack(rows, mode, scene, together)
+        elif interleaved:
             assert together == list(crossing), (scene, "interleaved steps")
             first = 54 if scene < 2 else 38
             assert not any(1 in row[31::12] for row in rows[:first]), (scene, "early upper impact")
@@ -433,7 +591,7 @@ def compare(folder, mode):
         max_hits = 12 if "floor" in mode else 8
         expected = [counts[:3] for counts in TRIO_COUNTS[mode]]
     elif mode in STACK_COUNTS:
-        max_hits = 12 if mode.startswith("mixed") or mode in INTERLEAVED_ORDER else 8
+        max_hits = (8 if mode in PLATE_PAIR_ORDERS else 4) + stack_floor_limit(mode)
         expected = [counts[:3] for counts in STACK_COUNTS[mode]]
     elif mode in IMPACT_SOLVES:
         max_hits = 16 if mode.startswith("plates") else 4
@@ -551,6 +709,8 @@ def compare(folder, mode):
         "mixed": 22, "mixed-spin": 22, "mixed-gravity": 13, "mixed-gravity-spin": 13,
         "mixed-late": 22, "mixed-late-spin": 22, "mixed-late-gravity": 13, "mixed-late-gravity-spin": 13,
         "interleaved": 13, "interleaved-spin": 13,
+        "fan-stack": 13, "fan-stack-spin": 13, "fan-stack-crossing": 13, "fan-stack-crossing-spin": 13,
+        "plate-stack": 13, "plate-stack-spin": 13, "plate-stack-crossing": 13, "plate-stack-crossing-spin": 13,
         "trio-floor": 20, "trio-floor-spin": 20,
     }.get(mode, 22 if mode in IMPACT_SOLVES or mode in TRIO_COUNTS else 29)
     for scene, target in enumerate(expected):
@@ -757,6 +917,14 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
     for name, help_text in [
+        ("plate-stack", "drop a triangle and a two-face plate onto a four-face floor"),
+        ("plate-stack-spin", "drop a counter-rotating triangle and plate onto a four-face floor"),
+        ("plate-stack-crossing", "move a triangle and plate across a four-face floor"),
+        ("plate-stack-crossing-spin", "move a counter-rotating triangle and plate across a four-face floor"),
+        ("fan-stack", "drop two vertically stacked triangles onto a four-face floor"),
+        ("fan-stack-spin", "drop counter-rotating triangles onto a four-face floor"),
+        ("fan-stack-crossing", "move stacked triangles across a four-face floor"),
+        ("fan-stack-crossing-spin", "move counter-rotating triangles across a four-face floor"),
         ("interleaved", "check upper impacts between contacts on opposite sides of the floor seam"),
         ("interleaved-spin", "check interleaved seam contacts with opposing spins"),
         ("mixed-late", "delay the upper impact above a split floor"),

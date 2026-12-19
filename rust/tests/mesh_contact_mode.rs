@@ -1811,3 +1811,117 @@ fn moving_pair_keeps_its_slot_between_two_floor_faces_after_restart() {
     }
     assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }
+
+fn fan_stack() -> System {
+    let mut world = mixed_stack(-9.81 * Vec3::Z, 0.1875);
+    let vertices = vec![
+        Vec3::new(-1.25, -0.625, 0.),
+        Vec3::new(1.25, -0.625, 0.),
+        Vec3::new(-1.25, 0.625, 0.),
+        Vec3::new(1.25, 0.625, 0.),
+        Vec3::ZERO,
+    ];
+    let faces = vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
+    let surface = TriangleMesh::new(vertices, faces).unwrap();
+    world.body_mut(0).unwrap().mesh = Some(CollisionMesh::new(surface).unwrap());
+    world
+}
+
+// mesh-drop.sh --fan-stack. Four child manifolds plus the upper pair
+// survive the checkpoint at step 14 even though it has no witnesses.
+#[test]
+fn four_face_floor_reallocates_children_around_a_moving_pair() {
+    let mut world = fan_stack();
+    let dt = 1. / 256.;
+    for _ in 0..13 {
+        world.step(dt).unwrap();
+    }
+    let corners: Vec<_> = world
+        .contacts()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            let p = h.contact.point_b;
+            (p.x, p.y)
+        })
+        .collect();
+    assert_eq!(
+        corners,
+        [
+            (0.5, -0.25),
+            (-0.5, -0.25),
+            (0., 0.5),
+            (-0.5, -0.25),
+            (0.5, -0.25)
+        ]
+    );
+    world.step(dt).unwrap();
+    let saved = world.checkpoint().unwrap();
+    let mut restored = System::from_checkpoint(&saved).unwrap();
+    for sim in [&mut world, &mut restored] {
+        for expected in [
+            &[][..],
+            &[1, 1, 1],
+            &[0, 0, 0, 0, 0],
+            &[1, 1, 1, 0],
+            &[1, 1, 1, 0, 0],
+        ] {
+            let pairs: Vec<_> = sim.contacts().unwrap().iter().map(|h| h.b).collect();
+            assert_eq!(pairs, expected);
+            sim.step(dt).unwrap();
+        }
+    }
+    assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}
+
+// mesh-drop.sh --plate-stack. Chrono replaces the eight lower manifolds
+// with two upper ones at step 15. The lower faces rejoin behind them.
+#[test]
+fn plate_stack_restores_order_across_compound_pair_replacement() {
+    let mut world = fan_stack();
+    let vertices = vec![
+        Vec3::new(-0.5, -0.25, 0.),
+        Vec3::new(-0.5, 0.25, 0.),
+        Vec3::new(0.5, 0.25, 0.),
+        Vec3::new(0.5, -0.25, 0.),
+    ];
+    let plate = TriangleMesh::new(vertices, vec![[0, 2, 1], [0, 3, 2]]).unwrap();
+    world.body_mut(1).unwrap().mesh = Some(CollisionMesh::new(plate).unwrap());
+    let dt = 1. / 256.;
+    for _ in 0..14 {
+        world.step(dt).unwrap();
+    }
+    let mut restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+    let witnesses = |sim: &mut System| {
+        sim.contacts()
+            .unwrap()
+            .iter()
+            .map(|h| {
+                let p = h.contact.point_b;
+                (h.b, p.x, p.y)
+            })
+            .collect::<Vec<_>>()
+    };
+    let left = (1, -0.25, -0.125);
+    let right = (1, 0.25, -0.125);
+    let tip = (1, 0., 0.25);
+    for sim in [&mut world, &mut restored] {
+        sim.step(dt).unwrap();
+        assert_eq!(witnesses(sim), [left, right, left, tip]);
+        sim.step(dt).unwrap();
+        sim.step(dt).unwrap();
+        assert_eq!(
+            witnesses(sim),
+            [
+                right,
+                left,
+                (0, 0.5, -0.25),
+                (0, 0.5, -0.25),
+                (0, -0.5, -0.25),
+                (0, -0.5, -0.25),
+            ]
+        );
+        sim.step(dt).unwrap();
+    }
+    assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}

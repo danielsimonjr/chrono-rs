@@ -25,8 +25,8 @@ pub(crate) struct Sweep {
     pairs: Vec<(usize, usize)>,
     pub(crate) mesh_order: Vec<(usize, usize)>,
     pub(crate) dispatch_order: Vec<(usize, usize)>,
-    pub(crate) manifold_order: Vec<((usize, usize), u8)>,
-    trial_manifolds: Vec<((usize, usize), u8)>,
+    pub(crate) manifold_order: Vec<((usize, usize), u64)>,
+    trial_manifolds: Vec<((usize, usize), u64)>,
     trial_dispatch: Vec<(usize, usize)>,
     trial_order: Vec<(usize, usize)>,
     pub(crate) mesh_tree: Option<MeshTree>,
@@ -309,7 +309,8 @@ impl Sweep {
         &mut self,
         bodies: &[Body],
         hits: &mut [crate::physics::Hit],
-        children: &[u8],
+        children: &[u64],
+        previous: &std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>,
         active: &std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>,
     ) {
         use std::collections::{BTreeMap, BTreeSet};
@@ -333,37 +334,51 @@ impl Sweep {
         let mut stale: BTreeSet<_> = indices.keys().copied().collect();
         // Older MD01 checkpoints store only body-pair order. Expand
         // surviving pairs in that order before adding newly active pairs.
-        let proxies: BTreeSet<_> = if slots.is_empty() && !self.dispatch_order.is_empty() {
-            self.trial_order.iter().copied().collect()
-        } else {
-            BTreeSet::new()
-        };
-        let legacy = self.dispatch_order.iter().filter(|p| proxies.contains(p));
-        for &pair @ (a, b) in legacy.chain(&self.trial_order) {
-            let mut allocate = |id| {
-                let slot = (pair, id);
-                stale.remove(&slot);
-                indices.entry(slot).or_insert_with(|| {
-                    slots.push(slot);
-                    slots.len() - 1
-                });
-            };
-            if !(compound(a) || compound(b)) {
-                allocate(0);
-            } else if let Some(history) = active.get(&(a.min(b), a.max(b))) {
-                history.child_ids().for_each(allocate);
+        let proxies: BTreeSet<_> = self.trial_order.iter().copied().collect();
+        let legacy = self
+            .dispatch_order
+            .iter()
+            .filter(|p| self.manifold_order.is_empty() && proxies.contains(p));
+        let retired = self.dispatch_order.iter().filter(|p| !proxies.contains(p));
+        // Finish releasing each pair before dispatching the next one.
+        for &pair @ (a, b) in retired.chain(legacy).chain(&self.trial_order) {
+            if proxies.contains(&pair) {
+                let mut allocate = |id| {
+                    let slot = (pair, id);
+                    stale.remove(&slot);
+                    indices.entry(slot).or_insert_with(|| {
+                        slots.push(slot);
+                        slots.len() - 1
+                    });
+                };
+                if !(compound(a) || compound(b)) {
+                    allocate(0);
+                } else if let Some(history) = active.get(&(a.min(b), a.max(b))) {
+                    history.child_ids().for_each(allocate);
+                }
             }
-        }
-        // Compound vs triangle releases stale children in face ID order
-        // after allocation. Bullet fills each hole from the last slot.
-        for &pair in &self.dispatch_order {
-            for slot in stale.range((pair, 0)..=(pair, u8::MAX)) {
-                if let Some(i) = indices.remove(slot) {
+            // Compound pairs release stale slots in prior child-cache
+            // order. Against a single triangle, release in face ID order.
+            // Bullet fills each vacancy with the last global manifold.
+            let mut release = |slot| {
+                if let Some(i) = indices.remove(&slot) {
                     slots.swap_remove(i);
                     if let Some(&moved) = slots.get(i) {
                         indices.insert(moved, i);
                     }
                 }
+            };
+            if let Some(history) = previous.get(&(a.min(b), a.max(b))) {
+                if history.single.is_empty() {
+                    for id in history.child_ids() {
+                        if stale.remove(&(pair, id)) {
+                            release((pair, id));
+                        }
+                    }
+                }
+            }
+            for &slot in stale.range((pair, 0)..=(pair, u64::MAX)) {
+                release(slot);
             }
         }
         let mut seen = BTreeSet::new();

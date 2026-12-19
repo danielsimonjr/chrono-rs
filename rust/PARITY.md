@@ -398,10 +398,9 @@ shared solve against uninterrupted C++.
 | `--dual-split` | 726 | 5,799 | 391 |
 | `--dual-split-late` | 815 | 6,019 | 438 |
 
-The two movers stay more than 1.06 m apart in these tests. Scenes mixing meshes
-with primitives or larger compounds still use approximate order.
-Simultaneous removal and addition of pairs and edits to fixed bodies
-remain unverified by these drops.
+The two movers stay more than 1.06 m apart in these tests. The stack
+tests below cover direct impacts and the addition and removal of
+manifolds in the same step. These drops leave fixed geometry unchanged.
 
 ### Direct impact between two moving triangles
 
@@ -481,10 +480,14 @@ the three body states, ordered contacts and iteration counts. The
 orientation check uses unit quaternions within 1e−15 and bounds raw
 C++ norm drift separately at 1.25e−14.
 
-The scalar tree supports any number of movers in one- and two-face mesh
-scenes with at least three active bodies. The 2²⁴ work budget covers
-insertion descents and overlap traversal. The replays verify up to
-three movers. Larger moving groups remain unverified.
+The global tree runs in scalar `bb-contact` scenes with at least three
+bodies, including at least one mover. Every body must have a nonempty
+collision mesh and a nonzero collision mask. Face counts can differ.
+Mixed primitive and mesh scenes use approximate global order. The 2²⁴
+work budget covers face counts, insertion descents and overlap traversal.
+The moving-body replays exercise up to three movers and up to four faces
+per body. Larger groups and larger meshes have no equivalent trajectory
+comparison here.
 
 ### Impacts between two moving two-face plates
 
@@ -564,13 +567,73 @@ replays exercise six interleaved steps across both insertion orders.
 | `--interleaved` | 126 | 252 | 3 |
 | `--interleaved-spin` | 84 | 158 | 2 |
 
-The global order currently covers systems of one- and two-face
-meshes. Interleaving with larger compounds remains unverified.
+### Stack impacts on a four-face floor
+
+These C++ references split a 2.5 × 1.25 m floor into four triangles
+meeting at the center. Two 2 kg bodies start at heights of 3/32 and
+3/16 m and fall at initial speeds of 0.375 and 0.75 m/s under gravity.
+The middle body is an upward-facing triangle in `--fan-stack` or a
+1 × 0.5 m plate split into two upward-facing triangles in `--plate-stack`.
+The smaller top triangle faces down. The spin variants give the
+middle and top bodies angular velocities of +0.5 and −0.5 rad/s about Z.
+The crossing variants launch both at 1.375 m/s from x = −0.6875 m.
+
+Each row covers 1,024 C++ steps across both insertion orders and friction
+coefficients 0 and 0.5. An active step reports at least one contact.
+“Both” counts steps with contacts above and below the middle body,
+including contacts with zero impulse. “At limit” counts steps that
+use all 300 BB iterations.
+
+| Mode | Active steps | Both | Contacts | At limit |
+| --- | ---: | ---: | ---: | ---: |
+| `--fan-stack` | 735 | 206 | 1,803 | 48 |
+| `--fan-stack-spin` | 735 | 271 | 1,494 | 56 |
+| `--fan-stack-crossing` | 641 | 171 | 1,686 | 69 |
+| `--fan-stack-crossing-spin` | 775 | 335 | 1,703 | 88 |
+| `--plate-stack` | 827 | 293 | 2,060 | 66 |
+| `--plate-stack-spin` | 857 | 495 | 2,296 | 99 |
+| `--plate-stack-crossing` | 826 | 399 | 2,318 | 119 |
+| `--plate-stack-crossing-spin` | 872 | 538 | 2,430 | 127 |
+
+In the centered `--fan-stack` run, the floor reports five contacts
+at step 13. Two corners of the triangle each touch two faces. Step 14
+has no reported points, but all five manifolds, including the upper
+one, still occupy slots. The replay drivers restore checkpoints before
+zero-based steps 10, 14 and 100.
+
+The plate can occupy eight floor slots and two upper slots. At step 15
+of `--plate-stack`, inserting the floor first releases the eight floor
+slots before allocating the upper two. Inserting the top body first
+allocates the upper two first. Removing the floor slots then reverses
+the upper slots as the last manifold fills each gap. Across the four
+plate variants, 125 C++ steps interleave the two body pairs. In the
+frictionless top-first `--plate-stack-crossing-spin` run, step 181
+reports an upper contact, a floor contact, another upper contact and
+three more floor contacts.
+
+### Checkpoint order for larger meshes
+
+`MP04` stores the complete proxy pair order when any recorded pair
+includes a mesh with more than two faces. On restore, `m` moving and
+`f` fixed meshes can have at most `m × f + m × (m − 1) / 2` distinct
+pairs. The reader checks this bound with 64-bit arithmetic on both
+native and Wasm builds. `MP01` permits only the `m × f` moving–fixed
+pairs.
+
+`MD03` preserves the global sequence of allocated manifolds when any
+dispatched pair includes a mesh with more than two faces. Each slot
+has a 64-bit child ID. For two compound meshes this packs the two
+32-bit face indices in ascending body ID order. A nearby large mesh
+with no dispatched pair can therefore produce `MP04` alongside `MD02`.
+A native checkpoint test round-trips face 256 of a 257-face mesh and
+checks that replacing the mesh discards stale child slots.
 
 ### Reproducing the mesh replays
 
-The 63 replays cover 64,512 steps and 95,330 contacts. They compare the
-iteration count on every step.
+The 71 C++ reference modes cover 72,704 steps and 111,120 ordered
+contacts. Of those steps, 32,006 report contacts and 40,698 are empty.
+The solver uses 2,296,836 iterations in total and reaches 300 iterations
+on 5,845 steps. The replays compare iteration counts on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and no contact impulse.
@@ -579,8 +642,7 @@ The scalar compound path rebuilds the child trees on each query while preserving
 the order and witnesses of overlapping children across accepted steps.
 Skewed trees can exhaust the mesh work budget. The general compound path
 limits dispatched and retained pairs to 65,536 each per body pair.
-The direct
-double-precision query above remains available independently of scalar mode.
+The direct double-precision query above remains available independently of scalar mode.
 
 With a shared Chrono_core build using single-precision Bullet, run
 
@@ -591,17 +653,26 @@ bash src/tests/rust/mesh-drop.sh build out/drop
 rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-drop-native.rs -o out/drop/native
 (cd out/drop && ./native && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime)
 python3 src/tests/rust/mesh-drop.py out/drop
-bash src/tests/rust/mesh-drop.sh build out/seam --seam
-(cd out/seam && ../drop/native --seam && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --seam)
-python3 src/tests/rust/mesh-drop.py out/seam --seam
-bash src/tests/rust/mesh-drop.sh build out/square --square
-(cd out/square && ../drop/native --square && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --square)
-python3 src/tests/rust/mesh-drop.py out/square --square
-bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
-(cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
-python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in interleaved interleaved-spin mixed mixed-spin mixed-gravity mixed-gravity-spin mixed-late mixed-late-spin mixed-late-gravity mixed-late-gravity-spin plates plates-spin plates-offset plates-offset-spin trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
-    bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
+for mode in \
+    seam split-floor split-reversed square tilt fan offset-fan crossing plate-crossing double-fan tilted-fan \
+    fan-bodies fan-bodies-reversed \
+    fan-bodies-crossing fan-bodies-crossing-reversed \
+    wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed \
+    edge-crossing edge-envelope \
+    bare-floor bare-plate bare-envelope bare-crossing \
+    parallel-crossing shallow-crossing micro-crossing \
+    dual dual-late dual-split dual-split-late \
+    impact impact-spin impact-edge impact-edge-spin \
+    plates plates-spin plates-offset plates-offset-spin \
+    stack stack-spin stack-gravity stack-gravity-spin \
+    mixed mixed-spin mixed-gravity mixed-gravity-spin \
+    mixed-late mixed-late-spin mixed-late-gravity mixed-late-gravity-spin \
+    interleaved interleaved-spin \
+    fan-stack fan-stack-spin fan-stack-crossing fan-stack-crossing-spin \
+    plate-stack plate-stack-spin plate-stack-crossing plate-stack-crossing-spin \
+    trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin; do
+    mkdir -p "out/$mode"
+    out/drop/mesh-drop "--$mode" > "out/$mode/drop.csv"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"
 done

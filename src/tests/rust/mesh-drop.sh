@@ -46,6 +46,11 @@
 # start the upper triangle at Z=0.5 m so the lower pair collides first.
 # --interleaved and --interleaved-spin launch both triangles at 5 m/s along X
 # under gravity. They cross a floor seam as the upper triangle hits the middle one.
+# --fan-stack and --fan-stack-spin drop the two triangles onto a four-face fan.
+# --fan-stack-crossing and --fan-stack-crossing-spin start them at X=-0.6875 m
+# with a horizontal velocity of 1.375 m/s.
+# --plate-stack, --plate-stack-spin, --plate-stack-crossing and --plate-stack-crossing-spin
+# repeat those cases with a two-face plate between the floor and upper triangle.
 # --trio and --trio-spin release the stationary base of the zero-gravity stack.
 # --trio-late and --trio-late-spin raise the top triangle by 1/32 m.
 # --trio-floor and --trio-floor-spin drop all three onto a larger fixed triangle.
@@ -59,8 +64,9 @@
 # hit with zero-based moving and floor indices, independent of insertion order.
 # The --impact and --plates variants record lower and upper states and prefix
 # hits with their indices 0,1. Points and normals always run from lower to upper.
-# The --stack, --mixed and --interleaved variants record middle and top states and prefix
-# hits with 0,1 for floor to middle or 1,2 for middle to top in either insertion order.
+# The --stack, --mixed, --interleaved, --fan-stack and --plate-stack variants
+# record middle and top states. Hit indices are 0,1 for floor to middle or 1,2
+# for middle to top.
 # Trio runs record all three moving states from bottom to top. Hit IDs count
 # from the lowest triangle, including the fixed floor when present.
 set -euo pipefail
@@ -78,6 +84,8 @@ modes+='|stack|stack-spin|stack-gravity|stack-gravity-spin'
 modes+='|mixed|mixed-spin|mixed-gravity|mixed-gravity-spin'
 modes+='|mixed-late|mixed-late-spin|mixed-late-gravity|mixed-late-gravity-spin'
 modes+='|interleaved|interleaved-spin'
+modes+='|fan-stack|fan-stack-spin|fan-stack-crossing|fan-stack-crossing-spin'
+modes+='|plate-stack|plate-stack-spin|plate-stack-crossing|plate-stack-crossing-spin'
 modes+='|trio|trio-spin|trio-late|trio-late-spin|trio-floor|trio-floor-spin'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
     echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
@@ -211,9 +219,14 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool trio_floor = mode == "--trio-floor" || mode == "--trio-floor-spin";
     const bool trio = trio_floor || trio_late || mode == "--trio" || mode == "--trio-spin";
     const bool interleaved = mode == "--interleaved" || mode == "--interleaved-spin";
+    const bool plate_stack_crossing = mode == "--plate-stack-crossing" || mode == "--plate-stack-crossing-spin";
+    const bool plate_stack = plate_stack_crossing || mode == "--plate-stack" || mode == "--plate-stack-spin";
+    const bool fan_stack_crossing =
+        plate_stack_crossing || mode == "--fan-stack-crossing" || mode == "--fan-stack-crossing-spin";
+    const bool fan_stack = plate_stack || fan_stack_crossing || mode == "--fan-stack" || mode == "--fan-stack-spin";
     const bool late_gravity = interleaved || mode == "--mixed-late-gravity" || mode == "--mixed-late-gravity-spin";
     const bool mixed_late = late_gravity || mode == "--mixed-late" || mode == "--mixed-late-spin";
-    const bool mixed_gravity = late_gravity || mode == "--mixed-gravity" || mode == "--mixed-gravity-spin";
+    const bool mixed_gravity = fan_stack || late_gravity || mode == "--mixed-gravity" || mode == "--mixed-gravity-spin";
     const bool mixed = mixed_late || mixed_gravity || mode == "--mixed" || mode == "--mixed-spin";
     const bool stack_gravity =
         trio_floor || mixed_gravity || mode == "--stack-gravity" || mode == "--stack-gravity-spin";
@@ -224,6 +237,8 @@ void run(double friction, bool reverse, std::string_view mode) {
                       mode == "--mixed-spin" || mode == "--mixed-gravity-spin" ||
                       mode == "--mixed-late-spin" || mode == "--mixed-late-gravity-spin" ||
                       mode == "--interleaved-spin" ||
+                      mode == "--fan-stack-spin" || mode == "--fan-stack-crossing-spin" ||
+                      mode == "--plate-stack-spin" || mode == "--plate-stack-crossing-spin" ||
                       mode == "--trio-spin" || mode == "--trio-late-spin" || mode == "--trio-floor-spin";
     const bool seam = !mode.empty() && !dual && !impact && !stack;
     const bool crossing = crossing_plate || crossing_fan || mode == "--crossing";
@@ -251,7 +266,12 @@ void run(double friction, bool reverse, std::string_view mode) {
             ground->GetCoordsVertices() = {{-2, 0, 0}, {1.5, -2, 0}, {1.5, 2, 0}, {2, 0, 0}};
         else
             ground->GetCoordsVertices() = {{-1.25, -0.625, 0}, {1.25, -0.625, 0}, {-1.25, 0.625, 0}, {1.25, 0.625, 0}};
-        ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+        if (fan_stack) {
+            ground->GetCoordsVertices().push_back({0, 0, 0});
+            ground->GetIndicesVertices() = {{0, 1, 4}, {1, 3, 4}, {3, 2, 4}, {2, 0, 4}};
+        } else {
+            ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
+        }
     } else if (stack) {
         ground->AddTriangle({-1, -0.5, 0}, {1, -0.5, 0}, {0, 1, 0});
     } else if (plates) {
@@ -334,13 +354,22 @@ void run(double friction, bool reverse, std::string_view mode) {
             lower.push_back(mesh_body(material, true, second, envelope, 1. / 32.));
     }
     Bodies upper;
+    size_t middle_faces = 0;
     if (stack) {
         auto middle = std::make_shared<ChTriangleMeshConnected>();
-        middle->AddTriangle({-0.5, -0.25, 0}, {0.5, -0.25, 0}, {0, 0.5, 0});
-        const double vx = interleaved ? 5. : 0.;
+        if (plate_stack) {
+            // The middle plate must face upward to support the smaller triangle.
+            middle->GetCoordsVertices() = {{-0.5, -0.25, 0}, {-0.5, 0.25, 0}, {0.5, 0.25, 0}, {0.5, -0.25, 0}};
+            middle->GetIndicesVertices() = {{0, 2, 1}, {0, 3, 2}};
+        } else {
+            middle->AddTriangle({-0.5, -0.25, 0}, {0.5, -0.25, 0}, {0, 0.5, 0});
+        }
+        middle_faces = middle->GetIndicesVertices().size();
+        const double x = fan_stack_crossing ? -0.6875 : 0.;
+        const double vx = fan_stack_crossing ? 1.375 : (interleaved ? 5. : 0.);
         const double top_z = mixed_late ? 0.5 : (trio_late ? 0.21875 : 0.1875);
-        upper.push_back(make_mover(middle, {0, 0, 0.09375}, {vx, 0, -0.375}));
-        upper.push_back(make_mover(plate, {0, 0, top_z}, {vx, 0, -0.75}));
+        upper.push_back(make_mover(middle, {x, 0, 0.09375}, {vx, 0, -0.375}));
+        upper.push_back(make_mover(plate, {x, 0, top_z}, {vx, 0, -0.75}));
         if (spin) {
             upper[0]->SetAngVelParent({0, 0, 0.5});
             upper[1]->SetAngVelParent({0, 0, -0.5});
@@ -394,9 +423,10 @@ void run(double friction, bool reverse, std::string_view mode) {
     Bodies movers = upper;
     if (impact || (trio && !trio_floor))
         movers.insert(movers.begin(), lower.front());
-    // In a stack every pair above the base consists of two single triangles.
-    const auto face_pairs = stack ? floor_faces + upper.size() - 1
-                                  : floor_faces * plate->GetIndicesVertices().size() * upper.size();
+    // Count adjacent face pairs, including the extra support under a three-body drop.
+    const auto top_faces = plate->GetIndicesVertices().size();
+    const auto face_pairs = stack ? (floor_faces + top_faces) * middle_faces + (trio_floor ? 1 : 0)
+                                  : floor_faces * top_faces * upper.size();
     int contacts = 0, at_limit = 0;
     std::vector<V> velocity(movers.size());
     for (int step = 0; step < 256; ++step) {
@@ -472,6 +502,10 @@ int main(int argc, char** argv) {
         mode != "--mixed-late" && mode != "--mixed-late-spin" &&
         mode != "--mixed-late-gravity" && mode != "--mixed-late-gravity-spin" &&
         mode != "--interleaved" && mode != "--interleaved-spin" &&
+        mode != "--fan-stack" && mode != "--fan-stack-spin" &&
+        mode != "--fan-stack-crossing" && mode != "--fan-stack-crossing-spin" &&
+        mode != "--plate-stack" && mode != "--plate-stack-spin" &&
+        mode != "--plate-stack-crossing" && mode != "--plate-stack-crossing-spin" &&
         mode != "--trio" && mode != "--trio-spin" && mode != "--trio-late" && mode != "--trio-late-spin" &&
         mode != "--trio-floor" && mode != "--trio-floor-spin" &&
         mode != "--dual" && mode != "--dual-late" && mode != "--dual-split" && mode != "--dual-split-late" &&

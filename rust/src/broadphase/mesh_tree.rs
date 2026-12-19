@@ -1,4 +1,4 @@
-//! Incremental scalar broadphase for one- and two-face mesh bodies.
+//! Incremental scalar broadphase for mesh bodies.
 //! The sweep still decides which narrow phases to run.
 use super::{Aabb, Body, Vec3};
 
@@ -75,12 +75,9 @@ impl MeshTree {
     pub(super) fn supports(bodies: &[Body]) -> bool {
         bodies.len() >= 3
             && bodies.iter().any(|b| !b.fixed)
-            && bodies.iter().all(|b| {
-                b.mask != 0
-                    && b.mesh
-                        .as_ref()
-                        .is_some_and(|m| matches!(m.faces().len(), 1 | 2))
-            })
+            && bodies
+                .iter()
+                .all(|b| b.mask != 0 && b.mesh.as_ref().is_some_and(|m| !m.faces().is_empty()))
     }
 
     fn bounds(b: &Body) -> Option<Aabb> {
@@ -174,6 +171,10 @@ impl MeshTree {
     ) -> Option<Self> {
         let n = bodies.len();
         let mut budget = 1usize << 24;
+        // Charge each referenced face, even when bodies share a mesh.
+        for b in bodies {
+            budget = budget.checked_sub(b.mesh.as_ref()?.faces().len())?;
+        }
         let mut tree = if let Some(old) = prior.filter(|t| t.compatible(bodies)) {
             old.clone()
         } else {
@@ -253,6 +254,10 @@ impl MeshTree {
             intersects(tree.nodes[m].bounds, tree.nodes[f].bounds)
                 && Self::allowed(&bodies[m], &bodies[f])
         };
+        // Initial proxies collide as they are inserted, before later leaves exist.
+        if prior.is_none() {
+            order.sort_by_key(|&(a, b)| a.max(b));
+        }
         if changed {
             // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
             // cache on updates. A separated pair retains its slot until the
