@@ -56,7 +56,7 @@ impl ContactCompliance {
             self.damping,
         ]
         .into_iter()
-        .all(|x| nonnegative(x) && (x as f32).is_finite() && (x == 0. || x as f32 > 0.))
+        .all(super::valid_nsc_coefficient)
     }
 
     pub(crate) fn combine(self, other: Self) -> Option<Self> {

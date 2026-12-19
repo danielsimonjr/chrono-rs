@@ -103,7 +103,7 @@ pub fn solve(
         return Err(SolveError::InvalidSettings);
     }
     let count = constraints.len().saturating_sub(joint_rows) / 3;
-    solve_with(
+    solve_with::<false>(
         inverse_mass,
         free_velocity,
         constraints,
@@ -130,7 +130,7 @@ pub fn solve_pairs(
     {
         return Err(SolveError::InvalidSettings);
     }
-    solve_with(
+    solve_with::<false>(
         inverse_mass,
         free_velocity,
         constraints,
@@ -144,6 +144,8 @@ pub fn solve_pairs(
 /// Each `[sliding, rolling, spinning]` contact starts with N,U,V. A nonzero
 /// rolling or spinning coefficient (in metres) adds three angular rows in
 /// spin, roll-U, roll-V order. Each zero coefficient disables its own torque.
+/// The normal lower bound is minus the cohesive impulse. The scalar step
+/// clamps at that limit. Only sliding uses the shifted normal load.
 pub(crate) fn solve_resistance(
     inverse_mass: &[f64],
     free_velocity: &[f64],
@@ -153,7 +155,7 @@ pub(crate) fn solve_resistance(
     tolerance: f64,
     max_iterations: usize,
 ) -> Result<Solution, SolveError> {
-    solve_with(
+    solve_with::<true>(
         inverse_mass,
         free_velocity,
         constraints,
@@ -172,7 +174,7 @@ fn width([_, roll, spin]: [f64; 3]) -> usize {
     }
 }
 
-fn solve_with(
+fn solve_with<const COHESIVE: bool>(
     inverse_mass: &[f64],
     free_velocity: &[f64],
     constraints: &mut [Constraint],
@@ -197,8 +199,12 @@ fn solve_with(
             return Err(SolveError::InvalidSettings);
         }
         for (i, c) in constraints[offset..offset + count].iter().enumerate() {
-            let lower = if i == 0 { 0.0 } else { f64::NEG_INFINITY };
-            if c.lower != lower || c.upper != f64::INFINITY {
+            let valid_lower = if i == 0 {
+                c.lower == 0. || (COHESIVE && c.lower.is_finite() && c.lower < 0.)
+            } else {
+                c.lower == f64::NEG_INFINITY
+            };
+            if !valid_lower || c.upper != f64::INFINITY {
                 return Err(SolveError::InvalidConstraint(offset + i));
             }
         }
@@ -229,10 +235,11 @@ fn solve_with(
                 &mut group[1..3],
                 inverse_mass,
                 &mut velocity,
-                finite(slide * normal)?,
+                finite(slide * finite(normal - c[0].lower)?)?,
             )?;
             if group.len() == 6 {
-                let (next, _) = spin_step(&c[3], group[3], &velocity, finite(spin * normal)?)?;
+                let (next, _) =
+                    spin_step(&c[3], group[3], &velocity, finite(spin * normal.max(0.))?)?;
                 c[3].increment(&mut velocity, inverse_mass, next - group[3].1)?;
                 group[3].1 = next;
                 apply_disk(
@@ -240,7 +247,7 @@ fn solve_with(
                     &mut group[4..],
                     inverse_mass,
                     &mut velocity,
-                    finite(roll * normal)?,
+                    finite(roll * normal.max(0.))?,
                 )?;
             }
             start = end;
@@ -262,11 +269,17 @@ fn solve_with(
             let (diagonal, normal) = group[0];
             let residual = c[0].residual(&velocity, normal)?;
             max_violation = max_violation.max(c[0].violation(residual, diagonal, normal));
-            let (_, violation) = tangent_step(&c[1..3], &group[1..3], &velocity, slide * normal)?;
+            let (_, violation) = tangent_step(
+                &c[1..3],
+                &group[1..3],
+                &velocity,
+                slide * (normal - c[0].lower),
+            )?;
             max_violation = max_violation.max(violation);
             if group.len() == 6 {
-                let (_, twist) = spin_step(&c[3], group[3], &velocity, spin * normal)?;
-                let (_, rolling) = tangent_step(&c[4..], &group[4..], &velocity, roll * normal)?;
+                let (_, twist) = spin_step(&c[3], group[3], &velocity, spin * normal.max(0.))?;
+                let (_, rolling) =
+                    tangent_step(&c[4..], &group[4..], &velocity, roll * normal.max(0.))?;
                 max_violation = max_violation.max(twist).max(rolling);
             }
             start = end;
@@ -543,5 +556,56 @@ mod tests {
         rows[3] = Constraint::unilateral(vec![(3, 1.)], 0.);
         assert_eq!(run(&mut rows, [1.; 3]), SolveError::InvalidConstraint(3));
         assert_eq!(rows[0].lambda, 7.);
+    }
+
+    #[test]
+    fn cohesive_disk_clamps_tension_but_only_compression_resists_rotation() {
+        let mut rows = angular_contact();
+        rows[0] = Constraint::bounded(vec![(0, 1.)], 0., -0.25, f64::INFINITY);
+        for (speed, normal, shear, angular) in [
+            (0.5, -0.25, 0., 0.),
+            (0.125, -0.125, -0.0625, 0.),
+            (0., 0., -0.125, 0.),
+            (-0.25, 0.25, -0.25, -0.25),
+        ] {
+            let result = solve_resistance(
+                &[1.; 6],
+                &[speed, 2., 0., 2., 2., 0.],
+                &mut rows,
+                0,
+                &[[0.5, 1., 1.]],
+                1e-10,
+                100,
+            )
+            .unwrap();
+            assert!(result.converged);
+            assert_eq!(rows[0].lambda, normal);
+            assert_eq!(rows[1].lambda, shear);
+            assert_eq!(rows[3].lambda, angular);
+            assert_eq!(rows[4].lambda, angular);
+        }
+    }
+
+    #[test]
+    fn cohesive_lower_bounds_are_internal_only() {
+        let mut rows = contact();
+        rows[0] = Constraint::bounded(vec![(0, 1.)], 0., -0.25, f64::INFINITY);
+        let expected = SolveError::InvalidConstraint(0);
+        assert_eq!(
+            solve(&[1.; 3], &[0.; 3], &mut rows, 0, 0., 1e-10, 10).unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            solve_pairs(&[1.; 3], &[0.; 3], &mut rows, 0, &[0.], 1e-10, 10).unwrap_err(),
+            expected
+        );
+        for lower in [f64::NEG_INFINITY, 0.1, f64::NAN] {
+            rows[0] = Constraint::bounded(vec![(0, 1.)], 0., lower, f64::INFINITY);
+            assert_eq!(
+                solve_resistance(&[1.; 3], &[0.; 3], &mut rows, 0, &[[0.; 3]], 1e-10, 10)
+                    .unwrap_err(),
+                expected
+            );
+        }
     }
 }

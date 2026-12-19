@@ -248,6 +248,7 @@ impl Body {
             || self.resistance.rolling != 0.
             || self.resistance.spinning != 0.
             || self.compliance != ContactCompliance::default()
+            || self.cohesion_impulse != 0.
     }
 
     fn write_contact(&self, w: &mut Writer) -> Option<()> {
@@ -281,7 +282,10 @@ impl Body {
         for (bit, &value) in values.iter().enumerate() {
             mask |= u8::from(value != 0.) << bit;
         }
-        w.u8(flags | (u8::from(mask != 0) << 6))?;
+        // Bit 7 appends the cohesion impulse after any compliance values.
+        flags |= u8::from(mask != 0) << 6;
+        flags |= u8::from(self.cohesion_impulse != 0.) << 7;
+        w.u8(flags)?;
         for value in fields.into_iter().flatten() {
             w.f64(value)?;
         }
@@ -291,6 +295,9 @@ impl Body {
                 w.f64(value)?;
             }
         }
+        if self.cohesion_impulse != 0. {
+            w.f64(self.cohesion_impulse)?;
+        }
         Some(())
     }
 
@@ -298,9 +305,6 @@ impl Body {
         self.family = r.u8()?;
         self.mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
         let flags = r.u8()?;
-        if flags > 0x7f {
-            return None;
-        }
         let m = &mut self.material;
         let fields = [
             &mut m.friction,
@@ -344,6 +348,14 @@ impl Body {
                         return None;
                     }
                 }
+            }
+        }
+        if flags & 0x80 != 0 {
+            self.cohesion_impulse = r.f64()?;
+            // Zero is encoded by omission. Body validation also checks
+            // that a positive impulse remains positive and finite as f32.
+            if self.cohesion_impulse <= 0. {
+                return None;
             }
         }
         self.validate().ok()?;
@@ -1463,6 +1475,68 @@ mod tests {
             archive(16, &[f64::INFINITY]),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn cohesion_follows_compliance_without_changing_default_records() {
+        let mut system = System::from_checkpoint(&legacy_bodies(2).finish()).unwrap();
+        system.bodies[1].material.friction = Some(0.);
+        system.bodies[1].resistance.rolling = 0.02;
+        system.bodies[1].compliance.normal = 1e-6;
+        for mode in [None, Some(MATERIAL)] {
+            system.nsc = mode;
+            let original = system.checkpoint().unwrap();
+            system.bodies[0].cohesion_impulse = 0.0123456789;
+            system.bodies[1].cohesion_impulse = 0.25;
+            let bytes = system.checkpoint().unwrap();
+            // One new body ID/family/mask/flags header plus two doubles.
+            assert_eq!(bytes.len(), original.len() + 8 + 16);
+            let restored = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.bodies[0].cohesion_impulse, 0.0123456789);
+            assert_eq!(restored.bodies[1].cohesion_impulse, 0.25);
+            assert_eq!(restored.bodies[1].compliance.normal, 1e-6);
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            for body in &mut system.bodies {
+                body.cohesion_impulse = 0.;
+            }
+            assert_eq!(system.checkpoint().unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn cohesion_records_require_positive_finite_single_precision_values() {
+        let archive = |impulse: f64| {
+            let mut w = legacy_bodies(1);
+            for byte in BODY_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.usize(0).unwrap();
+            for byte in [0, 0xff, 0xff, 0x80] {
+                w.u8(byte).unwrap();
+            }
+            for byte in impulse.to_le_bytes() {
+                w.u8(byte).unwrap();
+            }
+            w.finish()
+        };
+        for value in [f64::from(f32::from_bits(1)), f64::from(f32::MAX)] {
+            let bytes = archive(value);
+            let system = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(system.bodies[0].cohesion_impulse, value);
+            assert_eq!(system.checkpoint().unwrap(), bytes);
+        }
+        for value in [
+            0.,
+            -0.,
+            -1.,
+            f64::NAN,
+            f64::INFINITY,
+            f64::MIN_POSITIVE,
+            f64::MAX,
+        ] {
+            assert!(System::from_checkpoint(&archive(value)).is_none());
         }
     }
 

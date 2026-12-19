@@ -45,6 +45,10 @@ fn nonnegative(value: f64) -> bool {
     value.is_finite() && value >= 0.0
 }
 
+pub(crate) fn valid_nsc_coefficient(x: f64) -> bool {
+    nonnegative(x) && (x as f32).is_finite() && (x == 0. || x as f32 > 0.)
+}
+
 #[derive(Clone, Debug)]
 pub struct Body {
     mass: f64,
@@ -76,6 +80,9 @@ pub struct Body {
     pub resistance: ContactResistance,
     /// Optional deformation of non-smooth contacts. Zero is rigid.
     pub compliance: ContactCompliance,
+    /// Cohesion per detected NSC contact in N s. For a given tensile
+    /// force, multiply by the step duration. The smaller surface value wins.
+    pub cohesion_impulse: f64,
     /// Elastic constants used by the Hertz smooth contact law.
     pub hertz_material: HertzMaterial,
     /// Prescribed smooth contact coefficients and adhesion parameters.
@@ -111,6 +118,7 @@ impl Body {
             material: Material::default(),
             resistance: ContactResistance::default(),
             compliance: ContactCompliance::default(),
+            cohesion_impulse: 0.,
             hertz_material: HertzMaterial::default(),
             smc_material: SmcMaterial::default(),
             family: 0,
@@ -215,6 +223,7 @@ impl Body {
             && self.material.valid()
             && self.resistance.valid()
             && self.compliance.valid()
+            && valid_nsc_coefficient(self.cohesion_impulse)
             && self.hertz_material.valid()
             && self.smc_material.valid()
             && nonnegative(self.radius)

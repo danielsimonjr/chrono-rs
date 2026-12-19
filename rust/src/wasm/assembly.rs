@@ -551,6 +551,29 @@ pub extern "C" fn contact_compliance(id: usize) -> usize {
     })
 }
 
+#[no_mangle]
+pub extern "C" fn set_cohesion_impulse(id: usize, value: f64) -> bool {
+    if !crate::physics::valid_nsc_coefficient(value) {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.cohesion_impulse = value;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cohesion_impulse(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        world
+            .body(id)
+            .map_or(f64::NAN, |body| body.cohesion_impulse)
+    })
+}
+
 // Each unset coefficient inherits the current global setting, including
 // after switching between the smooth and non-smooth contact laws.
 #[no_mangle]

@@ -64,8 +64,12 @@ impl Bb {
                 return Err(SolveError::InvalidSettings);
             }
             for (i, c) in constraints[offset..offset + size].iter().enumerate() {
-                let lower = if i == 0 { 0. } else { f64::NEG_INFINITY };
-                if c.lower != lower || c.upper != f64::INFINITY {
+                let valid_lower = if i == 0 {
+                    c.lower.is_finite() && c.lower <= 0.
+                } else {
+                    c.lower == f64::NEG_INFINITY
+                };
+                if !valid_lower || c.upper != f64::INFINITY {
                     return Err(SolveError::InvalidConstraint(offset + i));
                 }
             }
@@ -103,7 +107,9 @@ impl Bb {
         let (diagonal, mut lambda): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
         let project_contacts = |values: &mut [f64]| {
             if !friction.is_empty() {
-                super::cone::project(&mut values[joint_rows..], friction)?;
+                super::cone::project(&mut values[joint_rows..], friction, |offset| {
+                    -constraints[joint_rows + offset].lower
+                })?;
             }
             Ok::<_, SolveError>(())
         };
@@ -132,13 +138,21 @@ impl Bb {
         let mut objective = 0.0;
         let metric = |i: usize| if self.precondition { diagonal[i] } else { 1.0 };
         let coupled = !friction.is_empty();
+        // Subtraction at a shifted cone tip is sensitive to rounding.
+        // Preserve the existing matrix-product path on noncohesive
+        // trajectories, including contacts at the rolling limit.
+        let cohesive = constraints[joint_rows..]
+            .iter()
+            .any(|c| c.lower.is_finite() && c.lower < 0.);
         let mut initial_norm = 1.0;
         loop {
             let mut violation = 0.0_f64;
-            for (i, c) in constraints.iter().enumerate() {
-                gradient[i] = c.residual(&velocity, lambda[i])?;
-                if !coupled {
-                    violation = violation.max(c.violation(gradient[i], diagonal[i], lambda[i]));
+            if !cohesive || iterations == 0 {
+                for (i, c) in constraints.iter().enumerate() {
+                    gradient[i] = c.residual(&velocity, lambda[i])?;
+                    if !coupled {
+                        violation = violation.max(c.violation(gradient[i], diagonal[i], lambda[i]));
+                    }
                 }
             }
             if coupled {
@@ -227,6 +241,9 @@ impl Bb {
             velocity.copy_from_slice(free_velocity);
             for (i, c) in constraints.iter().enumerate() {
                 let trial = finite(lambda[i] + step * direction[i])?;
+                if cohesive {
+                    direction[i] = trial - lambda[i];
+                }
                 // Contact endpoints were already projected as a block.
                 lambda[i] = if i < joint_rows {
                     c.project(trial)
@@ -234,6 +251,24 @@ impl Bb {
                     trial
                 };
                 c.increment(&mut velocity, inverse_mass, lambda[i])?;
+            }
+            if cohesive {
+                // ChSolverBB differences the accepted iterates and their
+                // gradients. Applying the Schur matrix to the direction
+                // instead can choose a different branch at the cone tip.
+                d_metric_d = 0.;
+                curvature = 0.;
+                y_inverse_metric_y = 0.;
+                for (i, c) in constraints.iter().enumerate() {
+                    let next = c.residual(&velocity, lambda[i])?;
+                    let y = finite(next - gradient[i])?;
+                    gradient[i] = next;
+                    let s = direction[i];
+                    d_metric_d += s * s;
+                    curvature += s * y;
+                    y_inverse_metric_y += y * y;
+                }
+                finite(curvature)?;
             }
             alpha = if iterations % 2 == 0 {
                 if curvature > 0.0 {
@@ -423,5 +458,29 @@ mod tests {
             .solve_contacts(&[1.; 6], &[f64::MAX; 6], &mut rows, 0, &[[0., 0., 1.]])
             .is_err());
         assert_eq!(rows[2].lambda, 7.);
+    }
+
+    #[test]
+    fn cohesion_in_contact_suffix_supports_tension_and_shear() {
+        let mut rows = [
+            Constraint::bilateral(vec![(0, 1.)], 0.),
+            Constraint::bounded(vec![(1, 1.)], 0., -0.25, f64::INFINITY),
+            Constraint::bilateral(vec![(2, 1.)], 0.),
+            Constraint::bilateral(vec![(3, 1.)], 0.),
+        ];
+        // Unit inverse mass makes the full BB step a projection of -v.
+        // The shifted normal is 0.125 and the tangent magnitude is 0.25.
+        let solution = Bb::default()
+            .solve_contacts(
+                &[1.; 4],
+                &[1., 0.125, -0.25, 0.],
+                &mut rows,
+                1,
+                &[[0.5, 0., 0.]],
+            )
+            .unwrap();
+        assert!((rows[1].lambda + 0.05).abs() < 1e-9, "{solution:?}");
+        assert!((rows[2].lambda - 0.1).abs() < 1e-9);
+        assert!(solution.velocity[0].abs() < 1e-9);
     }
 }

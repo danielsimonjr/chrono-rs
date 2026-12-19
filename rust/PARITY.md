@@ -154,7 +154,7 @@ In a 100-step sticking test, oblique gravity and an external torque simultaneous
 
 A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. Both implementations exhausted the iteration budget on 94 steps. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
 
-Open work includes implicit stiff contact, NSC cohesion and broader full-system comparisons.
+Open work includes implicit stiff contact, positive collision envelopes and broader full-system comparisons.
 
 ### Rebound and penetration recovery
 
@@ -167,3 +167,11 @@ The 252 trials include 84 rebounds, 120 uncapped corrections, 36 capped correcti
 Run `bash src/tests/rust/nsc-compliance.sh build out/compliance dist-runtime`. This compares 410 steps across 12 cases, including settlement, sliding, angular compliance, rigid normal contact and bounce. The reference checks the actual C++ constraint coefficients. In both implementations a 20 N load compressed a surface pair with combined compliance 1/16384 m/N by 1.220703125 mm. The native `compliance.rs` regression also compares 500 steps of both solvers with an independent implicit spring and damper calculation.
 
 With unmodified Bullet witnesses, peak settlement differences were below 1.23 × 10⁻⁸ m and 0.000814 N. With a diagnostic callback supplying precise sphere contact points the differences fell below 1.68 × 10⁻¹⁶ m and 1.11 × 10⁻¹¹ N. Both implementations converged in the reference cases. The sliding case required two iterations in C++ and five in Wasm. A separate sliding trial at velocity (0.5, −0.375, 0) m/s narrowly exceeded the C++ relative tolerance after 300 iterations despite close force agreement.
+
+### NSC cohesion
+
+Run `bash src/tests/rust/nsc-cohesion.sh build out/cohesion dist-runtime`. This probes 36 projected impulses directly in C++ and compares a sphere separating from a box at different timesteps. Chrono passes the material cohesion directly into the impulse projection. Both systems produce −0.125 N s for a 2 kg sphere separating at 0.0625 m/s with a 0.25 N s cohesion setting and no initial slip or angular resistance. At 1 ms that is −125 N, and at 20 ms it is −6.25 N.
+
+Of 158 shared trials, 115 converged in both implementations. The maximum normal impulse difference in those trials was below 1.15 × 10⁻⁸ N s. Both exhausted the iteration limit in 42 other trials. At the cone tip with tangential and separating speeds of 0.25 m/s, Bullet and Wasm differed by less than 1.47 × 10⁻¹³ N s but only Wasm met the relative tolerance. With exact contact points the C++ test also converged in 11 iterations. The coupled solver uses differences of successive gradients for cohesive systems and preserves the existing spectral calculation when cohesion is absent.
+
+Eight additional C++ gap probes illustrate the effect of Bullet's collision envelope. A positive envelope can sustain attraction across a small gap. Rust currently requires a detected contact and does not reproduce this envelope.

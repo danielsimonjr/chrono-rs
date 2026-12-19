@@ -1,31 +1,36 @@
 //! NSC impulse projections from ChConstraintContactNormal::Project and
-//! ChConstraintRollingNormal::Project, without cohesion. Unlike the disk
+//! ChConstraintRollingNormal::Project. Unlike the disk
 //! solver, these projections can change the normal impulse.
 use super::{finite, SolveError};
 
 const ORIGIN: f64 = 1e-14;
 
-fn slide([n, u, v]: &mut [f64; 3], mu: f64) -> Result<(), SolveError> {
+fn slide([n, u, v]: &mut [f64; 3], mu: f64, cohesion: f64) -> Result<(), SolveError> {
+    // ChConstraintContactNormal tests the shifted normal, but stores the
+    // physical impulse. The polar branch drops the bond, resetting N to
+    // zero rather than saturating at the tensile limit.
+    let shifted = finite(*n + cohesion)?;
     if mu == 0. {
         *u = 0.;
         *v = 0.;
-        if *n < 0. {
+        if shifted < 0. {
             *n = 0.;
         }
         return Ok(());
     }
 
     let mu2 = finite(mu * mu)?;
-    let n2 = finite(*n * *n)?;
+    let n2 = finite(shifted * shifted)?;
     let t2 = finite(*v * *v + *u * *u)?;
     // Order and strict inequalities matter, including for negative normal
     // guesses when the friction coefficient exceeds one.
-    if (*n <= 0. && t2 < n2 / mu2) || n.abs() < ORIGIN {
+    if (shifted <= 0. && t2 < n2 / mu2) || shifted.abs() < ORIGIN {
         [*n, *u, *v] = [0.; 3];
     } else if t2 >= n2 * mu2 {
         let t = t2.sqrt();
-        *n = finite((t * mu + *n) / (mu2 + 1.))?;
-        let scale = finite(*n * mu / t)?;
+        let projected = finite((t * mu + shifted) / (mu2 + 1.))?;
+        let scale = finite(projected * mu / t)?;
+        *n = finite(projected - cohesion)?;
         *u = finite(*u * scale)?;
         *v = finite(*v * scale)?;
     }
@@ -77,7 +82,12 @@ fn angular(
 
 /// Project contact rows only, ordered N,U,V then optional spin,roll-U,roll-V.
 /// Coefficients are sliding, rolling and spinning in that order.
-pub(super) fn project(mut impulses: &mut [f64], friction: &[[f64; 3]]) -> Result<(), SolveError> {
+/// The callback returns the cohesion impulse at a normal row offset.
+pub(super) fn project(
+    mut impulses: &mut [f64],
+    friction: &[[f64; 3]],
+    cohesion: impl Fn(usize) -> f64,
+) -> Result<(), SolveError> {
     let mut expected = 0;
     for &[slide, roll, spin] in friction {
         if !slide.is_finite()
@@ -99,10 +109,14 @@ pub(super) fn project(mut impulses: &mut [f64], friction: &[[f64; 3]]) -> Result
     }
 
     for &[mu, roll, spin] in friction {
+        let shift = cohesion(expected - impulses.len());
+        if !shift.is_finite() || shift < 0. {
+            return Err(SolveError::InvalidSettings);
+        }
         let (force, rest) = impulses
             .split_first_chunk_mut()
             .ok_or(SolveError::InvalidSettings)?;
-        slide(force, mu)?;
+        slide(force, mu, shift)?;
         impulses = rest;
         if roll > 0. || spin > 0. {
             let (torque, rest) = impulses.split_at_mut(3);
@@ -120,6 +134,44 @@ pub(super) fn project(mut impulses: &mut [f64], friction: &[[f64; 3]]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn project(x: &mut [f64], friction: &[[f64; 3]]) -> Result<(), SolveError> {
+        super::project(x, friction, |_| 0.)
+    }
+
+    #[test]
+    fn cohesion_axis_cutoff_is_strict_and_resets_overload() {
+        for (trial, expected) in [(-0.125, -0.125), (-0.25, -0.25), (-0.5, 0.)] {
+            let mut x = [trial, 3., 4.];
+            slide(&mut x, 0., 0.25).unwrap();
+            assert_eq!(x, [expected, 0., 0.]);
+        }
+    }
+
+    #[test]
+    fn cohesion_generator_interior_polar_and_origin() {
+        let mut x = [
+            -0.125, 0.25, 0., -0.125, 0.05, 0., -0.5, 0.1, 0., -0.25, 3., 4.,
+        ];
+        super::project(&mut x, &[[0.5, 0., 0.]; 4], |_| 0.25).unwrap();
+        near(
+            x,
+            [-0.05, 0.1, 0., -0.125, 0.05, 0., 0., 0., 0., 0., 0., 0.],
+        );
+    }
+
+    #[test]
+    fn cohesion_uses_row_offsets_and_does_not_shift_angular_projection() {
+        let mut x = [1., 0., 0., 2., 0., 0., -0.125, 0., 0.];
+        super::project(&mut x, &[[0., 0., 1.], [0.; 3]], |i| match i {
+            0 => 2.,
+            6 => 0.25,
+            _ => unreachable!(),
+        })
+        .unwrap();
+        near(x, [1.5, 0., 0., 1.5, 0., 0., -0.125, 0., 0.]);
+        assert!(super::project(&mut [f64::MAX, 0., 0.], &[[0.; 3]], |_| f64::MAX).is_err());
+    }
 
     fn near<const N: usize>(actual: [f64; N], expected: [f64; N]) {
         for (a, b) in actual.into_iter().zip(expected) {

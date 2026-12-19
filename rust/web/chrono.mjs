@@ -541,6 +541,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [normal, tangential, rolling, spinning, damping] = geometryResult(wasm, 5);
             return { normal, tangential, rolling, spinning, damping };
         },
+        // NSC cohesion is an impulse in N s. Multiply a force limit by the step duration.
+        setCohesionImpulse(body, value) {
+            check(Number.isFinite(value) && wasm.set_cohesion_impulse?.(id(body), value));
+        },
+        cohesionImpulse(body) {
+            const value = wasm.cohesion_impulse?.(id(body));
+            check(Number.isFinite(value));
+            return value;
+        },
         setCollisionFilter(body, family = 0, mask = 0xffff) {
             check(Number.isInteger(family) && family >= 0 && family < 16);
             check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);

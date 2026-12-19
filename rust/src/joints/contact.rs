@@ -120,7 +120,19 @@ pub(super) fn append(
         jac.extend(components(6 * hit.b + 3, to_b.rotate(rb.cross(n))));
         jac
     };
-    let mut row = Constraint::unilateral(jacobian(normal), -target);
+    // ChContactMaterialNSC combines the raw per-contact impulse in
+    // single precision. Keep the rigid zero bound for one-sided settings.
+    let cohesion = a.cohesion_impulse.min(b.cohesion_impulse) as f32;
+    let mut row = if cohesion > 0. {
+        Constraint::bounded(
+            jacobian(normal),
+            -target,
+            -f64::from(cohesion),
+            f64::INFINITY,
+        )
+    } else {
+        Constraint::unilateral(jacobian(normal), -target)
+    };
     row.compliance = normal_c;
     constraints.push(row);
     let [u, v] = perpendiculars(normal);
