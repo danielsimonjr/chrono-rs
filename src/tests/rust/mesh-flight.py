@@ -103,12 +103,11 @@ def compare_restarts(folder, reference, mu):
         assert len(data) == len(ref)
         for i, row in enumerate(data):
             assert row[:3] == [*divmod(i, 256), ref[i][30]], (path, i)
-            assert len(row) == len(header) and 0 <= row[3] <= 300
-        # Chrono still invokes BB without contacts. Rust skips that solve.
-        return [row[3] for row in data if row[2]]
+            assert len(row) == len(header) and 1 <= row[3] <= 300
+        return [row[3] for row in data]
 
     expected = iterations(reference / "iterations.csv")
-    assert len(expected) == (1414 if mu == 0.5 else 1282)
+    assert sum(bool(row[30]) for row in ref) == (1414 if mu == 0.5 else 1282)
     for target in ("native", "wasm"):
         data = read(folder / f"{target}-step.csv", mu, True)
         peak = 0.
@@ -132,7 +131,7 @@ def compare_continuous(folder, reference, mu, ref):
             scene, step, count, iterations = map(int, row[1:5])
             assert (scene, step) not in expected and 1 <= iterations <= 300
             expected[scene, step] = (count, iterations)
-    assert len(expected) == (1414 if mu == 0.5 else 1282)
+    assert sum(bool(row[30]) for row in ref) == (1414 if mu == 0.5 else 1282)
     for target in ("native", "wasm"):
         data = read(folder / f"{target}-free.csv", mu, True)
         failures = compare(ref, data, f"{target}-free", False)
@@ -142,7 +141,7 @@ def compare_continuous(folder, reference, mu, ref):
             for i, (r, a, stats) in enumerate(zip(ref, data, rows, strict=True)):
                 key = divmod(i, 256)
                 assert (int(stats["scene"]), int(stats["step"])) == key
-                assert (a[30], int(stats["continuous_iterations"])) == expected.get(key, (0, 0)), key
+                assert (a[30], int(stats["continuous_iterations"])) == expected.get(key, (0, 1)), key
                 # The public quaternion is normalized. Positions, linear
                 # velocities and world spin must match the raw C++ trace.
                 assert r[17:20] == a[17:20] and r[24:30] == a[24:30], (target, key)

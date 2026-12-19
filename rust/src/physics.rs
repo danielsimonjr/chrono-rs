@@ -1182,9 +1182,9 @@ impl System {
             } else {
                 // A separating body can spend many unconstrained steps in
                 // flight before the next impact. Preserve qdot on that path.
-                if self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact
-                    && self.nsc.is_some()
-                {
+                let coupled = self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact
+                    && self.nsc.is_some();
+                if coupled {
                     for (body, old) in self.next.iter_mut().zip(&self.bodies) {
                         if old.rotation_state.is_some()
                             && body.angular_velocity == old.angular_velocity
@@ -1194,7 +1194,15 @@ impl System {
                         }
                     }
                 }
-                (Vec::new(), None)
+                // The empty projected gradient is exactly zero. ChSolverBB
+                // checks it after one iteration. Keep the free-flight fast
+                // path without allocating rows or round-tripping velocities.
+                let stats = coupled.then_some(ContactSolveStats {
+                    iterations: 1,
+                    relative_residual: 0.,
+                    converged: true,
+                });
+                (Vec::new(), stats)
             };
         // ChBody::IntStateScatter updates the pose before ClampSpeed.
         // Keep solved displacements and impulses, then cap the stored rates.

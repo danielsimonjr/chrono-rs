@@ -1,4 +1,4 @@
-// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--crossing|--plate-crossing|--edge-crossing|--double-fan|--tilted-fan|--square|--tilt]
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--crossing|--plate-crossing|--edge-crossing|--edge-envelope|--double-fan|--tilted-fan|--square|--tilt]
 // Write wasm.csv with one post-step state and all pre-step contacts per row.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -8,14 +8,15 @@ import { pathToFileURL } from "node:url";
 const tilt = process.argv[3] === "--tilt";
 const tiltedFan = process.argv[3] === "--tilted-fan";
 const doubleFan = tiltedFan || process.argv[3] === "--double-fan";
-const edgeCrossing = process.argv[3] === "--edge-crossing";
+const edgeEnvelope = process.argv[3] === "--edge-envelope";
+const edgeCrossing = edgeEnvelope || process.argv[3] === "--edge-crossing";
 const plateCrossing = edgeCrossing || doubleFan || process.argv[3] === "--plate-crossing";
 const square = plateCrossing || tilt || process.argv[3] === "--square";
 const offsetFan = process.argv[3] === "--offset-fan";
 const crossing = plateCrossing || process.argv[3] === "--crossing";
 const fan = (crossing && !edgeCrossing) || offsetFan || process.argv[3] === "--fan";
 const seam = fan || square || process.argv[3] === "--seam";
-assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --crossing, --plate-crossing, --edge-crossing, --double-fan, --tilted-fan, --square or --tilt");
+assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --crossing, --plate-crossing, --edge-crossing, --edge-envelope, --double-fan, --tilted-fan, --square or --tilt");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
@@ -60,8 +61,9 @@ for (const friction of [0, 0.5]) {
         if (!reverse) world.addBody(floor);
         const id = world.addBody(moving);
         if (reverse) world.addBody(floor);
-        world.setCollisionEnvelope(id, 0);
-        world.setCollisionEnvelope(1 - id, 0);
+        const envelope = edgeEnvelope ? 1 / 128 : 0;
+        world.setCollisionEnvelope(id, envelope);
+        world.setCollisionEnvelope(1 - id, envelope);
         world.setInertia(id, [1, 1, 1]);
         if (tilt) world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);
         if (tiltedFan) {

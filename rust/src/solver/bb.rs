@@ -76,7 +76,7 @@ impl Bb {
         constraints: &mut [Constraint],
     ) -> Result<Solution, SolveError> {
         let count = constraints.len();
-        self.iterate(inverse_mass, free_velocity, constraints, count, &[])
+        self.iterate(inverse_mass, free_velocity, constraints, count, None)
     }
 
     /// Solve joint rows followed by coupled friction cones.
@@ -153,7 +153,7 @@ impl Bb {
             free_velocity,
             constraints,
             joint_rows,
-            friction,
+            Some(friction),
         )
     }
 
@@ -163,11 +163,16 @@ impl Bb {
         free_velocity: &[f64],
         constraints: &mut [Constraint],
         joint_rows: usize,
-        friction: &[[f64; 3]],
+        contacts: Option<&[[f64; 3]]>,
     ) -> Result<Solution, SolveError> {
         if self.max_iterations == 0 || !self.tolerance.is_finite() || self.tolerance < 0.0 {
             return Err(SolveError::InvalidSettings);
         }
+        // ChSolverBB checks convergence after the first cold contact
+        // iteration, even when free flight leaves the descriptor empty.
+        // Joint-only problems keep the scalar convergence criterion.
+        let friction = contacts.unwrap_or_default();
+        let coupled = !friction.is_empty() || (contacts.is_some() && constraints.is_empty());
         let InitialState { mut velocity, rows } =
             initialize(inverse_mass, free_velocity, constraints, self.warm_start)?;
         let (diagonal, mut lambda): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
@@ -203,7 +208,6 @@ impl Bb {
         let mut history = [0.0_f64; 10];
         let mut objective = 0.0;
         let metric = |i: usize| if self.precondition { diagonal[i] } else { 1.0 };
-        let coupled = !friction.is_empty();
         // Subtraction at a shifted cone tip is sensitive to rounding.
         let cohesive = constraints[joint_rows..]
             .iter()
@@ -400,6 +404,26 @@ impl Bb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cold_contact_solve_checks_convergence_after_one_free_flight_iteration() {
+        let solver = Bb {
+            warm_start: false,
+            ..Bb::default()
+        };
+        let free = [1., -2., 3.];
+        let result = solver
+            .solve_contacts(&[1.; 3], &free, &mut [], 0, &[])
+            .unwrap();
+        assert_eq!(result.iterations, 1);
+        assert!(result.converged);
+        assert_eq!(result.max_violation, 0.);
+        assert_eq!(result.velocity, free);
+        assert_eq!(
+            solver.solve(&[1.; 3], &free, &mut []).unwrap().iterations,
+            0
+        );
+    }
 
     #[test]
     fn coupled_equalities_match_analytic_velocities_with_and_without_scaling() {

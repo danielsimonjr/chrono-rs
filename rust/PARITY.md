@@ -255,7 +255,7 @@ first, step 233 retains three pairs without a reported contact. The next
 step adds three more. The replay checks all 1,971 ordered contacts, 639
 active iteration counts and 1,024 steps of motion.
 
-Three further crossings compare both body orders at friction coefficients
+Four further crossings compare both body orders at friction coefficients
 0 and 0.5. Each row covers four 256-step runs. The last column counts
 solves that reach the iteration limit in C++ and both ports.
 
@@ -264,6 +264,7 @@ solves that reach the iteration limit in C++ and both ports.
 | `--double-fan` | 635 | 2,177 | 92 |
 | `--tilted-fan` | 397 | 406 | 0 |
 | `--edge-crossing` | 511 | 1,638 | 57 |
+| `--edge-envelope` | 924 | 3,696 | 0 |
 
 The first two split the moving plate into four triangles meeting at
 its center. The level plate first touches at step 29. Tilting it by
@@ -274,6 +275,18 @@ Chrono’s dot-product calculation of the closest points on each line
 and derives the normal from their difference. A change as small as
 3.55 × 10⁻¹⁵ in a normal component altered the subsequent friction solve
 and eventually changed contact counts in both body orders.
+
+With a 1/128 m envelope on each mesh, the narrow floor first reports
+four contacts at step 25 with a positive gap of 0.013851165771484375 m.
+The first normal impulse occurs at step 28 without friction and step 27
+with friction. Across the four runs, 256 reported gaps are positive,
+3,424 are zero and 16 are slightly negative. The contact points remain
+on the physical swept surfaces after removing the envelopes.
+
+All twelve drop replays compare the iteration count on every step.
+Chrono’s cold BB contact solve checks convergence after one iteration
+even when the constraint list is empty. Both ports reproduce this count
+during free flight, with zero residual and unchanged free velocity.
 
 The scalar path rebuilds the spatial trees on each query while preserving
 the order and witnesses of overlapping children across accepted steps.
@@ -301,7 +314,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing; do
+for mode in fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"
@@ -636,11 +649,10 @@ use Chrono's reciprocal-length scaling before removing the envelopes.
 | 1/32 | 2,048 | 1,282 | 4.45e-16 or less |
 | 0.5 | 2,048 | 1,414 | 3.34e-16 or less |
 
-Both targets matched every active iteration count, including 70 and 192
+Both targets matched all 4,096 iteration counts, including 70 and 192
 calls reaching the limit respectively. The comparison covers state, ordered
-contact geometry and combined impulses. It excludes iteration counts for
-contact-free steps because Rust skips those solves. It does not measure
-accumulated drift.
+contact geometry and combined impulses. The 1,400 contact-free restarts
+each took one iteration. Independent restarts do not measure accumulated drift.
 
 After running the two seam replays above, use the original trajectory as
 the input for all three fresh worlds. The reference directory contains the

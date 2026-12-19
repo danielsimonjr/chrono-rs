@@ -11,6 +11,7 @@
 # --double-fan splits the crossing plate into four faces around its center.
 # --tilted-fan rotates that plate by 0.12 radians around X then 0.08 around Y.
 # --edge-crossing sends the two-face plate along a 0.125 m wide strip at 1 m/s.
+# --edge-envelope adds a 1/128 m collision envelope to both strip and plate.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -18,7 +19,7 @@
 # Each group is the pre-step signed gap, floor point (3), moving point (3)
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
-modes='seam|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan|edge-crossing'
+modes='seam|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan|edge-crossing|edge-envelope'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
     echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
     exit 2
@@ -97,11 +98,11 @@ struct Report : ChContactContainer::ReportContactCallback {
 };
 
 std::shared_ptr<ChBody> mesh_body(std::shared_ptr<ChContactMaterialNSC> material, bool fixed,
-                                  std::shared_ptr<ChTriangleMeshConnected> mesh) {
+                                  std::shared_ptr<ChTriangleMeshConnected> mesh, double envelope) {
     auto body = std::make_shared<ChBody>();
     body->SetFixed(fixed);
     body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, fixed, false, 1. / 32.));
-    body->GetCollisionModel()->SetEnvelope(0);
+    body->GetCollisionModel()->SetEnvelope(envelope);
     body->EnableCollision(true);
     return body;
 }
@@ -112,7 +113,8 @@ void xyz(const V& v) {
 
 void run(double friction, bool reverse, std::string_view mode) {
     const bool fan_plate = mode == "--double-fan" || mode == "--tilted-fan";
-    const bool crossing_plate = fan_plate || mode == "--plate-crossing" || mode == "--edge-crossing";
+    const bool strip = mode == "--edge-crossing" || mode == "--edge-envelope";
+    const bool crossing_plate = fan_plate || mode == "--plate-crossing" || strip;
     const bool square = crossing_plate || mode == "--square" || mode == "--tilt";
     const bool seam = !mode.empty();
     const bool crossing = crossing_plate || mode == "--crossing";
@@ -131,7 +133,7 @@ void run(double friction, bool reverse, std::string_view mode) {
     material->SetRestitution(0);
 
     auto ground = std::make_shared<ChTriangleMeshConnected>();
-    if (mode == "--edge-crossing") {
+    if (strip) {
         ground->GetCoordsVertices() = {{0, 0.9375, 0}, {2, 0.9375, 0}, {0, 1.0625, 0}, {2, 1.0625, 0}};
         ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
     } else if (seam) {
@@ -162,8 +164,9 @@ void run(double friction, bool reverse, std::string_view mode) {
         plate->AddTriangle({-0.25, -0.125, 0}, {0, 0.25, 0}, {0.25, -0.125, 0});
     }
     const auto max_hits = 4 * ground->GetIndicesVertices().size() * plate->GetIndicesVertices().size();
-    auto floor = mesh_body(material, true, ground);
-    auto body = mesh_body(material, false, plate);
+    const double envelope = mode == "--edge-envelope" ? 1. / 128. : 0.;
+    auto floor = mesh_body(material, true, ground, envelope);
+    auto body = mesh_body(material, false, plate, envelope);
     body->SetMass(2.);
     body->SetInertiaXX({1, 1, 1});
     body->SetPos(seam ? V(crossing ? 0.5 : 0.875, 1, 0.125) : V(0.75, 0.75, 0.125));
@@ -215,7 +218,7 @@ int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (argc != 1 && mode != "--seam" && mode != "--square" && mode != "--tilt" &&
         mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing" &&
-        mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing")
+        mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing" && mode != "--edge-envelope")
         throw std::runtime_error("Expected one optional mesh-drop mode");
     std::cout << std::setprecision(17);
     for (double friction : {0., 0.5})

@@ -175,5 +175,5 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
     assert.deepEqual(world.contactSolveStats(), stats);
     world.setCollisionFilter(ball, 0, 0);
     world.step(0.001);
-    assert.equal(world.contactSolveStats(), null);
+    assert.deepEqual(world.contactSolveStats(), { iterations: 1, relativeResidual: 0, converged: true });
 }

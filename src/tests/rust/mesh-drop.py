@@ -15,7 +15,9 @@ def read(path, max_hits):
         assert row[:3] == [scene // 2 * 0.5, scene % 2, step], (path, i)
         assert all(map(math.isfinite, row)), (path, i)
         assert row[16] in range(max_hits + 1) and len(row) == 18 + 10 * row[16], (path, i)
-        assert row[17] in range(301), (path, i)
+        assert row[17] in range(1, 301), (path, i)
+        if not row[16]:
+            assert row[17] == 1, (path, i, "empty step")
     return rows
 
 
@@ -36,7 +38,10 @@ def square_order(rows, step, centers=False):
 
 
 def compare(folder, mode):
-    if mode == "edge-crossing":
+    if mode == "edge-envelope":
+        max_hits = 16
+        expected = [(231, 924, 0)] * 4
+    elif mode == "edge-crossing":
         max_hits = 16
         expected = [(97, 388, 0), (97, 388, 0), (161, 446, 27), (156, 416, 30)]
     elif mode == "tilted-fan":
@@ -74,31 +79,42 @@ def compare(folder, mode):
     wasm = read(folder / "wasm.csv", max_hits)
     for i, (ref, a, b) in enumerate(zip(reference, native, wasm)):
         assert a == b, (i, "native and Wasm differ")
-        # Chrono invokes the solver even when there are no constraint rows.
-        assert a[17] == (ref[17] if ref[16] else 0), (i, "iterations")
+        assert a[17] == ref[17], (i, "iterations")
         assert a[16] == ref[16] and a[18:] == ref[18:], (i, "ordered geometry")
         assert a[3:6] == ref[3:6] and a[10:16] == ref[10:16], (i, "body motion")
         # Chrono exports the raw quaternion, the ports expose a unit rotation.
         assert max(abs(a[j] - ref[j]) for j in range(6, 10)) < 1e-14, (i, "orientation")
-    impact = {"tilted-fan": 19, "tilt": 24}.get(mode, 29)
+    impact = {"tilted-fan": 19, "tilt": 24, "edge-envelope": 25}.get(mode, 29)
     for scene, target in enumerate(expected):
         rows = reference[256 * scene:256 * (scene + 1)]
         active = [r for r in rows if r[16]]
         counts = len(active), sum(int(r[16]) for r in active), sum(r[17] == 300 for r in active)
         assert counts == target and active[0][2] == impact, (scene, counts)
-        if mode == "edge-crossing":
+        if mode in ("edge-crossing", "edge-envelope"):
             # The plate overhangs both sides. The four contacts are on the
             # strip edges, halfway between the plate center and its corners in Y.
             order = [2, 3, 1, 0] if scene % 2 == 0 else [2, 1, 3, 0]
-            assert square_order(rows, 29) == order, (scene, "edge contact order")
-            x = rows[28][3]
+            assert square_order(rows, impact) == order, (scene, "edge contact order")
+            first = rows[impact]
+            x = rows[impact - 1][3]
             points = {(x + dx, y) for dx in (-0.25, 0.25) for y in (0.9375, 1.0625)}
-            for k in range(18, len(rows[29]), 10):
-                gap, px, py, pz, qx, qy, qz, nx, ny, nz = rows[29][k:k + 10]
+            for k in range(18, len(first), 10):
+                gap, px, py, pz, qx, qy, qz, nx, ny, nz = first[k:k + 10]
                 assert (px, py) == (qx, qy) and (nx, ny, nz) == (0, 0, 1)
                 assert pz == 1 / 32 and abs(gap - (qz - pz)) < 1e-12
                 points.remove((px, py))
             assert not points, (scene, "missing strip edge")
+            if mode == "edge-envelope":
+                # Four contacts persist after entering the combined envelopes.
+                # The first normal impulse acts while the surfaces are separated.
+                assert all(r[16] == 4 for r in rows[impact:]), (scene, "persistent contacts")
+                gaps = [d for r in active for d in r[18::10]]
+                assert max(gaps) < 2 / 128 and sum(d > 0 for d in gaps) == (16 if scene < 2 else 112)
+                impulse = 28 if scene < 2 else 27
+                assert min(rows[impulse][18::10]) > 0, (scene, "positive gap")
+                for step in range(impact, impulse + 1):
+                    dv = rows[step][12] - rows[step - 1][12] + 9.81 / 256
+                    assert (dv > 1e-10 if step == impulse else abs(dv) < 1e-10), (scene, step, "impulse")
         elif mode == "tilted-fan":
             # The first three impacts each load a single corner. The left
             # edge then touches at both ends.
@@ -205,6 +221,7 @@ if __name__ == "__main__":
         ("double-fan", "check a four-triangle plate moving across the centered fan at 1 m/s"),
         ("tilted-fan", "check the four-triangle plate tilted about both X and Y"),
         ("edge-crossing", "check a two-triangle plate overhanging both sides of a narrow strip"),
+        ("edge-envelope", "check the strip and plate with a 1/128 m envelope on each"),
     ]:
         mode.add_argument("--" + name, dest="mode", action="store_const", const=name, help=help_text)
     args = parser.parse_args()
