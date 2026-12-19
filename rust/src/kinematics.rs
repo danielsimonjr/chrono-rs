@@ -43,6 +43,50 @@ impl Body {
         self.direction_to_local(world_velocity - self.velocity_at(world_point))
     }
 
+    fn acceleration_at_offset(&self, arm: Vec3) -> Vec3 {
+        let w = self.angular_velocity;
+        self.acceleration + self.angular_acceleration.cross(arm) + w.cross(w.cross(arm))
+    }
+
+    /// World acceleration of a body-fixed point given its local coordinates.
+    pub fn point_acceleration(&self, local: Vec3) -> Vec3 {
+        self.acceleration_at_offset(self.direction_to_world(local))
+    }
+
+    /// World acceleration of the material point at a world position.
+    pub fn acceleration_at(&self, world: Vec3) -> Vec3 {
+        self.acceleration_at_offset(world - self.position)
+    }
+
+    /// World acceleration of a point moving relative to the body. All inputs
+    /// are local. The Coriolis term uses the point's relative velocity.
+    pub fn acceleration_to_world(
+        &self,
+        local_point: Vec3,
+        local_velocity: Vec3,
+        local_acceleration: Vec3,
+    ) -> Vec3 {
+        let relative = self.direction_to_world(local_velocity);
+        self.point_acceleration(local_point)
+            + 2. * self.angular_velocity.cross(relative)
+            + self.direction_to_world(local_acceleration)
+    }
+
+    /// Acceleration relative to this body in local axes. All inputs are world vectors.
+    pub fn acceleration_to_local(
+        &self,
+        world_point: Vec3,
+        world_velocity: Vec3,
+        world_acceleration: Vec3,
+    ) -> Vec3 {
+        let relative = world_velocity - self.velocity_at(world_point);
+        self.direction_to_local(
+            world_acceleration
+                - self.acceleration_at(world_point)
+                - 2. * self.angular_velocity.cross(relative),
+        )
+    }
+
     pub fn linear_momentum(&self) -> Vec3 {
         self.velocity * self.mass()
     }

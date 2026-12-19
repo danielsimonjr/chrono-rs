@@ -634,6 +634,14 @@ console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 - Use `pointToWorld`, `pointToLocal`, `directionToWorld` and `directionToLocal` with a body ID and vector. `velocityAt(id, point)` takes a world point. `linearMomentum(id)`, `angularMomentum(id)` about the body center and `kineticEnergy(id)` use the current velocities.
 - `massProperties()` combines every body including fixed supports. It returns total mass, center, world inertia about that center, ascending principal moments and corresponding axes as matrix columns. Rust's `composite::with_voids` also supports subtracting components.
 
+### Accelerations and moving points
+
+- `acceleration(id)` and `angularAcceleration(id)` return world vectors in m/s² and rad/s². In Rust read `Body.acceleration` and `Body.angular_acceleration`. New bodies start at zero. `setAcceleration(id, vector)` and `setAngularAcceleration(id, vector)` set the values for queries. They do not apply loads.
+- Each successful step replaces both values. The solver differences incoming and solved velocities, including contact and constraint impulses, before limiting outgoing speeds. It computes angular acceleration in principal axes and reports it at the updated orientation. Fixed bodies return zero after stepping. Failed steps preserve previous readings.
+- `pointVelocity(id, localPoint)` and `pointAcceleration(id, localPoint)` return world vectors for a point fixed on the body. `velocityAt(id, worldPoint)` and `accelerationAt(id, worldPoint)` take a world position instead.
+- For a moving point use `velocityToWorld(id, p, v)` and `accelerationToWorld(id, p, v, a)` with local position, velocity and acceleration. The inverse methods `velocityToLocal` and `accelerationToLocal` take all inputs in world coordinates. Acceleration includes the tangential, centripetal and Coriolis terms. The equivalent Rust methods on `Body` use snake case.
+- Checkpoints include nonzero accelerations in an optional `AA01` section. Earlier checkpoints load with zero acceleration until the next step. Older runtimes cannot read the new section.
+
 ### Persistent loads and bushings
 
 Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation mount with the analytical displacement and transmitted force over five cycles.
@@ -2963,7 +2971,7 @@ cargo run --locked --example hillside -- hillside.bin hillside.csv
 The following methods on a system return measurements or force estimates. They do not automatically apply loads.
 
 - `toGps(position, reference)` and `fromGps(gps, reference)` convert between local metres and longitude, latitude in degrees and altitude in metres. Use a nearby reference away from the poles.
-- `imu(id, acceleration, angularAcceleration, offset)` takes world accelerations and an optional body-local offset. The gyroscope reads local rad/s. The accelerometer follows Chrono's convention of subtracting body-rotated gravity from world point acceleration.
+- `imu(id, acceleration, angularAcceleration, offset)` takes world accelerations and an optional body-local offset. Omit either acceleration to use its stored body value. For example, `imu(id)` samples the center after stepping. The gyroscope reads local rad/s. The accelerometer follows Chrono's convention of subtracting body-rotated gravity from world point acceleration.
 - `tireContact(depth, velocity, omega, mu)` returns HMMWV Fiala tire force and moment in contact coordinates. Supply penetration in metres, contact-frame velocity in m/s, angular speed in rad/s and road friction.
 - `drive(engine, cvt, shaftSpeed, throttle, mode)` computes instantaneous motor speed, motor torque, shaft torque and ratio. Supply engine limits `maxTorque`, `maxPower`, `maxSpeed` in N·m, W and rad/s. Supply CVT fields `speedStart`, `ratioStart`, `speedEnd`, `ratioEnd` and `efficiency`. Speeds are in rad/s. Modes are "forward", "neutral" and "reverse".
 

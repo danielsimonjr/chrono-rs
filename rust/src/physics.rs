@@ -59,6 +59,10 @@ pub struct Body {
     /// Rotation from local principal axes to world axes.
     pub orientation: Quat,
     pub angular_velocity: Vec3,
+    /// Center acceleration in world axes (m/s²), updated on each accepted step.
+    pub acceleration: Vec3,
+    /// Angular acceleration in world axes (rad/s²) at the updated pose.
+    pub angular_acceleration: Vec3,
     /// Apply linear and angular speed limits when updating the body.
     pub limit_speed: bool,
     /// Linear speed limit in m/s, stored as a float as in ChBody.
@@ -128,6 +132,8 @@ impl Body {
             velocity: Vec3::ZERO,
             orientation: Quat::IDENTITY,
             angular_velocity: Vec3::ZERO,
+            acceleration: Vec3::ZERO,
+            angular_acceleration: Vec3::ZERO,
             limit_speed: false,
             max_linear_speed: 0.5,
             max_angular_speed: std::f32::consts::TAU,
@@ -296,6 +302,8 @@ impl Body {
         let norm = self.orientation.norm();
         if self.position.is_finite()
             && self.valid_speeds()
+            && self.acceleration.is_finite()
+            && self.angular_acceleration.is_finite()
             && self.inertia.is_finite()
             && self.inertia.x > 0.0
             && self.inertia.y > 0.0
@@ -1152,7 +1160,26 @@ impl System {
             };
         // ChBody::IntStateScatter updates the pose before ClampSpeed.
         // Keep solved displacements and impulses, then cap the stored rates.
-        for body in &mut self.next {
+        for (body, old) in self.next.iter_mut().zip(&self.bodies) {
+            if body.fixed {
+                body.acceleration = Vec3::ZERO;
+                body.angular_acceleration = Vec3::ZERO;
+                continue;
+            }
+            // Chrono differences generalized speeds before the outgoing cap.
+            // The rotational increment is expressed in the original principal
+            // axes, then scattered as local acceleration at the updated pose.
+            let (v, w) = old.limited_velocities();
+            body.acceleration = (body.velocity - v) / dt;
+            let alpha = (body.angular_velocity - w) / dt;
+            body.angular_acceleration = if alpha == Vec3::ZERO {
+                Vec3::ZERO
+            } else {
+                body.direction_to_world(old.direction_to_local(alpha))
+            };
+            if !body.acceleration.is_finite() || !body.angular_acceleration.is_finite() {
+                return Err(Error::InvalidBody);
+            }
             if body.limit_speed {
                 body.limit_velocities();
             }

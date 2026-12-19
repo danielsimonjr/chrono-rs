@@ -258,3 +258,11 @@ Run `bash src/tests/rust/body-accumulator.sh build out/body-accumulator dist-run
 
 - Over 401 samples, native Rust and Wasm differed from C++ by less than 6 × 10⁻¹⁴ N in force, 3.4 × 10⁻¹⁴ N m in torque and 1.3 × 10⁻¹³ rad/s in angular velocity per component. Native and Wasm forces agreed within 3.12 × 10⁻¹⁵ N.
 - Restarts at steps 200 and 220 exercise both populated and empty slots. Native replay reproduced the uninterrupted checkpoints byte for byte. The Rust archive preserves slot indices and contents. The C++ ChBodyFrame archive in this checkout omits the accumulators. This test compares trajectories and does not exchange archive formats.
+
+## Moving-point accelerations
+
+Run `bash src/tests/rust/body-acceleration.sh build out/body-acceleration dist-runtime`. Two rotating asymmetric bodies with identical initial states and loads are simulated separately for 400 steps each, with and without speed limiting. The C++ reference uses ChBody state accessors and ChFrameMoving point transformations. Generalized acceleration is the change from incoming to solved rates divided by the step duration. Angular acceleration uses local principal axes and the new orientation. Speed clamping affects the outgoing stored velocities after the solver computes the rates used for acceleration.
+
+- Over 800 samples, the largest acceleration component differences from C++ were below 2.50 × 10⁻¹¹ m/s² for point queries and 4.52 × 10⁻¹² rad/s² for angular acceleration. Native and Wasm point accelerations agreed within 1.02 × 10⁻¹² m/s².
+- Both trials restart after step 200. The native checks compare every subsequent checkpoint byte for byte with the uninterrupted simulation. The optional AA01 section preserves nonzero linear and angular accelerations. Legacy archives omit both values and resume with zeros.
+- Contact impulse acceleration has separate native tests for both PSOR and coupled BB. The C++ moving-point fixture uses a free body and does not cover constrained acceleration recovery.

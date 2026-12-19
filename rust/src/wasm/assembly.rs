@@ -184,6 +184,17 @@ pub extern "C" fn point_load(
     })
 }
 
+fn write_body_vector(result: Vec3) -> usize {
+    if !result.is_finite() {
+        return 0;
+    }
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([result.x, result.y, result.z]);
+        out.len()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn body_query(id: usize, kind: u32, x: f64, y: f64, z: f64) -> usize {
     WORLD.with_borrow(|world| {
@@ -197,16 +208,48 @@ pub extern "C" fn body_query(id: usize, kind: u32, x: f64, y: f64, z: f64) -> us
             4 => body.velocity_at(v),
             5 => body.linear_momentum(),
             6 => body.angular_momentum(),
+            7 => body.acceleration,
+            8 => body.angular_acceleration,
+            9 => body.point_velocity(v),
+            10 => body.point_acceleration(v),
+            11 => body.acceleration_at(v),
             _ => return 0,
         };
-        if !result.is_finite() {
+        write_body_vector(result)
+    })
+}
+
+/// Transform a moving point's velocity or acceleration between body and world axes.
+#[no_mangle]
+pub extern "C" fn body_motion(
+    id: usize,
+    kind: u32,
+    px: f64,
+    py: f64,
+    pz: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    ax: f64,
+    ay: f64,
+    az: f64,
+) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let p = Vec3::new(px, py, pz);
+        let v = Vec3::new(vx, vy, vz);
+        let a = Vec3::new(ax, ay, az);
+        if !p.is_finite() || !v.is_finite() || !a.is_finite() {
             return 0;
         }
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            out.extend([result.x, result.y, result.z]);
-            out.len()
-        })
+        let result = match kind {
+            0 => body.velocity_to_world(p, v),
+            1 => body.velocity_to_local(p, v),
+            2 => body.acceleration_to_world(p, v, a),
+            3 => body.acceleration_to_local(p, v, a),
+            _ => return 0,
+        };
+        write_body_vector(result)
     })
 }
 

@@ -14,6 +14,7 @@ use crate::{
     joints::{Joint, Solver},
     links::Link,
     loads::{BodyLoad, Bushing},
+    math::Vec3,
     surface::TriangleMesh,
     terrain::Terrain,
     tsda::{ForceLaw, Response},
@@ -36,6 +37,7 @@ const SMC_TAG: [u8; 4] = *b"SM01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
+const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -751,6 +753,29 @@ impl System {
                 }
             }
         }
+        // Either world acceleration can be zero independently, e.g. in free fall.
+        let accelerated = self.bodies.iter().enumerate().filter_map(|(id, body)| {
+            let mask = u8::from(body.acceleration != Vec3::ZERO)
+                | (u8::from(body.angular_acceleration != Vec3::ZERO) << 1);
+            (mask != 0).then_some((id, mask, body))
+        });
+        let count = accelerated.clone().count();
+        if count != 0 {
+            for byte in ACCELERATION_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, mask, body) in accelerated {
+                w.usize(id)?;
+                w.u8(mask)?;
+                if mask & 1 != 0 {
+                    w.vec3(body.acceleration)?;
+                }
+                if mask & 2 != 0 {
+                    w.vec3(body.angular_acceleration)?;
+                }
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -831,6 +856,7 @@ impl System {
             MESH_MODE_TAG,
             MOTION_TAG,
             ACCUMULATOR_TAG,
+            ACCELERATION_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1019,6 +1045,32 @@ impl System {
                         },
                     )?;
                 }
+                ACCELERATION_TAG => {
+                    read_body_overrides(
+                        &mut r,
+                        &mut system.bodies,
+                        false,
+                        1 + 3 * 8,
+                        |r, body| {
+                            let mask = r.u8()?;
+                            if !(1..=3).contains(&mask) {
+                                return None;
+                            }
+                            for (bit, field) in [
+                                (1, &mut body.acceleration),
+                                (2, &mut body.angular_acceleration),
+                            ] {
+                                if mask & bit != 0 {
+                                    *field = r.vec3()?;
+                                    if *field == Vec3::ZERO {
+                                        return None;
+                                    }
+                                }
+                            }
+                            Some(())
+                        },
+                    )?;
+                }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -1038,7 +1090,7 @@ impl System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{drive::Drive, math::Vec3};
+    use crate::drive::Drive;
 
     fn mechanism() -> System {
         let mut system = System::new(-Vec3::Y * 9.81);
@@ -1412,6 +1464,52 @@ mod tests {
         let bytes = w.finish();
         let mut r = Reader::new(&bytes, TAG).unwrap();
         assert!(read_response(&mut r).is_none());
+    }
+
+    #[test]
+    fn sparse_accelerations_preserve_legacy_layout() {
+        let legacy = legacy_bodies(4).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        world.bodies[0].acceleration = -Vec3::Z * 9.81;
+        world.bodies[2].angular_acceleration = Vec3::Y;
+        world.bodies[3].acceleration = Vec3::new(1., 2., 3.);
+        world.bodies[3].angular_acceleration = -Vec3::X;
+        let bytes = world.checkpoint().unwrap();
+        assert_eq!(bytes.len(), legacy.len() + 8 + 3 * 5 + 4 * 24);
+        let mut copy = System::from_checkpoint(&bytes).unwrap();
+        for (actual, expected) in copy.bodies.iter_mut().zip(&world.bodies) {
+            assert_eq!(actual.acceleration, expected.acceleration);
+            assert_eq!(actual.angular_acceleration, expected.angular_acceleration);
+            actual.acceleration = Vec3::ZERO;
+            actual.angular_acceleration = Vec3::ZERO;
+        }
+        assert_eq!(copy.checkpoint().unwrap(), legacy);
+        world.bodies[0].acceleration.x = f64::NAN;
+        assert!(world.checkpoint().is_none());
+        copy.bodies[2].angular_acceleration.z = f64::INFINITY;
+        assert!(copy.checkpoint().is_none());
+    }
+
+    #[test]
+    fn invalid_acceleration_masks_and_vectors_are_rejected() {
+        for (mask, vector) in [
+            (0, Vec3::X),
+            (5, Vec3::X),
+            (3, Vec3::X),
+            (1, Vec3::ZERO),
+            (2, Vec3::ZERO),
+        ] {
+            let mut w = legacy_bodies(1);
+            for byte in ACCELERATION_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.usize(0).unwrap();
+            w.u8(mask).unwrap();
+            w.vec3(vector).unwrap();
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
     }
 
     #[test]

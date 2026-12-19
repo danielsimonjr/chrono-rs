@@ -251,8 +251,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check(handle >= 0);
         return handle;
     };
-    const query = (i, kind, v = [0, 0, 0]) =>
+    const zero = [0, 0, 0];
+    const query = (i, kind, v) =>
         Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
+    function motion(i, kind, point, velocity, acceleration) {
+        const count = wasm.body_motion?.(id(i), kind, ...vector(point), ...vector(velocity), ...vector(acceleration));
+        return Array.from(geometryResult(wasm, count));
+    }
+    const acceleration = i => query(i, 7, zero);
+    const angularAcceleration = i => query(i, 8, zero);
     function bodyLoad(read, body, ...args) {
         check(typeof read === "function" && read(id(body), ...args) === 6);
         const data = Array.from(geometryResult(wasm, 6));
@@ -443,6 +450,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         setVelocity: (i, v) => set(i, 0, v),
         setAngularVelocity: (i, v) => set(i, 1, v),
+        setAcceleration: (i, v) => set(i, 6, v),
+        setAngularAcceleration: (i, v) => set(i, 7, v),
+        acceleration,
+        angularAcceleration,
         // Limits on speed magnitudes (m/s and rad/s) are stored as float32.
         // Configure them here, then call clampSpeed for an immediate update.
         setSpeedLimits(body, options = {}) {
@@ -762,13 +773,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setFriction(coefficient, slipSpeed = 0.2) {
             check([coefficient, slipSpeed].every(Number.isFinite) && wasm.friction(coefficient, slipSpeed));
         },
-        pointToWorld: (i, v) => query(i, 0, v),
-        pointToLocal: (i, v) => query(i, 1, v),
-        directionToWorld: (i, v) => query(i, 2, v),
-        directionToLocal: (i, v) => query(i, 3, v),
-        velocityAt: (i, point) => query(i, 4, point),
-        linearMomentum: i => query(i, 5),
-        angularMomentum: i => query(i, 6),
+        pointToWorld: (i, v = zero) => query(i, 0, v),
+        pointToLocal: (i, v = zero) => query(i, 1, v),
+        directionToWorld: (i, v = zero) => query(i, 2, v),
+        directionToLocal: (i, v = zero) => query(i, 3, v),
+        // Points fixed to the body. The At variants take world coordinates.
+        velocityAt: (i, point = zero) => query(i, 4, point),
+        accelerationAt: (i, point) => query(i, 11, point),
+        pointVelocity: (i, local) => query(i, 9, local),
+        pointAcceleration: (i, local) => query(i, 10, local),
+        // All inputs for a moving point are expressed in the source frame.
+        velocityToWorld: (i, p, v) => motion(i, 0, p, v, zero),
+        velocityToLocal: (i, p, v) => motion(i, 1, p, v, zero),
+        accelerationToWorld: (i, p, v, a) => motion(i, 2, p, v, a),
+        accelerationToLocal: (i, p, v, a) => motion(i, 3, p, v, a),
+        linearMomentum: i => query(i, 5, zero),
+        angularMomentum: i => query(i, 6, zero),
         kineticEnergy: i => wasm.kinetic_energy(id(i)),
         massProperties() {
             const data = Array.from(geometryResult(wasm, wasm.mass_properties()));
@@ -933,8 +953,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         fromGps(gps, reference) {
             return sample(wasm.coordinates, 3, 1, ...vector(gps), ...vector(reference));
         },
-        imu(i, acceleration, angularAcceleration, offset = [0, 0, 0]) {
-            const v = sample(wasm.imu, 6, id(i), ...vector(offset), ...vector(acceleration), ...vector(angularAcceleration));
+        imu(i, linear = acceleration(i), angular = angularAcceleration(i), offset = zero) {
+            const v = sample(wasm.imu, 6, id(i), ...vector(offset), ...vector(linear), ...vector(angular));
             return { accelerometer: v.slice(0, 3), gyroscope: v.slice(3) };
         },
         rpm(i) { return sample(wasm.rpm, 3, id(i)); },
