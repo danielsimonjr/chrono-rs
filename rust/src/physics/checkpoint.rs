@@ -340,16 +340,21 @@ impl System {
             }
             w.usize(count)?;
             for (id, law) in laws {
-                if law.rest_length != self.springs[id].geometry.rest_length || !law.valid() {
+                if law.rest_length != self.springs[id].geometry.rest_length || !law.valid_for_leaf()
+                {
                     return None;
                 }
                 w.usize(id)?;
                 write_response(&mut w, &law.spring)?;
                 write_response(&mut w, &law.damper)?;
-                w.bool(law.stops.is_some())?;
+                // Preserve the old 0/1 flag for absent and ordered stops.
+                // Tag 2 explicitly opts into overlapping leaf spring stops.
                 if let Some([min, max]) = law.stops {
+                    w.u8(if law.stops_overlap() { 2 } else { 1 })?;
                     w.f64(min)?;
                     w.f64(max)?;
+                } else {
+                    w.u8(0)?;
                 }
                 w.f64(law.preload)?;
             }
@@ -512,14 +517,20 @@ impl System {
                             rest_length: link.geometry.rest_length,
                             spring: read_response(&mut r)?,
                             damper: read_response(&mut r)?,
-                            stops: if r.bool()? {
-                                Some([r.f64()?, r.f64()?])
-                            } else {
-                                None
+                            stops: match r.u8()? {
+                                0 => None,
+                                tag @ (1 | 2) => {
+                                    let [min, max] = [r.f64()?, r.f64()?];
+                                    if (tag == 2) != (min > max) {
+                                        return None;
+                                    }
+                                    Some([min, max])
+                                }
+                                _ => return None,
                             },
                             preload: r.f64()?,
                         };
-                        if !law.valid() {
+                        if !law.valid_for_leaf() {
                             return None;
                         }
                         link.law = Some(law);
@@ -765,6 +776,31 @@ mod tests {
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
         }
+    }
+
+    #[test]
+    fn overlapping_stops_require_an_explicit_checkpoint_tag() {
+        let record = |tag, min, max| {
+            let mut w = legacy_springs(0., 0.);
+            for byte in TSDA_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.usize(0).unwrap();
+            write_response(&mut w, &Response::Linear(1.)).unwrap();
+            write_response(&mut w, &Response::Linear(0.)).unwrap();
+            w.u8(tag).unwrap();
+            w.f64(min).unwrap();
+            w.f64(max).unwrap();
+            w.f64(0.).unwrap();
+            System::from_checkpoint(&w.finish())
+        };
+        assert!(record(1, 0.1, 0.2).is_some());
+        assert!(record(2, 0.2, 0.1).is_some());
+        assert!(record(1, 0.2, 0.1).is_none());
+        assert!(record(2, 0.1, 0.2).is_none());
+        assert!(record(2, 0.2, -0.1).is_none());
+        assert!(record(3, 0.1, 0.2).is_none());
     }
 
     fn damper_map() -> Response {

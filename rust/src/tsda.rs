@@ -122,7 +122,10 @@ pub struct ForceLaw {
     pub rest_length: f64,
     pub spring: Response,
     pub damper: Response,
-    /// Minimum and maximum absolute lengths at which the stops engage.
+    /// Absolute bump and rebound thresholds in metres. Bump adds force below
+    /// the first length and rebound subtracts force above the second. Chrono
+    /// leaf axles can specify overlapping stops (first > second), in which
+    /// case both forces act between the thresholds.
     pub stops: Option<[f64; 2]>,
     /// Constant additive force in newtons.
     pub preload: f64,
@@ -144,7 +147,17 @@ const STOP: [[f64; 2]; 11] = [
 ];
 
 impl ForceLaw {
+    /// Ordinary spring-damper connections require ordered stop lengths.
     pub fn valid(&self) -> bool {
+        !self.stops_overlap() && self.valid_for_leaf()
+    }
+
+    pub(crate) fn stops_overlap(&self) -> bool {
+        self.stops.is_some_and(|[min, max]| min > max)
+    }
+
+    /// Only leaf spring assemblies may opt into independent, overlapping stops.
+    pub(crate) fn valid_for_leaf(&self) -> bool {
         self.rest_length.is_finite()
             && self.rest_length >= 0.
             && self.preload.is_finite()
@@ -153,9 +166,9 @@ impl ForceLaw {
                 || (self.spring == Response::Linear(0.) && self.stops.is_none()))
             && self.spring.valid()
             && self.damper.valid()
-            && self
-                .stops
-                .is_none_or(|[min, max]| min >= 0. && min < max && max.is_finite())
+            && self.stops.is_none_or(|[min, max]| {
+                min.is_finite() && min >= 0. && max.is_finite() && max >= 0. && min != max
+            })
     }
 
     /// Evaluate a validated law. Positive velocity extends the element.
@@ -163,11 +176,17 @@ impl ForceLaw {
         if !length.is_finite() || !velocity.is_finite() {
             return f64::NAN;
         }
-        let stop = match self.stops {
-            Some([min, _]) if length < min => lookup(&STOP, min - length),
-            Some([_, max]) if length > max => -lookup(&STOP, length - max),
-            _ => 0.,
-        };
+        // SpringForce::evaluate_stops in ChForceFunctors.cpp tests both
+        // thresholds independently. The interpolation clamps above 60 mm.
+        let mut stop = 0.;
+        if let Some([min, max]) = self.stops {
+            if length < min {
+                stop += lookup(&STOP, min - length);
+            }
+            if length > max {
+                stop -= lookup(&STOP, length - max);
+            }
+        }
         let extension = length - self.rest_length;
         self.preload
             - self.spring.evaluate(extension, extension)
@@ -176,11 +195,19 @@ impl ForceLaw {
     }
 
     /// Parse a single Chrono spring, shock or combined TSDA object.
+    /// If given, the minimum length must be below the maximum length.
     pub fn from_json(text: &str) -> Option<Self> {
         Self::from_object(&Object::parse_suspension(text)?)
     }
 
     pub(crate) fn from_object(part: &Object) -> Option<Self> {
+        let law = Self::from_leaf_object(part)?;
+        (!law.stops_overlap()).then_some(law)
+    }
+
+    /// Preserve the original overlapping stops in Chrono's UAZ, Ultra-Tow
+    /// and CityBus leaf spring definitions. Do not sort the two lengths.
+    pub(crate) fn from_leaf_object(part: &Object) -> Option<Self> {
         const K: &str = "Spring Coefficient";
         const C: &str = "Damping Coefficient";
         const SPRING: &str = "Spring Curve Data";
@@ -254,7 +281,7 @@ impl ForceLaw {
             stops,
             preload: part.number_or("Preload", 0.)?,
         };
-        law.valid().then_some(law)
+        law.valid_for_leaf().then_some(law)
     }
 }
 
@@ -321,6 +348,7 @@ mod tests {
             r#"{"Spring Coefficient":-1,"Free Length":1}"#,
             r#"{"Free Length":1,"Spring Coefficient":2,"Maximum Length":3}"#,
             r#"{"Free Length":1,"Spring Coefficient":2,"Minimum Length":3,"Maximum Length":2}"#,
+            r#"{"Free Length":1,"Spring Coefficient":2,"Minimum Length":2,"Maximum Length":2}"#,
             r#"{"Free Length":1,"Spring Coefficient":2,"Preload":"bad"}"#,
             r#"{"Damping Coefficient":2,"Degressivity Expansion":1}"#,
             r#"{"Damping Coefficient":2,"Map Data":[[0,1]]}"#,

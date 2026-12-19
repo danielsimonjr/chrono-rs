@@ -602,6 +602,21 @@ impl System {
         local_b: Vec3,
         law: ForceLaw,
     ) -> Result<usize, Error> {
+        if law.stops_overlap() {
+            return Err(Error::InvalidSpring);
+        }
+        self.add_tsda_allowing_overlap(a, b, local_a, local_b, law)
+    }
+
+    // Some Chrono leaf springs engage both stops at the same time.
+    pub(crate) fn add_tsda_allowing_overlap(
+        &mut self,
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        law: ForceLaw,
+    ) -> Result<usize, Error> {
         let geometry = Spring {
             a,
             b,
@@ -623,7 +638,7 @@ impl System {
             || !nonnegative(link.rest_length)
             || !nonnegative(link.stiffness)
             || !nonnegative(link.damping)
-            || law.as_ref().is_some_and(|law| !law.valid())
+            || law.as_ref().is_some_and(|law| !law.valid_for_leaf())
         {
             return Err(Error::InvalidSpring);
         }

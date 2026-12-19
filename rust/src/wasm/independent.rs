@@ -13,7 +13,7 @@ use crate::{
     shaft::checkpoint::Train,
 };
 
-fn install<S, A>(
+pub(super) fn install<S, A>(
     size: usize,
     steering: i32,
     parse: fn(&str) -> Option<S>,

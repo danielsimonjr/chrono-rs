@@ -1,7 +1,7 @@
 //! Assemble a wheeled vehicle from a manifest and an in-memory part catalog.
 use super::{
     antiroll::write_bar,
-    axle::{write_reduced, write_rigid},
+    axle::{write_leaf, write_reduced, write_rigid},
     chassis::write_chassis,
     coupled::COUPLINGS,
     double::write_double,
@@ -10,7 +10,7 @@ use super::{
     independent::{write_multi, write_single, write_strut},
     semi::write_semi,
     shafts::TRAIN,
-    steering::{pitman_ids, rack_ids},
+    steering::{pitman_ids, rack_ids, rotary_values},
     three::write_three,
     WORLD,
 };
@@ -68,6 +68,7 @@ fn write_axle(data: &mut Vec<f64>, axle: Axle) {
     match axle {
         Axle::Double(axle) => write_double(data, *axle),
         Axle::Reduced(axle) => write_reduced(data, *axle),
+        Axle::Leaf(axle) => write_leaf(data, *axle),
         Axle::Rigid(axle) => write_rigid(data, axle),
         Axle::Semi(axle) => write_semi(data, *axle),
         Axle::Single(axle) => write_single(data, *axle),
@@ -84,8 +85,9 @@ fn write_steering(data: &mut Vec<f64>, ids: &[usize]) {
 }
 
 // Body count, wheelbase, chassis, prefixed steering and axle records,
-// four wheels, two optional bars and up to two driven axle indices.
-const COMMON: usize = 2 + 23 + (1 + 25) + 2 * (1 + 39) + 4 + 2 * 6 + 2;
+// four wheels, two optional bars, up to two driven axle indices and
+// optional outer wheel handles for both axles.
+const COMMON: usize = 2 + 23 + (1 + 25) + 2 * (1 + 39) + 4 + 2 * 6 + 2 + 4;
 
 fn install<L, B>(
     extra: usize,
@@ -113,6 +115,12 @@ fn install<L, B>(
         match vehicle.steering {
             Steering::Rack(rack) => write_steering(data, &rack_ids(rack)),
             Steering::Pitman(pitman) => write_steering(data, &pitman_ids(pitman)),
+            Steering::Rotary(arm) => {
+                // A reserved slot distinguishes the rotary record from six Pitman IDs.
+                data.push(7.);
+                data.extend(rotary_values(arm));
+                data.push(0.);
+            }
             Steering::Articulated {
                 joint, actuator, ..
             } => {
@@ -139,6 +147,12 @@ fn install<L, B>(
         }
         write_line(data, vehicle.line);
         data.extend(vehicle.driven.into_iter().map(|id| id as f64));
+        // Keep the original one- or two-index tail on single-wheel vehicles.
+        if vehicle.outer_wheels.iter().any(Option::is_some) {
+            for pair in vehicle.outer_wheels {
+                data.extend(pair.map_or([-1.; 2], |ids| ids.map(|id| id as f64)));
+            }
+        }
         debug_assert!(data.len() <= COMMON + extra);
         data.len()
     })
@@ -156,9 +170,10 @@ fn write_brake(data: &mut Vec<f64>, brake: WheelBrake) {
 }
 
 /// DATA contains total body count, wheelbase, chassis, length-prefixed
-/// steering (rack, Pitman or rear chassis plus joint and actuator) and axle
+/// steering (rack, Pitman, rotary or rear chassis plus joint and actuator) and axle
 /// records, four wheels, four brakes, two anti-roll bars
 /// (six IDs per axle, -1 if absent), then driven axle indices.
+/// Dual wheels append front and rear outer ID pairs (-1 for single wheels).
 /// Use driveline_id for the matching driveline before the next installation.
 #[no_mangle]
 pub extern "C" fn wheeled_add(

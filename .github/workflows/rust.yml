@@ -91,6 +91,8 @@ jobs:
           (cd .. && cargo run --locked --example polaris -- polaris.bin polaris.csv)
           node gator.mjs chrono_rs.wasm ../gator.bin > ../gator.csv
           (cd .. && cargo run --locked --example gator -- gator.bin gator.csv)
+          node uaz.mjs chrono_rs.wasm ../uaz.bin > ../uaz.csv
+          (cd .. && cargo run --locked --example uaz -- uaz.bin uaz.csv)
           node pivots.mjs > ../pivots.csv
           node steering.mjs chrono_rs.wasm ../steering.bin > ../steering.csv
           (cd .. && cargo run --locked --example steering -- steering.bin steering.csv)

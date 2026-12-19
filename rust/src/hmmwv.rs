@@ -67,6 +67,7 @@ impl HmmwvReduced {
                     ))?)),
                     location: mount(66.59, 1.039),
                     wheels,
+                    dual: None,
                     bar: None,
                     brakes: [SimpleBrakeSpec::from_json(part!("brake/HMMWV_BrakeSimple_Front"))?;
                         2],
@@ -77,6 +78,7 @@ impl HmmwvReduced {
                     ))?)),
                     location: mount(-66.4, 1.039),
                     wheels,
+                    dual: None,
                     bar: None,
                     brakes: [SimpleBrakeSpec::from_json(part!("brake/HMMWV_BrakeSimple_Rear"))?; 2],
                 },

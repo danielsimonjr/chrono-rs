@@ -6,7 +6,9 @@ use super::{
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::System,
-    steering::{set_steering, steering_state, PitmanArm, PitmanSpec, Rack, RackSpec, RotarySpec},
+    steering::{
+        set_steering, steering_state, PitmanArm, PitmanSpec, Rack, RackSpec, RotaryArm, RotarySpec,
+    },
 };
 
 pub(super) fn rack_ids(rack: Rack) -> [usize; 3] {
@@ -21,6 +23,18 @@ pub(super) fn pitman_ids(pitman: PitmanArm) -> [usize; 6] {
         pitman.actuator,
         pitman.universal,
         pitman.idler,
+    ]
+}
+
+pub(super) fn rotary_values(arm: RotaryArm) -> [f64; 6] {
+    let p = arm.draglink;
+    [
+        arm.link as f64,
+        arm.hinge as f64,
+        arm.actuator as f64,
+        p.x,
+        p.y,
+        p.z,
     ]
 }
 
@@ -85,15 +99,7 @@ pub extern "C" fn rotary_arm_add(
     };
     install(|text, world| {
         let arm = RotarySpec::from_json(text)?.install(world, chassis, frame)?;
-        let p = arm.draglink;
-        Some([
-            arm.link as f64,
-            arm.hinge as f64,
-            arm.actuator as f64,
-            p.x,
-            p.y,
-            p.z,
-        ])
+        Some(rotary_values(arm))
     })
 }
 

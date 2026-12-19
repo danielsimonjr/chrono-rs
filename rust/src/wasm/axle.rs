@@ -1,4 +1,4 @@
-//! Rigid and reduced axle installation in the coupled rigid-body and shaft system.
+//! Rigid, leaf-spring and reduced axle installation in the coupled rigid-body and shaft system.
 use super::{
     coupled::COUPLINGS,
     geometry::{DATA, INPUT},
@@ -6,7 +6,7 @@ use super::{
     WORLD,
 };
 use crate::{
-    axle::{ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec},
+    axle::{LeafAxle, LeafSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec},
     joints::{Joint, Mode},
     math::Vec3,
 };
@@ -63,6 +63,71 @@ pub(super) fn write_rigid(data: &mut Vec<f64>, axle: RigidAxle) {
         axle.pin.map_or(-1., |id| id as f64),
         axle.track,
     ]);
+}
+
+/// Install a leaf-spring or toe-bar leaf-spring axle from INPUT JSON.
+/// A steering ID of -1 omits a separate steering link.
+#[no_mangle]
+pub extern "C" fn leaf_axle_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> usize {
+    super::independent::install(
+        26,
+        steering,
+        LeafSpec::from_json,
+        |spec, world, train, couplings, link| {
+            spec.install(
+                world,
+                train,
+                couplings,
+                chassis,
+                Vec3::new(x, y, z),
+                [left, right],
+                link,
+            )
+        },
+        write_leaf,
+    )
+}
+
+/// Left/right pairs, tube and guide IDs, optional steering and track width.
+pub(super) fn write_leaf(data: &mut Vec<f64>, axle: LeafAxle) {
+    for pair in [
+        axle.spindles,
+        axle.hubs,
+        axle.shafts,
+        axle.couplings,
+        axle.springs,
+        axle.shocks,
+    ] {
+        data.extend(pair.map(|id| id as f64));
+    }
+    data.extend([axle.tube as f64, axle.guide as f64]);
+    if let Some(toe) = axle.steering {
+        data.extend(toe.knuckles.map(|id| id as f64));
+        data.extend(toe.kingpins.map(|id| id as f64));
+        data.extend(
+            [
+                toe.tierod,
+                toe.draglink,
+                toe.tierod_ball,
+                toe.tierod_universal,
+                toe.draglink_ball,
+                toe.draglink_universal,
+                toe.actuated,
+            ]
+            .map(|id| id as f64),
+        );
+    } else {
+        data.extend([-1.; 11]);
+    }
+    data.push(axle.track);
 }
 
 /// Install a reduced suspension. A steering body of -1 attaches the tie rods

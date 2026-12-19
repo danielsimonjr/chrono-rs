@@ -74,6 +74,17 @@ pub enum Joint {
         axis_b: Option<Vec3>,
         plane: bool,
     },
+    /// A point on B slides along A's guide and B can rotate only about
+    /// the perpendicular hinge axis. All stored axes are body-local.
+    RevolutePrismatic {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        slide_a: Vec3,
+        hinge_a: Vec3,
+        hinge_b: Vec3,
+    },
     /// Rigid massless arm between a revolute pivot on A and a ball on B.
     RevoluteSpherical {
         a: usize,
@@ -434,7 +445,9 @@ pub(crate) fn project(
                 angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)?;
             }
             Joint::Screw { .. } => screw::append(joint, previous, dt, &mut constraints)?,
-            Joint::Slide { .. } => slide::append(joint, previous, dt, &mut constraints)?,
+            Joint::Slide { .. } | Joint::RevolutePrismatic { .. } => {
+                slide::append(joint, previous, dt, &mut constraints)?
+            }
             Joint::RevoluteSpherical { .. } => {
                 rev_sph::append(joint, previous, dt, &mut constraints)?
             }

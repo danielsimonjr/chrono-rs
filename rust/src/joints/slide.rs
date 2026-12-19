@@ -1,5 +1,5 @@
 //! Moving line and plane constraints corresponding to the point-line,
-//! point-plane, cylindrical and planar masks in ChLinkLock.cpp.
+//! point-plane, cylindrical, planar and revolute-prismatic masks in ChLinkLock.cpp.
 
 use super::{
     angular_rows, components, pair, perpendiculars, row, Body, Constraint, Joint, Rotation, Vec3,
@@ -61,6 +61,46 @@ impl Joint {
         Self::slide(a, b, point, axis, bodies, true, false)
     }
 
+    /// ChLinkLockRevolutePrismatic frees translation along joint X and
+    /// rotation about joint Z. Supply a point and both directions in world
+    /// coordinates. Both directions follow A as the joint moves.
+    pub fn revolute_prismatic(
+        a: usize,
+        b: usize,
+        point: Vec3,
+        slide_axis: Vec3,
+        hinge_axis: Vec3,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if [slide_axis, hinge_axis]
+            .iter()
+            .any(|v| !v.is_finite() || v.norm() < f64::MIN_POSITIVE)
+        {
+            return None;
+        }
+        let slide = slide_axis.normalized();
+        let hinge = hinge_axis.normalized();
+        let dot = slide.dot(hinge);
+        if dot.abs() > 1e-10 {
+            return None;
+        }
+        // Remove roundoff in the supplied directions before storing the frame.
+        let hinge = (hinge - slide * dot).normalized();
+        let (fa, fb) = (first.frame(), second.frame());
+        let local_a = fa.inverse_transform_point(point);
+        let local_b = fb.inverse_transform_point(point);
+        (local_a.is_finite() && local_b.is_finite()).then_some(Self::RevolutePrismatic {
+            a,
+            b,
+            local_a,
+            local_b,
+            slide_a: fa.rotation.conjugate().rotate(slide),
+            hinge_a: fa.rotation.conjugate().rotate(hinge),
+            hinge_b: fb.rotation.conjugate().rotate(hinge),
+        })
+    }
+
     /// Allow relative translation along and rotation about the same line.
     /// The initial world-space line passes through point in direction axis.
     pub fn cylindrical(
@@ -86,24 +126,52 @@ pub(super) fn append(
     dt: f64,
     constraints: &mut Vec<Constraint>,
 ) -> Result<(), ()> {
-    let Joint::Slide {
-        a,
-        b,
-        local_a,
-        local_b,
-        axis_a,
-        axis_b,
-        plane,
-    } = joint
-    else {
-        return Err(());
+    let (a, b, local_a, local_b, axis_a, plane, rotation) = match joint {
+        Joint::Slide {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a,
+            axis_b,
+            plane,
+        } => {
+            if axis_b.is_some_and(|axis| !axis.is_finite() || axis.norm() < f64::MIN_POSITIVE) {
+                return Err(());
+            }
+            let rotation =
+                axis_b.map_or(Rotation::Free, |axis_b| Rotation::Hinge { axis_a, axis_b });
+            (a, b, local_a, local_b, axis_a, plane, rotation)
+        }
+        Joint::RevolutePrismatic {
+            a,
+            b,
+            local_a,
+            local_b,
+            slide_a,
+            hinge_a,
+            hinge_b,
+        } => {
+            if [slide_a, hinge_a, hinge_b]
+                .iter()
+                .any(|v| !v.is_finite() || (v.norm() - 1.).abs() > 1e-10)
+                || slide_a.dot(hinge_a).abs() > 1e-10
+            {
+                return Err(());
+            }
+            let rotation = Rotation::Hinge {
+                axis_a: hinge_a,
+                axis_b: hinge_b,
+            };
+            (a, b, local_a, local_b, slide_a, false, rotation)
+        }
+        _ => return Err(()),
     };
     let (first, second) = pair(a, b, previous).ok_or(())?;
     if !local_a.is_finite()
         || !local_b.is_finite()
         || !axis_a.is_finite()
         || axis_a.norm() < f64::MIN_POSITIVE
-        || axis_b.is_some_and(|axis| !axis.is_finite() || axis.norm() < f64::MIN_POSITIVE)
     {
         return Err(());
     }
@@ -131,16 +199,7 @@ pub(super) fn append(
             add(n);
         }
     }
-    if let Some(axis_b) = axis_b {
-        angular_rows(
-            Rotation::Hinge { axis_a, axis_b },
-            [a, b],
-            [qa, qb],
-            dt,
-            constraints,
-        )?;
-    }
-    Ok(())
+    angular_rows(rotation, [a, b], [qa, qb], dt, constraints)
 }
 
 #[cfg(test)]
@@ -159,6 +218,94 @@ mod tests {
         s.add_body(a);
         s.add_body(b);
         s
+    }
+
+    #[test]
+    fn revolute_prismatic_retains_heave_and_roll_and_replays() {
+        use crate::joints::Solver;
+        for solver in [Solver::Psor, Solver::BarzilaiBorwein] {
+            let mut s = fixture();
+            s.joint_solver = solver;
+            let joint = Joint::revolute_prismatic(
+                0,
+                1,
+                Vec3::ZERO,
+                -Vec3::Z * 2.,
+                Vec3::X * 3.,
+                s.bodies(),
+            )
+            .unwrap();
+            s.joints.push(joint);
+            let b = s.body_mut(1).unwrap();
+            b.velocity = Vec3::new(1., 2., 3.);
+            b.angular_velocity = Vec3::new(4., 5., 6.);
+            let local_hinge = b.orientation.conjugate().rotate(Vec3::X);
+            s.step(0.001).unwrap();
+            let b = s.body(1).unwrap();
+            assert!((b.velocity - Vec3::Z * 3.).norm() < 1e-9);
+            assert!((b.angular_velocity - Vec3::X * 4.).norm() < 1e-9);
+            let mut replay = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+            for model in [&mut s, &mut replay] {
+                for _ in 0..99 {
+                    model.step(0.001).unwrap();
+                }
+                let b = model.body(1).unwrap();
+                assert!((b.position - Vec3::Z * 0.3).norm() < 1e-9);
+                assert!((b.orientation.rotate(local_hinge) - Vec3::X).norm() < 1e-9);
+            }
+            assert_eq!(s.checkpoint().unwrap(), replay.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn revolute_prismatic_moving_guide_preserves_compatible_motion() {
+        let mut s = fixture();
+        let a = s.body_mut(0).unwrap();
+        a.fixed = false;
+        a.velocity = Vec3::Y;
+        a.angular_velocity = Vec3::Z;
+        let joint = Joint::revolute_prismatic(0, 1, Vec3::X, Vec3::X, Vec3::Y, s.bodies()).unwrap();
+        s.joints.push(joint);
+        // At x=3, A's guide moves at 4Y. Add 3X of slide speed and
+        // remove the velocity due to B's lever of 1X at the anchor.
+        let b = s.body_mut(1).unwrap();
+        b.position = Vec3::X * 2.;
+        let spin = Vec3::Z + Vec3::Y * 2.;
+        let speed = Vec3::Y * 4. + Vec3::X * 3. - spin.cross(Vec3::X);
+        b.angular_velocity = spin;
+        b.velocity = speed;
+        s.step(0.001).unwrap();
+        let b = s.body(1).unwrap();
+        assert!((b.velocity - speed).norm() < 1e-9);
+        assert!((b.angular_velocity - spin).norm() < 1e-9);
+    }
+
+    #[test]
+    fn revolute_prismatic_validates_world_frame_before_installation() {
+        let s = fixture();
+        let joint = |x, z| Joint::revolute_prismatic(0, 1, Vec3::ZERO, x, z, s.bodies());
+        for invalid in [
+            Vec3::ZERO,
+            Vec3::X,
+            -Vec3::X,
+            Vec3::Y + Vec3::X * 1e-6,
+            Vec3::Y * f64::NAN,
+            Vec3::Y * f64::INFINITY,
+        ] {
+            assert!(joint(Vec3::X, invalid).is_none());
+            assert!(joint(invalid, Vec3::X).is_none());
+        }
+        // Avoid overflow in the dot product and underflow in the norm.
+        let x = (Vec3::X + Vec3::Y) * f64::MAX;
+        assert!(joint(x, (Vec3::X - Vec3::Y) * 1e-200).is_some());
+        assert!(joint(x, x).is_none());
+        assert!(
+            Joint::revolute_prismatic(0, 0, Vec3::ZERO, Vec3::X, Vec3::Y, s.bodies()).is_none()
+        );
+        assert!(
+            Joint::revolute_prismatic(0, 1, Vec3::X * f64::NAN, Vec3::X, Vec3::Y, s.bodies())
+                .is_none()
+        );
     }
 
     #[test]

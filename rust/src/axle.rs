@@ -12,6 +12,8 @@ use crate::{
 mod double;
 pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element, PivotSpec, Tierod, TierodSpec};
 mod json;
+mod leaf;
+pub use leaf::{LeafAxle, LeafElement, LeafSpec, ToeBar, ToeBarSpec};
 mod multi;
 pub use multi::{MultiLinkAxle, MultiLinkRod, MultiLinkSpec};
 mod single;
@@ -199,6 +201,21 @@ impl Mount<'_> {
         spin: f64,
         hinge_sign: f64,
     ) -> Option<Hub> {
+        let hinge_axis = hinge_sign * orientation.normalized().rotate(Vec3::Y);
+        self.add_hub_with_axis(trial, support, side, orientation, spin, hinge_axis)
+    }
+
+    // ChToeBarLeafspringAxle can align the hinge separately from the
+    // spindle body. Its shaft remains coupled to the spindle's local -Y.
+    fn add_hub_with_axis(
+        &self,
+        trial: &mut System,
+        support: usize,
+        side: f64,
+        orientation: Quat,
+        spin: f64,
+        hinge_axis: Vec3,
+    ) -> Option<Hub> {
         let s = self.spindle;
         let mut body = self.component(s.mass, s.inertia, mirror(s.com, side))?;
         body.orientation = orientation;
@@ -218,7 +235,7 @@ impl Mount<'_> {
         let point = body.position;
         let spindle = trial.add_body(body);
         let joint = trial.joints.len();
-        let hinge = Joint::revolute(support, spindle, point, hinge_sign * axis, trial.bodies())?;
+        let hinge = Joint::revolute(support, spindle, point, hinge_axis, trial.bodies())?;
         trial.joints.push(hinge);
         Some(Hub {
             spindle,

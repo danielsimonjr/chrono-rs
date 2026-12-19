@@ -5,9 +5,9 @@
 use crate::{
     antiroll::{AntirollBar, AntirollBarSpec},
     axle::{
-        DoubleAxle, DoubleSpec, MultiLinkAxle, MultiLinkSpec, ReducedAxle, ReducedSpec, RigidAxle,
-        RigidAxleSpec, SemiAxle, SemiSpec, SingleAxle, SingleSpec, StrutAxle, StrutSpec,
-        ThreeLinkAxle, ThreeLinkSpec,
+        DoubleAxle, DoubleSpec, LeafAxle, LeafSpec, MultiLinkAxle, MultiLinkSpec, ReducedAxle,
+        ReducedSpec, RigidAxle, RigidAxleSpec, SemiAxle, SemiSpec, SingleAxle, SingleSpec,
+        StrutAxle, StrutSpec, ThreeLinkAxle, ThreeLinkSpec,
     },
     brake::{BrakeSpec, ShaftBrake, SimpleBrakeSpec},
     chassis::{Chassis, ChassisSpec, ConnectorSpec},
@@ -17,7 +17,7 @@ use crate::{
     physics::System,
     powertrain::Driveline,
     shaft::checkpoint::Train,
-    steering::{PitmanArm, PitmanSpec, Rack, RackSpec},
+    steering::{PitmanArm, PitmanSpec, Rack, RackSpec, RotaryArm, RotarySpec},
     wheel::{FialaTire, WheelSpec},
 };
 
@@ -55,6 +55,7 @@ pub type SimpleVehicle = VehicleAssembly<SimpleDrive, WheelBrake>;
 #[derive(Clone, Debug)]
 pub enum SteeringSpec {
     Rack(RackSpec),
+    Rotary(RotarySpec),
     Pitman(Box<PitmanSpec>),
     /// A steerable connector between two rigid chassis sections.
     Articulated {
@@ -66,6 +67,7 @@ pub enum SteeringSpec {
 #[derive(Clone, Debug)]
 pub enum SuspensionSpec {
     Rigid(RigidAxleSpec),
+    Leaf(Box<LeafSpec>),
     Reduced(Box<ReducedSpec>),
     Double(Box<DoubleSpec>),
     Strut(Box<StrutSpec>),
@@ -73,6 +75,15 @@ pub enum SuspensionSpec {
     Multi(Box<MultiLinkSpec>),
     Three(Box<ThreeLinkSpec>),
     Semi(Box<SemiSpec>),
+}
+
+/// Additional rims on an axle with two wheels per spindle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DualWheels {
+    /// Center-to-center distance in metres between inner and outer rims.
+    pub separation: f64,
+    /// Outer rims, left then right.
+    pub outer: [WheelSpec; 2],
 }
 
 /// The suspension origin is relative to its supporting chassis. Wheel and
@@ -83,7 +94,9 @@ pub struct AxleSpec<B = SimpleBrakeSpec> {
     pub location: Vec3,
     /// Optional anti-roll bar and its mount in vehicle reference coordinates.
     pub bar: Option<(AntirollBarSpec, Vec3)>,
+    /// Single rims or the inner pair on a dual-wheel axle.
     pub wheels: [WheelSpec; 2],
+    pub dual: Option<DualWheels>,
     pub brakes: [B; 2],
 }
 
@@ -98,15 +111,16 @@ pub struct VehicleDefinition<D, B> {
     pub line: D,
     /// Axle indices in driveline order. Front is 0, rear is 1.
     pub driven: Vec<usize>,
-    /// Optional tire model for all four wheels. Defaults to bare rims.
+    /// Optional tire model shared by all wheels. Defaults to bare rims.
     pub tire: Option<FialaTire>,
     /// Declared wheelbase in metres or the difference in local suspension X positions.
     pub wheelbase: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Steering {
     Rack(Rack),
+    Rotary(RotaryArm),
     Pitman(PitmanArm),
     /// The steered link is the rear chassis body.
     Articulated {
@@ -120,6 +134,7 @@ impl Steering {
     pub fn link(self) -> usize {
         match self {
             Self::Rack(r) => r.link,
+            Self::Rotary(r) => r.link,
             Self::Pitman(p) => p.link,
             Self::Articulated { link, .. } => link,
         }
@@ -129,6 +144,7 @@ impl Steering {
     pub fn actuator(self) -> usize {
         match self {
             Self::Rack(r) => r.actuator,
+            Self::Rotary(r) => r.actuator,
             Self::Pitman(p) => p.actuator,
             Self::Articulated { actuator, .. } => actuator,
         }
@@ -138,6 +154,7 @@ impl Steering {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Axle {
     Rigid(RigidAxle),
+    Leaf(Box<LeafAxle>),
     Reduced(Box<ReducedAxle>),
     Double(Box<DoubleAxle>),
     Strut(Box<StrutAxle>),
@@ -151,7 +168,7 @@ impl Axle {
     /// Left and right bodies used by ChSuspension::GetAntirollBody.
     pub fn antiroll_supports(&self) -> Option<[usize; 2]> {
         match self {
-            Self::Rigid(_) => None,
+            Self::Rigid(_) | Self::Leaf(_) => None,
             Self::Reduced(a) => Some(a.uprights),
             Self::Double(a) => Some(a.lower),
             Self::Strut(a) => Some(a.lower),
@@ -165,6 +182,7 @@ impl Axle {
     pub fn spindles(&self) -> [usize; 2] {
         match self {
             Self::Rigid(a) => a.spindles,
+            Self::Leaf(a) => a.spindles,
             Self::Reduced(a) => a.spindles,
             Self::Double(a) => a.spindles,
             Self::Strut(a) => a.spindles,
@@ -178,6 +196,7 @@ impl Axle {
     pub fn hubs(&self) -> [usize; 2] {
         match self {
             Self::Rigid(a) => a.hubs,
+            Self::Leaf(a) => a.hubs,
             Self::Reduced(a) => a.hubs,
             Self::Double(a) => a.hubs,
             Self::Strut(a) => a.hubs,
@@ -191,6 +210,7 @@ impl Axle {
     pub fn shafts(&self) -> [usize; 2] {
         match self {
             Self::Rigid(a) => a.shafts,
+            Self::Leaf(a) => a.shafts,
             Self::Reduced(a) => a.shafts,
             Self::Double(a) => a.shafts,
             Self::Strut(a) => a.shafts,
@@ -214,7 +234,10 @@ pub struct VehicleAssembly<L, H> {
     pub rear: Axle,
     /// Anti-roll bar IDs, front then rear.
     pub bars: [Option<AntirollBar>; 2],
+    /// Single or inside wheels, in front-left to rear-right order.
     pub wheels: [usize; 4],
+    /// Additional outside wheel IDs on each axle, left then right.
+    pub outer_wheels: [Option<[usize; 2]>; 2],
     pub brakes: [H; 4],
     pub line: L,
     pub driven: Vec<usize>,
@@ -435,6 +458,7 @@ impl<D, B> VehicleDefinition<D, B> {
         let mut rear_chassis = None;
         let steering = match &self.steering {
             SteeringSpec::Rack(s) => Steering::Rack(s.install(&mut scene, body, mount)?),
+            SteeringSpec::Rotary(s) => Steering::Rotary(s.install(&mut scene, body, mount)?),
             SteeringSpec::Pitman(s) => Steering::Pitman(s.install(&mut scene, body, mount)?),
             SteeringSpec::Articulated { rear, connector } => {
                 if self.mount != Frame::IDENTITY
@@ -529,6 +553,15 @@ impl<D, B> VehicleDefinition<D, B> {
                     rates,
                     link,
                 )?)),
+                SuspensionSpec::Leaf(s) => Axle::Leaf(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                    link,
+                )?)),
                 SuspensionSpec::Multi(s) => Axle::Multi(Box::new(s.install(
                     &mut scene,
                     &mut shafts,
@@ -547,6 +580,7 @@ impl<D, B> VehicleDefinition<D, B> {
         let supports = [body, rear_chassis.unwrap_or(chassis).body];
         let (line, brakes) = drive(&mut scene, &mut shafts, &mut links, supports, axles)?;
         let mut wheels = [0; 4];
+        let mut outer_wheels = [None; 2];
         let mut bars = [None; 2];
         for (i, axle) in axles.into_iter().enumerate() {
             let parts = &self.axles[i];
@@ -558,11 +592,27 @@ impl<D, B> VehicleDefinition<D, B> {
                     chassis.reference.transform_point(location),
                 )?);
             }
-            for (side, &wheel) in parts.wheels.iter().enumerate() {
-                let corner = 2 * i + side;
-                wheels[corner] =
-                    scene.add_wheel(axle.spindles()[side], wheel, 0., self.tire.clone())?;
-            }
+            // ChAxle installs the inside pair first. Right-side offsets
+            // have the opposite sign in the spindle's local Y direction.
+            let [left, right] = axle.spindles();
+            let mut pair = |[l, r]: [WheelSpec; 2], [lo, ro]: [f64; 2]| {
+                Some([
+                    scene.add_wheel(left, l, lo, self.tire.clone())?,
+                    scene.add_wheel(right, r, ro, self.tire.clone())?,
+                ])
+            };
+            let inner = if let Some(dual) = parts.dual {
+                let half = 0.5 * dual.separation;
+                if !half.is_finite() || half <= 0. {
+                    return None;
+                }
+                let inside = pair(parts.wheels, [-half, half])?;
+                outer_wheels[i] = Some(pair(dual.outer, [half, -half])?);
+                inside
+            } else {
+                pair(parts.wheels, [0.; 2])?
+            };
+            wheels[2 * i..2 * i + 2].copy_from_slice(&inner);
         }
         let vehicle = VehicleAssembly {
             chassis,
@@ -572,6 +622,7 @@ impl<D, B> VehicleDefinition<D, B> {
             rear,
             bars,
             wheels,
+            outer_wheels,
             brakes,
             line,
             driven: self.driven.clone(),

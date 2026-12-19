@@ -1,0 +1,287 @@
+//! Leaf spring suspensions with a rigid axle tube guided in heave and roll.
+//! ChToeBarLeafspringAxle adds steering knuckles, a tie rod and a drag link.
+use super::{connect, mirror, Hub, Mount, Spindle, TierodSpec, Upright};
+use crate::{
+    coupled::Couplings,
+    joints::Joint,
+    math::{Quat, Vec3},
+    physics::System,
+    shaft::checkpoint::Train,
+    tsda::ForceLaw,
+};
+
+mod json;
+
+/// Left-side suspension coordinates in metres. The tube COM and drag link
+/// endpoints are shared by the two sides and retain their signed coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeafSpec {
+    pub spindle: Spindle,
+    pub tube: Upright,
+    pub spring: LeafElement,
+    pub shock: LeafElement,
+    pub axle_inertia: f64,
+    pub camber: f64,
+    pub toe: f64,
+    pub steering: Option<ToeBarSpec>,
+}
+
+/// Spring or shock joining a chassis hardpoint to an axle tube hardpoint.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeafElement {
+    pub chassis: Vec3,
+    pub axle: Vec3,
+    pub law: ForceLaw,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToeBarSpec {
+    pub knuckle: Upright,
+    pub lower: Vec3,
+    pub upper: Vec3,
+    /// Negative Y selects the right knuckle.
+    pub drag_knuckle: Vec3,
+    pub drag_chassis: Vec3,
+    pub tierod_knuckle: Vec3,
+    pub tierod: TierodSpec,
+    pub draglink: TierodSpec,
+}
+
+/// Component IDs in left, right order. Retain with the coupled checkpoint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafAxle {
+    pub spindles: [usize; 2],
+    pub hubs: [usize; 2],
+    pub shafts: [usize; 2],
+    pub couplings: [usize; 2],
+    pub springs: [usize; 2],
+    pub shocks: [usize; 2],
+    pub tube: usize,
+    pub guide: usize,
+    pub track: f64,
+    pub steering: Option<ToeBar>,
+}
+
+/// Steering bodies and joints in a ToeBarLeafspringAxle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToeBar {
+    pub knuckles: [usize; 2],
+    pub kingpins: [usize; 2],
+    pub tierod: usize,
+    pub draglink: usize,
+    pub tierod_ball: usize,
+    pub tierod_universal: usize,
+    pub draglink_ball: usize,
+    pub draglink_universal: usize,
+    /// Index of the knuckle actuated by the drag link, 0 left or 1 right.
+    pub actuated: usize,
+}
+
+impl ToeBarSpec {
+    fn install(
+        &self,
+        mount: &Mount<'_>,
+        trial: &mut System,
+        support: usize,
+        tube: usize,
+        alignment: [Quat; 2],
+    ) -> Option<ToeBar> {
+        let point = |p| mount.base.point_to_world(mount.location + p);
+        let k = self.knuckle;
+        let mut add_knuckle = |side: f64, rotation| {
+            let mut body = mount.component(k.mass, k.inertia, mirror(k.com, side))?;
+            body.orientation = rotation;
+            let knuckle = trial.add_body(body);
+            let center = point(mirror((self.upper + self.lower) * 0.5, side));
+            let axis = mount
+                .base
+                .direction_to_world(mirror(self.lower - self.upper, side));
+            let joint = Joint::revolute(tube, knuckle, center, axis, trial.bodies())?;
+            let kingpin = trial.joints.len();
+            trial.joints.push(joint);
+            Some((knuckle, kingpin))
+        };
+        let [(left, left_pin), (right, right_pin)] = [
+            add_knuckle(1., alignment[0])?,
+            add_knuckle(-1., alignment[1])?,
+        ];
+
+        let center = mirror(self.tierod_knuckle, 0.);
+        let tierod =
+            trial.add_body(mount.component(self.tierod.mass, self.tierod.inertia, center)?);
+        let ball = Joint::spherical(tierod, left, point(self.tierod_knuckle), trial.bodies())?;
+        let universal = Joint::universal(
+            tierod,
+            right,
+            point(mirror(self.tierod_knuckle, -1.)),
+            mount.base.direction_to_world(Vec3::X),
+            mount.base.direction_to_world(Vec3::Z),
+            trial.bodies(),
+        )?;
+        let tierod_ball = trial.joints.len();
+        trial.joints.extend([ball, universal]);
+
+        let knuckles = [left, right];
+        let actuated = usize::from(self.drag_knuckle.y < 0.);
+        let outboard = point(self.drag_knuckle);
+        let inboard = point(self.drag_chassis);
+        let delta = inboard - outboard;
+        if !delta.norm().is_normal() {
+            return None;
+        }
+        let z = delta.normalized();
+        // ChToeBarLeafspringAxle uses the normal of the plane through
+        // the world origin and the two drag link ends. If the origin
+        // lies on the link line, use a transverse chassis axis instead.
+        let mut normal = outboard.cross(z);
+        if normal.norm() <= 1e-12 * outboard.norm().max(1.) {
+            normal = mount.base.direction_to_world(Vec3::Z).cross(z);
+            if normal.norm() <= 1e-12 {
+                normal = mount.base.direction_to_world(Vec3::X).cross(z);
+            }
+        }
+        if !normal.norm().is_normal() {
+            return None;
+        }
+        let y = normal.normalized();
+        let x = y.cross(z).normalized();
+        let center = (self.drag_chassis + self.drag_knuckle) * 0.5;
+        let mut body = mount.component(self.draglink.mass, self.draglink.inertia, center)?;
+        body.orientation = Quat::from_axes(x, y, z);
+        let draglink = trial.add_body(body);
+        let ball = Joint::spherical(draglink, support, inboard, trial.bodies())?;
+        let universal =
+            Joint::universal(draglink, knuckles[actuated], outboard, x, y, trial.bodies())?;
+        let draglink_ball = trial.joints.len();
+        trial.joints.extend([ball, universal]);
+        Some(ToeBar {
+            knuckles,
+            kingpins: [left_pin, right_pin],
+            tierod,
+            draglink,
+            tierod_ball,
+            tierod_universal: tierod_ball + 1,
+            draglink_ball,
+            draglink_universal: draglink_ball + 1,
+            actuated,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Side {
+    hub: Hub,
+    spring: usize,
+    shock: usize,
+}
+
+impl LeafSpec {
+    /// Assemble both sides atomically at a chassis-local offset. Spins
+    /// are relative spindle speeds about local +Y, left then right, in rad/s.
+    /// Only a toe-bar axle supports a steering link. Without one its drag
+    /// link connects to the chassis.
+    #[allow(clippy::too_many_arguments)]
+    pub fn install(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        chassis: usize,
+        location: Vec3,
+        spin: [f64; 2],
+        steering: Option<usize>,
+    ) -> Option<LeafAxle> {
+        if !self.valid()
+            || !location.is_finite()
+            || !spin.into_iter().all(f64::is_finite)
+            || (self.steering.is_none() && steering.is_some())
+        {
+            return None;
+        }
+        let base = world.body(chassis)?;
+        base.validate().ok()?;
+        let support = steering.unwrap_or(chassis);
+        world.body(support)?.validate().ok()?;
+        let mount = Mount {
+            base,
+            location,
+            spindle: self.spindle,
+            axle_inertia: self.axle_inertia,
+        };
+        let mut trial = world.clone();
+        let t = self.tube;
+        let body = mount.component(t.mass, t.inertia, t.com)?;
+        let center = body.position;
+        let tube = trial.add_body(body);
+        // ChLinkLock expresses translation in marker 2 (the axle tube).
+        // The guide rotates with the tube, so combined roll and heave
+        // displace the axle center laterally in the chassis frame.
+        let joint = Joint::revolute_prismatic(
+            tube,
+            chassis,
+            center,
+            base.direction_to_world(-Vec3::Z),
+            base.direction_to_world(Vec3::X),
+            trial.bodies(),
+        )?;
+        let guide = trial.joints.len();
+        trial.joints.push(joint);
+
+        let rotation = base.frame().rotation;
+        let alignment = [1., -1.].map(|side| {
+            rotation
+                * Quat::from_axis_angle(Vec3::Z, -side * self.toe)
+                * Quat::from_axis_angle(Vec3::X, -side * self.camber)
+        });
+        let steering = match &self.steering {
+            Some(spec) => Some(spec.install(&mount, &mut trial, support, tube, alignment)?),
+            None => None,
+        };
+        let mut add_side = |i: usize, side: f64| {
+            let hub = if let Some(bar) = steering {
+                // The toe-bar template aligns the knuckle and hinge, but
+                // initializes the spindle orientation parallel to the chassis.
+                let axis = alignment[i].rotate(-Vec3::Y);
+                mount.add_hub_with_axis(
+                    &mut trial,
+                    bar.knuckles[i],
+                    side,
+                    rotation,
+                    spin[i],
+                    axis,
+                )?
+            } else {
+                mount.add_hub(&mut trial, tube, side, alignment[i], spin[i], -1.)?
+            };
+            let mut add_element = |e: &LeafElement| {
+                let a = location + mirror(e.chassis, side);
+                let b = mirror(e.axle, side) - t.com;
+                let id = trial
+                    .add_tsda_allowing_overlap(chassis, tube, a, b, e.law.clone())
+                    .ok()?;
+                (trial.spring_state(id)?.length > 0.).then_some(id)
+            };
+            Some(Side {
+                hub,
+                shock: add_element(&self.shock)?,
+                spring: add_element(&self.spring)?,
+            })
+        };
+        let sides = [add_side(0, 1.)?, add_side(1, -1.)?];
+        let hubs = sides.map(|s| s.hub);
+        *world = trial;
+        let (shafts, couplings) = connect(hubs, train, couplings);
+        Some(LeafAxle {
+            spindles: hubs.map(|h| h.spindle),
+            hubs: hubs.map(|h| h.joint),
+            shafts,
+            couplings,
+            tube,
+            guide,
+            steering,
+            springs: sides.map(|s| s.spring),
+            shocks: sides.map(|s| s.shock),
+            track: 2. * self.spindle.com.y,
+        })
+    }
+}

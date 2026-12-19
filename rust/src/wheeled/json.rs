@@ -1,19 +1,19 @@
 //! Two-axle WheeledVehicle manifests with front or articulated steering.
 use super::{
-    AxleSpec, BrakePart, ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec, SuspensionSpec,
-    VehicleDefinition, VehicleSpec,
+    AxleSpec, BrakePart, DualWheels, ShaftVehicleSpec, SimpleVehicleSpec, SteeringSpec,
+    SuspensionSpec, VehicleDefinition, VehicleSpec,
 };
 use crate::{
     antiroll::AntirollBarSpec,
     axle::{
-        DoubleSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec, SingleSpec, StrutSpec,
-        ThreeLinkSpec,
+        DoubleSpec, LeafSpec, MultiLinkSpec, ReducedSpec, RigidAxleSpec, SemiSpec, SingleSpec,
+        StrutSpec, ThreeLinkSpec,
     },
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::{ChassisSpec, ConnectorSpec},
     driveline::{ShaftSpec, SimpleDriveline},
     math::{Frame, Quat},
-    steering::{PitmanSpec, RackSpec},
+    steering::{PitmanSpec, RackSpec, RotarySpec},
     vehicle_json::Object,
     wheel::WheelSpec,
 };
@@ -44,6 +44,8 @@ fn steering(part: &Object, parts: &BTreeMap<&str, &str>) -> Option<(SteeringSpec
     let text = resolve(part, "Input File", parts)?;
     let spec = if let Some(rack) = RackSpec::from_json(text) {
         SteeringSpec::Rack(rack)
+    } else if let Some(arm) = RotarySpec::from_json(text) {
+        SteeringSpec::Rotary(arm)
     } else {
         SteeringSpec::Pitman(Box::new(PitmanSpec::from_json(text)?))
     };
@@ -122,6 +124,9 @@ impl SuspensionSpec {
             ("Suspension", "SemiTrailingArm") => {
                 Self::Semi(Box::new(SemiSpec::from_object(&part)?))
             }
+            ("Suspension", "LeafspringAxle" | "ToeBarLeafspringAxle") => {
+                Self::Leaf(Box::new(LeafSpec::from_object(&part)?))
+            }
             ("Suspension", "RigidSuspension" | "RigidPinnedAxle") => {
                 Self::Rigid(RigidAxleSpec::from_object(&part)?)
             }
@@ -149,6 +154,11 @@ fn axle<B>(
         "Steering Index",
         "Left Wheel Input File",
         "Right Wheel Input File",
+        "Wheel Separation",
+        "Left Inside Wheel Input File",
+        "Right Inside Wheel Input File",
+        "Left Outside Wheel Input File",
+        "Right Outside Wheel Input File",
         "Left Brake Input File",
         "Right Brake Input File",
     ]) || part.number_or("Steering Index", -1.)? != steering_index
@@ -164,16 +174,20 @@ fn axle<B>(
             return None;
         }
     } else if front
-        && matches!(
-            suspension,
-            SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_)
-        )
+        && match &suspension {
+            SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_) => true,
+            SuspensionSpec::Leaf(spec) => spec.steering.is_none(),
+            _ => false,
+        }
     {
-        // Front steering requires an inboard tie rod connection.
+        // A steered front axle requires a tie rod or drag link.
         return None;
     }
     let bar = if part.contains("Antirollbar Input File") || part.contains("Antirollbar Location") {
-        if matches!(suspension, SuspensionSpec::Rigid(_)) {
+        if matches!(
+            suspension,
+            SuspensionSpec::Rigid(_) | SuspensionSpec::Leaf(_)
+        ) {
             return None;
         }
         Some((
@@ -183,14 +197,54 @@ fn axle<B>(
     } else {
         None
     };
+    let pair = |left, right| {
+        Some([
+            WheelSpec::from_json(input(left)?)?,
+            WheelSpec::from_json(input(right)?)?,
+        ])
+    };
+    let (wheels, dual) = if part.contains("Wheel Separation") {
+        let separation = part.number("Wheel Separation")?;
+        if separation <= 0.
+            || part.contains("Left Wheel Input File")
+            || part.contains("Right Wheel Input File")
+        {
+            return None;
+        }
+        let outer = pair(
+            "Left Outside Wheel Input File",
+            "Right Outside Wheel Input File",
+        )?;
+        (
+            pair(
+                "Left Inside Wheel Input File",
+                "Right Inside Wheel Input File",
+            )?,
+            Some(DualWheels { separation, outer }),
+        )
+    } else {
+        if [
+            "Left Inside Wheel Input File",
+            "Right Inside Wheel Input File",
+            "Left Outside Wheel Input File",
+            "Right Outside Wheel Input File",
+        ]
+        .iter()
+        .any(|key| part.contains(key))
+        {
+            return None;
+        }
+        (
+            pair("Left Wheel Input File", "Right Wheel Input File")?,
+            None,
+        )
+    };
     Some(AxleSpec {
         suspension,
         bar,
         location: part.vector("Suspension Location")?,
-        wheels: [
-            WheelSpec::from_json(input("Left Wheel Input File")?)?,
-            WheelSpec::from_json(input("Right Wheel Input File")?)?,
-        ],
+        wheels,
+        dual,
         brakes: [
             brake(input("Left Brake Input File")?)?,
             brake(input("Right Brake Input File")?)?,

@@ -130,6 +130,24 @@ impl Joint {
                 }
                 w.bool(plane)
             }
+            Self::RevolutePrismatic {
+                a,
+                b,
+                local_a,
+                local_b,
+                slide_a,
+                hinge_a,
+                hinge_b,
+            } => {
+                w.u8(9)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                w.vec3(slide_a)?;
+                w.vec3(hinge_a)?;
+                w.vec3(hinge_b)
+            }
             Self::RevoluteSpherical {
                 a,
                 b,
@@ -298,6 +316,25 @@ impl Joint {
                     lead,
                 }
             }
+            9 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let slide_a = axis(r)?;
+                let hinge_a = axis(r)?;
+                if slide_a.dot(hinge_a).abs() > 1e-10 {
+                    return None;
+                }
+                Self::RevolutePrismatic {
+                    a,
+                    b,
+                    local_a,
+                    local_b,
+                    slide_a,
+                    hinge_a,
+                    hinge_b: axis(r)?,
+                }
+            }
             _ => return None,
         })
     }
@@ -371,6 +408,25 @@ mod tests {
         ] {
             assert_eq!(restore(joint, &b), Some(joint));
         }
+    }
+
+    #[test]
+    fn revolute_prismatic_rejects_corrupt_local_axes() {
+        let b = bodies();
+        let mut joint = Joint::revolute_prismatic(0, 1, Vec3::Y, Vec3::Z, Vec3::X, &b).unwrap();
+        assert_eq!(restore(joint, &b), Some(joint));
+        if let Joint::RevolutePrismatic { hinge_a, .. } = &mut joint {
+            *hinge_a = Vec3::Z;
+        }
+        assert_eq!(restore(joint, &b), None);
+        if let Joint::RevolutePrismatic {
+            hinge_a, hinge_b, ..
+        } = &mut joint
+        {
+            *hinge_a = Vec3::X;
+            *hinge_b = Vec3::ZERO;
+        }
+        assert_eq!(restore(joint, &b), None);
     }
 
     #[test]

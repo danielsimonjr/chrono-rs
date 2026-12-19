@@ -44,6 +44,27 @@ cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneRear.json \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json \
     data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json \
+    data/vehicle/citybus/brake/CityBus_BrakeSimple.json \
+    data/vehicle/citybus/chassis/CityBus_Chassis.json \
+    data/vehicle/citybus/driveline/CityBus_Driveline2WD.json \
+    data/vehicle/citybus/steering/CityBus_RotaryArm.json \
+    data/vehicle/citybus/suspension/CityBus_LeafspringAxle.json \
+    data/vehicle/citybus/suspension/CityBus_ToeLeafspringAxle.json \
+    data/vehicle/citybus/vehicle/CityBus_Vehicle.json \
+    data/vehicle/citybus/wheel/CityBus_Wheel.json \
+    data/vehicle/uaz/brake/UAZBUS_BrakeSimple_Front.json \
+    data/vehicle/uaz/brake/UAZBUS_BrakeSimple_Rear.json \
+    data/vehicle/uaz/chassis/UAZ469_Chassis.json \
+    data/vehicle/uaz/chassis/UAZBUS_Chassis.json \
+    data/vehicle/uaz/driveline/UAZBUS_Driveline2WD.json \
+    data/vehicle/uaz/steering/UAZ469_RotaryArm.json \
+    data/vehicle/uaz/steering/UAZBUS_RotaryArm.json \
+    data/vehicle/uaz/suspension/UAZ469_FrontLeafspringAxle.json \
+    data/vehicle/uaz/suspension/UAZBUS_FrontLeafspringAxle.json \
+    data/vehicle/uaz/suspension/UAZBUS_RearLeafspringAxle.json \
+    data/vehicle/uaz/vehicle/UAZ469_Vehicle.json \
+    data/vehicle/uaz/vehicle/UAZBUS_Vehicle.json \
+    data/vehicle/uaz/wheel/UAZBUS_Wheel.json \
     data/vehicle/gator/json/Gator_Vehicle.json \
     data/vehicle/gator/json/Gator_Chassis.json \
     data/vehicle/gator/json/Gator_SingleWishboneFront.json \

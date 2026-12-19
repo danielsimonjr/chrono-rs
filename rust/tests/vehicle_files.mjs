@@ -11,7 +11,7 @@ assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 const root = "data/vehicle";
 const engines = [], transmissions = [], brakes = [], wheels = [], tires = [], suspensions = [];
 const racks = [], pitmanArms = [], wishbones = [], doubleWishbones = [];
-const struts = [], multiLinks = [], singleWishbones = [];
+const struts = [], multiLinks = [], singleWishbones = [], leafAxles = [];
 const chassisFiles = [], rotaryArms = [], threeLinks = [], semiArms = [], antirollBars = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (!file.endsWith(".json")) continue;
@@ -23,6 +23,7 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (template === "RackPinion") racks.push(part);
     if (template === "RotaryArm") rotaryArms.push(part);
     if (template === "SemiTrailingArm") semiArms.push(part);
+    if (["ToeBarLeafspringAxle", "LeafspringAxle"].includes(template)) leafAxles.push(part);
     if (template === "SingleWishbone") singleWishbones.push(part);
     if (template === "MacPhersonStrut") struts.push(part);
     if (template === "MultiLink") multiLinks.push(part);
@@ -42,6 +43,7 @@ assert.ok(suspensions.length >= 4 && semiArms.length >= 2);
 assert.ok(rotaryArms.length >= 9 && threeLinks.length >= 3 && antirollBars.length >= 3);
 assert.ok(doubleWishbones.length >= 18);
 assert.ok(struts.length >= 1 && multiLinks.length >= 3 && singleWishbones.length >= 1);
+assert.ok(leafAxles.length >= 8);
 assert.ok(racks.length >= 7 && wishbones.length >= 2);
 assert.ok(pitmanArms.length >= 6);
 assert.ok(wheels.length >= 19 && tires.length >= 3);
@@ -80,10 +82,12 @@ for (const { file, text, template } of chassisFiles) {
 assert.ok(contactCount >= 5);
 
 const gator = "gator/json/Gator_Vehicle.json";
+const bus = "citybus/vehicle/CityBus_Vehicle.json";
 const manifests = [
     ...["", "_4WD", "_balanced", "_bushings", "_mapShock"].map(s => `hmmwv/vehicle/HMMWV_Vehicle${s}.json`),
     ...["DoubleWishbones", "RigidPinnedAxle", "RigidSuspension", "DoubleWishbones_ARB", "ThreeLinkIRS",
         "SemiTrailingArm", "MacPhersonStruts", "MultiLinks"].map(s => `generic/vehicle/Vehicle_${s}.json`),
+    "uaz/vehicle/UAZBUS_Vehicle.json", "uaz/vehicle/UAZ469_Vehicle.json", bus,
     "VW_microbus/json/van_Vehicle.json", "articulated_chassis/ACV_Vehicle.json", gator,
     "fmi/wheeled_vehicle/Vehicle.json", "fmi/wheeled_vehicle_ptrain/Vehicle.json",
     "Nissan_Patrol/json/suv_Vehicle.json", "audi/json/audi_Vehicle.json", "sedan/vehicle/Sedan_Vehicle.json",
@@ -156,6 +160,14 @@ for (const file of manifests) {
         options.spin = [1, 2, 3, 4];
     }
     if (file === gator) options.spin = [4, 4, 4, 4];
+    if (file === bus) {
+        const before = sim.checkpoint();
+        const mixed = structuredClone(spec);
+        mixed.Axles[1]["Right Wheel Input File"] = spec.Axles[0]["Right Wheel Input File"];
+        assert.throws(() => sim.addWheeledVehicle(JSON.stringify(mixed), parts), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+        options.spin = [1, 2, 3, 4];
+    }
     const model = sim.addWheeledVehicle(text, parts, options);
     const { chassis, steering, front, rear, wheels, brakes, line, wheelbase, driven } = model;
     assert.equal(chassis.body, 1, file);
@@ -175,6 +187,29 @@ for (const file of manifests) {
         for (const field of ["clutch", "shaft", "coupling"]) {
             assert.equal(new Set(brakes.map(brake => brake[field])).size, 4);
         }
+    }
+    if (file === bus || file.startsWith("uaz/")) {
+        assert.equal(front.steering.actuated, file.includes("UAZ469") ? 1 : 0);
+        assert.equal(rear.steering, null);
+        const pivot = world.pointToWorld(steering.link, steering.draglink);
+        const arm = spec["Steering Subsystems"][0];
+        const part = JSON.parse(parts[arm["Input File"]].replace(/\/\/.*$/gm, ""));
+        part["Pitman Arm"]["Point to Draglink"].forEach((v, i) => {
+            assert.ok(Math.abs(pivot[i] - arm.Location[i] - v) < 1e-10, file);
+        });
+    }
+    if (file === bus) {
+        assert.equal(model.outerWheels[0], null);
+        const outside = model.outerWheels[1];
+        assert.equal(new Set([...wheels, ...outside]).size, 6);
+        for (const [i, id] of outside.entries()) {
+            const a = world.wheelState(wheels[i + 2]), b = world.wheelState(id);
+            const gap = (i ? -1 : 1) * spec.Axles[1]["Wheel Separation"];
+            assert.ok(Math.abs(b.position[1] - a.position[1] - gap) < 1e-10);
+            assert.equal(b.omega, a.omega);
+        }
+    } else {
+        assert.deepEqual(model.outerWheels, [null, null]);
     }
     if (file.includes("ThreeLinkIRS")) assert.equal(rear.balls.flat().length, 6, file);
     if (file.includes("SemiTrailingArm") || options.omitContact) assert.equal(rear.hinges.length, 2, file);
@@ -221,6 +256,7 @@ for (const file of manifests) {
     } else {
         assert.equal(model.rearChassis, undefined);
     }
+    if (file === bus || file.startsWith("uaz/")) world.setSteering(steering.actuator, 0.0001);
     const replay = await createShaftCoupledSystem(wasm);
     replay.restore(sim.checkpoint());
     for (const system of [sim, replay]) {
@@ -458,6 +494,43 @@ function checkSprings(world, axle, spec, anchor, file) {
     }
 }
 
+for (const { file, text, template } of leafAxles) {
+    const system = await createShaftCoupledSystem(wasm);
+    const { world, train } = system;
+    world.setJointSolver("bb");
+    const chassis = world.addBody({ fixed: true });
+    const link = world.addBody({ fixed: true });
+    const steered = template === "ToeBarLeafspringAxle";
+    const before = system.checkpoint();
+    assert.throws(() => system.addLeafspringAxle(chassis, "{}"), RangeError);
+    assert.throws(() => system.addLeafspringAxle(chassis, text, undefined, [0, NaN]), RangeError);
+    if (!steered) {
+        assert.throws(() => system.addLeafspringAxle(chassis, text, undefined, undefined, link), RangeError);
+    }
+    assert.deepEqual(system.checkpoint(), before);
+    const axle = system.addLeafspringAxle(chassis, text, [0, 0, 0.5], [2, -3], steered ? link : undefined);
+    const spec = JSON.parse(text.replace(/\/\/.*$/gm, ""));
+    assert.equal(axle.track, 2 * spec.Spindle.COM[1], file);
+    assert.deepEqual(axle.shafts.map(id => train.state(id).speed), [-2, 3], file);
+    assert.equal(Boolean(axle.steering), steered, file);
+    if (steered) {
+        const s = axle.steering;
+        assert.equal(s.actuated, Number(spec.Knuckle["Location Draglink"][1] < 0), file);
+        const joints = [...s.kingpins, s.tierodBall, s.tierodUniversal, s.draglinkBall, s.draglinkUniversal];
+        assert.equal(new Set([axle.guide, ...axle.hubs, ...joints]).size, 9, file);
+    }
+    for (const id of [...axle.springs, ...axle.shocks]) {
+        assert.ok(Number.isFinite(world.springState(id).force), file);
+    }
+    const replay = await createShaftCoupledSystem(wasm);
+    replay.restore(system.checkpoint());
+    for (const scene of [system, replay]) {
+        scene.world.applyForce(axle.spindles[0], [0, 0, 1000]);
+        scene.step(0.0001);
+    }
+    assert.deepEqual(system.checkpoint(), replay.checkpoint(), file);
+}
+
 for (const { file, text } of singleWishbones) {
     const system = await createShaftCoupledSystem(wasm);
     const { world, train } = system;
@@ -606,6 +679,6 @@ console.log("Checked", manifests.length + simpleManifests.length, "vehicle manif
     semiArms.length, "semi-trailing arm suspensions,", rotaryArms.length, "rotary arms,",
     struts.length, struts.length === 1 ? "MacPherson strut," : "MacPherson struts,", multiLinks.length, "multi-link suspensions,",
     threeLinks.length, "three-link suspensions,", antirollBars.length, "antiroll bars,",
-    pitmanArms.length, "Pitman arms,", singleWishbones.length, "single wishbone,", wishbones.length, "reduced and",
+    pitmanArms.length, "Pitman arms,", singleWishbones.length, "single wishbone,", leafAxles.length, "leaf spring axles,", wishbones.length, "reduced and",
     doubleWishbones.length, "full double wishbone suspensions and",
     wheels.length * tires.length, "wheel and tire combinations");

@@ -61,8 +61,8 @@ pub extern "C" fn screw_joint(
     })
 }
 
-/// Both joint types take three world-space vectors. The final vector
-/// is B's bearing axis or the initial center of the ball joint.
+/// Three world-space vectors. The last is a bearing axis, a ball center
+/// or the hinge axis of a revolute-prismatic joint.
 #[no_mangle]
 pub extern "C" fn compound_joint(
     kind: u32,
@@ -85,6 +85,7 @@ pub extern "C" fn compound_joint(
         let joint = match kind {
             0 => Joint::universal(a, b, point, axis, other, world.bodies()),
             1 => Joint::revolute_spherical(a, b, point, axis, other, world.bodies()),
+            2 => Joint::revolute_prismatic(a, b, point, axis, other, world.bodies()),
             _ => None,
         };
         let Some(joint) = joint else { return false };

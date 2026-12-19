@@ -3948,6 +3948,7 @@ for (const helix of [-0.3, 0, 0.3]) {
         ["addPointPlane", [origin, z], origin, [1, 2, 0], initial],
         ["addCylindrical", [origin, z], origin, [0, 0, 3], [0, 0, 3]],
         ["addPlanar", [origin, z], origin, [1, 2, 0], [0, 0, 3]],
+        ["addRevolutePrismatic", [origin, z, x], origin, [0, 0, 3], [1, 0, 0]],
         ["addUniversal", [origin, x, y], origin, origin, [1, 2, 0]],
         ["addRevoluteSpherical", [origin, z, x], x, [0, 2, 0], initial],
     ]) {

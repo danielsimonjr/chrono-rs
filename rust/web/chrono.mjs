@@ -166,6 +166,10 @@ function rackHandles([link, guide, actuator]) {
     return { link, guide, actuator };
 }
 
+function rotaryHandles([link, hinge, actuator, x, y, z]) {
+    return { link, hinge, actuator, draglink: [x, y, z] };
+}
+
 function pitmanHandles([link, arm, hinge, actuator, universal, idler]) {
     return { link, arm, hinge, actuator, universal, idler };
 }
@@ -534,6 +538,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         addUniversal(a, b, point, axisA, axisB) {
             check(wasm.compound_joint(0, id(a), id(b), ...vector(point), ...vector(axisA), ...vector(axisB)));
         },
+        addRevolutePrismatic(a, b, point, slide, hinge) {
+            check(wasm.compound_joint(2, id(a), id(b), ...vector(point), ...vector(slide), ...vector(hinge)));
+        },
         addRevoluteSpherical(a, b, pivot, axis, ball) {
             check(wasm.compound_joint(1, id(a), id(b), ...vector(pivot), ...vector(axis), ...vector(ball)));
         },
@@ -549,8 +556,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Body-local draglink point on the rotary arm.
         addRotaryArm(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
-            const [link, hinge, actuator, ...draglink] = installSteering(chassis, json, location, rotation, "rotary");
-            return { link, hinge, actuator, draglink };
+            return rotaryHandles(installSteering(chassis, json, location, rotation, "rotary"));
         },
         setSteering(actuator, input) {
             check(Number.isFinite(input) && input >= -1 && input <= 1);
@@ -1971,6 +1977,15 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [tube, pin, track] = data.slice(8);
             return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
+        if (data.length === 26) {
+            const steering = data[14] < 0 ? null : {
+                knuckles: data.slice(14, 16), kingpins: data.slice(16, 18),
+                tierod: data[18], draglink: data[19], tierodBall: data[20], tierodUniversal: data[21],
+                draglinkBall: data[22], draglinkUniversal: data[23], actuated: data[24],
+            };
+            return { ...axle, springs: data.slice(8, 10), shocks: data.slice(10, 12),
+                tube: data[12], guide: data[13], steering, track: data[25] };
+        }
         if (data.length === 17) {
             return { ...axle, arms: data.slice(8, 10), hinges: data.slice(10, 12),
                 springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16] };
@@ -2055,12 +2070,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         const point = vector(location);
         check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
         const args = [chassis, ...point, spin[0], spin[1]];
-        if (["reduced", "double", "strut", "multi", "single"].includes(kind)) {
+        if (["reduced", "double", "strut", "multi", "single", "leaf"].includes(kind)) {
             args.push(steering === undefined ? -1 : index(steering, counts.bodies));
         }
         writeText(wasm, json);
         const [add, size, bodies] = {
             rigid: [wasm.rigid_axle_add, 11],
+            leaf: [wasm.leaf_axle_add, 26, 3],
             three: [wasm.three_axle_add, 29, 8],
             semi: [wasm.semi_axle_add, 17, 4],
             reduced: [wasm.reduced_axle_add, 23, 4],
@@ -2072,6 +2088,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         check(add(...args) === size);
         const axle = axleHandles(Array.from(geometryResult(wasm, size)));
         counts.bodies += (bodies ?? (axle.tube === null ? 2 : 3)) + (axle.links?.length ?? 0);
+        if (axle.steering) counts.bodies += 4; // Two knuckles, a tie rod and a drag link.
         refreshTrain();
         return axle;
     }
@@ -2139,7 +2156,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             rearChassis = connector.chassis;
             steering = { link: rearChassis.body, joint: connector.joint, actuator: connector.actuator };
         } else {
-            steering = ids.length === 3 ? rackHandles(ids) : pitmanHandles(ids);
+            steering = ids.length === 3 ? rackHandles(ids)
+                : ids.length === 7 ? rotaryHandles(ids) : pitmanHandles(ids);
         }
         const front = axleHandles(record());
         const rear = axleHandles(record());
@@ -2156,8 +2174,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         } else {
             line = readDriveline();
         }
-        const driven = data.slice(offset);
-        const vehicle = { chassis, steering, front, rear, wheels, brakes, bars, line, wheelbase, driven };
+        // The one or two driven indices are followed by two outer wheel pairs only on duals.
+        const hasDuals = data.length - offset > 2;
+        const driven = take(data.length - offset - (hasDuals ? 4 : 0));
+        const outerWheels = hasDuals ? [take(2), take(2)].map(pair => pair[0] < 0 ? null : pair) : [null, null];
+        const vehicle = { chassis, steering, front, rear, wheels, outerWheels, brakes, bars, line, wheelbase, driven };
         if (rearChassis) vehicle.rearChassis = rearChassis;
         return vehicle;
     }
@@ -2195,6 +2216,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addRigidAxle(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
             return installAxle(chassis, json, location, spin, "rigid");
+        },
+        addLeafspringAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            return installAxle(chassis, json, location, spin, "leaf", steering);
         },
         addSemiTrailingArm(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
             return installAxle(chassis, json, location, spin, "semi");
