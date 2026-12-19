@@ -96,5 +96,17 @@ await grains.step(0.001);
 assert.equal(grains.wallForces()[0], 17.5);
 assert.ok(Math.abs(grains.particle(1).velocity[0] - 0.00375) < 1e-14);
 grains.dispose();
+const lift = await createDem(wasm, {
+    radius: 1, mass: 2, stiffness: 200, damping: 4, gravity: [0, 0, 0],
+    min: [-5, -5, -5], max: [5, 5, 5], integrator: "chung",
+    planes: [{ position: [0, 0, 0], normal: [0, 0, 1], velocity: [0, 0, 0.5] }],
+    particles: [{ position: [0, 0, 0.75], fixed: true }],
+});
+await lift.step(0.01);
+assert.equal(lift.integrator, "chung");
+assert.equal(lift.isFixed(0), true);
+assert.equal(lift.plane(0).force[2], -27);
+assert.equal(lift.plane(0).position[2], 0.005);
+lift.dispose();
 console.log("Offline native and Wasm builds passed, with no Cargo dependencies or Wasm imports.");
 JS

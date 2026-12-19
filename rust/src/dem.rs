@@ -1,4 +1,4 @@
-//! Discrete element method for equal spheres in a stationary box.
+//! Discrete element method for equal spheres in a box with optional moving planes.
 //!
 //! The Hertz spring and normal damping terms follow the coefficient-based and material-based
 //! contacts in `src/chrono_dem/gpu/ChDemSMC.cuh` and the plane boundaries in
@@ -6,9 +6,15 @@
 //! Wall contacts are compliant. Choose a step small enough to resolve each
 //! collision, since a large step can tunnel through neighboring particles.
 
+mod integration;
 mod material;
+mod plane;
 use crate::{math::Vec3, neighbors::NeighborGrid};
+use integration::Acceleration;
+pub use integration::Integrator;
 pub use material::Material;
+pub use plane::Plane;
+use plane::MAX_PLANES;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,11 +126,19 @@ pub struct Dem {
     attraction: [f64; 2],
     multi_step: bool,
     history: BTreeMap<Contact, Vec3>,
+    fixed: Vec<bool>,
+    integrator: Integrator,
+    // Chung is the only scheme that needs the previous step's accelerations.
+    previous: Vec<Acceleration>,
+    trial_accelerations: Vec<Acceleration>,
     spins: Vec<Vec3>,
     // Accumulate contact moments, then replace them with trial angular velocities.
     trial_spins: Vec<Vec3>,
     particles: Vec<Particle>,
     wall_forces: [Vec3; 6],
+    planes: Vec<Plane>,
+    plane_forces: Vec<Vec3>,
+    trial_plane_forces: Vec<Vec3>,
     grid: NeighborGrid,
     positions: Vec<Vec3>,
     forces: Vec<Vec3>,
@@ -175,10 +189,17 @@ impl Dem {
             attraction: [0.; 2],
             multi_step: false,
             history: BTreeMap::new(),
+            fixed: Vec::new(),
+            integrator: Integrator::default(),
+            previous: Vec::new(),
+            trial_accelerations: Vec::new(),
             spins: Vec::new(),
             trial_spins: Vec::new(),
             particles: Vec::new(),
             wall_forces: [Vec3::ZERO; 6],
+            planes: Vec::new(),
+            plane_forces: Vec::new(),
+            trial_plane_forces: Vec::new(),
             grid: NeighborGrid::default(),
             positions: Vec::new(),
             forces: Vec::new(),
@@ -195,7 +216,37 @@ impl Dem {
         let id = self.particles.len();
         self.particles.push(Particle { position, velocity });
         self.spins.push(Vec3::ZERO);
+        self.fixed.push(false);
+        if self.integrator == Integrator::Chung {
+            self.previous.push(Acceleration::default());
+        }
         Some(id)
+    }
+
+    /// Hold a sphere at its current position. Its velocity and spin remain
+    /// prescribed inputs to particle and wall contacts. Two fixed particles
+    /// ignore each other. Releasing a sphere resumes motion from that state.
+    pub fn set_fixed(&mut self, id: usize, fixed: bool) -> bool {
+        let Some(current) = self.fixed.get_mut(id) else {
+            return false;
+        };
+        if *current != fixed {
+            *current = fixed;
+            if let Some(previous) = self.previous.get_mut(id) {
+                *previous = Acceleration::default();
+            }
+            if fixed {
+                self.history.retain(|&key, _| match key {
+                    Contact::Pair(a, b) => !(self.fixed[a] && self.fixed[b]),
+                    Contact::Wall(..) => true,
+                });
+            }
+        }
+        true
+    }
+
+    pub fn is_fixed(&self, id: usize) -> Option<bool> {
+        self.fixed.get(id).copied()
     }
 
     /// Enable single-step friction for a coefficient-based model.
@@ -288,8 +339,9 @@ impl Dem {
         &self.wall_forces
     }
 
-    /// Semi-implicit Euler, with all contact forces evaluated at the initial
-    /// state. Failed steps preserve particle states, time and wall reactions.
+    /// Advance using the selected [Integrator] with all forces evaluated
+    /// at the start of the step. Failed steps preserve particle states,
+    /// contact and acceleration history, plane positions, time and reactions.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
@@ -356,7 +408,16 @@ impl Dem {
             let Some(f) = friction.filter(|f| f.coefficient > 0.) else {
                 return Ok(result);
             };
-            let slip = relative - normal * speed + (mine + other).cross(arm);
+            let mut slip = relative - normal * speed + (mine + other).cross(arm);
+            // Rotation about a plane normal affects tangential slip alone.
+            // Keep its roundoff out of the normal damping term.
+            if let Contact::Wall(i, side) = key {
+                if side >= self.wall_forces.len() {
+                    let plane = self.planes[side - self.wall_forces.len()];
+                    let offset = self.particles[i].position - plane.position;
+                    slip -= plane.normal.cross(offset) * plane.spin;
+                }
+            }
             let tangent = if self.multi_step {
                 let mut displacement =
                     self.history.get(&key).copied().unwrap_or(Vec3::ZERO) + slip * dt;
@@ -380,6 +441,9 @@ impl Dem {
             Ok(result)
         };
         for &(i, j) in pairs {
+            if self.fixed[i] && self.fixed[j] {
+                continue;
+            }
             let a = self.particles[i];
             let b = self.particles[j];
             let delta = a.position - b.position;
@@ -412,11 +476,15 @@ impl Dem {
             self.forces[j] -= pair.force;
         }
         self.next.clear();
+        self.trial_accelerations.clear();
         let mut reactions = [Vec3::ZERO; 6];
+        self.trial_plane_forces.clear();
+        self.trial_plane_forces
+            .resize(self.planes.len(), Vec3::ZERO);
         for (i, (p, &pair_force)) in self.particles.iter().zip(&self.forces).enumerate() {
             let lower = p.position - self.min;
             let upper = self.max - p.position;
-            let planes = [
+            let faces = [
                 (Vec3::X, lower.x),
                 (-Vec3::X, upper.x),
                 (Vec3::Y, lower.y),
@@ -425,16 +493,35 @@ impl Dem {
                 (-Vec3::Z, upper.z),
             ];
             let mut force = pair_force;
-            for (side, (reaction, (normal, distance))) in
-                reactions.iter_mut().zip(planes).enumerate()
-            {
+            // Stable history keys put prescribed planes after the six box faces.
+            let reactions = reactions.iter_mut().chain(&mut self.trial_plane_forces);
+            for (side, reaction) in reactions.enumerate() {
+                let (normal, distance, relative) = if side < faces.len() {
+                    let (normal, distance) = faces[side];
+                    (normal, distance, p.velocity)
+                } else {
+                    let plane = self.planes[side - faces.len()];
+                    let offset = p.position - plane.position;
+                    let gap = offset.dot(plane.normal);
+                    if !gap.is_finite() {
+                        return Err(Error::NonFinite);
+                    }
+                    if gap >= radius {
+                        continue;
+                    }
+                    let relative = p.velocity - plane.velocity;
+                    if !relative.is_finite() {
+                        return Err(Error::NonFinite);
+                    }
+                    (plane.normal, gap, relative)
+                };
                 let overlap = radius - distance;
                 if overlap > 0. {
                     let wall = contact(
                         Contact::Wall(i, side),
                         normal,
                         overlap,
-                        p.velocity,
+                        relative,
                         self.mass,
                         -normal * distance,
                     )?;
@@ -443,29 +530,61 @@ impl Dem {
                     *reaction -= wall.force;
                 }
             }
-            let velocity = p.velocity + dt * (self.gravity + force / self.mass);
-            let position = p.position + dt * velocity;
             let torque = self.trial_spins[i];
-            let mut spin = self.spins[i];
-            if torque != Vec3::ZERO {
-                if !inertia.is_finite() || inertia <= 0. {
-                    return Err(Error::NonFinite);
-                }
-                spin += dt * (torque / inertia);
-            }
-            self.trial_spins[i] = spin;
-            if !position.is_finite() || !velocity.is_finite() || !spin.is_finite() {
+            if !force.is_finite() || !torque.is_finite() {
                 return Err(Error::NonFinite);
             }
-            self.next.push(Particle { position, velocity });
+            if self.fixed[i] {
+                self.trial_spins[i] = self.spins[i];
+                self.next.push(*p);
+                if self.integrator == Integrator::Chung {
+                    self.trial_accelerations.push(Acceleration::default());
+                }
+                continue;
+            }
+            let angular = if torque == Vec3::ZERO {
+                Vec3::ZERO
+            } else if inertia.is_finite() && inertia > 0. {
+                torque / inertia
+            } else {
+                return Err(Error::NonFinite);
+            };
+            let acceleration = Acceleration {
+                linear: self.gravity + force / self.mass,
+                angular,
+            };
+            let previous = if self.integrator == Integrator::Chung {
+                self.trial_accelerations.push(acceleration);
+                self.previous[i]
+            } else {
+                Acceleration::default()
+            };
+            let (particle, spin) =
+                self.integrator
+                    .advance(*p, self.spins[i], acceleration, previous, dt)?;
+            self.trial_spins[i] = spin;
+            self.next.push(particle);
         }
-        if reactions.iter().any(|r| !r.is_finite()) {
+        if reactions
+            .iter()
+            .chain(&self.trial_plane_forces)
+            .any(|r| !r.is_finite())
+            || self
+                .planes
+                .iter()
+                .any(|p| !(p.position + dt * p.velocity).is_finite())
+        {
             return Err(Error::NonFinite);
         }
         std::mem::swap(&mut self.spins, &mut self.trial_spins);
+        std::mem::swap(&mut self.previous, &mut self.trial_accelerations);
         self.history = next_history;
         self.time = time;
         self.wall_forces = reactions;
+        for plane in &mut self.planes {
+            plane.position += dt * plane.velocity;
+        }
+        std::mem::swap(&mut self.plane_forces, &mut self.trial_plane_forces);
         std::mem::swap(&mut self.particles, &mut self.next);
         Ok(())
     }

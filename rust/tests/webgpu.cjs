@@ -42,6 +42,11 @@ const assert = require("node:assert/strict");
                 const expected = cpu.snapshot();
                 gpu.snapshot().forEach((v,i) => { maxError = Math.max(maxError, Math.abs(v - expected[i])); });
             }
+            for (const sim of [cpu, gpu]) {
+                if (sim.integrator !== "centeredDifference" || sim.isFixed(0) !== false) {
+                    throw new Error(`${sim.backend}: unexpected DEM defaults`);
+                }
+            }
             const time=gpu.time;
             const failed = await gpu.step(1e-80).then(() => false, () => true);
             if (!failed || time !== gpu.time) throw new Error("Failed batch advanced time");
@@ -216,6 +221,260 @@ const assert = require("node:assert/strict");
                 for (let i = 0; i < count; i++) values.push(...sim.angularVelocity(i));
                 return values;
             }
+            function checkValues(name, actual, expected, tolerance = 1e-5) {
+                if (actual.length !== expected.length) throw new Error(`${name}: incorrect length`);
+                expected.forEach((value, i) => {
+                    if (!(Math.abs(actual[i] - value) <= tolerance)) {
+                        throw new Error(`${name}[${i}]: ${actual[i]} vs ${value}`);
+                    }
+                });
+            }
+            function checkWalls(sim, expected) {
+                const forces = sim.wallForces();
+                if (!(forces instanceof Float64Array)) throw new Error("Expected Float64Array wall forces");
+                checkValues(`${sim.backend} ${sim.integrator} walls`, forces, expected);
+            }
+            const zeroWalls = new Float64Array(18);
+            const dt = 1 / 128;
+            // The initial 1/32 m floor overlap produces 32 N and a capped 2 N
+            // shear. The resulting accelerations are (-4,0,64) and (0,60,0).
+            // At 5 m/s the sphere clears the wall in one step for every scheme.
+            const impact = {
+                ...options, stiffness: 2048, damping: 0, gravity: [0, 0, 0],
+                friction: { coefficient: 1/16, stiffness: 128, damping: 32 },
+                particles: [{ position: [0, 0, wallArm], velocity: [1, 0, 5] }],
+            };
+            const loadedWalls = zeroWalls.slice();
+            loadedWalls.set([2, 0, -32], 12);
+            // ChDemSMC.cuh integrateSpheres and integrateChung_vel/pos.
+            for (const [integrator, beta, gamma] of [
+                ["centeredDifference", 1, 1], ["forwardEuler", 0, 1],
+                ["extendedTaylor", 0.5, 1], ["chung", 28/27, 1.5],
+            ]) {
+                const settings = { ...impact, integrator };
+                const wasm = await createDem(source, settings);
+                const webgpu = await createDem(source, { ...settings, backend: "webgpu", device });
+                try {
+                    const first = [dt - 4 * beta * dt**2, 0, wallArm + 5 * dt + 64 * beta * dt**2,
+                        1 - 4 * gamma * dt, 0, 5 + 64 * gamma * dt, 0, 60 * gamma * dt, 0];
+                    for (const sim of [wasm, webgpu]) {
+                        if (sim.integrator !== integrator) throw new Error(`Ignored ${integrator}`);
+                        checkWalls(sim, zeroWalls);
+                        await sim.step(dt);
+                        checkValues(`${sim.backend} ${integrator} initial acceleration`, state(sim), first);
+                        checkWalls(sim, loadedWalls);
+                    }
+                    if (integrator === "chung") {
+                        // The first trial dispatch clears the contact, the next
+                        // overflows. A retry still needs both old accelerations.
+                        const before = state(webgpu);
+                        const rejected = await webgpu.step(1e12, 2).then(() => false, () => true);
+                        if (!rejected || webgpu.time !== dt) throw new Error("Chung rollback failed");
+                        checkValues("Chung rollback", state(webgpu), before, 0);
+                        checkWalls(webgpu, loadedWalls);
+                    }
+                    await Promise.all([wasm.step(dt), webgpu.step(dt)]);
+                    // The second step sees zero acceleration. Only Chung uses
+                    // the old acceleration for the position and velocity updates.
+                    const history = integrator === "chung" ? 0.5 - beta : 0;
+                    const second = [first[0] + first[3] * dt - 4 * history * dt**2, 0,
+                        first[2] + first[5] * dt + 64 * history * dt**2,
+                        1 - 4 * dt, 0, 5 + 64 * dt, 0, 60 * dt, 0];
+                    for (const sim of [wasm, webgpu]) {
+                        checkValues(`${sim.backend} ${integrator} separation`, state(sim), second);
+                        checkWalls(sim, zeroWalls);
+                    }
+                    checkValues(integrator, state(webgpu), state(wasm));
+                } finally {
+                    wasm.dispose();
+                    webgpu.dispose();
+                }
+            }
+
+            // A two-dispatch batch starts with a load and ends without one.
+            const batch = await createDem(source, { ...impact, backend: "webgpu", device });
+            try {
+                await batch.step(dt, 2);
+                checkWalls(batch, zeroWalls);
+            } finally {
+                batch.dispose();
+            }
+
+            // 129 sliding, fixed floor particles span three 64-thread groups.
+            // Add one isolated fixed contact on each of the other five walls.
+            const fixed = Array.from({ length: 129 }, (_, i) => ({
+                fixed: true, position: [i % 13 - 6, Math.floor(i / 13) - 5, wallArm],
+                velocity: [1, 0, 0], angularVelocity: [0, 2, 0],
+            }));
+            const edge = 8 - wallArm;
+            for (const position of [[-edge, 0, 4], [edge, 0, 4], [0, -edge, 4],
+                                    [0, edge, 4], [0, 0, edge]]) {
+                fixed.push({ position, fixed: true });
+            }
+            // Fixed state is retained at the supplied precision, even on the f32 backend.
+            fixed.push({ position: [1.1, -2.2, 3.3], velocity: [0.2, 0.3, 0.4],
+                angularVelocity: [1.2, 1.3, 1.4], fixed: true });
+            fixed.push({ position: [0, 0, 3], fixed: true, angularVelocity: [0, 0, 2] });
+            const mobile = fixed.length;
+            const fixedSettings = {
+                ...impact, min: [-8, -8, 0], max: [8, 8, 8],
+                particles: [...fixed, { position: [2 * pairArm, 0, 3] }],
+            };
+            const combined = [-32, 0, 0, 32, 0, 0, 0, -32, 0, 0, 32, 0,
+                129 * 2, 0, -129 * 32, 0, 0, 32];
+            for (const backend of ["wasm", "webgpu"]) {
+                const sim = await createDem(source, { ...fixedSettings, backend, device });
+                try {
+                    checkWalls(sim, zeroWalls);
+                    await sim.step(dt);
+                    // The fixed neighbor supplies both repulsion and spin-induced shear.
+                    const [vx, vy] = sim.particle(mobile).velocity;
+                    if (sim.isFixed(mobile) !== false || Math.abs(vx - 64 * dt) > 1e-6 ||
+                        !(vy > 0 && sim.angularVelocity(mobile)[2] < 0)) {
+                        throw new Error(`${backend}: missing fixed particle impulse`);
+                    }
+                    checkWalls(sim, combined);
+                    await sim.step(dt, 3);
+                    checkWalls(sim, combined);
+                    fixed.forEach((p, i) => {
+                        if (sim.isFixed(i) !== true) throw new Error(`${backend}: missing fixed flag`);
+                        const current = sim.particle(i);
+                        checkValues("fixed position", current.position, p.position, 0);
+                        checkValues("fixed velocity", current.velocity, p.velocity ?? [0, 0, 0], 0);
+                        checkValues("fixed spin", sim.angularVelocity(i), p.angularVelocity ?? [0, 0, 0], 0);
+                    });
+                } finally {
+                    sim.dispose();
+                }
+            }
+            // A fixed-fixed pair must bypass contact evaluation entirely.
+            // Its tangential speed would overflow a float32 squared norm.
+            const skipped = await createDem(source, { ...impact, backend: "webgpu", device,
+                particles: [-1, 1].map(sign => ({ fixed: true, position: [sign * pairArm, 0, 1],
+                    velocity: [0, sign * 2**70, 0] })) });
+            try {
+                const before = state(skipped);
+                await skipped.step(dt);
+                checkValues("fixed pair", state(skipped), before, 0);
+                checkWalls(skipped, zeroWalls);
+            } finally {
+                skipped.dispose();
+            }
+
+            // The rotating plane has two stationary contacts at radii 0.5 and
+            // 1 m. A third fixed grain touches only the inclined plane.
+            const planeOptions = {
+                ...impact,
+                friction: { coefficient: 0.6, stiffness: 128, damping: 0, mode: "multi" },
+                planes: [
+                    { position: [0, 0, 1], normal: [0, 0, 2], velocity: [0, 0, 0.125], spin: 1 },
+                    { position: [0, 1.75, 1.6328125], normal: [0, -3, 4] },
+                ],
+                particles: [
+                    { position: [0.5, 0, 1 + wallArm], fixed: true },
+                    { position: [1, 0, 1 + wallArm], fixed: true },
+                    { position: [0, 1.75, 1.75], fixed: true },
+                    // Crosses the ceiling on the deliberately oversized trial.
+                    { position: [0, -1, 2], velocity: [0, 0, 1] },
+                ],
+            };
+            const planeCpu = await createDem(source, planeOptions);
+            const planeGpu = await createDem(source, { ...planeOptions, backend: "webgpu", device });
+            function planeState(sim) {
+                return [0, 1].flatMap(id => {
+                    const p = sim.plane(id);
+                    return [...p.position, ...p.normal, ...p.velocity, p.spin, ...p.force];
+                });
+            }
+            try {
+                for (const sim of [planeCpu, planeGpu]) {
+                    if (sim.planeCount !== 2) throw new Error("Incorrect plane count");
+                    for (const id of [-1, 2]) {
+                        let rejected = false;
+                        try { sim.plane(id); } catch (e) { rejected = e instanceof RangeError; }
+                        if (!rejected) throw new Error("Invalid DEM plane index accepted");
+                    }
+                    for (const id of [0, 1]) checkValues("Initial plane reaction", sim.plane(id).force, [0, 0, 0], 0);
+                }
+                let steps = 0;
+                for (const n of [1, 3, 2]) {
+                    await Promise.all([planeCpu.step(dt, n), planeGpu.step(dt, n)]);
+                    steps += n;
+                    // Sample overlap before translating the plane for the last
+                    // step. Uncapped spring extension integrates spin * radius.
+                    const depth = options.radius - wallArm + (steps - 1) * dt * 0.125;
+                    const scale = Math.sqrt(depth / options.radius);
+                    const shear = scale * 128 * steps * dt * (0.5 + 1);
+                    const normal = 2 * scale * 2048 * depth;
+                    for (const sim of [planeCpu, planeGpu]) {
+                        checkValues("Moving and inclined planes", planeState(sim), [
+                            0, 0, 1 + steps * dt * 0.125, 0, 0, 1, 0, 0, 0.125, 1, 0, -shear, -normal,
+                            0, 1.75, 1.6328125, 0, -0.6, 0.8, 0, 0, 0, 0, 0, 19.2, -25.6,
+                        ], 2e-4);
+                        checkWalls(sim, zeroWalls);
+                    }
+                    checkValues("Plane trajectories", state(planeGpu), state(planeCpu));
+                    if (n === 3) {
+                        // The next accepted batch must resume the plane's
+                        // accumulated shear history after this failed trial.
+                        const before = planeState(planeGpu);
+                        const rejected = await planeGpu.step(1e12, 2).then(() => false, () => true);
+                        if (!rejected || planeGpu.time !== steps * dt) throw new Error("Plane rollback failed");
+                        checkValues("Plane rollback", planeState(planeGpu), before, 0);
+                    }
+                }
+            } finally {
+                planeCpu.dispose();
+                planeGpu.dispose();
+            }
+
+            const fixedPlaneOptions = {
+                ...options, backend: "webgpu", device, radius: 1,
+                min: [-8, -8, -8], max: [8, 8, 8], gravity: [0, 0, -10],
+            };
+            // The initial coordinate rounds to 1 in f32. One increment
+            // crosses the halfway mark to the next float, activating adhesion.
+            const nearContact = {
+                ...fixedPlaneOptions, adhesionRatio: 1,
+                particles: [{ position: [2, 0, 0], fixed: true }],
+                planes: [{ position: [1 + 4e-8, 0, 0], normal: [1, 0, 0], velocity: [4e-6, 0, 0] }],
+            };
+            const grouped = await createDem(source, nearContact);
+            const split = await createDem(source, nearContact);
+            try {
+                await grouped.step(0.01, 2);
+                await split.step(0.01);
+                checkValues("Initial grazing contact", split.plane(0).force, [0, 0, 0], 0);
+                await split.step(0.01);
+                const a = grouped.plane(0), b = split.plane(0);
+                checkValues("Grazing adhesion", a.force, [5, 0, 0]);
+                checkValues("Batched plane reaction", a.force, b.force, 0);
+                checkValues("Batched plane position", a.position, b.position, 1e-14);
+            } finally {
+                grouped.dispose();
+                split.dispose();
+            }
+
+            // Coincident frictionless planes see exactly the same normal
+            // speed. Large damping amplifies even a tiny spurious component
+            // from projecting a rounded tangential spin velocity.
+            const tilted = { position: [0, 0, 0], normal: [1, 2, 3] };
+            const spinDamping = await createDem(source, {
+                ...fixedPlaneOptions, damping: 10000,
+                particles: [{ position: [1, 4, -2], fixed: true }],
+                planes: [tilted, { ...tilted, spin: 1000 }],
+            });
+            try {
+                await spinDamping.step(0.01);
+                const stationary = spinDamping.plane(0).force;
+                const depth = 1 - 3 / Math.sqrt(14);
+                const factor = -options.stiffness * depth ** 1.5 / Math.sqrt(14);
+                checkValues("Tilted normal load", stationary, tilted.normal.map(x => factor * x), 0.001);
+                checkValues("Spin-independent damping", spinDamping.plane(1).force, stationary, 0);
+            } finally {
+                spinDamping.dispose();
+            }
+
             let historyError = 0;
             try {
                 for (const n of [1, 3, 4, 2]) {

@@ -1,12 +1,15 @@
 //! Restart the DEM solver from the last published state. The spatial grid,
 //! force accumulators and trial particles are rebuilt on the next step.
 
-use super::{Contact, Dem, Friction, Material};
+use super::{Acceleration, Contact, Dem, Friction, Integrator, Material, Plane, MAX_PLANES};
 use crate::archive::{Reader, Writer};
 use crate::math::Vec3;
 
 const TAG: [u8; 4] = *b"DEMS";
-// Optional extension. Legacy records end immediately after the particles.
+// Optional extensions in wire order. Plane IDs must be known before DF01
+// decodes contact history. Legacy records end immediately after the particles.
+const PLANE_TAG: [u8; 4] = *b"DP01";
+const PLANE_BYTES: usize = 13 * size_of::<f64>();
 const FRICTION_TAG: [u8; 4] = *b"DF01";
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
@@ -14,17 +17,29 @@ const HISTORY: u8 = 4;
 const ROLLING: u8 = 8;
 const MATERIALS: u8 = 16;
 const ATTRACTION: u8 = 32;
+const INTEGRATOR: u8 = 64;
+const FIXED: u8 = 128;
 // Contact kind, two u32 indices and the world-space tangential displacement.
 const CONTACT_BYTES: usize = 1 + 2 * 4 + 3 * 8;
 const PARTICLE_BYTES: usize = 6 * size_of::<f64>();
+
+fn next_tag(r: &mut Reader<'_>) -> Option<Option<[u8; 4]>> {
+    if r.done() {
+        return Some(None);
+    }
+    Some(Some([r.u8()?, r.u8()?, r.u8()?, r.u8()?]))
+}
 
 impl Dem {
     /// Save parameters, time, wall reactions and particles in stable ID order.
     /// Multi-step friction also preserves the previous contact displacements.
     /// Rolling resistance and attraction ratios are stored only when enabled.
     /// Material mode stores sphere and wall properties independently.
-    /// The default coefficient model with no friction, rolling resistance, attraction
-    /// or spin preserves the original format byte for byte.
+    /// Chung integration stores each particle's previous linear and angular
+    /// acceleration. Fixed particles are listed in ascending order by ID.
+    /// Prescribed planes store position, unit normal, velocity, spin and last
+    /// reaction in plane ID order. Omitting planes, fixed particles and
+    /// nondefault integrators preserves earlier formats.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
         w.f64(self.radius)?;
@@ -43,7 +58,9 @@ impl Dem {
             w.vec3(p.position)?;
             w.vec3(p.velocity)?;
         }
-        if self.spins.len() != self.particles.len()
+        self.write_planes(&mut w)?;
+        if !self.valid_motion_history()
+            || self.spins.len() != self.particles.len()
             || (self.multi_step && self.friction.is_none() && self.materials.is_none())
             || (!self.multi_step && !self.history.is_empty())
         {
@@ -70,6 +87,13 @@ impl Dem {
         }
         if self.attraction != [0.; 2] {
             flags |= ATTRACTION;
+        }
+        if self.integrator != Integrator::CenteredDifference {
+            flags |= INTEGRATOR;
+        }
+        let fixed_count = self.fixed.iter().filter(|&&fixed| fixed).count();
+        if fixed_count != 0 {
+            flags |= FIXED;
         }
         if flags != 0 {
             for byte in FRICTION_TAG {
@@ -114,6 +138,21 @@ impl Dem {
                 w.f64(self.attraction[0])?;
                 w.f64(self.attraction[1])?;
             }
+            if flags & INTEGRATOR != 0 {
+                w.u8(self.integrator as u8)?;
+                for acceleration in &self.previous {
+                    w.vec3(acceleration.linear)?;
+                    w.vec3(acceleration.angular)?;
+                }
+            }
+            if flags & FIXED != 0 {
+                w.usize(fixed_count)?;
+                for (id, &fixed) in self.fixed.iter().enumerate() {
+                    if fixed {
+                        w.usize(id)?;
+                    }
+                }
+            }
         }
         Some(w.finish())
     }
@@ -144,17 +183,22 @@ impl Dem {
         }
         dem.particles.try_reserve_exact(count).ok()?;
         dem.spins.try_reserve_exact(count).ok()?;
+        dem.fixed.try_reserve_exact(count).ok()?;
         for _ in 0..count {
             dem.add_particle(r.vec3()?, r.vec3()?)?;
         }
-        if !r.done() {
-            if [r.u8()?, r.u8()?, r.u8()?, r.u8()?] != FRICTION_TAG {
+        let mut tag = next_tag(&mut r)?;
+        if tag == Some(PLANE_TAG) {
+            dem.read_planes(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if let Some(tag) = tag {
+            if tag != FRICTION_TAG {
                 return None;
             }
             let flags = r.u8()?;
             let multi_step = flags & HISTORY != 0;
             if flags == 0
-                || flags & !(FRICTION | SPINS | HISTORY | ROLLING | MATERIALS | ATTRACTION) != 0
                 || (multi_step && flags & (FRICTION | MATERIALS) == 0)
                 || (flags & FRICTION != 0 && flags & MATERIALS != 0)
             {
@@ -222,6 +266,7 @@ impl Dem {
                     return None;
                 }
             }
+            dem.read_motion(&mut r, flags)?;
         }
         // Reactions are accumulated across contacts with signed normal
         // damping. Opposing normal terms can cancel while shear remains.
@@ -236,13 +281,133 @@ impl Dem {
         r.done().then_some(dem)
     }
 
+    fn valid_plane_state(&self, normal: Vec3, force: Vec3) -> bool {
+        // Reader and Writer also require every scalar to be finite. A
+        // frictionless reaction summed on an oblique plane may round off
+        // differently in each component, so avoid exact parallelism tests.
+        (normal.norm() - 1.).abs() <= 1e-12
+            && (force == Vec3::ZERO || (self.time > 0. && !self.particles.is_empty()))
+    }
+
+    fn write_planes(&self, w: &mut Writer) -> Option<()> {
+        if self.planes.len() != self.plane_forces.len() || self.planes.len() > MAX_PLANES {
+            return None;
+        }
+        if self.planes.is_empty() {
+            return Some(());
+        }
+        for byte in PLANE_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(self.planes.len())?;
+        for (plane, &force) in self.planes.iter().zip(&self.plane_forces) {
+            if !self.valid_plane_state(plane.normal, force) {
+                return None;
+            }
+            w.vec3(plane.position)?;
+            w.vec3(plane.normal)?;
+            w.vec3(plane.velocity)?;
+            w.f64(plane.spin)?;
+            w.vec3(force)?;
+        }
+        Some(())
+    }
+
+    fn read_planes(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let count = r.count(PLANE_BYTES)?;
+        if !(1..=MAX_PLANES).contains(&count) {
+            return None;
+        }
+        for _ in 0..count {
+            let plane = Plane {
+                position: r.vec3()?,
+                normal: r.vec3()?,
+                velocity: r.vec3()?,
+                spin: r.f64()?,
+            };
+            let force = r.vec3()?;
+            if !self.valid_plane_state(plane.normal, force) {
+                return None;
+            }
+            // Re-normalizing would perturb an exact restart.
+            self.planes.push(plane);
+            self.plane_forces.push(force);
+        }
+        Some(())
+    }
+
+    fn valid_motion_history(&self) -> bool {
+        if self.fixed.len() != self.particles.len() {
+            return false;
+        }
+        // A fixed pair is excluded from the solver, so it cannot retain
+        // a tangential displacement. Check after decoding the fixed IDs.
+        for &contact in self.history.keys() {
+            match contact {
+                Contact::Pair(a, b)
+                    if a < b && b < self.fixed.len() && !(self.fixed[a] && self.fixed[b]) => {}
+                Contact::Wall(i, w)
+                    if i < self.fixed.len() && w < self.wall_forces.len() + self.planes.len() => {}
+                _ => return false,
+            }
+        }
+        if self.integrator != Integrator::Chung {
+            return self.previous.is_empty();
+        }
+        self.previous.len() == self.particles.len()
+            && self
+                .previous
+                .iter()
+                .zip(&self.fixed)
+                .all(|(a, &fixed)| (!fixed && self.time > 0.) || *a == Acceleration::default())
+    }
+
+    fn read_motion(&mut self, r: &mut Reader<'_>, flags: u8) -> Option<()> {
+        let n = self.particles.len();
+        if flags & INTEGRATOR != 0 {
+            let integrator = Integrator::try_from(r.u8()?).ok()?;
+            if integrator == Integrator::CenteredDifference {
+                return None; // Default mode is encoded by omitting the flag.
+            }
+            if integrator == Integrator::Chung {
+                self.previous.try_reserve_exact(n).ok()?;
+                for _ in 0..n {
+                    self.previous.push(Acceleration {
+                        linear: r.vec3()?,
+                        angular: r.vec3()?,
+                    });
+                }
+            }
+            self.integrator = integrator;
+        }
+        if flags & FIXED != 0 {
+            let count = r.count(size_of::<u32>())?;
+            if count == 0 || count > n {
+                return None;
+            }
+            // Restore directly so changing mobility cannot reset the saved
+            // contact displacements or mask a nonzero fixed acceleration.
+            let mut last = None;
+            for _ in 0..count {
+                let id = r.usize()?;
+                if id >= n || last.is_some_and(|prev| prev >= id) {
+                    return None;
+                }
+                self.fixed[id] = true;
+                last = Some(id);
+            }
+        }
+        self.valid_motion_history().then_some(())
+    }
+
     fn read_history(&mut self, r: &mut Reader<'_>) -> Option<()> {
         let count = r.count(CONTACT_BYTES)?;
         let n = self.particles.len();
-        // At most n(n-1)/2 particle pairs and six wall contacts per particle.
+        // Each grain can contact the six box faces and each prescribed plane.
+        let walls = self.wall_forces.len() + self.planes.len();
         // Archive counts are u32. Widen before multiplying on wasm32.
         let particles = n as u64;
-        let limit = particles * particles.saturating_sub(1) / 2 + 6 * particles;
+        let limit = particles * particles.saturating_sub(1) / 2 + walls as u64 * particles;
         if count as u64 > limit || (self.time == 0. && count != 0) {
             return None;
         }
@@ -252,7 +417,7 @@ impl Dem {
             let b = r.usize()?;
             let contact = match kind {
                 0 if a < b && b < n => Contact::Pair(a, b),
-                1 if a < n && b < self.wall_forces.len() => Contact::Wall(a, b),
+                1 if a < n && b < walls => Contact::Wall(a, b),
                 _ => return None,
             };
             // Require the writer's strict BTreeMap order, including across
@@ -598,12 +763,258 @@ mod tests {
         }
     }
 
+    fn plane_record(n: usize, time: f64, count: usize, normal: Vec3, force: Vec3) -> Writer {
+        let mut w = legacy(n, time);
+        for byte in PLANE_TAG {
+            w.u8(byte).unwrap();
+        }
+        w.usize(count).unwrap();
+        for _ in 0..count {
+            w.vec3(Vec3::X).unwrap();
+            w.vec3(normal).unwrap();
+            w.vec3(-Vec3::Y).unwrap();
+            w.f64(0.75).unwrap();
+            w.vec3(force).unwrap();
+        }
+        w
+    }
+
+    #[test]
+    fn plane_records_preserve_exact_normals_and_reactions() {
+        // Within normalization tolerance. Normalizing again changes the bytes.
+        let normal = Vec3::new(0.6, 0.8, 0.) * (1. + 2e-13);
+        let force = Vec3::new(-1.2, -1.6000000000000003, 0.);
+        for count in [1, MAX_PLANES] {
+            let bytes = plane_record(1, 1., count, normal, force).finish();
+            let dem = Dem::from_checkpoint(&bytes).unwrap();
+            assert_eq!(dem.planes.len(), count);
+            assert_eq!(dem.planes[0].normal, normal);
+            assert_eq!(dem.planes[0].velocity, -Vec3::Y);
+            assert_eq!(dem.planes[0].position, Vec3::X);
+            assert_eq!(dem.planes[0].spin, 0.75);
+            assert_eq!(dem.plane_forces, vec![force; count]);
+            assert_eq!(dem.checkpoint().unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn plane_history_uses_wall_indices_after_the_six_box_faces() {
+        let mut dem = setup();
+        dem.set_integrator(Integrator::Chung);
+        assert!(dem.set_multi_step_friction(CONTACT));
+        dem.add_particle(Vec3::ZERO, Vec3::Y).unwrap();
+        dem.planes.push(Plane {
+            position: -0.75 * Vec3::Z,
+            normal: Vec3::Z,
+            velocity: Vec3::X,
+            spin: 0.1,
+        });
+        dem.plane_forces.push(Vec3::ZERO);
+        dem.step(0.001).unwrap();
+        assert!(dem.history.contains_key(&Contact::Wall(0, 6)));
+        assert_ne!(dem.plane_forces[0], Vec3::ZERO);
+        let saved = dem.checkpoint().unwrap();
+        let mut copy = Dem::from_checkpoint(&saved).unwrap();
+        assert_eq!(copy.history, dem.history);
+        assert_eq!(copy.checkpoint().unwrap(), saved);
+        for _ in 0..5 {
+            dem.step(0.001).unwrap();
+            copy.step(0.001).unwrap();
+            assert_eq!(copy.checkpoint().unwrap(), dem.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_plane_records_and_out_of_range_history() {
+        for w in [
+            plane_record(1, 1., 0, Vec3::Z, Vec3::ZERO),
+            plane_record(1, 1., MAX_PLANES + 1, Vec3::Z, Vec3::ZERO),
+            plane_record(1, 1., 1, Vec3::ZERO, Vec3::ZERO),
+            plane_record(1, 1., 1, Vec3::Z * (1. + 2e-12), Vec3::ZERO),
+            plane_record(0, 1., 1, Vec3::Z, Vec3::Z),
+            plane_record(1, 0., 1, Vec3::Z, Vec3::Z),
+        ] {
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+        let mut truncated = legacy_particle();
+        for byte in PLANE_TAG {
+            truncated.u8(byte).unwrap();
+        }
+        truncated.usize(1).unwrap();
+        truncated.vec3(Vec3::ZERO).unwrap();
+        assert!(Dem::from_checkpoint(&truncated.finish()).is_none());
+
+        // One particle has seven possible wall slots. Index 7 is invalid
+        // even when the number of stored entries is within the bound.
+        for last in [6, 7] {
+            let mut w = plane_record(1, 1., 1, Vec3::Z, Vec3::ZERO);
+            for byte in FRICTION_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.u8(FRICTION | HISTORY).unwrap();
+            for value in [0.5, 1., 1.] {
+                w.f64(value).unwrap();
+            }
+            w.usize(7).unwrap();
+            for wall in [0, 1, 2, 3, 4, 5, last] {
+                w.u8(1).unwrap();
+                w.usize(0).unwrap();
+                w.usize(wall).unwrap();
+                w.vec3(Vec3::Y).unwrap();
+            }
+            let bytes = w.finish();
+            let copy = Dem::from_checkpoint(&bytes);
+            if last == 6 {
+                assert_eq!(copy.unwrap().checkpoint().unwrap(), bytes);
+            } else {
+                assert!(copy.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn motion_extensions_restore_legacy_bytes_when_disabled() {
+        let old = legacy_particle().finish();
+        for integrator in [
+            Integrator::CenteredDifference,
+            Integrator::ForwardEuler,
+            Integrator::ExtendedTaylor,
+            Integrator::Chung,
+        ] {
+            let mut dem = Dem::from_checkpoint(&old).unwrap();
+            assert_eq!(dem.integrator, Integrator::CenteredDifference);
+            assert_eq!(dem.fixed, [false]);
+            dem.set_integrator(integrator);
+            for fixed in [false, true] {
+                assert!(dem.set_fixed(0, fixed));
+                let bytes = dem.checkpoint().unwrap();
+                let mut restored = Dem::from_checkpoint(&bytes).unwrap();
+                assert_eq!(restored.integrator, integrator);
+                assert_eq!(restored.fixed, [fixed]);
+                assert_eq!(restored.previous, dem.previous);
+                assert_eq!(restored.checkpoint().unwrap(), bytes);
+                restored.set_integrator(Integrator::CenteredDifference);
+                assert!(restored.set_fixed(0, false));
+                assert_eq!(restored.checkpoint().unwrap(), old);
+            }
+        }
+    }
+
+    #[test]
+    fn chung_replays_fixed_grains_and_contact_history() {
+        let mut dem = setup();
+        dem.set_integrator(Integrator::Chung);
+        assert!(dem.set_multi_step_friction(CONTACT));
+        assert!(dem.set_attraction(0.3, 0.1));
+        assert!(dem.set_rolling_resistance(0.02, 0.03));
+        dem.add_particle(2.5 * Vec3::X, Vec3::Y).unwrap();
+        dem.add_particle(4.25 * Vec3::X, Vec3::ZERO).unwrap();
+        dem.add_particle(-3. * Vec3::X, -Vec3::Y).unwrap();
+        assert!(dem.set_angular_velocity(0, Vec3::Z));
+        assert!(dem.set_fixed(0, true));
+        assert!(dem.set_fixed(2, true));
+        dem.step(0.001).unwrap();
+        assert!(!dem.history.is_empty());
+        assert_ne!(dem.previous[1].linear, Vec3::ZERO);
+        assert_ne!(dem.previous[1].angular, Vec3::ZERO);
+        let bytes = dem.checkpoint().unwrap();
+        let mut restored = Dem::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.integrator, Integrator::Chung);
+        assert_eq!(restored.fixed, [true, false, true]);
+        assert_eq!(restored.previous, dem.previous);
+        assert_eq!(restored.previous[0], Acceleration::default());
+        assert_eq!(restored.previous[2], Acceleration::default());
+        assert_eq!(restored.particles()[0].velocity, Vec3::Y);
+        assert_eq!(restored.spins[0], Vec3::Z);
+        assert_eq!(restored.history, dem.history);
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        for _ in 0..5 {
+            dem.step(0.001).unwrap();
+            restored.step(0.001).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), dem.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn rejects_noncanonical_motion_extensions_with_valid_checksums() {
+        fn record(flags: u8, time: f64) -> Writer {
+            let mut w = legacy(2, time);
+            for byte in FRICTION_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.u8(flags).unwrap();
+            w
+        }
+        let mut w = record(FRICTION | HISTORY | FIXED, 1.);
+        for value in [0.5, 1., 1.] {
+            w.f64(value).unwrap();
+        }
+        w.usize(1).unwrap(); // Single contact between grains 0 and 1.
+        w.u8(0).unwrap();
+        w.usize(0).unwrap();
+        w.usize(1).unwrap();
+        w.vec3(Vec3::Y).unwrap();
+        w.usize(2).unwrap(); // Both fixed.
+        w.usize(0).unwrap();
+        w.usize(1).unwrap();
+        assert!(Dem::from_checkpoint(&w.finish()).is_none());
+
+        for code in [0, 4, 255] {
+            let mut w = record(INTEGRATOR, 1.);
+            w.u8(code).unwrap();
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+        // Count followed by stable particle IDs.
+        for ids in [
+            &[0][..],
+            &[1],
+            &[1, 2],
+            &[2, 1, 0],
+            &[2, 0, 0],
+            &[3, 0, 1, 2],
+        ] {
+            let mut w = record(FIXED, 1.);
+            for &id in ids {
+                w.usize(id).unwrap();
+            }
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+        for (mode, values) in [
+            (Integrator::Chung, 11),
+            (Integrator::Chung, 13),
+            (Integrator::ForwardEuler, 12),
+        ] {
+            let mut w = record(INTEGRATOR, 1.);
+            w.u8(mode as u8).unwrap();
+            for _ in 0..values {
+                w.f64(0.).unwrap();
+            }
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+        // Prior acceleration cannot exist at startup or on a fixed grain.
+        for (time, flags) in [(0., INTEGRATOR), (1., INTEGRATOR | FIXED)] {
+            for nonzero in [6, 9] {
+                let mut w = record(flags, time);
+                w.u8(Integrator::Chung as u8).unwrap();
+                for i in 0..12 {
+                    w.f64(if i == nonzero { 1. } else { 0. }).unwrap();
+                }
+                if flags & FIXED != 0 {
+                    w.usize(1).unwrap();
+                    w.usize(1).unwrap();
+                }
+                assert!(Dem::from_checkpoint(&w.finish()).is_none());
+            }
+        }
+    }
+
     #[test]
     fn rejects_empty_partial_and_invalid_extensions() {
         for (flags, data) in [
             (0, &[][..]),
             (HISTORY, &[]),
-            (64, &[]),
+            (INTEGRATOR, &[]),
+            (FIXED, &[]),
             (ATTRACTION, &[]),
             (ATTRACTION, &[1.]),
             (ATTRACTION, &[0., 0.]),

@@ -1,6 +1,6 @@
 use super::geometry::DATA;
 use crate::{
-    dem::{Dem, Friction, Material},
+    dem::{Dem, Friction, Integrator, Material, Plane},
     math::Vec3,
 };
 use std::cell::RefCell;
@@ -38,12 +38,102 @@ pub extern "C" fn dem_init(
     SYSTEM.with(|s| s.replace(Some(sim)));
     true
 }
+
+#[no_mangle]
+pub extern "C" fn dem_set_integrator(code: u32) -> bool {
+    let Some(method) = u8::try_from(code)
+        .ok()
+        .and_then(|value| Integrator::try_from(value).ok())
+    else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        let Some(sim) = slot else { return false };
+        sim.set_integrator(method);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_integrator() -> i32 {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(-1, |sim| sim.integrator() as i32))
+}
+
 #[no_mangle]
 pub extern "C" fn dem_add(x: f64, y: f64, z: f64, u: f64, v: f64, w: f64) -> bool {
     SYSTEM.with_borrow_mut(|s| {
         s.as_mut()
             .and_then(|sim| sim.add_particle(Vec3::new(x, y, z), Vec3::new(u, v, w)))
             .is_some()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_fixed(id: usize, flag: u32) -> bool {
+    flag <= 1
+        && SYSTEM.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|sim| sim.set_fixed(id, flag == 1))
+        })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_is_fixed(id: usize) -> i32 {
+    SYSTEM.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|sim| sim.is_fixed(id))
+            .map_or(-1, i32::from)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_add_plane(
+    x: f64,
+    y: f64,
+    z: f64,
+    nx: f64,
+    ny: f64,
+    nz: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    spin: f64,
+) -> i32 {
+    let plane = Plane {
+        position: Vec3::new(x, y, z),
+        normal: Vec3::new(nx, ny, nz),
+        velocity: Vec3::new(vx, vy, vz),
+        spin,
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|sim| sim.add_plane(plane))
+            .map_or(-1, |id| id as i32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_plane_count() -> usize {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(0, |sim| sim.planes().len()))
+}
+
+/// Position, unit inward normal, velocity, spin and last accepted reaction.
+#[no_mangle]
+pub extern "C" fn dem_plane(id: usize) -> usize {
+    SYSTEM.with_borrow(|slot| {
+        let Some(sim) = slot else { return 0 };
+        let Some(plane) = sim.planes().get(id) else {
+            return 0;
+        };
+        let force = sim.plane_forces()[id];
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for v in [plane.position, plane.normal, plane.velocity] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.extend([plane.spin, force.x, force.y, force.z]);
+            out.len()
+        })
     })
 }
 

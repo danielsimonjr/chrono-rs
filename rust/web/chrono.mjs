@@ -2933,13 +2933,24 @@ function demMaterial(material) {
     return values;
 }
 
+const demIntegrators = ["centeredDifference", "forwardEuler", "extendedTaylor", "chung"];
+
+function demPlane(wasm, id) {
+    check(wasm.dem_plane?.(id) === 13);
+    const data = Array.from(geometryResult(wasm, 13));
+    return { position: data.slice(0, 3), normal: data.slice(3, 6), velocity: data.slice(6, 9),
+        spin: data[9], force: data.slice(10) };
+}
+
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
 export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
-    min, max, particles, material, wallMaterial = material, friction, rollingResistance,
-    cohesionRatio = 0, adhesionRatio = 0, backend = "wasm", device }) {
+    min, max, particles, planes = [], material, wallMaterial = material, friction, rollingResistance,
+    cohesionRatio = 0, adhesionRatio = 0, integrator = "centeredDifference", backend = "wasm", device }) {
     const wasm = await instantiate(source);
-    check(["wasm", "webgpu"].includes(backend) && particles.length > 0);
+    const method = demIntegrators.indexOf(integrator);
+    check(method >= 0 && ["wasm", "webgpu"].includes(backend) && particles?.length > 0);
+    check(Array.isArray(planes) && planes.length <= 64);
     check([cohesionRatio, adhesionRatio].every(x => Number.isFinite(x) && x >= 0));
     if (material !== undefined) {
         // dem_init requires a positive stiffness until dem_material replaces the contact law.
@@ -2954,6 +2965,9 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
     min = vector(min);
     max = vector(max);
     check(wasm.dem_init(radius, mass, stiffness, damping, ...gravity, ...min, ...max));
+    if (method !== 0) {
+        check(typeof wasm.dem_integrator === "function" && wasm.dem_set_integrator?.(method));
+    }
     let materialParameters;
     if (material !== undefined) {
         if (friction !== undefined) {
@@ -2984,12 +2998,33 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
     if (cohesionRatio || adhesionRatio) {
         check(typeof wasm.dem_attraction === "function" && wasm.dem_attraction(cohesionRatio, adhesionRatio));
     }
+    const gpuPlanes = [];
+    for (const [id, plane] of planes.entries()) {
+        check(plane && typeof plane === "object" && !Array.isArray(plane));
+        const { position, normal, velocity = [0, 0, 0], spin = 0 } = plane;
+        check(Number.isFinite(spin));
+        check(wasm.dem_add_plane?.(...vector(position), ...vector(normal), ...vector(velocity), spin) === id);
+        if (backend === "webgpu") {
+            // Use Rust's normalized direction and validated surface motion.
+            const p = demPlane(wasm, id);
+            gpuPlanes.push({ position: p.position, normal: p.normal, velocity: p.velocity, spin: p.spin });
+        }
+    }
+    check((wasm.dem_plane_count?.() ?? 0) === planes.length);
     const data = new Float64Array(particles.length * 6);
     const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;
+    const fixed = backend === "webgpu" ? new Uint8Array(particles.length) : null;
     for (const [i, particle] of particles.entries()) {
+        check(particle && typeof particle === "object");
+        const { fixed: pinned = false } = particle;
+        check(typeof pinned === "boolean");
         const p = vector(particle.position);
         const v = vector(particle.velocity ?? [0, 0, 0]);
         check(wasm.dem_add(...p, ...v));
+        if (pinned) {
+            check(typeof wasm.dem_is_fixed === "function" && wasm.dem_set_fixed?.(i, 1));
+            if (fixed) fixed[i] = 1;
+        }
         if (particle.angularVelocity !== undefined) {
             const spin = vector(particle.angularVelocity);
             check(wasm.dem_set_spin(i, ...spin));
@@ -2999,7 +3034,7 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
     }
     const gpu = backend === "webgpu" ? await (await import("./dem-gpu.mjs")).gpuSolver(
         { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance,
-            cohesionRatio, adhesionRatio, materialParameters },
+            cohesionRatio, adhesionRatio, materialParameters, integrator: method, fixed, planes: gpuPlanes },
         data, device) : null;
     return demApi(wasm, gpu, data);
 }
@@ -3012,10 +3047,26 @@ export async function resumeDem(source, bytes) {
 
 function demApi(wasm, gpu, data) {
     const backend = gpu ? "webgpu" : "wasm";
+    // Earlier modules supported only centered differences and free particles.
+    const integrator = demIntegrators[wasm.dem_integrator?.() ?? 0];
+    check(integrator !== undefined);
+    const planeCount = wasm.dem_plane_count?.() ?? 0;
     let time = wasm.dem_time(), busy = false, disposed = false;
     return {
         backend,
+        get integrator() { return integrator; },
+        get planeCount() { return planeCount; },
+        plane(id) {
+            index(id, planeCount);
+            return gpu ? gpu.plane(id) : demPlane(wasm, id);
+        },
         get time() { return time; },
+        isFixed(id) {
+            index(id, data.length / 6);
+            const flag = wasm.dem_is_fixed?.(id) ?? 0;
+            check(flag === 0 || flag === 1);
+            return flag === 1;
+        },
         particle(id) {
             const start = 6 * index(id, data.length / 6);
             return { position: Array.from(data.slice(start, start + 3)), velocity: Array.from(data.slice(start + 3, start + 6)) };
@@ -3030,8 +3081,7 @@ function demApi(wasm, gpu, data) {
             return saveCheckpoint(wasm, 2);
         },
         wallForces() {
-            if (gpu) throw new Error("Wall reactions require the wasm backend");
-            return geometryResult(wasm, wasm.dem_reactions());
+            return gpu ? gpu.wallForces() : geometryResult(wasm, wasm.dem_reactions());
         },
         async step(dt, steps = 1) {
             check(!busy && !disposed && Number.isInteger(steps) && steps >= 1 && steps <= 4096);
