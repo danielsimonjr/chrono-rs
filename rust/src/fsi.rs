@@ -65,6 +65,35 @@ impl Coupling {
             .map(|_| ())
     }
 
+    /// Recompute particle densities and pressures using the attached
+    /// boundary markers. Neither clock advances.
+    pub fn reinitialize_density(
+        &mut self,
+        fluid: &mut Fluid,
+        system: &System,
+        method: fluid::DensityMethod,
+    ) -> Result<usize, Error> {
+        self.prepare(fluid, system)?;
+        fluid
+            .reinitialize_density_with_markers(method, &self.markers)
+            .map_err(Error::Fluid)
+    }
+
+    /// Evaluate particle diagnostics with the current boundary kinematics.
+    /// The last accepted interface loads are unchanged.
+    pub fn fluid_diagnostics(
+        &mut self,
+        fluid: &mut Fluid,
+        system: &System,
+        spacing: f64,
+        threshold: f64,
+    ) -> Result<Vec<fluid::Diagnostic>, Error> {
+        self.prepare(fluid, system)?;
+        fluid
+            .diagnostics_with_markers(spacing, threshold, &self.markers)
+            .map_err(Error::Fluid)
+    }
+
     /// Estimate the fluid limits with the current moving boundary markers.
     /// This does not advance either system or bound the rigid system's step.
     pub fn fluid_time_step_limits(

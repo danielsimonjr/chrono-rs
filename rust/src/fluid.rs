@@ -8,9 +8,13 @@
 //! zero. Use [Fluid::step_markers] for Adami boundaries and
 //! [Fluid::set_periodic_domain] to connect opposite sides of the domain.
 //! [Fluid::set_shifting] adds PPST or diffusion-based redistribution.
+//! [Fluid::diagnostics] estimates forces, surface status and density.
+//! Use [Fluid::set_density_reinitialization] for periodic corrections.
 
+mod density;
 mod shifting;
 mod timestep;
+pub use density::{DensityMethod, Diagnostic};
 use shifting::ShiftSum;
 pub use shifting::Shifting;
 pub use timestep::StepLimits;
@@ -184,6 +188,7 @@ struct Rate {
 struct Workspace {
     grid: NeighborGrid,
     positions: Vec<Vec3>,
+    density_sums: Vec<density::Sums>,
     rates: Vec<Rate>,
     shifts: Vec<ShiftSum>,
     walls: Vec<Marker>,
@@ -203,6 +208,32 @@ enum Evaluation<'a> {
 }
 
 impl Workspace {
+    // Density corrections and force evaluations use the same positions,
+    // minimum-image convention and strict kernel support cutoff.
+    fn prepare_grid(
+        &mut self,
+        model: Model,
+        particles: &[Particle],
+        markers: &[Marker],
+        offset: f64,
+    ) -> Result<(), Error> {
+        self.positions.clear();
+        self.positions.extend(particles.iter().map(|p| p.position));
+        self.walls.clear();
+        for &marker in markers {
+            let wall = marker.at(offset, model)?;
+            self.positions.push(wall.position);
+            self.walls.push(wall);
+        }
+        let radius = model.kernel.support_radius(model.h);
+        match model.domain {
+            Some(domain) => self.grid.periodic_pairs(&self.positions, radius, domain),
+            None => self.grid.pairs(&self.positions, radius),
+        }
+        .ok_or(Error::InvalidGrid)?;
+        Ok(())
+    }
+
     fn evaluate(
         &mut self,
         model: Model,
@@ -217,12 +248,11 @@ impl Workspace {
             _ => (0., None),
         };
         let mut max_speed: f64 = 0.;
-        self.positions.clear();
+        self.prepare_grid(model, particles, markers, offset)?;
         self.rates.clear();
         self.shifts.clear();
         let separate_xsph = model.domain.is_some() && model.xsph > 0.;
         for (i, p) in particles.iter().enumerate() {
-            self.positions.push(p.position);
             if model.shifting.is_some() {
                 self.shifts.push(ShiftSum::new(p.velocity.norm()));
             } else if separate_xsph {
@@ -235,23 +265,12 @@ impl Workspace {
             });
         }
         let n = particles.len();
-        self.walls.clear();
         self.averages.clear();
+        self.averages.resize(markers.len(), WallAverage::default());
         self.ghosts.clear();
         reactions.fill(Vec3::ZERO);
-        for &marker in markers {
-            let wall = marker.at(offset, model)?;
-            self.positions.push(wall.position);
-            self.walls.push(wall);
-            self.averages.push(WallAverage::default());
-        }
         let kernel = model.kernel;
-        let radius = kernel.support_radius(model.h);
-        let pairs = match model.domain {
-            Some(domain) => self.grid.periodic_pairs(&self.positions, radius, domain),
-            None => self.grid.pairs(&self.positions, radius),
-        }
-        .ok_or(Error::InvalidGrid)?;
+        let pairs = self.grid.current_pairs();
         // The grid returns i < j. Appending walls after fluid particles
         // ensures every mixed pair has its wall at j.
         if !markers.is_empty() {
@@ -404,6 +423,7 @@ pub struct Fluid {
     particles: Vec<Particle>,
     stage: Vec<Particle>,
     workspace: Workspace,
+    density_schedule: Option<density::Schedule>,
     time: f64,
 }
 
@@ -448,6 +468,7 @@ impl Fluid {
             particles: Vec::new(),
             stage: Vec::new(),
             workspace: Workspace::default(),
+            density_schedule: None,
             time: 0.,
         })
     }
@@ -614,6 +635,15 @@ impl Fluid {
                 .evaluate(self.model, &self.stage, markers, stage, reactions)?;
         }
         self.write_stage(dt, dt, method == Integrator::Symplectic)?;
+        if let Some(schedule) = &mut self.density_schedule {
+            schedule.finish(
+                &mut self.workspace,
+                self.model,
+                &mut self.stage,
+                markers,
+                dt,
+            )?;
+        }
         std::mem::swap(&mut self.particles, &mut self.stage);
         self.time = time;
         Ok(())
@@ -623,6 +653,9 @@ impl Fluid {
     /// when another subsystem rejects the coupled step.
     pub(crate) fn undo_step(&mut self, previous_time: f64) {
         std::mem::swap(&mut self.particles, &mut self.stage);
+        if let Some(schedule) = &mut self.density_schedule {
+            schedule.undo();
+        }
         self.time = previous_time;
     }
 

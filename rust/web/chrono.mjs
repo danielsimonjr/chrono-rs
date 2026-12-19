@@ -835,7 +835,21 @@ function meshApi(wasm, gravity) {
 }
 
 export async function createFluid(source, options) {
-    return fluidApi(await instantiate(source), options);
+    const wasm = await instantiate(source);
+    return {
+        get time() { return wasm.fluid_time(); },
+        ...fluidApi(wasm, options, "fluid"),
+        step(dt, method = "midpoint") {
+            check(Number.isFinite(dt) && ["midpoint", "euler", "symplectic"].includes(method));
+            check(method === "symplectic" ? wasm.fluid_step_symplectic?.(dt) : wasm.fluid_step(dt, method === "euler"));
+        },
+        timeStepLimits() { return fluidLimits(wasm, wasm.fluid_time_step_limits); },
+        stepAdaptive(maxDt, method = "midpoint") {
+            if (method === "symplectic") return adaptiveFluidStep(wasm.fluid_step_symplectic_adaptive, maxDt);
+            check(["midpoint", "euler"].includes(method));
+            return adaptiveFluidStep(wasm.fluid_step_adaptive, maxDt, method === "euler");
+        },
+    };
 }
 
 function fluidLimits(wasm, estimate) {
@@ -869,10 +883,18 @@ function configureShifting(wasm, shifting) {
     }
 }
 
+function densityMethod(method = "shepard") {
+    const code = ["shepard", "summation"].indexOf(method);
+    check(code >= 0);
+    return code;
+}
+
+// All three systems share particle storage. Coupled queries also include
+// markers at the current rigid-body or shell pose.
 function fluidApi(wasm, {
     h, mass, restDensity, soundSpeed, viscosity, artificialViscosity, periodic, gravity = [0, 0, 0],
-    kernel = "cubic", eos = "isothermal", basePressure = 0, deltaSph = 0, xsph = 0, shifting,
-}) {
+    kernel = "cubic", eos = "isothermal", basePressure = 0, deltaSph = 0, xsph = 0, shifting, densityReinit,
+}, family) {
     if (artificialViscosity !== undefined) {
         check(Number.isFinite(artificialViscosity) && artificialViscosity >= 0);
         if (viscosity === undefined) viscosity = 0;
@@ -895,9 +917,14 @@ function fluidApi(wasm, {
         check(Array.isArray(axes) && axes.length === 3 && Array.from(axes).every(x => typeof x === "boolean"));
         check(wasm.fluid_periodic_domain?.(...vector(min), ...vector(max), ...axes));
     }
+    if (densityReinit !== undefined) {
+        check(densityReinit && typeof densityReinit === "object" && !Array.isArray(densityReinit));
+        const { method, interval } = densityReinit;
+        check(Number.isInteger(interval) && interval > 0 && interval <= 0xffffffff);
+        check(wasm.fluid_density_schedule?.(densityMethod(method), interval));
+    }
     let count = 0;
     return {
-        get time() { return wasm.fluid_time(); },
         addParticle(position, velocity = [0, 0, 0], density = restDensity) {
             check(Number.isFinite(density));
             check(wasm.fluid_particle(...vector(position), ...vector(velocity), density) === count);
@@ -919,15 +946,34 @@ function fluidApi(wasm, {
             const data = sample(wasm.fluid_read, 8, index(i, count));
             return { position: data.slice(0, 3), velocity: data.slice(3, 6), density: data[6], pressure: data[7] };
         },
-        step(dt, method = "midpoint") {
-            check(Number.isFinite(dt) && ["midpoint", "euler", "symplectic"].includes(method));
-            check(method === "symplectic" ? wasm.fluid_step_symplectic?.(dt) : wasm.fluid_step(dt, method === "euler"));
+        reinitializeDensity(method = "shepard") {
+            const applied = wasm[family + "_reinitialize_density"]?.(densityMethod(method));
+            check(applied >= 0 && applied <= count);
+            return applied;
         },
-        timeStepLimits() { return fluidLimits(wasm, wasm.fluid_time_step_limits); },
-        stepAdaptive(maxDt, method = "midpoint") {
-            if (method === "symplectic") return adaptiveFluidStep(wasm.fluid_step_symplectic_adaptive, maxDt);
-            check(["midpoint", "euler"].includes(method));
-            return adaptiveFluidStep(wasm.fluid_step_adaptive, maxDt, method === "euler");
+        fluidDiagnostics(options) {
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { spacing, threshold = 2.4 } = options;
+            check(Number.isFinite(spacing) && spacing > 0 && Number.isFinite(threshold) && threshold >= 0);
+            check(wasm[family + "_diagnostics"]?.(spacing, threshold) === count);
+            if (!count) return [];
+            const data = geometryResult(wasm, 13 * count);
+            return Array.from({ length: count }, (_, i) => {
+                const k = 13 * i;
+                return { acceleration: Array.from(data.subarray(k, k + 3)), force: Array.from(data.subarray(k + 3, k + 6)),
+                    densityRate: data[k + 6], positionDivergence: data[k + 7], freeSurface: data[k + 8] === 1,
+                    fluidNeighbors: data[k + 9], boundaryNeighbors: data[k + 10],
+                    summedDensity: data[k + 11], shepardDensity: data[k + 12] };
+            });
+        },
+        findParticlesInBox(options) {
+            check(options && typeof options === "object" && !Array.isArray(options));
+            const { center = [0, 0, 0], size, rotation = [1, 0, 0, 0] } = options;
+            const lengths = vector(size);
+            check(lengths.every(x => x > 0));
+            const n = wasm.fluid_find_particles_in_box?.(...vector(center), ...lengths, ...vehicleRotation(rotation));
+            check(n >= 0 && n <= count);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
         },
     };
 }
@@ -1694,13 +1740,12 @@ function dynamicsApi(wasm, dofs, modes, loads, values = modes ? geometryResult(w
 // Coupled estimates include marker kinematics. Both two-stage methods
 // advance the fluid and its solid together using one clock.
 function coupledFluidApi(wasm, options, family) {
-    const { addParticle, particle, seed } = fluidApi(wasm, options);
     const stepName = method => {
         check(method === "midpoint" || method === "symplectic");
         return method === "symplectic" ? family + "_step_symplectic" : family + "_step";
     };
     return {
-        addParticle, particle, seed,
+        ...fluidApi(wasm, options, family),
         fluidTimeStepLimits() { return fluidLimits(wasm, wasm[family + "_fluid_time_step_limits"]); },
         step(dt, method = "midpoint") {
             check(Number.isFinite(dt) && wasm[stepName(method)]?.(dt));

@@ -103,7 +103,7 @@ pub extern "C" fn shell_read_triangle(i: usize, j: usize) -> f64 {
     })
 }
 
-use super::fluid::{adaptive_step, fixed_step, fluid_limits};
+use super::fluid::{adaptive_step, diagnostics, fixed_step, fluid_limits, reinitialize};
 use crate::flex::Coupling;
 thread_local! {
     static FLEX:RefCell<Coupling>=RefCell::new(Coupling::default());
@@ -127,6 +127,24 @@ pub extern "C" fn flex_step(dt: f64) -> bool {
 pub extern "C" fn flex_step_symplectic(dt: f64) -> bool {
     MESH.with_borrow_mut(|mesh| {
         fixed_step(|fluid| FLEX.with_borrow_mut(|c| c.step_symplectic(fluid, mesh, dt)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn flex_reinitialize_density(method: u32) -> i32 {
+    MESH.with_borrow(|mesh| {
+        reinitialize(method, |fluid, method| {
+            FLEX.with_borrow_mut(|c| c.reinitialize_density(fluid, mesh, method))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn flex_diagnostics(spacing: f64, threshold: f64) -> i32 {
+    MESH.with_borrow(|mesh| {
+        diagnostics(|fluid| {
+            FLEX.with_borrow_mut(|c| c.fluid_diagnostics(fluid, mesh, spacing, threshold))
+        })
     })
 }
 

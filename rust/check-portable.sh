@@ -102,6 +102,21 @@ assert.equal(wrappedX, 0.9375);
 assert.equal(used, 0.002);
 assert.ok(Math.abs(limits.recommended - 0.0037574404761904763) < 1e-15);
 assert.ok(Math.abs(after.velocity[0] + 0.9939489605794765) < 1e-12);
+const sampleFluid = await createFluid(wasm, {
+    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 0,
+    densityReinit: { interval: 2 },
+});
+sampleFluid.addParticle([0, 0, 0], [0, 0, 0], 2);
+sampleFluid.addParticle([1, 0, 0], [0, 0, 0], 2.1);
+const [probeDensity] = sampleFluid.fluidDiagnostics({ spacing: 1 });
+const ids = sampleFluid.findParticlesInBox({ size: [1, 1, 1] });
+const updates = sampleFluid.reinitializeDensity();
+const refreshed = sampleFluid.particle(0).density;
+assert.deepEqual(ids, [0]);
+assert.equal(probeDensity.fluidNeighbors, 1);
+assert.equal(updates, 2);
+assert.equal(refreshed, probeDensity.shepardDensity);
+assert.ok(Math.abs(refreshed - 2.1) < 3e-6);
 const pair = await createFluid(wasm, {
     h: 1, mass: 1, restDensity: 1, soundSpeed: 3, viscosity: 0,
     shifting: { method: "ppst", spacing: 1 },

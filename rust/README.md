@@ -6,7 +6,7 @@ This experimental port runs the same Rust simulation on native platforms and in 
 
 To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the Rust and WebAssembly workflow. Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. The `chrono-wasm` artifact contains the ready-to-run browser and Node.js package.
 
-On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, periodic flow, adaptive stepping, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
+On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, periodic flow, adaptive stepping, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
@@ -20,6 +20,7 @@ node rust/tests/scm.mjs
 node rust/tests/particles.mjs
 node rust/tests/fluid_options.mjs
 node rust/tests/fluid_shifting.mjs
+node rust/tests/fluid_density.mjs
 node rust/tests/dem_integration.mjs
 node rust/tests/dem_planes.mjs
 node rust/tests/dem_curved.mjs
@@ -2063,6 +2064,34 @@ The second particle starts at X = 0.9375 m after wrapping. The particles are 0.1
 
 Run `node periodic.mjs chrono_rs.wasm > periodic.csv` in the Wasm package to follow a compression pulse around a 1.2 m periodic channel. At 80 ms the density range is 7.082 kg/m³ with coefficient 0.1 and 8.000 kg/m³ with zero viscosity. Both runs conserve momentum. From the source root run `cargo run --locked --example periodic -- path/to/periodic.csv` to compare all 41 samples.
 
+#### Density correction and particle diagnostics
+
+To inspect a particle before filtering, call `fluidDiagnostics` on the current state. This example selects particle 0, predicts its density from particle 1 and updates both particles without advancing time.
+
+```js
+const sampleFluid = await createFluid(source, {
+    h: 1, mass: 2, restDensity: 2, soundSpeed: 3, viscosity: 0,
+    densityReinit: { interval: 2 },
+});
+sampleFluid.addParticle([0, 0, 0], [0, 0, 0], 2);
+sampleFluid.addParticle([1, 0, 0], [0, 0, 0], 2.1);
+const [probeDensity] = sampleFluid.fluidDiagnostics({ spacing: 1 });
+const ids = sampleFluid.findParticlesInBox({ size: [1, 1, 1] });
+const updates = sampleFluid.reinitializeDensity();
+const refreshed = sampleFluid.particle(0).density;
+```
+
+Here `ids` is `[0]`, `updates` is 2 and `refreshed` equals `probeDensity.shepardDensity`, about 2.099997 kg/m³. The three fluid constructors accept these options, including systems coupled to rigid bodies or flexible shells.
+
+- **Scheduling** is off by default. Pass `densityReinit: { method: "shepard", interval: 5 }` to filter after every five successful steps. The interval is an integer from 1 through 4294967295. Each accepted step counts once, including adaptive and two-stage steps. Manual `reinitializeDensity(method)` restarts the interval and returns the number of updated particles. A failed correction leaves the state and schedule unchanged.
+- **Shepard filtering** is the default method. For each particle, it computes `sum(m W) / (1e-7 + sum(m W / rho))` over other fluid particles using their original densities. It skips particles with no positive neighbor weight. Chrono's `calcRho_kernel` would produce zero there. This port schedules by accepted steps because the CUDA caller counts force evaluations and can pass a positive counter to a kernel that writes only at zero.
+- **Direct summation** uses `"summation"` to compute `sum(m W)` including self and Adami markers, following `ReCalcDensityD_F1`. Each marker contributes one fluid particle mass. Scheduled corrections predict the final marker locations from the starting position, velocity and acceleration. Manual corrections use current locations. Summation can underestimate density near an open surface. Both methods use a minimum distance of 0.01h, respect periodic boundaries and update pressure from the selected equation of state immediately.
+- **Measurements** from `fluidDiagnostics({ spacing, threshold: 2.4 })` are in particle ID order. Each entry contains `acceleration` including gravity, `force` (mass times acceleration), `densityRate`, `fluidNeighbors` excluding self, `boundaryNeighbors`, `summedDensity` and `shepardDensity`. Use the nominal particle spacing in metres. The position divergence `positionDivergence` sums `-spacing³ r · grad W` over neighbors including walls. The flag `freeSurface` is true strictly below the threshold, which defaults to 2.4. Measurements leave time, density, the correction schedule and the last reaction loads unchanged.
+- **Box selection** with `findParticlesInBox({ center, size, rotation })` takes full positive dimensions in metres and a nonzero quaternion in `[w, x, y, z]` order. The defaults are the origin and identity rotation. It includes faces and returns IDs in insertion order, using stored positions with no periodic copies.
+- **Native Rust** exposes `Fluid::set_density_reinitialization(Some((DensityMethod::Shepard, 5)))`, `reinitialize_density`, `diagnostics` and `find_particles_in_box(frame, size)`. Use `None` to disable the schedule. For prescribed walls use `reinitialize_density_with_markers` and `diagnostics_with_markers`. Both coupling types provide `reinitialize_density` and `fluid_diagnostics` with their attached markers.
+
+Run `node density.mjs > density.csv` in the Wasm package and `cargo run --locked --example density -- path/to/density.csv` from the source root. The 216 particles travel through a periodic box with alternating layer densities of 995 and 1005 kg/m³. The unfiltered gap stays at 10 kg/m³. After eight corrections over 40 midpoint steps the Shepard gap is about 0.00000372 kg/m³. Direct summation removes the gap but gives 997.958 kg/m³ for this spacing and kernel.
+
 #### Particle shifting and symplectic stepping
 
 Two particles move together at 1 m/s along Y. Particle shifting increases the gap along X while their physical velocities stay parallel.
@@ -2533,7 +2562,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
-| chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, δ-SPH density diffusion, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
+| chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |

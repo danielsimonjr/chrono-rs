@@ -1,8 +1,8 @@
 use super::{geometry::DATA, WORLD};
 use crate::{
-    fluid::{Fluid, Integrator, Shifting, StepLimits},
+    fluid::{DensityMethod, Diagnostic, Fluid, Integrator, Shifting, StepLimits},
     fsi::Coupling,
-    math::Vec3,
+    math::{Frame, Quat, Vec3},
     sph::{Eos, Kernel},
 };
 use std::cell::RefCell;
@@ -116,6 +116,120 @@ pub extern "C" fn fluid_periodic_domain(
         slot.as_mut()
             .is_some_and(|fluid| fluid.set_periodic_domain(min, max, axes))
     })
+}
+
+fn density_method(code: u32) -> Option<DensityMethod> {
+    match code {
+        0 => Some(DensityMethod::Shepard),
+        1 => Some(DensityMethod::Summation),
+        _ => None,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_density_schedule(method: u32, interval: u32) -> bool {
+    let Some(method) = density_method(method) else {
+        return false;
+    };
+    FLUID.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|fluid| fluid.set_density_reinitialization(Some((method, interval))))
+    })
+}
+
+pub(super) fn reinitialize<E>(
+    code: u32,
+    apply: impl FnOnce(&mut Fluid, DensityMethod) -> Result<usize, E>,
+) -> i32 {
+    FLUID
+        .with_borrow_mut(|slot| {
+            let count = apply(slot.as_mut()?, density_method(code)?).ok()?;
+            i32::try_from(count).ok()
+        })
+        .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_reinitialize_density(method: u32) -> i32 {
+    reinitialize(method, Fluid::reinitialize_density)
+}
+
+// Return the number of records, including zero for an empty selection.
+fn write_records<T, const N: usize>(records: Vec<T>, encode: fn(T) -> [f64; N]) -> i32 {
+    let Ok(count) = i32::try_from(records.len()) else {
+        return -1;
+    };
+    let Some(len) = records.len().checked_mul(N) else {
+        return -1;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        if out.try_reserve_exact(len).is_err() {
+            return -1;
+        }
+        for record in records {
+            out.extend(encode(record));
+        }
+        count
+    })
+}
+
+pub(super) fn diagnostics<E>(
+    evaluate: impl FnOnce(&mut Fluid) -> Result<Vec<Diagnostic>, E>,
+) -> i32 {
+    let Some(rows) = FLUID.with_borrow_mut(|slot| evaluate(slot.as_mut()?).ok()) else {
+        return -1;
+    };
+    write_records(rows, |d| {
+        let a = d.acceleration;
+        let f = d.force;
+        [
+            a.x,
+            a.y,
+            a.z,
+            f.x,
+            f.y,
+            f.z,
+            d.density_rate,
+            d.position_divergence,
+            f64::from(d.free_surface),
+            d.fluid_neighbors as f64,
+            d.boundary_neighbors as f64,
+            d.summed_density,
+            d.shepard_density,
+        ]
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_diagnostics(spacing: f64, threshold: f64) -> i32 {
+    diagnostics(|fluid| fluid.diagnostics(spacing, threshold))
+}
+
+#[no_mangle]
+pub extern "C" fn fluid_find_particles_in_box(
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    sx: f64,
+    sy: f64,
+    sz: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> i32 {
+    let frame = Frame {
+        position: Vec3::new(cx, cy, cz),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    let size = Vec3::new(sx, sy, sz);
+    let Some(ids) =
+        FLUID.with_borrow(|slot| slot.as_ref()?.find_particles_in_box(frame, size).ok())
+    else {
+        return -1;
+    };
+    write_records(ids, |id| [id as f64])
 }
 
 #[no_mangle]
@@ -234,6 +348,24 @@ pub extern "C" fn coupled_step(dt: f64) -> bool {
 pub extern "C" fn coupled_step_symplectic(dt: f64) -> bool {
     WORLD.with_borrow_mut(|world| {
         fixed_step(|fluid| COUPLING.with_borrow_mut(|c| c.step_symplectic(fluid, world, dt)))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coupled_reinitialize_density(method: u32) -> i32 {
+    WORLD.with_borrow(|world| {
+        reinitialize(method, |fluid, method| {
+            COUPLING.with_borrow_mut(|c| c.reinitialize_density(fluid, world, method))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coupled_diagnostics(spacing: f64, threshold: f64) -> i32 {
+    WORLD.with_borrow(|world| {
+        diagnostics(|fluid| {
+            COUPLING.with_borrow_mut(|c| c.fluid_diagnostics(fluid, world, spacing, threshold))
+        })
     })
 }
 

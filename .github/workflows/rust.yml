@@ -40,6 +40,7 @@ jobs:
       - run: node rust/tests/particles.mjs
       - run: node rust/tests/fluid_options.mjs
       - run: node rust/tests/fluid_shifting.mjs
+      - run: node rust/tests/fluid_density.mjs
       - run: node rust/tests/dem_integration.mjs
       - run: node rust/tests/dem_planes.mjs
       - run: node rust/tests/dem_curved.mjs
@@ -68,6 +69,8 @@ jobs:
           (cd .. && cargo run --locked --example impactor -- impactor.bin impactor.csv)
           node mesh-roller.mjs chrono_rs.wasm ../mesh-roller.bin > ../mesh-roller.csv
           (cd .. && cargo run --locked --example mesh_roller -- mesh-roller.bin mesh-roller.csv)
+          node density.mjs chrono_rs.wasm > ../density.csv
+          (cd .. && cargo run --locked --example density -- density.csv)
           node shifting.mjs chrono_rs.wasm > ../shifting.csv
           (cd .. && cargo run --locked --example shifting -- shifting.csv)
           node periodic.mjs chrono_rs.wasm > ../periodic.csv
