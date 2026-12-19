@@ -134,4 +134,14 @@ The swept triangle simulation retained three contacts for all 400 steps. The max
 
 The rebound check runs five restitution settings with each force law at Bullet's default effective radius (0.1 m) and the sphere pair's geometric radius (0.25 m). Across 500,010 steps both implementations recorded 29,138 contacts. The maximum difference in measured restitution was below 2.59 × 10⁻⁷. Only restitution 1 met the original nominal tolerance across all three laws. Replaying the C++ gaps and incoming velocities reduced the maximum force difference from 0.0274 N to below 5.69 × 10⁻¹⁴ N.
 
-Remaining work includes rolling and spinning friction, implicit stiff contact and broader full-system comparisons.
+## NSC rolling and spinning resistance
+
+Run `bash src/tests/rust/nsc-resistance.sh build out/resistance dist-runtime` with the same C++ build. The reference uses ChSystemNSC with Bullet and unpreconditioned Barzilai–Borwein. It reads contact couples via ReportAllContacts. The C++ body torque getter sums force moments only. Rust includes direct couples in contact loads.
+
+The 84 impacts cover three coordinate axes, both body orders, fixed supports and mobile pairs. Each implementation is checked against its own expected result where projection rules differ.
+
+- In 48 control and unsaturated cases, angular velocity differed by less than 9.32 × 10⁻¹⁰ rad/s and angular impulse by less than 1.87 × 10⁻¹⁰ N m s.
+- In 24 saturated cases the C++ coupled projection increased normal impulse to 2.378378 N s and angular impulse magnitude to 0.297297 N m s. Rust projects at a fixed normal impulse of 2 N s and limits angular impulse to 0.25 N m s. Final angular speeds were 1.513514 and 1.75 rad/s respectively.
+- In 12 cases with rolling enabled and the spinning coefficient zero, C++ arrested spin. Rust treats zero as disabled and preserved the initial 0.5 rad/s.
+
+Open work includes the C++ coupled projection, implicit stiff contact, NSC compliance and adhesion, and broader full-system comparisons.

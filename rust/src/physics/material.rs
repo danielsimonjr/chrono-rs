@@ -3,6 +3,31 @@
 
 use super::{nonnegative, Nsc};
 
+/// Limits on direct contact torques in the rigid non-smooth solver.
+/// Each pair uses the smaller length on the two bodies, independently
+/// for rolling and spinning. Zero disables the corresponding resistance.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ContactResistance {
+    /// Maximum rolling torque divided by normal force, in metres.
+    pub rolling: f64,
+    /// Maximum spinning torque divided by normal force, in metres.
+    pub spinning: f64,
+}
+
+impl ContactResistance {
+    /// Both lengths must be finite and nonnegative.
+    pub fn valid(self) -> bool {
+        nonnegative(self.rolling) && nonnegative(self.spinning)
+    }
+
+    pub(crate) fn combine(self, other: Self) -> Self {
+        Self {
+            rolling: self.rolling.min(other.rolling),
+            spinning: self.spinning.min(other.spinning),
+        }
+    }
+}
+
 /// Optional body contact coefficients. Each omitted field inherits the
 /// corresponding system value before the two surfaces are combined.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]

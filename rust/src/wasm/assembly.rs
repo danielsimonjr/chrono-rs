@@ -2,7 +2,9 @@
 use super::{geometry::DATA, Joint, Vec3, WORLD};
 use crate::{
     drive::Drive,
-    physics::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System},
+    physics::{
+        ContactResistance, HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
+    },
 };
 
 /// Refresh JavaScript body handles after installing a variable-size assembly.
@@ -474,6 +476,34 @@ pub extern "C" fn smc_material(id: usize) -> usize {
         DATA.with_borrow_mut(|out| {
             out.clear();
             out.extend([m.kn, m.kt, m.gn, m.gt, m.adhesion, m.adhesion_dmt]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn set_contact_resistance(id: usize, rolling: f64, spinning: f64) -> bool {
+    let resistance = ContactResistance { rolling, spinning };
+    if !resistance.valid() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        body.resistance = resistance;
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn contact_resistance(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(body) = world.body(id) else { return 0 };
+        let r = body.resistance;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([r.rolling, r.spinning]);
             out.len()
         })
     })

@@ -515,20 +515,21 @@ pub(crate) fn project(
         extra.append(previous, &mut inv, &mut free, &mut constraints)?;
     }
     let contact_start = constraints.len();
+    let mut friction = Vec::new();
     let solution = if let Some(&(material, hits, _)) = contacts.as_ref() {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
-        let mut friction = Vec::with_capacity(hits.len());
+        friction.reserve(hits.len());
         for hit in hits {
-            let pair = previous
-                .get(hit.a)
-                .ok_or(())?
-                .material
-                .nsc(previous.get(hit.b).ok_or(())?.material, material);
-            friction.push(pair.friction);
-            contact::append(hit, pair, previous, dt, &mut constraints)?;
+            friction.push(contact::append(
+                hit,
+                material,
+                previous,
+                dt,
+                &mut constraints,
+            )?);
         }
-        crate::solver::coulomb::solve_pairs(
+        crate::solver::coulomb::solve_resistance(
             &inv,
             &free,
             &mut constraints,
@@ -566,7 +567,7 @@ pub(crate) fn project(
     } else if contacts.is_none() {
         // Closed steering linkages and locked shaft trains can converge
         // slowly. Correct scalar rows only, checking the same residual
-        // tolerance. Coulomb contact triples need a different projection.
+        // tolerance. Coulomb contact blocks need a different projection.
         crate::solver::refine(&inv, &free, &mut constraints, VELOCITY_TOLERANCE).ok_or(())?
     } else {
         return Err(());
@@ -610,7 +611,14 @@ pub(crate) fn project(
         reactions[index] = effort;
     }
     if let Some((_, hits, loads)) = contacts {
-        contact::accumulate(hits, &constraints[contact_start..], previous, dt, loads)?;
+        contact::accumulate(
+            hits,
+            &friction,
+            &constraints[contact_start..],
+            previous,
+            dt,
+            loads,
+        )?;
     }
     Ok(reactions)
 }

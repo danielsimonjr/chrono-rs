@@ -1,7 +1,9 @@
 //! Sequential projected impulses for scalar joints and Coulomb contacts.
 //! As in ChSolverPSOR, friction rows are grouped by contact and updates
 //! affect subsequent constraints immediately. The normal is unilateral,
-//! followed by a two-dimensional projection at fixed normal impulse.
+//! followed by sliding and optional spinning and rolling projections.
+//! Each projection uses the current fixed normal impulse. Unlike Chrono
+//! ChConstraintRollingNormal, torque projection does not adjust that impulse.
 
 use super::{finite, initialize, Constraint, InitialState, Solution, SolveError};
 
@@ -26,18 +28,17 @@ fn tangent_step(
     contact: &[Constraint],
     rows: &[(f64, f64)],
     velocity: &[f64],
-    friction: f64,
+    radius: f64,
 ) -> Result<([f64; 2], f64), SolveError> {
-    let radius = finite(friction * rows[0].1)?;
-    let trace = finite(rows[1].0 + rows[2].0)?;
+    let trace = finite(rows[0].0 + rows[1].0)?;
     if radius == 0.0 {
         return Ok(([0.0; 2], 0.0));
     }
     let mut next = [0.0; 2];
     let mut residual = [0.0; 2];
     for i in 0..2 {
-        let lambda = rows[i + 1].1;
-        residual[i] = contact[i + 1].residual(velocity, lambda)?;
+        let lambda = rows[i].1;
+        residual[i] = contact[i].residual(velocity, lambda)?;
         next[i] = finite(lambda - residual[i] / trace)?;
     }
     let length = finite(next[0].hypot(next[1]))?;
@@ -45,10 +46,40 @@ fn tangent_step(
         let scale = radius / length;
         for i in 0..2 {
             next[i] *= scale;
-            residual[i] = (rows[i + 1].1 - next[i]) * trace;
+            residual[i] = (rows[i].1 - next[i]) * trace;
         }
     }
     Ok((next, finite(residual[0].hypot(residual[1]))?))
+}
+
+fn apply_disk(
+    constraints: &[Constraint],
+    rows: &mut [(f64, f64)],
+    inverse_mass: &[f64],
+    velocity: &mut [f64],
+    radius: f64,
+) -> Result<(), SolveError> {
+    let (next, _) = tangent_step(constraints, rows, velocity, radius)?;
+    for (i, value) in next.into_iter().enumerate() {
+        constraints[i].increment(velocity, inverse_mass, value - rows[i].1)?;
+        rows[i].1 = value;
+    }
+    Ok(())
+}
+
+fn spin_step(
+    constraint: &Constraint,
+    (diagonal, lambda): (f64, f64),
+    velocity: &[f64],
+    limit: f64,
+) -> Result<(f64, f64), SolveError> {
+    if limit == 0. {
+        return Ok((0., 0.));
+    }
+    let residual = constraint.residual(velocity, lambda)?;
+    let next = finite(lambda - residual / diagonal)?.clamp(-limit, limit);
+    let violation = residual.clamp(diagonal * (lambda - limit), diagonal * (lambda + limit));
+    Ok((next, violation.abs()))
 }
 
 /// Solve joint and contact constraints with a cold start. The first
@@ -71,12 +102,13 @@ pub fn solve(
     if !friction.is_finite() || friction < 0.0 {
         return Err(SolveError::InvalidSettings);
     }
+    let count = constraints.len().saturating_sub(joint_rows) / 3;
     solve_with(
         inverse_mass,
         free_velocity,
         constraints,
         joint_rows,
-        |_| friction,
+        std::iter::repeat_n([friction, 0., 0.], count),
         tolerance,
         max_iterations,
     )
@@ -103,10 +135,41 @@ pub fn solve_pairs(
         free_velocity,
         constraints,
         joint_rows,
-        |i| friction[i],
+        friction.iter().map(|&mu| [mu, 0., 0.]),
         tolerance,
         max_iterations,
     )
+}
+
+/// Each `[sliding, rolling, spinning]` contact starts with N,U,V. A nonzero
+/// rolling or spinning coefficient (in metres) adds three angular rows in
+/// spin, roll-U, roll-V order. Each zero coefficient disables its own torque.
+pub(crate) fn solve_resistance(
+    inverse_mass: &[f64],
+    free_velocity: &[f64],
+    constraints: &mut [Constraint],
+    joint_rows: usize,
+    friction: &[[f64; 3]],
+    tolerance: f64,
+    max_iterations: usize,
+) -> Result<Solution, SolveError> {
+    solve_with(
+        inverse_mass,
+        free_velocity,
+        constraints,
+        joint_rows,
+        friction.iter().copied(),
+        tolerance,
+        max_iterations,
+    )
+}
+
+fn width([_, roll, spin]: [f64; 3]) -> usize {
+    if roll > 0. || spin > 0. {
+        6
+    } else {
+        3
+    }
 }
 
 fn solve_with(
@@ -114,7 +177,7 @@ fn solve_with(
     free_velocity: &[f64],
     constraints: &mut [Constraint],
     joint_rows: usize,
-    friction: impl Fn(usize) -> f64,
+    friction: impl Iterator<Item = [f64; 3]> + Clone,
     tolerance: f64,
     max_iterations: usize,
 ) -> Result<Solution, SolveError> {
@@ -126,12 +189,23 @@ fn solve_with(
     {
         return Err(SolveError::InvalidSettings);
     }
-    let (joints, contacts) = constraints.split_at(joint_rows);
-    for (i, c) in contacts.iter().enumerate() {
-        let lower = if i % 3 == 0 { 0.0 } else { f64::NEG_INFINITY };
-        if c.lower != lower || c.upper != f64::INFINITY {
-            return Err(SolveError::InvalidConstraint(joint_rows + i));
+    let joints = &constraints[..joint_rows];
+    let mut offset = joint_rows;
+    for mu in friction.clone() {
+        let count = width(mu);
+        if mu.iter().any(|v| !v.is_finite() || *v < 0.) || constraints.len() - offset < count {
+            return Err(SolveError::InvalidSettings);
         }
+        for (i, c) in constraints[offset..offset + count].iter().enumerate() {
+            let lower = if i == 0 { 0.0 } else { f64::NEG_INFINITY };
+            if c.lower != lower || c.upper != f64::INFINITY {
+                return Err(SolveError::InvalidConstraint(offset + i));
+            }
+        }
+        offset += count;
+    }
+    if offset != constraints.len() {
+        return Err(SolveError::InvalidSettings);
     }
     let InitialState {
         mut velocity,
@@ -143,45 +217,59 @@ fn solve_with(
         for (joint, row) in joints.iter().zip(&mut rows) {
             scalar_step(joint, row, inverse_mass, &mut velocity)?;
         }
-        for (index, (contact, group)) in contacts
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(rows[joint_rows..].as_chunks_mut::<3>().0)
-            .enumerate()
-        {
-            scalar_step(&contact[0], &mut group[0], inverse_mass, &mut velocity)?;
-            let (next, _) = tangent_step(contact, group, &velocity, friction(index))?;
-            for (i, value) in next.into_iter().enumerate() {
-                let lambda = &mut group[i + 1].1;
-                contact[i + 1].increment(&mut velocity, inverse_mass, value - *lambda)?;
-                *lambda = value;
+        let mut start = joint_rows;
+        for mu @ [slide, roll, spin] in friction.clone() {
+            let end = start + width(mu);
+            let group = &mut rows[start..end];
+            let c = &constraints[start..end];
+            scalar_step(&c[0], &mut group[0], inverse_mass, &mut velocity)?;
+            let normal = group[0].1;
+            apply_disk(
+                &c[1..3],
+                &mut group[1..3],
+                inverse_mass,
+                &mut velocity,
+                finite(slide * normal)?,
+            )?;
+            if group.len() == 6 {
+                let (next, _) = spin_step(&c[3], group[3], &velocity, finite(spin * normal)?)?;
+                c[3].increment(&mut velocity, inverse_mass, next - group[3].1)?;
+                group[3].1 = next;
+                apply_disk(
+                    &c[4..],
+                    &mut group[4..],
+                    inverse_mass,
+                    &mut velocity,
+                    finite(roll * normal)?,
+                )?;
             }
+            start = end;
         }
         iterations += 1;
 
-        // Later impulses can perturb earlier rows. Re-evaluate all residuals
-        // at the end of the sweep, including the projection of sliding contacts.
+        // Later impulses can perturb earlier rows. Include projected angular
+        // velocities as well as linear velocities in the final residual.
         max_violation = 0.0;
-        let scalar_rows = joints.iter().zip(&rows).chain(
-            contacts
-                .iter()
-                .step_by(3)
-                .zip(rows[joint_rows..].iter().step_by(3)),
-        );
-        for (c, &(diagonal, lambda)) in scalar_rows {
+        for (c, &(diagonal, lambda)) in joints.iter().zip(&rows) {
             let residual = c.residual(&velocity, lambda)?;
             max_violation = max_violation.max(c.violation(residual, diagonal, lambda));
         }
-        for (index, (contact, group)) in contacts
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(rows[joint_rows..].as_chunks::<3>().0)
-            .enumerate()
-        {
-            let (_, violation) = tangent_step(contact, group, &velocity, friction(index))?;
+        let mut start = joint_rows;
+        for mu @ [slide, roll, spin] in friction.clone() {
+            let end = start + width(mu);
+            let group = &rows[start..end];
+            let c = &constraints[start..end];
+            let (diagonal, normal) = group[0];
+            let residual = c[0].residual(&velocity, normal)?;
+            max_violation = max_violation.max(c[0].violation(residual, diagonal, normal));
+            let (_, violation) = tangent_step(&c[1..3], &group[1..3], &velocity, slide * normal)?;
             max_violation = max_violation.max(violation);
+            if group.len() == 6 {
+                let (_, twist) = spin_step(&c[3], group[3], &velocity, spin * normal)?;
+                let (_, rolling) = tangent_step(&c[4..], &group[4..], &velocity, roll * normal)?;
+                max_violation = max_violation.max(twist).max(rolling);
+            }
+            start = end;
         }
         if max_violation < tolerance {
             break;
@@ -339,5 +427,121 @@ mod tests {
                 .unwrap()
                 .converged
         );
+    }
+
+    fn angular_contact() -> Vec<Constraint> {
+        let mut rows = contact().to_vec();
+        rows.extend((3..6).map(|i| Constraint::bilateral(vec![(i, 1.)], 0.)));
+        rows
+    }
+
+    #[test]
+    fn resistance_uses_normal_impulse_and_is_independent_of_sliding() {
+        let mut rows = angular_contact();
+        let free = [-2., 1., 2., -1., 3., 4.];
+        for (roll, spin) in [(0., 0.125), (0.25, 0.), (0.25, 0.125)] {
+            let result = solve_resistance(
+                &[1.; 6],
+                &free,
+                &mut rows,
+                0,
+                &[[0., roll, spin]],
+                1e-11,
+                100,
+            )
+            .unwrap();
+            assert!(result.converged);
+            assert_eq!(rows[0].lambda, 2.);
+            assert_eq!(&result.velocity[..3], &[0., 1., 2.]);
+            assert_eq!(rows[3].lambda, 2. * spin);
+            assert!((rows[4].lambda + 1.2 * roll).abs() < 1e-12);
+            assert!((rows[5].lambda + 1.6 * roll).abs() < 1e-12);
+        }
+        let mut separating = free;
+        separating[0] = 1.;
+        let result = solve_resistance(
+            &[1.; 6],
+            &separating,
+            &mut rows,
+            0,
+            &[[1., 1., 1.]],
+            1e-11,
+            100,
+        )
+        .unwrap();
+        assert_eq!(result.velocity, separating);
+        assert!(rows.iter().all(|row| row.lambda == 0.));
+    }
+
+    #[test]
+    fn mixed_contact_sizes_after_a_joint_include_angular_residuals() {
+        let mut rows = vec![Constraint::bilateral(vec![(9, 1.)], -2.)];
+        rows.extend(angular_contact());
+        rows.push(Constraint::unilateral(vec![(6, 1.)], 0.));
+        rows.extend((7..9).map(|i| Constraint::bilateral(vec![(i, 1.)], 0.)));
+        let free = [-2., 0., 0., 0.1, 0.1, -0.2, -1., 3., 0., 0.];
+        let run = |rows: &mut [Constraint], n| {
+            solve_resistance(
+                &[1.; 10],
+                &free,
+                rows,
+                1,
+                &[[0., 1., 1.], [0.5, 0., 0.]],
+                1e-11,
+                n,
+            )
+            .unwrap()
+        };
+        let early = run(&mut rows, 1);
+        assert!(!early.converged && early.max_violation > 0.1);
+        let result = run(&mut rows, 100);
+        assert!(result.converged);
+        assert!(result.velocity[..7].iter().all(|v| v.abs() < 1e-11));
+        assert_eq!(&result.velocity[7..], &[2.5, 0., 2.]);
+    }
+
+    #[test]
+    fn later_rolling_impulse_requires_rechecking_spin() {
+        let mut rows = angular_contact();
+        rows[4] = Constraint::bilateral(vec![(3, 0.5), (4, 1.)], 0.);
+        let run = |rows: &mut [Constraint], n| {
+            solve_resistance(
+                &[1.; 6],
+                &[-2., 0., 0., 0., 1., 0.],
+                rows,
+                0,
+                &[[0., 1., 1.]],
+                1e-11,
+                n,
+            )
+            .unwrap()
+        };
+        let early = run(&mut rows, 1);
+        assert!(!early.converged);
+        let result = run(&mut rows, 100);
+        assert!(result.converged);
+        assert!((rows[3].lambda - 0.5).abs() < 1e-10);
+        assert!((rows[4].lambda + 1.).abs() < 1e-10);
+    }
+
+    #[test]
+    fn invalid_resistance_blocks_are_atomic() {
+        let mut rows = angular_contact();
+        rows[0].lambda = 7.;
+        let run = |rows: &mut [Constraint], mu| {
+            solve_resistance(&[1.; 6], &[0.; 6], rows, 0, &[mu], 1e-10, 10).unwrap_err()
+        };
+        for mu in [
+            [0.; 3],
+            [0., -0.1, 0.],
+            [0., 0., f64::NAN],
+            [1., f64::INFINITY, 0.],
+        ] {
+            assert_eq!(run(&mut rows, mu), SolveError::InvalidSettings);
+        }
+        assert_eq!(run(&mut rows[..3], [1.; 3]), SolveError::InvalidSettings);
+        rows[3] = Constraint::unilateral(vec![(3, 1.)], 0.);
+        assert_eq!(run(&mut rows, [1.; 3]), SolveError::InvalidConstraint(3));
+        assert_eq!(rows[0].lambda, 7.);
     }
 }

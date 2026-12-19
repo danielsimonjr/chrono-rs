@@ -1,0 +1,97 @@
+// Rolling and spinning resistance in rigid and shaft-coupled NSC worlds.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem, createShaftCoupledSystem } from "../web/chrono.mjs";
+
+const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
+const module = await WebAssembly.compile(bytes);
+const dt = 0.01;
+const none = { rolling: 0, spinning: 0 };
+const near3 = (actual, expected) => expected.forEach((v, i) =>
+    assert.ok(Math.abs(actual[i] - v) < 1e-8, actual[i] + " != " + v));
+
+{
+    const world = await createSystem(module);
+    const id = world.addBody({ radius: 0.5 });
+    assert.deepEqual(world.contactResistance(id), none);
+    const legacy = world.checkpoint();
+    world.setContactResistance(id, { rolling: 0.125 });
+    assert.deepEqual(world.contactResistance(id), { rolling: 0.125, spinning: 0 });
+    world.setContactResistance(id, { spinning: 0.25 });
+    world.contactResistance(id).spinning = 0;
+    assert.deepEqual(world.contactResistance(id), { rolling: 0, spinning: 0.25 });
+    const saved = world.checkpoint();
+    for (const bad of [null, false, [], 1, "0", { friction: 0 }, { spin: 1 }]) {
+        assert.throws(() => world.setContactResistance(id, bad), RangeError);
+    }
+    for (const key of ["rolling", "spinning"]) {
+        for (const value of [-1, Infinity, NaN, null, "1", true]) {
+            assert.throws(() => world.setContactResistance(id, { [key]: value }), RangeError);
+        }
+    }
+    for (const bad of [-1, 0.5, 1, 2 ** 32, "0"]) {
+        assert.throws(() => world.setContactResistance(bad, none), RangeError);
+        assert.throws(() => world.contactResistance(bad), RangeError);
+    }
+    assert.deepEqual(world.checkpoint(), saved);
+    // A dormant material survives a checkpoint with NSC disabled.
+    world.reset();
+    world.restore(saved);
+    assert.deepEqual(world.contactResistance(id), { rolling: 0, spinning: 0.25 });
+    world.setContactResistance(id, {});
+    assert.deepEqual(world.checkpoint(), legacy);
+}
+
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const id = wasm.add_body(1, 0, 0, 0, false, 0.5);
+    assert.equal(wasm.set_contact_resistance(id, 0.125, 0.25), 1);
+    assert.equal(wasm.set_contact_resistance(id, -1, 0), 0);
+    assert.equal(wasm.set_contact_resistance(id, 0, NaN), 0);
+    assert.equal(wasm.set_contact_resistance(id + 1, 1, 2), 0);
+    assert.equal(wasm.contact_resistance(id + 1), 0);
+    assert.equal(wasm.contact_resistance(id), 2);
+    const values = new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 2);
+    assert.deepEqual([...values], [0.125, 0.25]);
+}
+
+// The normal force is 20 N. No sliding friction acts, so the two torques
+// come only from angular resistance. The lower and upper surfaces set the
+// rolling and spinning limits respectively (2.5 and 1.25 N m).
+for (const create of [createSystem, createShaftCoupledSystem]) {
+    for (const [resistance, omega, torque] of [
+        [{ spinning: 1 / 16 }, [0, 0, 4], [0, 0, -1.25]],
+        // The impulse stops a slow spin without reversing it.
+        [{ spinning: 1 / 16 }, [0, 0, -0.01], [0, 0, 0.25]],
+        [{ rolling: 1 / 4 }, [3, 4, -5], [-1.5, -2, 0]],
+        [{ rolling: 1 / 4, spinning: 1 / 16 }, [3, 4, -5], [-1.5, -2, 1.25]],
+        [none, [3, 4, -5], [0, 0, 0]],
+    ]) {
+        const sim = await create(module, [0, 0, -10]);
+        const world = sim.world ?? sim;
+        sim.train?.addShaft({ inertia: 1 });
+        world.setNsc({ friction: 0, recovery: 0 });
+        const a = world.addBody({ fixed: true, radius: 0.5 });
+        const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.99] });
+        world.setInertia(b, [0.25, 0.25, 0.25]);
+        world.setContactResistance(a, { rolling: 1 / 8, spinning: 1 / 4 });
+        world.setContactResistance(b, resistance);
+        world.setAngularVelocity(b, omega);
+        sim.step(dt);
+        near3(world.contactLoad(b).force, [0, 0, 20]);
+        near3(world.contactLoad(b).torque, torque);
+        near3(world.contactLoad(a).torque, torque.map(x => -x));
+        near3(world.state(b).angularVelocity, omega.map((x, i) => x + dt * torque[i] / 0.25));
+        near3(world.state(b).velocity, [0, 0, 0]);
+
+        const copy = await create(module);
+        copy.restore(sim.checkpoint());
+        const replay = copy.world ?? copy;
+        assert.deepEqual(replay.contactResistance(a), world.contactResistance(a));
+        assert.deepEqual(replay.contactResistance(b), world.contactResistance(b));
+        sim.step(dt);
+        copy.step(dt);
+        assert.deepEqual(replay.contactLoad(b), world.contactLoad(b));
+        assert.deepEqual(copy.checkpoint(), sim.checkpoint());
+    }
+}

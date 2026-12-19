@@ -5,7 +5,7 @@
 use chrono_rs::{
     joints::Joint,
     math::{Quat, Vec3},
-    physics::{Body, Nsc, System},
+    physics::{Body, ContactResistance, Nsc, System},
 };
 
 fn sphere(mass: f64, center: Vec3) -> Body {
@@ -192,4 +192,67 @@ fn stack_settles_from_exact_tangency() {
         );
         assert!(body.velocity.norm() < 1e-6);
     }
+}
+
+#[test]
+fn angular_resistance_limits_each_couple_and_stops_without_reversal() {
+    for tilt in [0., 0.7] {
+        for scale in [1., 6.] {
+            let mut world = system(Vec3::ZERO, 0., 0.);
+            let q = incline(&mut world, tilt);
+            world.body_mut(0).unwrap().resistance = ContactResistance {
+                rolling: 0.125,
+                spinning: 0.25,
+            };
+            let mut ball = sphere(2., q.rotate(0.499 * Vec3::Z));
+            ball.resistance = ContactResistance {
+                rolling: 0.25,
+                spinning: 0.125,
+            };
+            ball.inertia = Vec3::new(0.2, 0.2, 0.2);
+            ball.velocity = q.rotate(-Vec3::Z);
+            let axis = q.rotate(Vec3::new(0.6, 0.8, 1.));
+            ball.angular_velocity = axis * (0.5 * scale);
+            let id = world.add_body(ball);
+            let dt = 0.01;
+            world.step(dt).unwrap();
+            // Normal impulse 2 N s. Both angular limits are 0.25 N m s.
+            let impulse = (0.1_f64 * scale).min(0.25);
+            let body = world.body(id).unwrap();
+            near(body.velocity, Vec3::ZERO);
+            near(body.angular_velocity, axis * (0.5 * scale - impulse / 0.2));
+            let load = world.contact_load(id).unwrap();
+            near(load.force, q.rotate(200. * Vec3::Z));
+            near(load.torque * dt, -axis * impulse);
+            near(world.contact_load(0).unwrap().torque, -load.torque);
+        }
+    }
+}
+
+#[test]
+fn rolling_ball_slows_without_slip() {
+    let mut world = system(-10. * Vec3::Z, 0.5, 0.);
+    incline(&mut world, 0.);
+    let resistance = ContactResistance {
+        rolling: 0.014,
+        spinning: 0.,
+    };
+    world.body_mut(0).unwrap().resistance = resistance;
+    let mut ball = sphere(2., 0.499 * Vec3::Z);
+    ball.inertia = Vec3::new(0.2, 0.2, 0.2);
+    ball.resistance = resistance;
+    // The common impulse point is halfway between the surface witnesses.
+    let arm = 0.4995;
+    ball.angular_velocity = 2. * Vec3::Y;
+    ball.velocity = 2. * arm * Vec3::X;
+    let id = world.add_body(ball);
+    let dt = 0.001;
+    for _ in 0..100 {
+        world.step(dt).unwrap();
+    }
+    let body = world.body(id).unwrap();
+    let alpha = 0.014 * 20. / (0.2 + 2. * arm * arm);
+    let speed = 2. - alpha * 100. * dt;
+    near(body.angular_velocity, speed * Vec3::Y);
+    near(body.velocity, arm * speed * Vec3::X);
 }

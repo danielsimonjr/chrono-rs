@@ -6,7 +6,7 @@ mod contact;
 mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 mod material;
-pub use material::Material;
+pub use material::{ContactResistance, Material};
 
 use crate::broadphase::Sweep;
 use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
@@ -72,6 +72,8 @@ pub struct Body {
     pub mesh_sweep_radius: f64,
     /// Per-surface overrides of the world's contact parameters.
     pub material: Material,
+    /// Rolling and spinning resistance for non-smooth rigid contact.
+    pub resistance: ContactResistance,
     /// Elastic constants used by the Hertz smooth contact law.
     pub hertz_material: HertzMaterial,
     /// Prescribed smooth contact coefficients and adhesion parameters.
@@ -105,6 +107,7 @@ impl Body {
             mesh: None,
             mesh_sweep_radius: 0.,
             material: Material::default(),
+            resistance: ContactResistance::default(),
             hertz_material: HertzMaterial::default(),
             smc_material: SmcMaterial::default(),
             family: 0,
@@ -207,6 +210,7 @@ impl Body {
             && self.torque.is_finite()
             && self.family < 16
             && self.material.valid()
+            && self.resistance.valid()
             && self.hertz_material.valid()
             && self.smc_material.valid()
             && nonnegative(self.radius)

@@ -242,7 +242,11 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<CollisionMesh> {
 
 impl Body {
     fn has_contact_overrides(&self) -> bool {
-        self.family != 0 || self.mask != u16::MAX || self.material != Material::default()
+        self.family != 0
+            || self.mask != u16::MAX
+            || self.material != Material::default()
+            || self.resistance.rolling != 0.
+            || self.resistance.spinning != 0.
     }
 
     fn write_contact(&self, w: &mut Writer) -> Option<()> {
@@ -251,7 +255,19 @@ impl Body {
             w.u8(byte)?;
         }
         let m = self.material;
-        let fields = [m.friction, m.restitution, m.stiffness, m.damping];
+        // The low four BM01 flags retain their original meaning. Only
+        // positive rolling and spinning lengths need an extra field.
+        if !self.resistance.valid() {
+            return None;
+        }
+        let fields = [
+            m.friction,
+            m.restitution,
+            m.stiffness,
+            m.damping,
+            (self.resistance.rolling != 0.).then_some(self.resistance.rolling),
+            (self.resistance.spinning != 0.).then_some(self.resistance.spinning),
+        ];
         let mut flags = 0;
         for (bit, field) in fields.iter().enumerate() {
             flags |= u8::from(field.is_some()) << bit;
@@ -267,7 +283,7 @@ impl Body {
         self.family = r.u8()?;
         self.mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
         let flags = r.u8()?;
-        if flags > 0x0f {
+        if flags > 0x3f {
             return None;
         }
         let m = &mut self.material;
@@ -280,6 +296,17 @@ impl Body {
         for (bit, field) in fields.into_iter().enumerate() {
             if flags & (1 << bit) != 0 {
                 *field = Some(r.f64()?);
+            }
+        }
+        for (flag, field) in [
+            (0x10, &mut self.resistance.rolling),
+            (0x20, &mut self.resistance.spinning),
+        ] {
+            if flags & flag != 0 {
+                *field = r.f64()?;
+                if *field <= 0. {
+                    return None;
+                }
             }
         }
         self.validate().ok()?;
@@ -1280,6 +1307,37 @@ mod tests {
     }
 
     #[test]
+    fn sparse_resistance_persists_with_or_without_nsc() {
+        let mut system = System::from_checkpoint(&legacy_bodies(3).finish()).unwrap();
+        system.bodies[2].material.friction = Some(0.);
+        system.bodies[2].family = 7;
+        for nsc in [None, Some(MATERIAL)] {
+            system.nsc = nsc;
+            let original = system.checkpoint().unwrap();
+            system.bodies[0].resistance.rolling = 0.002;
+            system.bodies[1].resistance.spinning = 0.003;
+            system.bodies[2].resistance.rolling = 0.004;
+            system.bodies[2].resistance.spinning = 0.005;
+            let saved = system.checkpoint().unwrap();
+            let restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.nsc, nsc);
+            for (actual, expected) in restored.bodies.iter().zip(&system.bodies) {
+                assert_eq!(actual.resistance.rolling, expected.resistance.rolling);
+                assert_eq!(actual.resistance.spinning, expected.resistance.spinning);
+            }
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            for body in &mut system.bodies {
+                body.resistance = Default::default();
+            }
+            assert_eq!(system.checkpoint().unwrap(), original);
+        }
+        for invalid in [-0.1, f64::NAN, f64::INFINITY] {
+            system.bodies[0].resistance.rolling = invalid;
+            assert!(system.checkpoint().is_none());
+        }
+    }
+
+    #[test]
     fn rejects_noncanonical_or_invalid_body_settings() {
         let archive = |ids: &[usize], family, flags, values: &[f64]| {
             let mut w = legacy_bodies(2);
@@ -1299,6 +1357,18 @@ mod tests {
             w.finish()
         };
         assert!(System::from_checkpoint(&archive(&[0, 1], 1, 0, &[])).is_some());
+        // Old BM01 records cannot acquire extra fields on restore.
+        let legacy = archive(&[0], 1, 0x0f, &[0., 0.4, 100., 5.]);
+        let world = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(world.bodies[0].resistance.rolling, 0.);
+        assert_eq!(world.bodies[0].resistance.spinning, 0.);
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        let combined = archive(&[1], 0, 0x31, &[0.25, 0.01, 0.02]);
+        let world = System::from_checkpoint(&combined).unwrap();
+        assert_eq!(world.bodies[1].material.friction, Some(0.25));
+        assert_eq!(world.bodies[1].resistance.rolling, 0.01);
+        assert_eq!(world.bodies[1].resistance.spinning, 0.02);
+        assert_eq!(world.checkpoint().unwrap(), combined);
         for bytes in [
             archive(&[], 1, 0, &[]),
             archive(&[1, 1], 1, 0, &[]),
@@ -1306,7 +1376,12 @@ mod tests {
             archive(&[2], 1, 0, &[]),
             archive(&[0], 0, 0, &[]),
             archive(&[0], 16, 0, &[]),
-            archive(&[0], 1, 16, &[]),
+            archive(&[0], 1, 0x10, &[]),
+            archive(&[0], 1, 0x10, &[0.]),
+            archive(&[0], 1, 0x20, &[-0.]),
+            archive(&[0], 1, 0x20, &[-0.1]),
+            archive(&[0], 1, 0x30, &[0.1]),
+            archive(&[0], 1, 0x40, &[0.1]),
             archive(&[0], 1, 1, &[]),
             archive(&[0], 1, 1, &[-0.1]),
             archive(&[0], 1, 2, &[1.1]),

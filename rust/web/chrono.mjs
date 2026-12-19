@@ -512,6 +512,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [kn, kt, gn, gt, adhesion, adhesionDmt] = geometryResult(wasm, 6);
             return { kn, kt, gn, gt, adhesion, adhesionDmt };
         },
+        // NSC rolling and spinning coefficients are lengths in metres.
+        setContactResistance(body, options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { rolling = 0, spinning = 0, ...unknown } = options;
+            check(Object.keys(unknown).length === 0 && Number.isFinite(rolling) && Number.isFinite(spinning));
+            check(wasm.set_contact_resistance?.(id(body), rolling, spinning));
+        },
+        contactResistance(body) {
+            check(wasm.contact_resistance?.(id(body)) === 2);
+            const [rolling, spinning] = geometryResult(wasm, 2);
+            return { rolling, spinning };
+        },
         setCollisionFilter(body, family = 0, mask = 0xffff) {
             check(Number.isInteger(family) && family >= 0 && family < 16);
             check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);

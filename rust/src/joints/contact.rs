@@ -1,5 +1,5 @@
 //! Non-smooth contact rows following ChContactNSC. The friction solver
-//! couples the two tangent impulses to the leading unilateral normal row.
+//! bounds sliding, rolling and spinning by the unilateral normal impulse.
 
 use super::{components, pair, perpendiculars};
 use crate::{
@@ -22,14 +22,23 @@ fn midpoint(hit: &Hit) -> Vec3 {
     hit.contact.point_a * 0.5 + hit.contact.point_b * 0.5
 }
 
+// A rolling contact contributes a second triple of angular rows in the
+// same contact frame. Keep three rows for the default sliding-only case.
+fn has_resistance([_, rolling, spinning]: [f64; 3]) -> bool {
+    rolling > 0. || spinning > 0.
+}
+
 pub(super) fn append(
     hit: &Hit,
     material: Nsc,
     previous: &[Body],
     dt: f64,
     constraints: &mut Vec<Constraint>,
-) -> Result<(), ()> {
+) -> Result<[f64; 3], ()> {
     let (a, b) = pair(hit.a, hit.b, previous).ok_or(())?;
+    let material = a.material.nsc(b.material, material);
+    let resistance = a.resistance.combine(b.resistance);
+    let friction = [material.friction, resistance.rolling, resistance.spinning];
     let contact = hit.contact;
     let normal = contact.normal;
     if !dt.is_finite()
@@ -65,34 +74,57 @@ pub(super) fn append(
         jac
     };
     constraints.push(Constraint::unilateral(jacobian(normal), -target));
-    for tangent in perpendiculars(normal) {
+    let [u, v] = perpendiculars(normal);
+    for tangent in [u, v] {
         constraints.push(Constraint::bilateral(jacobian(tangent), 0.0));
     }
-    Ok(())
+    if has_resistance(friction) {
+        // Relative angular velocity B - A. A pure couple contributes
+        // no translation or moment arm. Spin first, then the rolling disk.
+        for direction in [normal, u, v] {
+            let mut jac = Vec::with_capacity(6);
+            jac.extend(components(6 * hit.a + 3, to_a.rotate(-direction)));
+            jac.extend(components(6 * hit.b + 3, to_b.rotate(direction)));
+            constraints.push(Constraint::bilateral(jac, 0.0));
+        }
+    }
+    Ok(friction)
 }
 
-// Transform each solved impulse triple back to world coordinates. Use the
-// arms from the pose that defined the rows, including on fixed supports.
+// Transform both solved impulses back to world coordinates using the pose
+// that defined the rows, including on fixed supports.
 pub(super) fn accumulate(
     hits: &[Hit],
-    constraints: &[Constraint],
+    friction: &[[f64; 3]],
+    mut constraints: &[Constraint],
     previous: &[Body],
     dt: f64,
     loads: &mut [ContactLoad],
 ) -> Result<(), ()> {
-    let (triples, rest) = constraints.as_chunks::<3>();
-    if !rest.is_empty() || hits.len() != triples.len() || previous.len() != loads.len() {
+    if hits.len() != friction.len() || previous.len() != loads.len() {
         return Err(());
     }
-    for (hit, [normal, first, second]) in hits.iter().zip(triples) {
+    for (hit, &coefficients) in hits.iter().zip(friction) {
         let n = hit.contact.normal;
         let [u, v] = perpendiculars(n);
-        let force = (n * normal.lambda + u * first.lambda + v * second.lambda) / dt;
+        let load = |[normal, first, second]: &[Constraint; 3]| {
+            (n * normal.lambda + u * first.lambda + v * second.lambda) / dt
+        };
+        let (linear, rest) = constraints.split_first_chunk().ok_or(())?;
+        constraints = rest;
+        let force = load(linear);
         let point = midpoint(hit);
         loads[hit.a].add(-force, point - previous[hit.a].position);
         loads[hit.b].add(force, point - previous[hit.b].position);
+        if has_resistance(coefficients) {
+            let (angular, rest) = constraints.split_first_chunk().ok_or(())?;
+            constraints = rest;
+            let torque = load(angular);
+            loads[hit.a].torque -= torque;
+            loads[hit.b].torque += torque;
+        }
     }
-    Ok(())
+    constraints.is_empty().then_some(()).ok_or(())
 }
 
 #[cfg(test)]
@@ -236,6 +268,119 @@ mod tests {
         );
         assert_eq!(loads[3].force, Vec3::ZERO);
         assert_eq!(loads[3].torque, Vec3::ZERO);
+    }
+
+    #[test]
+    fn mixed_blocks_limit_roll_and_spin_independently_in_world_axes() {
+        use crate::{
+            joints::{project, Solver},
+            physics::ContactResistance,
+        };
+
+        let mut support = Body::new(1., -Vec3::X).unwrap();
+        support.fixed = true;
+        support.resistance = ContactResistance {
+            rolling: 0.25,
+            spinning: 0.5,
+        };
+        let mut previous = vec![support];
+        let mut hits = Vec::new();
+        for (rolling, spinning) in [(0.5, 0.), (0., 0.), (0., 0.125), (0.5, 0.125)] {
+            let mut body = Body::new(2., Vec3::X).unwrap();
+            body.velocity = -Vec3::X;
+            body.angular_velocity = Vec3::new(1., 3., 4.);
+            // World principal moments (4,2,2).
+            body.inertia = Vec3::new(2., 2., 4.);
+            body.orientation = Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2);
+            body.resistance = ContactResistance { rolling, spinning };
+            hits.push(Hit {
+                b: previous.len(),
+                ..hit()
+            });
+            previous.push(body);
+        }
+        let mut loads = vec![ContactLoad::default(); previous.len()];
+        let mut trial = previous.clone();
+        let material = Nsc {
+            friction: 0.,
+            recovery: 0.,
+            ..Nsc::default()
+        };
+        let dt = 0.1;
+        project(
+            Solver::Psor,
+            (&[], &[]),
+            None,
+            Some((material, &hits, &mut loads)),
+            &previous,
+            &mut trial,
+            dt,
+        )
+        .unwrap();
+
+        // Each 2 N s normal impulse bounds roll to 0.5 N m s and spin to
+        // 0.25 N m s. Roll opposes (0,3,4) with a circular bound.
+        let roll = Vec3::new(0., -0.3, -0.4);
+        let spin = -Vec3::X * 0.25;
+        for (i, impulse) in [roll, Vec3::ZERO, spin, roll + spin]
+            .into_iter()
+            .enumerate()
+        {
+            let k = i + 1;
+            assert!((loads[k].force * dt - Vec3::X * 2.).norm() < 1e-10);
+            assert!((loads[k].torque * dt - impulse).norm() < 1e-10);
+            let change = trial[k].angular_velocity - previous[k].angular_velocity;
+            let expected = Vec3::new(impulse.x / 4., impulse.y / 2., impulse.z / 2.);
+            assert!((change - expected).norm() < 1e-10);
+        }
+        assert!((loads[0].torque * dt + (roll + spin) * 2.).norm() < 1e-10);
+    }
+
+    #[test]
+    fn sticking_angular_rows_equalize_relative_rotation_with_opposite_torques() {
+        use crate::{
+            joints::{project, Solver},
+            physics::ContactResistance,
+        };
+
+        let mut a = Body::new(1., -Vec3::X).unwrap();
+        let mut b = Body::new(1., Vec3::X).unwrap();
+        a.resistance = ContactResistance {
+            rolling: 0.5,
+            spinning: 0.5,
+        };
+        b.resistance = a.resistance;
+        a.velocity = Vec3::X;
+        b.velocity = -Vec3::X;
+        a.orientation = Quat::from_axis_angle(Vec3::Y + Vec3::Z, 0.72);
+        b.orientation = Quat::from_axis_angle(Vec3::X + Vec3::Z, -0.84);
+        a.angular_velocity = Vec3::new(0.3, 0.4, -0.1);
+        b.angular_velocity = Vec3::new(0.1, 0., -0.3);
+        let average = (a.angular_velocity + b.angular_velocity) * 0.5;
+        let previous = [a, b];
+        let mut trial = previous.clone();
+        let mut loads = [ContactLoad::default(); 2];
+        let material = Nsc {
+            friction: 0.,
+            recovery: 0.,
+            ..Nsc::default()
+        };
+        let dt = 0.1;
+        project(
+            Solver::Psor,
+            (&[], &[]),
+            None,
+            Some((material, &[hit()], &mut loads)),
+            &previous,
+            &mut trial,
+            dt,
+        )
+        .unwrap();
+        for i in 0..2 {
+            assert!((trial[i].angular_velocity - average).norm() < 1e-9);
+            assert!((loads[i].torque * dt + previous[i].angular_velocity - average).norm() < 1e-9);
+        }
+        assert!((loads[0].torque + loads[1].torque).norm() < 1e-12);
     }
 
     #[test]
