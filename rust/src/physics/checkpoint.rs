@@ -212,6 +212,11 @@ impl Body {
     }
 
     fn write(&self, w: &mut Writer) -> Option<()> {
+        if !nonnegative(self.mesh_sweep_radius)
+            || (self.mesh_sweep_radius != 0. && self.mesh.is_none())
+        {
+            return None;
+        }
         w.f64(self.mass)?;
         w.vec3(self.position)?;
         w.vec3(self.velocity)?;
@@ -238,7 +243,13 @@ impl Body {
                 w.f64(shape.height())?;
             }
             (None, None, None, Some(mesh)) if self.radius == 0.0 => {
-                w.u8(4)?;
+                // Keep the original mesh layout for zero-thickness surfaces.
+                if self.mesh_sweep_radius == 0. {
+                    w.u8(4)?;
+                } else {
+                    w.u8(5)?;
+                    w.f64(self.mesh_sweep_radius)?;
+                }
                 write_mesh(w, mesh)?;
             }
             _ => return None,
@@ -261,6 +272,13 @@ impl Body {
             2 if body.radius == 0.0 => body.capsule = Some(Capsule::new(r.f64()?, r.f64()?)?),
             3 if body.radius == 0.0 => body.cylinder = Some(Cylinder::new(r.f64()?, r.f64()?)?),
             4 if body.radius == 0.0 => body.mesh = Some(read_mesh(r)?),
+            5 if body.radius == 0.0 => {
+                body.mesh_sweep_radius = r.f64()?;
+                if body.mesh_sweep_radius <= 0. {
+                    return None;
+                }
+                body.mesh = Some(read_mesh(r)?);
+            }
             _ => return None,
         }
         body.force = r.vec3()?;
@@ -1232,6 +1250,7 @@ mod tests {
             assert!(r.done());
             assert!(body.cylinder.is_none());
             assert!(body.mesh.is_none());
+            assert_eq!(body.mesh_sweep_radius, 0.);
             let mut w = Writer::new(TAG);
             body.write(&mut w).unwrap();
             assert_eq!(w.finish(), bytes);
@@ -1361,6 +1380,7 @@ mod tests {
         let face = [[0, 1, 2]];
         let bytes = record(0., &vertices, &face);
         let mut body = decode(&bytes).unwrap();
+        assert_eq!(body.mesh_sweep_radius, 0.);
         let mut w = Writer::new(TAG);
         body.write(&mut w).unwrap();
         assert_eq!(w.finish(), bytes);
@@ -1405,6 +1425,54 @@ mod tests {
     }
 
     #[test]
+    fn swept_mesh_roundtrips_and_requires_positive_finite_radius() {
+        let surface =
+            TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap();
+        let mesh = CollisionMesh::new(surface).unwrap();
+        let record = |sphere_radius, sweep: f64| {
+            let mut w = shape_prefix(sphere_radius, 5);
+            // Write the bytes directly to test nonfinite input with a valid checksum.
+            for byte in sweep.to_le_bytes() {
+                w.u8(byte).unwrap();
+            }
+            write_mesh(&mut w, &mesh).unwrap();
+            w.vec3(Vec3::Y).unwrap();
+            w.vec3(Vec3::Z).unwrap();
+            w.finish()
+        };
+        let decode = |bytes: &[u8]| {
+            let mut r = Reader::new(bytes, TAG).unwrap();
+            let body = Body::read(&mut r)?;
+            r.done().then_some(body)
+        };
+        let bytes = record(0., 0.025);
+        let mut body = decode(&bytes).unwrap();
+        assert_eq!(body.mesh_sweep_radius, 0.025);
+        assert_eq!(body.mesh.as_ref(), Some(&mesh));
+        let mut w = Writer::new(TAG);
+        body.write(&mut w).unwrap();
+        assert_eq!(w.finish(), bytes);
+        let mut system = System::default();
+        system.add_body(body.clone());
+        let saved = system.checkpoint().unwrap();
+        let copy = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(copy.body(0).unwrap().mesh_sweep_radius, 0.025);
+        assert_eq!(copy.checkpoint().unwrap(), saved);
+
+        assert!(decode(&record(0.5, 0.025)).is_none());
+        for invalid in [0., -0., -1., f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert!(decode(&record(0., invalid)).is_none());
+            if invalid != 0. {
+                body.mesh_sweep_radius = invalid;
+                assert!(body.write(&mut Writer::new(TAG)).is_none());
+            }
+        }
+        body.mesh = None;
+        body.mesh_sweep_radius = 0.025;
+        assert!(body.write(&mut Writer::new(TAG)).is_none());
+    }
+
+    #[test]
     fn rejects_conflicting_and_invalid_shapes() {
         let mut system = System::default();
         system.add_body(Body::capsule(1., Vec3::ZERO, 0.5, 1.).unwrap());
@@ -1426,6 +1494,7 @@ mod tests {
             shape_record(0.5, 3, &[0.5, 1.]),
             shape_record(0., 4, &[0.5, 1.]),
             shape_record(0., 5, &[0.5, 1.]),
+            shape_record(0., 6, &[]),
         ] {
             let mut r = Reader::new(&bytes, TAG).unwrap();
             assert!(Body::read(&mut r).is_none());

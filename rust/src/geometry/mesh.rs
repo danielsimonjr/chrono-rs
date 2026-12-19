@@ -1,4 +1,4 @@
-//! Indexed, two-sided triangle surfaces for rigid contact.
+//! Indexed triangle surfaces for rigid contact.
 use super::{Aabb, Contact, Cuboid, Primitive};
 use crate::{
     math::{Frame, Vec3},
@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, sync::Arc};
 mod capsule;
 mod cuboid;
 mod cylinder;
+mod mesh_pair;
 mod patch;
 mod sphere;
 
@@ -20,7 +21,8 @@ struct Data {
 }
 
 /// A rigid, zero-thickness triangle surface in body coordinates. Copies
-/// share immutable geometry and connectivity. Either winding is accepted.
+/// share immutable geometry and connectivity. Primitive tests are two-sided.
+/// Swept mesh pairs use the winding to define each outward normal.
 /// Use explicit mass and principal moments for a moving body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CollisionMesh(Arc<Data>);

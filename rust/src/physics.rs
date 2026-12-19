@@ -65,6 +65,9 @@ pub struct Body {
     /// Two-sided surface in the local principal frame. Supports contact
     /// with every primitive. Exclusive with other shapes.
     pub mesh: Option<CollisionMesh>,
+    /// Sweep radius in metres for mesh-to-mesh contacts. A zero sum
+    /// leaves two triangle surfaces without a penetrating contact band.
+    pub mesh_sweep_radius: f64,
     /// Per-surface overrides of the world's contact parameters.
     pub material: Material,
     /// Collision family in 0..=15.
@@ -94,6 +97,7 @@ impl Body {
             capsule: None,
             cylinder: None,
             mesh: None,
+            mesh_sweep_radius: 0.,
             material: Material::default(),
             family: 0,
             mask: u16::MAX,
@@ -196,6 +200,8 @@ impl Body {
             && self.family < 16
             && self.material.valid()
             && nonnegative(self.radius)
+            && nonnegative(self.mesh_sweep_radius)
+            && (self.mesh_sweep_radius == 0. || self.mesh.is_some())
             && u8::from(self.radius > 0.)
                 + u8::from(self.cuboid.is_some())
                 + u8::from(self.capsule.is_some())

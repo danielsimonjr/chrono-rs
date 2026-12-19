@@ -357,7 +357,7 @@ fn mesh_cannot_coexist_with_a_primitive_on_one_body() {
 }
 
 #[test]
-fn mesh_pairs_roll_back_and_filtered_pairs_do_not_block_stepping() {
+fn unswept_mesh_pairs_do_not_block_stepping() {
     for orientation in [
         Quat::IDENTITY,
         Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2),
@@ -379,10 +379,84 @@ fn mesh_pairs_roll_back_and_filtered_pairs_do_not_block_stepping() {
         body.apply_force(Vec3::Y);
         let before = world.checkpoint().unwrap();
         world.body_mut(id).unwrap().mask = 1 << 9;
-        rejected(&mut world);
+        assert!(world
+            .contacts()
+            .unwrap()
+            .iter()
+            .all(|h| h.a != id && h.b != id));
         world.body_mut(id).unwrap().mask = 0;
         assert_eq!(world.checkpoint().unwrap(), before);
         world.step(0.001).unwrap();
         assert!(world.body(id).unwrap().velocity.y > 0.);
     }
+}
+
+#[test]
+fn swept_vertex_face_reaction_is_independent_of_body_order() {
+    // Only the lowest vertex lies within the swept band. Its line of
+    // action passes through the center of mass of the moving triangle.
+    const TIP: &str = "v 0 0 0\nv 0 1 1\nv 1 0 1\nf 1 2 3";
+    for reverse in [false, true] {
+        for nsc in [false, true] {
+            let mut world = System::default();
+            world.contact_stiffness = 800.;
+            world.contact_damping = 0.;
+            assert!(world.set_nsc(nsc.then_some(Nsc {
+                recovery: 0.,
+                ..Nsc::default()
+            })));
+            let mut floor = surface(FACE);
+            floor.mesh_sweep_radius = 0.125;
+            let mut probe = surface(TIP);
+            probe.mesh_sweep_radius = 0.0625;
+            probe.fixed = false;
+            probe.position = 0.15625 * Vec3::Z;
+            probe.velocity = -Vec3::Z;
+            let (base, top) = if reverse {
+                let id = world.add_body(probe);
+                (world.add_body(floor), id)
+            } else {
+                (world.add_body(floor), world.add_body(probe))
+            };
+            world.body_mut(top).unwrap().mask = 0;
+            assert!(world.contacts().unwrap().is_empty());
+            world.body_mut(top).unwrap().mask = u16::MAX;
+            let contacts = world.contacts().unwrap();
+            assert_eq!(contacts.len(), 1);
+            assert!((contacts[0].contact.depth + 0.03125).abs() < 1e-12);
+            let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+            world.step(0.01).unwrap();
+            replay.step(0.01).unwrap();
+            let force = if nsc { 400. } else { 25. } * Vec3::Z;
+            near(world.contact_load(top).unwrap().force, force);
+            near(world.contact_load(base).unwrap().force, -force);
+            near(world.contact_load(top).unwrap().torque, Vec3::ZERO);
+            assert_eq!(world.checkpoint(), replay.checkpoint());
+        }
+    }
+}
+
+#[test]
+fn excessive_triangle_pair_work_rejects_without_consuming_pending_loads() {
+    // 65,536² overflows a 32-bit usize. No face-pair array should be allocated.
+    let mesh = CollisionMesh::new(
+        TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]; 65536]).unwrap(),
+    )
+    .unwrap();
+    let mut fixed = surface(FACE);
+    fixed.mesh = Some(mesh);
+    fixed.mesh_sweep_radius = 0.125;
+    let mut free = fixed.clone();
+    free.fixed = false;
+    free.position = 0.1 * Vec3::Z;
+    free.apply_force(Vec3::X);
+    let mut world = System::default();
+    world.add_body(fixed);
+    let moving = world.add_body(free);
+    let before = world.checkpoint().unwrap();
+    rejected(&mut world);
+    assert_eq!(world.checkpoint().unwrap(), before);
+    world.body_mut(moving).unwrap().mask = 0;
+    world.step(0.01).unwrap();
+    assert!(world.body(moving).unwrap().velocity.x > 0.);
 }

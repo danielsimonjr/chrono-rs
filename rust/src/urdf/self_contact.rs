@@ -81,9 +81,13 @@ impl Robot {
     /// both forces act at the same midpoint. Common base motion cancels.
     /// At most 250,000 link pairs, 250,000 collider pairs and four million
     /// link visits across contact Jacobians are supported per query.
-    /// A mesh needs attached triangle data and a primitive counterpart.
-    /// Selected collider pairs may visit at most 2^24 mesh vertices plus
-    /// faces in total, counting each pair even if the bounds are disjoint.
+    /// Meshes need attached triangle data. An explicit pair of meshes
+    /// requires a positive sweep radius on at least one link. Two zero
+    /// radii are an error here. The rigid-body system skips such pairs.
+    /// The work limit is 2^24 mesh vertices plus faces or face pairs.
+    /// Mesh-primitive pairs charge all vertices and faces. Mesh pairs
+    /// charge both vertex lists and, for overlapping swept bounds, the
+    /// product of the face counts.
     pub fn self_loads(
         &self,
         root: Frame,

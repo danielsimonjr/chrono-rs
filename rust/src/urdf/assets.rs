@@ -67,8 +67,8 @@ impl Surfaces {
                 .iter()
                 .map(|p| Vec3::new(p.x * scale.x, p.y * scale.y, p.z * scale.z))
                 .collect();
-            // Keep the face order under reflections. The rigid mesh is
-            // two-sided. An instance's origin is applied by the caller.
+            // Preserve the face indices. A reflection reverses the front
+            // side used for mesh pairs. Primitive contacts remain two-sided.
             let Some(mesh) = TriangleMesh::new(vertices, faces.to_vec())
                 .ok()
                 .and_then(CollisionMesh::new)

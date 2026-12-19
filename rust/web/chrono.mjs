@@ -312,18 +312,24 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // or the centers of the two hemispheres of a capsule.
         // Mesh vertices are local to the body. A mesh uses the supplied
         // principal moments or unit moments, independently of its surface.
+        // A positive mesh.sweepRadius enables contact with other meshes.
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0,
             box, capsule, cylinder, mesh, inertia = [1, 1, 1] } = {}) {
             check(Number.isFinite(mass) && Number.isFinite(radius) && typeof fixed === "boolean");
             const p = vector(position);
             let i;
             if (mesh !== undefined) {
-                check(typeof wasm.add_mesh_body === "function");
                 check(radius === 0 && box === undefined && capsule === undefined && cylinder === undefined);
                 const moments = vector(inertia);
                 const { nv, nt, data } = indexedMesh(mesh, 2 ** 16);
+                const { sweepRadius = 0 } = mesh;
+                check(Number.isFinite(sweepRadius) && sweepRadius >= 0);
+                const add = sweepRadius === 0 ? wasm.add_mesh_body : wasm.add_mesh_body_with_sweep;
+                check(typeof add === "function");
+                const args = [mass, ...p, fixed, ...moments, nv, nt];
+                if (sweepRadius > 0) args.push(sweepRadius);
                 writeVectors(wasm, wasm.mesh_values, ...data);
-                i = wasm.add_mesh_body(mass, ...p, fixed, ...moments, nv, nt);
+                i = add(...args);
             } else if (capsule !== undefined || cylinder !== undefined) {
                 check(radius === 0 && box === undefined && (capsule === undefined || cylinder === undefined));
                 const dimensions = cylinder === undefined ? capsule : cylinder;
@@ -3728,10 +3734,15 @@ export async function parseMesh(source, format, text, elements) {
     };
 }
 
-// The model is immutable in Rust. Each JS evaluation retains its own
+// After setup the model is immutable. Each JS evaluation retains its own
 // coordinates so a later forward() cannot change an earlier Jacobian.
-export async function parseUrdf(source, text, assets = new Map()) {
+// meshSweepRadii maps link names to radii in metres for mesh-mesh contact.
+export async function parseUrdf(source, text, assets = new Map(), options = {}) {
     check(assets instanceof Map);
+    check(options && Object.prototype.toString.call(options) === "[object Object]");
+    check(Object.keys(options).every(key => key === "meshSweepRadii"));
+    const { meshSweepRadii = new Map() } = options;
+    check(meshSweepRadii instanceof Map);
     const wasm = await geometryInput(source, text);
     const decode = length => new TextDecoder().decode(
         new Uint8Array(wasm.memory.buffer, wasm.urdf_text() >>> 0, length));
@@ -3765,6 +3776,7 @@ export async function parseUrdf(source, text, assets = new Map()) {
             shape.filename = names[meshName++];
             shape.scale = Array.from(data.subarray(k + 9, k + 12));
             shape.vertexCount = 0;
+            shape.sweepRadius = 0;
             if (!meshes.has(shape.filename)) {
                 meshes.set(shape.filename, { link: data[k], collider: collisions.length, shapes: [] });
             }
@@ -3783,6 +3795,16 @@ export async function parseUrdf(source, text, assets = new Map()) {
         const count = wasm.urdf_attach_mesh(entry.link, entry.collider, format);
         if (count < 0) throw new RangeError(filename + " " + decode(-count));
         for (const shape of entry.shapes) shape.vertexCount = count;
+    }
+    for (const [name, radius] of meshSweepRadii) {
+        check(typeof name === "string");
+        if (!linkIndex.has(name)) throw new RangeError("Unknown mesh sweep link " + name);
+        check(Number.isFinite(radius) && radius >= 0);
+        check(typeof wasm.urdf_set_mesh_sweep_radius === "function");
+        result(wasm.urdf_set_mesh_sweep_radius(linkIndex.get(name), radius));
+        for (const shape of links.get(name).collisions) {
+            if (shape.kind === "mesh") shape.sweepRadius = radius;
+        }
     }
     function plane(ground) {
         check(ground && typeof ground === "object");
@@ -3815,6 +3837,8 @@ export async function parseUrdf(source, text, assets = new Map()) {
     }
     return {
         name: names[0], root: linkNames[rootIndex], links, joints,
+        // With meshes enabled, facing mesh pairs require a positive radius
+        // on at least one link. Explicit unswept mesh pairs are rejected.
         selfPairs(options = {}) {
             check(options && typeof options === "object" && !Array.isArray(options));
             const { meshes = false } = options;

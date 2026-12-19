@@ -46,3 +46,17 @@ pub extern "C" fn urdf_attach_mesh(link: usize, collider: usize, format: i32) ->
     // error() replaces INPUT, so no borrow of the mesh bytes can remain here.
     result.unwrap_or_else(error)
 }
+
+/// Configure the meshes on one link without modifying other instances of
+/// their assets. Return zero on success or the negated error text length.
+#[no_mangle]
+pub extern "C" fn urdf_set_mesh_sweep_radius(link: usize, radius: f64) -> i32 {
+    ROBOT.with_borrow_mut(|slot| {
+        let Some(robot) = slot.as_mut() else {
+            return error("missing robot".into());
+        };
+        robot
+            .set_mesh_sweep_radius(link, radius)
+            .map_or_else(error, |()| 0)
+    })
+}

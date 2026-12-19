@@ -48,6 +48,8 @@ pub struct Robot {
     order: Vec<usize>,
     // Validated triangle surfaces for the attached collision assets.
     surfaces: assets::Surfaces,
+    // Sweep radii belong to link instances, even if their assets are shared.
+    mesh_sweep_radii: BTreeMap<usize, f64>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -251,6 +253,7 @@ impl Robot {
             root,
             order,
             surfaces: assets::Surfaces::default(),
+            mesh_sweep_radii: BTreeMap::new(),
         })
     }
 }

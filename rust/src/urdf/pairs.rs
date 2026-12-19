@@ -2,6 +2,38 @@
 use super::{Kind, Result, Robot, Shape};
 
 impl Robot {
+    /// Set the sweep radius in metres for all collision meshes on a link.
+    /// Scaling applies to the mesh vertices before this radius is used.
+    /// The default is zero. A positive radius on either link enables contacts
+    /// between facing triangles. Ground and primitive contacts are unchanged.
+    ///
+    /// The link must declare a collision mesh. It may be attached later.
+    pub fn set_mesh_sweep_radius(&mut self, link: usize, radius: f64) -> Result<()> {
+        let target = self.links.get(link).ok_or("invalid link index")?;
+        if !target
+            .collisions
+            .iter()
+            .any(|c| matches!(c.shape, Shape::Mesh { .. }))
+        {
+            return Err("link has no collision mesh".into());
+        }
+        if !radius.is_finite() || radius < 0. {
+            return Err("mesh sweep radius must be finite and nonnegative".into());
+        }
+        if radius == 0. {
+            self.mesh_sweep_radii.remove(&link);
+        } else {
+            self.mesh_sweep_radii.insert(link, radius);
+        }
+        Ok(())
+    }
+
+    /// Sweep radius in metres for a valid link, zero when unconfigured.
+    pub fn mesh_sweep_radius(&self, link: usize) -> Option<f64> {
+        self.links.get(link)?;
+        Some(self.mesh_sweep_radii.get(&link).copied().unwrap_or(0.))
+    }
+
     /// Candidate self-collision link pairs in lexicographic declaration order.
     /// Each link must have at least one collider and all of its colliders must
     /// be spheres, boxes or cylinders. At most 707 links may qualify.
@@ -14,8 +46,9 @@ impl Robot {
     }
 
     /// Include links with attached triangle meshes against primitives.
-    /// All colliders on both links must be usable. Pairs with a mesh on
-    /// both links are omitted because they would require mesh-mesh contact.
+    /// All colliders on both links must be usable. For mesh pairs, set
+    /// a positive radius with [Self::set_mesh_sweep_radius] on at least
+    /// one of the links.
     /// The topology and link limits are the same as for [Self::self_pairs].
     pub fn self_pairs_with_meshes(&self) -> Result<Vec<(usize, usize)>> {
         self.candidate_pairs(true)
@@ -57,7 +90,11 @@ impl Robot {
         for (i, &(a, mesh_a)) in eligible.iter().enumerate() {
             let ca = cluster[a];
             for &(b, mesh_b) in &eligible[i + 1..] {
-                if mesh_a && mesh_b {
+                if mesh_a
+                    && mesh_b
+                    && !self.mesh_sweep_radii.contains_key(&a)
+                    && !self.mesh_sweep_radii.contains_key(&b)
+                {
                     continue;
                 }
                 let cb = cluster[b];
@@ -117,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn loaded_mesh_pairs_require_primitive_partners_and_valid_assets() {
+    fn mixed_links_require_valid_assets_and_a_sweep_for_mesh_pairs() {
         let mut robot = tree();
         let sheet = Shape::Mesh {
             filename: "pad.obj".into(),
@@ -137,6 +174,11 @@ mod tests {
         assert_eq!(
             robot.self_pairs_with_meshes().unwrap(),
             [(0, 1), (3, 4), (4, 5)]
+        );
+        robot.set_mesh_sweep_radius(4, 0.01).unwrap();
+        assert_eq!(
+            robot.self_pairs_with_meshes().unwrap(),
+            [(0, 1), (0, 4), (3, 4), (4, 5)]
         );
         let Shape::Mesh { vertices, .. } = &mut robot.links[4].collisions[1].shape else {
             unreachable!()

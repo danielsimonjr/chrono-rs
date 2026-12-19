@@ -160,12 +160,33 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 ```
 
 - Supply body-local XYZ vertices and zero-based triangles as above, flat `positions` and `indices`, or the result of `await parseObj(source, text)`. The limit is 65,536 input vertices and 65,536 faces per mesh. Vertices at exactly equal coordinates are welded. For a moving mesh, set `mass` and `inertia` in its principal frame. The defaults are 1 kg and three unit moments in kg·m². The triangles do not determine mass.
-- Both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. A box or cylinder can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. Contact points stay on the intersecting triangles.
-- Two meshes with overlapping bounds and collision enabled cause `contacts()` and `step()` to throw a `RangeError`. Fixed pairs and collision masks are respected. Each detection pass allows 2²⁴ mesh vertices for bounds and 2²⁴ combined vertices and faces across candidate pairs. Box, capsule and cylinder queries also limit adjacency and sorting work to 2²² operations per pair.
+- Against a primitive, both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. A box or cylinder can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. Contact points stay on the intersecting triangles.
+- Fixed pairs and collision masks are respected. Each detection pass allows 2²⁴ mesh vertices for bounds and 2²⁴ combined vertices and faces across candidate pairs. For two swept meshes the face cost is the product of their triangle counts. Box, capsule and cylinder queries also limit adjacency and sorting work to 2²² operations per pair.
 - LiDAR, radar and cameras see the same surface from either side. Triangle winding determines shading normals. Soil contact uses the surface unless you supply a separate SCM mesh. The granular DEM solver has its own prescribed mesh API.
 - Rust callers construct `geometry::CollisionMesh::new(surface)` from a `surface::TriangleMesh` and assign it to `Body.mesh` with no primitive shape. `Body::new` initializes `mesh` to `None`. Clones share the immutable geometry. Checkpoints store welded meshes in a new body record (tag 4). Older readers reject this record. Primitive records retain their original format.
 
 Run `node mesh-contact.mjs chrono_rs.wasm mesh-contact.bin > mesh-contact.csv` in the example package to roll a sphere along a six-panel channel. Compare all 41 samples and the restart from the source tree with `cargo run --locked --example mesh_contact -- path/to/mesh-contact.bin path/to/mesh-contact.csv`.
+
+### Mesh-to-mesh collision
+
+Give one or both meshes a nonnegative `sweepRadius` in metres. The triangle winding defines the outward face for this query. Orient the faces toward each other. A positive gap smaller than the sum of the radii produces a negative contact depth. Two zero-radius surfaces can pass through each other without a contact. Each triangle pair retains up to four contacts. A shared edge can contribute contacts from both of its triangles. Prefer two positive radii when comparing with Bullet. With only one positive radius, Rust retains contacts that Bullet can drop due to roundoff during zero-tolerance refresh. Use small enough timesteps to resolve the contact band before the underlying triangles cross.
+
+```js
+const pair = await createSystem(source, [0, 0, 0]);
+pair.addBody({ fixed: true, mesh: {
+    vertices: [[-8, -8, 0], [8, -8, 0], [0, 8, 0]],
+    triangles: [[0, 1, 2]], sweepRadius: 0.125,
+} });
+pair.addBody({ position: [0, 0, 0.15625], mesh: {
+    vertices: [[0, 0, 0], [0, 1, 1], [1, 0, 1]],
+    triangles: [[0, 1, 2]], sweepRadius: 0.0625,
+} });
+const contact = pair.contacts()[0]; // depth = -0.03125 m
+```
+
+In Rust set `Body.mesh_sweep_radius` or call `CollisionMesh::mesh_contacts` with the two frames and radii. The sweep radius applies to mesh pairs only. Primitive queries, sensor geometry and soil rays use the original surface. A positive sweep radius uses checkpoint tag 5. Zero preserves the previous mesh record.
+
+Run `node mesh-pair.mjs chrono_rs.wasm mesh-pair.bin > mesh-pair.csv` in the viewer directory with fresh filenames. From the source root compare the trace and midpoint restart using `cargo run --locked --example mesh_pair -- path/to/mesh-pair.bin path/to/mesh-pair.csv`.
 
 ### Rolling on a triangle mesh
 
@@ -440,8 +461,9 @@ const jawLoad = press.forward().selfLoads({
 ```
 
 - Each mesh uses its declared scale, including reflections, followed by its collision origin and link pose. Both sides of a triangle can contact a primitive. Connected coplanar triangles share contact points. A closed shell has no solid interior. Contacts are discrete in time.
-- Automatic selection skips a link if any of its colliders is unsupported or missing its rigid collision surface. It skips pairs with meshes on both links. An explicit pair requiring unsupported geometry fails, even when those colliders are far apart. Reversing a valid pair gives the same joint efforts.
-- A surface may use up to 65,536 distinct referenced positions and 65,536 faces. Equal filenames and scales share the surface. Each robot can retain 250,000 vertices and 250,000 faces across distinct surfaces. The loader processes scales in declaration order when attaching a file. An oversized asset, a degenerate scaled triangle or exhausted surface capacity can leave only ground samples available. The number of samples in `vertexCount` describes ground contact. Each self-contact query allows 2²⁴ combined mesh vertices and faces across the requested collider pairs, including pairs ruled out by bounds.
+- For mesh pairs, pass a fourth argument to `parseUrdf`, for example `{ meshSweepRadii: new Map([["left_jaw", 0.002], ["right_jaw", 0.002]]) }`. Each radius applies to every collision mesh on that link and is measured in metres after mesh scaling. Ground samples and primitive contacts are unchanged. In Rust use `Robot::set_mesh_sweep_radius(link_index, radius)` and `Robot::mesh_sweep_radius(link_index)`.
+- Automatic selection skips a link if any of its colliders is unsupported or missing its rigid collision surface. For meshes on both links, automatic selection requires a positive combined sweep radius. Explicit requests for two unswept link meshes still raise an error. An explicit pair requiring unsupported geometry fails, even when those colliders are far apart. Reversing a valid pair gives the same joint efforts.
+- A surface may use up to 65,536 distinct referenced positions and 65,536 faces. Equal filenames and scales share the surface. Each robot can retain 250,000 vertices and 250,000 faces across distinct surfaces. The loader processes scales in declaration order when attaching a file. An oversized asset, a degenerate scaled triangle or exhausted surface capacity can leave only ground samples available. The number of samples in `vertexCount` describes ground contact. Each self-contact query allows 2²⁴ units of mesh work. Count both vertex lists even when bounds are disjoint. Overlapping swept meshes also charge the product of the face counts.
 - In Rust, call `Robot::attach_mesh` before `Robot::self_pairs_with_meshes()`. Replacing a file refreshes all matching instances. If you directly change a collider's scale or sampled positions, attach the file again so its surface matches. The public `Shape::Mesh` fields are unchanged.
 - Run `node mesh-gripper.mjs > mesh-gripper.csv` in the full package. Two jaws close a 1 mm gap under opposing 10 N drives. The script checks the force against a critically damped spring, momentum balance and energy dissipation. From the source tree, compare 41 samples with `cargo run --locked --example mesh_gripper -- path/to/mesh-gripper.csv`.
 
@@ -2845,7 +2867,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | C++ area | Rust implementation | Current limits |
 | --- | --- | --- |
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
-| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty or non-smooth impulses with Coulomb friction. Mesh-to-mesh contact is unsupported. Dense overlaps may require quadratic storage. |
+| geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
 | physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |

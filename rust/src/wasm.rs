@@ -245,6 +245,25 @@ pub extern "C" fn add_mesh_body(
     nv: usize,
     nt: usize,
 ) -> i32 {
+    add_mesh_body_with_sweep(mass, x, y, z, fixed, ix, iy, iz, nv, nt, 0.)
+}
+
+/// The sweep radius is used only in contacts with another triangle mesh.
+/// Keep the original entry point for clients that supply no radius.
+#[no_mangle]
+pub extern "C" fn add_mesh_body_with_sweep(
+    mass: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    fixed: bool,
+    ix: f64,
+    iy: f64,
+    iz: f64,
+    nv: usize,
+    nt: usize,
+    sweep_radius: f64,
+) -> i32 {
     let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
         return -1;
     };
@@ -259,6 +278,7 @@ pub extern "C" fn add_mesh_body(
         return -1;
     };
     body.mesh = Some(mesh);
+    body.mesh_sweep_radius = sweep_radius;
     body.fixed = fixed;
     body.inertia = Vec3::new(ix, iy, iz);
     if body.validate().is_err() {

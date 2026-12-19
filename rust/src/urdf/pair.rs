@@ -2,7 +2,7 @@
 use super::{Result, Robot, Shape};
 use crate::{
     geometry::{Aabb, CollisionMesh, Contact, Cuboid, Cylinder, Primitive, Sphere},
-    math::Frame,
+    math::{Frame, Vec3},
 };
 use std::collections::{btree_map::Entry, BTreeMap};
 
@@ -33,6 +33,15 @@ fn contacts(a: &Shape, fa: Frame, b: &Shape, fb: Frame) -> Result<Vec<Contact>> 
 
 type ColliderId = (usize, usize); // (link, collider in link)
 
+fn reversed(mut hits: Vec<Contact>) -> Vec<Contact> {
+    for hit in &mut hits {
+        std::mem::swap(&mut hit.point_a, &mut hit.point_b);
+        hit.normal = -hit.normal;
+    }
+    hits
+}
+
+#[derive(Clone, Copy)]
 struct Surface<'a> {
     mesh: &'a CollisionMesh,
     frame: Frame,
@@ -49,6 +58,14 @@ impl<'a> Surface<'a> {
             frame,
             bounds,
         })
+    }
+
+    fn swept_bounds(self, radius: f64) -> Result<Aabb> {
+        let bounds = self.bounds.inflate(Vec3::new(radius, radius, radius));
+        if !bounds.min.is_finite() || !bounds.max.is_finite() {
+            return Err("invalid swept mesh bounds".into());
+        }
+        Ok(bounds)
     }
 }
 
@@ -77,24 +94,11 @@ impl<'a> Query<'a> {
         Ok(())
     }
 
-    pub(super) fn contacts(
-        &mut self,
-        first: ColliderId,
-        fa: Frame,
-        second: ColliderId,
-        fb: Frame,
-    ) -> Result<Vec<Contact>> {
-        let a = &self.robot.links[first.0].collisions[first.1].shape;
-        let b = &self.robot.links[second.0].collisions[second.1].shape;
-        let (id, mesh_shape, vertices, frame, other, pose, reverse) = match (a, b) {
-            (Shape::Mesh { .. }, Shape::Mesh { .. }) => {
-                return Err("mesh-mesh self-contact is unsupported".into())
-            }
-            (Shape::Mesh { vertices, .. }, _) => (first, a, vertices, fa, b, fb, false),
-            (_, Shape::Mesh { vertices, .. }) => (second, b, vertices, fb, a, fa, true),
-            _ => return contacts(a, fa, b, fb),
+    fn surface(&mut self, id: ColliderId, frame: Frame) -> Result<Surface<'a>> {
+        let mesh_shape = &self.robot.links[id.0].collisions[id.1].shape;
+        let Shape::Mesh { vertices, .. } = mesh_shape else {
+            return Err("expected collision mesh".into());
         };
-        let shape = primitive(other)?;
         if vertices.is_empty() || vertices.len() > CollisionMesh::MAX_ELEMENTS {
             return Err("self-contact requires an attached mesh within collision limits".into());
         }
@@ -115,7 +119,70 @@ impl<'a> Query<'a> {
         if surface.frame != frame {
             *surface = Surface::new(surface.mesh, frame)?;
         }
-        let (mesh, bounds) = (surface.mesh, surface.bounds);
+        Ok(*surface)
+    }
+
+    fn mesh_pair(
+        &mut self,
+        first: ColliderId,
+        fa: Frame,
+        second: ColliderId,
+        fb: Frame,
+    ) -> Result<Vec<Contact>> {
+        let ra = self
+            .robot
+            .mesh_sweep_radius(first.0)
+            .ok_or("invalid link index")?;
+        let rb = self
+            .robot
+            .mesh_sweep_radius(second.0)
+            .ok_or("invalid link index")?;
+        if ra + rb == 0. || !(ra + rb).is_finite() {
+            return Err(
+                "mesh-mesh self-contact requires a positive finite total sweep radius".into(),
+            );
+        }
+        let a = self.surface(first, fa)?;
+        let b = self.surface(second, fb)?;
+        if !a.swept_bounds(ra)?.overlaps(b.swept_bounds(rb)?) {
+            return Ok(Vec::new());
+        }
+        let work = a
+            .mesh
+            .faces()
+            .len()
+            .checked_mul(b.mesh.faces().len())
+            .ok_or("self-contact mesh work limit exceeded")?;
+        self.charge(work)?;
+        a.mesh
+            .mesh_contacts(fa, b.mesh, fb, ra, rb)
+            .ok_or_else(|| "self-contact mesh pair query failed".into())
+    }
+
+    pub(super) fn contacts(
+        &mut self,
+        first: ColliderId,
+        fa: Frame,
+        second: ColliderId,
+        fb: Frame,
+    ) -> Result<Vec<Contact>> {
+        let a = &self.robot.links[first.0].collisions[first.1].shape;
+        let b = &self.robot.links[second.0].collisions[second.1].shape;
+        let (id, frame, other, pose, reverse) = match (a, b) {
+            // The per-triangle manifold compares witnesses on the first
+            // mesh. Keep that surface stable when the user reverses a pair.
+            (Shape::Mesh { .. }, Shape::Mesh { .. }) if first > second => {
+                return self.mesh_pair(second, fb, first, fa).map(reversed)
+            }
+            (Shape::Mesh { .. }, Shape::Mesh { .. }) => {
+                return self.mesh_pair(first, fa, second, fb)
+            }
+            (Shape::Mesh { .. }, _) => (first, fa, b, fb, false),
+            (_, Shape::Mesh { .. }) => (second, fb, a, fa, true),
+            _ => return contacts(a, fa, b, fb),
+        };
+        let shape = primitive(other)?;
+        let Surface { mesh, bounds, .. } = self.surface(id, frame)?;
         self.charge(mesh.faces().len())?;
 
         let other_bounds = shape.bounds(pose);
@@ -125,16 +192,10 @@ impl<'a> Query<'a> {
         if !bounds.overlaps(other_bounds) {
             return Ok(Vec::new());
         }
-        let mut hits = mesh
+        let hits = mesh
             .primitive_contacts(frame, shape, pose)
             .ok_or("self-contact mesh query failed")?;
-        if reverse {
-            for hit in &mut hits {
-                std::mem::swap(&mut hit.point_a, &mut hit.point_b);
-                hit.normal = -hit.normal;
-            }
-        }
-        Ok(hits)
+        Ok(if reverse { reversed(hits) } else { hits })
     }
 }
 

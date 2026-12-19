@@ -230,20 +230,18 @@ for (const n of [1, 2, 5, 12]) {
     assert.deepEqual(world.contacts(), []);
 }
 
-// Overlapping mesh pairs reject the step. Filtering them out
-// leaves the same bodies usable for subsequent supported contacts.
+// With no sweep radius, overlapping sheets have no penetrating contact band.
 for (const shape of [{ mesh: sheet }, { mesh: flat }]) {
     const world = await createSystem(module);
     world.addBody({ fixed: true, mesh: sheet });
     const other = world.addBody(shape);
     if (shape.mesh === sheet) world.setOrientation(other, [0.5, 0.5, 0.5, 0.5]);
-    const saved = world.checkpoint();
-    assert.throws(() => world.contacts(), RangeError);
-    assert.throws(() => world.step(dt), RangeError);
-    assert.deepEqual(world.checkpoint(), saved);
-    world.setCollisionFilter(other, 0, 0);
+    assert.deepEqual(world.contacts(), []);
     world.step(dt);
     near(world.time, dt);
+    world.setCollisionFilter(other, 0, 0);
+    world.step(dt);
+    near(world.time, 2 * dt);
 }
 
 // Load the authored chassis surface by its full collision Filename. These

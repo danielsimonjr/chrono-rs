@@ -63,10 +63,37 @@ pub(super) fn detect(sweep: &mut Sweep, bodies: &[Body], hits: &mut Vec<Hit>) ->
                 (j, i)
             };
             let mesh = bodies[a].mesh.as_ref().ok_or(Error::InvalidBody)?;
+            if let Some(other) = &bodies[b].mesh {
+                let (first, second) = (&bodies[a], &bodies[b]);
+                if first.mesh_sweep_radius == 0. && second.mesh_sweep_radius == 0. {
+                    continue;
+                }
+                let pairs = mesh
+                    .faces()
+                    .len()
+                    .checked_mul(other.faces().len())
+                    .ok_or(Error::InvalidBody)?;
+                remaining = remaining
+                    .checked_sub(pairs)
+                    .and_then(|budget| {
+                        budget.checked_sub(mesh.vertices().len() + other.vertices().len())
+                    })
+                    .ok_or(Error::InvalidBody)?;
+                let contacts = mesh
+                    .mesh_contacts(
+                        first.frame(),
+                        other,
+                        second.frame(),
+                        first.mesh_sweep_radius,
+                        second.mesh_sweep_radius,
+                    )
+                    .ok_or(Error::InvalidBody)?;
+                hits.extend(contacts.into_iter().map(|contact| Hit { a, b, contact }));
+                continue;
+            }
             remaining = remaining
                 .checked_sub(mesh.faces().len() + mesh.vertices().len())
                 .ok_or(Error::InvalidBody)?;
-            // An overlapping mesh pair has no primitive and remains unsupported.
             let (shape, other) = bodies[b].primitive().ok_or(Error::InvalidBody)?;
             let contacts = mesh
                 .primitive_contacts(bodies[a].frame(), shape, other)

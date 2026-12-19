@@ -38,7 +38,15 @@ impl Sweep {
             }
             let aabb = if let Some(mesh) = &body.mesh {
                 vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
-                mesh.bounds(body.frame())?
+                let mut bounds = mesh.bounds(body.frame())?;
+                let r = body.mesh_sweep_radius;
+                let margin = Vec3::new(r, r, r);
+                bounds.min -= margin;
+                bounds.max += margin;
+                if !bounds.min.is_finite() || !bounds.max.is_finite() {
+                    return None;
+                }
+                bounds
             } else if let Some((shape, frame)) = body.primitive() {
                 shape.bounds(frame)
             } else {
@@ -85,21 +93,7 @@ impl Sweep {
                 {
                     continue;
                 }
-                // A half-open bound drops two coincident zero-thickness
-                // sheets. Reject this unsupported pair just like any other
-                // overlapping mesh pair, in either insertion order.
-                let overlap = if a.mesh.is_some() && b.mesh.is_some() {
-                    let (p, q) = (first.bounds, second.bounds);
-                    p.min.x <= q.max.x
-                        && q.min.x <= p.max.x
-                        && p.min.y <= q.max.y
-                        && q.min.y <= p.max.y
-                        && p.min.z <= q.max.z
-                        && q.min.z <= p.max.z
-                } else {
-                    first.bounds.overlaps(second.bounds)
-                };
-                if overlap {
+                if first.bounds.overlaps(second.bounds) {
                     self.pairs
                         .push((first.id.max(second.id), first.id.min(second.id)));
                 }
