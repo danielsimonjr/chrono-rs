@@ -1411,3 +1411,50 @@ fn scalar_floor_pairs_follow_insertion_order_across_a_checkpoint() {
         assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
     }
 }
+
+// mesh-drop.sh --fan-bodies-crossing, floor first and zero friction.
+#[test]
+fn independent_fan_keeps_tree_order_through_deferred_pair_removal() {
+    let mut world = System::new(-9.81 * Vec3::Z);
+    world.mesh_contact_mode = Scalar;
+    world.joint_solver = Solver::BarzilaiBorweinContact;
+    assert!(world.set_nsc(Some(Nsc {
+        friction: 0.,
+        restitution: 0.,
+        recovery: 1.,
+        max_recovery_speed: 8.,
+        ..Nsc::default()
+    })));
+    let (x, y) = (2. * Vec3::X, 2. * Vec3::Y);
+    let corners = [Vec3::ZERO, x, x + y, y, Vec3::ZERO];
+    for edge in corners.windows(2) {
+        let mut floor = seam_floor();
+        let vertices = vec![edge[0], edge[1], Vec3::X + Vec3::Y];
+        let mesh = TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap();
+        floor.mesh = Some(CollisionMesh::new(mesh).unwrap());
+        world.add_body(floor);
+    }
+    let mut moving = moving_triangle(Vec3::new(0.5, 1., 0.125));
+    moving.velocity = Vec3::X;
+    world.add_body(moving);
+    for step in 0..=236 {
+        if matches!(step, 12 | 222) {
+            let saved = world.checkpoint().unwrap();
+            world = System::from_checkpoint(&saved).unwrap();
+            assert!(world.step(-1.).is_err());
+            world.contacts().unwrap();
+            assert_eq!(world.checkpoint().unwrap(), saved);
+        }
+        let expected: &[usize] = match step {
+            64 => &[3, 3, 3, 3, 0, 0, 0, 2],
+            222 => &[0, 1, 1, 1],
+            236 => &[1, 1],
+            _ => &[],
+        };
+        if !expected.is_empty() {
+            let ids: Vec<_> = world.contacts().unwrap().iter().map(|hit| hit.b).collect();
+            assert_eq!(ids, expected, "step {step}");
+        }
+        world.step(1. / 256.).unwrap();
+    }
+}

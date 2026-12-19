@@ -28,8 +28,9 @@ const edgeCrossing = edge !== undefined || yaw !== undefined;
 const plateCrossing = edgeCrossing || doubleFan || mode === "--plate-crossing";
 const square = plateCrossing || tilt || mode === "--square";
 const offsetFan = mode === "--offset-fan";
-const crossing = plateCrossing || mode === "--crossing";
-const fan = (crossing && !edgeCrossing) || offsetFan || mode === "--fan";
+const fanBodies = /^--fan-bodies(-crossing)?(-reversed)?$/.exec(mode);
+const crossing = plateCrossing || mode === "--crossing" || !!fanBodies?.[1];
+const fan = (crossing && !edgeCrossing) || offsetFan || fanBodies !== null || mode === "--fan";
 const splitFloor = /^--(split|wide|offset|raised)-(floor|reversed)$/.exec(mode);
 const seam = fan || square || splitFloor !== null || mode === "--seam";
 assert.equal(process.argv.length, seam ? 4 : 3, "expected a runtime directory and one optional mesh-drop.sh mode");
@@ -71,8 +72,12 @@ if (doubleFan) {
 const [floorSweep, plateSweep, envelope] = edge ?? [1 / 32, 1 / 32, 0];
 floor.mesh.sweepRadius = floorSweep;
 moving.mesh.sweepRadius = plateSweep;
-// Keep the lower and upper floor bodies in the same order for both insertions.
-const floors = [floor];
+// Keep the selected floor order when the moving body changes sides.
+const floors = fanBodies ? floor.mesh.triangles.map(face => ({
+    fixed: true,
+    mesh: { ...mesh(face.map(i => floor.mesh.vertices[i])), sweepRadius: floorSweep },
+})) : [floor];
+if (fanBodies?.[2]) floors.reverse();
 if (splitFloor) {
     floor.mesh.triangles = [[0, 1, 2]];
     const [, shape, order] = splitFloor;
@@ -110,6 +115,7 @@ for (const friction of [0, 0.5]) {
         world.setVelocity(id, [crossing ? 1 : 0.25, 0, 0]);
         let touched = false;
         for (let step = 0; step < 256; step++) {
+            if (fanBodies && (step === (crossing ? 12 : 24) || step === 100)) world.restore(world.checkpoint());
             if (step === 248 && splitFloor?.[1] === "offset") world.restore(world.checkpoint());
             const contacts = world.contacts();
             const before = world.state(id);

@@ -9,8 +9,9 @@ use super::{
 };
 use crate::{
     archive::{Reader, Writer},
+    broadphase::MeshTree,
     geometry::{
-        CachedContact, Capsule, ChildHistory, CollisionMesh, ContactManifold, Cylinder,
+        Aabb, CachedContact, Capsule, ChildHistory, CollisionMesh, ContactManifold, Cylinder,
         ManifoldPoint,
     },
     hydraulic::Mount,
@@ -48,6 +49,7 @@ const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
 const SINGLE_CHILD_TAG: [u8; 4] = *b"CS01";
 const MULTIPLE_CHILD_TAG: [u8; 4] = *b"CC01";
 const MESH_ORDER_TAG: [u8; 4] = *b"MP01";
+const MESH_TREE_TAG: [u8; 4] = *b"MT01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -538,6 +540,72 @@ fn read_mesh_order(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
     Some(())
 }
 
+// Preorder keeps each branch's child order. Only leaf bounds are stored,
+// since restore reconstructs the union at each internal node.
+fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
+    let Some(tree) = system
+        .sweep
+        .mesh_tree
+        .as_ref()
+        .filter(|t| t.compatible(&system.bodies))
+    else {
+        return Some(());
+    };
+    let (path, nodes) = tree.snapshot();
+    for byte in MESH_TREE_TAG {
+        w.u8(byte)?;
+    }
+    w.usize(path as usize)?;
+    w.usize(tree.cleanup)?;
+    w.usize(nodes.len())?;
+    for node in nodes {
+        w.bool(node.is_some())?;
+        if let Some((id, bounds)) = node {
+            w.usize(id)?;
+            w.vec3(bounds.min)?;
+            w.vec3(bounds.max)?;
+        }
+    }
+    Some(())
+}
+
+fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let path = u32::try_from(r.usize()?).ok()?;
+    let cleanup = r.usize()?;
+    let n = system.bodies.len();
+    if cleanup >= n.saturating_mul(n.saturating_sub(1)) / 2 {
+        return None;
+    }
+    // Each node has one tag byte. More than half are leaves, with one
+    // body index and six f64 coordinates each.
+    let count = r.count(1 + (4 + 6 * 8) / 2)?;
+    if count != system.bodies.len().checked_mul(2)?.checked_sub(1)? {
+        return None;
+    }
+    let mut nodes = Vec::new();
+    nodes.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        nodes.push(if r.bool()? {
+            Some((
+                r.usize()?,
+                Aabb {
+                    min: r.vec3()?,
+                    max: r.vec3()?,
+                },
+            ))
+        } else {
+            None
+        });
+    }
+    let mut tree = MeshTree::restore(path, nodes)?;
+    tree.cleanup = cleanup;
+    if !tree.compatible(&system.bodies) {
+        return None;
+    }
+    system.sweep.mesh_tree = Some(tree);
+    Some(())
+}
+
 impl Body {
     // MO01 stores only deviations from legacy body defaults. A disabled
     // limiter still remembers its thresholds for later reactivation.
@@ -792,8 +860,8 @@ impl System {
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
     /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode, mesh pair dispatch
-    /// order, child pair order and manifolds, rigid terrain, spring force laws, speed limits
-    /// and gyroscopic torque settings are preserved.
+    /// order, mesh tree topology and bounds, child pair order and manifolds, rigid terrain,
+    /// spring force laws, speed limits and gyroscopic torque settings are preserved.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
@@ -1109,6 +1177,7 @@ impl System {
         write_dispatch_history(&mut w, self, SINGLE_CHILD_TAG)?;
         write_dispatch_history(&mut w, self, MULTIPLE_CHILD_TAG)?;
         write_mesh_order(&mut w, self)?;
+        write_mesh_tree(&mut w, self)?;
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1197,6 +1266,7 @@ impl System {
             SINGLE_CHILD_TAG,
             MULTIPLE_CHILD_TAG,
             MESH_ORDER_TAG,
+            MESH_TREE_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1468,6 +1538,7 @@ impl System {
                     read_dispatch_history(&mut r, &mut system, tag)?
                 }
                 MESH_ORDER_TAG => read_mesh_order(&mut r, &mut system)?,
+                MESH_TREE_TAG => read_mesh_tree(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -2619,7 +2690,7 @@ mod tests {
         assert!(System::from_checkpoint(&oversized).is_none());
     }
 
-    fn mesh_order_scene() -> System {
+    fn mesh_tree_scene() -> System {
         let mut world = System {
             mesh_contact_mode: MeshContactMode::Scalar,
             joint_solver: Solver::BarzilaiBorweinContact,
@@ -2629,10 +2700,17 @@ mod tests {
         let mut plate = Body::new(1., Vec3::ZERO).unwrap();
         plate.mesh = Some(fan_mesh(1));
         plate.mesh_sweep_radius = 0.01;
-        for fixed in [true, false, true, false] {
+        for fixed in [true, false, true] {
             plate.fixed = fixed;
             world.add_body(plate.clone());
         }
+        world
+    }
+
+    fn mesh_order_scene() -> System {
+        let mut world = mesh_tree_scene();
+        let mut plate = world.body(1).unwrap().clone();
+        world.add_body(plate.clone());
         plate.fixed = true;
         plate.mesh = Some(fan_mesh(2));
         world.add_body(plate);
@@ -2702,6 +2780,92 @@ mod tests {
             record(&base, &[(6, 0)]),
             record(&base, &[(1, 6)]),
             record(&valid, &[(3, 0)]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn mesh_tree_retains_preorder_path_and_leaf_bounds_after_mesh_order() {
+        let mut world = mesh_tree_scene();
+        world.sweep.mesh_order = vec![(1, 2), (1, 0)];
+        let old = world.checkpoint().unwrap();
+        let legacy = System::from_checkpoint(&old).unwrap();
+        assert!(legacy.sweep.mesh_tree.is_none());
+        assert_eq!(legacy.checkpoint().unwrap(), old);
+
+        let leaf = |id: usize| {
+            Some((
+                id,
+                Aabb {
+                    min: Vec3::new(-1., -2., -0.25),
+                    max: Vec3::new(2. + id as f64, 2., 0.25),
+                },
+            ))
+        };
+        let nodes = vec![None, leaf(2), None, leaf(0), leaf(1)];
+        world.sweep.mesh_tree = Some(MeshTree::restore(u32::MAX, nodes.clone()).unwrap());
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(saved.len(), old.len() + 16 + 5 + 3 * (4 + 6 * 8));
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(
+            replay.sweep.mesh_tree.as_ref().unwrap().snapshot(),
+            (u32::MAX, nodes)
+        );
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        let stale = world.checkpoint().unwrap();
+        world.sweep.mesh_tree = None;
+        assert_eq!(world.checkpoint().unwrap(), stale);
+    }
+
+    #[test]
+    fn mesh_tree_requires_complete_compatible_topology_and_valid_leaves() {
+        let mut world = mesh_tree_scene();
+        let base = world.checkpoint().unwrap();
+        let record = |prefix: &[u8], tags: &[u8], ids: &[usize], max: f64| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in MESH_TREE_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(7).unwrap();
+            w.usize(0).unwrap();
+            w.usize(tags.len()).unwrap();
+            let mut leaves = ids.iter();
+            for &tag in tags {
+                w.u8(tag).unwrap();
+                if tag == 1 {
+                    w.usize(*leaves.next().unwrap()).unwrap();
+                    w.vec3(Vec3::new(-1., -1., -1.)).unwrap();
+                    w.vec3(Vec3::new(max, 2., 1.)).unwrap();
+                }
+            }
+            w.finish()
+        };
+        let tags = &[0, 0, 1, 1, 1];
+        let ids = &[1, 0, 2];
+        let valid = record(&base, tags, ids, 2.);
+        let restored = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), valid);
+        // Same body count, but the moving collider is no longer a triangle.
+        let body = world.body_mut(1).unwrap();
+        body.mesh = None;
+        body.mesh_sweep_radius = 0.;
+        let incompatible = world.checkpoint().unwrap();
+        for bytes in [
+            record(&base, &[], &[], 2.),
+            record(&base, &[0, 1, 1], ids, 2.),
+            record(&base, &[2, 0, 1, 1, 1], ids, 2.),
+            record(&base, &[0, 1, 1, 0, 1], ids, 2.),
+            record(&base, tags, &[0, 1, 1], 2.),
+            record(&base, tags, &[0, 1, 3], 2.),
+            record(&base, tags, ids, -2.),
+            record(&base, tags, ids, f64::MAX),
+            record(&incompatible, tags, ids, 2.),
+            record(&valid, tags, ids, 2.),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
         }

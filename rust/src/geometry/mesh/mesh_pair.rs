@@ -546,6 +546,17 @@ fn face_bounds(
     Some(bound)
 }
 
+impl CollisionMesh {
+    pub(crate) fn scalar_face_bounds(
+        &self,
+        frame: Frame,
+        envelope: f32,
+        sweep: f32,
+    ) -> Option<Aabb> {
+        face_bounds(self, 0, &Transform::new(frame)?, [envelope, sweep])
+    }
+}
+
 fn child_bounds(mesh: &CollisionMesh, frame: Frame, margins: [f32; 2]) -> Option<[Aabb; 2]> {
     let transform = Transform::new(frame)?;
     Some([

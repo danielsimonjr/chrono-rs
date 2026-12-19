@@ -10,6 +10,10 @@
 # --square drops a two-face plate on the same split floor.
 # --tilt rotates the two-face plate 0.08 radians around Y before release.
 # --fan drops a single triangle on four floor faces sharing a center vertex.
+# --fan-bodies gives each fan face its own fixed body.
+# --fan-bodies-reversed inserts those four bodies in reverse face order.
+# --fan-bodies-crossing and --fan-bodies-crossing-reversed use the --crossing launch
+# with those same two orders of independent fan bodies.
 # --offset-fan shifts that vertex by 1/64 m along X and swaps the last two faces.
 # --crossing starts the triangle at X=0.5 m moving across the centered fan at 1 m/s.
 # --plate-crossing sends the two-face plate across the same fan at 1 m/s.
@@ -32,6 +36,8 @@
 # and normal from floor to moving body (3), independent of insertion order.
 set -euo pipefail
 modes='seam|split-floor|split-reversed|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan'
+modes+='|fan-bodies|fan-bodies-reversed'
+modes+='|fan-bodies-crossing|fan-bodies-crossing-reversed'
 modes+='|wide-floor|wide-reversed|offset-floor|offset-reversed|raised-floor|raised-reversed'
 modes+='|edge-crossing|edge-envelope'
 modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
@@ -129,6 +135,8 @@ void xyz(const V& v) {
 
 void run(double friction, bool reverse, std::string_view mode) {
     const bool fan_plate = mode == "--double-fan" || mode == "--tilted-fan";
+    const bool crossing_fan = mode == "--fan-bodies-crossing" || mode == "--fan-bodies-crossing-reversed";
+    const bool separate_fan = crossing_fan || mode == "--fan-bodies" || mode == "--fan-bodies-reversed";
     const bool both_bare = mode == "--bare-envelope" || mode == "--bare-crossing";
     const bool bare_floor = both_bare || mode == "--bare-floor";
     const bool bare_plate = both_bare || mode == "--bare-plate";
@@ -139,7 +147,7 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool crossing_plate = fan_plate || mode == "--plate-crossing" || strip;
     const bool square = crossing_plate || mode == "--square" || mode == "--tilt";
     const bool seam = !mode.empty();
-    const bool crossing = crossing_plate || mode == "--crossing";
+    const bool crossing = crossing_plate || crossing_fan || mode == "--crossing";
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -174,7 +182,7 @@ void run(double friction, bool reverse, std::string_view mode) {
         ground->GetIndicesVertices() = {{0, 1, 2}, {1, 3, 2}};
     } else if (seam) {
         ground->GetCoordsVertices() = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}, {2, 2, 0}};
-        if (mode == "--fan" || mode == "--offset-fan" || crossing) {
+        if (separate_fan || mode == "--fan" || mode == "--offset-fan" || crossing) {
             const bool offset = mode == "--offset-fan";
             ground->GetCoordsVertices().push_back({offset ? 1.015625 : 1., 1, 0});
             auto& faces = ground->GetIndicesVertices();
@@ -202,7 +210,21 @@ void run(double friction, bool reverse, std::string_view mode) {
     const auto floor_faces = ground->GetIndicesVertices().size() + (second ? second->GetIndicesVertices().size() : 0);
     const auto max_hits = 4 * floor_faces * plate->GetIndicesVertices().size();
     const double envelope = (mode == "--edge-envelope" || mode == "--bare-envelope") ? 1. / 128. : 0.;
-    auto floor = mesh_body(material, true, ground, envelope, bare_floor ? 0. : 1. / 32.);
+    std::vector<std::shared_ptr<ChBody>> floors;
+    if (separate_fan) {
+        const auto& vertices = ground->GetCoordsVertices();
+        for (const auto& face : ground->GetIndicesVertices()) {
+            auto triangle = std::make_shared<ChTriangleMeshConnected>();
+            triangle->AddTriangle(vertices[face.x()], vertices[face.y()], vertices[face.z()]);
+            floors.push_back(mesh_body(material, true, triangle, envelope, 1. / 32.));
+        }
+        if (mode == "--fan-bodies-reversed" || mode == "--fan-bodies-crossing-reversed")
+            std::reverse(floors.begin(), floors.end());
+    } else {
+        floors.push_back(mesh_body(material, true, ground, envelope, bare_floor ? 0. : 1. / 32.));
+        if (second)
+            floors.push_back(mesh_body(material, true, second, envelope, 1. / 32.));
+    }
     auto body = mesh_body(material, false, plate, envelope, bare_plate ? 0. : 1. / 32.);
     body->SetMass(2.);
     body->SetInertiaXX({1, 1, 1});
@@ -221,9 +243,8 @@ void run(double friction, bool reverse, std::string_view mode) {
     body->SetPosDt({crossing ? 1. : 0.25, 0, 0});
     if (reverse)
         sys.AddBody(body);
-    sys.AddBody(floor);
-    if (second)
-        sys.AddBody(mesh_body(material, true, second, envelope, 1. / 32.));
+    for (const auto& floor : floors)
+        sys.AddBody(floor);
     if (!reverse)
         sys.AddBody(body);
 
@@ -271,6 +292,8 @@ int main(int argc, char** argv) {
         mode != "--wide-floor" && mode != "--wide-reversed" && mode != "--raised-floor" && mode != "--raised-reversed" &&
         mode != "--offset-floor" && mode != "--offset-reversed" && mode != "--square" && mode != "--tilt" &&
         mode != "--fan" && mode != "--offset-fan" && mode != "--crossing" && mode != "--plate-crossing" &&
+        mode != "--fan-bodies" && mode != "--fan-bodies-reversed" &&
+        mode != "--fan-bodies-crossing" && mode != "--fan-bodies-crossing-reversed" &&
         mode != "--double-fan" && mode != "--tilted-fan" && mode != "--edge-crossing" && mode != "--edge-envelope" &&
         mode != "--bare-floor" && mode != "--bare-plate" && mode != "--bare-envelope" && mode != "--bare-crossing" &&
         mode != "--parallel-crossing" && mode != "--shallow-crossing" && mode != "--micro-crossing")

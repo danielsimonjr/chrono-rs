@@ -2,9 +2,11 @@
 //! Rebuild from the validated state each step so edits to shapes, poses and masks
 //! take effect immediately. The scratch buffers retain their capacity.
 
+mod mesh_tree;
 use crate::geometry::Aabb;
 use crate::math::Vec3;
 use crate::physics::Body;
+pub(crate) use mesh_tree::MeshTree;
 
 #[derive(Clone, Debug)]
 struct Interval {
@@ -23,6 +25,8 @@ pub(crate) struct Sweep {
     pairs: Vec<(usize, usize)>,
     pub(crate) mesh_order: Vec<(usize, usize)>,
     trial_order: Vec<(usize, usize)>,
+    pub(crate) mesh_tree: Option<MeshTree>,
+    trial_tree: Option<MeshTree>,
 }
 
 impl Sweep {
@@ -39,6 +43,7 @@ impl Sweep {
         self.intervals.clear();
         self.pairs.clear();
         self.trial_order.clear();
+        self.trial_tree = None;
         let mut bounds = Aabb::default();
         let mut vertices_left = 1usize << 24;
         for (id, body) in bodies.iter().enumerate() {
@@ -121,6 +126,8 @@ impl Sweep {
                 .filter(|i| bodies[i.id].fixed && triangle(i.id))
                 .nth(1)
                 .is_some();
+        let use_tree = track && self.intervals.len() == bodies.len() && MeshTree::supports(bodies);
+        let mut fixed_pairs = 0usize;
         // Bullet's default contact threshold plus the dynamic tree proxy
         // margin. This expands the order cache only, never the physical hits.
         const PROXY_PAD: f64 = 0.004 + 0.05;
@@ -136,7 +143,7 @@ impl Sweep {
         for interval in &mut self.intervals {
             // Half the sum bounds the minimum used by the pair test.
             let mut pad = interval.scalar_pad + 0.5 * interval.breaking;
-            if track && triangle(interval.id) {
+            if track && !use_tree && triangle(interval.id) {
                 pad = pad.max(PROXY_PAD);
             }
             interval.min = project(interval.bounds.min) - pad;
@@ -153,10 +160,15 @@ impl Sweep {
                 }
                 let b = &bodies[second.id];
                 // ChCollisionModel requires each mask to admit the other family.
-                if (a.fixed && b.fixed)
-                    || a.mask & second.family_bit == 0
-                    || b.mask & first.family_bit == 0
-                {
+                if a.mask & second.family_bit == 0 || b.mask & first.family_bit == 0 {
+                    continue;
+                }
+                if a.fixed && b.fixed {
+                    // Fixed pairs occupy broadphase cache slots even though
+                    // the dispatcher never gives them a contact manifold.
+                    if use_tree && mesh_tree::intersects(first.bounds, second.bounds) {
+                        fixed_pairs = fixed_pairs.checked_add(1)?;
+                    }
                     continue;
                 }
                 // Bullet sphere contacts can include the outer boundary.
@@ -186,7 +198,12 @@ impl Sweep {
                 } else {
                     x.overlaps(y)
                 };
-                if track && a.fixed != b.fixed && triangle(first.id) && triangle(second.id) {
+                if track
+                    && !use_tree
+                    && a.fixed != b.fixed
+                    && triangle(first.id)
+                    && triangle(second.id)
+                {
                     let pad = Vec3::new(PROXY_PAD, PROXY_PAD, PROXY_PAD);
                     if overlaps || x.inflate(pad).overlaps(y.inflate(pad)) {
                         let (moving, fixed) = if a.fixed {
@@ -207,7 +224,23 @@ impl Sweep {
             }
         }
         self.pairs.sort_unstable();
-        if !proxies.is_empty() {
+        if use_tree {
+            self.trial_tree = Some(MeshTree::advance(
+                self.mesh_tree.as_ref(),
+                bodies,
+                &self.mesh_order,
+                &mut self.trial_order,
+                fixed_pairs,
+            )?);
+            // Only one moving body participates, so a fixed ID identifies
+            // the pair. Scalar rounding can admit extra sweep candidates.
+            let mut ranks = vec![usize::MAX; bodies.len()];
+            for (slot, &(_, fixed)) in self.trial_order.iter().enumerate() {
+                ranks[fixed] = slot;
+            }
+            self.pairs
+                .sort_by_key(|&(a, b)| ranks[if bodies[a].fixed { a } else { b }]);
+        } else if !proxies.is_empty() {
             self.order_mesh_pairs(&mut proxies)?;
         }
         Some(&self.pairs)
@@ -261,6 +294,7 @@ impl Sweep {
     }
 
     pub(crate) fn commit_order(&mut self) {
+        std::mem::swap(&mut self.mesh_tree, &mut self.trial_tree);
         std::mem::swap(&mut self.mesh_order, &mut self.trial_order);
     }
 

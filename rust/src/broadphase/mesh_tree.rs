@@ -1,0 +1,330 @@
+//! Incremental scalar broadphase for a moving triangle over independent
+//! fixed triangles. The sweep still decides which narrow phases to run.
+use super::{Aabb, Body, Vec3};
+
+const NONE: usize = usize::MAX;
+
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    bounds: Aabb,
+    parent: usize,
+    children: [usize; 2],
+}
+
+impl Node {
+    fn leaf(bounds: Aabb) -> Self {
+        Self {
+            bounds,
+            parent: NONE,
+            children: [NONE; 2],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MeshTree {
+    // Leaf indices are body IDs. The other n-1 slots hold branches.
+    nodes: Vec<Node>,
+    root: usize,
+    path: u32,
+    pub(crate) cleanup: usize,
+}
+
+pub(super) fn intersects(a: Aabb, b: Aabb) -> bool {
+    a.min.x <= b.max.x
+        && a.max.x >= b.min.x
+        && a.min.y <= b.max.y
+        && a.max.y >= b.min.y
+        && a.min.z <= b.max.z
+        && a.max.z >= b.min.z
+}
+
+fn contains(a: Aabb, b: Aabb) -> bool {
+    a.min.x <= b.min.x
+        && a.max.x >= b.max.x
+        && a.min.y <= b.min.y
+        && a.max.y >= b.max.y
+        && a.min.z <= b.min.z
+        && a.max.z >= b.max.z
+}
+
+fn proximity(a: Aabb, b: Aabb) -> f32 {
+    let delta =
+        |x: f64, y: f64, u: f64, v: f64| ((x as f32 + y as f32) - (u as f32 + v as f32)).abs();
+    delta(a.min.x, a.max.x, b.min.x, b.max.x)
+        + delta(a.min.y, a.max.y, b.min.y, b.max.y)
+        + delta(a.min.z, a.max.z, b.min.z, b.max.z)
+}
+
+fn expand(bounds: Aabb) -> Aabb {
+    // Chrono disables the extra contact-threshold padding in updateSingleAabb.
+    let pad = |v: Vec3, d: f32| {
+        Vec3::new(
+            f64::from(v.x as f32 + d),
+            f64::from(v.y as f32 + d),
+            f64::from(v.z as f32 + d),
+        )
+    };
+    Aabb {
+        min: pad(bounds.min, -0.05),
+        max: pad(bounds.max, 0.05),
+    }
+}
+
+impl MeshTree {
+    pub(super) fn supports(bodies: &[Body]) -> bool {
+        bodies.len() >= 3
+            && bodies.iter().filter(|b| !b.fixed).count() == 1
+            && bodies
+                .iter()
+                .all(|b| b.mask != 0 && b.mesh.as_ref().is_some_and(|m| m.faces().len() == 1))
+    }
+
+    pub(crate) fn compatible(&self, bodies: &[Body]) -> bool {
+        self.nodes.len() + 1 == 2 * bodies.len() && Self::supports(bodies)
+    }
+
+    fn branch(&self, i: usize) -> bool {
+        i > self.nodes.len() / 2
+    }
+
+    fn replace(&mut self, parent: usize, old: usize, new: usize) {
+        if parent == NONE {
+            self.root = new;
+        } else {
+            let side = usize::from(self.nodes[parent].children[1] == old);
+            self.nodes[parent].children[side] = new;
+        }
+        self.nodes[new].parent = parent;
+    }
+
+    fn refit(&mut self, mut i: usize) {
+        while i != NONE {
+            let [a, b] = self.nodes[i].children;
+            self.nodes[i].bounds = self.nodes[a].bounds.union(self.nodes[b].bounds);
+            i = self.nodes[i].parent;
+        }
+    }
+
+    fn insert(&mut self, leaf: usize, slot: usize, budget: &mut usize) -> Option<()> {
+        let mut i = self.root;
+        let bounds = self.nodes[leaf].bounds;
+        while self.branch(i) {
+            *budget = budget.checked_sub(1)?;
+            let [a, b] = self.nodes[i].children;
+            i = if proximity(bounds, self.nodes[a].bounds) < proximity(bounds, self.nodes[b].bounds)
+            {
+                a
+            } else {
+                b
+            };
+        }
+        self.replace(self.nodes[i].parent, i, slot);
+        self.nodes[slot].children = [i, leaf];
+        self.nodes[i].parent = slot;
+        self.nodes[leaf].parent = slot;
+        self.refit(slot);
+        Some(())
+    }
+
+    fn reinsert(&mut self, leaf: usize, budget: &mut usize) -> Option<()> {
+        let parent = self.nodes[leaf].parent;
+        let [a, b] = self.nodes[parent].children;
+        let sibling = if a == leaf { b } else { a };
+        let grand = self.nodes[parent].parent;
+        self.replace(grand, parent, sibling);
+        self.refit(grand);
+        self.insert(leaf, parent, budget)
+    }
+
+    // cbtDbvt::optimizeIncremental follows consecutive bits of a path
+    // counter, even on steps where no proxy has moved outside its bounds.
+    fn optimize(&mut self, budget: &mut usize) -> Option<()> {
+        let mut i = self.root;
+        let mut bits = self.path;
+        while self.branch(i) {
+            i = self.nodes[i].children[(bits & 1) as usize];
+            bits = bits.rotate_right(1);
+        }
+        self.path = self.path.wrapping_add(1);
+        self.reinsert(i, budget)
+    }
+
+    pub(super) fn advance(
+        prior: Option<&Self>,
+        bodies: &[Body],
+        previous: &[(usize, usize)],
+        order: &mut Vec<(usize, usize)>,
+        fixed_pairs: usize,
+    ) -> Option<Self> {
+        let n = bodies.len();
+        let moving = bodies.iter().position(|b| !b.fixed)?;
+        let bounds = |b: &Body| {
+            b.mesh.as_ref()?.scalar_face_bounds(
+                b.collision_frame(),
+                b.collision_envelope as f32,
+                b.mesh_sweep_radius as f32,
+            )
+        };
+        let mut budget = 1usize << 24;
+        let mut tree = if let Some(old) = prior.filter(|t| t.compatible(bodies)) {
+            old.clone()
+        } else {
+            let mut nodes = vec![Node::leaf(Aabb::default()); 2 * n - 1];
+            for (slot, body) in nodes.iter_mut().zip(bodies) {
+                slot.bounds = bounds(body)?;
+            }
+            let mut tree = Self {
+                nodes,
+                root: 0,
+                path: 0,
+                cleanup: 0,
+            };
+            for leaf in 1..n {
+                tree.insert(leaf, n + leaf - 1, &mut budget)?;
+            }
+            tree
+        };
+        let mut changed = false;
+        for (id, b) in bodies.iter().enumerate() {
+            let new = bounds(b)?;
+            let old = tree.nodes[id].bounds;
+            if !contains(old, new) {
+                changed = true;
+                tree.nodes[id].bounds = if intersects(old, new) {
+                    expand(new)
+                } else {
+                    new
+                };
+                tree.reinsert(id, &mut budget)?;
+            }
+        }
+        let region = tree.nodes[moving].bounds;
+        let mut stack = vec![tree.root];
+        let mut present = vec![false; n];
+        let mut found = Vec::new();
+        while let Some(i) = stack.pop() {
+            let node = tree.nodes[i];
+            if !intersects(region, node.bounds) {
+                continue;
+            }
+            if tree.branch(i) {
+                stack.extend(node.children);
+            } else if i != moving
+                && bodies[i].mask & (1 << bodies[moving].family) != 0
+                && bodies[moving].mask & (1 << bodies[i].family) != 0
+            {
+                present[i] = true;
+                found.push(i);
+            }
+        }
+        order.extend(
+            previous
+                .iter()
+                .copied()
+                .filter(|&(m, f)| m == moving && f < n),
+        );
+        let mut cached = vec![false; n];
+        for &(_, id) in order.iter() {
+            cached[id] = true;
+        }
+        order.extend(
+            found
+                .iter()
+                .filter(|&&id| !cached[id])
+                .map(|&id| (moving, id)),
+        );
+        if changed {
+            // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
+            // cache on updates. A separated pair retains its slot until the
+            // cursor reaches it. Skip runs of fixed pairs in constant time.
+            let mut size = fixed_pairs.checked_add(order.len())?;
+            let mut count = size.min((found.len() + 1).max(size / 10));
+            let mut i = 0;
+            while i < count {
+                let slot = (tree.cleanup + i) % size;
+                if slot < fixed_pairs {
+                    i = count.min(i + fixed_pairs - slot);
+                } else if present[order[slot - fixed_pairs].1] {
+                    i += 1;
+                } else {
+                    order.swap_remove(slot - fixed_pairs);
+                    size -= 1;
+                    count -= 1;
+                }
+            }
+            tree.cleanup = if size == 0 {
+                0
+            } else {
+                (tree.cleanup + count) % size
+            };
+        }
+        tree.optimize(&mut budget)?;
+        Some(tree)
+    }
+}
+
+type Snapshot = Vec<Option<(usize, Aabb)>>;
+
+impl MeshTree {
+    pub(crate) fn snapshot(&self) -> (u32, Snapshot) {
+        let mut stack = vec![self.root];
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        while let Some(i) = stack.pop() {
+            if self.branch(i) {
+                nodes.push(None);
+                stack.extend(self.nodes[i].children.into_iter().rev());
+            } else {
+                nodes.push(Some((i, self.nodes[i].bounds)));
+            }
+        }
+        (self.path, nodes)
+    }
+
+    pub(crate) fn restore(path: u32, entries: Snapshot) -> Option<Self> {
+        // Reverse preorder makes both children available before a branch.
+        // Avoid recursion even for a malformed or skewed tree.
+        let n = entries.len() / 2 + 1;
+        if n < 3 || entries.len() != 2 * n - 1 {
+            return None;
+        }
+        let mut nodes = vec![Node::leaf(Aabb::default()); n];
+        let mut stack = Vec::<usize>::new();
+        for entry in entries.into_iter().rev() {
+            if let Some((id, bounds)) = entry {
+                if id >= n
+                    || !nodes[id].bounds.is_inverted()
+                    || bounds.is_inverted()
+                    || [bounds.min, bounds.max]
+                        .iter()
+                        .any(|p| [p.x, p.y, p.z].iter().any(|v| !(*v as f32).is_finite()))
+                {
+                    return None;
+                }
+                nodes[id].bounds = bounds;
+                stack.push(id);
+            } else {
+                let a = stack.pop()?;
+                let b = stack.pop()?;
+                let parent = nodes.len();
+                nodes[a].parent = parent;
+                nodes[b].parent = parent;
+                nodes.push(Node {
+                    bounds: nodes[a].bounds.union(nodes[b].bounds),
+                    parent: NONE,
+                    children: [a, b],
+                });
+                stack.push(parent);
+            }
+        }
+        if stack.len() != 1 || nodes.len() != 2 * n - 1 {
+            return None;
+        }
+        Some(Self {
+            nodes,
+            root: stack[0],
+            path,
+            cleanup: 0,
+        })
+    }
+}

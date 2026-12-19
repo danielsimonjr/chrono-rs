@@ -34,6 +34,7 @@ enum Scene {
     Seam,
     SplitFloor { upper: Upper, reversed: bool },
     Fan,
+    FanBodies { crossing: bool, reversed: bool },
     OffsetFan,
     Crossing,
     PlateCrossing,
@@ -89,7 +90,11 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     let double_fan = matches!(scene, Scene::DoubleFan | Scene::TiltedFan);
     let edge_crossing = scene.edge_parameters().is_some();
     let plate_crossing = double_fan || edge_crossing || scene == Scene::PlateCrossing;
-    let crossing = plate_crossing || scene == Scene::Crossing;
+    let crossing = plate_crossing
+        || matches!(
+            scene,
+            Scene::Crossing | Scene::FanBodies { crossing: true, .. }
+        );
     let mut world = System::new(-9.81 * Vec3::Z);
     world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::BarzilaiBorweinContact;
@@ -115,7 +120,12 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             vec![[0, 1, 2], [1, 3, 2]],
             true,
         )
-    } else if crossing || matches!(scene, Scene::Fan | Scene::OffsetFan) {
+    } else if crossing
+        || matches!(
+            scene,
+            Scene::Fan | Scene::OffsetFan | Scene::FanBodies { .. }
+        )
+    {
         let (x, y) = (2. * Vec3::X, 2. * Vec3::Y);
         let mut center = Vec3::new(1., 1., 0.);
         let mut faces = vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
@@ -186,7 +196,23 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         moving.collision_envelope = envelope;
     }
     // The selected floor order stays fixed when the moving body changes sides.
-    let mut floors = vec![floor];
+    let mut floors = if let Scene::FanBodies { reversed, .. } = scene {
+        let mesh = floor.mesh.as_ref().unwrap();
+        let mut bodies: Vec<_> = mesh
+            .faces()
+            .iter()
+            .map(|face| {
+                let points = face.map(|i| mesh.vertices()[i]);
+                mesh_body(points.to_vec(), vec![[0, 1, 2]], true)
+            })
+            .collect();
+        if reversed {
+            bodies.reverse();
+        }
+        bodies
+    } else {
+        vec![floor]
+    };
     if let Scene::SplitFloor { upper, reversed } = scene {
         let z = if upper == Upper::Raised { 1. / 64. } else { 0. };
         let corner = match upper {
@@ -215,15 +241,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     };
     let mut touched = false;
     for step in 0..256 {
-        if step == 248
-            && matches!(
-                scene,
-                Scene::SplitFloor {
-                    upper: Upper::Offset,
-                    ..
-                }
-            )
-        {
+        let restart = match scene {
+            Scene::FanBodies { crossing, .. } => {
+                step == 100 || step == if crossing { 12 } else { 24 }
+            }
+            Scene::SplitFloor {
+                upper: Upper::Offset,
+                ..
+            } => step == 248,
+            _ => false,
+        };
+        if restart {
             world = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
         }
         let hits = world.contacts().unwrap().to_vec();
@@ -278,6 +306,20 @@ fn main() -> std::io::Result<()> {
         [] => Scene::Single,
         [mode] if mode == "--seam" => Scene::Seam,
         [mode] if mode == "--fan" => Scene::Fan,
+        [mode]
+            if matches!(
+                mode.as_str(),
+                "--fan-bodies"
+                    | "--fan-bodies-reversed"
+                    | "--fan-bodies-crossing"
+                    | "--fan-bodies-crossing-reversed"
+            ) =>
+        {
+            Scene::FanBodies {
+                crossing: mode.contains("-crossing"),
+                reversed: mode.ends_with("-reversed"),
+            }
+        }
         [mode] if mode == "--offset-fan" => Scene::OffsetFan,
         [mode] if mode == "--crossing" => Scene::Crossing,
         [mode] if mode == "--plate-crossing" => Scene::PlateCrossing,

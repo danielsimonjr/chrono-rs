@@ -38,7 +38,19 @@ def square_order(rows, step, centers=False):
 
 
 def compare(folder, mode):
-    if mode in ("wide-floor", "wide-reversed", "offset-floor", "offset-reversed"):
+    if mode == "fan-bodies":
+        max_hits = 16
+        expected = [(156, 1423, 65), (158, 1423, 74), (161, 1414, 84), (169, 1436, 83)]
+    elif mode == "fan-bodies-reversed":
+        max_hits = 16
+        expected = [(158, 1478, 68), (154, 1517, 75), (161, 1457, 84), (166, 1454, 84)]
+    elif mode == "fan-bodies-crossing":
+        max_hits = 16
+        expected = [(157, 944, 42), (152, 936, 49), (164, 351, 46), (156, 317, 39)]
+    elif mode == "fan-bodies-crossing-reversed":
+        max_hits = 16
+        expected = [(162, 977, 40), (157, 967, 44), (164, 351, 46), (156, 317, 39)]
+    elif mode in ("wide-floor", "wide-reversed", "offset-floor", "offset-reversed"):
         max_hits = 8
         expected = [(158, 720, 38), (155, 744, 44), (164, 722, 82), (162, 702, 73)]
     elif mode in ("raised-floor", "raised-reversed"):
@@ -134,7 +146,21 @@ def compare(folder, mode):
                 assert abs(row[5] - z) < 1e-12, (scene, n, "free fall")
             continue
         assert active[0][2] == impact, (scene, "first contact")
-        if mode in ("raised-floor", "raised-reversed"):
+        if mode in ("fan-bodies", "fan-bodies-reversed"):
+            first = active[0]
+            assert first[16] == 15
+            centers = [i for i, xy in enumerate(zip(first[19::10], first[20::10])) if xy == (1, 1)]
+            slots = ([0, 3, 7, 11], [0, 4, 8, 12]) if mode == "fan-bodies" else ([0, 4, 8, 12], [1, 5, 8, 12])
+            assert centers == slots[scene % 2], (scene, "independent center witnesses")
+        elif mode in ("fan-bodies-crossing", "fan-bodies-crossing-reversed"):
+            assert active[0][16] == 3
+            if scene < 2:
+                # The left and lower corner hits distinguish the three
+                # reporting bodies even where their edge contacts coincide.
+                xs = rows[64][19::10]
+                slots = [(0, 4), (4, 1)] if mode == "fan-bodies-crossing" else [(4, 0)] * 2
+                assert len(xs) == 8 and (xs.index(0.5), xs.index(1.0)) == slots[scene]
+        elif mode in ("raised-floor", "raised-reversed"):
             assert active[0][21::10] == [3 / 64] * 4
             # The upper triangle makes contact first. When the lower
             # triangle joins, its witnesses follow those on the upper one.
@@ -313,6 +339,10 @@ if __name__ == "__main__":
         ("plate-crossing", "check a two-triangle plate moving across the centered fan at 1 m/s"),
         ("double-fan", "check a four-triangle plate moving across the centered fan at 1 m/s"),
         ("tilted-fan", "check the four-triangle plate tilted about both X and Y"),
+        ("fan-bodies", "use four independent triangle bodies for the fan"),
+        ("fan-bodies-reversed", "insert the four fan bodies in reverse"),
+        ("fan-bodies-crossing", "cross the independent fan at 1 m/s"),
+        ("fan-bodies-crossing-reversed", "cross the independent fan inserted in reverse"),
         ("wide-floor", "widen the upper triangle of the independent floor"),
         ("wide-reversed", "insert the wider upper triangle first"),
         ("raised-floor", "raise the upper triangle by 1/64 m"),
