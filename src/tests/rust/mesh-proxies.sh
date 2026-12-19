@@ -5,10 +5,36 @@ set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
 out=$(realpath "$2")
-root=$(git rev-parse --show-toplevel)
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+if [[ ! -r "$eigen/Eigen/Core" ]]; then
+    for inc in /usr/include/eigen3 /usr/local/include/eigen3; do
+        if [[ -r "$inc/Eigen/Core" ]]; then eigen=$inc; break; fi
+    done
+fi
+if [[ ! -r "$eigen/Eigen/Core" ]]; then
+    echo "Set EIGEN3_INCLUDE_DIR to the Eigen include directory used by Chrono_core" >&2
+    exit 1
+fi
 cat > "$out/mesh-proxies.cpp" <<'CPP'
 #include "BulletCollision/BroadphaseCollision/cbtDbvtBroadphase.h"
+#include "chrono/collision/ChCollisionShapeTriangleMesh.h"
+#include "chrono/collision/bullet/ChCollisionSystemBullet.h"
+#include "chrono/geometry/ChTriangleMeshConnected.h"
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChContactMaterialNSC.h"
+#include "chrono/physics/ChSystemNSC.h"
 #include <iostream>
+
+void report(cbtBroadphaseInterface& tree, const char* label) {
+    auto& pairs = tree.getOverlappingPairCache()->getOverlappingPairArray();
+    std::cout << label;
+    for (int i = 0; i < pairs.size(); ++i)
+        std::cout << " " << pairs[i].m_pProxy0->getUid() - 1 << "," << pairs[i].m_pProxy1->getUid() - 1;
+    std::cout << "\n";
+}
 
 void probe(bool reposition) {
     cbtDbvtBroadphase tree;
@@ -26,24 +52,57 @@ void probe(bool reposition) {
         tree.setAabb(leaves[2], {-radius, -radius, z - radius}, {1 + radius, 1 + radius, z + radius}, nullptr);
         tree.calculateOverlappingPairs(nullptr);
     }
-    auto& pairs = tree.getOverlappingPairCache()->getOverlappingPairArray();
-    std::cout << (reposition ? "reposition" : "initial");
-    for (int i = 0; i < pairs.size(); ++i)
-        std::cout << " " << pairs[i].m_pProxy0->getUid() - 1 << "," << pairs[i].m_pProxy1->getUid() - 1;
-    std::cout << "\n";
+    report(tree, reposition ? "reposition" : "initial");
     for (auto leaf : leaves)
         tree.destroyProxy(leaf, nullptr);
+}
+
+// Keep the same world across queries. The raw cache includes fixed pair
+// (1,2), and incremental cleanup retains (0,2) during the separated step.
+void teleport() {
+    using namespace chrono;
+    ChSystemNSC sys;
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    auto material = std::make_shared<ChContactMaterialNSC>();
+    std::shared_ptr<ChBody> mover;
+    for (int id = 0; id < 3; ++id) {
+        auto body = std::make_shared<ChBody>();
+        auto mesh = std::make_shared<ChTriangleMeshConnected>();
+        mesh->AddTriangle({0, 0, 0}, {1, 0, 0}, {0, 1, 0});
+        const bool fixed = id != 0;
+        body->SetFixed(fixed);
+        body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, fixed, false, 1. / 32));
+        body->GetCollisionModel()->SetEnvelope(0);
+        body->EnableCollision(true);
+        sys.AddBody(body);
+        if (!fixed)
+            mover = body;
+    }
+    auto bullet = std::static_pointer_cast<ChCollisionSystemBullet>(sys.GetCollisionSystem());
+    auto sample = [&](const char* label, double z) {
+        mover->SetPos({0, 0, z});
+        sys.ComputeCollisions();
+        report(*bullet->GetBulletCollisionWorld()->getBroadphase(), label);
+    };
+    sample("coincident", 0);
+    sample("away", 2);
+    sample("returned", 0);
 }
 
 int main() {
     probe(false);
     probe(true);
+    teleport();
 }
 CPP
-"${CXX:-c++}" -std=c++17 -DNDEBUG -I"$root/src" -I"$build" -I"$root/src/chrono/collision/bullet" \
+"${CXX:-$compiler}" -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -isystem "$eigen" \
+    -I"$root/src" -I"$build" -I"$root/src/chrono/collision/bullet" \
     "$out/mesh-proxies.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/mesh-proxies"
 "$out/mesh-proxies" | tee "$out/pairs.txt"
 diff -u - "$out/pairs.txt" <<'EXPECTED'
 initial 0,1 1,2 0,2
 reposition 0,2 1,2
+coincident 0,1 1,2 0,2
+away 0,2 1,2
+returned 0,2 1,2 0,1
 EXPECTED

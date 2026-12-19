@@ -28,6 +28,9 @@ pub(crate) struct MeshTree {
     root: usize,
     path: u32,
     pub(crate) cleanup: usize,
+    // Global cache index and ordered IDs. Fixed pairs participate in
+    // cleanup but never enter the solver or manifold dispatcher.
+    pub(crate) fixed_slots: Vec<(usize, usize, usize)>,
 }
 
 pub(super) fn intersects(a: Aabb, b: Aabb) -> bool {
@@ -162,12 +165,43 @@ impl MeshTree {
         a.mask & (1 << b.family) != 0 && b.mask & (1 << a.family) != 0
     }
 
+    pub(crate) const MAX_FIXED_SLOTS: usize = 1 << 20;
+
+    // Merge the two checkpoint streams before filtering changes to fixed
+    // status. A removed moving pair also shifts every later fixed slot.
+    fn retained_pairs<'a>(
+        &'a self,
+        bodies: &'a [Body],
+        previous: &'a [(usize, usize)],
+    ) -> impl Iterator<Item = (usize, usize)> + 'a {
+        let mut fixed = self.fixed_slots.iter().peekable();
+        let mut moving = previous.iter().copied();
+        (0..previous.len() + self.fixed_slots.len()).filter_map(move |slot| {
+            if let Some(&(_, a, b)) = fixed.next_if(|entry| entry.0 == slot) {
+                return (bodies[a].fixed && bodies[b].fixed).then_some((a, b));
+            }
+            let (m, f) = moving.next()?;
+            (m < bodies.len() && f < bodies.len() && !bodies[m].fixed && (bodies[f].fixed || m > f))
+                .then_some((m, f))
+        })
+    }
+
+    pub(crate) fn retained_fixed_slots(
+        &self,
+        bodies: &[Body],
+        previous: &[(usize, usize)],
+    ) -> Vec<(usize, usize, usize)> {
+        self.retained_pairs(bodies, previous)
+            .enumerate()
+            .filter_map(|(slot, (a, b))| bodies[a].fixed.then_some((slot, a, b)))
+            .collect()
+    }
+
     pub(super) fn advance(
         prior: Option<&Self>,
         bodies: &[Body],
         previous: &[(usize, usize)],
         order: &mut Vec<(usize, usize)>,
-        fixed_pairs: usize,
     ) -> Option<Self> {
         let n = bodies.len();
         let mut budget = 1usize << 24;
@@ -181,20 +215,16 @@ impl MeshTree {
             root: 0,
             path: 0,
             cleanup: 0,
+            fixed_slots: Vec::new(),
         });
-        order.extend(
-            previous
-                .iter()
-                .copied()
-                .filter(|&(m, f)| m < n && f < n && !bodies[m].fixed && (bodies[f].fixed || m > f)),
-        );
+        order.extend(tree.retained_pairs(bodies, previous));
+        let mut fixed_count = order.iter().filter(|pair| bodies[pair.0].fixed).count();
         let mut callbacks = 1;
         let mut stack = Vec::new();
         // Each moving pair may be discovered from either leaf. Index
         // existing pairs once instead of scanning every slot per mover.
         let mut cached: std::collections::BTreeSet<_> = order.iter().copied().collect();
         let mut changed = false;
-        let mut has_mover = false;
         for (id, b) in bodies.iter().enumerate() {
             let new = Self::bounds(b)?;
             // createProxy queries the tree immediately after insertion.
@@ -216,10 +246,9 @@ impl MeshTree {
                 };
                 tree.reinsert(id, &mut budget)?;
             }
-            has_mover |= !b.fixed;
             // A fixed body may be repositioned between steps. Query its
             // updated proxy even if earlier movers have already run.
-            if b.fixed && !moved && (prior.is_some() || !has_mover) {
+            if b.fixed && !moved && prior.is_some() {
                 continue;
             }
             // Query before updating the next mover. Its reinsertion
@@ -236,15 +265,23 @@ impl MeshTree {
                     stack.extend(node.children);
                 } else if i != id {
                     callbacks += usize::from(moved);
-                    if !(b.fixed && bodies[i].fixed) && Self::allowed(b, &bodies[i]) {
+                    if Self::allowed(b, &bodies[i]) {
                         // Moving/fixed keys put the mover first. When both
                         // move, use the same descending IDs as the sweep.
-                        let pair = if !b.fixed && (bodies[i].fixed || id > i) {
+                        let pair = if b.fixed && bodies[i].fixed {
+                            (id.min(i), id.max(i))
+                        } else if !b.fixed && (bodies[i].fixed || id > i) {
                             (id, i)
                         } else {
                             (i, id)
                         };
                         if cached.insert(pair) {
+                            if bodies[pair.0].fixed {
+                                fixed_count += 1;
+                                if fixed_count > Self::MAX_FIXED_SLOTS {
+                                    return None;
+                                }
+                            }
                             order.push(pair);
                         }
                     }
@@ -258,18 +295,17 @@ impl MeshTree {
         if changed {
             // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
             // cache on updates. A separated pair retains its slot until the
-            // cursor reaches it. Skip runs of fixed pairs in constant time.
-            let mut size = fixed_pairs.checked_add(order.len())?;
+            // cursor reaches it. The last slot fills each vacancy, even
+            // when one of those slots belongs to a fixed pair.
+            let mut size = order.len();
             let mut count = size.min(callbacks.max(size / 10));
             let mut i = 0;
             while i < count {
-                let slot = (tree.cleanup + i) % size;
-                if slot < fixed_pairs {
-                    i = count.min(i + fixed_pairs - slot);
-                } else if present(order[slot - fixed_pairs]) {
+                let slot = (tree.cleanup % size + i) % size;
+                if present(order[slot]) {
                     i += 1;
                 } else {
-                    order.swap_remove(slot - fixed_pairs);
+                    order.swap_remove(slot);
                     size -= 1;
                     count -= 1;
                 }
@@ -277,9 +313,19 @@ impl MeshTree {
             tree.cleanup = if size == 0 {
                 0
             } else {
-                (tree.cleanup + count) % size
+                (tree.cleanup % size + count) % size
             };
         }
+        tree.fixed_slots.clear();
+        let mut index = 0;
+        order.retain(|&(a, b)| {
+            let fixed = bodies[a].fixed;
+            if fixed {
+                tree.fixed_slots.push((index, a, b));
+            }
+            index += 1;
+            !fixed
+        });
         tree.optimize(&mut budget)?;
         Some(tree)
     }
@@ -346,6 +392,7 @@ impl MeshTree {
             root: stack[0],
             path,
             cleanup: 0,
+            fixed_slots: Vec::new(),
         })
     }
 }
@@ -367,11 +414,34 @@ mod tests {
     }
 
     #[test]
+    fn fixed_pair_keeps_its_slot_while_the_mover_leaves_and_returns() {
+        let mut bodies = triangles([0.; 3]);
+        bodies[1].fixed = true;
+        bodies[2].fixed = true;
+        let mut prior = None;
+        let mut previous = Vec::new();
+        // mesh-proxies.sh records all three stages in the Bullet cache.
+        for (z, expected) in [
+            (0., &[(0, 1), (0, 2)][..]),
+            (2., &[(0, 2)][..]),
+            (0., &[(0, 2), (0, 1)][..]),
+        ] {
+            bodies[0].position = Vec3::Z * z;
+            let mut order = Vec::new();
+            let tree = MeshTree::advance(prior.as_ref(), &bodies, &previous, &mut order).unwrap();
+            assert_eq!(order, expected);
+            assert_eq!(tree.fixed_slots, [(1, 1, 2)]);
+            prior = Some(tree);
+            previous = order;
+        }
+    }
+
+    #[test]
     fn moved_fixed_proxy_queries_earlier_movers_on_the_same_step() {
         let mut bodies = triangles([0., 3. / 32., 2.]);
         bodies[2].fixed = true;
         let mut previous = Vec::new();
-        let tree = MeshTree::advance(None, &bodies, &[], &mut previous, 0).unwrap();
+        let tree = MeshTree::advance(None, &bodies, &[], &mut previous).unwrap();
         assert!(previous.is_empty());
 
         // Both movers are queried before the last leaf changes position.
@@ -380,7 +450,7 @@ mod tests {
         // visits 0 first. Both keys keep the moving body first.
         bodies[2].position = Vec3::Z * (3. / 64.);
         let mut order = Vec::new();
-        MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, 0).unwrap();
+        MeshTree::advance(Some(&tree), &bodies, &previous, &mut order).unwrap();
         assert_eq!(order, [(0, 2), (1, 2)]);
     }
 
@@ -393,13 +463,13 @@ mod tests {
         // LIFO traversal visits 2 (self), 1, 0. Sorting by the larger ID
         // after querying all movers would put (2, 0) before (2, 1).
         let mut order = Vec::new();
-        MeshTree::advance(None, &bodies, &[], &mut order, 0).unwrap();
+        MeshTree::advance(None, &bodies, &[], &mut order).unwrap();
         assert_eq!(order, [(1, 0), (2, 1), (2, 0)]);
 
         // A newly inserted fixed proxy also queries earlier movers.
         bodies[2].fixed = true;
         order.clear();
-        MeshTree::advance(None, &bodies, &[], &mut order, 0).unwrap();
+        MeshTree::advance(None, &bodies, &[], &mut order).unwrap();
         assert_eq!(order, [(1, 0), (1, 2), (0, 2)]);
     }
 }

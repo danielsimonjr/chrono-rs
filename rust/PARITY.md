@@ -499,7 +499,27 @@ both pairs immediately. The Wasm test repositions the body through
 `setReferenceToWorld` and restores the resulting `MP01` checkpoint.
 Run `bash src/tests/rust/mesh-proxies.sh BUILD OUT` with a shared
 single-precision Chrono build to verify both pair sequences directly.
-These probes check broadphase order only.
+The same script uses `ChSystemNSC::ComputeCollisions` to check a
+moving triangle and two fixed triangles, all initially coincident.
+Moving the first body away triggers partial cleanup. The fixed pair
+occupies slot 1 throughout, even though it contributes no solver rows.
+
+| Mover height (m) | C++ cache in slot order | Moving pairs in Rust and Wasm |
+| --- | --- | --- |
+| 0 | 0–1, 1–2, 0–2 | 0–1, 0–2 |
+| 2 | 0–2, 1–2 | 0–2 |
+| 0 | 0–2, 1–2, 0–1 | 0–2, 0–1 |
+
+The native test `fixed_pair_keeps_its_slot_while_the_mover_leaves_and_returns`
+checks both streams. The Wasm test restores between transitions.
+These probes check broadphase order only. A retained pair can be
+separated and report no contacts.
+
+With fixed pairs in the cache, `MT02` extends the `MT01` tree data
+with the count and each fixed pair’s global slot and two body IDs.
+Fixed pairs are limited to 1,048,576 cached entries and also consume
+the tree traversal budget. Older `MT01` checkpoints remain readable.
+They cannot reconstruct historical fixed slots that were never saved.
 
 Mixed primitive and mesh scenes use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.

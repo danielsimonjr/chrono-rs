@@ -134,7 +134,6 @@ impl Sweep {
                 .is_some();
         let use_tree =
             scalar && bullet && self.intervals.len() == bodies.len() && MeshTree::supports(bodies);
-        let mut fixed_pairs = 0usize;
         // Bullet's default contact threshold plus the dynamic tree proxy
         // margin. This expands the order cache only, never the physical hits.
         const PROXY_PAD: f64 = 0.004 + 0.05;
@@ -171,11 +170,6 @@ impl Sweep {
                     continue;
                 }
                 if a.fixed && b.fixed {
-                    // Fixed pairs occupy broadphase cache slots even though
-                    // the dispatcher never gives them a contact manifold.
-                    if use_tree && mesh_tree::intersects(first.bounds, second.bounds) {
-                        fixed_pairs = fixed_pairs.checked_add(1)?;
-                    }
                     continue;
                 }
                 // Bullet sphere contacts can include the outer boundary.
@@ -237,7 +231,6 @@ impl Sweep {
                 bodies,
                 &self.mesh_order,
                 &mut self.trial_order,
-                fixed_pairs,
             )?);
             let ranks: std::collections::BTreeMap<_, _> = self
                 .trial_order
