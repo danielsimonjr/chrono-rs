@@ -147,6 +147,11 @@ function vehicleRotation(rotation) {
     return q;
 }
 
+function antirollHandles(data) {
+    if (data[0] < 0) return null;
+    return { arms: data.slice(0, 2), hinges: data.slice(2, 4), droplinks: data.slice(4) };
+}
+
 function chassisHandles(data) {
     const frame = i => ({ position: data.slice(i, i + 3), rotation: data.slice(i + 3, i + 7) });
     return { body: data[0], reference: frame(1), driver: data[8] ? frame(9) : null,
@@ -218,17 +223,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const query = (i, kind, v = [0, 0, 0]) =>
         Array.from(geometryResult(wasm, wasm.body_query(id(i), kind, ...vector(v))));
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
-    function installSteering(chassis, json, location, rotation, pitman) {
+    function installSteering(chassis, json, location, rotation, kind) {
         id(chassis);
         const point = vector(location);
-        check(rotation?.length === 4);
-        const q = Array.from(rotation);
-        check(q.length === 4 && q.every(Number.isFinite));
+        const q = vehicleRotation(rotation);
         writeText(wasm, json);
-        const install = pitman ? wasm.pitman_arm_add : wasm.steering_add;
+        const [install, length, bodies] = {
+            rack: [wasm.steering_add, 3, 1],
+            pitman: [wasm.pitman_arm_add, 6, 2],
+            rotary: [wasm.rotary_arm_add, 6, 1],
+        }[kind];
         const size = install(chassis, ...point, ...q);
-        check(size === (pitman ? 6 : 3));
-        counts.bodies += pitman ? 2 : 1;
+        check(size === length);
+        counts.bodies += bodies;
         return geometryResult(wasm, size);
     }
     const reset = (g = [0, 0, 0]) => {
@@ -472,6 +479,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
             return wasm.joint_count() - 1;
         },
+        // Supports and droplinks are left/right. The hinges attach to the chassis and center.
+        addAntirollBar(chassis, supports, json, location = [0, 0, 0]) {
+            id(chassis);
+            check(supports?.length === 2);
+            const left = id(supports[0]), right = id(supports[1]);
+            const point = vector(location);
+            writeText(wasm, json);
+            const size = wasm.antiroll_add(chassis, left, right, ...point);
+            check(size === 6);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies += 2;
+            return antirollHandles(data);
+        },
         // Attach a BrakeSimple or TrackBrakeSimple to an existing revolute joint.
         addSimpleBrake(hub, jsonText, canLock = false) {
             index(hub, wasm.joint_count());
@@ -518,16 +538,21 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Chassis-local mounting frame. The rack translates along its local Y axis.
         addSteering(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
-            return rackHandles(installSteering(chassis, json, location, rotation, false));
+            return rackHandles(installSteering(chassis, json, location, rotation, "rack"));
         },
         addPitmanArm(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
-            return pitmanHandles(installSteering(chassis, json, location, rotation, true));
+            return pitmanHandles(installSteering(chassis, json, location, rotation, "pitman"));
+        },
+        // Body-local draglink point on the rotary arm.
+        addRotaryArm(chassis, json, location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
+            const [link, hinge, actuator, ...draglink] = installSteering(chassis, json, location, rotation, "rotary");
+            return { link, hinge, actuator, draglink };
         },
         setSteering(actuator, input) {
             check(Number.isFinite(input) && input >= -1 && input <= 1);
             check(wasm.steering_set(index(actuator, wasm.joint_count()), input));
         },
-        // Travel in metres for racks and angle in radians for Pitman arms.
+        // Travel in metres for racks and angle in radians for Pitman and rotary arms.
         steeringState(actuator) {
             const size = wasm.steering_read(index(actuator, wasm.joint_count()));
             check(size === 4);
@@ -1942,6 +1967,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const [tube, pin, track] = data.slice(8);
             return { ...axle, tube: tube < 0 ? null : tube, pin: pin < 0 ? null : pin, track };
         }
+        if (data.length === 17) {
+            return { ...axle, arms: data.slice(8, 10), hinges: data.slice(10, 12),
+                springs: data.slice(12, 14), shocks: data.slice(14, 16), track: data[16] };
+        }
+        if (data.length === 29) {
+            // Ball joints on each side connect the arm to chassis, upper link and lower link.
+            return { ...axle, arms: data.slice(8, 10), upper: data.slice(10, 12), lower: data.slice(12, 14),
+                springs: data.slice(14, 16), shocks: data.slice(16, 18),
+                balls: [data.slice(18, 21), data.slice(21, 24)],
+                universals: [data.slice(24, 26), data.slice(26, 28)], track: data[28] };
+        }
         axle.uprights = data.slice(8, 10);
         axle.shocks = data.slice(10, 12);
         if (data.length === 23) {
@@ -1999,10 +2035,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         const point = vector(location);
         check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
         const args = [chassis, ...point, spin[0], spin[1]];
-        if (kind !== "rigid") args.push(steering === undefined ? -1 : index(steering, counts.bodies));
+        if (kind === "reduced" || kind === "double") {
+            args.push(steering === undefined ? -1 : index(steering, counts.bodies));
+        }
         writeText(wasm, json);
         const [add, size, bodies] = {
             rigid: [wasm.rigid_axle_add, 11],
+            three: [wasm.three_axle_add, 29, 8],
+            semi: [wasm.semi_axle_add, 17, 4],
             reduced: [wasm.reduced_axle_add, 23, 4],
             double: [wasm.double_axle_add, 39, 8],
         }[kind];
@@ -2064,6 +2104,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addRigidAxle(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
             return installAxle(chassis, json, location, spin, "rigid");
         },
+        addSemiTrailingArm(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
+            return installAxle(chassis, json, location, spin, "semi");
+        },
+        addThreeLinkIRS(chassis, json, location = [0, 0, 0], spin = [0, 0]) {
+            return installAxle(chassis, json, location, spin, "three");
+        },
         addReducedAxle(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "reduced", steering);
         },
@@ -2075,15 +2121,15 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const motion = vehicleMotion(options);
             const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
             check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
-            const { tire } = options;
-            check(tire === undefined || validText(tire));
+            const { tire, omitContact = false } = options;
+            check(typeof omitContact === "boolean" && (tire === undefined || validText(tire)));
             const fields = [manifestJson, tire ?? ""];
             for (const [name, text] of Object.entries(parts)) {
                 check(validText(name) && validText(text));
                 fields.push(name, text);
             }
             writeText(wasm, fields.join("\0"));
-            const data = Array.from(geometryResult(wasm, wasm.wheeled_add(...motion)));
+            const data = Array.from(geometryResult(wasm, wasm.wheeled_add(...motion, Number(omitContact))));
             counts.bodies = data[0];
             const line = readDriveline();
             const wheelbase = data[1];
@@ -2102,8 +2148,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const rear = axleHandles(record());
             const wheels = take(4);
             const brakes = take(4);
+            const bars = [antirollHandles(take(6)), antirollHandles(take(6))];
             const driven = data.slice(offset);
-            return { chassis, steering, front, rear, wheels, brakes, line, wheelbase, driven };
+            return { chassis, steering, front, rear, wheels, brakes, bars, line, wheelbase, driven };
         },
         // Four wheel spins in rad/s, front left/right then rear left/right.
         addHmmwvReduced(options = {}) { return installHmmwv(options, false); },

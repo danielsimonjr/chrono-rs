@@ -566,6 +566,36 @@ Each row gives extension from free length in metres or extension speed in m/s, f
 - For a degressive damper supply `Damping Coefficient`, `Degressivity Compression` and `Degressivity Expansion`. The force opposes extension speed and is divided by one plus the stroke’s degressivity times the absolute speed.
 - For a shock map, supply `Deformation` as increasing lengths in metres and `Map Data` as rows of increasing velocity in m/s followed by one force in newtons per length. Each axis needs at least two entries. The map uses bilinear interpolation and extrapolates from edge cells. The JSON convention sets the free length to zero, so the map uses the actual length. The force equals `Preload` (default zero) minus the mapped value. Omit free length, stop lengths and other force laws for a map.
 
+### Independent rear suspensions and anti-roll bars
+
+Use `system.addThreeLinkIRS(chassis, json, location, spin)` or `system.addSemiTrailingArm(chassis, json, location, spin)` on a shaft-coupled system. The mounting location is relative to the chassis body. Both the location and the pair of initial spindle rates in rad/s default to zero. Each suspension returns left and right `spindles`, `hubs`, `shafts`, `couplings`, `arms`, `springs` and `shocks`, plus the track width in metres.
+
+- A three-link suspension has a trailing arm, an upper link and a lower link per wheel. The `upper` and `lower` arrays hold body IDs. Each side has three `balls` at the arm and two `universals` at the chassis.
+- A semi-trailing arm pivots around the line through its inner and outer chassis mounts. Use `hinges` for the two revolute joint IDs. Both models support initial toe and camber, separate spring and damper forces, and rigid pivots.
+- `world.addAntirollBar(chassis, supports, json, location)` installs an `AntirollBarRSD` with two rigid half arms, a central torsional spring and damper, and two massless droplinks. Pass the two trailing arms, lower control arms for full wishbones, or uprights for reduced wishbones. The result contains `arms`, `hinges` (chassis and center), and `droplinks`. Signed width and height locate the rods relative to the bar mount.
+
+The packaged Polaris example uses the vehicle reference origin as the fixed chassis origin and loads the left wheel.
+
+```js
+const system = await createShaftCoupledSystem(source, [0, 0, -9.81]);
+const { world } = system;
+world.setJointSolver("bb");
+const chassis = world.addBody({ fixed: true });
+const part = async name => (await fetch(`./Polaris_${name}.json`)).text();
+const rear = system.addThreeLinkIRS(chassis, await part("Rear_TrailingArm"), [0, 0, 0.07]);
+const bar = world.addAntirollBar(chassis, rear.arms, await part("Antirollbar"),
+    [-1.999488, 0, 0.4318]);
+for (let i = 0; i < 240; ++i) {
+    if (i >= 80) world.applyForce(rear.spindles[0], [0, 0, 2500]);
+    system.step(0.0001);
+}
+const loads = rear.springs.map(id => world.springState(id).force);
+```
+
+In Rust parse the part with `axle::ThreeLinkSpec::from_json` or `axle::SemiSpec::from_json`. Call `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin)`. Use `antiroll::AntirollBarSpec::from_json` and `bar.install(&mut world, chassis, supports, location)` for a bar.
+
+Run `node three-link.mjs chrono_rs.wasm three-link.bin > three-link.csv` in the package to measure the bar twist and suspension forces. Run `cargo run --locked --example three_link -- path/to/three-link.bin path/to/three-link.csv` in the repository to check the results in native Rust.
+
 ### Rack-and-pinion steering
 
 Mount a Chrono `RackPinion` steering link before attaching a reduced front suspension. The example uses the front suspension origin as the chassis origin. Both the rack position and its optional scalar-first quaternion are chassis-local.
@@ -621,6 +651,12 @@ const { target, displacement, velocity } = world.steeringState(pitman.actuator);
 
 Run `node pitman.mjs chrono_rs.wasm pitman.bin > pitman.csv` to sweep through both steering directions. Run `cargo run --locked --example pitman -- path/to/pitman.bin path/to/pitman.csv` from the repository root to compare all 101 samples with Rust, including a restart during the sweep.
 
+### Rotary-arm steering
+
+`world.addRotaryArm(chassis, json, location, rotation)` reads a `RotaryArm` file and returns `link`, `hinge`, `actuator` and `draglink`. The position and scalar-first orientation are chassis-local. The arm center lies midway between the pivot and the drag link connection. Use `world.pointToWorld(arm.link, arm.draglink)` to locate that connection in world coordinates. The drag link itself belongs to the suspension.
+
+Use the same normalized steering commands and angular readout as for Pitman steering. The model supports signed off-diagonal inertia in the steering frame. Native callers use `steering::RotarySpec::from_json` and `spec.install(&mut world, chassis, frame)`.
+
 ### Assemble a vehicle from JSON files
 
 `system.addWheeledVehicle(manifest, parts, options)` loads a two-axle Chrono `WheeledVehicle` in a shaft-coupled system. Supply the manifest as JSON text and a JavaScript object mapping each exact input filename to its JSON text. The loader never opens files or fetches URLs from the manifest. A missing part or rejected assembly leaves the world, train and couplings unchanged.
@@ -655,7 +691,8 @@ system.step(0.00025);
 
 - Set the reference frame with `position` and scalar-first `rotation`. The default is the identity pose. Forward speed in m/s and initial wheel spin in rad/s default to zero independently. Specify a realistic height and spin for the chosen tires. Omitting `tire` installs bare wheels. A supplied Fiala tire applies to all four wheels.
 - The result includes the chassis mounts in `chassis`, steering handles in `steering`, axle handles in `front` and `rear`, and driveline handles in `line`. The `driven` indices select front (0), rear (1) or both axles. `wheelbase` is the declared distance in metres. Arrays `wheels`, `brakes` and input `spin` use front left, front right, rear left, rear right order. Store component handles alongside a checkpoint.
-- Supported manifests use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, double wishbones in front, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full wishbones. The rear can also use a rigid or pinned axle. Additional systems such as anti-roll bars and multiple chassis sections require separate support.
+- Supported manifests use a rigid chassis with diagonal aggregate inertia and no contact geometry, one rack or Pitman steering subsystem, double wishbones in front, one wheel and simple brake per corner, and a 2WD or 4WD shaft driveline. Both axles accept reduced or full wishbones. The rear can also use a rigid or pinned axle, a three-link suspension or semi-trailing arms. An independent axle can specify a separate anti-roll bar mount. Read the front and rear handles in `bars`, with `null` for an absent bar.
+- For a chassis file with a collision mesh, explicitly pass `omitContact: true` to ignore the chassis geometry, as in the VW bus fixture. Rust provides `VehicleSpec::from_json_without_contact` for this option. It leaves wheel contact enabled.
 - Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::VehicleSpec::from_json(manifest, &parts)`. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
 
 Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
@@ -1758,7 +1795,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels and two pressure laws | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history and Schwartz rolling resistance on Wasm and WebGPU | Fixed box, no twisting resistance. |
-| chrono_vehicle | Two-axle vehicle manifests, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, rack and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
+| chrono_vehicle | Two-axle vehicle manifests, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM node, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, rigid-arm and reduced double wishbones, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings and deformable terrain interaction remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, depth, normal and segmentation cameras, noise and sampling delay | No RGB rendering or scan motion distortion. |
 

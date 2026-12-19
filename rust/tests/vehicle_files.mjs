@@ -11,7 +11,7 @@ assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 const root = "data/vehicle";
 const engines = [], transmissions = [], brakes = [], wheels = [], tires = [], suspensions = [];
 const racks = [], pitmanArms = [], wishbones = [], doubleWishbones = [];
-const chassisFiles = [];
+const chassisFiles = [], rotaryArms = [], threeLinks = [], semiArms = [], antirollBars = [];
 for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (!file.endsWith(".json")) continue;
     const text = await readFile(join(root, file), "utf8");
@@ -20,6 +20,10 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
     const part = { file, text, template };
     if (["RigidChassis", "RigidChassisRear"].includes(template)) chassisFiles.push(part);
     if (template === "RackPinion") racks.push(part);
+    if (template === "RotaryArm") rotaryArms.push(part);
+    if (template === "SemiTrailingArm") semiArms.push(part);
+    if (template === "ThreeLinkIRS") threeLinks.push(part);
+    if (template === "AntirollBarRSD") antirollBars.push(part);
     if (template === "PitmanArm") pitmanArms.push(part);
     if (template === "DoubleWishboneReduced") wishbones.push(part);
     if (template === "DoubleWishbone") doubleWishbones.push(part);
@@ -30,7 +34,8 @@ for (const file of (await readdir(root, { recursive: true })).sort()) {
     if (["AutomaticTransmissionShafts", "ManualTransmissionShafts"].includes(template)) transmissions.push(part);
     if (/^(Track)?Brake(Simple|Shafts)$/.test(template)) brakes.push(part);
 }
-assert.ok(suspensions.length >= 4);
+assert.ok(suspensions.length >= 4 && semiArms.length >= 2);
+assert.ok(rotaryArms.length >= 9 && threeLinks.length >= 3 && antirollBars.length >= 3);
 assert.ok(doubleWishbones.length >= 18);
 assert.ok(racks.length >= 7 && wishbones.length >= 2);
 assert.ok(pitmanArms.length >= 6);
@@ -71,7 +76,9 @@ assert.ok(contactCount >= 5);
 
 const manifests = [
     ...["", "_4WD", "_balanced", "_bushings", "_mapShock"].map(s => `hmmwv/vehicle/HMMWV_Vehicle${s}.json`),
-    ...["DoubleWishbones", "RigidPinnedAxle", "RigidSuspension"].map(s => `generic/vehicle/Vehicle_${s}.json`),
+    ...["DoubleWishbones", "RigidPinnedAxle", "RigidSuspension", "DoubleWishbones_ARB", "ThreeLinkIRS",
+        "SemiTrailingArm"].map(s => `generic/vehicle/Vehicle_${s}.json`),
+    "VW_microbus/json/van_Vehicle.json",
     "fmi/wheeled_vehicle/Vehicle.json", "fmi/wheeled_vehicle_ptrain/Vehicle.json",
     "Nissan_Patrol/json/suv_Vehicle.json", "audi/json/audi_Vehicle.json", "sedan/vehicle/Sedan_Vehicle.json",
 ];
@@ -92,6 +99,13 @@ for (const file of manifests) {
     world.addBody({ fixed: true });
     train.addShaft({ inertia: 1 });
     const options = {};
+    if (file.startsWith("VW_microbus/")) {
+        const before = sim.checkpoint();
+        assert.throws(() => sim.addWheeledVehicle(text, parts), RangeError);
+        assert.throws(() => sim.addWheeledVehicle(text, parts, { omitContact: 1 }), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+        options.omitContact = true;
+    }
     if (file === manifests[0]) {
         const before = sim.checkpoint();
         const missing = { ...parts };
@@ -111,6 +125,13 @@ for (const file of manifests) {
     const model = sim.addWheeledVehicle(text, parts, options);
     const { chassis, steering, front, rear, wheels, brakes, line, wheelbase, driven } = model;
     assert.equal(chassis.body, 1, file);
+    assert.deepEqual(model.bars.map(Boolean), spec.Axles.map(a => !!a["Antirollbar Input File"]), file);
+    for (const bar of model.bars.filter(Boolean)) {
+        assert.equal(new Set([...bar.hinges, ...bar.droplinks]).size, 4, file);
+        for (const id of bar.arms) assert.ok(world.state(id).position.every(Number.isFinite), file);
+    }
+    if (file.includes("ThreeLinkIRS")) assert.equal(rear.balls.flat().length, 6, file);
+    if (file.includes("SemiTrailingArm") || options.omitContact) assert.equal(rear.hinges.length, 2, file);
     assert.ok(Math.abs(world.state(chassis.body).velocity[1] - (options.speed ?? 0)) < 1e-9, file);
     assert.deepEqual(driven, spec.Driveline["Suspension Indexes"], file);
     assert.equal(wheelbase, spec.Wheelbase, file);
@@ -224,6 +245,57 @@ for (const { file, text } of pitmanArms) {
     assert.ok(Math.abs(Math.atan2(y, x) - target) < 1e-7, file);
 }
 
+for (const { file, text } of rotaryArms) {
+    const world = await createSystem(wasm);
+    const chassis = world.addBody({ fixed: true });
+    const { link, hinge, actuator, draglink } = world.addRotaryArm(chassis, text);
+    assert.notEqual(hinge, actuator, file);
+    const arm = JSON.parse(text.replace(/\/\/.*$/gm, ""))["Pitman Arm"];
+    const point = world.pointToWorld(link, draglink);
+    arm["Point to Draglink"].forEach((x, i) => assert.ok(Math.abs(point[i] - x) < 1e-10, file));
+    world.setSteering(actuator, 0.01);
+    world.step(0.01);
+    const { target, displacement, velocity } = world.steeringState(actuator);
+    assert.ok(Math.abs(target + 0.01 * arm["Maximum Angle (deg)"] * Math.PI / 180) < 1e-12, file);
+    assert.ok(Math.abs(displacement - target) < 1e-7, file);
+    assert.ok(Math.abs(velocity - target / 0.01) < 1e-7, file);
+}
+
+for (const { file, text, template } of [...threeLinks, ...semiArms]) {
+    const system = await createShaftCoupledSystem(wasm);
+    const { world } = system;
+    const chassis = world.addBody({ fixed: true });
+    const three = template === "ThreeLinkIRS";
+    const axle = three ? system.addThreeLinkIRS(chassis, text) : system.addSemiTrailingArm(chassis, text);
+    const spec = JSON.parse(text.replace(/\/\/.*$/gm, ""));
+    assert.equal(axle.track, 2 * spec.Spindle.COM[1], file);
+    const bodies = [[axle.spindles, spec.Spindle], [axle.arms, spec["Trailing Arm"]]];
+    if (three) bodies.push([axle.upper, spec["Upper Link"]], [axle.lower, spec["Lower Link"]]);
+    for (const [ids, part] of bodies) {
+        const [x, y, z] = part.COM;
+        assert.deepEqual(world.state(ids[0]).position, [x, y, z], file);
+        assert.deepEqual(world.state(ids[1]).position, [x, -y, z], file);
+    }
+    for (const [ids, part] of [[axle.springs, spec.Spring], [axle.shocks, spec.Shock]]) {
+        const length = Math.hypot(...part["Location Arm"].map((x, i) => x - part["Location Chassis"][i]));
+        const force = part === spec.Spring ? part["Spring Coefficient"] * (part["Free Length"] - length) : 0;
+        for (const id of ids) {
+            const state = world.springState(id);
+            assert.ok(Math.abs(state.length - length) < 1e-10 && Math.abs(state.force - force) < 1e-7, file);
+        }
+    }
+}
+
+for (const { file, text } of antirollBars) {
+    const world = await createSystem(wasm);
+    const chassis = world.addBody({ fixed: true });
+    const supports = [world.addBody(), world.addBody()];
+    const { arms } = world.addAntirollBar(chassis, supports, text);
+    const { Arm } = JSON.parse(text.replace(/\/\/.*$/gm, ""));
+    assert.deepEqual(world.state(arms[0]).position, [0, Arm.Length / 2, 0], file);
+    assert.deepEqual(world.state(arms[1]).position, [0, -Arm.Length / 2, 0], file);
+}
+
 for (const { file, text } of wishbones) {
     const system = await createShaftCoupledSystem(wasm);
     const chassis = system.world.addBody({ fixed: true });
@@ -284,6 +356,8 @@ for (const tire of tires) {
 }
 console.log("Checked", manifests.length, "vehicle manifests,", chassisFiles.length, "chassis,", engines.length * transmissions.length, "shaft powertrain combinations,",
     brakes.length, "brakes,", suspensions.length, "rigid suspensions,", racks.length, "steering racks,",
+    semiArms.length, "semi-trailing arm suspensions,", rotaryArms.length, "rotary arms,",
+    threeLinks.length, "three-link suspensions,", antirollBars.length, "antiroll bars,",
     pitmanArms.length, "Pitman arms,", wishbones.length, "reduced and",
     doubleWishbones.length, "full double wishbone suspensions and",
     wheels.length * tires.length, "wheel and tire combinations");

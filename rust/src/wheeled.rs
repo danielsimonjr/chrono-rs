@@ -3,7 +3,11 @@
 //! Callers provide the parts by their exact names. The library never opens
 //! paths from a manifest. The tire and powertrain are chosen separately.
 use crate::{
-    axle::{DoubleAxle, DoubleSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec},
+    antiroll::{AntirollBar, AntirollBarSpec},
+    axle::{
+        DoubleAxle, DoubleSpec, ReducedAxle, ReducedSpec, RigidAxle, RigidAxleSpec, SemiAxle,
+        SemiSpec, ThreeLinkAxle, ThreeLinkSpec,
+    },
     brake::SimpleBrakeSpec,
     chassis::{Chassis, ChassisSpec},
     coupled::Couplings,
@@ -28,6 +32,8 @@ pub enum SuspensionSpec {
     Rigid(RigidAxleSpec),
     Reduced(Box<ReducedSpec>),
     Double(Box<DoubleSpec>),
+    Three(Box<ThreeLinkSpec>),
+    Semi(Box<SemiSpec>),
 }
 
 /// The suspension origin is in the vehicle reference frame. Wheel and
@@ -36,6 +42,8 @@ pub enum SuspensionSpec {
 pub struct AxleSpec {
     pub suspension: SuspensionSpec,
     pub location: Vec3,
+    /// Optional anti-roll bar and its mount in vehicle reference coordinates.
+    pub bar: Option<(AntirollBarSpec, Vec3)>,
     pub wheels: [WheelSpec; 2],
     pub brakes: [SimpleBrakeSpec; 2],
 }
@@ -85,14 +93,29 @@ pub enum Axle {
     Rigid(RigidAxle),
     Reduced(Box<ReducedAxle>),
     Double(Box<DoubleAxle>),
+    Three(Box<ThreeLinkAxle>),
+    Semi(Box<SemiAxle>),
 }
 
 impl Axle {
+    /// Left and right bodies used by ChSuspension::GetAntirollBody.
+    pub fn antiroll_supports(&self) -> Option<[usize; 2]> {
+        match self {
+            Self::Rigid(_) => None,
+            Self::Reduced(a) => Some(a.uprights),
+            Self::Double(a) => Some(a.lower),
+            Self::Three(a) => Some(a.arms),
+            Self::Semi(a) => Some(a.arms),
+        }
+    }
+
     pub fn spindles(&self) -> [usize; 2] {
         match self {
             Self::Rigid(a) => a.spindles,
             Self::Reduced(a) => a.spindles,
             Self::Double(a) => a.spindles,
+            Self::Three(a) => a.spindles,
+            Self::Semi(a) => a.spindles,
         }
     }
 
@@ -101,6 +124,8 @@ impl Axle {
             Self::Rigid(a) => a.hubs,
             Self::Reduced(a) => a.hubs,
             Self::Double(a) => a.hubs,
+            Self::Three(a) => a.hubs,
+            Self::Semi(a) => a.hubs,
         }
     }
 
@@ -109,6 +134,8 @@ impl Axle {
             Self::Rigid(a) => a.shafts,
             Self::Reduced(a) => a.shafts,
             Self::Double(a) => a.shafts,
+            Self::Three(a) => a.shafts,
+            Self::Semi(a) => a.shafts,
         }
     }
 }
@@ -121,6 +148,8 @@ pub struct Vehicle {
     pub steering: Steering,
     pub front: Axle,
     pub rear: Axle,
+    /// Anti-roll bar IDs, front then rear.
+    pub bars: [Option<AntirollBar>; 2],
     pub wheels: [usize; 4],
     pub brakes: [usize; 4],
     pub line: ShaftDriveline,
@@ -190,6 +219,22 @@ impl VehicleSpec {
             let spec = &self.axles[index];
             let origin = chassis.reference.transform_point(spec.location);
             Some(match &spec.suspension {
+                SuspensionSpec::Three(s) if index == 1 => Axle::Three(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                )?)),
+                SuspensionSpec::Semi(s) if index == 1 => Axle::Semi(Box::new(s.install(
+                    &mut scene,
+                    &mut shafts,
+                    &mut links,
+                    body,
+                    origin,
+                    rates,
+                )?)),
                 SuspensionSpec::Rigid(s) if index == 1 => Axle::Rigid(s.install(
                     &mut scene,
                     &mut shafts,
@@ -198,7 +243,9 @@ impl VehicleSpec {
                     origin,
                     rates,
                 )?),
-                SuspensionSpec::Rigid(_) => return None,
+                SuspensionSpec::Rigid(_) | SuspensionSpec::Three(_) | SuspensionSpec::Semi(_) => {
+                    return None
+                }
                 SuspensionSpec::Reduced(s) => Axle::Reduced(Box::new(s.install(
                     &mut scene,
                     &mut shafts,
@@ -232,8 +279,17 @@ impl VehicleSpec {
             .install(&scene, &mut shafts, &mut links, body, &driven)?;
         let mut wheels = [0; 4];
         let mut brakes = [0; 4];
+        let mut bars = [None; 2];
         for (i, axle) in axles.into_iter().enumerate() {
             let parts = &self.axles[i];
+            if let Some((bar, location)) = parts.bar {
+                bars[i] = Some(bar.install(
+                    &mut scene,
+                    body,
+                    axle.antiroll_supports()?,
+                    chassis.reference.transform_point(location),
+                )?);
+            }
             for side in 0..2 {
                 let corner = 2 * i + side;
                 let brake = parts.brakes[side];
@@ -254,6 +310,7 @@ impl VehicleSpec {
             steering,
             front,
             rear,
+            bars,
             wheels,
             brakes,
             line,

@@ -1,6 +1,5 @@
-//! Rack-and-pinion and Pitman arm steering for rigid chassis.
-//! Both accept normalized position commands and expose the body to
-//! which suspension tie rods attach.
+//! Rack-and-pinion, Pitman arm and rotary arm steering. Each model takes
+//! normalized position commands and exposes the moving link body.
 pub use crate::drive::SteeringState;
 use crate::{
     drive::Drive,
@@ -11,7 +10,9 @@ use crate::{
 
 mod json;
 mod pitman;
+mod rotary;
 pub use pitman::{PitmanArm, PitmanPart, PitmanSpec};
+pub use rotary::{RotaryArm, RotarySpec};
 
 fn mounting_frame(base: &Body, frame: Frame) -> Option<Frame> {
     base.validate().ok()?;

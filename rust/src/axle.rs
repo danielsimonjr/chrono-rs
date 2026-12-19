@@ -1,4 +1,4 @@
-//! Rigid, pinned and double wishbone suspension assemblies.
+//! Rigid, pinned, three-link and double wishbone suspension assemblies.
 //! The suspension frame is aligned with the chassis, X forward, Y left, Z up.
 //! All dynamical state lives in the regular rigid and shaft systems.
 use crate::{
@@ -12,6 +12,10 @@ use crate::{
 mod double;
 pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element, PivotSpec, Tierod, TierodSpec};
 mod json;
+mod semi;
+pub use semi::{SemiArm, SemiAxle, SemiSpec};
+mod three;
+pub use three::{SideLink, ThreeLinkAxle, ThreeLinkSpec, TrailingArm};
 mod reduced;
 pub use reduced::{Arm, ReducedAxle, ReducedSpec, Shock, Upright};
 

@@ -1,4 +1,4 @@
-//! Rack-and-pinion and Pitman arm steering in the rigid-body world.
+//! Rack-and-pinion, rotary and Pitman arm steering in the rigid-body world.
 use super::{
     geometry::{DATA, INPUT},
     WORLD,
@@ -6,7 +6,7 @@ use super::{
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::System,
-    steering::{set_steering, steering_state, PitmanArm, PitmanSpec, Rack, RackSpec},
+    steering::{set_steering, steering_state, PitmanArm, PitmanSpec, Rack, RackSpec, RotarySpec},
 };
 
 pub(super) fn rack_ids(rack: Rack) -> [usize; 3] {
@@ -24,7 +24,7 @@ pub(super) fn pitman_ids(pitman: PitmanArm) -> [usize; 6] {
     ]
 }
 
-fn install<const N: usize>(mount: impl FnOnce(&str, &mut System) -> Option<[usize; N]>) -> usize {
+fn install<const N: usize>(mount: impl FnOnce(&str, &mut System) -> Option<[f64; N]>) -> usize {
     DATA.with_borrow_mut(|data| {
         // Reserve first so a failed allocation cannot leave an unreported assembly.
         data.clear();
@@ -38,7 +38,7 @@ fn install<const N: usize>(mount: impl FnOnce(&str, &mut System) -> Option<[usiz
         let Some(handles) = handles else {
             return 0;
         };
-        data.extend(handles.map(|id| id as f64));
+        data.extend(handles);
         data.len()
     })
 }
@@ -62,7 +62,38 @@ pub extern "C" fn steering_add(
     };
     install(|text, world| {
         let rack = RackSpec::from_json(text)?.install(world, chassis, frame)?;
-        Some(rack_ids(rack))
+        Some(rack_ids(rack).map(|id| id as f64))
+    })
+}
+
+/// Install a rotary arm from the UTF-8 JSON input buffer at a chassis-local frame.
+/// Return link, hinge and actuator IDs and a body-local drag link point in DATA, or a count of zero on failure.
+#[no_mangle]
+pub extern "C" fn rotary_arm_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> usize {
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    };
+    install(|text, world| {
+        let arm = RotarySpec::from_json(text)?.install(world, chassis, frame)?;
+        let p = arm.draglink;
+        Some([
+            arm.link as f64,
+            arm.hinge as f64,
+            arm.actuator as f64,
+            p.x,
+            p.y,
+            p.z,
+        ])
     })
 }
 
@@ -85,7 +116,7 @@ pub extern "C" fn pitman_arm_add(
     };
     install(|text, world| {
         let pitman = PitmanSpec::from_json(text)?.install(world, chassis, frame)?;
-        Some(pitman_ids(pitman))
+        Some(pitman_ids(pitman).map(|id| id as f64))
     })
 }
 

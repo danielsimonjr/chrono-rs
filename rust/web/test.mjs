@@ -711,6 +711,44 @@ async function vehiclePartFile(vehicle, folder, file) {
 }
 
 {
+    const suspension = await vehiclePartFile("Polaris", "", "Polaris_Rear_TrailingArm.json");
+    const barJson = await vehiclePartFile("Polaris", "", "Polaris_Antirollbar.json");
+    const sim = await createShaftCoupledSystem(module);
+    const { world, train } = sim;
+    world.setJointSolver("bb");
+    const chassis = world.addBody({ fixed: true });
+    const before = sim.checkpoint();
+    for (const args of [[9, suspension], [chassis, barJson], [chassis, suspension, [0, 0, NaN]],
+                        [chassis, suspension, undefined, [2, Infinity]]]) {
+        assert.throws(() => sim.addThreeLinkIRS(...args), RangeError);
+    }
+    assert.deepEqual(sim.checkpoint(), before);
+    const axle = sim.addThreeLinkIRS(chassis, suspension, [0, 0, 0.07], [2, -3]);
+    const mounted = sim.checkpoint();
+    for (const supports of [[1], [1, 1], [chassis, 2], [1, 99]]) {
+        assert.throws(() => world.addAntirollBar(chassis, supports, barJson), RangeError);
+    }
+    assert.throws(() => world.addAntirollBar(chassis, axle.arms, suspension), RangeError);
+    assert.deepEqual(sim.checkpoint(), mounted);
+    const bar = world.addAntirollBar(chassis, axle.arms, barJson, [-1.999488, 0, 0.4318]);
+    const bodies = [...axle.spindles, ...axle.arms, ...axle.upper, ...axle.lower, ...bar.arms];
+    const joints = [...axle.hubs, ...axle.balls.flat(), ...axle.universals.flat(), ...bar.hinges, ...bar.droplinks];
+    assert.equal(new Set(bodies).size, 10);
+    assert.equal(new Set(joints).size, 16);
+    assert.deepEqual([...axle.springs, ...axle.shocks].sort(), [0, 1, 2, 3]);
+    assert.deepEqual(axle.shafts.map(id => train.state(id).speed), [-2, 3]);
+    near(axle.track, 1.232);
+    near(world.state(axle.spindles[0]).position[2], 0.40504);
+    near(world.state(bar.arms[0]).position[0], -1.999488);
+    world.applyForce(axle.spindles[0], [0, 0, 1000]);
+    const replay = await createShaftCoupledSystem(module);
+    replay.restore(sim.checkpoint());
+    for (const system of [sim, replay]) system.step(0.0001);
+    assert.notEqual(world.state(bar.arms[0]).angularVelocity[1], 0);
+    assert.deepEqual(replay.checkpoint(), sim.checkpoint());
+}
+
+{
     const acv = file => vehiclePartFile("articulated_chassis", "", `ACV_${file}.json`);
     const frontJSON = await acv("FrontChassis");
     // A multibyte name checks that the two JSON files are split at a UTF-8 byte offset.

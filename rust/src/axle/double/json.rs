@@ -137,7 +137,7 @@ impl ControlArm {
 }
 
 impl Element {
-    fn from_object(part: &Object) -> Option<Self> {
+    pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
         Some(Self {
             chassis: part.vector("Location Chassis")?,
             arm: part.vector("Location Arm")?,
@@ -145,7 +145,7 @@ impl Element {
         })
     }
 
-    fn valid(&self) -> bool {
+    pub(in crate::axle) fn valid(&self) -> bool {
         positive(&[(self.chassis - self.arm).norm()]) && self.law.valid()
     }
 }

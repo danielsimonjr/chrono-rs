@@ -1,7 +1,8 @@
 //! Two-axle WheeledVehicle manifests with front steering and shaft drive.
 use super::{AxleSpec, SteeringSpec, SuspensionSpec, VehicleSpec};
 use crate::{
-    axle::{DoubleSpec, ReducedSpec, RigidAxleSpec},
+    antiroll::AntirollBarSpec,
+    axle::{DoubleSpec, ReducedSpec, RigidAxleSpec, SemiSpec, ThreeLinkSpec},
     brake::SimpleBrakeSpec,
     chassis::ChassisSpec,
     driveline::ShaftSpec,
@@ -45,6 +46,8 @@ fn axle(part: &Object, parts: &BTreeMap<&str, &str>, front: bool) -> Option<Axle
     if !part.only_keys(&[
         "Suspension Input File",
         "Suspension Location",
+        "Antirollbar Input File",
+        "Antirollbar Location",
         "Steering Index",
         "Left Wheel Input File",
         "Right Wheel Input File",
@@ -61,11 +64,26 @@ fn axle(part: &Object, parts: &BTreeMap<&str, &str>, front: bool) -> Option<Axle
         SuspensionSpec::Double(Box::new(double))
     } else if let Some(reduced) = ReducedSpec::from_json(text) {
         SuspensionSpec::Reduced(Box::new(reduced))
-    } else if !front {
-        // Rigid suspensions have no tie rods for the steering link.
-        SuspensionSpec::Rigid(RigidAxleSpec::from_json(text)?)
-    } else {
+    } else if front {
+        // All remaining templates lack a steering connection.
         return None;
+    } else if let Some(three) = ThreeLinkSpec::from_json(text) {
+        SuspensionSpec::Three(Box::new(three))
+    } else if let Some(semi) = SemiSpec::from_json(text) {
+        SuspensionSpec::Semi(Box::new(semi))
+    } else {
+        SuspensionSpec::Rigid(RigidAxleSpec::from_json(text)?)
+    };
+    let bar = if part.contains("Antirollbar Input File") || part.contains("Antirollbar Location") {
+        if matches!(suspension, SuspensionSpec::Rigid(_)) {
+            return None;
+        }
+        Some((
+            AntirollBarSpec::from_json(input("Antirollbar Input File")?)?,
+            part.vector("Antirollbar Location")?,
+        ))
+    } else {
+        None
     };
     let brake = |key| {
         let spec = SimpleBrakeSpec::from_json(input(key)?)?;
@@ -73,6 +91,7 @@ fn axle(part: &Object, parts: &BTreeMap<&str, &str>, front: bool) -> Option<Axle
     };
     Some(AxleSpec {
         suspension,
+        bar,
         location: part.vector("Suspension Location")?,
         wheels: [
             WheelSpec::from_json(input("Left Wheel Input File")?)?,
@@ -89,6 +108,16 @@ impl VehicleSpec {
     /// Resolve every input file by its exact key in the supplied map. No
     /// filesystem access or path normalization is performed. Tires are separate.
     pub fn from_json(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, false)
+    }
+
+    /// Explicitly omit chassis collision geometry when loading the vehicle.
+    /// Tire contact with the road is independent of this setting.
+    pub fn from_json_without_contact(text: &str, parts: &BTreeMap<&str, &str>) -> Option<Self> {
+        Self::parse(text, parts, true)
+    }
+
+    fn parse(text: &str, parts: &BTreeMap<&str, &str>, omit_contact: bool) -> Option<Self> {
         let root = Object::parse_vehicle(text)?;
         if root.part()? != ("Vehicle", "WheeledVehicle")
             || !root.only_keys(&[
@@ -121,7 +150,10 @@ impl VehicleSpec {
         {
             return None;
         }
-        let chassis = ChassisSpec::from_json(resolve(base, "Input File", parts)?)?;
+        let mut chassis = ChassisSpec::from_json(resolve(base, "Input File", parts)?)?;
+        if omit_contact {
+            chassis.has_contact = false;
+        }
         if chassis.driver.is_none() || chassis.has_contact {
             return None;
         }
