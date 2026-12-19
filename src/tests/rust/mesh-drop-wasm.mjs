@@ -1,4 +1,4 @@
-// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--square|--tilt]
+// node mesh-drop-wasm.mjs /path/to/wasm-runtime [--seam|--fan|--offset-fan|--crossing|--square|--tilt]
 // Write wasm.csv with one post-step state and all pre-step contacts per row.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -8,9 +8,10 @@ import { pathToFileURL } from "node:url";
 const tilt = process.argv[3] === "--tilt";
 const square = tilt || process.argv[3] === "--square";
 const offsetFan = process.argv[3] === "--offset-fan";
-const fan = offsetFan || process.argv[3] === "--fan";
+const crossing = process.argv[3] === "--crossing";
+const fan = crossing || offsetFan || process.argv[3] === "--fan";
 const seam = fan || square || process.argv[3] === "--seam";
-assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --square or --tilt");
+assert.equal(process.argv.length, seam ? 4 : 3, "expected a Wasm runtime directory and optional --seam, --fan, --offset-fan, --crossing, --square or --tilt");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
@@ -31,7 +32,7 @@ if (fan) {
     floor.mesh.triangles = faces;
 }
 const moving = {
-    mass: 2, position: seam ? [0.875, 1, 0.125] : [0.75, 0.75, 0.125],
+    mass: 2, position: seam ? [crossing ? 0.5 : 0.875, 1, 0.125] : [0.75, 0.75, 0.125],
     mesh: square
         ? mesh([[-0.25, -0.125, 0], [-0.25, 0.125, 0], [0.25, 0.125, 0], [0.25, -0.125, 0]],
             [[0, 1, 2], [0, 2, 3]])
@@ -52,7 +53,7 @@ for (const friction of [0, 0.5]) {
         world.setCollisionEnvelope(1 - id, 0);
         world.setInertia(id, [1, 1, 1]);
         if (tilt) world.setOrientation(id, [Math.cos(0.04), 0, Math.sin(0.04), 0]);
-        world.setVelocity(id, [0.25, 0, 0]);
+        world.setVelocity(id, [crossing ? 1 : 0.25, 0, 0]);
         let touched = false;
         for (let step = 0; step < 256; step++) {
             const contacts = world.contacts();

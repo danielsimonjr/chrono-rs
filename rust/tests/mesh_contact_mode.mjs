@@ -369,24 +369,25 @@ for (const reverse of [false, true]) {
 }
 
 async function meshDrop(reverse, mode = "single") {
+    const crossing = mode === "crossing";
     const seam = mode !== "single";
     const square = mode === "square";
     const world = await createSystem(module, [0, 0, -9.81]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
-    world.setNsc({ friction: 0.5, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    world.setNsc({ friction: crossing ? 0 : 0.5, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
     const triangle = vertices => ({ vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 });
     const floor = { fixed: true, mesh: seam ? {
         vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0], [2, 2, 0]],
         triangles: [[0, 1, 2], [1, 3, 2]], sweepRadius: 1 / 32,
     } : triangle([[0, 0, 0], [4, 0, 0], [0, 4, 0]]) };
-    if (mode === "fan") {
+    if (crossing || mode === "fan") {
         floor.mesh.vertices.push([1, 1, 0]);
         floor.mesh.triangles = [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]];
     }
     if (!reverse) world.addBody(floor);
     const id = world.addBody({
-        mass: 2, position: seam ? [0.875, 1, 0.125] : [0.75, 0.75, 0.125],
+        mass: 2, position: seam ? [crossing ? 0.5 : 0.875, 1, 0.125] : [0.75, 0.75, 0.125],
         mesh: square ? {
             vertices: [[-0.25, -0.125, 0], [-0.25, 0.125, 0], [0.25, 0.125, 0], [0.25, -0.125, 0]],
             triangles: [[0, 1, 2], [0, 2, 3]], sweepRadius: 1 / 32,
@@ -394,7 +395,7 @@ async function meshDrop(reverse, mode = "single") {
     });
     if (reverse) world.addBody(floor);
     world.setInertia(id, [1, 1, 1]);
-    world.setVelocity(id, [0.25, 0, 0]);
+    world.setVelocity(id, [crossing ? 1 : 0.25, 0, 0]);
     return { world, id };
 }
 
@@ -526,4 +527,32 @@ for (const reverse of [false, true]) {
     [0.9033207377285445, 1.0000005118326944, 0.0625013379357341].forEach((x, i) => near(end.position[i], x));
     [0.00011064183914422847, 0.00013570913069847174, 0.00034229828503432827].forEach((v, i) => near(end.velocity[i], v));
     [-0.004342692070904191, 0.003540538759770246, 7.618114729836491e-13].forEach((w, i) => near(end.angularVelocity[i], w));
+}
+
+// mesh-drop.sh --crossing. A departing floor child changes the active
+// pair order on step 209. Restart immediately before that transition.
+for (const reverse of [false, true]) {
+    const { world, id } = await meshDrop(reverse, "crossing");
+    for (let step = 0; step < 209; step++) world.step(1 / 256);
+    const resumed = await createSystem(module);
+    resumed.restore(world.checkpoint());
+    for (const sim of [world, resumed]) {
+        const hits = sim.contacts();
+        assert.equal(hits.length, 2);
+        for (const [i, hit] of hits.entries()) {
+            const point = [1.066403865814209 + i * 0.5, 0.8750013113021851, 1 / 32];
+            assert.deepEqual(hit.pointA, point);
+            assert.deepEqual(hit.pointB, point);
+            assert.ok(hit.depth === 0);
+        }
+        for (let step = 209; step < 256; step++) sim.step(1 / 256);
+        const end = sim.state(id);
+        [1.4999960383552693, 1.0000020618777403, 0.062499998606270944].forEach((x, i) => near(end.position[i], x));
+        [1, -1.7667573418433037e-9, 1.2939026422514062e-9, -1.5052964950234582e-8]
+            .forEach((q, i) => near(end.orientation[i], q));
+        [0.9999915519450885, 4.4082015082977215e-6, 0.03496821713758898].forEach((v, i) => near(end.velocity[i], v));
+        [-0.004218419381120417, 9.536743181657229e-7, -2.844462158099138e-7]
+            .forEach((w, i) => near(end.angularVelocity[i], w));
+    }
+    assert.deepEqual(resumed.checkpoint(), world.checkpoint());
 }

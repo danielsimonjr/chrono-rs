@@ -216,11 +216,29 @@ the collision normal again. On centered frictionless step 69, the coupled
 solver takes 38 iterations. Matching that result requires the six-component
 rigid-body dot product even when the friction coefficient is zero.
 
-The single-triangle path rebuilds its tree on each query. Skewed trees
-can exhaust the mesh work budget. Persistent child allocation for this
-path, larger compound-against-compound trees, ordering across multiple
-body pairs, general edge impacts
-and zero-sweep trajectories remain unverified. The direct
+The `--crossing` variant starts the triangle at (0.5, 1, 0.125) m with
+a horizontal speed of 1 m/s. In the frictionless run the triangle crosses
+the fan. At step 64 two adjacent faces report the same seam witness.
+At step 209 the triangle clears face 3. Bullet fills its vacant slot with
+the last child, changing the order from 3, 2, 1, 0 to 0, 2, 1. Only faces
+0 and 1 report contacts on this step. Restoring the checkpoint immediately
+before this transition reproduces both witnesses and the final checkpoint
+bytes in both insertion orders.
+
+| Friction | Active steps per order | Contacts per order | Steps at 300 iterations per order |
+|---|---:|---:|---:|
+| 0 | 161 | 378 | 1 |
+| 0.5 | 164 | 351 | 46 |
+
+The two ports match C++ on 1,458 ordered contacts, 650 active iteration
+counts and 1,024 steps of position, velocity and spin across the four
+crossing runs. Quaternion components differ by less than 2.3e-15.
+
+The single-triangle path rebuilds the spatial tree on each query while
+preserving the order and witnesses of overlapping children across accepted
+steps. Skewed trees can exhaust the mesh work budget. Larger compound
+against compound trees, ordering across multiple body pairs, general edge
+impacts and zero-sweep trajectories remain unverified. The direct
 double-precision query above remains available independently of scalar mode.
 
 With a shared Chrono_core build using single-precision Bullet, run
@@ -241,7 +259,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in fan offset-fan; do
+for mode in fan offset-fan crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

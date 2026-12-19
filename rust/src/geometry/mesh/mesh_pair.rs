@@ -652,9 +652,34 @@ impl CollisionMesh {
         }
         let margin = Vec3::new(reach, reach, reach);
         if let Some(offsets) = scalar_margins.filter(|_| first.len() > 1 && second.len() == 1) {
+            let previous = history.as_ref().map_or(&[][..], |h| h.single.as_slice());
+            let slots = compound::slots(
+                self,
+                other,
+                [frame, other_frame],
+                offsets,
+                previous,
+                remaining,
+            )?;
+            let mut next = ChildHistory::default();
             let mut hits = Vec::new();
-            for id in compound::candidates(self, other, [frame, other_frame], offsets, remaining)? {
-                pair.process(&first[id], &second[0], frame, remaining, &mut hits)?;
+            for (id, old) in slots {
+                if let Some(index) = old {
+                    let scalar = pair.scalar.as_mut()?;
+                    scalar.manifold = previous[index].1.clone();
+                    scalar.report(&mut hits)?;
+                    if hits.len() > Self::MAX_ELEMENTS {
+                        *remaining = 0;
+                        return None;
+                    }
+                } else {
+                    pair.process(&first[id], &second[0], frame, remaining, &mut hits)?;
+                }
+                next.single
+                    .push((id, std::mem::take(&mut pair.scalar.as_mut()?.manifold)));
+            }
+            if let Some(history) = history {
+                *history = next;
             }
             return Some(hits);
         }

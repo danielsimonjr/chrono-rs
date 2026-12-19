@@ -89,6 +89,57 @@ pub(super) fn candidates(
     Some(ids)
 }
 
+// The local tree determines which children run narrow phase. A skipped
+// child keeps its slot and refreshes its witnesses while world bounds overlap.
+// Each returned face either needs fresh contacts (None) or refers to
+// its original slot, even when eviction has moved it in the new array.
+pub(super) fn slots(
+    mesh: &CollisionMesh,
+    other: &CollisionMesh,
+    frames: [Frame; 2],
+    margins: [[f32; 2]; 2],
+    previous: &[(usize, super::ContactManifold)],
+    remaining: &mut usize,
+) -> Option<Vec<(usize, Option<usize>)>> {
+    let ids = candidates(mesh, other, frames, margins, remaining)?;
+    let a = Transform::new(frames[0])?;
+    let b = Transform::new(frames[1])?;
+    let world = face_bounds(other, 0, &b, margins[1])?;
+    let count = mesh.faces().len();
+    charge(remaining, count)?;
+    let mut positions = vec![usize::MAX; count];
+    let mut slots = Vec::new();
+    for (old, &(id, _)) in previous.iter().enumerate() {
+        if id < count {
+            positions[id] = slots.len();
+            slots.push((id, Some(old)));
+        }
+    }
+    for id in ids {
+        if positions[id] == usize::MAX {
+            positions[id] = slots.len();
+            slots.push((id, None));
+        } else {
+            slots[positions[id]].1 = None;
+        }
+    }
+    // cbtCompoundCollisionAlgorithm releases in face ID order after all
+    // allocations. The dispatcher fills each vacancy with its last slot.
+    for id in 0..count {
+        let index = positions[id];
+        if index == usize::MAX || slots[index].1.is_none() {
+            continue;
+        }
+        if !intersects(world, face_bounds(mesh, id, &a, margins[0])?) {
+            slots.swap_remove(index);
+            if let Some(&(moved, _)) = slots.get(index) {
+                positions[moved] = index;
+            }
+        }
+    }
+    Some(slots)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +165,38 @@ mod tests {
         let mut budget = 1;
         assert!(insert(&mut tree, leaf, &mut budget).is_none());
         assert_eq!(budget, 0);
+    }
+
+    #[test]
+    fn world_overlap_retains_a_skipped_child_after_another_is_released() {
+        let mesh = |vertices, faces| {
+            CollisionMesh::new(TriangleMesh::new(vertices, faces).unwrap()).unwrap()
+        };
+        let far = 5. * Vec3::X;
+        let floor = mesh(
+            vec![
+                far,
+                far + Vec3::X,
+                far + Vec3::Y,
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::X + Vec3::Y,
+            ],
+            vec![[0, 1, 2], [3, 4, 5]],
+        );
+        let probe = mesh(vec![Vec3::ZERO, Vec3::Y, Vec3::X], vec![[0, 1, 2]]);
+        let rotation = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_4);
+        // The probe starts outside face 1 along local X, but the rotated
+        // boxes overlap on both world axes. Face 0 is distant in both frames.
+        let frames = [
+            Frame::new(Vec3::ZERO, rotation),
+            Frame::new(rotation.rotate(1.25 * Vec3::X), rotation),
+        ];
+        let old = [(0, Default::default()), (1, Default::default())];
+        let query =
+            |history: &[_]| slots(&floor, &probe, frames, [[0.; 2]; 2], history, &mut 100).unwrap();
+        assert!(query(&[]).is_empty());
+        assert_eq!(query(&old), [(1, Some(1))]);
     }
 
     #[test]

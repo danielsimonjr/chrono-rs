@@ -28,7 +28,10 @@ def square_order(rows, step):
 
 
 def compare(folder, mode):
-    if mode == "offset-fan":
+    if mode == "crossing":
+        max_hits = 16
+        expected = [(161, 378, 1), (161, 378, 1), (164, 351, 46), (164, 351, 46)]
+    elif mode == "offset-fan":
         max_hits = 16
         expected = [(156, 414, 2), (156, 414, 2), (158, 407, 63), (158, 407, 63)]
     elif mode == "fan":
@@ -62,7 +65,21 @@ def compare(folder, mode):
         active = [r for r in rows if r[16]]
         counts = len(active), sum(int(r[16]) for r in active), sum(r[17] == 300 for r in active)
         assert counts == target and active[0][2] == (24 if mode == "tilt" else 29), (scene, counts)
-        if mode in ("fan", "offset-fan"):
+        if mode == "crossing":
+            x = rows[28][3]
+            assert rows[29][19::10] == [x - 0.25, x, x + 0.25], (scene, "initial face")
+            if scene < 2:
+                # At the shared edge both floor faces report the upper corner.
+                assert rows[64][16] == 4 and rows[64][28:38] == rows[64][38:48], (scene, "edge")
+                # As face 3 leaves the cache, face 0 moves from last to first.
+                # The left corner now precedes the right one.
+                before, after = rows[208][19::10], rows[209][19::10]
+                assert len(before) == 3 and before[2] < before[0] < before[1], (scene, "before release")
+                assert len(after) == 2 and after[0] < after[1], (scene, "after release")
+            else:
+                # Friction stops the same triangle before it reaches the seam.
+                assert max(r[3] for r in rows) < 0.625, (scene, "stopping distance")
+        elif mode in ("fan", "offset-fan"):
             # The centered fan visits faces 3,2,1,0 and the offset fan 1,3,2,0.
             # Face 0 owns the shared vertex and contributes the fourth hit.
             x = rows[28][3]
@@ -114,6 +131,7 @@ if __name__ == "__main__":
         ("tilt", "check a two-triangle plate tilted 0.08 radians around Y"),
         ("fan", "check four floor faces sharing a center vertex"),
         ("offset-fan", "check a reordered floor fan with its shared vertex shifted 1/64 m along X"),
+        ("crossing", "check a triangle moving across the centered fan at 1 m/s"),
     ]:
         mode.add_argument("--" + name, dest="mode", action="store_const", const=name, help=help_text)
     args = parser.parse_args()
