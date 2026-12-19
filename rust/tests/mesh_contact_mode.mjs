@@ -189,7 +189,7 @@ for (const [shape, z, depths, impulseZ, spin] of [
                 assert.deepEqual(hits.map(h => h.depth).sort((a, b) => a - b), depths);
                 // A one-bit change in this component used to distinguish
                 // Wasm from native before either solver applied an impulse.
-                if (shape.cylinder) assert.equal(hits[0].normal[0], 1.3215766330119142e-6);
+                if (shape.cylinder) assert.equal(hits[0].normal[0], 1.3215766330119144e-6);
                 // The witnesses lie on opposite sides of x + y = 2.
                 const side = hits.map(h => h.pointA[0] + h.pointA[1] - 2);
                 assert.ok(side[0] * side[1] < 0);
@@ -308,4 +308,20 @@ for (const reverse of [false, true]) {
     assert.deepEqual(world.contactSolveStats(), stats);
     assert.deepEqual(world.contactLoad(id), load);
     assert.deepEqual(world.checkpoint(), saved);
+}
+
+// mesh-restart.sh, friction scene 0, step 251. Preserve the input pose
+// through constraint assembly even when normalization rounds down.
+for (const reverse of [false, true]) {
+    const probe = { box: [0.5, 0.25, 0.375], position: [1.0284029260673968, 0.972768271760944, 0.21939690830744316] };
+    const { world, id } = await flight(reverse, 0.5, probe, true);
+    world.setCollisionEnvelope(id, 0);
+    world.setOrientation(id, [0.9999953624205019, -0.003044919959650772, 1.821078280692042e-05, 5.716901682029434e-05]);
+    world.setVelocity(id, [0.0017935553534394917, -0.0503489593896151, -0.06146465272097047]);
+    world.setAngularVelocity(id, [0.26707741159853804, 0.009511787910287136, 7.241146576694569e-06]);
+    world.step(1 / 256);
+    assert.equal(world.contactSolveStats().iterations, 264);
+    const { velocity, angularVelocity } = world.state(id);
+    assert.ok(Math.abs(velocity[2] + 0.0073487111162700005) < 1e-14);
+    assert.ok(Math.abs(angularVelocity[0] - 0.28848597949615035) < 1e-14);
 }

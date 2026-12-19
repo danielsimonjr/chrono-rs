@@ -89,7 +89,38 @@ def compare(ref, data, label, driven):
     return failures
 
 
-def main(folder, mu, seam, geometry_only, cross_exact):
+def compare_restarts(folder, reference, mu):
+    ref = read(reference / "flight.csv", mu, True)
+
+    def iterations(path):
+        with path.open(newline="") as stream:
+            rows = csv.reader(stream)
+            assert next(rows) == ["scene", "step", "count", "iterations"]
+            data = [list(map(int, row)) for row in rows]
+        assert len(data) == len(ref)
+        for i, row in enumerate(data):
+            assert row[:3] == [*divmod(i, 256), ref[i][30]], (path, i)
+            assert len(row) == 4 and 0 <= row[3] <= 300
+        # Chrono still invokes BB without contacts. Rust skips that solve.
+        return [row[3] for row in data if row[2]]
+
+    expected = iterations(reference / "iterations.csv")
+    assert len(expected) == (1414 if mu == 0.5 else 1282)
+    for target in ("native", "wasm"):
+        data = read(folder / f"{target}-step.csv", mu, True)
+        peak = 0.
+        for i, (a, b) in enumerate(zip(ref, data)):
+            assert a[4:14] == b[4:14] and a[30] == b[30], (target, i)
+            # Reading back world spin from the C++ derivative can round again.
+            error = max(delta(a[14:17], b[14:17]), *errors(a, b))
+            assert error <= 1e-14, (target, i, error)
+            peak = max(peak, error)
+        assert iterations(folder / f"{target}-iterations.csv") == expected, target
+        print(target, len(data), "restarts, peak error", peak,
+              len(expected), "matching iteration counts")
+
+
+def main(folder, mu, seam, geometry_only, cross_exact, restart_reference=None):
     ref = read(folder / "flight.csv", mu, seam)
     counts = {
         0: [34, 232, 47, 232, 110, 232, 136, 232],
@@ -108,6 +139,9 @@ def main(folder, mu, seam, geometry_only, cross_exact):
         scene = ref[256 * start:256 * (start + 1)]
         assert sum(r[30] for r in scene) == count
         assert all(a[17:30] == b[4:17] for a, b in zip(scene, scene[1:]))
+    if restart_reference:
+        assert seam and mu, "use --seam-slide or --seam-friction"
+        return compare_restarts(folder, restart_reference, mu)
     if mu and not seam:
         loaded = [r for r in ref if r[41] > 1e-9]
         capped = sum(abs(math.hypot(*tangent(r)) - mu * r[41]) < 1e-9 for r in loaded)
@@ -149,6 +183,8 @@ if __name__ == "__main__":
                        help="compare native and Wasm state and geometry exactly, independently of C++ dynamics")
     check.add_argument("--geometry-only", action="store_true",
                         help="check ordered witnesses at C++ poses without asserting solver parity")
+    check.add_argument("--restart-reference", type=Path,
+                       help="compare fresh worlds against mesh-restart.sh friction or slide directory")
     mode = parser.add_mutually_exclusive_group()
     for flag, friction, shared in [
         ("--friction", 0.5, False), ("--slide", 1/32, False), ("--seam", 0, True),
@@ -156,4 +192,4 @@ if __name__ == "__main__":
     ]:
         mode.add_argument(flag, dest="scene", action="store_const", const=(friction, shared))
     args = parser.parse_args()
-    main(args.folder, *(args.scene or (0, False)), args.geometry_only, args.cross_exact)
+    main(args.folder, *(args.scene or (0, False)), args.geometry_only, args.cross_exact, args.restart_reference)

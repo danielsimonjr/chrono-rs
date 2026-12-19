@@ -118,7 +118,8 @@ impl CollisionMesh {
             } else {
                 (refreshed.point_b, refreshed.point_a, hit.normal_on_b)
             };
-            let normal = n.normalized();
+            // ChCollisionSystemBullet uses ChVector3::Normalize before envelope removal.
+            let normal = n * n.norm_squared().sqrt().recip();
             contacts.push(Contact {
                 normal,
                 point_a: p - normal * f64::from(em),

@@ -503,3 +503,43 @@ fn coupled_box_impact_recovers_best_iterate() {
         assert!((probe.angular_velocity.y + 0.0953978853804672).abs() < 1e-13);
     }
 }
+
+// mesh-restart.sh, friction scene 0, step 251. The normalized quaternion
+// has length one ulp below one. Renormalizing it changes the BB iterate.
+#[test]
+fn coupled_box_restarts_from_exported_world_spin() {
+    let mut body = Body::cuboid(
+        2.,
+        Vec3::new(1.0284029260673968, 0.972768271760944, 0.21939690830744316),
+        Vec3::new(0.5, 0.25, 0.375),
+    )
+    .unwrap();
+    body.orientation = Quat::new(
+        0.9999953624205019,
+        -0.003044919959650772,
+        1.821078280692042e-5,
+        5.716901682029434e-5,
+    )
+    .normalized();
+    body.inertia = Vec3::new(1., 1., 1.);
+    body.velocity = Vec3::new(
+        0.0017935553534394917,
+        -0.0503489593896151,
+        -0.06146465272097047,
+    );
+    body.angular_velocity = Vec3::new(
+        0.26707741159853804,
+        0.009511787910287136,
+        7.241146576694569e-6,
+    );
+    for reverse in [false, true] {
+        let (mut world, id) = scalar_drop(&seam_floor(), &body, reverse, 0.5);
+        world.step(1. / 256.).unwrap();
+        let stats = world.contact_solve_stats().unwrap();
+        assert_eq!(stats.iterations, 264);
+        assert!(stats.converged);
+        let probe = world.body(id).unwrap();
+        assert!((probe.velocity.z + 0.0073487111162700005).abs() < 1e-14);
+        assert!((probe.angular_velocity.x - 0.28848597949615035).abs() < 1e-14);
+    }
+}

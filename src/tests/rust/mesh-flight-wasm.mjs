@@ -99,7 +99,7 @@ function prediction(world, id, key) {
     result.push(...Array(10 * (slots - hits.length)).fill(0), j, impulse[2]);
     assert.equal(result.length, columns);
     assert.ok(result.every(Number.isFinite), key.join("/"));
-    return result.join(",");
+    return result;
 }
 
 const input = await readFile(args[1] ?? "flight.csv", "utf8");
@@ -107,6 +107,7 @@ const [header, ...rows] = input.trim().split(/\r?\n/);
 assert.equal(header.split(",").length, columns);
 assert.equal(rows.length, 8 * 256);
 const trajectory = [header], steps = [header];
+const iterations = ["scene,step,count,iterations"];
 let moving;
 let freeLimit = 0, stepLimit = 0;
 for (const [i, line] of rows.entries()) {
@@ -117,11 +118,14 @@ for (const [i, line] of rows.entries()) {
     const scene = Math.floor(i / 256);
     assert.deepEqual(key, [Math.floor(scene / 4), Math.floor(scene / 2) % 2, scene % 2 / 64, i % 256]);
     if (key[3] === 0) moving = setup(free, row);
-    trajectory.push(prediction(free, moving, key));
-    steps.push(prediction(single, setup(single, row), key));
+    trajectory.push(prediction(free, moving, key).join(","));
+    const step = prediction(single, setup(single, row), key);
+    steps.push(step.join(","));
     if (seam && friction) {
         if (free.contactSolveStats()?.iterations === 300) freeLimit++;
-        if (single.contactSolveStats()?.iterations === 300) stepLimit++;
+        const n = single.contactSolveStats()?.iterations ?? 0;
+        iterations.push([scene, key[3], step[30], n].join(","));
+        if (n === 300) stepLimit++;
         if (key[3] === 255) {
             console.error(`Wasm scene ${scene} steps at iteration limit: free=${freeLimit} restarted=${stepLimit}`);
             freeLimit = stepLimit = 0;
@@ -130,3 +134,4 @@ for (const [i, line] of rows.entries()) {
 }
 await writeFile("wasm-free.csv", trajectory.join("\n") + "\n");
 await writeFile("wasm-step.csv", steps.join("\n") + "\n");
+if (seam && friction) await writeFile("wasm-iterations.csv", iterations.join("\n") + "\n");

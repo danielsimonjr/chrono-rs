@@ -382,14 +382,14 @@ The same shared-edge drops at two friction settings reproduce all 4,828 ordered 
 
 | Coefficient | C++ contacts | Free count differences, native / Wasm | Peak free position component error (m) | Steps at limit, C++ / native / Wasm |
 |---|---:|---:|---:|---:|
-| 1/32 | 2,350 | 0 / 0 | < 3.16e-10 | 66 / 68 / 68 |
-| 0.5 | 2,478 | 50 / 50 | < 1.61e-4 | 198 / 184 / 184 |
+| 1/32 | 2,350 | 0 / 0 | < 3.16e-10 | 66 / 70 / 70 |
+| 0.5 | 2,478 | 66 / 66 | < 1.52e-4 | 198 / 192 / 192 |
 
-At 1/32, the restarts meet the dynamics tolerance. The only free-running witness differences above 1e-12 occur on the last step of the positive-envelope cylinder in both insertion orders. At 0.5, the largest restarted angular velocity component error is about 1.56e-6 rad/s on both targets. The C++ fixture checks each contact's friction cone independently. The port replays check combined impulses against momentum.
+At 1/32, the restarts meet the dynamics tolerance. The only free-running witness differences above 1e-12 occur on the last step of the positive-envelope cylinder in both insertion orders. At 0.5, the largest restarted angular velocity component error is about 3.40e-7 rad/s on both targets. The C++ fixture checks each contact's friction cone independently. The port replays check combined impulses against momentum.
 
 For the zero-envelope box at step 29 with friction 0.5, the reference solver hits its 300-iteration limit. It selects iteration 208 (zero-based) with a relative projected residual of about 1.10944e-7. Both targets now reproduce this residual and the resulting velocity. The regression checks that the solver still reports nonconvergence. Matching this impact required constructing the tangent axes from the global Y direction, forming both moment arms and contact directions in local coordinates, and matching the different summation orders Eigen uses for a six-component rigid-body row and a dynamic solver vector.
 
-Compared with `9f93fda`, free-running count differences at 0.5 dropped from 92 to 50 per target, and the number of steps with a position component error above 1e-9 m dropped from 1,320 to 750. Some extremes increased. The largest free position error was previously 1.45e-4 m, and the largest restarted angular velocity error was 6.29e-7 rad/s. The zero-envelope box at step 213 is a remaining restart discrepancy.
+Compared with `0523046`, the maximum angular speed component error when restarting against the uninterrupted C++ run fell from 1.56e-6 to 3.40e-7 rad/s at friction 0.5. The largest free position component error fell from about 1.60e-4 to 1.51e-4 m, while free contact count mismatches increased from 50 to 66. All count differences occurred on the zero-envelope box in the two insertion orders.
 
 Run the geometry check after building the native replay above. Omit `--geometry-only` to run the full comparison, which currently exits unsuccessfully for both settings. It reports all scenes before exiting.
 
@@ -399,6 +399,43 @@ for mode in seam-slide seam-friction; do
     (cd "out/$mode" && ../flight/native flight.csv "--$mode")
     python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --geometry-only
     python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --cross-exact
+done
+```
+
+### Restarting both implementations from the same state
+
+A fresh C++ world can produce a different result from continuing the original
+C++ world. The trajectory exports a quaternion and world spin. Restarting
+normalizes the quaternion and reconstructs its derivative from spin. At step
+213 of the zero-envelope box with friction 0.5, the uninterrupted run took
+276 iterations and the C++ restart took 240. Both ports match the restart.
+
+The coupled solver now forms local angular velocity via the quaternion
+derivative and Chrono's Gl matrix. It preserves already unit-length inputs
+within machine epsilon, uses the rotation-vector increment and converts
+solved local spin to world coordinates at the new pose. Scalar mesh contacts
+use Chrono's reciprocal-length scaling before removing the envelopes.
+
+| Friction | Independent restarts | Active solves | Largest component difference |
+|---|---:|---:|---:|
+| 1/32 | 2,048 | 1,282 | 4.45e-16 or less |
+| 0.5 | 2,048 | 1,414 | 3.34e-16 or less |
+
+Both targets matched every active iteration count, including 70 and 192
+calls reaching the limit respectively. The comparison covers state, ordered
+contact geometry and combined impulses. It excludes iteration counts for
+contact-free steps because Rust skips those solves. It does not measure
+accumulated drift.
+
+After running the two seam replays above, use the original trajectory as
+the input for all three fresh worlds. The reference directory contains the
+new C++ outputs for comparison.
+
+```sh
+bash src/tests/rust/mesh-restart.sh build out/restarts
+for mode in slide friction; do
+    python3 src/tests/rust/mesh-flight.py "out/seam-$mode" "--seam-$mode" \
+        --restart-reference "out/restarts/$mode"
 done
 ```
 
@@ -420,7 +457,7 @@ impulses and all 16,176 velocity components with exact numeric equality.
 This includes the zero-envelope box at step 213 with friction 0.5, where
 both targets took 276 iterations and matched all six multipliers. This
 replay bypasses pose reconstruction, collision detection and constraint
-assembly. The restart discrepancy above remains open.
+assembly. The comparison against the uninterrupted trajectory remains open.
 
 With the debug Rust library, runtime and shared Chrono build from above, run
 

@@ -163,6 +163,13 @@ fn main() -> std::io::Result<()> {
     assert_eq!(rows.len(), 8 * STEPS);
     let mut free = BufWriter::new(File::create("native-free.csv")?);
     let mut step = BufWriter::new(File::create("native-step.csv")?);
+    let mut iterations = if seam && friction > 0. {
+        let mut out = BufWriter::new(File::create("native-iterations.csv")?);
+        writeln!(out, "scene,step,count,iterations")?;
+        Some(out)
+    } else {
+        None
+    };
     writeln!(free, "{header}")?;
     writeln!(step, "{header}")?;
     for (index, sequence) in rows.chunks_exact(STEPS).enumerate() {
@@ -174,7 +181,13 @@ fn main() -> std::io::Result<()> {
             write_row(&mut free, predict(&mut world, id, r, seam))?;
             // New world for each one-step prediction, including solver history.
             let (mut fresh, id) = scene(r, friction, seam);
-            write_row(&mut step, predict(&mut fresh, id, r, seam))?;
+            let prediction = predict(&mut fresh, id, r, seam);
+            if let Some(out) = &mut iterations {
+                let count = prediction[30] as usize;
+                let n = fresh.contact_solve_stats().map_or(0, |s| s.iterations);
+                writeln!(out, "{index},{i},{count},{n}")?;
+            }
+            write_row(&mut step, prediction)?;
             if seam && friction > 0. {
                 let at_limit = |sys: &System| {
                     sys.contact_solve_stats()
@@ -187,6 +200,9 @@ fn main() -> std::io::Result<()> {
         if seam && friction > 0. {
             eprintln!("Native scene {index} steps at iteration limit: free={free_limit} restarted={step_limit}");
         }
+    }
+    if let Some(out) = &mut iterations {
+        out.flush()?;
     }
     free.flush()?;
     step.flush()

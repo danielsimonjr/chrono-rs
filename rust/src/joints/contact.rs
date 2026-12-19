@@ -8,9 +8,77 @@ use crate::{
     solver::Constraint,
 };
 
+// Preserve a unit quaternion supplied by the caller. Normalizing it
+// twice can change the contact rows even at an identical restart pose.
+pub(super) fn rotation(body: &Body) -> Quat {
+    let q = body.orientation;
+    if (q.norm() - 1.).abs() <= f64::EPSILON {
+        q
+    } else {
+        q.normalized()
+    }
+}
+
+// ChFrameMoving::SetAngVelParent forms the quaternion derivative before
+// GetAngVelLocal applies Gl. Keep the order of ChQuaternion::Cross and
+// the sequential Gl reduction, since BB can change iterates on a one-ulp shift.
+pub(super) fn local_spin(q: Quat, spin: Vec3) -> Vec3 {
+    let Quat { w, x, y, z } = q;
+    let Vec3 { x: a, y: b, z: c } = spin;
+    let dw = 0.5 * (-a * x - b * y - c * z);
+    let dx = 0.5 * (a * w - c * y + b * z);
+    let dy = 0.5 * (b * w + c * x - a * z);
+    let dz = 0.5 * (c * w - b * x + a * y);
+    2. * Vec3::new(
+        -x * dw + w * dx + z * dy - y * dz,
+        -y * dw - z * dx + w * dy + x * dz,
+        -z * dw + y * dx - x * dy + w * dz,
+    )
+}
+
+// IntStateIncrement then IntStateScatter. Form the rotation increment
+// from a local rotation vector. Scatter angular velocity at the updated
+// attitude via SetAngVelLocal and GetAngVelParent.
+pub(super) fn scatter(q: Quat, omega: Vec3, dt: f64) -> (Quat, Vec3) {
+    let v = omega * dt;
+    let theta2 = v.norm_squared();
+    let (r, k) = if theta2 > 1e-30 {
+        let theta = if theta2.is_finite() {
+            theta2.sqrt()
+        } else {
+            v.norm()
+        };
+        let (s, c) = (theta * 0.5).sin_cos();
+        (c, s / theta)
+    } else {
+        (1., 0.5)
+    };
+    let Vec3 { x: i, y: j, z: l } = v * k;
+    let Quat { w, x, y, z } = q;
+    let next = Quat::new(
+        w * r - x * i - y * j - z * l,
+        w * i + x * r - z * j + y * l,
+        w * j + y * r + z * i - x * l,
+        w * l + z * r - y * i + x * j,
+    );
+    let Quat { w, x, y, z } = next;
+    let Vec3 { x: a, y: b, z: c } = omega;
+    let dw = 0.5 * (-x * a - y * b - z * c);
+    let dx = 0.5 * (w * a - z * b + y * c);
+    let dy = 0.5 * (w * b + z * a - x * c);
+    let dz = 0.5 * (w * c - y * a + x * b);
+    let spin = 2.
+        * Vec3::new(
+            -x * dw + w * dx - z * dy + y * dz,
+            -y * dw + z * dx + w * dy - x * dz,
+            -z * dw - y * dx + x * dy + w * dz,
+        );
+    (next.normalized(), spin)
+}
+
 // Six-row contacts also use the tangents for direct rolling torques.
 // Preserve their existing basis and the disk solver's common-point rows.
-fn sliding_frame(coupled: bool, friction: [f64; 3]) -> bool {
+pub(super) fn sliding_frame(coupled: bool, friction: [f64; 3]) -> bool {
     coupled && friction[0] > 0. && !has_resistance(friction)
 }
 
@@ -178,8 +246,15 @@ pub(super) fn append(
 
     // A positive impulse pushes B along the normal. Angular coefficients
     // must be expressed in the principal axes of the previous pose.
-    let to_a = a.frame().rotation.conjugate();
-    let to_b = b.frame().rotation.conjugate();
+    let local = |body: &Body| {
+        if coupled {
+            rotation(body)
+        } else {
+            body.frame().rotation
+        }
+    };
+    let to_a = local(a).conjugate();
+    let to_b = local(b).conjugate();
     let sliding = sliding_frame(coupled, friction);
     let jacobian = |n: Vec3| {
         let mut jac = Vec::with_capacity(12);
