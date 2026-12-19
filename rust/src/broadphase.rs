@@ -89,7 +89,13 @@ impl Sweep {
                 }
                 (bounds, frame.position)
             } else if let Some((shape, frame)) = body.primitive() {
-                let bounds = shape.expanded(envelope)?.bounds(frame);
+                // Bullet tests a cylinder's rotated enclosing box. A tighter
+                // analytic bound can discard empty child slots too early.
+                let bounds = if use_tree {
+                    MeshTree::bounds(body)?
+                } else {
+                    shape.expanded(envelope)?.bounds(frame)
+                };
                 if !bounds.min.is_finite() || !bounds.max.is_finite() {
                     return None;
                 }
@@ -183,7 +189,10 @@ impl Sweep {
                 }
                 // Compound algorithms own child manifolds before either
                 // body becomes active. Single faces need only a proxy slot.
-                if a.fixed && b.fixed && (!use_tree || (triangle(first.id) && triangle(second.id)))
+                if a.fixed
+                    && b.fixed
+                    && (!use_tree
+                        || (MeshTree::order_faces(a) == 1 && MeshTree::order_faces(b) == 1))
                 {
                     continue;
                 }
@@ -431,11 +440,9 @@ impl Sweep {
                 .copied()
                 .enumerate()
                 .map(|(i, h)| {
-                    let pair = if bodies[h.a].fixed {
-                        (h.b, h.a)
-                    } else {
-                        (h.a, h.b)
-                    };
+                    // Primitive contacts always expose the mesh first,
+                    // even when the moving primitive has the higher ID.
+                    let pair = MeshTree::pair_key(bodies, h.a, h.b);
                     let id = children.get(i).copied().unwrap_or(0);
                     (indices.get(&(pair, id)).copied().unwrap_or(usize::MAX), h)
                 })

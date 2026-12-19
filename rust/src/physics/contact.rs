@@ -267,7 +267,7 @@ pub(super) fn detect(
             .then(|| {
                 previous
                     .get(&key)
-                    .filter(|state| state.primitive)
+                    .filter(|state| state.primitive && !rebound(a) && !rebound(b))
                     .cloned()
                     .unwrap_or_default()
             });
@@ -283,8 +283,13 @@ pub(super) fn detect(
                 rounding,
                 mesh_envelope: envelope(a),
                 primitive_envelope: envelope(b),
-                mesh_first: per_triangle.then_some(a < b),
+                mesh_first: per_triangle.then(|| candidates.proxy_precedes(a, b)),
             };
+            let fixed_pair = bodies[a].fixed && bodies[b].fixed;
+            let start = child_hits.len();
+            if history.is_some() && bullet && bodies.len() >= 3 && !fixed_pair {
+                child_hits.resize(hits.len(), 0);
+            }
             let contacts = match shape {
                 Primitive::Sphere(s) => mesh.sphere_query(
                     frame,
@@ -312,7 +317,7 @@ pub(super) fn detect(
                             false,
                             settings,
                             &mut remaining,
-                            history.as_mut(),
+                            history.as_mut().map(|h| (h, &mut child_hits)),
                         )
                     } else {
                         mesh.box_query(frame, other, c, settings)
@@ -329,7 +334,7 @@ pub(super) fn detect(
                             true,
                             settings,
                             &mut remaining,
-                            history.as_mut(),
+                            history.as_mut().map(|h| (h, &mut child_hits)),
                         )
                     } else {
                         mesh.cylinder_query(frame, other, c, settings)
@@ -340,6 +345,12 @@ pub(super) fn detect(
             if let Some(mut state) = history.filter(|state| !state.single.is_empty()) {
                 state.primitive = true;
                 active.insert(key, state);
+            }
+            if !bullet || bodies.len() < 3 || fixed_pair {
+                child_hits.truncate(start);
+            }
+            if fixed_pair {
+                continue;
             }
             // A Bullet manifold may retain separated witnesses. Smooth
             // force laws only accept actual overlap, even at a seam.

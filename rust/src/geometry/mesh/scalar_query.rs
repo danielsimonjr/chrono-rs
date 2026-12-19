@@ -44,6 +44,39 @@ impl Bounds {
     }
 }
 
+// Both Bullet constructors install the default margin, adjust it
+// to the smallest dimension, then accept Chrono's full margin.
+// Preserve each subtraction and restoration in scalar precision.
+fn primitive_core(half: Vec3, envelope: f32, margin: f32) -> V {
+    let outer = [half.x, half.y, half.z].map(|x| x as f32 + envelope);
+    let safe = 0.1 * outer.into_iter().fold(f32::INFINITY, f32::min);
+    let [x, y, z] = outer.map(|s| s - 0.04 + 0.04 - safe + safe - margin);
+    V(x, y, z)
+}
+
+impl crate::geometry::Primitive {
+    // cbtCylinderShape uses the same transformed box as cbtBoxShape,
+    // including for rotations where the true cylinder bounds are tighter.
+    pub(crate) fn scalar_proxy_bounds(
+        self,
+        frame: Frame,
+        envelope: f32,
+        rounding: f32,
+    ) -> Option<Aabb> {
+        let half = match self {
+            Self::Cuboid(shape) => shape.lengths() * 0.5,
+            Self::Cylinder(shape) => {
+                Vec3::new(shape.radius(), shape.radius(), shape.height() * 0.5)
+            }
+            _ => return None,
+        };
+        let margin = envelope + rounding;
+        let outer = primitive_core(half, envelope, margin) + V(margin, margin, margin);
+        let bounds = Bounds::primitive(&Transform::new(frame)?, outer).aabb();
+        (bounds.min.is_finite() && bounds.max.is_finite()).then_some(bounds)
+    }
+}
+
 impl CollisionMesh {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn scalar_query(
@@ -54,10 +87,10 @@ impl CollisionMesh {
         cylinder: bool,
         options: MeshContactOptions,
         remaining: &mut usize,
-        history: Option<&mut ChildHistory>,
+        history: Option<(&mut ChildHistory, &mut Vec<u64>)>,
     ) -> Option<Vec<Contact>> {
         if self.faces().is_empty() {
-            if let Some(history) = history {
+            if let Some((history, _)) = history {
                 *history = ChildHistory::default();
             }
             return Some(Vec::new());
@@ -78,20 +111,15 @@ impl CollisionMesh {
         let threshold = f64::from(0.3 * mesh_margin.min(primitive_margin));
         let report_margin = f64::from(sweep) + f64::from(rounding);
 
-        // Both Bullet constructors install the default margin, adjust it
-        // to the smallest dimension, then accept Chrono's full margin.
-        // Preserve each subtraction and restoration in scalar precision.
-        let outer = [half.x, half.y, half.z].map(|x| x as f32 + ep);
-        let safe = 0.1 * outer.into_iter().fold(f32::INFINITY, f32::min);
-        let [x, y, z] = outer.map(|s| f64::from(s - 0.04 + 0.04 - safe + safe - primitive_margin));
-        let half = Vec3::new(x, y, z);
+        let core = primitive_core(half, ep, primitive_margin);
+        let half = core.widened();
         // cbtCompoundCollisionAlgorithm first queries the local child tree,
         // then tests each candidate in world space. Single faces dispatch
         // directly to the convex solver and do not use either child test.
         let compound = if self.faces().len() > 1 {
             let mesh = Transform::new(mesh_frame)?;
             let primitive = Transform::new(primitive_frame)?;
-            let outer = V::narrow(half) + V(primitive_margin, primitive_margin, primitive_margin);
+            let outer = core + V(primitive_margin, primitive_margin, primitive_margin);
             let local = Bounds::primitive(&mesh.inverse_product(&primitive), outer);
             let world = Bounds::primitive(&primitive, outer);
             Some((mesh, local, world))
@@ -117,6 +145,7 @@ impl CollisionMesh {
         {
             return None;
         }
+        let (history, mut reported) = history.unzip();
         let previous = history.as_ref().map_or(&[][..], |h| h.single.as_slice());
         let slots = if let Some((mesh, local, world)) = &compound {
             let ids = if self.faces().len() == 2 {
@@ -185,6 +214,11 @@ impl CollisionMesh {
                 };
                 // ChCollisionSystemBullet uses ChVector3::Normalize before envelope removal.
                 let normal = n * n.norm_squared().sqrt().recip();
+                // Empty or unreported slots have no solver row. Record the
+                // emitting face before the global dispatcher sorts the hits.
+                if let Some(ids) = &mut reported {
+                    ids.push(id as u64);
+                }
                 contacts.push(Contact {
                     normal,
                     point_a: p - normal * f64::from(em),
@@ -286,7 +320,7 @@ mod tests {
                         ..Default::default()
                     },
                     budget,
-                    Some(history),
+                    Some((history, &mut Vec::new())),
                 )
             };
             let mut history = ChildHistory::default();

@@ -80,11 +80,46 @@ fn expand(bounds: Aabb) -> Aabb {
 }
 
 impl MeshTree {
-    pub(super) fn supports(bodies: &[Body]) -> bool {
-        bodies.len() >= 2
-            && bodies
+    pub(crate) fn order_faces(body: &Body) -> usize {
+        body.mesh.as_ref().map_or_else(
+            || usize::from(body.cuboid.is_some() || body.cylinder.is_some()),
+            |mesh| mesh.faces().len(),
+        )
+    }
+
+    pub(crate) fn supports(bodies: &[Body]) -> bool {
+        Self::supported_scene(bodies, bodies.iter().map(|b| (b.family, b.mask)))
+    }
+
+    pub(crate) fn supports_filters(bodies: &[Body], filters: &[(u8, u16)]) -> bool {
+        filters.len() == bodies.len() && Self::supported_scene(bodies, filters.iter().copied())
+    }
+
+    fn supported_scene(bodies: &[Body], filters: impl Iterator<Item = (u8, u16)>) -> bool {
+        // A primitive may interact with meshes only. For each family, the
+        // union of prior primitive masks tells whether any member would
+        // accept the current primitive if its own mask permits that family.
+        let mut accepted = [0u16; 16];
+        let mut meshes = 0;
+        for (body, (family, permitted)) in bodies.iter().zip(filters) {
+            if family >= 16 || Self::order_faces(body) == 0 {
+                return false;
+            }
+            if body.mesh.is_some() {
+                meshes += 1;
+                continue;
+            }
+            let family = usize::from(family);
+            if accepted
                 .iter()
-                .all(|b| b.family < 16 && b.mesh.as_ref().is_some_and(|m| !m.faces().is_empty()))
+                .enumerate()
+                .any(|(prior, mask)| permitted & (1 << prior) != 0 && mask & (1 << family) != 0)
+            {
+                return false;
+            }
+            accepted[family] |= permitted;
+        }
+        meshes > 0 && (bodies.len() >= 3 || meshes == 2)
     }
 
     pub(super) fn binding_rank(&self, id: usize) -> usize {
@@ -123,16 +158,30 @@ impl MeshTree {
             .is_some_and(|&old| old != (body.family, body.mask))
     }
 
-    fn bounds(b: &Body) -> Option<Aabb> {
-        b.mesh.as_ref()?.scalar_proxy_bounds(
-            b.collision_frame(),
-            b.collision_envelope as f32,
-            b.mesh_sweep_radius as f32,
-        )
+    pub(super) fn bounds(b: &Body) -> Option<Aabb> {
+        let envelope = b.collision_envelope as f32;
+        if let Some(mesh) = &b.mesh {
+            return mesh.scalar_proxy_bounds(
+                b.collision_frame(),
+                envelope,
+                b.mesh_sweep_radius as f32,
+            );
+        }
+        let (shape, frame) = b.primitive()?;
+        let rounding = if b.cuboid.is_some() {
+            b.mesh_box_margin
+        } else {
+            b.mesh_cylinder_margin
+        };
+        shape.scalar_proxy_bounds(frame, envelope, rounding as f32)
     }
 
     pub(crate) fn compatible(&self, bodies: &[Body]) -> bool {
-        self.nodes.len() + 1 == 2 * bodies.len() && Self::supports(bodies)
+        self.nodes.len() + 1 == 2 * bodies.len()
+            && Self::supports(bodies)
+            // Collider replacements can turn an old mesh pair into an
+            // unsupported primitive pair even if the new masks exclude it.
+            && (self.filters.is_empty() || Self::supports_filters(bodies, &self.filters))
     }
 
     pub(crate) fn leaf_count(&self) -> usize {
@@ -140,7 +189,9 @@ impl MeshTree {
     }
 
     pub(crate) fn can_extend(&self, bodies: &[Body]) -> bool {
-        self.leaf_count() < bodies.len() && Self::supports(bodies)
+        self.leaf_count() < bodies.len()
+            && self.compatible(&bodies[..self.leaf_count()])
+            && Self::supports(bodies)
     }
 
     // Appended bodies need contiguous leaf IDs. Move only the branches,
@@ -263,7 +314,10 @@ impl MeshTree {
                 Some(&(_, a, b)) => (a, b),
                 None => moving.next()?,
             };
-            (a < bodies.len() && b < bodies.len()).then(|| Self::pair_key(bodies, a, b))
+            // A mesh may have been replaced by a second primitive. No
+            // primitive/primitive proxy can survive in a supported scene.
+            let (first, second) = (bodies.get(a)?, bodies.get(b)?);
+            (first.mesh.is_some() || second.mesh.is_some()).then(|| Self::pair_key(bodies, a, b))
         })
     }
 
@@ -289,7 +343,7 @@ impl MeshTree {
         let mut budget = 1usize << 24;
         // Charge each referenced face, even when bodies share a mesh.
         for b in bodies {
-            budget = budget.checked_sub(b.mesh.as_ref()?.faces().len())?;
+            budget = budget.checked_sub(Self::order_faces(b))?;
         }
         let prior = prior.filter(|tree| tree.compatible(bodies) || tree.can_extend(bodies));
         let existing = prior.map_or(0, Self::leaf_count);
@@ -345,7 +399,7 @@ impl MeshTree {
             let rebind = filter.is_some();
             if let Some(filter) = filter {
                 if rebound[id] != 0 {
-                    budget = budget.checked_sub(b.mesh.as_ref()?.faces().len())?;
+                    budget = budget.checked_sub(Self::order_faces(b))?;
                 }
                 changes += 1;
                 rebound[id] = changes;
@@ -549,6 +603,118 @@ mod tests {
             body.mesh_sweep_radius = 1. / 32.;
             body
         })
+    }
+
+    fn primitive(cylinder: bool) -> Body {
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        if cylinder {
+            body.cylinder = crate::geometry::Cylinder::new(0.25, 1.);
+            body.mesh_cylinder_margin = 0.0625;
+        } else {
+            body.cuboid = crate::geometry::Cuboid::new(Vec3::new(0.5, 0.5, 1.));
+            body.mesh_box_margin = 0.0625;
+        }
+        body.family = 15;
+        body.mask = 1;
+        body
+    }
+
+    #[test]
+    fn mixed_support_checks_every_primitive_pair_and_committed_filters() {
+        let [mesh, ..] = triangles([0.; 3]);
+        let mut bodies = [mesh, primitive(false), primitive(true), primitive(false)];
+        assert!(MeshTree::supports(&bodies));
+        assert!(!MeshTree::supports(&bodies[1..]));
+        assert!(!MeshTree::supports(&bodies[..2]));
+        bodies[1].mask = u16::MAX;
+        bodies[3].family = 7;
+        assert!(MeshTree::supports(&bodies));
+        // The second family-15 mask must not hide the earlier accepting one.
+        bodies[3].mask |= 1 << 15;
+        assert!(!MeshTree::supports(&bodies));
+        let old = [(0, u16::MAX), (15, 1), (15, 1), (7, 1)];
+        assert!(MeshTree::supports_filters(&bodies, &old));
+        assert!(!MeshTree::supports_filters(&bodies, &old[..3]));
+        bodies[3].mask = 0;
+        assert!(MeshTree::supports(&bodies));
+        bodies[3].family = 16;
+        assert!(!MeshTree::supports(&bodies));
+        bodies[3] = Body::new(1., Vec3::ZERO).unwrap();
+        bodies[3].radius = 1.;
+        assert!(!MeshTree::supports(&bodies));
+    }
+
+    #[test]
+    fn bullet_primitive_proxy_rotates_the_enlarged_box_in_the_reference_frame() {
+        for cylinder in [false, true] {
+            let mut body = primitive(cylinder);
+            body.reference_to_com.position = Vec3::X;
+            body.reference_to_com.rotation =
+                crate::math::Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_4);
+            body.collision_envelope = 0.125;
+            let extent = 0.75_f32 * std::f32::consts::FRAC_1_SQRT_2;
+            let bounds = MeshTree::bounds(&body).unwrap();
+            assert_eq!(
+                bounds.min,
+                Vec3::new((1. - extent).into(), (-extent).into(), -0.625)
+            );
+            assert_eq!(
+                bounds.max,
+                Vec3::new((1. + extent).into(), extent.into(), 0.625)
+            );
+            body.position = Vec3::X * f64::MAX;
+            assert!(MeshTree::bounds(&body).is_none());
+        }
+    }
+
+    #[test]
+    fn incompatible_committed_filters_invalidate_replaced_mesh_proxies() {
+        let mut bodies = triangles([0.; 3]).to_vec();
+        let tree = MeshTree::advance(None, &bodies, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+        bodies[1] = primitive(false);
+        bodies[2] = primitive(true);
+        assert!(MeshTree::supports(&bodies));
+        assert!(!tree.compatible(&bodies));
+        bodies.push(bodies[0].clone());
+        assert!(!tree.can_extend(&bodies));
+    }
+
+    #[test]
+    fn mixed_tree_rebinds_before_appending_and_drops_transient_pairs() {
+        let mut bodies = triangles([0.; 3]);
+        let mut order = Vec::new();
+        let mut tree =
+            MeshTree::advance(None, &bodies[..2], &[], &mut order, &mut Vec::new()).unwrap();
+        bodies[2] = primitive(true);
+        assert!(tree.can_extend(&bodies));
+        bodies.swap(1, 2);
+        assert!(!tree.can_extend(&bodies));
+        bodies.swap(1, 2);
+        let mut next = Vec::new();
+        tree = MeshTree::advance(Some(&tree), &bodies, &order, &mut next, &mut Vec::new()).unwrap();
+        assert_eq!(next.len(), 3);
+        let mut bodies = bodies.to_vec();
+        bodies.push(primitive(false));
+        let mut previous = Vec::new();
+        tree =
+            MeshTree::advance(Some(&tree), &bodies, &next, &mut previous, &mut Vec::new()).unwrap();
+        assert_eq!(previous.len(), 5);
+        bodies[3].mask = u16::MAX;
+        tree.filter_edits = vec![(3, 15, u16::MAX), (2, 15, u16::MAX), (2, 15, 1)];
+        let mut removed = Vec::new();
+        let mut final_order = Vec::new();
+        let tree = MeshTree::advance(
+            Some(&tree),
+            &bodies,
+            &previous,
+            &mut final_order,
+            &mut removed,
+        )
+        .unwrap();
+        assert!(removed.contains(&(3, 2)));
+        assert!(!final_order.contains(&(3, 2)));
+        assert_eq!(final_order.len(), 5);
+        assert!(MeshTree::supports_filters(&bodies, &tree.filters));
     }
 
     #[test]

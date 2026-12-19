@@ -25,6 +25,7 @@ for (let scene = 0; scene < 16; scene++) {
     world.setJointSolver("bb-contact");
     world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
     for (const body of id ? bodies : bodies.reverse()) world.addBody(body);
+    world.setInertia(id, [1, 1, 1]);
     world.setCollisionEnvelope(1 - id, Number(floorEnvelope));
     world.setCollisionEnvelope(id, Number(probeEnvelope));
     if (box) world.setMeshBoxMargin(id, Number(margin));

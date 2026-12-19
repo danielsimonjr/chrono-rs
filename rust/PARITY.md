@@ -728,7 +728,8 @@ frictionless, floor-first run without spin. It checks the final heights
 against C++ and compares the uninterrupted and restored checkpoints
 byte for byte.
 
-Mixed primitive and mesh scenes use approximate global order. The 2²⁴
+Mixed scenes outside the [filtered box and cylinder case](#a-box-and-cylinder-sharing-one-mesh)
+use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
 The moving-body replays exercise up to three movers and up to four faces
 per body. Larger groups and larger meshes have no equivalent trajectory
@@ -1222,6 +1223,35 @@ bash src/tests/rust/mesh-primitive-order.sh build out/fan-order
 diff -u rust/tests/mesh-primitive-order.csv out/fan-order/order.csv
 bash src/tests/rust/mesh-primitive-repeat.sh build out/fan-repeat
 diff -u rust/tests/mesh-primitive-repeat.csv out/fan-repeat/repeat.csv
+```
+
+### A box and cylinder sharing one mesh
+
+Both probes start on the centered fan described above. They belong to
+family 1 and their masks exclude that family, so they touch only the
+floor. Moving the box left removes its contact with triangle 1. With the
+floor inserted first, then the box and cylinder, the cylinder's contact
+with triangle 0 takes that slot. The new sequence is box 3, box 2,
+cylinder 0, box 0, cylinder 3, cylinder 2, cylinder 1. Sorting contacts
+within each body pair alone would put box 0 in the third slot.
+
+The C++ fixture covers all six insertion orders and nine placements per
+order. In 36 of the 54 collision passes, contacts from one pair appear
+between contacts from the other. The Rust and Wasm tests compare the
+body IDs, gap, witnesses and normal for 384 contacts in sequence, with
+absolute tolerance 1e−14 for the scalar components. They repeat from
+checkpoints after each step. These checks prescribe the poses and rates.
+They do not measure long-term motion or primitive-to-primitive impacts.
+
+For scalar BB contact, the global tree accepts mixed scenes with at least
+three bodies when every body has a nonempty mesh, box or cylinder, at
+least one has a mesh, and the masks rule out every primitive pair.
+A cylinder uses the rotated bounds of its enclosing box in the tree.
+This preserves empty triangle slots that a tighter bound could discard.
+
+```sh
+bash src/tests/rust/mesh-mixed-repeat.sh build out/fan-mixed
+diff -u rust/tests/mesh-mixed-repeat.csv out/fan-mixed/mixed.csv
 ```
 
 ### Sliding along a shared edge
