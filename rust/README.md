@@ -22,6 +22,7 @@ node rust/tests/dem_integration.mjs
 node rust/tests/dem_planes.mjs
 node rust/tests/dem_curved.mjs
 node rust/tests/dem_spheres.mjs
+node rust/tests/dem_meshes.mjs
 node rust/tests/vehicle_files.mjs
 cargo doc --no-deps
 ```
@@ -1181,7 +1182,7 @@ branch.step(0.001);
 
 - Standalone rigid systems, shaft trains, coupled shaft and rigid systems, and PID controllers provide `checkpoint()` and `restore(bytes)`. The returned Uint8Array is an independent copy. Restore replaces the entire model and its state after validation. Use body, joint, shaft and link IDs from the saved model. Invalid data throws a RangeError and leaves the instance unchanged.
 - Rigid snapshots include joints, drives, winding history, pending loads, contact settings and previous drive reactions. Saving a rigid system temporarily rebuilds a second system to validate the file. Shaft snapshots preserve the unloaded phases and clutch settings. PID snapshots retain gains, integral history and cached output.
-- On the Wasm granular backend, use `const replay = await resumeDem(source, grains.checkpoint())` after the current batch finishes. The checkpoint includes parameters, particle spins, fixed flags, boundary motion, reactions, sphere torques, the integration method and any stored accelerations or tangential spring history. Older readers can open files that omit extensions introduced after those readers were built. The separate `snapshot()` method returns only particle coordinates and velocities. WebGPU and coupled simulations have no checkpoint API for their full state.
+- On the Wasm granular backend, use `const replay = await resumeDem(source, grains.checkpoint())` after the current batch finishes. The checkpoint includes parameters, particle spins, fixed flags, boundary motion, reactions, sphere and mesh torques, local mesh geometry, the integration method and any stored accelerations or tangential spring history. Older readers can open files that omit extensions introduced after those readers were built. The separate `snapshot()` method returns only particle coordinates and velocities. WebGPU and coupled simulations have no checkpoint API for their full state.
 - Native Rust provides `checkpoint` and `from_checkpoint` on `physics::System`, `dem::Dem` and `controller::Pid`. Use `shaft::checkpoint::save_train` and `shaft::checkpoint::load` for trains. The original `save` accepts shafts, links and reactions only. The Rust port uses a versioned little-endian binary format distinct from C++ Chrono's ASCII checkpoints. A CRC-32 detects accidental damage. Use trusted checkpoint sources because the checksum does not authenticate files.
 - To verify the exchange from the repository root after building Wasm, run
 
@@ -1837,7 +1838,7 @@ Run `node integrators.mjs chrono_rs.wasm integrators.bin > integrators.csv` in t
 
 #### Moving boundary planes
 
-Add infinite planes inside or outside the box. Planes, cylinders, cones and boundary spheres share a limit of 64 additional boundaries. The normal points toward the allowed half-space and is normalized on insertion. The signed gap is the grain center's distance along that normal. A gap smaller than the radius activates contact. Set `velocity` in m/s and `spin` in rad/s about the normal through `position`, following the right-hand rule. Both default to zero.
+Add infinite planes inside or outside the box. Planes, cylinders, cones, boundary spheres and triangle meshes share a limit of 64 additional boundaries. The normal points toward the allowed half-space and is normalized on insertion. The signed gap is the grain center's distance along that normal. A gap smaller than the radius activates contact. Set `velocity` in m/s and `spin` in rad/s about the normal through `position`, following the right-hand rule. Both default to zero.
 
 ```js
 const lift = await createDem(source, {
@@ -1916,9 +1917,41 @@ The grain gains 0.25 m/s along X. The first reaction is −50 N along X, while t
 
 Run `node impactor.mjs chrono_rs.wasm impactor.bin > impactor.csv` in the package to bounce an 80 g sphere off two free grains. At 10 ms, the checkpoint retains 16.82 N of vertical force and 0.0373 N·m of torque about Y. From the source root run `cargo run --locked --example impactor -- path/to/impactor.bin path/to/impactor.csv` to check all 41 samples, including the restart during contact.
 
+#### Prescribed triangle meshes
+
+A mesh can act as a conveyor, paddle or support. Give it local vertices in metres, zero-based triangle indices and a positive mass in kg. You can also pass `{ ...asset, mass: 6 }` with an asset from `parseObj`, `parseStl` or `parseCollada`.
+
+```js
+const belt = await createDem(source, {
+    radius: 1, mass: 2, stiffness: 200, damping: 4, gravity: [0, 0, 0],
+    min: [-10, -10, -10], max: [10, 10, 10],
+    meshes: [{ positions: [0, 0, 0, 4, 0, 0, 0, 4, 0], indices: [0, 1, 2], mass: 6 }],
+    particles: [{ position: [1, 1, 0.75], fixed: true }],
+});
+await belt.step(0.01);
+const resting = belt.mesh(0);
+belt.setMeshMotion(0, {
+    position: [0.25, 0, 0], rotation: [1, 0, 0, 0],
+    velocity: [0, 0, 1], angularVelocity: [0, 0, 0],
+});
+await belt.step(0.01);
+const lifting = belt.mesh(0);
+belt.dispose();
+```
+
+Initially the mesh feels [0, 0, −25] N with moment [−25, 25, 0] N·m. Moving its origin 0.25 m along X and prescribing an upward speed of 1 m/s changes the load to [0, 0, −28] N and the moment to [−28, 21, 0] N·m. Both moments are about the current mesh origin.
+
+- **Prescribed motion.** Following `ChSystemDemMesh::ApplyMeshMotion`, the frame stays at the supplied pose until you replace it. Velocity and angular velocity affect contact speed only. Supply world-space rates in m/s and rad/s. The quaternion order is [w, x, y, z]. Omitted initial values give an identity frame and zero rates. Between batches use `setMeshMotion(id, motion)` with all four fields. It keeps the previous reactions and contact springs. To drive a trajectory, set each pose before its step.
+- **Geometry.** Point the right-hand winding normal toward approaching grains. A center within one grain radius of the face plane can make contact. For an interior projection, overlap equals radius minus signed height. Even a center behind the triangle sees its winding normal. An edge or vertex instead uses the distance and radial direction from the closest point, falling back to the winding normal at zero distance. Each touching triangle contributes separately. Two faces sharing an edge can both load the same grain.
+- **Forces.** Mesh contacts use the wall coefficients, friction, adhesion, rolling resistance and material. Both contact laws use the grain radius and reduced mass. As in `ChDemSMCtrimesh.cu`, slip and rolling use the midpoint of overlap. The full grain radius sets the shear moment. Mesh torque sums each opposite force at the closest point on the triangle. This convention omits the opposite rolling couple. Triangles of a mesh share one tangential spring per grain, updated in face order. A step without contact clears it.
+- **State.** Read `meshCount` and `mesh(id)` for pose, rates, mass, geometry counts, force and torque. In Rust use `Dem::add_mesh` with a `dem::Mesh` containing an `Arc<surface::TriangleMesh>`, mass, frame and rates. Use `set_mesh_motion`, `meshes()`, `mesh_forces()` and `mesh_torques()`. Native and Wasm checkpoints include the geometry, prescribed motion, reactions and contact history.
+- **Limits.** All meshes together can contain up to 12,288 vertices and 4,096 triangles. Each mesh counts as one of 64 extra boundaries. The solver tests each grain against all triangle bounds. Use small meshes and choose a step that resolves contact. WebGPU requires triangles that stay nondegenerate in single precision. Boundary meshes only interact with grains.
+
+Run `node mesh-roller.mjs chrono_rs.wasm mesh-roller.bin > mesh-roller.csv` in the package. A moving triangle drives a 100 g grain from rest. Its 0.4 m/s surface speed brings the grain to 0.11470 m/s with a spin of −5.73477 rad/s about Y. The example checks the slip, load, moment and restart during sliding. Compare all 41 samples from the source root with `cargo run --locked --example mesh_roller -- path/to/mesh-roller.bin path/to/mesh-roller.csv`.
+
 #### Grain cohesion and wall adhesion
 
-Set `cohesionRatio` for grain pairs and `adhesionRatio` for box faces, planes, cylinders, cones and boundary spheres. Use finite, nonnegative ratios. A ratio of one attracts an overlapping particle with a force equal to its weight. Both ratios default to zero and can be used with either contact model. Gravity sets the magnitude. The force follows the contact normal even if gravity is perpendicular to it.
+Set `cohesionRatio` for grain pairs and `adhesionRatio` for box faces, planes, cylinders, cones, boundary spheres and triangle meshes. Use finite, nonnegative ratios. A ratio of one attracts an overlapping particle with a force equal to its weight. Both ratios default to zero and can be used with either contact model. Gravity sets the magnitude. The force follows the contact normal even if gravity is perpendicular to it.
 
 ```js
 const sim = await createDem(source, {
@@ -1935,7 +1968,7 @@ sim.dispose();
 
 Here all three contacts have 0.25 m of overlap, giving a repulsive force of 12.5 N. Attraction contributes 20 N for the pair and 30 N at either wall. The left grain of the pair moves to the right at 0.00375 m/s, and the left wall feels 17.5 N to the right.
 
-- The signed normal force is the Hertz load minus the attraction. Both sliding friction and rolling resistance still use the original Hertz load. Exact tangency, separation and zero gravity produce no attraction.
+- The signed normal force is the Hertz load minus the attraction. Sliding and rolling use the net load for triangle meshes and the original Hertz load for all other contacts. Exact tangency, separation and zero gravity produce no attraction.
 - Use `Dem::set_attraction(cohesion_ratio, adhesion_ratio)` in Rust. Changing the ratios preserves tangential history. Native and Wasm checkpoints store nonzero settings and preserve the older format when both are zero.
 - Sphere cohesion follows `ChDemSMC.cuh`. The upstream API exposes a wall adhesion ratio, but the CUDA plane kernels leave it unused. The Rust and WebGPU implementations extend the same weight-based rule to all boundaries.
 
@@ -1973,12 +2006,12 @@ Run `node shear.mjs > shear.csv` to compare both friction laws after a small hor
 - Use `rollingResistance: { pair: 0.01, wall: 0.02 }` or Rust's `Dem::set_rolling_resistance(0.01, 0.02)` to apply Schwartz rolling resistance at sphere and wall contacts. Both dimensionless coefficients default to zero. The rolling torque opposes relative rotation in the contact plane. Its magnitude is the coefficient times the absolute normal load times the distance from the particle center to the contact. Twist about the normal is unaffected.
 - As in `ChDemHelpers.cuh`, rolling resistance switches off below a rotational contact speed of 0.0001 m/s. Small time steps help avoid spin reversal near this cutoff. The Rust port also allows rolling resistance alone. Without sliding friction, the torque slows rotation but leaves the center velocity unchanged.
 - Set a particle's optional `angularVelocity` to a world-space XYZ vector in rad/s and read it with `grains.angularVelocity(id)`. The default is zero. In Rust use `Dem::set_friction` with `dem::Friction`, `set_angular_velocity` and `angular_velocity`.
-- Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force before attraction. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
+- Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force, taken after adhesion for triangle meshes and before attraction otherwise. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
 - Set `friction: { mode: "multi", coefficient: 0.35, stiffness: 5000, damping: 30 }` for persistent contact springs. This requires positive tangential stiffness. Each step adds the slip increment to the previous displacement, projects it onto the current contact plane and adjusts it if the Coulomb limit clips the force. Separation clears the spring when the solver next evaluates contacts. Changing the law with Rust's `Dem::set_friction` or `Dem::set_multi_step_friction` also clears all springs.
 - Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode reserves two dense history buffers to allow a failed batch to roll back. Together these use `32 * n * (n + 6 + p)` bytes for `n` particles and `p` additional boundaries, capped at 64 MiB (1,445 particles without extra boundaries) and subject to device limits. Use Wasm for larger history-dependent simulations.
 - Await each batch of 1–4096 steps before starting the next. `snapshot()` copies XYZ positions followed by XYZ velocities per particle. The default Wasm solver uses double precision and a neighbor grid. `wallForces()` returns XYZ reactions in newtons for the lower and upper X, Y and Z walls in sequence.
 - For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
-- Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts, adhesive walls, planes, cylinders, cones, boundary spheres and fixed grains with all four integrators. The test enables software rendering.
+- Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts, adhesive walls, planes, cylinders, cones, boundary spheres, prescribed meshes and fixed grains with all four integrators. The test enables software rendering.
 
 ### Fluid particles
 
@@ -2443,7 +2476,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, spatial grid, four kernels, two pressure laws, δ-SPH density diffusion and XSPH transport | CPU laminar flow with Adami boundaries and separate rigid-body or shell coupling. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
-| chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones and fixed or dynamic boundary spheres in total. Triangle meshes and twisting resistance remain unsupported. |
+| chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
 | chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision uses primitive pairs. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |

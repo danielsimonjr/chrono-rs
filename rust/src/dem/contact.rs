@@ -1,7 +1,7 @@
 //! Shared grain and boundary contact laws. A step reads the committed
 //! shear springs and writes a separate map for the trial contacts.
 use super::{
-    material::Effective, Contact, ContactGeometry, Cylinder, Error, Friction, Sphere, Vec3,
+    material::Effective, Contact, ContactGeometry, Cylinder, Error, Friction, Mesh, Sphere, Vec3,
 };
 use std::collections::BTreeMap;
 
@@ -65,6 +65,12 @@ impl Friction {
     }
 }
 
+// mM / (m + M), avoiding overflow in the product or sum.
+fn reduced_mass(m: f64, other: f64) -> f64 {
+    let smaller = m.min(other);
+    smaller / (1. + smaller / m.max(other))
+}
+
 pub(super) struct ContactSolver<'a> {
     pub radius: f64,
     pub mass: f64,
@@ -79,6 +85,7 @@ pub(super) struct ContactSolver<'a> {
     pub spins: &'a [Vec3],
     pub cylinders: &'a [Cylinder],
     pub spheres: &'a [Sphere],
+    pub meshes: &'a [Mesh],
     pub history: &'a BTreeMap<Contact, Vec3>,
     pub next_history: &'a mut BTreeMap<Contact, Vec3>,
 }
@@ -98,16 +105,18 @@ impl ContactSolver<'_> {
         } = geometry;
         let (grain, other) = match key {
             Contact::Pair(i, j) => (i, self.spins[j]),
-            Contact::Wall(i, _) | Contact::Cylinder(i, _) | Contact::Sphere(i, _) => {
-                (i, Vec3::ZERO)
-            }
+            Contact::Wall(i, _)
+            | Contact::Cylinder(i, _)
+            | Contact::Sphere(i, _)
+            | Contact::Mesh(i, _) => (i, Vec3::ZERO),
         };
         let mine = self.spins[grain];
-        // Boundary rotation is already in surface_rotation. The angular
+        // Boundary rotation is already in the relative speed or slip. The angular
         // velocity is needed separately for rolling resistance.
         let rolling_spin = match key {
             Contact::Cylinder(_, id) => Vec3::Z * self.cylinders[id].spin,
             Contact::Sphere(_, id) => self.spheres[id].angular_velocity,
+            Contact::Mesh(_, id) => self.meshes[id].angular_velocity,
             _ => other,
         };
         let wall = usize::from(!matches!(key, Contact::Pair(..)));
@@ -120,12 +129,16 @@ impl ContactSolver<'_> {
         if let Contact::Sphere(_, id) = key {
             let sphere = self.spheres[id];
             if self.materials.is_some() {
-                effective_mass = sphere.reduced_mass(self.mass);
+                effective_mass = reduced_mass(self.mass, sphere.mass);
             }
             scale_radius = (self.radius + sphere.radius) / 2.;
             if sphere.outward {
                 spring_sign = -1.;
             }
+        }
+        let mesh_contact = matches!(key, Contact::Mesh(..));
+        if let Contact::Mesh(_, id) = key {
+            effective_mass = reduced_mass(self.mass, self.meshes[id].mass);
         }
         let (load, friction, hertz) = if let Some((properties, mu)) = self.materials {
             let effective_radius = if wall == 1 {
@@ -148,11 +161,13 @@ impl ContactSolver<'_> {
                 * (spring_sign * self.stiffness * overlap - self.damping * effective_mass * speed);
             (load, self.friction, scale)
         };
-        // Only the signed normal force includes attraction. Coulomb
-        // friction and rolling resistance both use the original load.
+        // ChDemSMCtrimesh.cu limits friction and rolling after adhesion.
+        // Other surfaces and grains use the original compression load.
+        let normal_load = load - attraction;
+        let load = if mesh_contact { normal_load } else { load };
         let mut result = ContactLoad {
             tangent: Vec3::ZERO,
-            force: normal * (load - attraction),
+            force: normal * normal_load,
             shear_torque: Vec3::ZERO,
             rolling_torque: rolling_torque(coefficient, load, arm, rolling_spin - mine)?,
         };
@@ -161,8 +176,16 @@ impl ContactSolver<'_> {
         };
         let slip = relative - normal * speed + (mine + other).cross(arm) - surface_rotation;
         let tangent = if self.multi_step {
-            let mut displacement =
-                self.history.get(&key).copied().unwrap_or(Vec3::ZERO) + slip * self.dt;
+            // Faces of the same mesh share one spring. A second hit in
+            // this step must see the displacement left by the first face.
+            let previous = if mesh_contact {
+                self.next_history
+                    .get(&key)
+                    .or_else(|| self.history.get(&key))
+            } else {
+                self.history.get(&key)
+            };
+            let mut displacement = previous.copied().unwrap_or(Vec3::ZERO) + slip * self.dt;
             let tangent =
                 f.multi_step(&mut displacement, normal, slip, effective_mass, hertz, load)?;
             self.next_history.insert(key, displacement);
@@ -180,7 +203,14 @@ impl ContactSolver<'_> {
         };
         result.force += tangent;
         result.tangent = tangent;
-        result.shear_torque = arm.cross(tangent);
+        // The mesh kernel uses the overlap midpoint for slip but the
+        // full grain radius for its tangential force moment.
+        let lever = if mesh_contact {
+            -normal * self.radius
+        } else {
+            arm
+        };
+        result.shear_torque = lever.cross(tangent);
         Ok(result)
     }
 }

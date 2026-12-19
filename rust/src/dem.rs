@@ -10,6 +10,7 @@ mod contact;
 mod curved;
 mod integration;
 mod material;
+mod mesh;
 mod plane;
 mod sphere;
 use crate::{math::Vec3, neighbors::NeighborGrid};
@@ -18,12 +19,15 @@ pub use curved::{Cone, Cylinder};
 use integration::Acceleration;
 pub use integration::Integrator;
 pub use material::Material;
+pub use mesh::Mesh;
 pub use plane::Plane;
 pub use sphere::Sphere;
 use std::collections::BTreeMap;
 
 // Matches the capacity of the optional WebGPU boundary array.
 const MAX_BOUNDARIES: usize = 64;
+pub(crate) const MAX_MESH_FACES: usize = 4096;
+pub(crate) const MAX_MESH_VERTICES: usize = 3 * MAX_MESH_FACES;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Particle {
@@ -58,6 +62,7 @@ enum Contact {
     Wall(usize, usize),
     Cylinder(usize, usize),
     Sphere(usize, usize),
+    Mesh(usize, usize),
 }
 
 struct ContactGeometry {
@@ -107,6 +112,10 @@ pub struct Dem {
     sphere_forces: Vec<Vec3>,
     sphere_torques: Vec<Vec3>,
     trial_spheres: Vec<Sphere>,
+    meshes: Vec<Mesh>,
+    mesh_normals: Vec<std::sync::Arc<[Vec3]>>,
+    mesh_forces: Vec<Vec3>,
+    mesh_torques: Vec<Vec3>,
     trial_boundary_forces: Vec<Vec3>,
     grid: NeighborGrid,
     positions: Vec<Vec3>,
@@ -176,6 +185,10 @@ impl Dem {
             sphere_forces: Vec::new(),
             sphere_torques: Vec::new(),
             trial_spheres: Vec::new(),
+            meshes: Vec::new(),
+            mesh_normals: Vec::new(),
+            mesh_forces: Vec::new(),
+            mesh_torques: Vec::new(),
             trial_boundary_forces: Vec::new(),
             grid: NeighborGrid::default(),
             positions: Vec::new(),
@@ -215,7 +228,10 @@ impl Dem {
             if fixed {
                 self.history.retain(|&key, _| match key {
                     Contact::Pair(a, b) => !(self.fixed[a] && self.fixed[b]),
-                    Contact::Wall(..) | Contact::Cylinder(..) | Contact::Sphere(..) => true,
+                    Contact::Wall(..)
+                    | Contact::Cylinder(..)
+                    | Contact::Sphere(..)
+                    | Contact::Mesh(..) => true,
                 });
             }
         }
@@ -267,7 +283,8 @@ impl Dem {
     /// Set dimensionless sphere cohesion and boundary adhesion ratios.
     /// Each overlapping contact attracts with the full particle weight
     /// (mass times gravity magnitude) multiplied by its ratio. Both default
-    /// to zero. Attraction leaves the sliding and rolling limits unchanged.
+    /// to zero. Mesh contacts use the net load for sliding and rolling.
+    /// Other contacts use the load before attraction.
     ///
     /// Pair cohesion follows ChDemSMC.cuh. Plane adhesion extends Chrono's
     /// exposed SetAdhesionRatio_SPH2WALL option, which the upstream plane
@@ -311,7 +328,11 @@ impl Dem {
     }
 
     fn boundary_count(&self) -> usize {
-        self.planes.len() + self.cylinders.len() + self.cones.len() + self.spheres.len()
+        self.planes.len()
+            + self.cylinders.len()
+            + self.cones.len()
+            + self.spheres.len()
+            + self.meshes.len()
     }
 
     /// Forces on the lower and upper X, Y and Z walls, in that order, from
@@ -380,6 +401,7 @@ impl Dem {
             spins: &self.spins,
             cylinders: &self.cylinders,
             spheres: &self.trial_spheres,
+            meshes: &self.meshes,
             history: &self.history,
             next_history: &mut next_history,
         };
@@ -424,12 +446,16 @@ impl Dem {
         self.trial_accelerations.clear();
         let mut reactions = [Vec3::ZERO; 6];
         self.trial_boundary_forces.clear();
-        self.trial_boundary_forces
-            .resize(self.boundary_count() + self.spheres.len(), Vec3::ZERO);
+        self.trial_boundary_forces.resize(
+            self.boundary_count() + self.spheres.len() + self.meshes.len(),
+            Vec3::ZERO,
+        );
         let (planes, curved) = self.trial_boundary_forces.split_at_mut(self.planes.len());
         let (cylinders, rest) = curved.split_at_mut(self.cylinders.len());
         let (cones, loads) = rest.split_at_mut(self.cones.len());
-        let (sphere_forces, sphere_torques) = loads.split_at_mut(self.spheres.len());
+        let (sphere_forces, loads) = loads.split_at_mut(self.spheres.len());
+        let (sphere_torques, loads) = loads.split_at_mut(self.spheres.len());
+        let (mesh_forces, mesh_torques) = loads.split_at_mut(self.meshes.len());
         for (i, (p, &pair_force)) in self.particles.iter().zip(&self.forces).enumerate() {
             let lower = p.position - self.min;
             let upper = self.max - p.position;
@@ -512,6 +538,16 @@ impl Dem {
                     sphere_torques[id] -= arm.cross(hit.tangent) + hit.rolling_torque;
                 }
             }
+            for (id, mesh) in self.meshes.iter().enumerate() {
+                mesh.contacts(&self.mesh_normals[id], *p, radius, |geometry, witness| {
+                    let hit = solver.contact(Contact::Mesh(i, id), geometry)?;
+                    force += hit.force;
+                    self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
+                    mesh_forces[id] -= hit.force;
+                    mesh_torques[id] -= witness.cross(hit.force);
+                    Ok(())
+                })?;
+            }
             let torque = self.trial_spins[i];
             if !force.is_finite() || !torque.is_finite() {
                 return Err(Error::NonFinite);
@@ -554,6 +590,8 @@ impl Dem {
             .chain(cones.iter())
             .chain(sphere_forces.iter())
             .chain(sphere_torques.iter())
+            .chain(mesh_forces.iter())
+            .chain(mesh_torques.iter())
             .any(|r| !r.is_finite())
             || self
                 .planes
@@ -586,6 +624,8 @@ impl Dem {
         self.cone_forces.copy_from_slice(cones);
         self.sphere_forces.copy_from_slice(sphere_forces);
         self.sphere_torques.copy_from_slice(sphere_torques);
+        self.mesh_forces.copy_from_slice(mesh_forces);
+        self.mesh_torques.copy_from_slice(mesh_torques);
         std::mem::swap(&mut self.spheres, &mut self.trial_spheres);
         std::mem::swap(&mut self.particles, &mut self.next);
         Ok(())

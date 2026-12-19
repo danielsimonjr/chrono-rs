@@ -19,6 +19,13 @@ struct Boundary {
     velocity: vec4<f32>,
 }
 
+struct Mesh {
+    position: vec4<f32>, // w is the first triangle
+    rotation: vec4<f32>, // quaternion in xyzw order
+    velocity: vec4<f32>, // w is the triangle count
+    spin: vec4<f32>,     // w is the reduced contact mass
+}
+
 struct Parameters {
     radius: f32,
     mass: f32,
@@ -43,14 +50,17 @@ struct Parameters {
     sphereCount: f32,
     steps: f32,
     boundaries: array<Boundary, 64>,
+    meshCount: f32,
+    faceCount: f32,
+    meshes: array<Mesh, 64>,
 }
 
 @group(0) @binding(0) var<storage, read> particles: array<Particle>;
 @group(0) @binding(1) var<storage, read_write> outputParticles: array<Particle>;
 @group(0) @binding(2) var<uniform> params: Parameters;
 @group(0) @binding(3) var<storage, read_write> displacements: array<vec4<f32>>;
-// Ordinary wall rows, sphere states, particle-major sphere contributions,
-// then read-only origins and clips by dispatch. All indices count vec4s.
+// Ordinary wall rows, sphere states, sphere contributions, mesh contributions,
+// local triangles, then origins and clips by dispatch. All indices count vec4s.
 @group(0) @binding(4) var<storage, read_write> wallData: array<vec4<f32>>;
 
 fn clearContact(slot: u32) {
@@ -84,6 +94,7 @@ struct Law {
     frictionless: bool,
     scaleRadius: f32,
     otherArm: f32,
+    mesh: bool,
 }
 
 // Hertz normal load plus a tangential spring and damper.
@@ -124,9 +135,10 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
         // Retain signed damping during separation, as on the CPU.
         load = scale * (law.springSign * spring - damper);
     }
-    // ChDemSMC.cuh applies cohesion independently of the Hertz load used for
-    // sliding, tangential history and rolling. Extend the same rule to walls.
+    // ChDemSMCtrimesh.cu includes adhesion in the load for friction and
+    // rolling. The ordinary wall and sphere kernels use the Hertz load.
     result.force = normal * (load - attraction);
+    let frictionLoad = select(load, load - attraction, law.mesh);
     // ChDemSMC.cuh uses the frictionless cone law in all modes.
     if (law.frictionless) {
         return result;
@@ -140,7 +152,7 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
             result.invalid = true;
             return result;
         }
-        let limit = params.friction.x * abs(load);
+        let limit = params.friction.x * abs(frictionLoad);
         var tangent = vec3<f32>(0.0);
         if (params.friction.w > 0.0) {
             // ChDemHelpers.cuh: transport the spring to the new tangent plane,
@@ -168,7 +180,9 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
             tangent = -slip * min(gain, limit / slipSpeed);
         }
         result.force += tangent;
-        result.torque = cross(arm, tangent);
+        // Mesh slip and rolling use the overlap midpoint, but sliding
+        // torque acts at the full grain radius in both mesh kernels.
+        result.torque = cross(select(arm, -params.radius * normal, law.mesh), tangent);
         result.reactionTorque = cross(normal * law.otherArm, -tangent);
     }
     // ChDemHelpers.cuh Schwartz rolling resistance uses relative spin,
@@ -181,10 +195,133 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
             return result;
         }
         if (speedAtContact >= 1e-4) {
-            let resistance = rolling * abs(load) * cross(arm, rotational / speedAtContact);
+            let resistance = rolling * abs(frictionLoad) * cross(arm, rotational / speedAtContact);
             result.torque += resistance;
             result.reactionTorque -= resistance;
         }
+    }
+    return result;
+}
+
+fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+fn maxAbs(v: vec3<f32>) -> f32 {
+    return max(abs(v.x), max(abs(v.y), abs(v.z)));
+}
+
+// Ericson's vertex and edge tests in the order of ChDemCollision.cuh.
+// An interior projection has w = 1. Edges and vertices have w = 0.
+fn snap(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, p: vec3<f32>) -> vec4<f32> {
+    // Common factors cancel from the region tests and segment parameters.
+    // Scale the dot products before taking their pairwise determinants.
+    let edgeSize = max(maxAbs(b - a), maxAbs(c - a));
+    let pointSize = max(edgeSize, maxAbs(p - a));
+    let ab = (b - a) / edgeSize;
+    let ac = (c - a) / edgeSize;
+    let ap = (p - a) / pointSize;
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) {
+        return vec4<f32>(a, 0.0);
+    }
+    let bp = (p - b) / pointSize;
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) {
+        return vec4<f32>(b, 0.0);
+    }
+    if (d1 * d4 <= d3 * d2 && d1 >= 0.0 && d3 <= 0.0) {
+        return vec4<f32>(a + (d1 / (d1 - d3)) * (b - a), 0.0);
+    }
+    let cp = (p - c) / pointSize;
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) {
+        return vec4<f32>(c, 0.0);
+    }
+    if (d5 * d2 <= d1 * d6 && d2 >= 0.0 && d6 <= 0.0) {
+        return vec4<f32>(a + (d2 / (d2 - d6)) * (c - a), 0.0);
+    }
+    if (d3 * d6 <= d5 * d4 && d4 >= d3 && d5 >= d6) {
+        let t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return vec4<f32>(b + t * (c - b), 0.0);
+    }
+    return vec4<f32>(p, 1.0);
+}
+
+fn meshContact(mesh: Mesh, triangles: u32, slot: u32,
+               x: vec3<f32>, v: vec3<f32>, spin: vec3<f32>) -> Contact {
+    var result: Contact;
+    let q = mesh.rotation;
+    let local = rotate(vec4<f32>(-q.xyz, q.w), x - mesh.position.xyz);
+    if (!finite(local)) {
+        result.invalid = true;
+        return result;
+    }
+    let radius = params.radius;
+    let law = Law(1.0, false, radius, 0.0, true);
+    let first = triangles + 3u * u32(mesh.position.w);
+    let end = first + 3u * u32(mesh.velocity.w);
+    var activeContact = false;
+    // Every touching triangle contributes, including both sides of a seam.
+    // One grain/mesh history slot advances in the original face order.
+    for (var k = first; k < end; k += 3u) {
+        let a = wallData[k];
+        let b = wallData[k + 1u];
+        let c = wallData[k + 2u];
+        let low = min(a.xyz, min(b.xyz, c.xyz));
+        let high = max(a.xyz, max(b.xyz, c.xyz));
+        if (any(local < low - vec3<f32>(radius)) || any(local > high + vec3<f32>(radius))) {
+            continue;
+        }
+        var direction = vec3<f32>(a.w, b.w, c.w);
+        let height = dot(local - a.xyz, direction);
+        if (abs(height) >= radius) {
+            continue;
+        }
+        let point = snap(a.xyz, b.xyz, c.xyz, local - height * direction);
+        var overlap = radius - height;
+        if (point.w == 0.0) {
+            // Interior contacts retain the winding normal and signed height.
+            // An edge or vertex uses its radial normal except at zero distance.
+            let offset = local - point.xyz;
+            let extent = maxAbs(offset);
+            var separation = 0.0;
+            if (extent > 0.0) {
+                let scaled = offset / extent;
+                let norm = length(scaled);
+                separation = extent * norm;
+                direction = scaled / norm;
+            }
+            if (separation >= radius) {
+                continue;
+            }
+            overlap = radius - separation;
+        }
+        let normal = rotate(q, direction);
+        let witnessArm = rotate(q, point.xyz);
+        let midpoint = witnessArm - (0.5 * overlap) * normal;
+        let relative = (v - mesh.velocity.xyz) - cross(mesh.spin.xyz, midpoint);
+        if (!finite(normal) || !finite(witnessArm) || !finite(relative)) {
+            result.invalid = true;
+            return result;
+        }
+        let hit = contact(normal, overlap, relative, mesh.spin.w, radius - 0.5 * overlap,
+                          spin, mesh.spin.xyz - spin, vec3<f32>(0.0), params.wallRolling,
+                          params.wallMaterial, params.attraction.y, slot, law);
+        if (hit.invalid) {
+            result.invalid = true;
+            return result;
+        }
+        activeContact = true;
+        result.force += hit.force;
+        result.torque += hit.torque;
+        result.reactionTorque += cross(witnessArm, -hit.force);
+    }
+    if (!activeContact) {
+        clearContact(slot);
     }
     return result;
 }
@@ -270,11 +407,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let boundaryCount = cylinderEnd + coneCount;
     let sphereCount = u32(params.sphereCount);
     let wallCount = 6u + boundaryCount;
-    let row = i * (count + wallCount + sphereCount);
+    let meshCount = u32(params.meshCount);
+    let row = i * (count + wallCount + sphereCount + meshCount);
     let reactionRow = i * wallCount;
     let batchStep = particles[i].acceleration.w;
     let nextStep = select(0.0, batchStep + 1.0, boundaryCount > 0u);
-    let standard = Law(1.0, false, params.radius, 0.0);
+    let standard = Law(1.0, false, params.radius, 0.0, false);
     var force = vec3<f32>(0.0);
     var torque = vec3<f32>(0.0);
     for (var j = 0u; j < count; j++) {
@@ -337,7 +475,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     // Origins and cone clip heights are sampled before each translation.
     let sphereStates = count * wallCount;
     let contributions = sphereStates + 5u * sphereCount;
-    let origins = contributions + 2u * count * sphereCount + u32(batchStep) * (boundaryCount + coneCount);
+    let meshResults = contributions + 2u * count * sphereCount;
+    let triangles = meshResults + 2u * count * meshCount;
+    let origins = triangles + 3u * u32(params.faceCount) + u32(batchStep) * (boundaryCount + coneCount);
     for (var side = 6u; side < wallCount; side++) {
         let index = side - 6u;
         let boundary = params.boundaries[index];
@@ -467,11 +607,25 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let arm = separation * (params.radius / radiusSum);
         let otherArm = separation * (spec.shape.x / radiusSum);
         let surfaceRotation = cross(otherSpin, normal * otherArm);
-        let law = Law(spec.shape.z, false, 0.5 * radiusSum, otherArm);
+        let law = Law(spec.shape.z, false, 0.5 * radiusSum, otherArm, false);
         let hit = contact(normal, radiusSum - separation, relative, spec.velocity.x, arm,
                           spin, otherSpin - spin, surfaceRotation, params.wallRolling,
                           params.wallMaterial, params.attraction.y, slot, law);
         if (hit.invalid || !finite(hit.force) || !finite(hit.reactionTorque)) {
+            reject(i);
+            return;
+        }
+        wallData[contribution] = vec4<f32>(-hit.force, 0.0);
+        wallData[contribution + 1u] = vec4<f32>(hit.reactionTorque, 0.0);
+        force += hit.force;
+        torque += hit.torque;
+    }
+
+    for (var j = 0u; j < meshCount; j++) {
+        let contribution = meshResults + 2u * (i * meshCount + j);
+        let slot = row + count + wallCount + sphereCount + j;
+        let hit = meshContact(params.meshes[j], triangles, slot, x, v, spin);
+        if (hit.invalid || !finite(hit.reactionTorque)) {
             reject(i);
             return;
         }

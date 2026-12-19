@@ -1,9 +1,13 @@
 use super::geometry::DATA;
 use crate::{
-    dem::{Cone, Cylinder, Dem, Friction, Integrator, Material, Plane, Sphere},
-    math::Vec3,
+    dem::{
+        Cone, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane, Sphere, MAX_MESH_FACES,
+        MAX_MESH_VERTICES,
+    },
+    math::{Frame, Quat, Vec3},
+    surface::TriangleMesh,
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Arc};
 thread_local! {
     pub(super) static SYSTEM:RefCell<Option<Dem>>=const{RefCell::new(None)};
 }
@@ -317,6 +321,112 @@ pub extern "C" fn dem_sphere(id: usize) -> usize {
                 s.angular_velocity,
                 sim.sphere_forces()[id],
                 sim.sphere_torques()[id],
+            ] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.len()
+        })
+    })
+}
+
+fn mesh_motion(data: &[f64; 13]) -> (Frame, Vec3, Vec3) {
+    let &[x, y, z, w, i, j, k, vx, vy, vz, wx, wy, wz] = data;
+    // Preserve the supplied quaternion for validation before normalization.
+    let frame = Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(w, i, j, k),
+    };
+    (frame, Vec3::new(vx, vy, vz), Vec3::new(wx, wy, wz))
+}
+
+// mesh_values contains motion, local XYZ triples and zero-based index triples.
+fn read_mesh(data: &[f64], nv: usize, nt: usize, mass: f64) -> Option<Mesh> {
+    if !(3..=MAX_MESH_VERTICES).contains(&nv) || !(1..=MAX_MESH_FACES).contains(&nt) {
+        return None;
+    }
+    let (motion, geometry) = data.split_first_chunk()?;
+    let (frame, velocity, angular_velocity) = mesh_motion(motion);
+    let (xyz, indices) = geometry.split_at_checked(3 * nv)?;
+    if indices.len() != 3 * nt || indices.iter().any(|&i| i as usize as f64 != i) {
+        return None;
+    }
+    let vertices = xyz
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[x, y, z]| Vec3::new(x, y, z))
+        .collect();
+    let faces = indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|face| face.map(|i| i as usize))
+        .collect();
+    Some(Mesh {
+        surface: Arc::new(TriangleMesh::new(vertices, faces).ok()?),
+        mass,
+        frame,
+        velocity,
+        angular_velocity,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_add_mesh(nv: usize, nt: usize, mass: f64) -> i32 {
+    let Some(mesh) = DATA.with_borrow(|data| read_mesh(data, nv, nt, mass)) else {
+        return -1;
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|sim| sim.add_mesh(mesh))
+            .map_or(-1, |id| id as i32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_mesh_motion(id: usize) -> bool {
+    DATA.with_borrow(|data| {
+        let Ok(motion) = data.as_slice().try_into() else {
+            return false;
+        };
+        let (frame, velocity, angular_velocity) = mesh_motion(motion);
+        SYSTEM.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|sim| sim.set_mesh_motion(id, frame, velocity, angular_velocity))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_mesh_count() -> usize {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(0, |sim| sim.meshes().len()))
+}
+
+/// Mass, vertex and triangle counts, motion, force and moment about the frame origin.
+#[no_mangle]
+pub extern "C" fn dem_mesh(id: usize) -> usize {
+    SYSTEM.with_borrow(|slot| {
+        let Some(sim) = slot else { return 0 };
+        let Some(mesh) = sim.meshes().get(id) else {
+            return 0;
+        };
+        let Frame {
+            position: p,
+            rotation: q,
+        } = mesh.frame;
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                mesh.mass,
+                mesh.surface.vertices().len() as f64,
+                mesh.surface.faces().len() as f64,
+            ]);
+            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            for v in [
+                mesh.velocity,
+                mesh.angular_velocity,
+                sim.mesh_forces()[id],
+                sim.mesh_torques()[id],
             ] {
                 out.extend([v.x, v.y, v.z]);
             }

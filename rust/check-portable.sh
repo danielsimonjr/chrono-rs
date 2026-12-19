@@ -137,5 +137,24 @@ assert.equal(first.force[0], -50);
 assert.equal(first.velocity[0], 0);
 assert.ok(Math.abs(next.velocity[0] + 1 / 12) < 1e-12);
 assert.ok(Math.abs(next.center[0] + 1 / 1200) < 1e-12);
+const belt = await createDem(wasm, {
+    radius: 1, mass: 2, stiffness: 200, damping: 4, gravity: [0, 0, 0],
+    min: [-10, -10, -10], max: [10, 10, 10],
+    meshes: [{ positions: [0, 0, 0, 4, 0, 0, 0, 4, 0], indices: [0, 1, 2], mass: 6 }],
+    particles: [{ position: [1, 1, 0.75], fixed: true }],
+});
+await belt.step(0.01);
+const resting = belt.mesh(0);
+belt.setMeshMotion(0, {
+    position: [0.25, 0, 0], rotation: [1, 0, 0, 0],
+    velocity: [0, 0, 1], angularVelocity: [0, 0, 0],
+});
+await belt.step(0.01);
+const lifting = belt.mesh(0);
+belt.dispose();
+assert.deepEqual(resting.force, [0, 0, -25]);
+assert.deepEqual(resting.torque, [-25, 25, 0]);
+assert.deepEqual(lifting.force, [0, 0, -28]);
+assert.deepEqual(lifting.torque, [-28, 21, 0]);
 console.log("Offline native and Wasm builds passed, with no Cargo dependencies or Wasm imports.");
 JS

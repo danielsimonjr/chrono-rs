@@ -87,12 +87,6 @@ impl Sphere {
         };
         Ok(Some((geometry, boundary_arm)))
     }
-
-    pub(super) fn reduced_mass(self, grain_mass: f64) -> f64 {
-        // mM / (m + M), avoiding overflow in the product or sum.
-        let smaller = grain_mass.min(self.mass);
-        smaller / (1. + smaller / grain_mass.max(self.mass))
-    }
 }
 
 impl Dem {

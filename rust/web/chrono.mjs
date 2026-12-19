@@ -2964,6 +2964,52 @@ function demSphere(wasm, id) {
         force: data.slice(13, 16), torque: data.slice(16) };
 }
 
+function demMesh(wasm, id) {
+    check(wasm.dem_mesh?.(id) === 22);
+    const data = Array.from(geometryResult(wasm, 22));
+    return { mass: data[0], vertexCount: data[1], triangleCount: data[2],
+        position: data.slice(3, 6), rotation: data.slice(6, 10), velocity: data.slice(10, 13),
+        angularVelocity: data.slice(13, 16), force: data.slice(16, 19), torque: data.slice(19) };
+}
+
+function demMeshMotion(motion) {
+    check(motion && typeof motion === "object" && !Array.isArray(motion));
+    return { position: vector(motion.position), rotation: vehicleRotation(motion.rotation),
+        velocity: vector(motion.velocity), angularVelocity: vector(motion.angularVelocity) };
+}
+
+function writeMeshMotion(wasm, motion, ...geometry) {
+    writeVectors(wasm, wasm.mesh_values, motion.position, motion.rotation,
+        motion.velocity, motion.angularVelocity, ...geometry);
+}
+
+function addDemMeshes(wasm, meshes, useGpu) {
+    const gpuMeshes = [];
+    let vertices = 0, triangles = 0;
+    for (const [id, mesh] of meshes.entries()) {
+        check(mesh && typeof mesh === "object" && !Array.isArray(mesh));
+        const { positions, indices, mass, position = [0, 0, 0], rotation = [1, 0, 0, 0],
+            velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = mesh;
+        check(Number.isFinite(mass) && mass > 0);
+        check([positions, indices].every(v => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length % 3 === 0));
+        const nv = positions.length / 3, nt = indices.length / 3;
+        vertices += nv;
+        triangles += nt;
+        check(nv >= 3 && nt >= 1 && vertices <= 12288 && triangles <= 4096);
+        const motion = demMeshMotion({ position, rotation, velocity, angularVelocity });
+        const xyz = Float64Array.from(positions, x => { check(Number.isFinite(x)); return x; });
+        const faces = Uint32Array.from(indices, i => index(i, nv));
+        writeMeshMotion(wasm, motion, xyz, faces);
+        check(wasm.dem_add_mesh?.(nv, nt, mass) === id);
+        if (useGpu) {
+            const { position, rotation, velocity, angularVelocity } = demMesh(wasm, id);
+            gpuMeshes.push({ positions: xyz, indices: faces, mass, position, rotation, velocity, angularVelocity });
+        }
+    }
+    check((wasm.dem_mesh_count?.() ?? 0) === meshes.length);
+    return gpuMeshes;
+}
+
 function addDemBoundaries(wasm, planes, cylinders, cones, spheres) {
     for (const [id, plane] of planes.entries()) {
         check(plane && typeof plane === "object" && !Array.isArray(plane));
@@ -3001,14 +3047,14 @@ function addDemBoundaries(wasm, planes, cylinders, cones, spheres) {
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
 export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
-    min, max, particles, planes = [], cylinders = [], cones = [], spheres = [],
+    min, max, particles, planes = [], cylinders = [], cones = [], spheres = [], meshes = [],
     material, wallMaterial = material, friction, rollingResistance,
     cohesionRatio = 0, adhesionRatio = 0, integrator = "centeredDifference", backend = "wasm", device }) {
     const wasm = await instantiate(source);
     const method = demIntegrators.indexOf(integrator);
     check(method >= 0 && ["wasm", "webgpu"].includes(backend) && particles?.length > 0);
-    check([planes, cylinders, cones, spheres].every(Array.isArray));
-    check(planes.length + cylinders.length + cones.length + spheres.length <= 64);
+    check([planes, cylinders, cones, spheres, meshes].every(Array.isArray));
+    check(planes.length + cylinders.length + cones.length + spheres.length + meshes.length <= 64);
     check([cohesionRatio, adhesionRatio].every(x => Number.isFinite(x) && x >= 0));
     if (material !== undefined) {
         // dem_init requires a positive stiffness until dem_material replaces the contact law.
@@ -3057,6 +3103,7 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         check(typeof wasm.dem_attraction === "function" && wasm.dem_attraction(cohesionRatio, adhesionRatio));
     }
     addDemBoundaries(wasm, planes, cylinders, cones, spheres);
+    const gpuMeshes = addDemMeshes(wasm, meshes, backend === "webgpu");
     const data = new Float64Array(particles.length * 6);
     const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;
     const fixed = backend === "webgpu" ? new Uint8Array(particles.length) : null;
@@ -3088,7 +3135,7 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         const options = { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance,
             cohesionRatio, adhesionRatio, materialParameters, integrator: method, fixed,
             planes: shapes(planes, demPlane), cylinders: shapes(cylinders, demCylinder),
-            cones: shapes(cones, demCone), spheres: shapes(spheres, demSphere) };
+            cones: shapes(cones, demCone), spheres: shapes(spheres, demSphere), meshes: gpuMeshes };
         gpu = await (await import("./dem-gpu.mjs")).gpuSolver(options, data, device);
     }
     return demApi(wasm, gpu, data);
@@ -3109,6 +3156,7 @@ function demApi(wasm, gpu, data) {
     const cylinderCount = wasm.dem_cylinder_count?.() ?? 0;
     const coneCount = wasm.dem_cone_count?.() ?? 0;
     const sphereCount = wasm.dem_sphere_count?.() ?? 0;
+    const meshCount = wasm.dem_mesh_count?.() ?? 0;
     let time = wasm.dem_time(), busy = false, disposed = false;
     return {
         backend,
@@ -3132,6 +3180,27 @@ function demApi(wasm, gpu, data) {
         sphere(id) {
             index(id, sphereCount);
             return gpu ? gpu.sphere(id) : demSphere(wasm, id);
+        },
+        get meshCount() { return meshCount; },
+        mesh(id) {
+            index(id, meshCount);
+            return gpu ? gpu.mesh(id) : demMesh(wasm, id);
+        },
+        setMeshMotion(id, values) {
+            index(id, meshCount);
+            const motion = demMeshMotion(values);
+            check(!busy && !disposed);
+            if (gpu) {
+                // Match the native quaternion validation. Only the active
+                // backend commits the new motion after all its checks pass.
+                const length = Math.hypot(...motion.rotation);
+                check(Number.isFinite(length) && length >= 2 ** -1022);
+                if (Math.abs(length - 1) > 1e-14) motion.rotation = motion.rotation.map(x => x / length);
+                gpu.setMeshMotion(id, motion);
+            } else {
+                writeMeshMotion(wasm, motion);
+                check(wasm.dem_set_mesh_motion?.(id));
+            }
         },
         get time() { return time; },
         isFixed(id) {

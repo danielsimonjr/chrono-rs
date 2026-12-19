@@ -780,6 +780,177 @@ const assert = require("node:assert/strict");
                 }
             }
 
+            // Signed face height follows winding on both sides. At an edge
+            // the normal instead points from the closest point to the grain.
+            const triangle = {
+                positions: Float64Array.of(0, 0, 0, 0.5, 0, 0, 0, 0.5, 0),
+                indices: Uint32Array.of(0, 1, 2), mass: 1.5,
+            };
+            function meshLoad(sim, id = 0) {
+                const m = sim.mesh(id);
+                return [...m.force, ...m.torque];
+            }
+            const faceLoad = h => 2048 * (options.radius - h) * Math.sqrt(1 - h / options.radius);
+            const edgeLoad = faceLoad(5 / 64);
+            const faceCases = [
+                // Contact offsets, then expected mesh reactions.
+                [[0.125, 0.125, wallArm], [0, 0, -32]],
+                [[0.125, 0.125, -wallArm], [0, 0, -faceLoad(-wallArm)]],
+                [[0.125, -3 / 64, 4 / 64], [0, 0.6 * edgeLoad, -0.8 * edgeLoad]],
+                [[0, 0, 0], [0, 0, -faceLoad(0)]],
+                [[0.125, 0.125, -options.radius], [0, 0, 0]],
+            ];
+            const faceMeshes = faceCases.map((_, i) => ({ ...triangle, position: [0.75 * (i - 2), 0, 1] }));
+            const faceParticles = faceCases.map(([offset], i) => ({
+                position: offset.map((v, j) => v + faceMeshes[i].position[j]), fixed: true,
+            }));
+            for (const backend of ["wasm", "webgpu"]) {
+                const sim = await createDem(source, { ...impact, backend, device, friction: undefined,
+                    particles: faceParticles, meshes: faceMeshes });
+                try {
+                    if (sim.meshCount !== faceCases.length) throw new Error("Incorrect DEM mesh count");
+                    await sim.step(dt);
+                    faceCases.forEach(([offset, force], i) => {
+                        const [x, y] = offset;
+                        const qy = Math.max(0, y);
+                        checkValues("Face/edge " + i, meshLoad(sim, i),
+                            [...force, qy * force[2], -x * force[2], x * force[1]], 0.0002);
+                    });
+                } finally {
+                    sim.dispose();
+                }
+            }
+
+            // A cyclic rotation takes local +Z to world +X. Mesh rotation
+            // samples q - overlap*n/2, grain spin uses the midpoint lever,
+            // and sliding torque on the grain uses the full radius.
+            const meshPose = {
+                position: [0.25, -0.5, 1], rotation: [0.5, 0.5, 0.5, 0.5],
+                velocity: [0.75, 0.5, 0], angularVelocity: [0, 0, 2],
+            };
+            for (const backend of ["wasm", "webgpu"]) {
+                for (const coefficient of [0.6, 1 / 256]) {
+                    const sim = await createDem(source, {
+                        ...impact, backend, device, meshes: [triangle], gravity: [0, 0, -8], adhesionRatio: 1,
+                        damping: 8, friction: { coefficient, stiffness: 128, damping: 0 },
+                        rollingResistance: { wall: 1 / 64 },
+                        particles: [{ position: [0.25 + wallArm, -0.375, 1.125], angularVelocity: [0, 0, 1] }],
+                    });
+                    try {
+                        sim.setMeshMotion(0, meshPose);
+                        await sim.step(dt);
+                        const m = sim.mesh(0);
+                        checkValues("Prescribed mesh", [...m.position, ...m.rotation, ...m.velocity, ...m.angularVelocity],
+                            [...meshPose.position, ...meshPose.rotation, ...meshPose.velocity, ...meshPose.angularVelocity]);
+                        const load = 0.5 * (2048 * overlap + 8 * reduced * 0.5) - 4;
+                        const lever = options.radius - overlap / 2;
+                        const slip = lever + 0.5 - overlap;
+                        const shear = Math.min(coefficient * load, 0.5 * 128 * dt * slip);
+                        checkValues("Moving triangle", meshLoad(sim),
+                            [-load, -shear, 0, shear / 8, -load / 8, load / 8]);
+                        checkValues("Triangle velocity response", sim.particle(0).velocity,
+                            [dt * load / options.mass, dt * shear / options.mass, -8 * dt]);
+                        const torque = lever * load / 64 - options.radius * shear;
+                        checkValues("Triangle rolling and sliding", sim.angularVelocity(0), [0, 0, 1 + dt * torque / inertia]);
+                    } finally {
+                        sim.dispose();
+                    }
+                }
+            }
+
+            // Exactly representable diagonal. Both faces hit the same grain,
+            // advancing the same tangential spring twice per step.
+            const plateMotion = {
+                position: [0, 0, 1], rotation: [1, 0, 0, 0],
+                velocity: [0.5, 0, 0.125], angularVelocity: [0, 0, 0],
+            };
+            const plate = {
+                ...plateMotion, mass: 1.5,
+                positions: Float64Array.of(0, 0, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0.5, 0),
+                indices: Uint32Array.of(0, 1, 2, 0, 2, 3),
+            };
+            function boundaryLoads(sim) {
+                return [...meshLoad(sim), ...sim.plane(0).force, ...sim.cylinder(0).force,
+                    ...sim.cone(0).force, ...sim.sphere(0).force, ...sim.sphere(0).torque];
+            }
+            const plateDt = 1 / 4096;
+            for (const useMaterial of [false, true]) {
+                const law = useMaterial
+                    ? { ...materialOptions, wallMaterial, friction: { mode: "multi", coefficient: 0.8 } }
+                    : { ...impact, damping: 8, friction: { mode: "multi", coefficient: 0.8, stiffness: 128, damping: 0 } };
+                const settings = {
+                    ...law, meshes: [plate],
+                    particles: [
+                        { position: [0.125, 0.125, 1 + wallArm], fixed: true },
+                        { position: [-1.5, -1.5, 2], velocity: [0, 0, 1] },
+                    ],
+                    planes: [{ position: [0, 0, 1], normal: [0, 0, 1] }],
+                    cylinders: [{ center: [0.125 - 1 + wallArm, 0.125, 1], radius: 1, spin: 0.5 }],
+                    cones: [{ tip: [-0.875, 0.125, 0.25], slope: 0.75, hmin: 0.75, hmax: 1.5 }],
+                    spheres: [{ center: [0.125, 0.125 + 0.5 - overlap, 1 + wallArm],
+                        radius: 0.375, mass: 1.5, fixed: true }],
+                };
+                const cpu = await createDem(source, settings);
+                const gpu = await createDem(source, { ...settings, backend: "webgpu", device });
+                const split = await createDem(source, { ...settings, backend: "webgpu", device });
+                const sims = [cpu, gpu, split];
+                try {
+                    const m = gpu.mesh(0);
+                    checkValues("Plate metadata", [m.mass, m.vertexCount, m.triangleCount], [1.5, 4, 2], 0);
+                    const normal = useMaterial
+                        ? hertz(wallMaterial, options.radius) - 2 * beta * Math.sqrt(5 / 6 * reduced * sn) * 0.125
+                        : 0.5 * (2048 * overlap + 8 * reduced * 0.125);
+                    let extension = 0;
+                    for (const n of [1, 2, 4]) {
+                        const motion = n === 4 ? { ...plateMotion, velocity: [0.25, 0, 0.125] } : plateMotion;
+                        if (n === 4) {
+                            for (const sim of sims) {
+                                const before = meshLoad(sim);
+                                sim.setMeshMotion(0, motion);
+                                checkValues("Last mesh reaction", meshLoad(sim), before, 0);
+                            }
+                        }
+                        const pending = gpu.step(plateDt, n);
+                        let rejected = false;
+                        try { gpu.setMeshMotion(0, motion); } catch { rejected = true; }
+                        await pending;
+                        if (!rejected) throw new Error("Mesh motion changed during a batch");
+                        await cpu.step(plateDt, n);
+                        for (let i = 0; i < n; i++) await split.step(plateDt);
+                        const increment = plateDt * motion.velocity[0];
+                        extension += 2 * n * increment;
+                        for (const sim of sims) {
+                            const [fx, fy, fz] = sim.mesh(0).force;
+                            checkValues("Double face normal", [fy, fz], [0, -2 * normal], 0.001);
+                            if (!(fx < 0)) throw new Error("Missing plate shear");
+                            if (!useMaterial) {
+                                const force = -0.5 * 128 * (2 * extension - increment);
+                                checkValues("Shared tangential spring", [fx], [force]);
+                            }
+                        }
+                        checkValues("Mixed mesh loads", boundaryLoads(gpu), boundaryLoads(cpu), 0.001);
+                        checkValues("Grouped mesh loads", boundaryLoads(gpu), boundaryLoads(split));
+                        if (n === 2) {
+                            const before = boundaryLoads(gpu), time = gpu.time;
+                            const failed = await gpu.step(1e12, 2).then(() => false, () => true);
+                            if (!failed || gpu.time !== time) throw new Error("Mesh batch rollback failed");
+                            checkValues("Mesh rollback", boundaryLoads(gpu), before, 0);
+                        }
+                    }
+                    for (const sim of sims) {
+                        sim.setMeshMotion(0, { ...plateMotion, position: [0, 0, 0.5] });
+                        await sim.step(plateDt);
+                        checkValues("Plate separation", meshLoad(sim), [0, 0, 0, 0, 0, 0], 0);
+                        sim.setMeshMotion(0, plateMotion);
+                        await sim.step(plateDt);
+                        if (!useMaterial) checkValues("New plate spring", [sim.mesh(0).force[0]], [-96 * plateDt]);
+                    }
+                    checkValues("Renewed mesh contact", meshLoad(gpu), meshLoad(cpu), 0.001);
+                } finally {
+                    sims.forEach(sim => sim.dispose());
+                }
+            }
+
             const materialError = await materialRun({
                 particles: historyOptions.particles, wallMaterial, friction: { coefficient: 0.6 },
             }, materialDt, [1, 3, 5], 1e-4, (sim, n) => {

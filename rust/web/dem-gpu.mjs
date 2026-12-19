@@ -5,6 +5,8 @@ import { shader } from "./dem-shader.mjs";
 // Match Particle and Parameters in dem-shader.mjs, in float32 elements.
 const stride = 20, boundaryOffset = 36, boundaryStride = 8, maxBoundaries = 64, maxSteps = 4096;
 const sphereStride = 20; // center, velocity, spin, force and torque as aligned vec4s
+const meshCounts = boundaryOffset + maxBoundaries * boundaryStride;
+const meshOffset = meshCounts + 4, meshStride = 16;
 
 const finite32 = x => Number.isFinite(x) && Number.isFinite(Math.fround(x));
 function motion(origin, velocity) {
@@ -18,6 +20,39 @@ function validClip(lo, hi) {
     return finite32(lo) && finite32(hi) && Math.fround(lo) < Math.fround(hi);
 }
 
+function meshMotion(value) {
+    const { position, rotation, velocity, angularVelocity } = value ?? {};
+    if (![position, velocity, angularVelocity].every(v => v?.length === 3 && Array.from(v).every(finite32))
+        || rotation?.length !== 4 || !Array.from(rotation).every(finite32)
+        || Math.abs(Math.hypot(...rotation) - 1) > 1e-6) {
+        throw new RangeError("Invalid DEM mesh motion");
+    }
+    return { position: [...position], rotation: [...rotation], velocity: [...velocity], angularVelocity: [...angularVelocity] };
+}
+
+// Store a local triangle as three vec4s. Their spare components hold the
+// winding normal calculated from the actual float32 vertex coordinates.
+function packTriangle(data, k, positions, indices, start) {
+    for (let i = 0; i < 3; i++) {
+        const id = indices[start + i];
+        if (!Number.isInteger(id) || id < 0 || id >= positions.length / 3) {
+            throw new RangeError("Invalid DEM mesh index");
+        }
+        for (let j = 0; j < 3; j++) data[k + 4 * i + j] = positions[3 * id + j];
+    }
+    const edge = offset => [0, 1, 2].map(j => Math.fround(data[k + offset + j] - data[k + j]));
+    const ab = edge(4), ac = edge(8);
+    const scale = Math.max(...ab.map(Math.abs), ...ac.map(Math.abs));
+    if (!Number.isFinite(scale) || scale === 0) throw new RangeError("Invalid float32 DEM triangle");
+    const [ax, ay, az] = ab.map(x => Math.fround(x / scale));
+    const [bx, by, bz] = ac.map(x => Math.fround(x / scale));
+    const difference = (a, b, c, d) => Math.fround(a * b) - Math.fround(c * d);
+    const n = [difference(ay, bz, az, by), difference(az, bx, ax, bz), difference(ax, by, ay, bx)];
+    const length = Math.hypot(...n);
+    if (!(length > 0)) throw new RangeError("Degenerate float32 DEM triangle");
+    for (let j = 0; j < 3; j++) data[k + 4 * j + 3] = n[j] / length;
+}
+
 export async function gpuSolver(options, initial, providedDevice) {
     const { radius, mass, stiffness, damping, gravity, min, max } = options;
     const count = initial.length / 6;
@@ -26,9 +61,9 @@ export async function gpuSolver(options, initial, providedDevice) {
         (fixed !== undefined && (!(fixed instanceof Uint8Array) || fixed.length !== count || fixed.some(x => x > 1)))) {
         throw new RangeError("Invalid DEM integrator or fixed particle flags");
     }
-    const { planes = [], cylinders = [], cones = [], spheres = [] } = options;
-    if (![planes, cylinders, cones, spheres].every(Array.isArray) ||
-        planes.length + cylinders.length + cones.length + spheres.length > maxBoundaries) {
+    const { planes = [], cylinders = [], cones = [], spheres = [], meshes = [] } = options;
+    if (![planes, cylinders, cones, spheres, meshes].every(Array.isArray) ||
+        planes.length + cylinders.length + cones.length + spheres.length + meshes.length > maxBoundaries) {
         throw new RangeError("Invalid DEM boundary count");
     }
     const planeCount = planes.length, cylinderCount = cylinders.length, coneCount = cones.length;
@@ -81,7 +116,7 @@ export async function gpuSolver(options, initial, providedDevice) {
     const cohesion = cohesionRatio === 0 ? 0 : cohesionRatio * weight;
     const adhesion = adhesionRatio === 0 ? 0 : adhesionRatio * weight;
     const [pairE, pairG, pairBeta, wallE, wallG, wallBeta] = material ?? [0, 0, 0, 0, 0, 0];
-    const params = new Float32Array(boundaryOffset + maxBoundaries * boundaryStride);
+    const params = new Float32Array(meshOffset + maxBoundaries * meshStride);
     params.set([radius, mass, stiffness, damping, ...gravity, 0, ...min, pair, ...max, wall,
         coefficient, kt, gamma, Number(multi),
         pairE, pairG, pairBeta, radius / 2, wallE, wallG, wallBeta, radius,
@@ -125,9 +160,53 @@ export async function gpuSolver(options, initial, providedDevice) {
         return { radius: s.radius, mass: s.mass, fixed: s.fixed, outward: s.outward,
             center: [...s.center], velocity: [...s.velocity], angularVelocity: [...s.angularVelocity] };
     });
+    let vertices = 0, faces = 0;
+    const meshInputs = Array.from(meshes, m => {
+        const vertexCount = m?.positions?.length / 3, triangleCount = m?.indices?.length / 3;
+        if (!Number.isInteger(vertexCount) || vertexCount < 3 || vertices + vertexCount > 12288 ||
+            !Number.isInteger(triangleCount) || triangleCount < 1 || faces + triangleCount > 4096 ||
+            !finite32(m.mass) || Math.fround(m.mass) <= 0 || !m.positions.every(finite32)) {
+            throw new RangeError("Invalid DEM mesh geometry or mass");
+        }
+        const effectiveMass = mass * m.mass / (mass + m.mass);
+        if (!finite32(effectiveMass) || Math.fround(effectiveMass) <= 0) {
+            throw new RangeError("Invalid float32 DEM mesh contact mass");
+        }
+        const start = faces;
+        vertices += vertexCount;
+        faces += triangleCount;
+        return { mass: m.mass, vertexCount, triangleCount, start, effectiveMass, pose: meshMotion(m) };
+    });
+    const meshCount = meshInputs.length;
+    const soup = new Float32Array(faces * 12);
+    const meshLoads = new Float64Array(meshCount * 6);
+    params.set([meshCount, faces], meshCounts);
+    function meshAt(id) {
+        if (!Number.isInteger(id) || id < 0 || id >= meshCount) throw new RangeError("Invalid DEM mesh ID");
+        return meshInputs[id];
+    }
+    function setMeshMotion(id, value) {
+        const m = meshAt(id);
+        const pose = meshMotion(value);
+        const [w, x, y, z] = pose.rotation;
+        params.set([...pose.position, m.start, x, y, z, w, ...pose.velocity, m.triangleCount,
+            ...pose.angularVelocity, m.effectiveMass], meshOffset + id * meshStride);
+        m.pose = pose;
+    }
+    function mesh(id) {
+        const { mass, vertexCount, triangleCount, pose } = meshAt(id);
+        const k = id * 6;
+        return { mass, vertexCount, triangleCount, ...meshMotion(pose),
+            force: Array.from(meshLoads.subarray(k, k + 3)), torque: Array.from(meshLoads.subarray(k + 3, k + 6)) };
+    }
+    meshInputs.forEach(({ pose, start, triangleCount }, i) => {
+        const { positions, indices } = meshes[i];
+        for (let j = 0; j < triangleCount; j++) packTriangle(soup, (start + j) * 12, positions, indices, 3 * j);
+        setMeshMotion(i, pose);
+    });
     // Each particle owns one row of ordered pair and wall displacements.
     // Bound both GPU copies together to 64 MiB. Single-step uses a dummy vec4.
-    const historyBytes = multi ? 16 * count * (count + wallCount + sphereCount) : 16;
+    const historyBytes = multi ? 16 * count * (count + wallCount + sphereCount + meshCount) : 16;
     if (historyBytes > 32 * 1024 * 1024) {
         throw new RangeError("WebGPU multi-step DEM history exceeds 64 MiB");
     }
@@ -169,7 +248,13 @@ export async function gpuSolver(options, initial, providedDevice) {
         // The readback prefix includes ordinary wall reactions and sphere
         // states. Per-grain force and torque contributions stay on the GPU.
         const prefixBytes = reactionBytes + sphereState.byteLength;
-        const sampleOffset = prefixBytes + count * sphereCount * 32;
+        // Sum triangles on the GPU, then reduce one force and one moment per
+        // grain/mesh on the host. The local mesh geometry is uploaded once.
+        const meshReactionOffset = prefixBytes + count * sphereCount * 32;
+        const meshReactionBytes = count * meshCount * 32;
+        const soupOffset = meshReactionOffset + meshReactionBytes;
+        const sampleOffset = soupOffset + soup.byteLength;
+        const readbackBytes = size + prefixBytes + meshReactionBytes;
         // Each dispatch has one vec4 per origin followed by one per cone for
         // its world-Z clip bounds. At most 8 MiB, absent for box-only jobs.
         const sampleStride = 4 * (boundaries.length + coneCount);
@@ -178,7 +263,7 @@ export async function gpuSolver(options, initial, providedDevice) {
         const groups = Math.ceil(count / 64);
         const limits = device.limits;
         if (Math.max(size, wallBytes, historyBytes) > limits.maxStorageBufferBindingSize ||
-            Math.max(size + prefixBytes, wallBytes, historyBytes, params.byteLength) > limits.maxBufferSize ||
+            Math.max(readbackBytes, wallBytes, historyBytes, params.byteLength) > limits.maxBufferSize ||
             params.byteLength > limits.maxUniformBufferBindingSize ||
             groups > limits.maxComputeWorkgroupsPerDimension || limits.maxStorageBuffersPerShaderStage < 4) {
             throw new RangeError("Particle count exceeds device limits");
@@ -191,7 +276,8 @@ export async function gpuSolver(options, initial, providedDevice) {
         const states = [0, 1].map(() => allocate(size, usage.STORAGE | usage.COPY_DST | usage.COPY_SRC));
         const uniform = allocate(params.byteLength, usage.UNIFORM | usage.COPY_DST);
         const walls = allocate(wallBytes, usage.STORAGE | usage.COPY_SRC | usage.COPY_DST);
-        const readback = allocate(size + prefixBytes, usage.MAP_READ | usage.COPY_DST);
+        if (meshCount) device.queue.writeBuffer(walls, soupOffset, soup);
+        const readback = allocate(readbackBytes, usage.MAP_READ | usage.COPY_DST);
         const sphereBindings = spherePipeline && device.createBindGroup({
             layout: spherePipeline.getBindGroupLayout(0),
             entries: [
@@ -274,6 +360,7 @@ export async function gpuSolver(options, initial, providedDevice) {
             pass.end();
             encoder.copyBufferToBuffer(states[steps % 2], 0, readback, 0, size);
             encoder.copyBufferToBuffer(walls, 0, readback, size, prefixBytes);
+            if (meshCount) encoder.copyBufferToBuffer(walls, meshReactionOffset, readback, size + prefixBytes, meshReactionBytes);
             device.queue.submit([encoder.finish()]);
             await readback.mapAsync(GPUMapMode.READ);
             try {
@@ -281,6 +368,8 @@ export async function gpuSolver(options, initial, providedDevice) {
                 const result = new Float32Array(mapped, 0, committed.length);
                 const forces = new Float32Array(mapped, size, count * reactionStride);
                 const nextSpheres = new Float32Array(mapped, size + reactionBytes, sphereState.length);
+                const meshResults = new Float32Array(mapped, size + prefixBytes);
+                const nextMeshLoads = new Float64Array(meshLoads.length);
                 const totals = new Float64Array(reactions.length);
                 const data = new Float64Array(initial);
                 for (let i = 0; i < count; i++) {
@@ -296,15 +385,24 @@ export async function gpuSolver(options, initial, providedDevice) {
                         const start = i * reactionStride + side * 4;
                         for (let j = 0; j < 3; j++) totals[side * 3 + j] += forces[start + j];
                     }
+                    for (let m = 0; m < meshCount; m++) {
+                        const start = (i * meshCount + m) * 8;
+                        for (let j = 0; j < 3; j++) {
+                            nextMeshLoads[6 * m + j] += meshResults[start + j];
+                            nextMeshLoads[6 * m + 3 + j] += meshResults[start + 4 + j];
+                        }
+                    }
                 }
                 for (let k = 0; k < nextSpheres.length; k += sphereStride) {
                     if (nextSpheres[k+3] !== 0 || nextSpheres[k+7] !== 0) throw new RangeError("Invalid DEM sphere state");
                 }
-                if (!result.every(Number.isFinite) || !totals.every(Number.isFinite) || !nextSpheres.every(Number.isFinite)) {
+                if (!result.every(Number.isFinite) || !totals.every(Number.isFinite)
+                    || !nextSpheres.every(Number.isFinite) || !nextMeshLoads.every(Number.isFinite)) {
                     throw new RangeError("Nonfinite DEM result");
                 }
                 committed.set(result);
                 sphereState.set(nextSpheres);
+                meshLoads.set(nextMeshLoads);
                 stepped = true;
                 if (nextBoundaries) {
                     // acceleration.w counts dispatches since the batch started.
@@ -347,7 +445,7 @@ export async function gpuSolver(options, initial, providedDevice) {
             plane: id => boundary(id, 0, planeCount),
             cylinder: id => boundary(id, planeCount, cylinderCount),
             cone: id => boundary(id, planeCount + cylinderCount, coneCount),
-            sphere,
+            sphere, mesh, setMeshMotion,
         };
     } catch (error) {
         dispose();

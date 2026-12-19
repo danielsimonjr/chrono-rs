@@ -2,11 +2,13 @@
 //! force accumulators and trial particles are rebuilt on the next step.
 
 use super::{
-    Acceleration, Cone, Contact, Cylinder, Dem, Friction, Integrator, Material, Plane, Sphere,
-    MAX_BOUNDARIES,
+    Acceleration, Cone, Contact, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane,
+    Sphere, MAX_BOUNDARIES, MAX_MESH_FACES, MAX_MESH_VERTICES,
 };
 use crate::archive::{Reader, Writer};
-use crate::math::Vec3;
+use crate::math::{Frame, Vec3};
+use crate::surface::TriangleMesh;
+use std::sync::Arc;
 
 const TAG: [u8; 4] = *b"DEMS";
 // Optional extensions in wire order. Boundary IDs must be known before DF01
@@ -19,6 +21,13 @@ const CONE_TAG: [u8; 4] = *b"DC01";
 const CONE_BYTES: usize = 12 * size_of::<f64>() + 1;
 const SPHERE_TAG: [u8; 4] = *b"DS01";
 const SPHERE_BYTES: usize = 17 * size_of::<f64>() + 2;
+const MESH_TAG: [u8; 4] = *b"DM01";
+const VERTEX_BYTES: usize = 3 * size_of::<f64>();
+const FACE_BYTES: usize = 3 * size_of::<u32>();
+// Mass, frame, velocity, spin, reaction force and torque, three u32
+// counts and the smallest possible valid surface (one triangle).
+const MIN_MESH_BYTES: usize =
+    20 * size_of::<f64>() + 3 * size_of::<u32>() + 3 * VERTEX_BYTES + FACE_BYTES;
 const FRICTION_TAG: [u8; 4] = *b"DF01";
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
@@ -39,6 +48,27 @@ fn next_tag(r: &mut Reader<'_>) -> Option<Option<[u8; 4]>> {
     Some(Some([r.u8()?, r.u8()?, r.u8()?, r.u8()?]))
 }
 
+// Track cumulative limits independently of add_mesh so untrusted counts
+// cannot drive allocations. The limits also bound this arithmetic on wasm32.
+#[derive(Default)]
+struct MeshBudget {
+    vertices: usize,
+    faces: usize,
+}
+
+impl MeshBudget {
+    fn reserve(&mut self, vertices: usize, faces: usize) -> Option<usize> {
+        if !(3..=MAX_MESH_VERTICES - self.vertices).contains(&vertices)
+            || !(1..=MAX_MESH_FACES - self.faces).contains(&faces)
+        {
+            return None;
+        }
+        self.vertices += vertices;
+        self.faces += faces;
+        Some(vertices * VERTEX_BYTES + faces * FACE_BYTES)
+    }
+}
+
 impl Dem {
     /// Save parameters, time, wall reactions and particles in stable ID order.
     /// Multi-step friction also preserves the previous contact displacements.
@@ -48,8 +78,9 @@ impl Dem {
     /// acceleration. Fixed particles are listed in ascending order by ID.
     /// Each boundary stores geometry, motion and last reaction in ID order.
     /// Spheres retain both force and torque for the start of the next step.
-    /// Omitting boundaries, fixed particles and
-    /// nondefault integrators preserves earlier formats.
+    /// Meshes include their local geometry and prescribed world frames.
+    /// Omitting boundaries, fixed particles and nondefault integrators
+    /// preserves earlier formats.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
         w.f64(self.radius)?;
@@ -135,6 +166,7 @@ impl Dem {
                         Contact::Wall(i, wall) => (1, *i, *wall),
                         Contact::Cylinder(i, id) => (2, *i, *id),
                         Contact::Sphere(i, id) => (3, *i, *id),
+                        Contact::Mesh(i, id) => (4, *i, *id),
                     };
                     w.u8(kind)?;
                     w.usize(a)?;
@@ -214,6 +246,10 @@ impl Dem {
         }
         if tag == Some(SPHERE_TAG) {
             dem.read_spheres(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(MESH_TAG) {
+            dem.read_meshes(&mut r)?;
             tag = next_tag(&mut r)?;
         }
         if let Some(tag) = tag {
@@ -377,6 +413,39 @@ impl Dem {
                 w.bool(s.outward)?;
                 w.bool(s.fixed)
             },
+        )?;
+        let mut budget = MeshBudget::default();
+        self.write_section(
+            w,
+            MESH_TAG,
+            &self.meshes,
+            &self.mesh_forces,
+            Some(&self.mesh_torques),
+            |w, mesh| {
+                if mesh.mass <= 0. || (mesh.frame.rotation.norm() - 1.).abs() > 1e-14 {
+                    return None;
+                }
+                let vertices = mesh.surface.vertices();
+                let faces = mesh.surface.faces();
+                let bytes = budget.reserve(vertices.len(), faces.len())?;
+                w.f64(mesh.mass)?;
+                w.vec3(mesh.frame.position)?;
+                w.quat(mesh.frame.rotation)?;
+                w.vec3(mesh.velocity)?;
+                w.vec3(mesh.angular_velocity)?;
+                w.usize(vertices.len())?;
+                w.usize(faces.len())?;
+                w.usize(bytes)?;
+                for &vertex in vertices {
+                    w.vec3(vertex)?;
+                }
+                for face in faces {
+                    for &index in face {
+                        w.usize(index)?;
+                    }
+                }
+                Some(())
+            },
         )
     }
 
@@ -387,7 +456,7 @@ impl Dem {
         shapes: &[T],
         forces: &[Vec3],
         torques: Option<&[Vec3]>,
-        write: impl Fn(&mut Writer, &T) -> Option<()>,
+        mut write: impl FnMut(&mut Writer, &T) -> Option<()>,
     ) -> Option<()> {
         if shapes.len() != forces.len() || torques.is_some_and(|t| t.len() != shapes.len()) {
             return None;
@@ -510,6 +579,59 @@ impl Dem {
         Some(())
     }
 
+    fn read_meshes(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let count = r.count(MIN_MESH_BYTES)?;
+        if !(1..=MAX_BOUNDARIES - self.boundary_count()).contains(&count) {
+            return None;
+        }
+        let mut budget = MeshBudget::default();
+        for _ in 0..count {
+            let mass = r.f64()?;
+            // Reject corrupt rotations before add_mesh can normalize them.
+            let frame = Frame {
+                position: r.vec3()?,
+                rotation: r.quat()?,
+            };
+            if mass <= 0. || (frame.rotation.norm() - 1.).abs() > 1e-14 {
+                return None;
+            }
+            let velocity = r.vec3()?;
+            let angular_velocity = r.vec3()?;
+            let nv = r.usize()?;
+            let nf = r.usize()?;
+            let bytes = budget.reserve(nv, nf)?;
+            if r.count(1)? != bytes {
+                return None;
+            }
+            let mut vertices = Vec::new();
+            vertices.try_reserve_exact(nv).ok()?;
+            for _ in 0..nv {
+                vertices.push(r.vec3()?);
+            }
+            let mut faces = Vec::new();
+            faces.try_reserve_exact(nf).ok()?;
+            for _ in 0..nf {
+                faces.push([r.usize()?, r.usize()?, r.usize()?]);
+            }
+            let force = r.vec3()?;
+            let torque = r.vec3()?;
+            if !self.valid_reaction(force) || !self.valid_reaction(torque) {
+                return None;
+            }
+            let surface = Arc::new(TriangleMesh::new(vertices, faces).ok()?);
+            let id = self.add_mesh(Mesh {
+                surface,
+                mass,
+                frame,
+                velocity,
+                angular_velocity,
+            })?;
+            self.mesh_forces[id] = force;
+            self.mesh_torques[id] = torque;
+        }
+        Some(())
+    }
+
     fn valid_motion_history(&self) -> bool {
         if self.fixed.len() != self.particles.len() {
             return false;
@@ -524,6 +646,7 @@ impl Dem {
                     if i < self.fixed.len() && w < self.wall_forces.len() + self.planes.len() => {}
                 Contact::Cylinder(i, id) if i < self.fixed.len() && id < self.cylinders.len() => {}
                 Contact::Sphere(i, id) if i < self.fixed.len() && id < self.spheres.len() => {}
+                Contact::Mesh(i, id) if i < self.fixed.len() && id < self.meshes.len() => {}
                 _ => return false,
             }
         }
@@ -579,12 +702,13 @@ impl Dem {
     fn read_history(&mut self, r: &mut Reader<'_>) -> Option<()> {
         let count = r.count(CONTACT_BYTES)?;
         let n = self.particles.len();
-        // Cylinders and spheres have separate shear slots. Cones store no shear history.
+        // One shear slot per grain and boundary, except cones which store none.
         let walls = self.wall_forces.len() + self.planes.len();
         // Archive counts are u32. Widen before multiplying on wasm32.
         let particles = n as u64;
         let limit = particles * particles.saturating_sub(1) / 2
-            + (walls + self.cylinders.len() + self.spheres.len()) as u64 * particles;
+            + (walls + self.cylinders.len() + self.spheres.len() + self.meshes.len()) as u64
+                * particles;
         if count as u64 > limit || (self.time == 0. && count != 0) {
             return None;
         }
@@ -597,6 +721,7 @@ impl Dem {
                 1 if a < n && b < walls => Contact::Wall(a, b),
                 2 if a < n && b < self.cylinders.len() => Contact::Cylinder(a, b),
                 3 if a < n && b < self.spheres.len() => Contact::Sphere(a, b),
+                4 if a < n && b < self.meshes.len() => Contact::Mesh(a, b),
                 _ => return None,
             };
             // Require the writer's strict BTreeMap order, including across
@@ -1108,7 +1233,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_curved_boundaries_and_noncanonical_sections() {
-        for tag in [CYLINDER_TAG, CONE_TAG, SPHERE_TAG] {
+        for tag in [CYLINDER_TAG, CONE_TAG, SPHERE_TAG, MESH_TAG] {
             for count in [0, 1] {
                 let mut w = legacy_particle();
                 boundary_header(&mut w, tag, count);
@@ -1258,6 +1383,110 @@ mod tests {
             } else {
                 assert!(restored.is_none());
             }
+        }
+    }
+
+    fn mesh_record(w: &mut Writer, mass: f64, qw: f64, counts: [usize; 3], face: [usize; 3]) {
+        boundary_header(w, MESH_TAG, 1);
+        w.f64(mass).unwrap();
+        w.vec3(-Vec3::Z).unwrap();
+        w.quat(crate::math::Quat::new(qw, 0., 0., 0.)).unwrap();
+        w.vec3(Vec3::Y).unwrap();
+        w.vec3(Vec3::Z).unwrap();
+        for count in counts {
+            w.usize(count).unwrap();
+        }
+        for vertex in [Vec3::ZERO, Vec3::X, Vec3::Y] {
+            w.vec3(vertex).unwrap();
+        }
+        for index in face {
+            w.usize(index).unwrap();
+        }
+        w.vec3(-Vec3::Y).unwrap();
+        w.vec3(Vec3::X).unwrap();
+    }
+
+    const TRIANGLE: [usize; 3] = [3, 1, 3 * VERTEX_BYTES + FACE_BYTES];
+
+    #[test]
+    fn mesh_geometry_reactions_and_shear_history_round_trip_exactly() {
+        // Re-normalizing this representative would change the stored bytes.
+        let qw = -1. - 4e-15;
+        for id in [0, 1] {
+            let mut w = legacy(1, 1.);
+            mesh_record(&mut w, 2., qw, TRIANGLE, [0, 1, 2]);
+            for byte in FRICTION_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.u8(FRICTION | HISTORY).unwrap();
+            for value in [0.5, 1., 1.] {
+                w.f64(value).unwrap();
+            }
+            // Six wall contacts and one mesh saturate this grain's limit.
+            w.usize(7).unwrap();
+            for (kind, index) in (0..6).map(|side| (1, side)).chain([(4, id)]) {
+                w.u8(kind).unwrap();
+                w.usize(0).unwrap();
+                w.usize(index).unwrap();
+                w.vec3(Vec3::X).unwrap();
+            }
+            let bytes = w.finish();
+            let restored = Dem::from_checkpoint(&bytes);
+            if id != 0 {
+                assert!(restored.is_none());
+                continue;
+            }
+            let dem = restored.unwrap();
+            let mesh = &dem.meshes[0];
+            assert_eq!(mesh.frame.rotation.w, qw);
+            assert_eq!(mesh.frame.position, -Vec3::Z);
+            assert_eq!(mesh.surface.vertices(), &[Vec3::ZERO, Vec3::X, Vec3::Y]);
+            assert_eq!(mesh.surface.faces(), &[[0, 1, 2]]);
+            assert_eq!(dem.mesh_forces, [-Vec3::Y]);
+            assert_eq!(dem.mesh_torques, [Vec3::X]);
+            assert_eq!(dem.history[&Contact::Mesh(0, 0)], Vec3::X);
+            assert_eq!(dem.checkpoint().unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn rejects_corrupt_mesh_geometry_counts_and_initial_loads() {
+        let face = [0, 1, 2];
+        for (mass, qw, counts, indices) in [
+            (0., 1., TRIANGLE, face),
+            (1., 1. + 1e-12, TRIANGLE, face),
+            (1., 0., TRIANGLE, face),
+            (1., 1., TRIANGLE, [0, 1, 3]),
+            (1., 1., TRIANGLE, [0, 1, 1]),
+            (1., 1., [3, 1, 83], face),
+            (1., 1., [6, 1, 156], face), // complete header, truncated geometry
+            (1., 1., [u32::MAX as usize, 1, 84], face),
+            (1., 1., [3, u32::MAX as usize, 84], face),
+        ] {
+            let mut w = legacy(1, 1.);
+            mesh_record(&mut w, mass, qw, counts, indices);
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+        for mut w in [
+            legacy(1, 0.),
+            legacy(0, 1.),
+            plane_record(1, 1., MAX_BOUNDARIES, Vec3::Z, Vec3::ZERO),
+        ] {
+            mesh_record(&mut w, 1., 1., TRIANGLE, face);
+            assert!(Dem::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    #[test]
+    fn mesh_geometry_limits_are_cumulative() {
+        for (vertices, faces, valid) in [
+            (MAX_MESH_VERTICES - 3, MAX_MESH_FACES - 1, true),
+            (MAX_MESH_VERTICES - 2, 1, false),
+            (3, MAX_MESH_FACES, false),
+        ] {
+            let mut budget = MeshBudget::default();
+            assert_eq!(budget.reserve(3, 1), Some(TRIANGLE[2]));
+            assert_eq!(budget.reserve(vertices, faces).is_some(), valid);
         }
     }
 
