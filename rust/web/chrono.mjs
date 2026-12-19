@@ -496,10 +496,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [x, y, z, columns, rows, spacing] = geometryResult(wasm, 6);
             return { origin: [x, y, z], columns, rows, spacing };
         },
+        scmReferenceFrame() {
+            check(wasm.scm_reference_frame?.() === 7);
+            const [x, y, z, ...rotation] = geometryResult(wasm, 7);
+            return { position: [x, y, z], rotation };
+        },
+        scmWorldSurface(column, row) {
+            check(wasm.scm_world_surface?.(index(column, 2 ** 32), index(row, 2 ** 32)) === 12);
+            const data = Array.from(geometryResult(wasm, 12));
+            return { position: data.slice(0, 3), normal: data.slice(3, 6),
+                initialPosition: data.slice(6, 9), initialNormal: data.slice(9) };
+        },
+        // Levels, grid positions and sampled normals use the terrain's local frame.
         scmSurface(column, row) {
             return scmSurfaceResult(wasm, wasm.scm_surface?.(index(column, 2 ** 32), index(row, 2 ** 32)));
         },
-        // Nearest node inside the grid's world-space XY bounds.
+        // Nearest node inside the grid's terrain-local XY bounds.
         scmSample(x, y) {
             check(Number.isFinite(x) && Number.isFinite(y));
             return scmSurfaceResult(wasm, wasm.scm_sample?.(x, y));
@@ -3084,6 +3096,19 @@ function indexedMesh(mesh, limit) {
     return { nv: vertices.length, nt: triangles.length, data: [triples] };
 }
 
+function scmFrameData(wasm, frame) {
+    check(typeof wasm.scm_reference_frame === "function" && typeof wasm.scm_world_surface === "function");
+    check(frame && typeof frame === "object" && Object.prototype.toString.call(frame) === "[object Object]");
+    check(Object.keys(frame).every(key => key === "position" || key === "rotation"));
+    const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = frame;
+    check(Array.isArray(position) || ArrayBuffer.isView(position));
+    check(Array.isArray(rotation) || ArrayBuffer.isView(rotation));
+    const q = vehicleRotation(rotation);
+    check(Math.abs(Math.hypot(...q) - 1) <= 1e-10);
+    // Negative marker distinguishes a frame from the positive soil palette size.
+    return [-1, ...vector(position), ...q];
+}
+
 function setScm(wasm, id, options) {
     if (options === null) {
         check(typeof wasm.scm_clear === "function" && wasm.scm_clear());
@@ -3129,7 +3154,8 @@ function setScm(wasm, id, options) {
         }
         appendTriangles(values, vertices, triangles);
     }
-    // Heights are relative to origin.z, with the lowest Y row first.
+    if (options.referenceFrame !== undefined) values.push(...scmFrameData(wasm, options.referenceFrame));
+    // Heights are relative to local origin.z, with the lowest Y row first.
     // Grayscale image pixels start at the top left and are resampled by Rust.
     if (terrain) {
         writeVectors(wasm, wasm.mesh_values, header, ...terrain.data, values, map);

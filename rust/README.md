@@ -2616,7 +2616,7 @@ console.log(frame.label(160, 120));  // [5, 42]
 
 ### Deformable soil under rigid bodies
 
-Install one horizontal, Z-up grid per rigid system. A sliding skid leaves a permanent rut as the soil slows it down. The force includes normal stress and tangential traction. This example starts 10 mm below the original surface.
+Install one grid per rigid system. By default it is horizontal with Z up. A sliding skid leaves a permanent rut as the soil slows it down. The force includes normal stress and tangential traction. This example starts 10 mm below the original surface.
 
 ```js
 const world = await createSystem(source, [0, 0, -9.81]);
@@ -2650,6 +2650,36 @@ In Rust, construct `scm::Grid::new(origin, columns, rows, spacing, soil)`, call 
 ```sh
 node rust/web/scm.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm scm.bin > scm.csv
 cargo run --locked --example scm -- scm.bin scm.csv
+```
+
+#### Terrain reference frames
+
+To work in a Y-up scene, turn the terrain −90° about X and choose gravity along −Y. Here one node supplies 8 N along +Y. Its lever arm gives −0.5 N·m about Z. The contact moves the surface from world Y = 0.2 m to 0.075 m.
+
+```js
+const bed = await createSystem(source, [0, -9.81, 0]);
+const stamp = bed.addBody({ mass: 1, position: [0.0625, 0.325, 0.3], box: [0.2, 0.5, 0.2] });
+const q = Math.SQRT1_2;
+bed.setScm({
+    referenceFrame: { position: [0, 0.2, 0.3], rotation: [q, -q, 0, 0] },
+    origin: [-0.25, -0.25, 0], columns: 3, rows: 3, spacing: 0.25,
+    soil: { kPhi: 1024, n: 1, elastic: 4096 }, bodies: [stamp],
+});
+bed.step(0.001);
+const soilPoint = bed.scmWorldSurface(1, 1);
+const soilWrench = bed.scmLoad(stamp);
+```
+
+- `referenceFrame` maps the grid into the world. Position defaults to [0, 0, 0] m. Rotation defaults to [1, 0, 0, 0] in WXYZ order. Use a finite position and a unit quaternion within 10⁻¹⁰. `scmReferenceFrame()` returns both fields. Gravity and body states stay in world coordinates.
+- Each ray runs along local +Z. Grid origin, mesh center, sampled heights, levels, column and row directions, `scmSample(x, y)` and `scmSurface(column, row)` all use terrain coordinates. `scmWorldSurface(column, row)` returns world vectors `position`, `normal`, `initialPosition` and `initialNormal`. Terrain placement is independent of a body's own mesh pose.
+- In Rust, call `grid.with_reference_frame(frame)` before installing the grid. This consumes the grid and returns `Option<Grid>`. Changing the placement of a cloned grid retains deformation and clears its previous load diagnostics. Read `grid.reference_frame()` and `grid.world_surface(column, row)` to inspect the placement.
+- The grid stays fixed during a step. An identity frame keeps the original checkpoint bytes. A nonidentity frame adds 68 bytes and requires a reader with frame support.
+
+Run the Y-up example with unused filenames. A square 18 kg stamp compresses nine nodes. The native example checks the midpoint restart and all 41 samples of the Wasm trace.
+
+```sh
+node rust/web/y-up.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm y-up.bin > y-up.csv
+cargo run --locked --example y_up -- y-up.bin y-up.csv
 ```
 
 #### Soil properties by location
@@ -2713,9 +2743,9 @@ const shoeForce = field.scmLoad(shoe).force;
 
 The 3 × 3 grid starts at [−0.25, −0.25, 0]. Its center starts at Z = 0.125 m and sinks to 0.0625 m. The force on the shoe is [−1, 0, 4] N. Use `scmGrid()` on any installed grid for its `origin`, `columns`, `rows` and actual `spacing`.
 
-- Supply flat XYZ `positions` and zero-based triangle `indices` as returned by `parseObj`, or use arrays of triples named `vertices` and `triangles`. Set `terrainMesh.center` to the world midpoint and reference Z (default [0, 0, 0]). Omit `origin`, `columns`, `rows`, `heights` and `heightMap`.
+- Supply flat XYZ `positions` and zero-based triangle `indices` as returned by `parseObj`, or use arrays of triples named `vertices` and `triangles`. Set `terrainMesh.center` to the terrain-local midpoint and reference Z (default [0, 0, 0]). Omit `origin`, `columns`, `rows`, `heights` and `heightMap`.
 - Chrono insets each edge of the XY vertex bounds by one requested spacing. Both remaining extents must be positive. Divide each half extent by the requested spacing and round up to get the number of intervals on either side of the center. Square cells fit the remaining X extent exactly, so the Y extent can change.
-- The initial world height follows Chrono's mesh convention, `center.z + minZ + interpolatedZ`, where `minZ` includes all vertices. Set `center[2] = -minZ` to keep the original vertex heights. Gaps use `terrainMesh.baseHeight` (default −1000 m) in place of `interpolatedZ`. This sets a soil level even in holes. Vertical faces are skipped and the last covering triangle wins. A tolerance of eight times machine epsilon on barycentric weights reduces cracks along shared edges. An edge node can therefore fall on a later face or fill a gap that the strict C++ test leaves open.
+- The initial terrain-local height follows Chrono's mesh convention, `center.z + minZ + interpolatedZ`, where `minZ` includes all vertices. Set `center[2] = -minZ` to keep the original vertex heights. Gaps use `terrainMesh.baseHeight` (default −1000 m) in place of `interpolatedZ`. This sets a soil level even in holes. Vertical faces are skipped and the last covering triangle wins. A tolerance of eight times machine epsilon on barycentric weights reduces cracks along shared edges. An edge node can therefore fall on a later face or fill a gap that the strict C++ test leaves open.
 - Initialization rejects an empty projection, more than 262,144 vertices, triangles or nodes, or over 16,777,216 node visits across projected triangle bounds. Checkpoints store the sampled grid and soil history. The source mesh is unnecessary for restart.
 
 In Rust, parse the OBJ with `surface::TriangleMesh::from_obj(text)` and call `scm::Grid::from_mesh(center, spacing, soil, &mesh, base_height)`. Use `origin()`, `dimensions()` and `spacing()` to inspect the result.
@@ -2751,7 +2781,7 @@ Choose one of these inputs to `setScm`. Omit both to start flat.
 - `heights` supplies one finite offset in metres per node, relative to `origin[2]`. Use an array or a numeric typed array of length `columns * rows`. Start at the lowest Y row and advance X first, so node (column, row) uses index `row * columns + column`.
 - `heightMap` accepts a single-channel grayscale image in `pixels` as an array of integers from 0 to 255, a `Uint8Array` or a `Uint8ClampedArray`. Start at the **top left**. Zero maps to `min` and 255 maps to `max`, both offsets in metres. Rust flips the Y direction and resamples the whole image by bilinear interpolation. Each axis of both the image and grid needs at least two samples. The image limit is 16,777,216 pixels.
 
-Use `scmSurface(column, row)` for an exact node or `scmSample(x, y)` for the nearest node inside the rectangle spanned by the grid. Halfway points select the higher index. Both return `column`, `row`, `initialLevel`, `level`, `initialNormal` and `normal`. Levels are world Z coordinates. Invalid indices or points outside the grid raise `RangeError`.
+Use `scmSurface(column, row)` for an exact node or `scmSample(x, y)` for the nearest node inside the rectangle spanned by the grid. Halfway points select the higher index. Both return `column`, `row`, `initialLevel`, `level`, `initialNormal` and `normal`. Levels are terrain-local Z coordinates. Invalid indices or points outside the grid raise `RangeError`.
 
 Mapped grids estimate normals from east, west, north and south levels. A missing neighbor uses the initial height of the closest boundary node. The current normal follows ruts. The contact law uses the original normal for sinkage, normal velocity and the slip plane, and the previous surface level for velocity and torque. The force uses the projected cell area. With zero tangential speed the soil retains shear history and applies no tangential force. Grids created without elevation data always report a vertical normal.
 
@@ -2813,7 +2843,7 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |
 | chrono_peridynamics | Bond-based brittle fracture, axial springs, state-based linear elasticity, experimental liquid, particle clouds and contact | One homogeneous material and horizon. Implicit steps require the micro-brittle material. |
 | chrono_dem | Equal spheres with material or coefficient contacts, friction history, Schwartz rolling resistance, cohesion and wall adhesion in Rust, Wasm and WebGPU | Four integration methods, fixed grains, six box walls and up to 64 planes, Z cylinders, Z cones, fixed or dynamic boundary spheres and prescribed meshes in total. Meshes share a 4,096-triangle limit. Twisting resistance remains unsupported. |
-| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, spatial soil maps, terrain meshes, height maps and deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
+| chrono_vehicle | Two to four axles on a rigid chassis, shared or independent steering, articulated two-axle vehicles from manifests, shaft, simple and XWD drivelines, solid three-link truck axles, MTV walking beams with a torsion-connected rear chassis, SAE leaf springs, generic suspension assemblies, the partial PRIMAXX model, full and reduced 3D HMMWV, rigid chassis and connectors, four-wheel planar dynamics, drivers, road queries, SCM soil nodes, spatial soil maps, terrain meshes, height maps and oriented deformable grids with rigid body coupling, engine and transmission models, wheeled and tracked shaft drivelines, brakes, rigid suspensions, pinned axles, leaf springs, push pipes, Panhard rods and Watt linkages, dual wheels, single wishbones, rigid-arm and reduced double wishbones, MacPherson struts, multi-link, three-link and semi-trailing arms, anti-roll bars, rack, rotary and Pitman steering, spindle-mounted wheels and Fiala tires | The planar model uses a forward CVT and optional linearized suspension. Shaft assemblies run in the separate coupled solver. Tie rod bushings, bulldozing and Fiala tire coupling to deformable soil remain external. |
 | chrono_parsers | URDF link trees, forward kinematics, geometric Jacobians, composite inertia, fixed and floating-base dynamics | Single rooted tree, fixed and single-axis joints. Primitive and mesh vertex contact with a horizontal plane. Self-collision supports primitive pairs and attached meshes against primitives. |
 | chrono_sensor | GPS, IMU, magnetometer, tachometer, Multi-return CPU LiDAR with noisy XYZI export, radar with point clustering, diffuse color, depth, normal and segmentation cameras, portable image filters, noise and sampling delay | Collision geometry only. No scan motion distortion or full OptiX renderer. |
 

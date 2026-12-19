@@ -140,6 +140,21 @@ assert.equal(jawLoad.contacts, 1);
 assert.ok(Math.abs(jawLoad.effort.get("bottom") + 125) < 1e-10);
 assert.ok(Math.abs(jawLoad.effort.get("top") - 125) < 1e-10);
 
+const bed = await createSystem(wasm, [0, -9.81, 0]);
+const stamp = bed.addBody({ mass: 1, position: [0.0625, 0.325, 0.3], box: [0.2, 0.5, 0.2] });
+const q = Math.SQRT1_2;
+bed.setScm({
+    referenceFrame: { position: [0, 0.2, 0.3], rotation: [q, -q, 0, 0] },
+    origin: [-0.25, -0.25, 0], columns: 3, rows: 3, spacing: 0.25,
+    soil: { kPhi: 1024, n: 1, elastic: 4096 }, bodies: [stamp],
+});
+bed.step(0.001);
+const soilPoint = bed.scmWorldSurface(1, 1);
+const soilWrench = bed.scmLoad(stamp);
+assert.ok(Math.abs(soilPoint.position[1] - 0.075) < 1e-12);
+assert.ok(Math.abs(soilWrench.force[1] - 8) < 1e-10);
+assert.ok(Math.abs(soilWrench.torque[2] + 0.5) < 1e-10);
+
 const dirt = await createSystem(wasm);
 const soilPlate = dirt.addBody({ fixed: true, box: [0.375, 0.375, 0.125] });
 dirt.setScm({

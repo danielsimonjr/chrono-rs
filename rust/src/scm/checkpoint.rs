@@ -1,7 +1,10 @@
 //! SCM section of a rigid system checkpoint. Save persistent soil history
 //! in grid order. The next contact evaluation rebuilds stress and hit data.
 //!
-//! An optional spatial soil map follows the grid parameters. Two zero u32s
+//! Three zero u32s (an invalid empty soil table in older archives) after
+//! the grid parameters introduce a nonidentity reference frame, stored as
+//! XYZ position and WXYZ rotation. Identity frames add no bytes.
+//! An optional spatial soil map follows the frame. Two zero u32s
 //! (an invalid empty height map in older archives) introduce a counted table
 //! of eight-f64 soils and a counted array of u32 indices in grid order.
 //! The original optional height map and collider records follow unchanged.
@@ -9,6 +12,7 @@
 use super::{Cell, Grid, Material, Mesh, SoilMap, MAX_NODES};
 use crate::{
     archive::{Reader, Writer},
+    math::Frame,
     soil::{Node, Soil},
 };
 
@@ -52,8 +56,7 @@ fn read_soil(r: &mut Reader<'_>) -> Option<Soil> {
     })
 }
 
-fn read_soil_map(r: &mut Reader<'_>, nodes: usize) -> Option<SoilMap> {
-    let count = r.count(8 * 8)?;
+fn read_soil_map(r: &mut Reader<'_>, nodes: usize, count: usize) -> Option<SoilMap> {
     if !(1..=MAX_NODES).contains(&count) {
         return None;
     }
@@ -112,6 +115,14 @@ impl Grid {
             return None;
         }
         self.write_parameters(w)?;
+        let frame = self.reference_frame();
+        if frame != Frame::IDENTITY {
+            w.usize(0)?;
+            w.usize(0)?;
+            w.usize(0)?;
+            w.vec3(frame.position)?;
+            w.quat(frame.rotation)?;
+        }
         if let Some(map) = &self.soil_map {
             if map.indices.len() != self.state.cells.len() {
                 return None;
@@ -129,7 +140,7 @@ impl Grid {
         }
         // A flat grid always starts with a positive collider count. A zero
         // introduces a single dense map, followed by the usual count. Save
-        // world levels directly to avoid rounding through origin-relative Z.
+        // terrain levels directly to avoid rounding through origin-relative Z.
         if let Some(levels) = &self.initial {
             if levels.len() != self.state.cells.len() {
                 return None;
@@ -195,11 +206,11 @@ impl Grid {
         if !(1..=MAX_NODES).contains(&nodes) {
             return None;
         }
+        let mut reference = None;
         let mut soil_map = None;
         let mut levels = None;
-        // Only a single soil table followed by a single height map is legal.
-        // Either or both may be omitted. Each collider requires at least an
-        // ID and two presence flags.
+        // Optional frame, soil and height sections must occur in that
+        // order, at most once each. Colliders have an ID and two flags.
         let count = loop {
             let count = r.count(4 + 2)?;
             if count != 0 {
@@ -213,7 +224,21 @@ impl Grid {
                 if soil_map.is_some() {
                     return None;
                 }
-                soil_map = Some(read_soil_map(r, nodes)?);
+                let soils = r.count(8 * 8)?;
+                if soils == 0 {
+                    // Keep all rotation bits for replay. The grid validates
+                    // the raw frame instead of normalizing malformed input.
+                    let frame = Frame {
+                        position: r.vec3()?,
+                        rotation: r.quat()?,
+                    };
+                    if reference.is_some() || frame == Frame::IDENTITY {
+                        return None;
+                    }
+                    reference = Some(frame);
+                } else {
+                    soil_map = Some(read_soil_map(r, nodes, soils)?);
+                }
                 continue;
             }
             if n != nodes {
@@ -279,6 +304,10 @@ impl Grid {
                 return None;
             }
         }
+        // Validate world-space positions after restoring deformed levels.
+        if let Some(frame) = reference {
+            grid = grid.with_reference_frame(frame)?;
+        }
         Some(grid)
     }
 }
@@ -286,7 +315,10 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{math::Vec3, soil::Stress};
+    use crate::{
+        math::{Quat, Vec3},
+        soil::Stress,
+    };
 
     fn grid() -> Grid {
         Grid::new(Vec3::new(1., -2., 3.), 4, 3, 0.125, Soil::default()).unwrap()
@@ -302,6 +334,97 @@ mod tests {
         let mut r = Reader::new(bytes, *b"GRID")?;
         let grid = Grid::read(&mut r)?;
         r.done().then_some(grid)
+    }
+
+    #[test]
+    fn frame_is_lossless_with_soil_heights_and_sparse_history() {
+        let frame = Frame {
+            position: Vec3::new(10., -2., 0.25),
+            rotation: Quat::new(0.8, -0., 0.6, 0.),
+        };
+        let mut levels = vec![2.; 12];
+        levels[5] = 4.;
+        let mut g = grid().with_initial_levels(levels).unwrap();
+        let soils = SoilMap::new(vec![Soil::default()], vec![0; 12]).unwrap();
+        assert!(g.set_soil_map(Some(soils)));
+        g.add_body(4, None, None).unwrap();
+        let original = save(&g).unwrap();
+        assert_eq!(load(&original).unwrap().reference_frame(), Frame::IDENTITY);
+        let identity = g.clone().with_reference_frame(Frame::IDENTITY).unwrap();
+        assert_eq!(save(&identity).unwrap(), original);
+        let mut g = g.with_reference_frame(frame).unwrap();
+        assert_eq!(save(&g).unwrap().len(), original.len() + 3 * 4 + 7 * 8);
+        g.state.cells[5].level = 3.8;
+        g.state.cells[5].history.shear_displacement = 0.125;
+        let encoded = save(&g).unwrap();
+        let copy = load(&encoded).unwrap();
+        assert_eq!(copy.reference_frame(), frame);
+        assert!(copy.reference_frame().rotation.x.is_sign_negative());
+        assert!(copy.soil_map.is_some());
+        assert_eq!(copy.initial_level(5), 4.);
+        assert_eq!(copy.state.cells[5].level, 3.8);
+        assert_eq!(copy.state.cells[5].history, g.state.cells[5].history);
+        assert_eq!(save(&copy).unwrap(), encoded);
+    }
+
+    #[test]
+    fn reject_malformed_duplicate_and_out_of_order_frames_with_valid_checksum() {
+        let valid = [1., 0., 0., 1., 0., 0., 0.];
+        // Each section is identified by the number of zero count words.
+        let decode = |sections: &[usize], fields: &[f64]| {
+            let mut w = Writer::new(*b"GRID");
+            grid().write_parameters(&mut w)?;
+            for &section in sections {
+                for _ in 0..section {
+                    w.usize(0)?;
+                }
+                match section {
+                    1 => {
+                        w.usize(12)?;
+                        for _ in 0..12 {
+                            w.f64(3.)?;
+                        }
+                    }
+                    2 => {
+                        w.usize(1)?;
+                        write_soil(&mut w, &Soil::default())?;
+                        w.usize(12)?;
+                        for _ in 0..12 {
+                            w.usize(0)?;
+                        }
+                    }
+                    3 => {
+                        for f in fields {
+                            for byte in f.to_le_bytes() {
+                                w.u8(byte)?;
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            w.usize(1)?;
+            w.usize(4)?;
+            w.bool(false)?;
+            w.bool(false)?;
+            w.usize(0)?;
+            load(&w.finish())
+        };
+        for order in [&[3][..], &[3, 1], &[3, 2], &[3, 2, 1]] {
+            assert_eq!(
+                decode(order, &valid).unwrap().reference_frame().position,
+                Vec3::X
+            );
+        }
+        for order in [[3, 3], [1, 3], [2, 3]] {
+            assert!(decode(&order, &valid).is_none());
+        }
+        for (i, value) in [(0, 0.), (0, f64::NAN), (3, 0.), (3, 2.), (6, f64::INFINITY)] {
+            let mut bad = valid;
+            bad[i] = value;
+            assert!(decode(&[3], &bad).is_none());
+        }
+        assert!(decode(&[3], &valid[..4]).is_none());
     }
 
     #[test]

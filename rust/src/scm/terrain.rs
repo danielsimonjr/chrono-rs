@@ -36,7 +36,7 @@ fn weights(a: Vec3, b: Vec3, p: Vec3, det: f64) -> Option<[f64; 3]> {
 
 impl Grid {
     /// Project a Z-up triangle mesh onto a centered SCM grid. `center` sets
-    /// the world XY midpoint and Z reference. The mesh bounds lose one
+    /// the terrain-local XY midpoint and Z reference. The mesh bounds lose one
     /// requested interval (`delta`) at each XY edge. Query [Self::spacing]
     /// for the resulting square-cell spacing.
     ///

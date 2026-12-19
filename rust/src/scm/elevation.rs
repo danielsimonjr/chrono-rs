@@ -1,10 +1,10 @@
 //! Height-map interpolation and terrain sampling from SCMLoader in
-//! src/chrono_vehicle/terrain/SCMTerrain.cpp. The grid remains Z-up.
+//! src/chrono_vehicle/terrain/SCMTerrain.cpp. Terrain-local Z points up.
 use super::{Grid, Soil, Vec3};
 
 /// A tightly packed, single-channel image. Pixels start at the top left.
 /// Zero represents `min` and 255 represents `max`, both offsets in metres
-/// from the grid origin along world Z.
+/// from the grid origin along terrain-local Z.
 #[derive(Clone, Copy, Debug)]
 pub struct HeightMap<'a> {
     pub width: usize,
@@ -14,7 +14,7 @@ pub struct HeightMap<'a> {
     pub max: f64,
 }
 
-/// Undeformed and current geometry of one grid node in world coordinates.
+/// Undeformed and current geometry of one node in terrain coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
     pub column: usize,
@@ -25,6 +25,15 @@ pub struct Surface {
     pub initial_normal: Vec3,
     /// Upward unit normal of the sampled surface after the last accepted step.
     pub normal: Vec3,
+}
+
+/// Positions and outward normals for a grid node in world coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldSurface {
+    pub position: Vec3,
+    pub normal: Vec3,
+    pub initial_position: Vec3,
+    pub initial_normal: Vec3,
 }
 
 // Use integer arithmetic for the interval so every last node lands exactly
@@ -181,7 +190,31 @@ impl Grid {
         })
     }
 
-    /// Sample the nearest node inside the rectangle spanned by the grid.
+    /// Transform the current and initial geometry of a node to world space.
+    pub fn world_surface(&self, column: usize, row: usize) -> Option<WorldSurface> {
+        let surface = self.surface(column, row)?;
+        let point = self.point(row * self.columns + column);
+        let frame = self.placement();
+        let position = frame.transform_point(Vec3 {
+            z: surface.level,
+            ..point
+        });
+        let initial_position = frame.transform_point(Vec3 {
+            z: surface.initial_level,
+            ..point
+        });
+        if !position.is_finite() || !initial_position.is_finite() {
+            return None;
+        }
+        Some(WorldSurface {
+            position,
+            normal: frame.rotation.rotate(surface.normal),
+            initial_position,
+            initial_normal: frame.rotation.rotate(surface.initial_normal),
+        })
+    }
+
+    /// Sample the nearest node at terrain-local (x,y) inside the grid.
     /// Ties go to the higher index. Points beyond the boundary return None.
     pub fn sample(&self, x: f64, y: f64) -> Option<Surface> {
         let nearest = |p: f64, base: f64, n: usize| {

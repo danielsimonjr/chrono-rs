@@ -19,6 +19,7 @@ pub(super) fn rasterize(
         return None;
     }
     let (shape, pose) = body.primitive()?;
+    let pose = grid.local_pose(pose);
     // Bound squared chord calculations independently of world translation.
     let bounds = shape.bounds(Frame {
         position: Vec3::ZERO,

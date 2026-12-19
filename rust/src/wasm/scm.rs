@@ -4,7 +4,7 @@ use super::{
     WORLD,
 };
 use crate::{
-    math::Vec3,
+    math::{Frame, Quat, Vec3},
     scm::{Grid, HeightMap, Material, Mesh, SoilMap, Surface},
     soil::Soil,
 };
@@ -65,7 +65,8 @@ enum Elevation<'a> {
 // Optional terrain geometry precedes all bodies. Each body supplies its ID,
 // mesh sizes, margin and material flag, then the optional four material
 // parameters followed by local vertices and triangle indices.
-// The optional soil map follows all bodies. Explicit heights come last.
+// An optional -1 marker and reference frame (XYZ, WXYZ) follow the bodies.
+// The soil map, if present, starts with a positive count. Heights come last.
 // Image pixels use INPUT bytes.
 fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid> {
     let [x, y, z, spacing] = take(&mut data)?;
@@ -113,6 +114,14 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
             }
         };
         grid.add_body(index(id)?, shape, material)?;
+    }
+    if data.first() == Some(&-1.) {
+        let [_, x, y, z, w, i, j, k] = take(&mut data)?;
+        // Preserve the supplied quaternion for native validation and replay.
+        grid = grid.with_reference_frame(Frame {
+            position: Vec3::new(x, y, z),
+            rotation: Quat::new(w, i, j, k),
+        })?;
     }
     if !data.is_empty() && !grid.set_soil_map(Some(read_soil_map(data)?)) {
         return None;
@@ -231,6 +240,38 @@ pub extern "C" fn scm_grid() -> usize {
                 rows as f64,
                 grid.spacing(),
             ]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn scm_reference_frame() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(grid) = world.scm() else { return 0 };
+        let Frame {
+            position: p,
+            rotation: q,
+        } = grid.reference_frame();
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            out.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn scm_world_surface(column: usize, row: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(s) = world.scm().and_then(|grid| grid.world_surface(column, row)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for v in [s.position, s.normal, s.initial_position, s.initial_normal] {
+                out.extend([v.x, v.y, v.z]);
+            }
             out.len()
         })
     })

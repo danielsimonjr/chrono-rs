@@ -1,4 +1,5 @@
-//! Rigid bodies on a finite, Z-up Soil Contact Model grid.
+//! Rigid bodies on a finite Soil Contact Model grid. Local +Z is up.
+//! Use [Grid::with_reference_frame] to orient and place the grid in the world.
 //! Combines the SCM ray and force kernels with the four-connected contact
 //! patches of SCMLoader. Each selected body uses its collision primitive or
 //! a local triangle mesh. Use [SoilMap] for position-dependent parameters.
@@ -17,11 +18,11 @@ mod primitive;
 mod terrain;
 
 use crate::{
-    math::Vec3,
+    math::{Frame, Vec3},
     physics::{Body, ContactLoad},
     soil::{Contact, Node, Soil, Stress},
 };
-pub use elevation::{HeightMap, Surface};
+pub use elevation::{HeightMap, Surface, WorldSurface};
 pub use mesh::Mesh;
 use std::{collections::BTreeMap, ops::Range};
 
@@ -96,7 +97,7 @@ impl Material {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cell {
-    /// World Z of the last active surface, initially the reference height.
+    /// Terrain-local Z of the last active surface, initially the reference height.
     pub level: f64,
     /// Persistent plastic and shear history, including after separation.
     pub history: Node,
@@ -145,18 +146,19 @@ pub(crate) struct Trial {
     stats: Stats,
 }
 
-/// A stationary XY lattice of up to 262,144 soil nodes. The origin sets
+/// A stationary local XY lattice of up to 262,144 soil nodes. The origin sets
 /// the XY position of node (0, 0) and the reference Z for height offsets.
 /// Columns run along +X, rows along +Y. All distances are metres.
 #[derive(Clone, Debug)]
 pub struct Grid {
+    reference: Frame,
     origin: Vec3,
     columns: usize,
     rows: usize,
     spacing: f64,
     soil: Soil,
     soil_map: Option<SoilMap>,
-    // World-space starting levels. None preserves Chrono's flat-patch
+    // Terrain-local starting levels. None preserves Chrono's flat-patch
     // behavior, which always returns +Z even after a rut has formed.
     initial: Option<Vec<f64>>,
     colliders: BTreeMap<usize, Collider>,
@@ -182,7 +184,7 @@ impl Grid {
         {
             return None;
         }
-        // Each grid line must have a distinct, finite world coordinate.
+        // Each grid line must have a distinct, finite local coordinate.
         for (base, count) in [(origin.x, columns), (origin.y, rows)] {
             let mut prev = base;
             for i in 1..count {
@@ -203,6 +205,7 @@ impl Grid {
             },
         );
         Some(Self {
+            reference: Frame::IDENTITY,
             origin,
             columns,
             rows,
@@ -218,6 +221,60 @@ impl Grid {
                 ..State::default()
             },
         })
+    }
+
+    /// Place this terrain in the world, as in SCMTerrain::SetReferenceFrame.
+    /// Grid coordinates, heights and normals remain local. The position must
+    /// be finite and the rotation must be a unit quaternion within 1e-10.
+    /// Moving a previously loaded grid preserves its deformation and clears
+    /// diagnostics that belonged to the previous placement.
+    pub fn with_reference_frame(mut self, frame: Frame) -> Option<Self> {
+        if !frame.position.is_finite()
+            || !frame.rotation.is_finite()
+            || (frame.rotation.norm() - 1.).abs() > 1e-10
+        {
+            return None;
+        }
+        if self.reference != frame {
+            self.reference = frame;
+            let pose = self.placement();
+            for (i, cell) in self.state.cells.iter().enumerate() {
+                let p = self.point(i);
+                for z in [self.initial_level(i), cell.level] {
+                    if !pose.transform_point(Vec3 { z, ..p }).is_finite() {
+                        return None;
+                    }
+                }
+            }
+            self.commit(Trial {
+                updates: Vec::new(),
+                loads: Vec::new(),
+                stats: Stats::default(),
+            });
+        }
+        Some(self)
+    }
+
+    /// Terrain-to-world transform, initially the identity.
+    pub fn reference_frame(&self) -> Frame {
+        self.reference
+    }
+
+    // Preserve the input bits for checkpoint round trips. Use a normalized
+    // quaternion for all geometry, including the inverse transformation.
+    fn placement(&self) -> Frame {
+        Frame::new(self.reference.position, self.reference.rotation)
+    }
+
+    fn local_pose(&self, body: Frame) -> Frame {
+        if self.reference == Frame::IDENTITY {
+            return body;
+        }
+        let frame = self.placement();
+        Frame::new(
+            frame.inverse_transform_point(body.position),
+            frame.rotation.conjugate() * body.rotation,
+        )
     }
 
     /// Set the soil for subsequent steps, retaining all node history and
@@ -305,7 +362,7 @@ impl Grid {
             })
     }
 
-    /// Reference position of the first node before loading.
+    /// Terrain-local reference position of the first node before loading.
     pub fn origin(&self) -> Vec3 {
         self.origin
     }
@@ -388,13 +445,18 @@ impl Grid {
                 }
             };
             if let Some(mesh) = &collider.mesh {
-                mesh.rasterize(body.frame(), self, &mut remaining, consider)?;
+                mesh.rasterize(
+                    self.local_pose(body.frame()),
+                    self,
+                    &mut remaining,
+                    consider,
+                )?;
             } else if let Some(mesh) = &body.mesh {
                 mesh::rasterize_surface(
                     mesh.vertices(),
                     mesh.faces(),
                     0.,
-                    body.frame(),
+                    self.local_pose(body.frame()),
                     self,
                     &mut remaining,
                     consider,
@@ -418,6 +480,7 @@ impl Grid {
         };
         let mut loads = vec![ContactLoad::default(); bodies.len()];
         let mut updates = Vec::new();
+        let placement = self.placement();
         for (i, hit) in hits.into_iter().enumerate() {
             let Some(hit) = hit else { continue };
             stats.hits += 1;
@@ -434,10 +497,22 @@ impl Grid {
             }
             // Chrono takes the velocity and moment arm at the OLD level.
             let body = &bodies[hit.body];
-            let arm = Vec3 {
+            let point = Vec3 {
                 z: cell.level,
                 ..self.point(i)
-            } - body.position;
+            };
+            // Subtract in local coordinates before rotating to avoid adding
+            // the world translation to a short lever arm. Rigid velocities,
+            // normals used for slip, forces and moments are world vectors.
+            let (arm, normal) = if self.reference == Frame::IDENTITY {
+                (point - body.position, normal)
+            } else {
+                let local = placement.inverse_transform_point(body.position);
+                (
+                    placement.rotation.rotate(point - local),
+                    placement.rotation.rotate(normal).normalized(),
+                )
+            };
             let v = body.velocity + body.angular_velocity.cross(arm);
             let (normal_speed, slip, tangent) = elevation::velocities(normal, v);
             let patch = patches[hit.patch];
