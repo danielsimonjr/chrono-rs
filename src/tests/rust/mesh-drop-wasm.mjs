@@ -5,6 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const stack = /^--stack(-gravity)?(-spin)?$/.exec(process.argv[3]);
 const impact = /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
 const dual = /^--dual(-split)?(-late)?$/.exec(process.argv[3]);
 const mode = dual ? (dual[1] ? "--split-floor" : undefined) : process.argv[3];
@@ -35,12 +36,12 @@ const crossing = plateCrossing || mode === "--crossing" || !!fanBodies?.[1];
 const fan = (crossing && !edgeCrossing) || offsetFan || fanBodies !== null || mode === "--fan";
 const splitFloor = /^--(split|wide|offset|raised)-(floor|reversed)$/.exec(mode);
 const seam = fan || square || splitFloor !== null || mode === "--seam";
-assert.equal(process.argv.length, seam || dual || impact ? 4 : 3, "expected a runtime directory and one optional mesh-drop.sh mode");
+assert.equal(process.argv.length, seam || dual || impact || stack ? 4 : 3, "expected a runtime directory and one optional mesh-drop.sh mode");
 const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
 const dt = 1 / 256;
-const gravity = [0, 0, impact ? 0 : -9.81];
+const gravity = [0, 0, impact || (stack && !stack[1]) ? 0 : -9.81];
 const world = await createSystem(module, gravity);
 const mesh = (vertices, triangles = [[0, 1, 2]]) => ({ vertices, triangles });
 const floor = {
@@ -75,6 +76,10 @@ if (impact) {
         : mesh([[-0.5, -0.25, 0], [0.5, -0.25, 0], [0, 0.5, 0]]);
     floor.position = [0, 0, -1 / 16];
     moving.position = [0, 0, 1 / 16];
+}
+if (stack) {
+    floor.mesh = mesh([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]);
+    moving.position = [0, 0, 0.1875];
 }
 if (doubleFan) {
     moving.mesh.vertices.push([0, 0, 0]);
@@ -112,6 +117,11 @@ const movers = dual ? [
     { ...moving, position: [0.5, 1.375, 0.125] },
     { ...moving, position: [1.25, 0.625, dual[2] ? 0.15625 : 0.125] },
 ] : [moving];
+if (stack) {
+    const middle = mesh([[-0.5, -0.25, 0], [0.5, -0.25, 0], [0, 0.5, 0]]);
+    middle.sweepRadius = plateSweep;
+    movers.unshift({ mass: 2, position: [0, 0, 0.09375], mesh: middle });
+}
 const rows = [];
 for (const friction of [0, 0.5]) {
     for (const reverse of [0, 1]) {
@@ -121,13 +131,21 @@ for (const friction of [0, 0.5]) {
         world.setMeshContactMode("scalar");
         let ground;
         if (!reverse) ground = addFloor();
-        const moverIds = movers.map(body => world.addBody(body));
+        // Reverse the entire stack for insertion, then report it bottom up.
+        const order = stack && reverse ? [...movers].reverse() : movers;
+        const moverIds = order.map(body => world.addBody(body));
+        if (stack && reverse) moverIds.reverse();
         if (reverse) ground = addFloor();
-        const ids = impact ? [...ground, ...moverIds] : moverIds;
+        const levels = [...ground, ...moverIds];
+        const ids = impact ? levels : moverIds;
         for (const id of ids) {
             world.setCollisionEnvelope(id, envelope);
             world.setInertia(id, [1, 1, 1]);
-            if (impact) {
+            if (stack) {
+                const level = levels.indexOf(id);
+                world.setVelocity(id, [0, 0, -level * 0.375]);
+                if (stack[2]) world.setAngularVelocity(id, [0, 0, level === 1 ? 0.5 : -0.5]);
+            } else if (impact) {
                 const sign = id === ground[0] ? 1 : -1;
                 world.setVelocity(id, [0, 0, sign * 0.375]);
                 if (impact[2]) world.setAngularVelocity(id, [0, 0, sign * 0.5]);
@@ -146,6 +164,7 @@ for (const friction of [0, 0.5]) {
         }
         let touched = false;
         for (let step = 0; step < 256; step++) {
+            if (stack && (step === 10 || step === 22 || step === 100)) world.restore(world.checkpoint());
             if (impact && (step === 22 || step === 23 || step === 100)) world.restore(world.checkpoint());
             if ((dual || fanBodies) && (step === (crossing ? 12 : 24) || step === 100)) world.restore(world.checkpoint());
             if (step === 248 && splitFloor?.[1] === "offset") world.restore(world.checkpoint());
@@ -166,6 +185,12 @@ for (const friction of [0, 0.5]) {
                 const [low, high] = ids.map(id => world.state(id).velocity);
                 assert.ok(Math.hypot(...low.map((v, i) => v + high[i])) < 1e-10);
             }
+            if (stack) {
+                assert.ok(contacts.length <= 8);
+                const forces = levels.map(id => world.contactLoad(id).force);
+                const net = forces[0].map((v, i) => v + forces[1][i] + forces[2][i]);
+                assert.ok(dt * Math.hypot(...net) < 1e-9);
+            }
             row.push(contacts.length, world.contactSolveStats()?.iterations ?? 0);
             // Always report the floor witness first and the normal toward the moving body.
             for (const hit of contacts) {
@@ -175,9 +200,12 @@ for (const friction of [0, 0.5]) {
                 const [x, y, z] = hit.normal;
                 const scale = 1 / Math.sqrt(x * x + y * y + z * z);
                 const axis = hit.normal.map(component => component * scale);
-                const onB = moverIds.includes(hit.b);
-                if (impact) {
-                    row.push(0, 1);
+                let onB = moverIds.includes(hit.b);
+                if (stack || impact) {
+                    const a = levels.indexOf(hit.a), b = levels.indexOf(hit.b);
+                    assert.ok(a >= 0 && b >= 0 && Math.abs(a - b) === 1);
+                    onB = a < b;
+                    row.push(Math.min(a, b), Math.max(a, b));
                 } else if (dual) {
                     const mover = ids.indexOf(onB ? hit.b : hit.a);
                     const floor = ground.indexOf(onB ? hit.a : hit.b);
@@ -187,7 +215,7 @@ for (const friction of [0, 0.5]) {
                 if (onB) row.push(hit.depth, ...hit.pointA, ...hit.pointB, ...axis);
                 else row.push(hit.depth, ...hit.pointB, ...hit.pointA, ...axis.map(component => -component));
             }
-            assert.equal(row.length, dual || impact ? 31 + 12 * contacts.length : 18 + 10 * contacts.length);
+            assert.equal(row.length, dual || impact || stack ? 31 + 12 * contacts.length : 18 + 10 * contacts.length);
             assert.ok(row.every(Number.isFinite));
             rows.push(row.join(","));
         }

@@ -34,6 +34,9 @@
 # --impact sends two triangles toward each other at 0.375 m/s each in zero gravity.
 # --impact-edge uses two crossing outlines instead of one inside the other.
 # --impact-spin and --impact-edge-spin give the bodies opposite 0.5 rad/s spins.
+# --stack sends both triangles down toward a larger fixed triangle in zero gravity.
+# --stack-spin adds opposite spins. --stack-gravity and --stack-gravity-spin
+# repeat those cases with gravity to exercise repeated collisions.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -44,6 +47,8 @@
 # hit with zero-based moving and floor indices, independent of insertion order.
 # Impact runs record lower and upper states, then prefix hits with 0,1 for
 # their indices. Points and normals always run from lower to upper.
+# Stack runs record middle and top states, then prefix hits with 0,1 for floor
+# to middle or 1,2 for middle to top, independent of insertion order.
 set -euo pipefail
 modes='seam|split-floor|split-reversed|square|tilt|fan|offset-fan|crossing|plate-crossing|double-fan|tilted-fan'
 modes+='|fan-bodies|fan-bodies-reversed'
@@ -54,6 +59,7 @@ modes+='|bare-floor|bare-plate|bare-envelope|bare-crossing'
 modes+='|parallel-crossing|shallow-crossing|micro-crossing'
 modes+='|dual|dual-late|dual-split|dual-split-late'
 modes+='|impact|impact-spin|impact-edge|impact-edge-spin'
+modes+='|stack|stack-spin|stack-gravity|stack-gravity-spin'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
     echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
     exit 2
@@ -129,7 +135,8 @@ struct Report : ChContactContainer::ReportContactCallback {
                          double d, double, const V& reaction, const V&,
                          ChContactable* a, ChContactable* b, int) override {
         const size_t upper_id_b = index(upper, b);
-        const bool upper_second = upper_id_b < upper.size();
+        // The middle triangle of a stack can play either role.
+        const bool upper_second = upper_id_b < upper.size() && index(lower, a) < lower.size();
         const size_t upper_id = upper_second ? upper_id_b : index(upper, a);
         const size_t lower_id = index(lower, upper_second ? a : b);
         if (upper_id == upper.size() || lower_id == lower.size() || hits.size() >= max_hits)
@@ -176,13 +183,16 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool dual_split = mode == "--dual-split" || mode == "--dual-split-late";
     const bool dual = dual_split || mode == "--dual" || mode == "--dual-late";
     const bool edge = mode == "--impact-edge" || mode == "--impact-edge-spin";
-    const bool spin = mode == "--impact-spin" || mode == "--impact-edge-spin";
-    const bool impact = edge || spin || mode == "--impact";
-    const bool seam = !mode.empty() && !dual && !impact;
+    const bool impact = edge || mode == "--impact-spin" || mode == "--impact";
+    const bool stack_gravity = mode == "--stack-gravity" || mode == "--stack-gravity-spin";
+    const bool stack = stack_gravity || mode == "--stack" || mode == "--stack-spin";
+    const bool spin = mode == "--impact-spin" || mode == "--impact-edge-spin" ||
+                      mode == "--stack-spin" || mode == "--stack-gravity-spin";
+    const bool seam = !mode.empty() && !dual && !impact && !stack;
     const bool crossing = crossing_plate || crossing_fan || mode == "--crossing";
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
-    const V gravity(0, 0, impact ? 0. : -9.81);
+    const V gravity(0, 0, impact || (stack && !stack_gravity) ? 0. : -9.81);
     sys.SetGravitationalAcceleration(gravity);
     sys.SetMaxPenetrationRecoverySpeed(8.);
     sys.SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
@@ -199,7 +209,9 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool wide = mode == "--wide-floor" || mode == "--wide-reversed";
     const bool offset_floor = mode == "--offset-floor" || mode == "--offset-reversed";
     const bool raised = mode == "--raised-floor" || mode == "--raised-reversed";
-    if (impact) {
+    if (stack) {
+        ground->AddTriangle({-1, -0.5, 0}, {1, -0.5, 0}, {0, 1, 0});
+    } else if (impact) {
         if (edge)
             ground->AddTriangle({-0.25, 0.125, 0}, {0, -0.25, 0}, {0.25, 0.125, 0});
         else
@@ -275,7 +287,16 @@ void run(double friction, bool reverse, std::string_view mode) {
             lower.push_back(mesh_body(material, true, second, envelope, 1. / 32.));
     }
     Bodies upper;
-    if (impact) {
+    if (stack) {
+        auto middle = std::make_shared<ChTriangleMeshConnected>();
+        middle->AddTriangle({-0.5, -0.25, 0}, {0.5, -0.25, 0}, {0, 0.5, 0});
+        upper.push_back(make_mover(middle, {0, 0, 0.09375}, {0, 0, -0.375}));
+        upper.push_back(make_mover(plate, {0, 0, 0.1875}, {0, 0, -0.75}));
+        if (spin) {
+            upper[0]->SetAngVelParent({0, 0, 0.5});
+            upper[1]->SetAngVelParent({0, 0, -0.5});
+        }
+    } else if (impact) {
         upper.push_back(make_mover(plate, {0, 0, 1. / 16.}, {0, 0, -0.375}));
         if (spin)
             upper.front()->SetAngVelParent({0, 0, -0.5});
@@ -300,10 +321,18 @@ void run(double friction, bool reverse, std::string_view mode) {
         upper.front()->SetRot(QuatFromAngleY(0.08) * QuatFromAngleX(0.12));
     else if (mode == "--tilt")
         upper.front()->SetRot(QuatFromAngleY(0.08));
-    for (const auto& body : reverse ? upper : lower)
-        sys.AddBody(body);
-    for (const auto& body : reverse ? lower : upper)
-        sys.AddBody(body);
+    if (stack) {
+        const Bodies layers = {lower.front(), upper[0], upper[1]};
+        for (size_t i = 0; i < layers.size(); ++i)
+            sys.AddBody(layers[reverse ? layers.size() - 1 - i : i]);
+        // Each supported contact pairs lower[i] with upper[i].
+        lower.push_back(upper.front());
+    } else {
+        for (const auto& body : reverse ? upper : lower)
+            sys.AddBody(body);
+        for (const auto& body : reverse ? lower : upper)
+            sys.AddBody(body);
+    }
 
     const Bodies movers = impact ? Bodies{lower.front(), upper.front()} : upper;
     int contacts = 0, at_limit = 0;
@@ -324,6 +353,12 @@ void run(double friction, bool reverse, std::string_view mode) {
         }
         if (impact && !((movers[0]->GetPosDt() + movers[1]->GetPosDt()).Length() < 1e-10))
             throw std::runtime_error("Impact changed total linear momentum");
+        if (stack) {
+            const auto total = lower.front()->GetContactForce() + movers[0]->GetContactForce() +
+                               movers[1]->GetContactForce();
+            if (!(dt * total.Length() < 1e-9))
+                throw std::runtime_error("Stack contact impulses do not balance");
+        }
         contacts += report->hits.size();
         if (solver->GetIterations() == 300)
             ++at_limit;
@@ -338,7 +373,11 @@ void run(double friction, bool reverse, std::string_view mode) {
         }
         std::cout << ',' << report->hits.size() << ',' << solver->GetIterations();
         for (const auto& hit : report->hits) {
-            if (impact)
+            if (stack) {
+                if (hit.lower_id != hit.upper_id)
+                    throw std::runtime_error("Unexpected contact between floor and top triangle");
+                std::cout << ',' << hit.lower_id << ',' << hit.upper_id + 1;
+            } else if (impact)
                 std::cout << ",0,1";
             else if (dual)
                 std::cout << ',' << hit.upper_id << ',' << hit.lower_id;
@@ -361,6 +400,7 @@ int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (argc != 1 && mode != "--seam" && mode != "--split-floor" && mode != "--split-reversed" &&
         mode != "--impact" && mode != "--impact-spin" && mode != "--impact-edge" && mode != "--impact-edge-spin" &&
+        mode != "--stack" && mode != "--stack-spin" && mode != "--stack-gravity" && mode != "--stack-gravity-spin" &&
         mode != "--dual" && mode != "--dual-late" && mode != "--dual-split" && mode != "--dual-split-late" &&
         mode != "--wide-floor" && mode != "--wide-reversed" && mode != "--raised-floor" && mode != "--raised-reversed" &&
         mode != "--offset-floor" && mode != "--offset-reversed" && mode != "--square" && mode != "--tilt" &&

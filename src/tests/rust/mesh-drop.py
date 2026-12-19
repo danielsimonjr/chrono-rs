@@ -21,6 +21,18 @@ IMPACT_SOLVES = {
     "impact-edge-spin": ([(22, 4, 13), (23, 3, 1)], [(22, 4, 89)]),
 }
 
+# Active steps, contacts, solves at limit, total iterations, steps touching
+# both interfaces, and steps transferring impulse at both interfaces.
+STACK_COUNTS = {
+    "stack": [(1, 6, 0, 265, 1, 1)] * 4,
+    "stack-spin": [(2, 8, 0, 273, 2, 1)] * 2 + [(2, 7, 1, 555, 1, 1)] * 2,
+    "stack-gravity": [(138, 465, 0, 566, 17, 15), (119, 402, 0, 550, 15, 15)] * 2,
+    "stack-gravity-spin": [
+        (211, 419, 0, 2040, 85, 74), (210, 433, 0, 2140, 80, 72),
+        (170, 361, 34, 13818, 62, 51), (204, 432, 52, 19382, 62, 49),
+    ],
+}
+
 
 def read(path, max_hits, dual=False):
     # Two-body traces have another 13-value state and two IDs per witness.
@@ -39,6 +51,47 @@ def read(path, max_hits, dual=False):
         if not hits:
             assert iterations == 1, (path, i, "empty step")
     return rows
+
+
+def check_stack(rows, mode, scene):
+    gravity = 9.81 if "gravity" in mode else 0
+    spin = mode.endswith("-spin")
+    assert abs(rows[0][15] - (0.5 if spin else 0)) < 1e-15 and rows[0][15] == -rows[0][28]
+    for n, row in enumerate(rows, 1):
+        if row[29]:
+            break
+        for i, column in enumerate((5, 18), 1):
+            z = i * (3 / 32 - n * 0.375 / 256) - gravity * n * (n + 1) / (2 * 256**2)
+            assert abs(row[column] - z) < 1e-15, (scene, n, "free flight")
+
+    together = []
+    loaded = 0
+    mid_v, top_v = -0.375, -0.75
+    for step, row in enumerate(rows):
+        # The top-middle pair precedes the middle-floor pair in both
+        # insertion orders. Each manifold has at most four witnesses.
+        pairs = list(zip(row[31::12], row[32::12]))
+        upper, lower = pairs.count((1, 2)), pairs.count((0, 1))
+        assert max(upper, lower) <= 4 and pairs == [(1, 2)] * upper + [(0, 1)] * lower, (
+            scene, step, "stack dispatch order")
+        if upper and lower:
+            together.append(step)
+        # Both movers have mass 2. The top receives only the upper impulse,
+        # and summing their momenta cancels the middle-top interaction.
+        top_impulse = 2 * (row[25] - top_v + gravity / 256)
+        floor_impulse = top_impulse + 2 * (row[12] - mid_v + gravity / 256)
+        mid_v, top_v = row[12], row[25]
+        for hits, impulse in ((upper, top_impulse), (lower, floor_impulse)):
+            assert impulse >= -1e-9 and (hits or abs(impulse) < 1e-9), (scene, step, "vertical impulse")
+        loaded += min(top_impulse, floor_impulse) > 1e-9
+
+    if gravity:
+        assert together and together[0] == (17 if spin else 18), (scene, "first joint solve")
+        assert rows[13][31::12] == [0] * 3 and rows[15][31::12] == [1] * 3
+    else:
+        assert rows[22][31::12] == [1] * 3 + [0] * 3 and rows[22][33::12] == [-1 / 1024] * 6
+    observed = sum(row[30] for row in rows), len(together), loaded
+    assert observed == STACK_COUNTS[mode][scene][3:], (scene, "stack solves and impulses", observed)
 
 
 def check_impact(rows, mode, scene):
@@ -129,8 +182,11 @@ def square_order(rows, step, centers=False):
 
 
 def compare(folder, mode):
-    dual = mode in DUAL_COUNTS or mode in IMPACT_SOLVES
-    if mode in IMPACT_SOLVES:
+    dual = mode in DUAL_COUNTS or mode in IMPACT_SOLVES or mode in STACK_COUNTS
+    if mode in STACK_COUNTS:
+        max_hits = 8
+        expected = [counts[:3] for counts in STACK_COUNTS[mode]]
+    elif mode in IMPACT_SOLVES:
         max_hits = 4
         expected = [(len(events), sum(n for _, n, _ in events), 0)
                     for events in IMPACT_SOLVES[mode] for _ in range(2)]
@@ -230,12 +286,19 @@ def compare(folder, mode):
             assert a[start:start + 3] == ref[start:start + 3], (i, start, "position")
             assert a[start + 7:start + 13] == ref[start + 7:start + 13], (i, start, "velocity and spin")
             # Chrono exports the raw quaternion, the ports expose a unit rotation.
-            assert max(abs(a[j] - ref[j]) for j in range(start + 3, start + 7)) < 1e-14, (
-                i, start, "orientation")
+            q = ref[start + 3:start + 7]
+            tolerance = 1e-14
+            if mode in STACK_COUNTS:
+                norm = math.hypot(*q)
+                assert abs(norm - 1) < 1.2e-14, (i, start, "raw quaternion drift")
+                q = [x / norm for x in q]
+                tolerance = 1e-15
+            assert max(abs(a[start + 3 + j] - q[j]) for j in range(4)) < tolerance, (i, start, "orientation")
     impact = {
         "tilted-fan": 19, "tilt": 24, "edge-envelope": 25,
         "raised-floor": 25, "raised-reversed": 25,
         "bare-floor": 35, "bare-plate": 35, "bare-envelope": 38,
+        "stack": 22, "stack-spin": 22, "stack-gravity": 13, "stack-gravity-spin": 13,
     }.get(mode, 22 if mode in IMPACT_SOLVES else 29)
     for scene, target in enumerate(expected):
         rows = reference[256 * scene:256 * (scene + 1)]
@@ -249,7 +312,9 @@ def compare(folder, mode):
                 assert abs(row[5] - z) < 1e-12, (scene, n, "free fall")
             continue
         assert active[0][2] == impact, (scene, "first contact")
-        if mode in IMPACT_SOLVES:
+        if mode in STACK_COUNTS:
+            check_stack(rows, mode, scene)
+        elif mode in IMPACT_SOLVES:
             check_impact(rows, mode, scene)
         elif mode in DUAL_COUNTS:
             check_dual(rows, mode, scene)
@@ -437,6 +502,10 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path, nargs="?", default=Path("."))
     mode = parser.add_mutually_exclusive_group()
     for name, help_text in [
+        ("stack", "collide two moving triangles with each other and a fixed floor"),
+        ("stack-spin", "check simultaneous impacts with counter-rotating triangles"),
+        ("stack-gravity", "drop two vertically stacked triangles under gravity"),
+        ("stack-gravity-spin", "drop two counter-rotating stacked triangles under gravity"),
         ("impact", "collide two moving triangles in zero gravity"),
         ("impact-spin", "collide two counter-rotating triangles"),
         ("impact-edge", "check the edge intersections of two moving triangles"),

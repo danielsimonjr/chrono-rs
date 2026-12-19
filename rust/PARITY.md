@@ -380,8 +380,8 @@ The optional `MP01` checkpoint section records pair order. `MT01` stores
 tree topology, leaf bounds, optimization path and cleanup cursor.
 The slow drops resume at steps 24 and 100, the crossings at 12 and 100.
 
-Two moving triangles can also share the tree when their padded bounds
-are disjoint and the scene contains at least one fixed triangle. Each
+Two moving triangles can also share the tree with at least one fixed
+triangle. Each
 mover queries the tree before the next mover updates its leaf. Pair
 order uses both body IDs. In the simultaneous split-floor drop, each
 mover reports the lower floor first when the floors are inserted first.
@@ -398,8 +398,8 @@ shared solve against uninterrupted C++.
 | `--dual-split` | 726 | 5,799 | 391 |
 | `--dual-split-late` | 815 | 6,019 | 438 |
 
-The two movers stay more than 1.06 m apart in these tests. Mixed scenes,
-overlapping mover proxies and larger groups still use approximate order.
+The two movers stay more than 1.06 m apart in these tests. Mixed scenes and
+groups with more than two movers still use approximate order.
 Simultaneous removal and addition of pairs and edits to fixed bodies
 remain unverified by these drops.
 
@@ -430,9 +430,34 @@ rad/s stays exactly 0.5 after the first step instead of rounding to
 0.49999999999999994. The difference changed the frictional solve from
 43 to 46 iterations for face contact and from 89 to 91 for edge contact.
 
+### Simultaneous contacts on both sides of a moving triangle
+
+The stack adds an upward-facing fixed triangle below two approaching
+2 kg triangles. The middle and upper bodies start at heights 3/32 and
+3/16 m and descend at 0.375 and 0.75 m/s. In both insertion orders,
+C++ allocates the upper pair before the lower pair at step 1. Without
+gravity or spin, each pair reports three contacts at step 22. The
+vertical impulses on the floor, middle and upper bodies are −3.75,
++1.25 and +2.5 N·s respectively, within 1e−9 N·s.
+
+| Mode | Active steps | Contacts | Both interfaces loaded | At limit |
+| --- | ---: | ---: | ---: | ---: |
+| `--stack` | 4 | 24 | 4 | 0 |
+| `--stack-spin` | 8 | 30 | 4 | 2 |
+| `--stack-gravity` | 514 | 1,734 | 60 | 0 |
+| `--stack-gravity-spin` | 795 | 1,645 | 246 | 86 |
+
+When the cache includes a pair of moving bodies, the optional `MP02`
+checkpoint section replaces `MP01`. It stores both types of pair in
+dispatch order, with the higher ID first for two movers. Both ports
+resume at steps 10, 22 and 100. The stack comparator checks the C++
+quaternion norm drift separately (at most 1.2e−14) and compares unit
+quaternions within 1e−15 per component. Positions, velocities, spins,
+ordered contacts and iteration counts must match exactly.
+
 ### Reproducing the mesh replays
 
-The 39 replays cover 39,936 steps and 81,744 contacts. They compare the
+The 43 replays cover 44,032 steps and 85,177 contacts. They compare the
 iteration count on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
@@ -463,7 +488,7 @@ python3 src/tests/rust/mesh-drop.py out/square --square
 bash src/tests/rust/mesh-drop.sh build out/tilt --tilt
 (cd out/tilt && ../drop/native --tilt && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime --tilt)
 python3 src/tests/rust/mesh-drop.py out/tilt --tilt
-for mode in impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
+for mode in stack stack-spin stack-gravity stack-gravity-spin impact impact-spin impact-edge impact-edge-spin dual dual-late dual-split dual-split-late fan-bodies fan-bodies-reversed fan-bodies-crossing fan-bodies-crossing-reversed split-floor split-reversed wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed fan offset-fan crossing plate-crossing double-fan tilted-fan edge-crossing edge-envelope bare-floor bare-plate bare-envelope bare-crossing shallow-crossing micro-crossing parallel-crossing; do
     bash src/tests/rust/mesh-drop.sh build "out/$mode" "--$mode"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
     python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"

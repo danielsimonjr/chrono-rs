@@ -1554,3 +1554,74 @@ fn opposing_mesh_spin_survives_flight_and_restart_before_impact() {
     }
     assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }
+
+// mesh-drop.sh --stack. Both interfaces carry load at step 22, but
+// Bullet allocated their dispatch slots during free flight at step 1.
+#[test]
+fn three_triangle_stack_restores_both_interfaces_before_impact() {
+    let dt = 1. / 256.;
+    let upward = |size: f64, fixed| {
+        let mut body = moving_triangle(Vec3::ZERO);
+        body.velocity = Vec3::ZERO;
+        body.fixed = fixed;
+        let points = vec![
+            Vec3::new(-size, -0.5 * size, 0.),
+            Vec3::new(size, -0.5 * size, 0.),
+            size * Vec3::Y,
+        ];
+        let face = TriangleMesh::new(points, vec![[0, 1, 2]]).unwrap();
+        body.mesh = Some(CollisionMesh::new(face).unwrap());
+        body
+    };
+    for reverse in [false, true] {
+        let mut world = System::new(Vec3::ZERO);
+        world.mesh_contact_mode = Scalar;
+        world.joint_solver = Solver::BarzilaiBorweinContact;
+        assert!(world.set_nsc(Some(Nsc {
+            friction: 0.,
+            restitution: 0.,
+            recovery: 1.,
+            max_recovery_speed: 8.,
+            ..Nsc::default()
+        })));
+        let mut mid = upward(0.5, false);
+        mid.position = 0.09375 * Vec3::Z;
+        mid.velocity = -0.375 * Vec3::Z;
+        let mut top = moving_triangle(2. * mid.position);
+        top.velocity = 2. * mid.velocity;
+        let mut stack = [upward(1., true), mid, top];
+        if reverse {
+            stack.reverse();
+        }
+        for body in stack {
+            world.add_body(body);
+        }
+        for _ in 0..10 {
+            world.step(dt).unwrap();
+        }
+        let saved = world.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        for sim in [&mut world, &mut restored] {
+            for _ in 10..22 {
+                sim.step(dt).unwrap();
+            }
+            let id = |i: usize| if reverse { 2 - i } else { i };
+            let pairs: Vec<_> = sim
+                .contacts()
+                .unwrap()
+                .iter()
+                .map(|h| (id(h.a), id(h.b)))
+                .collect();
+            let upper = if reverse { (1, 2) } else { (2, 1) };
+            let lower = if reverse { (0, 1) } else { (1, 0) };
+            assert_eq!(pairs, [upper, upper, upper, lower, lower, lower]);
+            sim.step(dt).unwrap();
+            assert_eq!(sim.contact_solve_stats().unwrap().iterations, 10);
+            for (i, impulse) in [-3.75, 1.25, 2.5].into_iter().enumerate() {
+                let actual = sim.contact_load(id(i)).unwrap().force * dt;
+                assert!((actual - impulse * Vec3::Z).norm() < 1e-9);
+            }
+        }
+        assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+    }
+}

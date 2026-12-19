@@ -31,6 +31,7 @@ enum Upper {
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Single,
+    Stack { gravity: bool, spin: bool },
     Impact { edge: bool, spin: bool },
     Dual { split: bool, late: bool },
     Seam,
@@ -99,7 +100,8 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
         other => other,
     };
     let impact = matches!(scene, Scene::Impact { .. });
-    let seam = scene != Scene::Single && !impact;
+    let stack = matches!(scene, Scene::Stack { .. });
+    let seam = scene != Scene::Single && !impact && !stack;
     let double_fan = matches!(scene, Scene::DoubleFan | Scene::TiltedFan);
     let edge_crossing = scene.edge_parameters().is_some();
     let plate_crossing = double_fan || edge_crossing || scene == Scene::PlateCrossing;
@@ -108,7 +110,11 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             scene,
             Scene::Crossing | Scene::FanBodies { crossing: true, .. }
         );
-    let gravity = if impact { Vec3::ZERO } else { -9.81 * Vec3::Z };
+    let gravity = if impact || matches!(scene, Scene::Stack { gravity: false, .. }) {
+        Vec3::ZERO
+    } else {
+        -9.81 * Vec3::Z
+    };
     let mut world = System::new(gravity);
     world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::BarzilaiBorweinContact;
@@ -135,6 +141,12 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             ]
         };
         mesh_body(points, vec![[0, 1, 2]], false)
+    } else if stack {
+        mesh_body(
+            vec![Vec3::new(-1., -0.5, 0.), Vec3::new(1., -0.5, 0.), Vec3::Y],
+            vec![[0, 1, 2]],
+            true,
+        )
     } else if edge_crossing {
         // Yaw cases align the strip edges with the unrotated plate.
         let half = if matches!(scene, Scene::YawCrossing(_)) {
@@ -265,7 +277,26 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             floors.reverse();
         }
     }
-    let movers = if dual {
+    let mut movers = if let Scene::Stack { spin, .. } = scene {
+        let mut middle = mesh_body(
+            vec![
+                Vec3::new(-0.5, -0.25, 0.),
+                Vec3::new(0.5, -0.25, 0.),
+                0.5 * Vec3::Y,
+            ],
+            vec![[0, 1, 2]],
+            false,
+        );
+        for (body, level) in [(&mut middle, 1.), (&mut moving, 2.)] {
+            body.position = (level * 0.09375) * Vec3::Z;
+            body.velocity = (-level * 0.375) * Vec3::Z;
+        }
+        if spin {
+            middle.angular_velocity = 0.5 * Vec3::Z;
+            moving.angular_velocity = -0.5 * Vec3::Z;
+        }
+        vec![middle, moving]
+    } else if dual {
         moving.position = Vec3::new(0.5, 1.375, 0.125);
         let mut other = moving.clone();
         other.position = Vec3::new(1.25, 0.625, if late { 0.15625 } else { 0.125 });
@@ -279,12 +310,20 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             .map(|b| world.add_body(b))
             .collect::<Vec<_>>()
     };
-    let (mover_ids, ground) = if reverse {
+    // Reverse the entire stack for insertion, then report it bottom up.
+    if stack && reverse {
+        movers.reverse();
+    }
+    let (mut mover_ids, ground) = if reverse {
         (add(&mut world, movers), add(&mut world, floors))
     } else {
         let ground = add(&mut world, floors);
         (add(&mut world, movers), ground)
     };
+    if stack && reverse {
+        mover_ids.reverse();
+    }
+    let levels = [ground.as_slice(), mover_ids.as_slice()].concat();
     // State rows and witnesses both use lower then upper order in impacts.
     let ids = if impact {
         vec![ground[0], mover_ids[0]]
@@ -294,6 +333,7 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
     let mut touched = false;
     for step in 0..256 {
         let restart = match scene {
+            Scene::Stack { .. } => matches!(step, 10 | 22 | 100),
             Scene::Impact { .. } => matches!(step, 22 | 23 | 100),
             _ if dual => matches!(step, 24 | 100),
             Scene::FanBodies { crossing, .. } => {
@@ -333,6 +373,13 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             let total = world.body(ids[0]).unwrap().velocity + world.body(ids[1]).unwrap().velocity;
             assert!(total.norm() < 1e-10);
         }
+        if stack {
+            assert!(hits.len() <= 8);
+            let total = levels.iter().fold(Vec3::ZERO, |sum, &id| {
+                sum + dt * world.contact_load(id).unwrap().force
+            });
+            assert!(total.norm() < 1e-9);
+        }
         row.push(hits.len() as f64);
         row.push(
             world
@@ -344,10 +391,16 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             // Chrono reports plane.GetAxisX(). SetFromAxisX normalizes the
             // collision normal again by multiplying by the reciprocal length.
             let axis = c.normal * c.normal.norm_squared().sqrt().recip();
-            let on_b = mover_ids.contains(&hit.b);
-            if impact {
-                row.extend([0., 1.]);
-            } else if dual {
+            let on_b = if stack || impact {
+                let level = |id| levels.iter().position(|&body| body == id).unwrap();
+                let (a, b) = (level(hit.a), level(hit.b));
+                assert_eq!(a.abs_diff(b), 1);
+                row.extend([a.min(b) as f64, a.max(b) as f64]);
+                a < b
+            } else {
+                mover_ids.contains(&hit.b)
+            };
+            if dual {
                 let (m, f) = if on_b { (hit.b, hit.a) } else { (hit.a, hit.b) };
                 row.push(ids.iter().position(|&id| id == m).unwrap() as f64);
                 row.push(ground.iter().position(|&id| id == f).unwrap() as f64);
@@ -380,6 +433,17 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
 fn main() -> std::io::Result<()> {
     let scene = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Scene::Single,
+        [mode]
+            if matches!(
+                mode.as_str(),
+                "--stack" | "--stack-spin" | "--stack-gravity" | "--stack-gravity-spin"
+            ) =>
+        {
+            Scene::Stack {
+                gravity: mode.contains("-gravity"),
+                spin: mode.ends_with("-spin"),
+            }
+        }
         [mode]
             if matches!(
                 mode.as_str(),

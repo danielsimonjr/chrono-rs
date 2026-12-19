@@ -49,6 +49,7 @@ const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
 const SINGLE_CHILD_TAG: [u8; 4] = *b"CS01";
 const MULTIPLE_CHILD_TAG: [u8; 4] = *b"CC01";
 const MESH_ORDER_TAG: [u8; 4] = *b"MP01";
+const MOVING_MESH_ORDER_TAG: [u8; 4] = *b"MP02";
 const MESH_TREE_TAG: [u8; 4] = *b"MT01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
@@ -484,20 +485,22 @@ fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) 
     Some(())
 }
 
-// Unlike the compound child caches, each pair is ordered by body role,
-// and the order of the pairs themselves affects the next contact solve.
-fn valid_mesh_pair(bodies: &[Body], (moving, fixed): (usize, usize)) -> bool {
-    [(moving, false), (fixed, true)]
-        .into_iter()
-        .all(|(id, expected)| {
-            bodies.get(id).is_some_and(|body| {
-                body.fixed == expected
-                    && body
-                        .mesh
-                        .as_ref()
-                        .is_some_and(|mesh| mesh.faces().len() == 1)
-            })
-        })
+// MP01 stores (moving, fixed). MP02 retains the same record layout and
+// also accepts (higher ID, lower ID) when both move. Never sort the pairs:
+// their order determines the order of rows in the next contact solve.
+fn single_triangle(body: &Body) -> bool {
+    body.mesh
+        .as_ref()
+        .is_some_and(|mesh| mesh.faces().len() == 1)
+}
+
+fn valid_mesh_pair(bodies: &[Body], (a, b): (usize, usize)) -> bool {
+    bodies
+        .get(a)
+        .is_some_and(|body| !body.fixed && single_triangle(body))
+        && bodies
+            .get(b)
+            .is_some_and(|body| (body.fixed || a > b) && single_triangle(body))
 }
 
 fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
@@ -510,34 +513,57 @@ fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
         .filter(|&pair| valid_mesh_pair(&system.bodies, pair));
     let count = pairs.clone().count();
     if count != 0 {
-        for byte in MESH_ORDER_TAG {
+        let tag = if pairs.clone().any(|(_, b)| !system.bodies[b].fixed) {
+            MOVING_MESH_ORDER_TAG
+        } else {
+            MESH_ORDER_TAG
+        };
+        for byte in tag {
             w.u8(byte)?;
         }
         w.usize(count)?;
-        for (moving, fixed) in pairs {
-            w.usize(moving)?;
-            w.usize(fixed)?;
+        for (a, b) in pairs {
+            w.usize(a)?;
+            w.usize(b)?;
         }
     }
     Some(())
 }
 
-fn read_mesh_order(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+fn read_mesh_order(r: &mut Reader<'_>, system: &mut System, extended: bool) -> Option<()> {
     let count = r.count(2 * 4)?;
-    let fixed = system.bodies.iter().filter(|body| body.fixed).count();
-    if count == 0 || count > fixed.saturating_mul(system.bodies.len() - fixed) {
+    if count == 0 || !system.sweep.mesh_order.is_empty() {
+        return None;
+    }
+    let mut fixed = 0_u64;
+    let mut moving = 0_u64;
+    for body in system.bodies.iter().filter(|body| single_triangle(body)) {
+        if body.fixed {
+            fixed += 1;
+        } else {
+            moving += 1;
+        }
+    }
+    // Body counts are u32 on the wire. Widen before multiplying on Wasm.
+    let mut limit = fixed * moving;
+    if extended {
+        limit += moving * moving.saturating_sub(1) / 2;
+    }
+    if count as u64 > limit {
         return None;
     }
     let mut seen = std::collections::BTreeSet::new();
+    let mut has_moving_pair = false;
     system.sweep.mesh_order.try_reserve_exact(count).ok()?;
     for _ in 0..count {
         let pair = (r.usize()?, r.usize()?);
         if !valid_mesh_pair(&system.bodies, pair) || !seen.insert(pair) {
             return None;
         }
+        has_moving_pair |= !system.bodies[pair.1].fixed;
         system.sweep.mesh_order.push(pair);
     }
-    Some(())
+    (has_moving_pair == extended).then_some(())
 }
 
 // Preorder keeps each branch's child order. Only leaf bounds are stored,
@@ -1266,6 +1292,7 @@ impl System {
             SINGLE_CHILD_TAG,
             MULTIPLE_CHILD_TAG,
             MESH_ORDER_TAG,
+            MOVING_MESH_ORDER_TAG,
             MESH_TREE_TAG,
         ]
         .into_iter();
@@ -1537,7 +1564,9 @@ impl System {
                 SINGLE_CHILD_TAG | MULTIPLE_CHILD_TAG => {
                     read_dispatch_history(&mut r, &mut system, tag)?
                 }
-                MESH_ORDER_TAG => read_mesh_order(&mut r, &mut system)?,
+                MESH_ORDER_TAG | MOVING_MESH_ORDER_TAG => {
+                    read_mesh_order(&mut r, &mut system, tag == MOVING_MESH_ORDER_TAG)?
+                }
                 MESH_TREE_TAG => read_mesh_tree(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -2735,7 +2764,7 @@ mod tests {
         assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
         assert_eq!(replay.checkpoint().unwrap(), saved);
 
-        world.body_mut(0).unwrap().fixed = false;
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(2));
         world.sweep.mesh_order.push((usize::MAX, 2));
         let partial = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
         assert_eq!(partial.sweep.mesh_order, [(3, 2), (1, 2)]);
@@ -2746,11 +2775,33 @@ mod tests {
     }
 
     #[test]
+    fn mesh_order_switches_tags_without_regrouping_pairs() {
+        let mut world = mesh_tree_scene();
+        let at = world.checkpoint().unwrap().len() - 4;
+        world.sweep.mesh_order = vec![(1, 2), (1, 0)];
+        let original = world.checkpoint().unwrap();
+        assert_eq!(&original[at..at + 4], b"MP01");
+
+        world.body_mut(0).unwrap().fixed = false;
+        world.sweep.mesh_order.push((0, 2));
+        let mixed = world.checkpoint().unwrap();
+        assert_eq!(&mixed[at..at + 4], b"MP02");
+        let mut replay = System::from_checkpoint(&mixed).unwrap();
+        assert_eq!(replay.sweep.mesh_order, [(1, 2), (1, 0), (0, 2)]);
+        assert_eq!(replay.checkpoint().unwrap(), mixed);
+
+        // A now-fixed first endpoint invalidates (0, 2). The remaining
+        // two entries return to the previous moving/fixed layout exactly.
+        replay.body_mut(0).unwrap().fixed = true;
+        assert_eq!(replay.checkpoint().unwrap(), original);
+    }
+
+    #[test]
     fn mesh_order_rejects_empty_duplicate_or_invalid_pairs() {
         let base = mesh_order_scene().checkpoint().unwrap();
-        let record = |prefix: &[u8], pairs: &[(usize, usize)]| {
+        let section = |prefix: &[u8], tag: [u8; 4], pairs: &[(usize, usize)]| {
             let mut w = append_to_checkpoint(prefix);
-            for byte in MESH_ORDER_TAG {
+            for byte in tag {
                 w.u8(byte).unwrap();
             }
             w.usize(pairs.len()).unwrap();
@@ -2760,7 +2811,19 @@ mod tests {
             }
             w.finish()
         };
+        let record =
+            |prefix: &[u8], pairs: &[(usize, usize)]| section(prefix, MESH_ORDER_TAG, pairs);
+        let extended =
+            |prefix: &[u8], pairs: &[(usize, usize)]| section(prefix, MOVING_MESH_ORDER_TAG, pairs);
+        let moving = extended(&base, &[(3, 1)]);
         let valid = record(&base, &[(1, 2)]);
+        assert_eq!(
+            System::from_checkpoint(&moving)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            moving
+        );
         assert_eq!(
             System::from_checkpoint(&valid)
                 .unwrap()
@@ -2780,6 +2843,18 @@ mod tests {
             record(&base, &[(6, 0)]),
             record(&base, &[(1, 6)]),
             record(&valid, &[(3, 0)]),
+            record(&base, &[(3, 1)]),
+            extended(&base, &[]),
+            extended(&base, &[(3, 2)]),
+            extended(&base, &[(1, 3)]),
+            extended(&base, &[(3, 1), (3, 1)]),
+            extended(&base, &[(3, 1), (1, 1)]),
+            extended(&base, &[(3, 1), (0, 1)]),
+            extended(&base, &[(3, 1), (3, 4)]),
+            extended(&base, &[(3, 1), (3, 6)]),
+            extended(&valid, &[(3, 1)]),
+            extended(&moving, &[(3, 1)]),
+            record(&moving, &[(3, 0)]),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
         }

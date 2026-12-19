@@ -80,19 +80,7 @@ impl MeshTree {
         {
             return false;
         }
-        // MP01 stores only moving/fixed pairs. Keep two movers on the
-        // tree path only when even their padded proxies cannot meet.
-        let mut movers = bodies.iter().filter(|b| !b.fixed);
-        match (movers.next(), movers.next(), movers.next()) {
-            (Some(_), None, _) => true,
-            (Some(a), Some(b), None) => {
-                let padded = |body: &Body| Self::bounds(body).map(expand);
-                padded(a)
-                    .zip(padded(b))
-                    .is_some_and(|(x, y)| !intersects(x, y))
-            }
-            _ => false,
-        }
+        matches!(bodies.iter().filter(|b| !b.fixed).count(), 1 | 2)
     }
 
     fn bounds(b: &Body) -> Option<Aabb> {
@@ -208,7 +196,7 @@ impl MeshTree {
             previous
                 .iter()
                 .copied()
-                .filter(|&(m, f)| m < n && f < n && !bodies[m].fixed && bodies[f].fixed),
+                .filter(|&(m, f)| m < n && f < n && !bodies[m].fixed && (bodies[f].fixed || m > f)),
         );
         let mut callbacks = 1;
         let mut stack = Vec::new();
@@ -237,6 +225,8 @@ impl MeshTree {
             for &(m, f) in order.iter() {
                 if m == id {
                     cached[f] = true;
+                } else if f == id {
+                    cached[m] = true;
                 }
             }
             stack.push(tree.root);
@@ -249,8 +239,14 @@ impl MeshTree {
                     stack.extend(node.children);
                 } else if i != id {
                     callbacks += usize::from(moved);
-                    if bodies[i].fixed && !cached[i] && Self::allowed(b, &bodies[i]) {
-                        order.push((id, i));
+                    if !cached[i] && Self::allowed(b, &bodies[i]) {
+                        // Moving/fixed keys put the mover first. When both
+                        // move, use the same descending IDs as the sweep.
+                        order.push(if bodies[i].fixed || id > i {
+                            (id, i)
+                        } else {
+                            (i, id)
+                        });
                     }
                 }
             }
