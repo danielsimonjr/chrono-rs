@@ -155,6 +155,11 @@ TRIO_COUNTS = {
         (166, 407, 0, 1943, 105, 20, 14), (165, 371, 0, 1658, 88, 14, 12),
         (144, 299, 35, 15416, 47, 7, 5), (148, 320, 24, 11911, 63, 11, 10),
     ],
+    "trio-append": [(119, 456, 0, 708, 29, 4, 3), (236, 1116, 0, 1674, 123, 13, 12)] * 2,
+    "trio-append-spin": [
+        (211, 559, 0, 2851, 131, 40, 30), (226, 635, 0, 3277, 137, 37, 32),
+        (216, 576, 64, 25530, 123, 32, 26), (223, 552, 72, 27201, 107, 24, 21),
+    ],
 }
 
 
@@ -178,28 +183,47 @@ def read(path, max_hits, count):
 
 
 def check_trio(rows, mode, scene):
-    floor = "floor" in mode
+    append = "append" in mode
+    floor = "floor" in mode or append
     late = "late" in mode
     spin = mode.endswith("-spin")
     gravity = 9.81 if floor else 0
     interfaces = 3 if floor else 2
-    assert rows[0][15] == 0 and rows[0][28] == -rows[0][41]
-    assert abs(rows[0][28] - (0.5 if spin else 0)) < 1e-15
+    previous = [0, -0.375, -0.75]
+    if append:
+        # The two existing bodies are rebounding after 32 warm-up steps.
+        # Their first recorded step is ballistic, so recover the starting speeds.
+        first = rows[0]
+        assert 0 < first[12] < first[25] and first[5] < 0 < first[18], (scene, "rebound")
+        previous[:2] = [first[j] + gravity / 256 for j in (12, 25)]
+        assert abs(first[41] - (-0.5 if spin else 0)) < 1e-15, (scene, "appended spin")
+        # Warm-up friction arrests the middle triangle's initial spin.
+        assert abs(first[28] - (0.5 if spin and scene < 2 else 0)) < 1e-9, (scene, "middle spin")
+    else:
+        assert rows[0][15] == 0 and rows[0][28] == -rows[0][41]
+        assert abs(rows[0][28] - (0.5 if spin else 0)) < 1e-15
     for n, row in enumerate(rows, 1):
         if row[42]:
             break
         for i, column in enumerate((5, 18, 31)):
-            z = i * (3 / 32 - n * 0.375 / 256) - gravity * n * (n + 1) / (2 * 256**2)
-            if late and i == 2:
-                z += 1 / 32
+            if append and i < 2:
+                z = rows[0][column] + (n - 1) * rows[0][column + 7] / 256
+                z -= gravity * n * (n - 1) / (2 * 256**2)
+            else:
+                z = i * (3 / 32 - n * 0.375 / 256) - gravity * n * (n + 1) / (2 * 256**2)
+                if late and i == 2:
+                    z += 1 / 32
             assert abs(row[column] - z) < 1e-15, (scene, n, "free flight")
 
     multiple = together = loaded = 0
-    previous = [0, -0.375, -0.75]
     for step, row in enumerate(rows):
         pairs = list(zip(row[44::12], row[45::12]))
         blocks = [pair for pair, _ in groupby(pairs)]
         assert len(blocks) == len(set(blocks)), (scene, step, "interleaved manifolds")
+        if append:
+            # Reversing the original three layers leaves the appended pair last.
+            assert blocks == [p for p in ((1, 2), (0, 1), (2, 3)) if p in blocks], (
+                scene, step, "appended pair order")
         for a, b in blocks:
             assert a in range(interfaces) and b == a + 1 and pairs.count((a, b)) <= 4, (
                 scene, step, "adjacent bodies")
@@ -219,7 +243,14 @@ def check_trio(rows, mode, scene):
             velocity_sum = [row[j] + row[j + 13] + row[j + 26] for j in range(10, 13)]
             assert math.dist(velocity_sum, (0, 0, -1.125)) < 1e-10, (scene, step, "momentum")
 
-    if floor:
+    if append:
+        assert [(int(r[2]), r[44::12]) for r in rows[:24] if r[42]] == [
+            (13, [2] * 3), (14, [1] * 3 + [2] * 3), (15, [1] * 3), (23, [0] * 3),
+        ], (scene, "impact sequence")
+        first_all = (39, 38, 76, 39) if spin else (135, 41, 135, 41)
+        first_step = next((i for i, r in enumerate(rows) if len(set(r[44::12])) == 3), None)
+        assert first_step == first_all[scene], (scene, "first simultaneous contacts")
+    elif floor:
         assert rows[20][44::12] == [0] * 3 and rows[21][44::12] == [1] * 3
         order = (2, 1, 0) if scene % 2 else (1, 0, 2)
         assert rows[22][44::12] == [i for i in order for _ in range(3)], (scene, "first joint solve")
@@ -605,7 +636,7 @@ def compare(folder, mode):
     count = 29 if dual else 16
     if mode in TRIO_COUNTS:
         count = 42
-        max_hits = 12 if "floor" in mode else 8
+        max_hits = 12 if "floor" in mode or "append" in mode else 8
         expected = [counts[:3] for counts in TRIO_COUNTS[mode]]
     elif mode in STACK_COUNTS:
         max_hits = (8 if mode in PLATE_PAIR_ORDERS else 4) + stack_floor_limit(mode)
@@ -730,6 +761,7 @@ def compare(folder, mode):
         "fan-stack": 13, "fan-stack-spin": 13, "fan-stack-crossing": 13, "fan-stack-crossing-spin": 13,
         "plate-stack": 13, "plate-stack-spin": 13, "plate-stack-crossing": 13, "plate-stack-crossing-spin": 13,
         "trio-floor": 20, "trio-floor-spin": 20,
+        "trio-append": 13, "trio-append-spin": 13,
     }.get(mode, 22 if mode in IMPACT_SOLVES or mode in TRIO_COUNTS else 29)
     for scene, target in enumerate(expected):
         rows = reference[256 * scene:256 * (scene + 1)]
@@ -963,6 +995,8 @@ if __name__ == "__main__":
         ("trio-late-spin", "delay the upper spinning triangle in a free three-body impact"),
         ("trio-floor", "drop three vertically aligned moving triangles onto a fixed floor"),
         ("trio-floor-spin", "drop three moving triangles with opposing upper spins onto a fixed floor"),
+        ("trio-append", "add the top triangle after 32 steps of the two lower triangles on a fixed floor"),
+        ("trio-append-spin", "spin the middle triangle and append a counter-rotating top triangle"),
         ("stack", "collide two moving triangles with each other and a fixed floor"),
         ("stack-spin", "check simultaneous impacts with counter-rotating triangles"),
         ("stack-gravity", "drop two vertically stacked triangles under gravity"),

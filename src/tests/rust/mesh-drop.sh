@@ -56,6 +56,8 @@
 # --trio and --trio-spin release the stationary base of the zero-gravity stack.
 # --trio-late and --trio-late-spin raise the top triangle by 1/32 m.
 # --trio-floor and --trio-floor-spin drop all three onto a larger fixed triangle.
+# --trio-append and --trio-append-spin add the top triangle after 32 warm-up steps.
+# Reverse insertion applies only to the three bodies present during warm-up.
 # drop.csv has no header. Each row contains
 #   friction, reverse insertion, zero-based step, post-step position (3),
 #   orientation (wxyz), velocity (3), world spin (3), hit count, BB iterations,
@@ -90,6 +92,7 @@ modes+='|interleaved|interleaved-spin'
 modes+='|fan-stack|fan-stack-spin|fan-stack-crossing|fan-stack-crossing-spin'
 modes+='|plate-stack|plate-stack-spin|plate-stack-crossing|plate-stack-crossing-spin'
 modes+='|trio|trio-spin|trio-late|trio-late-spin|trio-floor|trio-floor-spin'
+modes+='|trio-append|trio-append-spin'
 if (( $# > 3 )) || [[ $# == 3 && ! $3 =~ ^--($modes)$ ]]; then
     echo "Usage: bash mesh-drop.sh BUILD OUT [--${modes//|/|--}]" >&2
     exit 2
@@ -220,7 +223,8 @@ void run(double friction, bool reverse, std::string_view mode) {
     const bool edge = mode == "--impact-edge" || mode == "--impact-edge-spin";
     const bool impact = edge || plates || mode == "--impact-spin" || mode == "--impact";
     const bool trio_late = mode == "--trio-late" || mode == "--trio-late-spin";
-    const bool trio_floor = mode == "--trio-floor" || mode == "--trio-floor-spin";
+    const bool trio_append = mode == "--trio-append" || mode == "--trio-append-spin";
+    const bool trio_floor = trio_append || mode == "--trio-floor" || mode == "--trio-floor-spin";
     const bool trio = trio_floor || trio_late || mode == "--trio" || mode == "--trio-spin";
     const bool interleaved = mode == "--interleaved" || mode == "--interleaved-spin";
     const bool plate_stack_crossing = mode == "--plate-stack-crossing" || mode == "--plate-stack-crossing-spin";
@@ -243,7 +247,8 @@ void run(double friction, bool reverse, std::string_view mode) {
                       mode == "--interleaved-spin" ||
                       mode == "--fan-stack-spin" || mode == "--fan-stack-crossing-spin" ||
                       mode == "--plate-stack-spin" || mode == "--plate-stack-crossing-spin" ||
-                      mode == "--trio-spin" || mode == "--trio-late-spin" || mode == "--trio-floor-spin";
+                      mode == "--trio-spin" || mode == "--trio-late-spin" || mode == "--trio-floor-spin" ||
+                      mode == "--trio-append-spin";
     const bool seam = !mode.empty() && !dual && !impact && !stack;
     const bool crossing = crossing_plate || crossing_fan || mode == "--crossing";
     ChSystemNSC sys;
@@ -415,8 +420,9 @@ void run(double friction, bool reverse, std::string_view mode) {
             support->SetPos({0, 0, -0.09375});
             layers.insert(layers.begin(), support);
         }
-        for (size_t i = 0; i < layers.size(); ++i)
-            sys.AddBody(layers[reverse ? layers.size() - 1 - i : i]);
+        const size_t initial_layers = layers.size() - (trio_append ? 1 : 0);
+        for (size_t i = 0; i < initial_layers; ++i)
+            sys.AddBody(layers[reverse ? initial_layers - 1 - i : i]);
         // Each supported contact pairs lower[i] with upper[i].
         lower.assign(layers.begin(), layers.end() - 1);
         upper.assign(layers.begin() + 1, layers.end());
@@ -427,11 +433,12 @@ void run(double friction, bool reverse, std::string_view mode) {
             sys.AddBody(body);
     }
 
-    if (dual_append) {
+    if (dual_append || trio_append) {
         for (int i = 0; i < 32; ++i)
             if (!sys.DoStepDynamics(dt))
                 throw std::runtime_error("Warm-up failed");
-        upper.push_back(second_mover());
+        if (dual_append)
+            upper.push_back(second_mover());
         sys.AddBody(upper.back());
         // The collision system already initialized during warm-up.
         sys.GetCollisionSystem()->BindItem(upper.back());
@@ -525,6 +532,7 @@ int main(int argc, char** argv) {
         mode != "--plate-stack-crossing" && mode != "--plate-stack-crossing-spin" &&
         mode != "--trio" && mode != "--trio-spin" && mode != "--trio-late" && mode != "--trio-late-spin" &&
         mode != "--trio-floor" && mode != "--trio-floor-spin" &&
+        mode != "--trio-append" && mode != "--trio-append-spin" &&
         mode != "--dual" && mode != "--dual-late" && mode != "--dual-split" && mode != "--dual-split-late" &&
         mode != "--wide-floor" && mode != "--wide-reversed" && mode != "--raised-floor" && mode != "--raised-reversed" &&
         mode != "--offset-floor" && mode != "--offset-reversed" && mode != "--square" && mode != "--tilt" &&

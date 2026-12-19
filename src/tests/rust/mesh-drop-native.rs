@@ -41,6 +41,7 @@ enum Scene {
     },
     Trio {
         floor: bool,
+        append: bool,
         late: bool,
         spin: bool,
     },
@@ -124,7 +125,10 @@ impl Scene {
 }
 
 fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std::io::Result<()> {
-    let append = matches!(scene, Scene::Dual { append: true, .. });
+    let append = matches!(
+        scene,
+        Scene::Dual { append: true, .. } | Scene::Trio { append: true, .. }
+    );
     let dual = matches!(scene, Scene::Dual { .. });
     let late = matches!(scene, Scene::Dual { late: true, .. });
     let plate_stack = matches!(scene, Scene::FanStack { plate: true, .. });
@@ -457,11 +461,11 @@ fn run(out: &mut impl Write, friction: f64, reverse: bool, scene: Scene) -> std:
             .map(|b| world.add_body(b))
             .collect::<Vec<_>>()
     };
-    // Reverse the entire stack for insertion, then report it bottom up.
+    // Reverse only the initial stack. The pending mover always joins last.
+    let pending = if append { movers.pop() } else { None };
     if stack && reverse {
         movers.reverse();
     }
-    let pending = if append { movers.pop() } else { None };
     let (mut mover_ids, ground) = if reverse {
         (add(&mut world, movers), add(&mut world, floors))
     } else {
@@ -646,10 +650,13 @@ fn main() -> std::io::Result<()> {
                     | "--trio-floor-spin"
                     | "--trio-late"
                     | "--trio-late-spin"
+                    | "--trio-append"
+                    | "--trio-append-spin"
             ) =>
         {
             Scene::Trio {
-                floor: mode.contains("-floor"),
+                floor: mode.contains("-floor") || mode.contains("-append"),
+                append: mode.contains("-append"),
                 late: mode.contains("-late"),
                 spin: mode.ends_with("-spin"),
             }

@@ -5,7 +5,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const trio = /^--trio(-late|-floor)?(-spin)?$/.exec(process.argv[3]);
+const trio = /^--trio(-late|-floor|-append)?(-spin)?$/.exec(process.argv[3]);
+const trioFloor = trio?.[1] === "-floor" || trio?.[1] === "-append";
 const plateStack = /^--plate-stack(-crossing)?(-spin)?$/.exec(process.argv[3]);
 const fanStack = plateStack ?? /^--fan-stack(-crossing)?(-spin)?$/.exec(process.argv[3]);
 const interleaved = /^--interleaved(-spin)?$/.exec(process.argv[3]);
@@ -16,7 +17,7 @@ const stack = fanStack ?? trio ?? mixed ?? /^--stack(-gravity)?(-spin)?$/.exec(p
 const plates = /^--plates(-offset)?(-spin)?$/.exec(process.argv[3]);
 const impact = plates ?? /^--impact(-edge)?(-spin)?$/.exec(process.argv[3]);
 const dual = /^--dual(-split|-append)?(-late)?$/.exec(process.argv[3]);
-const append = dual?.[1] === "-append";
+const append = dual?.[1] === "-append" || trio?.[1] === "-append";
 const mode = dual ? (dual[1] ? "--split-floor" : undefined) : process.argv[3];
 // Narrow strip variants (floor sweep, plate sweep, shared envelope).
 const edge = new Map([
@@ -50,7 +51,7 @@ const runtime = pathToFileURL(resolve(process.argv[2]) + "/");
 const { createSystem } = await import(new URL("chrono.mjs", runtime));
 const module = await WebAssembly.compile(await readFile(new URL("chrono_rs.wasm", runtime)));
 const dt = 1 / 256;
-const freeStack = stack && !fanStack && stack[1] !== "-gravity" && stack[1] !== "-floor";
+const freeStack = stack && !fanStack && stack[1] !== "-gravity" && !trioFloor;
 const gravity = [0, 0, impact || freeStack ? 0 : -9.81];
 const world = await createSystem(module, gravity);
 const mesh = (vertices, triangles = [[0, 1, 2]]) => ({ vertices, triangles });
@@ -158,7 +159,7 @@ if (trio) {
     // Release the stack base and optionally add a wider support below it.
     const lower = floors.pop();
     movers.unshift({ mass: 2, position: [0, 0, 0], mesh: lower.mesh });
-    if (trio[1] === "-floor") {
+    if (trioFloor) {
         const support = mesh([[-2, -1, 0], [2, -1, 0], [0, 2, 0]]);
         support.sweepRadius = floorSweep;
         floors.push({ fixed: true, position: [0, 0, -0.09375], mesh: support });
@@ -177,9 +178,11 @@ for (const friction of [0, 0.5]) {
         world.setMeshContactMode("scalar");
         let ground;
         if (!reverse) ground = addFloor();
-        // Reverse the entire stack for insertion, then report it bottom up.
-        const order = stack && reverse ? [...movers].reverse() : movers;
-        const moverIds = (append ? order.slice(0, 1) : order).map(body => world.addBody(body));
+        // Reverse only the initial stack. The pending mover always joins last.
+        const order = [...movers];
+        const pending = append ? order.pop() : undefined;
+        if (stack && reverse) order.reverse();
+        const moverIds = order.map(body => world.addBody(body));
         if (stack && reverse) moverIds.reverse();
         if (reverse) ground = addFloor();
         function initializeMover(id) {
@@ -199,11 +202,11 @@ for (const friction of [0, 0.5]) {
         }
         for (const id of moverIds) initializeMover(id);
         if (impact) initializeMover(ground[0]);
-        if (append) {
+        if (pending) {
             for (let step = 0; step < 32; step++) world.step(dt);
-            const second = world.addBody(movers[1]);
-            moverIds.push(second);
-            initializeMover(second);
+            const added = world.addBody(pending);
+            moverIds.push(added);
+            initializeMover(added);
             // Preserve the partial tree before its first query with the new body.
             const saved = world.checkpoint();
             assert.ok(Buffer.from(saved).includes("MT03"));

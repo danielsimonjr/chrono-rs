@@ -1977,3 +1977,53 @@ fn appended_triangle_replays_the_first_shared_solve_and_final_motion() {
         assert!((replay.body(id).unwrap().position - expected).norm() < 1e-14);
     }
 }
+
+// mesh-drop.sh --trio-append, floor first and no friction. The new
+// triangle strikes the middle one before all three interfaces engage.
+#[test]
+fn appended_triangle_hits_a_moving_stack_after_restart() {
+    let (mut world, [base, middle, top]) = triangle_stack(-9.81 * Vec3::Z, false);
+    let mut floor = upward(2., true);
+    floor.position = -0.09375 * Vec3::Z;
+    for body in [floor, base, middle] {
+        world.add_body(body);
+    }
+    let dt = 1. / 256.;
+    for _ in 0..32 {
+        world.step(dt).unwrap();
+    }
+    world.add_body(top);
+    let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+    for step in 0..256 {
+        if step == 13 || step == 135 {
+            let pairs: Vec<_> = replay
+                .contacts()
+                .unwrap()
+                .iter()
+                .map(|h| (h.a, h.b))
+                .collect();
+            if step == 13 {
+                assert_eq!(pairs, [(3, 2); 3]);
+            } else {
+                assert_eq!(pairs, [[(2, 1); 3], [(1, 0); 3], [(3, 2); 3]].concat());
+            }
+        }
+        world.step(dt).unwrap();
+        replay.step(dt).unwrap();
+        if step == 13 {
+            assert_eq!(replay.contact_solve_stats().unwrap().iterations, 2);
+            assert_eq!(replay.body(2).unwrap().velocity.z, -1.0194705104831463);
+            assert_eq!(replay.body(3).unwrap().velocity.z, -0.18033438682520592);
+        } else if step == 135 {
+            assert_eq!(replay.contact_solve_stats().unwrap().iterations, 40);
+        }
+    }
+    assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+    for (id, z) in [
+        (1, -0.031_473_007_930_802_38),
+        (2, 0.031248972684435286),
+        (3, 0.0949558781548406),
+    ] {
+        assert_eq!(world.body(id).unwrap().position.z, z);
+    }
+}

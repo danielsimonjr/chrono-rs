@@ -566,8 +566,37 @@ and takes 29 iterations. The native regression
 checks their order, the final positions against C++, and byte-identical
 final checkpoints with and without the restart. The full replays check
 both moving bodies, ordered witnesses and iteration counts against C++.
-The two movers contact separate regions of the same floor. These runs
-do not exercise an impact between the newly added body and the first mover.
+The two movers contact separate regions of the same floor.
+
+### Direct impact after adding a third moving triangle
+
+In the appended stack, the fixed floor and two moving triangles advance
+for 32 steps under gravity. The third moving triangle enters at a height
+of 3/16 m with a downward speed of 0.75 m/s. In the spinning variant,
+the middle triangle starts the warm-up at 0.5 rad/s about Z and the
+new triangle enters at −0.5 rad/s. The two insertion orders reverse only
+the initial three bodies. Each mode covers both orders and friction
+coefficients 0 and 0.5. The ports restore immediately after adding the
+body, then before recorded steps 10, 45 and 125.
+
+| Mode | Active steps | Contacts | Top pair touching | All three pairs touching | At 300 iterations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `--trio-append` | 710 | 3,144 | 144 | 34 | 0 |
+| `--trio-append-spin` | 876 | 2,322 | 272 | 133 | 136 |
+
+In all eight scenes, the new triangle hits the middle triangle at
+recorded step 13. The middle and base touch at 14, then the base and
+floor at 23. Without spin, the first impact takes two BB iterations.
+With spin, the same impact takes six iterations without friction and
+reaches the 300-iteration limit with friction. Matching that limit
+does not establish convergence.
+
+The native test `appended_triangle_hits_a_moving_stack_after_restart`
+checks the first impact velocities and all nine ordered contacts when
+the three interfaces first engage together at step 135 in the
+frictionless, floor-first run without spin. It checks the final heights
+against C++ and compares the uninterrupted and restored checkpoints
+byte for byte.
 
 Mixed primitive and mesh scenes use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
@@ -721,10 +750,10 @@ checks that replacing the mesh discards stale child slots.
 
 ### Reproducing the mesh replays
 
-The 73 C++ reference modes cover 74,752 steps and 123,856 ordered
-contacts. Of those steps, 33,730 report contacts and 41,022 are empty.
-The solver uses 2,618,914 iterations in total and reaches 300 iterations
-on 6,801 steps. The replays compare iteration counts on every step.
+The 75 C++ reference modes cover 76,800 steps and 129,322 ordered
+contacts. Of those steps, 35,316 report contacts and 41,484 are empty.
+The solver uses 2,682,537 iterations in total and reaches 300 iterations
+on 6,937 steps. The replays compare iteration counts on every step.
 Chrono’s cold BB contact solve checks convergence after one iteration
 even when the constraint list is empty. Both ports reproduce this count
 during free flight, with zero residual and no contact impulse.
@@ -764,7 +793,7 @@ for mode in \
     interleaved interleaved-spin \
     fan-stack fan-stack-spin fan-stack-crossing fan-stack-crossing-spin \
     plate-stack plate-stack-spin plate-stack-crossing plate-stack-crossing-spin \
-    trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin; do
+    trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin trio-append trio-append-spin; do
     mkdir -p "out/$mode"
     out/drop/mesh-drop "--$mode" > "out/$mode/drop.csv"
     (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
