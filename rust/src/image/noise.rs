@@ -40,7 +40,7 @@ impl CameraNoise {
         }
 
         let mut rng = Generator(seed);
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             for channel in &mut pixel[..3] {
                 // A zero-variance channel still occupies its place in the stream.
                 let draw = rng.gaussian() as f32;
@@ -154,7 +154,7 @@ mod tests {
             for (i, &level) in input[..3].iter().enumerate() {
                 let mut sum = 0.;
                 let mut sum2 = 0.;
-                for pixel in frame.chunks_exact(4) {
+                for pixel in frame.as_chunks::<4>().0 {
                     let error = (f64::from(pixel[i]) - f64::from(level)) / 255.;
                     sum += error;
                     sum2 += error * error;

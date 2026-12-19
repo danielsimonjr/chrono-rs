@@ -129,7 +129,7 @@ pub fn gaussian_rgba(rgba: &[u8], width: usize, height: usize, factor: usize) ->
         for (k, &weight) in weights.iter().enumerate() {
             let start = 4 * width * reflected(y + k, radius, height);
             let src = &rgba[start..start + 4 * width];
-            for (acc, pixel) in row.iter_mut().zip(src.chunks_exact(4)) {
+            for (acc, pixel) in row.iter_mut().zip(src.as_chunks::<4>().0) {
                 for (channel, &sample) in acc.iter_mut().zip(pixel) {
                     *channel += weight * f64::from(sample);
                 }
@@ -216,7 +216,12 @@ mod tests {
         let mut impulse = [0; 36];
         impulse[16] = 255;
         let blurred = gaussian_rgba(&impulse, 3, 3, 2).unwrap();
-        let red: Vec<_> = blurred.chunks_exact(4).map(|pixel| pixel[0]).collect();
+        let red: Vec<_> = blurred
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[0])
+            .collect();
         assert_eq!(red, [12, 43, 6, 43, 158, 21, 6, 21, 3]);
     }
 
