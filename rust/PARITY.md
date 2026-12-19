@@ -1,0 +1,110 @@
+# Chrono migration inventory
+
+This is a developer checklist for the C++ tree in this repository. For application code, see the [Rust and JavaScript examples](README.md) and [current limits](README.md#coverage). Retain the C++ build when a required feature is missing. The standalone source archive omits the original C++ sources.
+
+**Partial** means there is a usable implementation of some behavior. **External** identifies vendored dependencies outside the port. **Missing** means there is no corresponding implementation of the named feature or backend. A related algorithm, data reader or visualization can still be available. These labels describe scope. They do not certify numerical agreement or API compatibility. A passing native Rust versus Wasm replay checks two builds of the same solver.
+
+Priorities are proposed for a portable simulation library. **P0** establishes trustworthy reference results and usable builds. **P1** extends computations or data interchange on both targets. **P2** covers specialized workflows, external runtimes and hardware. For P2, first decide whether to expose an optional native adapter, supply a browser alternative or keep the C++ integration. Record that decision separately from test results.
+
+Paths below are relative to the repository root. Rust module names refer to `rust/src`, test filenames to `rust/tests`, and demo filenames to `rust/web` or `rust/examples`. The last column describes **proposed acceptance checks**, including work still to implement. Passing one check closes that case only.
+
+## P0 verification
+
+1. **Standalone build.** From a full checkout, extract the output of `sh rust/package-source.sh` into a clean directory. Install the Rust Wasm target, then run the commands below there with a native linker, Node.js 20+ and a POSIX shell. On Linux also run `sh rust/check-portable.sh` to check offline compilation without the C++ toolchain and inspect runtime dependencies.
+2. **Distribution.** Run `runtime-browser.cjs` against the runtime and `viewer.cjs` against the full package as described in the [build guide](README.md#build-and-verify). Exercise both lazy imports and reset the viewer. Record browser and graphics backend. A skipped GPU test leaves GPU behavior unverified.
+3. **Independent reference.** In the full checkout, select the matching C++ unit test under `src/tests/unit_tests` or demo under `src/demos`. Save the revision, inputs, units, frame conventions, solver settings, timestep, sample times and expected outputs with each fixture. Keep the Rust regression runnable from those files without linking C++. Use an analytic result where available as a third check.
+4. **Comparison.** For each quantity declare absolute and relative tolerances before running the comparison. Require finite samples and `abs(actual - reference) <= atol + rtol * abs(reference)`. Set absolute tolerances in physical units near zero. For impacts compare event times and integrated impulses separately from smooth trajectories. Check convergence after halving the timestep. Record any different constitutive law or integration rule explicitly.
+5. **State exchange.** For systems with checkpoints, save halfway through a driven run and resume on the other target in both directions. Compare the remaining samples with an uninterrupted run. Reject truncated data and invalid IDs without changing the live system. This tests Rust checkpoint compatibility only.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test --locked --offline
+sh rust/package.sh --runtime dist-runtime
+sh rust/check-wasm.sh dist-runtime
+sh rust/package.sh dist
+node dist/periodic.mjs > periodic.csv
+cargo run --locked --offline --example periodic -- periodic.csv
+```
+
+## Core library
+
+Each row refers to a directory under `src/chrono`. Cross-cutting areas have multiple rows so that a working solver does not hide a missing model.
+
+| C++ area | Status | Existing Rust evidence | Next gap and acceptance check |
+| --- | --- | --- | --- |
+| core, functions | Partial P0 | `math`, `functions`, `composite`, `chassis.rs` | Compare transforms, moving reference frames and products of inertia with `utest_CH_body_auxref.cpp` and `utest_CH_composite_inertia.cpp`. Include a rotated asymmetric body and an offset force. |
+| physics, bodies and joints | Partial P0 | `physics`, `joints`, `loads`, `double_pendulum.rs`, `slider_crank.rs` | Compare joint drift, body poses and signed reactions against `utest_CH_double_pend.cpp` and the prismatic and universal joint tests. Repeat with the entire scene rotated. |
+| collision, physics contact | Partial P0 | `broadphase`, `surface`, `nsc.rs`, `mesh_contact.rs` | Compare penetration, slip onset, restitution and impulse for the same material pairs under smooth and non-smooth contact separately. Check mesh pairs at zero and positive sweep radii with separated, touching and overlapping triangle fixtures. Document unsupported cases. |
+| solver | Partial P0 | `solver`, `linear`, `krylov.rs`, `sparse_lu.rs`, `sparse_qr.rs` | Compare constrained residuals and friction-cone violations on stacked bodies. Verify singular systems and iteration exhaustion are reported. Check transpose solves independently of the forward residual. |
+| timestepper | Partial P0 | `timestepper`, `newmark`, `nonlinear`, `hht.rs`, `transient_accuracy.rs` | Rigid bodies use semi-implicit Euler. Compare energy drift and constraint error on a pendulum. Before extending implicit methods to constrained bodies, verify the expected order and nonlinear residual on a stiff linkage. |
+| input_output, serialization | Partial P0 | `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Rust snapshots cover selected systems. General C++ archive interchange is missing. Round-trip a C++ archive with shared body references, a motor and a time function, then compare the next step and reject unknown versions. |
+| physics, shafts and hydraulics | Partial P1 | `shaft`, `coupled`, `hydraulic`, `gearbox.rs`, `hydraulic.rs` test | Compare `utest_CH_gears.cpp` ratios, compliant deflection and reactions through reversal. Compare actuator pressure, stroke and work at both end stops under a reversed valve command. |
+| geometry | Partial P1 | `geometry`, `curve`, `mesh_inertia.rs` | Extend primitive, mesh and Bézier support to rational curves. Verify a circular NURBS arc at endpoints and interior knots, including tangent direction and arc length. |
+| fea, structures | Partial P1 | `beam`, `shell`, `tetra`, `tetra10`, `truss`, `solids.rs` | Compare reactions and tip deflection with `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Start with `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`, checking mesh refinement and rigid-motion invariance. |
+| fea, materials and fields | Partial P1 | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `fields.rs` | Compare a load-unload cycle including residual strain and dissipated work. For the electrostatic demo compare electrode charges, potential extrema and energy on identical connectivity. Test quadratic boundary orientation. |
+| particlefactory | Partial P1 | `particle`, `emission.mjs` | Extend fixed-pose emission to moving sources. Verify inherited point velocity, mass budget and detector counts across a step spanning the detector. Compare distributions across seeds. |
+| utils | Partial P1 | `controller`, `driver`, `sampling`, `driving.rs` | Check controller saturation, reset and path projection against a sampled maneuver. Utility sockets, profiling and OpenMP helpers require separate host decisions. |
+| assets | Partial P2 | `color`, `image`, `camera`, `viewer.cjs` | General visual asset trees and materials are missing. Render two instances of a mesh with separate local transforms and verify visible bounds and material IDs independently of collision shapes. |
+| gpu, multicore_math | Missing P2 | Optional DEM WebGPU kernels are specific to grains | For any new parallel backend compare vector reductions, matrix products and empty or non-aligned batches against scalar double precision. Verify fallback without a device. |
+
+## Simulation modules and models
+
+Paths in this and the following table are under `src`.
+
+| C++ area | Status | Existing Rust evidence | Next gap and acceptance check |
+| --- | --- | --- | --- |
+| chrono_vehicle, wheeled assembly and driver | Partial P0 | `wheeled`, `axle`, `steering`, `vehicle_files.mjs`, `hmmwv_full.rs` | For the same manifest compare mass, wheel centers, steering signs, spring loads and axle torques at rest and during a steering sweep. Verify missing part references leave the world unchanged. |
+| chrono_vehicle, tires and terrain | Partial P1 | `wheel`, `tire`, `terrain`, `scm`, `wheel.rs`, `scm_frame.rs` tests | Compare a contact sweep with `utest_VEH_tire_contact.cpp` and soil settlement with `utest_VEH_scm.cpp`. Fiala coupling to deformable soil remains missing. Check equal and opposite soil and wheel impulses and residual rut depth. |
+| chrono_vehicle, tracked assembly | Partial P1 | `driveline`, `track.rs` test and example | Shaft steering and brakes do not establish shoe dynamics. Add an M113 sprocket, idler and closed shoe chain. Check pitch closure, chain tension and speed under differential braking. |
+| chrono_models/vehicle | Partial P1 | `hmmwv`, `gator.rs`, `uaz.rs`, `walking_beam.rs` examples | Track each named vehicle and configuration separately. Match C++ hardpoints, mass and static wheel loads before comparing a driven maneuver. A parsed JSON file alone does not qualify a model. |
+| chrono_models/robot | Missing P1 | `robot.mjs` exercises a RoboSimian URDF | Dedicated robot classes and controllers need separate ports. Compare one industrial arm joint sweep with its C++ demo including tool pose and gravity compensation. |
+| chrono_parsers | Partial P1 | `urdf`, `xml`, `urdf_mesh.rs`, `robot_dynamics.rs` | Validate a rooted URDF tree with inertial offsets and transformed meshes. YAML scene, Adams and OpenSim import remain missing. For each new format compare body counts, units, joint axes and initial poses, and reject unsupported records explicitly. |
+| chrono_modal | Partial P1 | `modal`, `cms`, `assembly`, `modes.rs`, `components.rs` | Compare eigenvalues, mass orthogonality and frequency response. Compare subspaces for repeated modes. Floating reference frames and nonlinear static correction need a rotating flexible component benchmark. |
+| chrono_fsi/sph | Partial P1 | `fluid`, `fsi`, `flex`, `fluid_periodic.rs`, `periodic.mjs` | Compare wave propagation, wall pressure and integrated boundary reaction in weakly compressible SPH. Verify momentum transfer to both rigid and flexible walls. Add independent incompressible and granular continuum cases before claiming those solvers. |
+| chrono_fsi/tdpf | Missing P2 | No time-domain potential flow system | Compare heave amplitude and phase of a floating body in regular waves and its free decay with the original TDPF solver. |
+| chrono_dem | Partial P1 | `dem`, `dem_history.rs`, `dem_meshes.rs`, `webgpu.cjs` | Compare equal-sphere impact, sliding, rolling and mesh forces across CPU, Wasm and WebGPU using precision-specific tolerances. Add twisting resistance and verify spin decay under a known normal force. |
+| chrono_peridynamics | Partial P1 | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` | Compare intact energy, first break time and surviving bonds on the same cloud. Extend beyond a homogeneous horizon and verify interface force balance between dissimilar materials. |
+| chrono_sensor | Partial P1 | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs` | Compare timestamps, mounted sensor velocities, occlusion and labeled ranges. Add within-scan motion and check a moving plane at first and last beam times. CPU ray queries do not provide OptiX rendering. |
+
+## Backends, tools and external integrations
+
+These rows track the named C++ interface. A different solver or browser renderer may already serve an application that does not require that interface. Do not make optional native SDKs prerequisites of the standalone Wasm build.
+
+| C++ area | Status | Closest portable functionality | First acceptance check |
+| --- | --- | --- | --- |
+| chrono_multicore | Missing P2 | CPU rigid solver and broadphase | Run a granular settling scene with one and several workers. Compare contact counts, momentum, residuals and final pile height. Report throughput separately. |
+| chrono_mumps | Missing P2 | Sparse LU and QR | Reproduce `demo_MUMPS_MumpsEngine.cpp` solves with reused factors, measure backward error and verify singular status. |
+| chrono_pardisomkl | Missing P2 | Sparse direct solvers | Compare symmetric and unsymmetric solves, transpose solves and refactorization after values change on a fixed sparsity pattern. |
+| chrono_cascade | Missing P2 | Mesh import and inertia | Load a STEP assembly with repeated parts. Compare placements, scale, solid volume, centroid and principal moments before triangulation. |
+| chrono_irrlicht | Missing P2 | WebGL viewer | Verify body and camera tracking, pause, single-step, reset and disposal on a moving linkage. Test Irrlicht separately if a native adapter is provided. |
+| chrono_vsg | Missing P2 | WebGL viewer | Exercise instanced assets, a deforming mesh and live visibility changes. Check transforms and frame capture after reset. |
+| chrono_postprocess, importer_blender | Missing P2 | CSV, VTK and image exports | Export a two-frame moving scene. Import into Blender and compare object identity, coordinates and animation times. Check POV-Ray and Gnuplot exports separately. |
+| chrono_fmi, chrono_vehicle/fmi | Missing P2 | In-process step APIs | Exchange a prescribed input and measured output through a reference FMU. Test initialization, synchronized stepping and termination for FMI 2 and 3 separately. |
+| chrono_precice | Missing P2 | In-process fluid coupling | Reproduce `demo_PRECICE_sphere_drop.cpp` with two participants. Check synchronized time, equal and opposite interface impulse and restoration after a rejected window. |
+| chrono_vehicle/cosim | Missing P2 | Local vehicle and terrain solvers | Run separate tire, vehicle and terrain participants for a loaded wheel. Compare spindle forces and exchanged work with a single-process baseline. |
+| chrono_ros | Missing P2 | Sensor data and driver inputs | Publish timestamped IMU and scan samples, consume a steering command and check frame IDs, units, update rate and clean shutdown with a ROS subscriber. |
+| chrono_synchrono | Missing P2 | Local worlds and checkpoints | Run two agents with the MPI and DDS demos independently. Check remote pose interpolation, timestamp ordering and disconnect cleanup. |
+| chrono_swig | Missing P2 | Rust crate and JavaScript modules | Verify a Python and a C# client can create, step, inspect and release a pendulum and receive an invalid-input error. Existing C++ bindings remain separate. |
+| chrono_thirdparty | External | The Rust crate has no third-party Cargo dependencies | Track each vendored library through its consuming module. Verify the standalone archive builds offline without submodules. Recheck redistribution terms before bundling external assets or adapters. |
+
+## Maintaining the inventory
+
+When changing a row, record the supported subset, a runnable regression and the next failing or unimplemented case. Keep the public [coverage table](README.md#coverage) and package fixtures in sync. For a reference comparison, record results separately for C++, native Rust, Wasm and any optional GPU implementation. Mark untested targets explicitly. Reserve a claim of full parity for a named scope with reviewed fixtures and documented limitations.
+
+To catch newly added source areas from a full checkout, run the following from the repository root. It prints directories without an inventory entry. It does not assess the behavior inside a directory.
+
+```sh
+for dir in src/chrono_* src/chrono/*/; do
+    test -d "$dir" || continue
+    name=$(basename "$dir")
+    cut -d '|' -f 2 -s rust/PARITY.md | grep -Eq "(^|, ) *$name([ ,/]|$)" || echo "$dir"
+done
+```
+
+## Mesh-pair reference check
+
+From the full checkout, build the runtime with `sh rust/package.sh --runtime`, then run `bash src/tests/rust/mesh-pair.sh dist-runtime` with Python 3, Node.js 20+, a C++17 compiler and Eigen 3 headers. Set `EIGEN_INCLUDE_DIR` if they are outside `/usr/include/eigen3`. These tools are only needed to compare with the original sources.
+
+The reference extracts the connected triangle algorithm from Chrono's Bullet backend in double precision with a zero envelope. It checks both body orders, strict distance cutoffs, winding, edge ownership and shared features. Compare the reduced contacts per triangle pair, including distinct seam contacts. Track solver impulses and multi-step trajectories separately.
+
+In 28,710 ordered placements, 24,130 candidates produced 24,122 retained contacts after four proximity merges and four slot replacements. The maximum depth difference was below 1.4 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. Rust retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.

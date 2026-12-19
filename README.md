@@ -1,6 +1,6 @@
 # chrono_rs
 
-The [Rust library](rust/README.md) runs natively and as WebAssembly in browsers and Node.js. Its Cargo workspace builds offline with the installed Rust targets and has no third-party Rust packages, C++ library dependencies or CUDA requirement. The [coverage table](rust/README.md#coverage) lists the supported Chrono features and current limits.
+The [Rust library](rust/README.md) runs natively and as WebAssembly in browsers and Node.js. Its Cargo workspace builds offline with the installed Rust targets and has no third-party Rust packages, C++ library dependencies or CUDA requirement. The [coverage table](rust/README.md#coverage) and [migration inventory](rust/PARITY.md) list the supported Chrono features and current limits.
 
 ## Run the same simulation in Wasm and Rust
 
