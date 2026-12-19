@@ -521,6 +521,28 @@ Fixed pairs are limited to 1,048,576 cached entries and also consume
 the tree traversal budget. Older `MT01` checkpoints remain readable.
 They cannot reconstruct historical fixed slots that were never saved.
 
+### Adding a moving mesh after the first collision pass
+
+The second three-body run in `mesh-proxies.sh` adds another coincident
+moving triangle (ID 3) after the first query. Chrono registers the new
+body with `BindItem`. The new leaf visits bodies 0, 2 and 1 in the
+existing optimized tree. Rebuilding the tree would change that order.
+
+| Stage | Bullet cache | Rust and Wasm moving pairs |
+| --- | --- | --- |
+| After adding 3 | 0–1, 1–2, 0–2, 0–3, 2–3, 1–3 | 0–1, 0–2, 3–0, 3–2, 3–1 |
+| Body 0 at 2 m | 1–3, 1–2, 0–2, 0–3, 2–3 | 3–1, 0–2, 3–0, 3–2 |
+| Body 0 returns | 1–3, 1–2, 0–2, 0–3, 2–3, 0–1 | 3–1, 0–2, 3–0, 3–2, 0–1 |
+
+The native test `appended_mover_keeps_prior_topology_and_fixed_slot`
+checks the sequence without interruption. The Wasm test saves and
+restores before registering the new proxy and after each step. The
+optional `MT03` section preserves the old tree, including any fixed
+slots, when the body list has grown since the last collision pass.
+Its leaf count identifies the original bodies. Pending bodies enter in
+ID order on the next pass, using their poses at that time. This checks
+pair order only. The four-body trajectory remains unverified.
+
 Mixed primitive and mesh scenes use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
 The moving-body replays exercise up to three movers and up to four faces

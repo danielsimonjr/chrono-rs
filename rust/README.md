@@ -174,6 +174,7 @@ For scalar mesh contacts with `bb-contact`, checkpoints also preserve the order 
 
 | Section | What it preserves |
 | --- | --- |
+| `MT03` | The previous tree and fixed slots when mesh bodies have been added since the last collision pass. The next pass inserts the pending bodies in ID order. |
 | `MT01` or `MT02` | The broadphase tree, leaf bounds, optimization path and cleanup cursor. When two fixed meshes share a cached pair, `MT02` also stores its position among the moving pairs. Up to 1,048,576 fixed pairs can be cached. |
 | `MP01`–`MP04` | The complete sequence of nearby body pairs. Single triangles use `MP01` for moving–fixed pairs or `MP02` if two movers also form a pair. The largest mesh in the recorded pairs selects `MP03` for two faces or `MP04` for more. |
 | `MD01` | The order of body pairs with allocated contact manifolds. |

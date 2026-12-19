@@ -784,3 +784,25 @@ for (const fixedLast of [false, true]) {
     world.step(1 / 256);
     checkProxyOrder(world, "MP01", [[0, 2], [0, 1]]);
 }
+
+// Checkpoint the partially populated tree before the fourth proxy enters.
+// Its first neighbors depend on the optimization pass from the previous step.
+{
+    const world = await proxyScene([0, 0, 0], 1);
+    world.addBody({ mesh: {
+        vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
+    } });
+    const pending = world.checkpoint();
+    assert.ok(Buffer.from(pending).includes("MT03"));
+    world.restore(pending);
+    assert.deepEqual(world.checkpoint(), pending);
+    world.step(1 / 256);
+    checkProxyOrder(world, "MP02", [[0, 1], [0, 2], [3, 0], [3, 2], [3, 1]]);
+    world.setReferenceToWorld(0, { position: [0, 0, 2] });
+    world.step(1 / 256);
+    checkProxyOrder(world, "MP02", [[3, 1], [0, 2], [3, 0], [3, 2]]);
+    world.setReferenceToWorld(0, { position: [0, 0, 0] });
+    world.step(1 / 256);
+    checkProxyOrder(world, "MP02", [[3, 1], [0, 2], [3, 0], [3, 2], [0, 1]]);
+}

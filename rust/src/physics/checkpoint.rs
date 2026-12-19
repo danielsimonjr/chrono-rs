@@ -57,6 +57,7 @@ const MANIFOLD_ORDER_TAG: [u8; 4] = *b"MD02";
 const WIDE_MANIFOLD_ORDER_TAG: [u8; 4] = *b"MD03";
 const MESH_TREE_TAG: [u8; 4] = *b"MT01";
 const FIXED_MESH_TREE_TAG: [u8; 4] = *b"MT02";
+const PARTIAL_MESH_TREE_TAG: [u8; 4] = *b"MT03";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -775,14 +776,18 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
         .sweep
         .mesh_tree
         .as_ref()
-        .filter(|t| t.compatible(&system.bodies))
+        .filter(|t| t.compatible(&system.bodies) || t.can_extend(&system.bodies))
     else {
         return Some(());
     };
     // MT02 adds the positions of fixed/fixed proxies in the global cache.
     // Recompute positions after body edits that remove either type of pair.
     let fixed = tree.retained_fixed_slots(&system.bodies, &system.sweep.mesh_order);
-    let tag = if fixed.is_empty() {
+    // MT03 stores only the pre-existing tree. Appended bodies have
+    // not been inserted yet and must be queried in order on the next step.
+    let tag = if tree.leaf_count() < system.bodies.len() {
+        PARTIAL_MESH_TREE_TAG
+    } else if fixed.is_empty() {
         MESH_TREE_TAG
     } else {
         FIXED_MESH_TREE_TAG
@@ -802,7 +807,7 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
             w.vec3(bounds.max)?;
         }
     }
-    if !fixed.is_empty() {
+    if tag != MESH_TREE_TAG {
         w.usize(fixed.len())?;
         for (index, a, b) in fixed {
             w.usize(index)?;
@@ -813,10 +818,17 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
     Some(())
 }
 
-fn read_fixed_slots(r: &mut Reader<'_>, system: &System, tree: &mut MeshTree) -> Option<()> {
+fn read_fixed_slots(
+    r: &mut Reader<'_>,
+    system: &System,
+    tree: &mut MeshTree,
+    partial: bool,
+) -> Option<()> {
     let count = r.count(3 * 4)?;
-    let fixed = system.bodies.iter().filter(|b| b.fixed).count() as u64;
-    if !(1..=MeshTree::MAX_FIXED_SLOTS).contains(&count)
+    let bodies = system.bodies.get(..tree.leaf_count())?;
+    let fixed = bodies.iter().filter(|b| b.fixed).count() as u64;
+    if (!partial && count == 0)
+        || count > MeshTree::MAX_FIXED_SLOTS
         || count as u64 > fixed * fixed.saturating_sub(1) / 2
     {
         return None;
@@ -834,8 +846,8 @@ fn read_fixed_slots(r: &mut Reader<'_>, system: &System, tree: &mut MeshTree) ->
         if index >= total
             || previous.is_some_and(|prev| index <= prev)
             || a >= b
-            || !system.bodies.get(a)?.fixed
-            || !system.bodies.get(b)?.fixed
+            || !bodies.get(a)?.fixed
+            || !bodies.get(b)?.fixed
             || !seen.insert((a, b))
         {
             return None;
@@ -846,21 +858,44 @@ fn read_fixed_slots(r: &mut Reader<'_>, system: &System, tree: &mut MeshTree) ->
     Some(())
 }
 
-fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, with_fixed: bool) -> Option<()> {
+fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Option<()> {
     if system.sweep.mesh_tree.is_some() {
         return None;
     }
     let path = u32::try_from(r.usize()?).ok()?;
     let cleanup = r.usize()?;
-    // The cleanup cursor may predate edits that removed proxy slots.
-    let body_count = system.bodies.len() as u64;
-    if cleanup as u64 >= body_count * body_count.saturating_sub(1) / 2 {
+    // Each node has one tag byte. More than half are leaves, with one
+    // body index and six f64 coordinates each. A full binary tree has
+    // exactly 2 * leaf_count - 1 nodes, including in a partial checkpoint.
+    let count = r.count(1 + (4 + 6 * 8) / 2)?;
+    let leaves = count / 2 + 1;
+    let partial = tag == PARTIAL_MESH_TREE_TAG;
+    if count.is_multiple_of(2)
+        || leaves < 3
+        || leaves > system.bodies.len()
+        || partial != (leaves < system.bodies.len())
+    {
         return None;
     }
-    // Each node has one tag byte. More than half are leaves, with one
-    // body index and six f64 coordinates each.
-    let count = r.count(1 + (4 + 6 * 8) / 2)?;
-    if count != system.bodies.len().checked_mul(2)?.checked_sub(1)? {
+    // The cleanup cursor may predate edits that removed proxy slots, but
+    // it cannot point past the pair capacity of the original tree.
+    let n = leaves as u64;
+    if cleanup as u64 >= n * (n - 1) / 2 {
+        return None;
+    }
+    // Dispatch and manifold records are validated subsets of mesh_order.
+    // Child histories are stored separately and need their own prefix check.
+    if partial
+        && (system
+            .sweep
+            .mesh_order
+            .iter()
+            .any(|&(a, b)| a >= leaves || b >= leaves)
+            || system
+                .child_pairs
+                .keys()
+                .any(|&(a, b)| a >= leaves || b >= leaves))
+    {
         return None;
     }
     let mut nodes = Vec::new();
@@ -880,11 +915,15 @@ fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, with_fixed: bool) -> 
     }
     let mut tree = MeshTree::restore(path, nodes)?;
     tree.cleanup = cleanup;
-    if !tree.compatible(&system.bodies) {
+    if partial {
+        if !tree.can_extend(&system.bodies) {
+            return None;
+        }
+    } else if !tree.compatible(&system.bodies) {
         return None;
     }
-    if with_fixed {
-        read_fixed_slots(r, system, &mut tree)?;
+    if tag != MESH_TREE_TAG {
+        read_fixed_slots(r, system, &mut tree, partial)?;
     }
     system.sweep.mesh_tree = Some(tree);
     Some(())
@@ -1558,6 +1597,7 @@ impl System {
             WIDE_MANIFOLD_ORDER_TAG,
             MESH_TREE_TAG,
             FIXED_MESH_TREE_TAG,
+            PARTIAL_MESH_TREE_TAG,
         ]
         .into_iter();
         while !r.done() {
@@ -1836,8 +1876,8 @@ impl System {
                 MANIFOLD_ORDER_TAG | WIDE_MANIFOLD_ORDER_TAG => {
                     read_manifold_order(&mut r, &mut system, tag)?
                 }
-                MESH_TREE_TAG | FIXED_MESH_TREE_TAG => {
-                    read_mesh_tree(&mut r, &mut system, tag == FIXED_MESH_TREE_TAG)?
+                MESH_TREE_TAG | FIXED_MESH_TREE_TAG | PARTIAL_MESH_TREE_TAG => {
+                    read_mesh_tree(&mut r, &mut system, tag)?
                 }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
@@ -3438,6 +3478,81 @@ mod tests {
         tree.cleanup = 5;
         world.sweep.mesh_tree = Some(tree);
         world
+    }
+
+    #[test]
+    fn partial_mesh_tree_roundtrips_pending_appends_with_or_without_fixed_slots() {
+        for fixed in [vec![], vec![(1, 0, 2), (4, 2, 3)]] {
+            let mut world = fixed_proxy_scene();
+            let mut tree = world.sweep.mesh_tree.take().unwrap();
+            tree.fixed_slots = fixed.clone();
+            let old = tree.snapshot();
+            world.add_body(world.body(0).unwrap().clone());
+            world.add_body(world.body(1).unwrap().clone());
+            let base = world.checkpoint().unwrap();
+            world.sweep.mesh_tree = Some(tree);
+            let saved = world.checkpoint().unwrap();
+            assert_eq!(&saved[base.len() - 4..base.len()], b"MT03");
+            let restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            let tree = restored.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(tree.leaf_count(), 4);
+            assert_eq!(restored.bodies.len(), 6);
+            assert_eq!(tree.snapshot(), old);
+            assert_eq!(tree.fixed_slots, fixed);
+            assert_eq!(tree.cleanup, 5);
+        }
+    }
+
+    #[test]
+    fn partial_mesh_tree_rejects_references_to_pending_bodies() {
+        let mut world = fixed_proxy_scene();
+        let tree = world.sweep.mesh_tree.take().unwrap();
+        let full = world.checkpoint().unwrap();
+        let id = world.add_body(world.body(0).unwrap().clone());
+        let prefix = world.checkpoint().unwrap();
+        world.sweep.mesh_tree = Some(tree);
+        let valid = world.checkpoint().unwrap();
+        let record = |base: &[u8], tag: [u8; 4], cleanup: usize, pair: Option<(usize, usize)>| {
+            let mut w = append_to_checkpoint(base);
+            for byte in tag {
+                w.u8(byte).unwrap();
+            }
+            w.usize(9).unwrap();
+            w.usize(cleanup).unwrap();
+            // Copy just the node count and nodes, excluding path, cursor,
+            // and trailing empty fixed-slot count and checksum.
+            for &byte in &valid[prefix.len() + 8..valid.len() - 8] {
+                w.u8(byte).unwrap();
+            }
+            w.usize(usize::from(pair.is_some())).unwrap();
+            if let Some((a, b)) = pair {
+                w.usize(0).unwrap();
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+            }
+            w.finish()
+        };
+        let partial = PARTIAL_MESH_TREE_TAG;
+        assert_eq!(valid, record(&prefix, partial, 5, None));
+        world.sweep.mesh_tree = None;
+        world.sweep.mesh_order.push((1, id));
+        let bad_proxy = world.checkpoint().unwrap();
+        world.sweep.mesh_order.pop();
+        world.body_mut(id).unwrap().mesh = Some(fan_mesh(2));
+        world.child_pairs.entry((1, id)).or_default().single = vec![(0, Default::default())];
+        let bad_history = world.checkpoint().unwrap();
+        for bytes in [
+            record(&full, partial, 5, None),
+            record(&prefix, FIXED_MESH_TREE_TAG, 5, Some((0, 2))),
+            record(&prefix, partial, 6, None),
+            record(&prefix, partial, 5, Some((0, id))),
+            record(&bad_proxy, partial, 5, None),
+            record(&bad_history, partial, 5, None),
+            record(&valid, partial, 5, None),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
     }
 
     #[test]

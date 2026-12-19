@@ -95,6 +95,35 @@ impl MeshTree {
         self.nodes.len() + 1 == 2 * bodies.len() && Self::supports(bodies)
     }
 
+    pub(crate) fn leaf_count(&self) -> usize {
+        self.nodes.len() / 2 + 1
+    }
+
+    pub(crate) fn can_extend(&self, bodies: &[Body]) -> bool {
+        self.leaf_count() < bodies.len() && Self::supports(bodies)
+    }
+
+    // Appended bodies need contiguous leaf IDs. Move only the branches,
+    // preserving topology, fat bounds, optimization path and cleanup cursor.
+    fn grow(&mut self, n: usize) -> Option<()> {
+        let old = self.leaf_count();
+        let extra = n.checked_sub(old)?;
+        if extra == 0 {
+            return Some(());
+        }
+        let shift = |i: usize| if i >= old && i != NONE { i + extra } else { i };
+        self.root = shift(self.root);
+        for node in &mut self.nodes {
+            node.parent = shift(node.parent);
+            node.children = node.children.map(shift);
+        }
+        self.nodes.try_reserve_exact(2 * extra).ok()?;
+        self.nodes.resize(2 * n - 1, Node::leaf(Aabb::default()));
+        self.nodes.copy_within(old..2 * old - 1, n);
+        self.nodes[old..n].fill(Node::leaf(Aabb::default()));
+        Some(())
+    }
+
     fn branch(&self, i: usize) -> bool {
         i > self.nodes.len() / 2
     }
@@ -209,7 +238,8 @@ impl MeshTree {
         for b in bodies {
             budget = budget.checked_sub(b.mesh.as_ref()?.faces().len())?;
         }
-        let prior = prior.filter(|tree| tree.compatible(bodies));
+        let prior = prior.filter(|tree| tree.compatible(bodies) || tree.can_extend(bodies));
+        let existing = prior.map_or(0, Self::leaf_count);
         let mut tree = prior.cloned().unwrap_or_else(|| Self {
             nodes: vec![Node::leaf(Aabb::default()); 2 * n - 1],
             root: 0,
@@ -217,6 +247,7 @@ impl MeshTree {
             cleanup: 0,
             fixed_slots: Vec::new(),
         });
+        tree.grow(n)?;
         order.extend(tree.retained_pairs(bodies, previous));
         let mut fixed_count = order.iter().filter(|pair| bodies[pair.0].fixed).count();
         let mut callbacks = 1;
@@ -225,11 +256,15 @@ impl MeshTree {
         // existing pairs once instead of scanning every slot per mover.
         let mut cached: std::collections::BTreeSet<_> = order.iter().copied().collect();
         let mut changed = false;
-        for (id, b) in bodies.iter().enumerate() {
+        // New proxies are registered before the next collision pass
+        // updates the existing proxies, even if a mover changed pose.
+        for id in (existing..n).chain(0..existing) {
+            let b = &bodies[id];
+            let added = id >= existing;
             let new = Self::bounds(b)?;
             // createProxy queries the tree immediately after insertion.
             // Later leaves can change traversal order even among older pairs.
-            if prior.is_none() {
+            if added {
                 tree.nodes[id].bounds = new;
                 if id > 0 {
                     tree.insert(id, n + id - 1, &mut budget)?;
@@ -248,7 +283,7 @@ impl MeshTree {
             }
             // A fixed body may be repositioned between steps. Query its
             // updated proxy even if earlier movers have already run.
-            if b.fixed && !moved && prior.is_some() {
+            if b.fixed && !moved && !added {
                 continue;
             }
             // Query before updating the next mover. Its reinsertion
@@ -264,7 +299,7 @@ impl MeshTree {
                 if tree.branch(i) {
                     stack.extend(node.children);
                 } else if i != id {
-                    callbacks += usize::from(moved);
+                    callbacks += usize::from(moved || added);
                     if Self::allowed(b, &bodies[i]) {
                         // Moving/fixed keys put the mover first. When both
                         // move, use the same descending IDs as the sweep.
@@ -411,6 +446,30 @@ mod tests {
             body.mesh_sweep_radius = 1. / 32.;
             body
         })
+    }
+
+    #[test]
+    fn appended_mover_keeps_prior_topology_and_fixed_slot() {
+        let mut bodies = triangles([0.; 3]).to_vec();
+        bodies[1].fixed = true;
+        bodies[2].fixed = true;
+        let mut previous = Vec::new();
+        let mut tree = MeshTree::advance(None, &bodies, &[], &mut previous).unwrap();
+        bodies.push(bodies[0].clone());
+        // mesh-proxies.sh appends the fourth triangle after the first
+        // optimization pass. A fresh tree would visit leaf 2 before 0.
+        for (z, expected) in [
+            (0., &[(0, 1), (0, 2), (3, 0), (3, 2), (3, 1)][..]),
+            (2., &[(3, 1), (0, 2), (3, 0), (3, 2)][..]),
+            (0., &[(3, 1), (0, 2), (3, 0), (3, 2), (0, 1)][..]),
+        ] {
+            bodies[0].position = Vec3::Z * z;
+            let mut order = Vec::new();
+            tree = MeshTree::advance(Some(&tree), &bodies, &previous, &mut order).unwrap();
+            assert_eq!(order, expected);
+            assert_eq!(tree.fixed_slots, [(1, 1, 2)]);
+            previous = order;
+        }
     }
 
     #[test]

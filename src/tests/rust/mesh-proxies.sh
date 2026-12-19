@@ -59,40 +59,47 @@ void probe(bool reposition) {
 
 // Keep the same world across queries. The raw cache includes fixed pair
 // (1,2), and incremental cleanup retains (0,2) during the separated step.
-void teleport() {
+void teleport(bool append) {
     using namespace chrono;
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     auto material = std::make_shared<ChContactMaterialNSC>();
-    std::shared_ptr<ChBody> mover;
-    for (int id = 0; id < 3; ++id) {
+    auto add = [&](bool fixed) {
         auto body = std::make_shared<ChBody>();
         auto mesh = std::make_shared<ChTriangleMeshConnected>();
         mesh->AddTriangle({0, 0, 0}, {1, 0, 0}, {0, 1, 0});
-        const bool fixed = id != 0;
         body->SetFixed(fixed);
         body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, fixed, false, 1. / 32));
         body->GetCollisionModel()->SetEnvelope(0);
         body->EnableCollision(true);
         sys.AddBody(body);
-        if (!fixed)
-            mover = body;
-    }
+        return body;
+    };
+    auto mover = add(false);
+    add(true);
+    add(true);
     auto bullet = std::static_pointer_cast<ChCollisionSystemBullet>(sys.GetCollisionSystem());
     auto sample = [&](const char* label, double z) {
         mover->SetPos({0, 0, z});
         sys.ComputeCollisions();
         report(*bullet->GetBulletCollisionWorld()->getBroadphase(), label);
     };
-    sample("coincident", 0);
-    sample("away", 2);
-    sample("returned", 0);
+    sample(append ? "before-append" : "coincident", 0);
+    if (append) {
+        // Chrono binds the initial bodies once. Register the new mover
+        // explicitly so the same broadphase sees its proxy after startup.
+        bullet->BindItem(add(false));
+        sample("appended", 0);
+    }
+    sample(append ? "appended-away" : "away", 2);
+    sample(append ? "appended-returned" : "returned", 0);
 }
 
 int main() {
     probe(false);
     probe(true);
-    teleport();
+    teleport(false);
+    teleport(true);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -isystem "$eigen" \
@@ -105,4 +112,8 @@ reposition 0,2 1,2
 coincident 0,1 1,2 0,2
 away 0,2 1,2
 returned 0,2 1,2 0,1
+before-append 0,1 1,2 0,2
+appended 0,1 1,2 0,2 0,3 2,3 1,3
+appended-away 1,3 1,2 0,2 0,3 2,3
+appended-returned 1,3 1,2 0,2 0,3 2,3 0,1
 EXPECTED
