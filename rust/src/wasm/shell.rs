@@ -804,11 +804,13 @@ rigid_contact_export!(shell_rigid_meshes, Mesh);
 // Report only. The group step advances these shapes with all shells.
 rigid_contact_export!(shell_capsules, Capsule);
 rigid_contact_export!(shell_boxes, Box);
+rigid_contact_export!(shell_cylinders, Cylinder);
 
 enum RigidShape {
     Sphere,
     Capsule,
     Box,
+    Cylinder,
     Mesh,
 }
 
@@ -835,7 +837,7 @@ fn evaluate_rigid(
                         mesh.step_with_spheres_and_self_contact(world, dt, settings)
                     }
                     RigidShape::Sphere => mesh.step_with_spheres(world, dt, settings),
-                    RigidShape::Capsule | RigidShape::Box => return -1,
+                    RigidShape::Capsule | RigidShape::Box | RigidShape::Cylinder => return -1,
                 }
                 .map_or(-1, |count| count as i32)
             })
@@ -849,6 +851,7 @@ fn evaluate_rigid(
                     RigidShape::Sphere => mesh.sphere_contacts(world, dt, settings),
                     RigidShape::Capsule => mesh.capsule_contacts(world, dt, settings),
                     RigidShape::Box => mesh.box_contacts(world, dt, settings),
+                    RigidShape::Cylinder => mesh.cylinder_contacts(world, dt, settings),
                     RigidShape::Mesh => {
                         let Ok(hits) = mesh.rigid_mesh_contacts(world, dt, settings) else {
                             return -1;

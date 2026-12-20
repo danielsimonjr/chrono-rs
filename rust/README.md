@@ -2951,7 +2951,7 @@ returned count. Use `system.step(dt, options, true)` for self-contact.
 
 Use `shell.step_with_rigid_bodies(&mut world, dt, settings, false)` for
 one shell or `Mesh::step_group_with_rigid_bodies` for a group. Both paths
-include spheres, capsules, boxes and triangle meshes. A group also resolves shell pairs
+include spheres, capsules, boxes, cylinders and triangle meshes. A group also resolves shell pairs
 and optional self-contact on each shell. All contact loads use the same
 starting state and each clock advances once.
 
@@ -3059,6 +3059,35 @@ boxes.world.setMaterial(cube, { friction: options.friction });
 boxes.world.setSmcMaterial(cube, options.coefficients);
 const boxHits = boxes.boxContacts(0, dt, options);
 const boxCount = boxes.step(dt, [options], [false]);
+```
+
+#### Cylinder contact on a shell
+
+Use `shell.cylinder_contacts(&world, dt, settings)` to inspect the force
+on each cylinder and its point of application. The mixed step includes
+cylinders automatically. The dimensions are radius and full height along
+local Z. A positive `body.mesh_cylinder_margin` rounds the rim inside
+those dimensions using Bullet-compatible scalar geometry. The default
+zero margin uses a sharp rim and tests each shell face geometrically.
+
+This example reuses the panel and settings above. The cylinder starts
+tilted so its lower rim contacts the panel.
+
+```js
+const drums = await createShellRigidGroup(module, 1);
+panel(drums.shells[0], [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]);
+drums.world.setSmc(options.smc);
+const drum = drums.world.addBody({
+    mass: 1, cylinder: [0.125, 0.25], position: [0, 0, 11 / 64],
+    inertia: [0.025, 0.025, 0.025],
+});
+drums.world.setMeshCylinderMargin(drum, 1 / 128);
+drums.world.setOrientation(drum, [2, 0, 1, 0].map(v => v / Math.sqrt(5)));
+drums.world.setVelocity(drum, [0.25, 0, -0.125]);
+drums.world.setMaterial(drum, { friction: options.friction });
+drums.world.setSmcMaterial(drum, options.coefficients);
+const rimHits = drums.cylinderContacts(0, dt, options);
+const drumCount = drums.step(dt, [options], [false]);
 ```
 
 ### Flexible boundaries

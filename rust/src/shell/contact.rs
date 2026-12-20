@@ -6,7 +6,7 @@ use crate::{
     math::{Frame, Vec3},
     physics::{smc, HertzMaterial, Material, Smc, SmcMaterial, System},
 };
-pub use rigid::{BoxContact, CapsuleContact, RigidMeshContact, SphereContact};
+pub use rigid::{BoxContact, CapsuleContact, CylinderContact, RigidMeshContact, SphereContact};
 
 /// Contact properties of one shell surface. Set a positive
 /// sweep radius in metres before stepping. The default law is Hertz.

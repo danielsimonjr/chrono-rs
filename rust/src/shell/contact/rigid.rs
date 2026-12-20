@@ -24,6 +24,9 @@ pub type CapsuleContact = SphereContact;
 /// Box contacts report the same world-space fields as sphere contacts.
 pub type BoxContact = SphereContact;
 
+/// Cylinder contacts report the same world-space fields as sphere contacts.
+pub type CylinderContact = SphereContact;
+
 /// One shell–rigid mesh contact. Face IDs are local to the shell and
 /// rigid collision mesh respectively. The force acts on the rigid body.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,11 +41,12 @@ pub(super) enum Shapes {
     Meshes,
     Capsules,
     Boxes,
+    Cylinders,
     AllSupported,
 }
 
 impl Mesh {
-    /// Couple this shell to spheres, capsules, boxes and triangle meshes in one world step.
+    /// Couple this shell to spheres, capsules, boxes, cylinders and triangle meshes in one world step.
     /// All shapes use the same initial state and SMC law. The returned
     /// count includes enabled self-contact and excludes rigid-only contacts.
     pub fn step_with_rigid_bodies(
@@ -122,6 +126,18 @@ impl Mesh {
         self.primitive_contacts(world, dt, settings, Shapes::Boxes)
     }
 
+    /// Report penetrating shell–cylinder contacts without stepping. A positive
+    /// mesh cylinder margin selects Bullet's rounded core and scalar witnesses.
+    /// Sharp cylinders use a per-face geometric query.
+    pub fn cylinder_contacts(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<Vec<CylinderContact>, Error> {
+        self.primitive_contacts(world, dt, settings, Shapes::Cylinders)
+    }
+
     fn primitive_contacts(
         &self,
         world: &System,
@@ -198,6 +214,7 @@ impl Mesh {
                 match (shape, primitive) {
                     (Shapes::Capsules | Shapes::AllSupported, Primitive::Capsule(_))
                     | (Shapes::Spheres | Shapes::AllSupported, Primitive::Sphere(_))
+                    | (Shapes::Cylinders | Shapes::AllSupported, Primitive::Cylinder(_))
                     | (Shapes::Boxes | Shapes::AllSupported, Primitive::Cuboid(_)) => {}
                     _ => continue,
                 }
@@ -214,15 +231,18 @@ impl Mesh {
                     }
                     // Zero rounding gives Bullet a zero breaking threshold.
                     // Use geometric witnesses so tiny round-trip errors cannot
-                    // discard a penetrating sharp corner.
+                    // discard a penetrating corner or rim.
                     Primitive::Cuboid(c) if body.mesh_box_margin == 0. => {
                         mesh.indexed_box_contacts(frame, c, sweep)
+                    }
+                    Primitive::Cylinder(c) if body.mesh_cylinder_margin == 0. => {
+                        mesh.indexed_cylinder_contacts(frame, c, sweep)
                     }
                     _ => mesh.scalar_shell_primitive(
                         frame,
                         primitive,
                         sweep,
-                        body.mesh_box_margin,
+                        body.scalar_margin(),
                         budget,
                     ),
                 }

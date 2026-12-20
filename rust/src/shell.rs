@@ -10,8 +10,8 @@ use crate::{
     shell_material::{Layer, Material},
 };
 pub use contact::{
-    BoxContact, CapsuleContact, GroupContact, RigidMeshContact, SelfContact, ShellContact,
-    SphereContact,
+    BoxContact, CapsuleContact, CylinderContact, GroupContact, RigidMeshContact, SelfContact,
+    ShellContact, SphereContact,
 };
 use std::collections::BTreeMap;
 

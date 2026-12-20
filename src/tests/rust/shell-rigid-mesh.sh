@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere && $3 != --capsule && $3 != --horizontal && $3 != --box ]]; then
-    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal|--box]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere && $3 != --capsule && $3 != --horizontal && $3 != --box && $3 != --cylinder ]]; then
+    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal|--box|--cylinder]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -24,6 +24,7 @@ cat > "$out/rigid.cpp" <<'CPP'
 
 #include "chrono/collision/ChCollisionShapeBox.h"
 #include "chrono/collision/ChCollisionShapeCapsule.h"
+#include "chrono/collision/ChCollisionShapeCylinder.h"
 #include "chrono/collision/ChCollisionShapeSphere.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/core/ChRotation.h"
@@ -45,13 +46,14 @@ struct ContactReport : ChContactContainer::ReportContactCallback {
     struct Sample {
         std::shared_ptr<ChBody> body;
         ChVector3d center, speed, omega;
-        ChVector3d point, force;
+        ChVector3d point, force, normal;
+        double gap = 0.;
     };
     std::vector<Sample> samples;
     unsigned int mask = 0;
 
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
-                         double, double, const ChVector3d& local, const ChVector3d&,
+                         double gap, double, const ChVector3d& local, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int) override {
         for (size_t i = 0; i < samples.size(); ++i) {
             auto& sample = samples[i];
@@ -63,6 +65,8 @@ struct ContactReport : ChContactContainer::ReportContactCallback {
                 throw std::runtime_error("Duplicate contact on the same body");
             mask |= 1u << i;
             sample.point = forward ? b : a;
+            sample.normal = forward ? plane.GetAxisX() : -plane.GetAxisX();
+            sample.gap = gap;
             const ChVector3d world = plane * local;
             sample.force = forward ? world : -world;
             return true;
@@ -78,6 +82,7 @@ int main(int argc, char** argv) {
     const bool horizontal = std::string(argv[2]) == "--horizontal";
     const bool capsule = horizontal || std::string(argv[2]) == "--capsule";
     const bool box = std::string(argv[2]) == "--box";
+    const bool cylinder = std::string(argv[2]) == "--cylinder";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
@@ -138,9 +143,11 @@ int main(int argc, char** argv) {
             body->SetRot(QuatFromAngleX(-CH_PI_2));
         if (box)
             body->SetRot(ChQuaternion<>(2., 1., 1., 0.).GetNormalized());
+        if (cylinder)
+            body->SetRot(ChQuaternion<>(2., 0., 1., 0.).GetNormalized());
         body->SetPosDt(velocity);
         body->AddCollisionShape(shape);
-        if (box)
+        if (box || cylinder)
             body->GetCollisionModel()->SetSafeMargin(margin);
         body->EnableCollision(true);
         sys.AddBody(body);
@@ -150,6 +157,10 @@ int main(int argc, char** argv) {
         // Local +X,-Y,-Z corner points down. The rounded shape reaches
         // (5/3)*(1/8 - margin) + margin = 13/64 m below its centre.
         add({0., 0., 13. / 64.}, std::make_shared<ChCollisionShapeBox>(contact, ChVector3d(0.25)));
+    } else if (cylinder) {
+        // With axis (4/5,0,3/5), the rounded lower rim reaches
+        // (7/5)*(1/8 - margin) + margin = 11/64 m below the centre.
+        add({0., 0., 11. / 64.}, std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
     } else if (capsule) {
         // Orient the segment along Y or Z with the lowest point at z=0.
         add({0., 0., horizontal ? 0.125 : 0.25}, std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
@@ -199,8 +210,27 @@ int main(int argc, char** argv) {
                     std::abs(offset.Length() - margin) > 1e-6)
                     throw std::runtime_error("Unexpected rounded box corner");
             }
-            if (step == 0 && (sample.force - ChVector3d(-1.125, 0., 4.125)).Length() > 1e-10)
-                throw std::runtime_error("Unexpected initial force");
+            if (cylinder && report->mask) {
+                const auto local = rotation.RotateBack(sample.point - sample.center);
+                const double radial = std::hypot(local.x(), local.y()) - (0.125 - margin);
+                const double axial = -local.z() - (0.125 - margin);
+                // GJK can interpolate between supports, placing the witness
+                // inside the rounding. It must still be past both core faces.
+                if (radial <= 0 || axial <= 0 || std::hypot(radial, axial) > margin + 1e-6)
+                    throw std::runtime_error("Unexpected cylinder rim witness");
+            }
+            if (step == 0) {
+                // Use the reported depth for the curved rim. The effective
+                // mass is 1/2 kg and the initial slip is below the friction cap.
+                ChVector3d expected(-1.125, 0., 4.125);
+                if (cylinder) {
+                    const double speed = Vdot(velocity, sample.normal);
+                    const auto tangent = velocity - speed * sample.normal;
+                    expected = (-128. * sample.gap - speed) * sample.normal - (4096. * dt + 0.5) * tangent;
+                }
+                if (!report->mask || (sample.force - expected).Length() > 1e-10)
+                    throw std::runtime_error("Unexpected initial force");
+            }
             if ((dv - sample.force * dt).Length() > 1e-10 ||
                 (dw * inertia - torque * dt).Length() > 1e-10)
                 throw std::runtime_error("Unexpected contact impulse");
@@ -224,7 +254,7 @@ int main(int argc, char** argv) {
         }
         // A horizontal capsule can move its witness between the centre
         // and either end. Use the pre-step rigid witness for torque checks.
-        if (horizontal || box)
+        if (horizontal || box || cylinder)
             write(report->mask ? report->samples.front().point : VNULL);
         // Geometric contacts can remain after the force is clipped to zero.
         if (with_sphere)
