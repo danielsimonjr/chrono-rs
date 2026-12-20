@@ -194,3 +194,71 @@ fn inconsistent_contact_laws_and_clocks_do_not_advance() {
         unchanged(&mesh, &prior, &world, &checkpoint);
     }
 }
+
+#[test]
+fn sliding_over_a_shared_edge_preserves_both_face_contacts() {
+    let (_, mut world, settings) = scene();
+    let mut mesh = Mesh::default();
+    mesh.set_bending_model(chrono_rs::shell::BendingModel::Chrono);
+    let [a, b, c, d] = [
+        -Vec3::X - Vec3::Y,
+        Vec3::X - Vec3::Y,
+        Vec3::Y - Vec3::X,
+        Vec3::X + Vec3::Y,
+    ]
+    .map(|p| mesh.add_node(p, false).unwrap());
+    for ids in [[a, b, c], [b, d, c]] {
+        mesh.add_triangle(ids, Material::isotropic(1000., 0.).unwrap(), 60., 0.1)
+            .unwrap();
+    }
+    let csv = include_str!("shell-seam.csv");
+    assert_eq!(csv.lines().count(), 256);
+    let mut total = 0;
+    let mut unloaded = 0;
+    for (step, line) in csv.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        assert_eq!(row.len(), 42);
+        assert_eq!(row[0], step as f64);
+        let hits = mesh.sphere_contacts(&world, DT, settings).unwrap();
+        assert_eq!(hits.len() as f64, row[1], "step {step}");
+        let mut forces = [Vec3::ZERO; 2];
+        let mut mask = 0u8;
+        for hit in &hits {
+            assert_eq!(hit.body, 0);
+            assert_eq!(mask & (1 << hit.face), 0);
+            mask |= 1 << hit.face;
+            forces[hit.face] = hit.force;
+            unloaded += usize::from(hit.force == Vec3::ZERO);
+        }
+        assert_eq!(mask as f64, row[41], "step {step}");
+        assert_eq!(
+            mesh.step_with_spheres(&mut world, DT, settings).unwrap(),
+            hits.len()
+        );
+        total += hits.len();
+        let mut column = 2;
+        let mut compare = |v: Vec3, tol: f64| {
+            for x in [v.x, v.y, v.z] {
+                assert!(
+                    (x - row[column]).abs() <= tol,
+                    "step {step}, column {column}, {x} vs {}",
+                    row[column]
+                );
+                column += 1;
+            }
+        };
+        for i in 0..4 {
+            let node = mesh.node(i).unwrap();
+            compare(node.position, 1e-8);
+            compare(node.velocity, 1e-7);
+        }
+        let body = world.body(0).unwrap();
+        compare(body.position, 1e-8);
+        compare(body.velocity, 1e-7);
+        compare(body.angular_velocity, 2e-7);
+        for force in forces {
+            compare(force, 1e-5);
+        }
+    }
+    assert_eq!((total, unloaded), (231, 16));
+}

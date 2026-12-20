@@ -260,8 +260,15 @@ across a free BST triangle and spins up under friction. The native and Wasm
 tests replay 256 steps of 1/1024 s, checking one contact for the first 168
 steps and none for the remaining 88. Absolute tolerances per component are
 1e-8 m for positions, 1e-7 m/s for velocities and 1e-7 rad/s for sphere spin.
-This covers a direct Hooke law and one face. Multi-face transitions and
-other rigid shapes still need reference trajectories.
+This covers a direct Hooke law and one face. Other rigid shapes still need reference trajectories.
+
+For the two-face case, append `--seam` to the generator command and compare
+with `rust/tests/shell-seam.csv`. Both faces report a contact at the same
+initial witness. Steps 0–114 have two contacts, step 115 retains only face 1,
+and steps 116–255 have none. The 231 contacts include 16 with zero force.
+The last seven fields record each face's force on the sphere in world
+coordinates and a bit mask of contacting faces. Tests use the same position
+and velocity tolerances, 2e-7 rad/s for spin and 1e-5 N per force component.
 
 ### Shell collision families
 
