@@ -9,6 +9,9 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+mod multiple;
+pub use multiple::RigidTriangleHistory;
+
 /// The body frame is at the center of mass and aligned with the principal axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RigidTriangle {
@@ -171,6 +174,7 @@ impl Target for ConstraintPair {
 }
 
 struct Pair {
+    body_index: usize,
     hit: RigidContact,
     frame: Frame,
     friction: f64,
@@ -186,6 +190,7 @@ impl Target for Pair {
         let [x, y, z] = weights;
         Ok(Some(Hit {
             participants: Participants::Rigid {
+                body_index: self.body_index,
                 witnesses: [h.point_a, h.point_b],
                 face: [(a, x), (b, y), (c, z)],
                 arm: self
@@ -216,6 +221,20 @@ fn increment(v: Vec3) -> Quat {
         (1., 0.5)
     };
     Quat::new(w, v.x * k, v.y * k, v.z * k)
+}
+
+fn validate_surface(radii: [f64; 2], envelopes: [f64; 2], friction: f64) -> Result<(), Error> {
+    if radii
+        .iter()
+        .chain(&envelopes)
+        .any(|&r| r < 0. || !(r as f32).is_finite())
+        || radii[0] + radii[1] <= 0.
+        || !friction.is_finite()
+        || friction < 0.
+    {
+        return Err(Error::InvalidProjection);
+    }
+    Ok(())
 }
 
 impl Motion {
@@ -503,16 +522,7 @@ impl Mesh {
             angular_velocity: body.angular_velocity,
         };
         next.validate()?;
-        if radii
-            .iter()
-            .chain(&envelopes)
-            .any(|&r| r < 0. || !(r as f32).is_finite())
-            || radii[0] + radii[1] <= 0.
-            || !friction.is_finite()
-            || friction < 0.
-        {
-            return Err(Error::InvalidProjection);
-        }
+        validate_surface(radii, envelopes, friction)?;
         let cached = history
             .as_deref()
             .and_then(|h| h.rigid.as_ref())
@@ -560,6 +570,7 @@ impl Mesh {
         for (pair, hit) in children.ordered_contacts(hits, internal) {
             match pair {
                 SurfacePair::Rigid(rigid_face, id) => pairs.push(ConstraintPair::Rigid(Pair {
+                    body_index: 0,
                     frame,
                     friction,
                     restitution,
@@ -605,7 +616,7 @@ impl Mesh {
             &[],
             (&pairs, NO_EDGES),
             settings,
-            Some(&mut next),
+            std::slice::from_mut(&mut next),
         )?;
         if let Some(h) = history {
             h.rigid = Some(rigid);
