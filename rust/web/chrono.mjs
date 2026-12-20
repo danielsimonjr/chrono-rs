@@ -1321,6 +1321,12 @@ function barState(data) {
 function meshApi(wasm, gravity) {
     let nodes, bars, solids;
     const explicitMethods = ["euler", "heun", "rk4", "explicit"];
+    function faceIds(face) {
+        check((Array.isArray(face) || ArrayBuffer.isView(face)) && face.length === 3);
+        const a = index(face[0], nodes), b = index(face[1], nodes), c = index(face[2], nodes);
+        check(a !== b && b !== c && a !== c);
+        return [a, b, c];
+    }
     function project(dt, links, contacts, options, kind) {
         check(Number.isFinite(dt) && dt > 0);
         check(Array.isArray(links) && Array.isArray(contacts));
@@ -1369,10 +1375,9 @@ function meshApi(wasm, gravity) {
             if (kind === "faces") {
                 const { face, radius, ...extra } = geometry;
                 check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
-                check((Array.isArray(face) || ArrayBuffer.isView(face)) && face.length === 3);
-                const a = index(face[0], nodes), b = index(face[1], nodes), c = index(face[2], nodes);
-                check(new Set([node, a, b, c]).size === 4);
-                records.set([a, b, c, radius, friction], start + 1);
+                const ids = faceIds(face);
+                check(!ids.includes(node));
+                records.set([...ids, radius, friction], start + 1);
                 continue;
             }
             if (kind === "triangles") {
@@ -1458,6 +1463,28 @@ function meshApi(wasm, gravity) {
         },
         stepProjectedTriangles(dt, links, triangles, options = {}) {
             return project(dt, links, triangles, options, "triangles");
+        },
+        // Query the current mesh without stepping. Each hit is an independent
+        // record ready for stepProjectedFaces.
+        nodeFaceContacts(nodeIds, faces, radius, friction) {
+            check(typeof wasm.mesh_node_face_contacts === "function");
+            check((Array.isArray(nodeIds) || ArrayBuffer.isView(nodeIds)) && Array.isArray(faces));
+            check(Number.isFinite(radius) && radius > 0 && Number.isFinite(friction) && friction >= 0);
+            const n = nodeIds.length, m = faces.length;
+            check(n <= 100000 && m <= 100000 && n * m <= 10000000);
+            const ids = new Float64Array(n + 3 * m);
+            for (let i = 0; i < n; i++) ids[i] = index(nodeIds[i], nodes);
+            for (let i = 0; i < m; i++) ids.set(faceIds(faces[i]), n + 3 * i);
+            writeVectors(wasm, wasm.mesh_values, ids);
+            const size = wasm.mesh_node_face_contacts(n, m, radius, friction);
+            check(size >= 0 && size % 6 === 0 && size / 6 <= 33333);
+            if (!size) return [];
+            const data = geometryResult(wasm, size);
+            return Array.from({ length: size / 6 }, (_, i) => {
+                const j = 6 * i;
+                return { node: data[j], face: [data[j + 1], data[j + 2], data[j + 3]],
+                    radius: data[j + 4], friction: data[j + 5] };
+            });
         },
         stepProjectedFaces(dt, links, faces, options = {}) {
             return project(dt, links, faces, options, "faces");

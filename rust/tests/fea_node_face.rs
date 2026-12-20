@@ -52,6 +52,15 @@ fn step(mesh: &mut Mesh, faces: &[NodeFace]) -> Result<Vec<Vec3>, Error> {
 
 #[test]
 fn moving_face_and_nodal_impulses_match_chrono() {
+    replay_chrono(false);
+}
+
+#[test]
+fn selected_contacts_reproduce_chrono_activation_and_trajectory() {
+    replay_chrono(true);
+}
+
+fn replay_chrono(select: bool) {
     let mut rows = include_str!("fea-node-face.csv").lines();
     for mu in [0., 0.5] {
         let mut mesh = bars(Vec3::Z * RADIUS, [false; 3]);
@@ -83,10 +92,21 @@ fn moving_face_and_nodal_impulses_match_chrono() {
             let gap = (p - a).dot(normal) - RADIUS;
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let forces = step(&mut mesh, &[contact(mu)]).unwrap();
-            assert_eq!(forces.len(), 1);
+            let touching = index <= 33 && !(mu == 0. && index == 26);
+            assert_eq!(row[27], f64::from(touching));
+            let faces = if select {
+                let hits = mesh
+                    .node_face_contacts(&[0], &[[1, 2, 3]], RADIUS, mu)
+                    .unwrap();
+                assert_eq!(hits.as_slice(), touching.then_some(contact(mu)).as_slice());
+                hits
+            } else {
+                vec![contact(mu)]
+            };
+            let forces = step(&mut mesh, &faces).unwrap();
+            assert_eq!(forces.len(), faces.len());
             assert_eq!(mesh.time(), row[2]);
-            let force = forces[0];
+            let force = forces.first().copied().unwrap_or(Vec3::ZERO);
             let compare = |column: usize, v: Vec3, tolerance: f64| {
                 for (i, component) in [v.x, v.y, v.z].into_iter().enumerate() {
                     let expected = row[column + i];
@@ -98,8 +118,6 @@ fn moving_face_and_nodal_impulses_match_chrono() {
                 }
             };
             compare(28, force, 1e-12);
-            let touching = index <= 33 && !(mu == 0. && index == 26);
-            assert_eq!(row[27], f64::from(touching));
             assert_eq!(force != Vec3::ZERO, touching && index < 33);
             if touching {
                 assert!(gap <= 1e-14);
@@ -130,6 +148,139 @@ fn moving_face_and_nodal_impulses_match_chrono() {
         }
     }
     assert!(rows.next().is_none());
+}
+
+#[test]
+fn selection_preserves_probe_then_face_order_and_skips_incident_faces() {
+    let mut mesh = bars(-Vec3::Z * 0.5, [false; 3]);
+    let other = mesh.add_node(Vec3::new(0.25, 0., -0.5), false).unwrap();
+    let probes = [other, 0];
+    let faces = [[5, 6, 7], [1, 2, 3]];
+    let before = mesh.clone();
+    let query = |nodes: &[usize], triangles: &[[usize; 3]]| {
+        mesh.node_face_contacts(nodes, triangles, 0.5, 0.375)
+            .unwrap()
+    };
+    let hits = query(&probes, &faces);
+    let expected = probes.map(|node| {
+        faces.map(|face| NodeFace {
+            node,
+            face,
+            radius: 0.5,
+            friction: 0.375,
+        })
+    });
+    assert_eq!(hits, expected.as_flattened());
+    assert!(query(&[], &faces).is_empty());
+    assert!(query(&probes, &[]).is_empty());
+    assert_eq!(query(&[0], &[[0, 1, 2], faces[0]]), [expected[1][0]]);
+    unchanged(&mesh, &before);
+}
+
+#[test]
+fn search_retains_exact_tangency_at_both_ends_of_the_face_bounds() {
+    let mut mesh = bars(Vec3::Z * RADIUS, [false; 3]);
+    let limit = 1. + RADIUS;
+    let [right, beyond, before, left] = [limit, limit.next_up(), -limit.next_up(), -limit]
+        .map(|x| mesh.add_node(Vec3::new(x, -1., 0.), false).unwrap());
+    let hits = mesh
+        .node_face_contacts(&[right, beyond, before, left], &[[1, 2, 3]], RADIUS, 0.)
+        .unwrap();
+    assert_eq!(
+        hits,
+        [right, left].map(|node| NodeFace {
+            node,
+            ..contact(0.)
+        })
+    );
+}
+
+const UPPER: [usize; 3] = [1, 2, 3];
+const LOWER: [usize; 3] = [2, 1, 8];
+
+fn seam(tip: Vec3) -> Mesh {
+    let mut mesh = bars(tip, [false; 3]);
+    mesh.add_node(Vec3::new(0., -3., 0.), true).unwrap();
+    mesh
+}
+
+#[test]
+fn touching_shared_edge_has_one_owner_and_one_distributed_reaction() {
+    for [first, second] in [[UPPER, LOWER], [LOWER, UPPER]] {
+        let mut mesh = seam(Vec3::new(0., -1., RADIUS));
+        mesh.set_load(0, -Vec3::Z * 8.).unwrap();
+        let hits = mesh
+            .node_face_contacts(&[0], &[first, second], RADIUS, 0.)
+            .unwrap();
+        assert_eq!(
+            hits,
+            [NodeFace {
+                face: first,
+                ..contact(0.)
+            }]
+        );
+        let forces = step(&mut mesh, &hits).unwrap();
+        assert_eq!(forces.len(), 1);
+        assert!((forces[0] - Vec3::Z * (16. / 3.)).norm() < 1e-13);
+        for id in [1, 2] {
+            let node = mesh.node(id).unwrap();
+            assert!((node.velocity * node.mass + forces[0] * (DT / 2.)).norm() < 1e-13);
+        }
+        assert_eq!(mesh.node(3).unwrap().velocity, Vec3::ZERO);
+    }
+}
+
+#[test]
+fn selection_keeps_shared_features_only_when_all_incident_faces_agree() {
+    let half = RADIUS / 2.;
+    for faces in [[UPPER, LOWER], [LOWER, UPPER]] {
+        for (tip, owner) in [
+            // The two triangles agree on their leftmost vertex.
+            (Vec3::new(-1., -1., RADIUS), faces[0]),
+            // The upper triangle now finds a closer point on its outer edge.
+            (Vec3::new(-1., -1. + half, half), UPPER),
+            // Both lie within the radius, but one has an interior projection.
+            (Vec3::new(0., -1. + half, half), UPPER),
+            (Vec3::new(0., -1. - half, half), LOWER),
+        ] {
+            let mesh = seam(tip);
+            // Two additional incident faces contain the probe and cannot vote.
+            let all = [faces[0], [0, 1, 3], [0, 1, 8], faces[1]];
+            let hits = mesh.node_face_contacts(&[0], &all, RADIUS, 0.5).unwrap();
+            assert_eq!(
+                hits,
+                [NodeFace {
+                    face: owner,
+                    ..contact(0.5)
+                }],
+                "tip {tip:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn selection_rejects_invalid_probes_surfaces_and_materials() {
+    let mesh = bars(Vec3::Z * RADIUS, [false; 3]);
+    let invalid = Err(Error::InvalidProjection);
+    let query =
+        |nodes: &[usize], faces: &[[usize; 3]]| mesh.node_face_contacts(nodes, faces, RADIUS, 0.5);
+    assert_eq!(query(&[0, 8], &[UPPER]), Err(Error::InvalidNode));
+    assert_eq!(query(&[0], &[[1, 2, 8]]), Err(Error::InvalidNode));
+    assert_eq!(query(&[0, 0], &[UPPER]), invalid);
+    assert_eq!(query(&[4], &[UPPER]), invalid);
+    for bad in [UPPER, [2, 3, 1], [3, 2, 1], [1, 1, 3]] {
+        assert_eq!(query(&[0], &[UPPER, bad]), invalid);
+    }
+    for radius in [0., -1., f64::NAN, f64::INFINITY] {
+        assert_eq!(mesh.node_face_contacts(&[0], &[UPPER], radius, 0.), invalid);
+    }
+    for friction in [-1., f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            mesh.node_face_contacts(&[0], &[UPPER], RADIUS, friction),
+            invalid
+        );
+    }
 }
 
 fn unchanged(mesh: &Mesh, before: &Mesh) {
@@ -245,4 +396,48 @@ fn invalid_face_rejects_the_whole_step() {
     for friction in [-1., f64::NAN, f64::INFINITY] {
         reject(NodeFace { friction, ..good }, Error::InvalidProjection);
     }
+}
+
+#[test]
+fn sweep_matches_independent_queries_across_each_axis() {
+    for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+        let mut mesh = Mesh::default();
+        let mut faces = Vec::new();
+        let mut probes = Vec::new();
+        for i in 0..25 {
+            let center = axis * (4. * ((i * 13) % 25) as f64);
+            faces.push(
+                [-Vec3::X - Vec3::Y, Vec3::X - Vec3::Y, Vec3::Y]
+                    .map(|offset| mesh.add_node(center + offset, true).unwrap()),
+            );
+            for height in [RADIUS, RADIUS * 2., -RADIUS] {
+                probes.push(mesh.add_node(center + Vec3::Z * height, false).unwrap());
+            }
+        }
+        probes.reverse();
+        let all = mesh
+            .node_face_contacts(&probes, &faces, RADIUS, 0.)
+            .unwrap();
+        let mut expected = Vec::new();
+        for &probe in &probes {
+            for &face in &faces {
+                expected.extend(
+                    mesh.node_face_contacts(&[probe], &[face], RADIUS, 0.)
+                        .unwrap(),
+                );
+            }
+        }
+        assert_eq!(all.len(), 50);
+        assert_eq!(all, expected);
+    }
+}
+
+#[test]
+fn incident_probe_faces_do_not_veto_a_shared_edge() {
+    let mesh = seam(Vec3::new(0., -1., RADIUS));
+    let pairs = mesh
+        .node_face_contacts(&[0], &[[0, 1, 2], LOWER, UPPER], RADIUS, 0.)
+        .unwrap();
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(pairs[0].face, LOWER);
 }

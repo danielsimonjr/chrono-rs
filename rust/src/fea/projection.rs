@@ -1,4 +1,5 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
+mod selection;
 use super::{Error, ExplicitMethod, Mesh, Vec3};
 use crate::geometry::{triangle_projection, TriangleProjection};
 use crate::solver::{ChronoPsor, Constraint, SolveError};
@@ -136,12 +137,18 @@ impl Target for PlaneContact {
 
 impl Target for NodeTriangle {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
-        Ok(self.query(mesh)?.map(|(hit, _)| hit))
+        Ok(self.query(mesh)?.map(|w| w.hit))
     }
 }
 
+struct Witness {
+    hit: Hit,
+    point: Vec3,
+    feature: Option<[usize; 2]>,
+}
+
 impl NodeTriangle {
-    fn query(&self, mesh: &Mesh) -> Result<Option<(Hit, Vec3)>, Error> {
+    fn query(&self, mesh: &Mesh) -> Result<Option<Witness>, Error> {
         let node = mesh.node(self.node).ok_or(Error::InvalidNode)?;
         let [a, b, c] = self.vertices;
         let cross = (b - a).cross(c - a);
@@ -159,16 +166,18 @@ impl NodeTriangle {
         let face = super::direction(cross, length);
         let projection =
             triangle_projection(&self.vertices, node.position, face).ok_or(Error::NonFinite)?;
-        let (distance, normal, delta) = match projection {
-            TriangleProjection::Face(h) => (h.abs(), if h < 0. { -face } else { face }, face * h),
-            TriangleProjection::Boundary(delta) => {
+        let (distance, normal, delta, feature) = match projection {
+            TriangleProjection::Face(h) => {
+                (h.abs(), if h < 0. { -face } else { face }, face * h, None)
+            }
+            TriangleProjection::Boundary(key, delta) => {
                 let d = super::chrono_length(delta);
                 let normal = if d == 0. {
                     face
                 } else {
                     super::direction(delta, d)
                 };
-                (d, normal, delta)
+                (d, normal, delta, Some(key))
             }
         };
         if !distance.is_finite() {
@@ -177,8 +186,8 @@ impl NodeTriangle {
         if distance > self.radius {
             return Ok(None);
         }
-        Ok(Some((
-            Hit {
+        Ok(Some(Witness {
+            hit: Hit {
                 support: None,
                 node: self.node,
                 axes: crate::math::contact_axes(normal),
@@ -188,8 +197,9 @@ impl NodeTriangle {
                 restitution: 0.,
                 bounce_threshold: 0.,
             },
-            node.position - delta,
-        )))
+            point: node.position - delta,
+            feature,
+        }))
     }
 }
 
@@ -216,7 +226,12 @@ impl Target for NodeFace {
             radius: self.radius,
             friction: self.friction,
         };
-        let Some((mut hit, witness)) = triangle.query(mesh)? else {
+        let Some(Witness {
+            mut hit,
+            point: witness,
+            ..
+        }) = triangle.query(mesh)?
+        else {
             return Ok(None);
         };
         // ChContactTriangleXYZ projects the collision witness onto the

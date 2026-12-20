@@ -2577,8 +2577,11 @@ Each row gives friction, step, time, XYZ position and velocity of each
 free node in order, contact count and XYZ reaction on the tip. Without
 friction the contact is present on steps 1–25 and 27–33. With friction
 0.5 the contact persists through step 33. Both unload on step 33.
-The C++ generator checks all four nodal impulses. Deforming edge and
-vertex trajectories and automatic candidate generation remain open.
+The C++ generator checks all four nodal impulses. Rust and Wasm replay
+both traces with explicit pairs and automatic selection. Analytical
+checks cover shared edge and vertex ownership, face order and duplicate
+rejection. The selection policy follows the connected Rust sphere query.
+Independent C++ trajectories across deforming seams remain open.
 
 ### Sequential projected SOR in a spinning mesh stack
 

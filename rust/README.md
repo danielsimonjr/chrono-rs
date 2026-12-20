@@ -2041,7 +2041,28 @@ lists link reactions followed by forces on the spherical nodes.
 
 Use a positive radius and a nondegenerate triangle. Faces with twice
 their area below 10⁻¹⁰ m² are rejected. Contacts are two-sided, with
-zero restitution. Neighboring faces are evaluated independently.
+zero restitution. Explicit pairs are evaluated independently.
+
+To select contacts automatically, supply the probing node IDs and the
+triangle connectivity. Repeat the query before each step as the mesh
+moves. The query leaves the mesh and its clock unchanged.
+
+```js
+const hits = mesh.nodeFaceContacts([0], [[1, 2, 3], [2, 1, 4]], 1 / 8, 0.5);
+const forces = mesh.stepProjectedFaces(1 / 128, [], hits);
+```
+
+Rust exposes `Mesh::node_face_contacts(&nodes, &faces, radius, friction)`.
+Both APIs return touching or overlapping pairs in the supplied node order,
+then face order. Each probe must be free and unique. Faces must be unique
+even under reversed winding. A probe skips faces that contain its own ID.
+
+A shared edge or vertex produces one pair when all eligible incident faces
+select it. The first face in input order owns that pair. If a neighboring
+face selects a closer feature, the query drops the redundant boundary
+contact. Connectivity uses node IDs, so coincident but separately indexed
+corners stay independent. Wasm accepts up to 100,000 probes and 100,000
+faces, at most 10 million combinations and 33,333 returned pairs.
 
 ### Solids, heat transfer and beams
 
