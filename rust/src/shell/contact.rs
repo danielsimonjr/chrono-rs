@@ -1,10 +1,12 @@
 //! Frictional smooth contact within a shell or between two shells.
+mod sphere;
 use super::{Error, Mesh};
 use crate::{
     geometry::{CollisionMesh, Contact},
     math::{Frame, Vec3},
     physics::{smc, HertzMaterial, Material, Smc, SmcMaterial},
 };
+pub use sphere::SphereContact;
 
 /// Contact properties of one shell surface. Set a positive
 /// sweep radius in metres before stepping. The default law is Hertz.

@@ -68,6 +68,12 @@ pub(super) fn projection(
     None
 }
 
+enum SphereQuery<'a> {
+    Connected,
+    Bullet(f64),
+    Indexed(&'a mut Vec<(usize, Contact)>),
+}
+
 impl CollisionMesh {
     /// Strict sphere penetrations in face order. Each witness is locally
     /// closest on the connected surface. If the center lies exactly on the
@@ -87,7 +93,47 @@ impl CollisionMesh {
         margin: f64,
         breaking_threshold: Option<f64>,
     ) -> Option<Vec<Contact>> {
+        let query = breaking_threshold.map_or(SphereQuery::Connected, SphereQuery::Bullet);
+        self.sphere_hits(frame, center, radius, sweep, margin, query)
+    }
+
+    /// World-space shell contacts retain one witness per penetrating face,
+    /// even if neighboring faces project to the same edge or vertex.
+    pub(crate) fn indexed_sphere_contacts(
+        &self,
+        center: Vec3,
+        radius: f64,
+        sweep: f64,
+    ) -> Option<Vec<(usize, Contact)>> {
+        if sweep < 0. {
+            return None;
+        }
+        let mut hits = Vec::new();
+        self.sphere_hits(
+            Frame::IDENTITY,
+            center,
+            radius,
+            sweep,
+            0.,
+            SphereQuery::Indexed(&mut hits),
+        )?;
+        Some(hits)
+    }
+
+    fn sphere_hits(
+        &self,
+        frame: Frame,
+        center: Vec3,
+        radius: f64,
+        sweep: f64,
+        margin: f64,
+        mut query: SphereQuery<'_>,
+    ) -> Option<Vec<Contact>> {
         let limit = radius + sweep + margin;
+        let breaking_threshold = match query {
+            SphereQuery::Bullet(extra) => Some(extra),
+            _ => None,
+        };
         let bullet = breaking_threshold.is_some();
         // Only the narrow phase gets the extra breaking distance. Axial
         // separation beyond the child bounds must still reject the pair.
@@ -108,7 +154,7 @@ impl CollisionMesh {
         let mut contacts = Vec::new();
         let mut shared = BTreeMap::new();
         let mut interiors = BTreeSet::new();
-        for &face in self.faces() {
+        for (id, &face) in self.faces().iter().enumerate() {
             let [a, b, c] = face.map(|i| vertices[i]);
             let outside = |x: f64, y: f64, z: f64, t: f64| {
                 outside_bounds(x.min(y).min(z) - t) || outside_bounds(t - x.max(y).max(z))
@@ -139,7 +185,7 @@ impl CollisionMesh {
             if outside_band(distance) {
                 continue;
             }
-            if !bullet {
+            if matches!(query, SphereQuery::Connected) {
                 if let Some(feature) = key {
                     let (_, votes, _) =
                         shared
@@ -174,13 +220,24 @@ impl CollisionMesh {
             if !normal.is_finite() || !point_a.is_finite() || !point_b.is_finite() {
                 return None;
             }
-            contacts.push(Contact {
+            let contact = Contact {
                 normal,
                 point_a,
                 point_b,
                 depth: distance - radius - sweep,
-                effective_radius: if bullet { 0.1 } else { radius },
-            });
+                effective_radius: if matches!(query, SphereQuery::Connected) {
+                    radius
+                } else {
+                    0.1
+                },
+            };
+            if let SphereQuery::Indexed(hits) = &mut query {
+                if contact.depth < 0. {
+                    hits.push((id, contact));
+                }
+            } else {
+                contacts.push(contact);
+            }
         }
         if shared.is_empty() {
             return Some(contacts);
@@ -232,6 +289,31 @@ mod tests {
         assert!((c.point_b - center + normal * radius).norm() < 1e-12);
         assert!(c.depth < 0. && (c.depth + radius - (center - point).norm()).abs() < 1e-12);
         assert!((c.point_b - c.point_a - c.normal * c.depth).norm() < 1e-12);
+    }
+
+    #[test]
+    fn indexed_swept_sphere_preserves_each_seam_face() {
+        let m = mesh(
+            vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y, Vec3::Z],
+            vec![[0, 1, 4], [0, 1, 2], [2, 1, 3]],
+        );
+        let center = Vec3::new(0.5, 0.5, 0.1875);
+        let hits = m.indexed_sphere_contacts(center, 0.125, 0.125).unwrap();
+        assert_eq!(hits.len(), 2);
+        for (i, (id, hit)) in hits.iter().enumerate() {
+            assert_eq!(*id, i + 1);
+            check(hit, center, 0.125, Vec3::new(0.5, 0.5, 0.125), Vec3::Z);
+            assert_eq!(hit.effective_radius, 0.1);
+        }
+        for sweep in [0., 0.0625] {
+            assert!(m
+                .indexed_sphere_contacts(center, 0.125, sweep)
+                .unwrap()
+                .is_empty());
+        }
+        for sweep in [-0.1, f64::NAN, f64::INFINITY] {
+            assert!(m.indexed_sphere_contacts(center, 0.125, sweep).is_none());
+        }
     }
 
     #[test]

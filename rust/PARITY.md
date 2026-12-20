@@ -251,6 +251,18 @@ queries with component tolerances of 5e−8 m and 2e−6 N. The simulation
 tests check the impulse on each mesh independently for both mesh orders
 and with a one-sided collision mask.
 
+### Rigid sphere on a swept shell
+
+To replay against the C++ sources from `6854c74`, run
+`bash src/tests/rust/shell-sphere.sh BUILD OUT` using an FEA-enabled build.
+Compare `OUT/cpp.csv` with `rust/tests/shell-sphere.csv`. The sphere slides
+across a free BST triangle and spins up under friction. The native and Wasm
+tests replay 256 steps of 1/1024 s, checking one contact for the first 168
+steps and none for the remaining 88. Absolute tolerances per component are
+1e-8 m for positions, 1e-7 m/s for velocities and 1e-7 rad/s for sphere spin.
+This covers a direct Hooke law and one face. Multi-face transitions and
+other rigid shapes still need reference trajectories.
+
 ### Shell collision families
 
 The filtered group at `d018d8e` uses families 1, 2 and 3. Only the

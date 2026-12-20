@@ -2340,6 +2340,38 @@ function shellSlot(wasm, swap) {
     return slot;
 }
 
+export async function createShellSphereSystem(source, gravity = [0, 0, 0]) {
+    const wasm = await instantiate(source);
+    const world = rigidApi(wasm, gravity, { standalone: true });
+    const shell = shellApi(wasm, gravity);
+    function evaluate(report, dt, options) {
+        check(typeof wasm.shell_spheres === "function" && Number.isFinite(dt) && dt > 0);
+        const { surface, law } = shellSurface(options);
+        writeVectors(wasm, wasm.mesh_values, surface);
+        const count = wasm.shell_spheres(report, dt, ...law);
+        check(count >= 0);
+        return count;
+    }
+    return {
+        world, shell,
+        contacts(dt, options) {
+            const count = evaluate(true, dt, options);
+            if (!count) return [];
+            const data = geometryResult(wasm, 16 * count);
+            const xyz = i => Array.from(data.subarray(i, i + 3));
+            return Array.from({ length: count }, (_, i) => {
+                const k = 16 * i;
+                return {
+                    face: data[k], body: data[k + 1],
+                    pointA: xyz(k + 2), pointB: xyz(k + 5), normal: xyz(k + 8),
+                    depth: data[k + 11], effectiveRadius: data[k + 12], force: xyz(k + 13),
+                };
+            });
+        },
+        step(dt, options) { return evaluate(false, dt, options); },
+    };
+}
+
 export async function createShellGroup(source, count, gravities) {
     const wasm = await instantiate(source);
     check(Number.isSafeInteger(count) && count > 0 && count <= 256 && wasm.shell_group_init?.(count));

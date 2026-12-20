@@ -2813,6 +2813,42 @@ with `mesh.collision_filter()` or `shell.collisionFilter()`.
 Changes apply to the next query or step. Excluded contacts generate
 no automatic loads. Explicit loads and integration still run.
 
+#### Rigid spheres on a deformable shell
+
+Use `Mesh::sphere_contacts` to inspect forces and `Mesh::step_with_spheres`
+to advance both systems. In JavaScript, create the pair in one Wasm instance.
+
+```js
+import { createShellSphereSystem } from "./chrono.mjs";
+
+const dt = 1 / 1024, sweepRadius = 1 / 32, radius = 0.25, inertia = 0.025;
+const options = {
+    sweepRadius, friction: 0.5,
+    smc: { model: "hooke", useMaterialProperties: false },
+    coefficients: { kn: 128, kt: 4096, gn: 2, gt: 1 },
+};
+
+const pair = await createShellSphereSystem(module);
+const { shell, world } = pair;
+const nodes = [[-1,-1,0], [1,-1,0], [0,1,0]].map(p => shell.addNode(p));
+shell.addTriangle(nodes, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
+world.setSmc(options.smc);
+const id = world.addBody({ mass: 1, radius, position: [0, 0, radius] });
+world.setInertia(id, [inertia, inertia, inertia]);
+world.setVelocity(id, [0.25, 0, -0.125]);
+world.setMaterial(id, { friction: options.friction });
+world.setSmcMaterial(id, options.coefficients);
+const hits = pair.contacts(dt, options);
+const count = pair.step(dt, options);
+```
+
+Each hit reports the force on the sphere at `pointB`. The opposite load
+acts on the triangle at `pointA`. The query leaves both clocks unchanged.
+Advance through the pair to keep their clocks synchronized and use the
+same SMC law on both sides. Family masks apply. Other rigid shapes still
+interact within the rigid world. Shell self-contact is excluded from this
+step. A rigid checkpoint saves only the rigid world.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
