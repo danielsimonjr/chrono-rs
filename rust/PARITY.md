@@ -2902,8 +2902,23 @@ steps and 192 contacts, including node motion, ordered witnesses and
 individual reactions. The last six columns give the fixed body's
 world force and torque about the world origin from GetContactForce
 and GetContactTorque. Each torque contribution uses the floor witness.
-This case covers a fixed support at identity pose. It does not verify
-a freely moving rigid body coupled to the projected XYZ solver.
+This case covers a fixed support at identity pose.
+
+### Freely moving rigid triangle against an XYZ surface
+
+The same generator writes `OUT/mobile.csv` for
+`rust/tests/fea-bullet-mobile.csv`. The floor now has mass 8 kg and
+principal moments of 2 kg·m². Each row appends the rigid position,
+quaternion, world linear velocity and local angular velocity.
+`fea_mobile.rs` and `fea_mobile.mjs` replay 128 steps with 175 contacts.
+
+The projected solver includes the body's six velocity components and
+the active nodes in one system. The incoming pose defines the moment
+arms and local angular Jacobian. Chrono reports contact torque about
+the updated center after projection. Both tests check the two moments
+separately. These comparisons exercise a single free rigid triangle,
+zero envelopes and zero restitution. Compound rigid meshes and implicit
+coupled dynamics remain unverified in this solver.
 
 ### Crossing a deforming seam
 

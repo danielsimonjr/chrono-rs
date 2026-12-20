@@ -701,12 +701,44 @@ impl CollisionMesh {
         scalar: bool,
         remaining: &mut usize,
     ) -> Option<Vec<([usize; 2], Contact)>> {
-        self.indexed_with_margin(
+        let mut hits = self.indexed_with_margin(
             other,
             rigid_frame,
             [radius, other_radius],
             scalar.then_some(0.),
             remaining,
+        )?;
+        // Shell callers report the shell first, even when Bullet processed
+        // the rigid triangle first. Only swap after scalar refresh.
+        if scalar && rigid_frame.is_some() {
+            for (ids, hit) in &mut hits {
+                ids.swap(0, 1);
+                std::mem::swap(&mut hit.point_a, &mut hit.point_b);
+                hit.normal = -hit.normal;
+            }
+        }
+        Some(hits)
+    }
+
+    /// One local rigid triangle against world-space ChContactTriangleXYZ
+    /// proxies. Both sweeps and returned witnesses follow rigid-first order.
+    /// With zero envelope the full margin equals the safe margin per shape.
+    pub(crate) fn rigid_xyz_contacts(
+        &self,
+        deformable: &Self,
+        frame: Frame,
+        [rigid, xyz]: [f64; 2],
+    ) -> Option<Vec<([usize; 2], Contact)>> {
+        if self.faces().len() != 1 {
+            return None;
+        }
+        let mut remaining = 1 << 24;
+        deformable.indexed_with_margin(
+            Some(self),
+            Some(frame),
+            [xyz, rigid],
+            Some(f64::from(rigid as f32) + f64::from(xyz as f32)),
+            &mut remaining,
         )
     }
 
@@ -765,6 +797,8 @@ impl CollisionMesh {
         Some(hits)
     }
 
+    // Inputs use self/other order. Results follow collision algorithm
+    // order, with a scalar rigid partner always first.
     fn indexed_with_margin(
         &self,
         other: Option<&Self>,
@@ -801,9 +835,8 @@ impl CollisionMesh {
         } else {
             &first
         };
-        // Chrono processes the rigid mesh first. Bullet reconstructs its
-        // witness from the shell point and gap, so swapping after rounding
-        // is essential to preserve the moment arm on the rigid body.
+        // Bullet reconstructs the rigid witness from the deformable point
+        // and scalar gap. Reversing this calculation changes moment arms.
         let mut pair = if reverse {
             Contacts::new(other_radius, radius)
         } else {
@@ -824,21 +857,18 @@ impl CollisionMesh {
             {
                 return Some(());
             }
-            if reverse {
-                pair.process(&second[j], &first[i], Frame::IDENTITY, budget, &mut local)?;
-                for hit in &mut local {
-                    std::mem::swap(&mut hit.point_a, &mut hit.point_b);
-                    hit.normal = -hit.normal;
-                }
+            let (ids, a, b) = if reverse {
+                ([j, i], &second[j], &first[i])
             } else {
-                pair.process(&first[i], &second[j], Frame::IDENTITY, budget, &mut local)?;
-            }
+                ([i, j], &first[i], &second[j])
+            };
+            pair.process(a, b, Frame::IDENTITY, budget, &mut local)?;
 
             if hits.len() + local.len() > Self::MAX_ELEMENTS {
                 *budget = 0;
                 return None;
             }
-            hits.extend(local.drain(..).map(|hit| ([i, j], hit)));
+            hits.extend(local.drain(..).map(|hit| (ids, hit)));
             Some(())
         })?;
         Some(hits)
@@ -1072,6 +1102,40 @@ mod tests {
             (Vec3::X + Vec3::Z) * 0.5,
             (Vec3::Y + Vec3::Z) * 0.5,
         ])
+    }
+
+    #[test]
+    fn rigid_xyz_preserves_rigid_first_order_and_world_face_ids() {
+        let floor = triangle([
+            Vec3::new(-2., -2., 0.),
+            Vec3::new(2., -2., 0.),
+            Vec3::Y * 2.,
+        ]);
+        let frame = Frame::new(Vec3::X, Quat::new(0.5, 0.5, 0.5, 0.5));
+        // The rotation cycles X -> Y -> Z -> X. Only face 1 is nearby.
+        let p = Vec3::X * (1. + D);
+        let skin = CollisionMesh::from_nodes(
+            vec![
+                Vec3::ZERO,
+                Vec3::Y,
+                Vec3::Z,
+                p,
+                p + Vec3::X + Vec3::Y,
+                p + Vec3::X + Vec3::Z,
+            ],
+            vec![[0, 1, 2], [3, 4, 5]],
+        )
+        .unwrap();
+        let hits = floor.rigid_xyz_contacts(&skin, frame, [D, D / 2.]).unwrap();
+        assert_eq!(hits.len(), 1);
+        let (ids, hit) = hits[0];
+        assert_eq!(ids, [0, 1]);
+        assert_eq!(hit.normal, Vec3::X);
+        assert_eq!(hit.point_a, p);
+        assert_eq!(hit.point_b, p - Vec3::X * (D / 2.));
+        assert_eq!(hit.depth, -D / 2.);
+        assert!(skin.rigid_xyz_contacts(&floor, frame, [D, D]).is_none());
+        assert!(floor.rigid_xyz_contacts(&skin, frame, [D, -D]).is_none());
     }
 
     fn check_pair(a: &CollisionMesh, b: &CollisionMesh) {

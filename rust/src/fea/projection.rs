@@ -1,8 +1,10 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
 mod bullet;
+mod mobile;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use bullet::sum_triangle_reactions;
 pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImpact};
+pub use mobile::{RigidContact, RigidTriangle};
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
 mod selection;
@@ -367,6 +369,11 @@ impl EdgePair {
 }
 
 enum Participants {
+    Rigid {
+        face: [(usize, f64); 3],
+        arm: Vec3,
+        rotation: crate::math::Quat,
+    },
     Triangles {
         nodes: [(usize, f64); 6],
         witnesses: [Vec3; 2],
@@ -731,6 +738,18 @@ impl Mesh {
         edges: &[E],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
+        self.project_coupled(dt, method, links, (targets, edges), settings, None)
+    }
+
+    fn project_coupled<P: Target, E: Target>(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        (targets, edges): (&[P], &[E]),
+        settings: Projection,
+        rigid: Option<&mut RigidTriangle>,
+    ) -> Result<Vec<Vec3>, Error> {
         let limit = settings.max_recovery_speed;
         if !limit.is_finite()
             || limit < 0.
@@ -774,6 +793,10 @@ impl Mesh {
         let mut offsets = vec![None; self.next.len()];
         let mut mass = Vec::new();
         let mut rhs = Vec::new();
+        if let Some(body) = rigid.as_deref() {
+            body.pack(&mut mass, &mut rhs);
+        }
+        let node_start = mass.len();
         for (offset, node) in offsets.iter_mut().zip(&self.next) {
             if !node.fixed {
                 *offset = Some(mass.len());
@@ -808,6 +831,7 @@ impl Mesh {
             let jacobian = |v: Vec3| {
                 let mut row = Vec::with_capacity(match surface.participants {
                     Participants::Node(_) => 3,
+                    Participants::Rigid { .. } => 15,
                     Participants::Triangles { .. } => 18,
                     _ => 12,
                 });
@@ -818,6 +842,24 @@ impl Mesh {
                 };
                 match surface.participants {
                     Participants::Node(id) => add(id, v),
+                    Participants::Rigid {
+                        face,
+                        arm,
+                        rotation,
+                    } => {
+                        for (id, weight) in face {
+                            add(id, v * weight);
+                        }
+                        let torque = arm.cross(rotation.conjugate().rotate(-v));
+                        row.extend([
+                            (0, -v.x),
+                            (1, -v.y),
+                            (2, -v.z),
+                            (3, torque.x),
+                            (4, torque.y),
+                            (5, torque.z),
+                        ]);
+                    }
                     Participants::Triangles { nodes, .. } => {
                         for (id, weight) in nodes {
                             add(id, v * weight);
@@ -844,6 +886,7 @@ impl Mesh {
                 0.
             } else {
                 let relative = match surface.participants {
+                    Participants::Rigid { .. } => return Err(Error::InvalidProjection),
                     Participants::Node(id) => self.next[id].velocity - surface.velocity,
                     Participants::Triangles {
                         nodes,
@@ -898,11 +941,14 @@ impl Mesh {
                 SolveError::InvalidSettings => Error::InvalidProjection,
                 _ => Error::NonFinite,
             })?;
+        if let Some(body) = rigid {
+            body.correct(dt, &solved.velocity[..node_start])?;
+        }
         for (node, v) in self
             .next
             .iter_mut()
             .filter(|n| !n.fixed)
-            .zip(solved.velocity.as_chunks::<3>().0)
+            .zip(solved.velocity[node_start..].as_chunks::<3>().0)
         {
             let corrected = Vec3::new(v[0], v[1], v[2]);
             node.position += (corrected - node.velocity) * dt;

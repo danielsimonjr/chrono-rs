@@ -3,10 +3,10 @@ use super::geometry::{index, DATA};
 use crate::{
     fea::{
         BulletHistory, ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh,
-        NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact,
-        TriangleContact, TriangleImpact,
+        NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, RigidTriangle,
+        SweptEdgeContact, TriangleContact, TriangleImpact,
     },
-    math::Vec3,
+    math::{Quat, Vec3},
     solver::ChronoPsor,
 };
 use std::cell::RefCell;
@@ -553,6 +553,117 @@ pub extern "C" fn mesh_triangle_reactions(count: usize, x: f64, y: f64, z: f64) 
     })
 }
 
+fn projection_settings(
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> Projection {
+    Projection {
+        stabilization,
+        max_recovery_speed,
+        solver: ChronoPsor {
+            max_iterations,
+            omega,
+            sharpness,
+            tolerance,
+            warm_start: false,
+        },
+    }
+}
+
+fn projection_budget(count: usize, max_iterations: usize) -> bool {
+    count <= MAX_PROJECTED_CONTACTS
+        && (1..=100_000).contains(&max_iterations)
+        && 3 * count <= 100_000_000 / max_iterations
+}
+
+/// DATA starts with local vertices, mass, inertia, position, rotation
+/// (wxyz), velocity and local angular velocity. Replace the following face
+/// triples with (face, point A, point B, normal, gap, force on B) records.
+#[no_mangle]
+pub extern "C" fn mesh_step_rigid_triangle(
+    dt: f64,
+    face_count: usize,
+    rigid_radius: f64,
+    mesh_radius: f64,
+    friction: f64,
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> i32 {
+    const BODY_WIDTH: usize = 26;
+    const CONTACT_WIDTH: usize = 16;
+    // Bullet stores at most four witnesses per face pair.
+    let max_hits = face_count.saturating_mul(4);
+    if !projection_budget(max_hits, max_iterations) {
+        return -1;
+    }
+    let settings = projection_settings(
+        stabilization,
+        max_recovery_speed,
+        max_iterations,
+        omega,
+        sharpness,
+        tolerance,
+    );
+    DATA.with_borrow_mut(|data| {
+        let extra = CONTACT_WIDTH * max_hits - 3 * face_count;
+        if data.len() != BODY_WIDTH + 3 * face_count || data.try_reserve_exact(extra).is_err() {
+            return -1;
+        }
+        let xyz = |i: usize| Vec3::new(data[i], data[i + 1], data[i + 2]);
+        let mut body = RigidTriangle {
+            vertices: [xyz(0), xyz(3), xyz(6)],
+            mass: data[9],
+            inertia: xyz(10),
+            position: xyz(13),
+            rotation: Quat::new(data[16], data[17], data[18], data[19]),
+            velocity: xyz(20),
+            angular_velocity: xyz(23),
+        };
+        let mut faces = Vec::with_capacity(face_count);
+        for &[a, b, c] in data[BODY_WIDTH..].as_chunks::<3>().0 {
+            let (Some(a), Some(b), Some(c)) = (index(a), index(b), index(c)) else {
+                return -1;
+            };
+            faces.push([a, b, c]);
+        }
+        let Ok(hits) = MESH.with_borrow_mut(|mesh| {
+            mesh.step_rigid_triangle(
+                dt,
+                &mut body,
+                &faces,
+                [rigid_radius, mesh_radius],
+                friction,
+                settings,
+            )
+        }) else {
+            return -1;
+        };
+        data.truncate(13);
+        let p = body.position;
+        let q = body.rotation;
+        data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        for v in [body.velocity, body.angular_velocity] {
+            data.extend([v.x, v.y, v.z]);
+        }
+        for hit in hits {
+            data.extend(hit.face.map(|id| id as f64));
+            for v in [hit.point_a, hit.point_b, hit.normal] {
+                data.extend([v.x, v.y, v.z]);
+            }
+            data.extend([hit.distance, hit.force.x, hit.force.y, hit.force.z]);
+        }
+        data.len() as i32
+    })
+}
+
 enum ContactKind {
     Plane,
     Surface,
@@ -583,17 +694,9 @@ macro_rules! projection_export {
             sharpness: f64,
             tolerance: f64,
         ) -> i32 {
-            let settings = Projection {
-                stabilization,
-                max_recovery_speed,
-                solver: ChronoPsor {
-                    max_iterations,
-                    omega,
-                    sharpness,
-                    tolerance,
-                    warm_start: false,
-                },
-            };
+            let settings = projection_settings(
+                stabilization, max_recovery_speed, max_iterations, omega, sharpness, tolerance,
+            );
             project(
                 dt,
                 method,
@@ -737,11 +840,7 @@ fn project(
     let count = link_count
         .saturating_add(contact_count)
         .saturating_add(extra_edges);
-    let max_iterations = settings.solver.max_iterations;
-    if count > MAX_PROJECTED_CONTACTS
-        || !(1..=100_000).contains(&max_iterations)
-        || 3 * count > 100_000_000 / max_iterations
-    {
+    if !projection_budget(count, settings.solver.max_iterations) {
         return -1;
     }
     let method = match method {

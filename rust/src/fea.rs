@@ -10,8 +10,8 @@ mod projection;
 pub(crate) use projection::sum_triangle_reactions;
 pub use projection::{
     triangle_reactions, BulletHistory, ContactSettings, EdgeContact, EdgePair, FaceContact,
-    MixedContacts, NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact,
-    SweptMixedContacts, TriangleContact, TriangleImpact,
+    MixedContacts, NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, RigidContact,
+    RigidTriangle, SweptEdgeContact, SweptMixedContacts, TriangleContact, TriangleImpact,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
