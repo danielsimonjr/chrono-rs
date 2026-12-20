@@ -132,6 +132,31 @@ fn freely_falling_bar_and_tetra_translate_without_strain() {
 }
 
 #[test]
+fn tetrahedral_restoring_force_is_recomputed_at_trial_positions() {
+    let mut reference = Mesh::default();
+    for point in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
+        reference.add_node(point, point != Vec3::X).unwrap();
+    }
+    reference.add_tetra([0, 1, 2, 3], 24., 24., 0.).unwrap();
+    reference.set_load(1, Vec3::X * (3. / 16.)).unwrap();
+    // Unit tip mass, volume 1/6 and zero Poisson ratio reduce the axial
+    // equation to u'' = 3/16 - 4u. Evaluate each method once with h = 1/2.
+    for (method, displacement, speed) in [
+        (ExplicitMethod::SemiImplicit, 3. / 64., 3. / 32.),
+        (ExplicitMethod::Euler, 0., 3. / 32.),
+        (ExplicitMethod::Heun, 3. / 128., 3. / 32.),
+        (ExplicitMethod::RungeKutta, 11. / 512., 5. / 64.),
+    ] {
+        let mut mesh = reference.clone();
+        mesh.step_with(0.5, method).unwrap();
+        let tip = mesh.node(1).unwrap();
+        assert!((tip.position - tip.reference - Vec3::X * displacement).norm() < 1e-14);
+        assert!((tip.velocity - Vec3::X * speed).norm() < 1e-14);
+        assert!((mesh.tetra_stress(0).unwrap()[0] - 24. * displacement).abs() < 1e-14);
+    }
+}
+
+#[test]
 fn collapsed_trial_or_final_bar_does_not_advance_the_mesh() {
     let mut reference = Mesh::default();
     reference.add_node(Vec3::ZERO, true).unwrap();
