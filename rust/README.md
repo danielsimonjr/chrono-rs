@@ -2859,6 +2859,47 @@ set separately with `pair.contacts(dt, options)` and
 `pair.shell.selfContacts(dt, options)`. The shell's family mask must permit
 its own family for self-contact.
 
+#### Multiple shells and a shared rigid world
+
+Use `Mesh::step_group_with_spheres(&mut meshes, &mut world, dt, &materials, &flags)`
+to resolve contacts between shells, optional self-contact on each shell and
+contacts with rigid spheres. Each participant advances once. A failed step
+leaves every participant at its previous state.
+
+In JavaScript, the following uses the module, material options, radius,
+inertia and timestep from the sliding sphere example above.
+
+```js
+import { createShellSphereGroup } from "./chrono.mjs";
+
+const group = await createShellSphereGroup(module, 2);
+for (const [i, panel] of group.shells.entries()) {
+    const z = i * 0.5;
+    const ids = [[-1,-1,z], [1,-1,z], [0,1,z]].map(p => panel.addNode(p));
+    if (i) [ids[1], ids[2]] = [ids[2], ids[1]];
+    panel.addTriangle(ids, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
+}
+const { smc, ...surface } = options;
+group.world.setSmc(smc);
+const ball = group.world.addBody({ mass: 1, radius, position: [0, 0, radius] });
+group.world.setInertia(ball, [inertia, inertia, inertia]);
+group.world.setVelocity(ball, [0.25, 0, -0.125]);
+group.world.setMaterial(ball, { friction: options.friction });
+group.world.setSmcMaterial(ball, options.coefficients);
+const materials = [options, surface];
+const flags = [false, false];
+const between = group.contacts(dt, materials, flags);
+const upperHits = group.sphereContacts(1, dt, options);
+const total = group.step(dt, materials, flags);
+```
+
+Only the first group material specifies the shared SMC law. Each
+`sphereContacts` query takes one full material including that law.
+`contacts` reports shell pairs and enabled self-contacts. The step counts
+both kinds of shell contact plus sphere contacts, excluding rigid-only
+contacts. The group shares a limit of 65,536 contacts and a budget of
+2²⁴ candidate tests. Use the group step to keep all clocks synchronized.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.

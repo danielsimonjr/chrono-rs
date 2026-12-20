@@ -422,6 +422,46 @@ pub extern "C" fn shell_group_evaluate(
     ) else {
         return -1;
     };
+    let action = if report {
+        GroupAction::Report
+    } else {
+        GroupAction::Step
+    };
+    evaluate_group(action, dt, smc)
+}
+
+#[no_mangle]
+pub extern "C" fn shell_group_step_with_spheres(
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    evaluate_group(GroupAction::StepWithSpheres, dt, smc)
+}
+
+enum GroupAction {
+    Report,
+    Step,
+    StepWithSpheres,
+}
+
+fn evaluate_group(action: GroupAction, dt: f64, smc: crate::physics::Smc) -> i32 {
     GROUP.with_borrow_mut(|meshes| {
         DATA.with_borrow_mut(|data| {
             if data.len() != meshes.len() * 12 {
@@ -438,8 +478,17 @@ pub extern "C" fn shell_group_evaluate(
                     _ => return -1,
                 });
             }
-            if !report {
-                return Mesh::step_group(meshes, dt, &settings, &flags).map_or(-1, |n| n as i32);
+            match action {
+                GroupAction::Step => {
+                    return Mesh::step_group(meshes, dt, &settings, &flags).map_or(-1, |n| n as i32)
+                }
+                GroupAction::StepWithSpheres => {
+                    return super::WORLD.with_borrow_mut(|world| {
+                        Mesh::step_group_with_spheres(meshes, world, dt, &settings, &flags)
+                            .map_or(-1, |n| n as i32)
+                    })
+                }
+                GroupAction::Report => {}
             }
             let Ok(hits) = Mesh::group_contacts(meshes, dt, &settings, &flags) else {
                 return -1;

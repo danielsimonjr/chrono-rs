@@ -26,6 +26,17 @@ impl Mesh {
         dt: f64,
         settings: SelfContact,
     ) -> Result<Vec<SphereContact>, Error> {
+        let mut remaining = 1 << 24;
+        self.sphere_contacts_with_budget(world, dt, settings, &mut remaining)
+    }
+
+    pub(super) fn sphere_contacts_with_budget(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+        budget: &mut usize,
+    ) -> Result<Vec<SphereContact>, Error> {
         if self.time != world.time() || !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidStep);
         }
@@ -43,7 +54,6 @@ impl Mesh {
             return Ok(contacts);
         }
         let mesh = self.collision_surface()?;
-        let mut budget = 1usize << 24;
         for (id, body) in world.bodies().iter().enumerate() {
             body.validate().map_err(Error::Rigid)?;
             if body.radius == 0.
@@ -54,7 +64,7 @@ impl Mesh {
             {
                 continue;
             }
-            budget = budget
+            *budget = budget
                 .checked_sub(self.triangles.len())
                 .ok_or(Error::ContactLimit)?;
             let center = body.position
@@ -136,14 +146,22 @@ impl Mesh {
             super::append_self_loads(&mut loads, &local);
         }
         let time = self.prepare_step(dt, &[], &loads)?;
-        world
-            .step_with_loads(dt, |bodies| {
-                for hit in &hits {
-                    bodies[hit.body].apply_force_at(hit.force, hit.point_b);
-                }
-            })
-            .map_err(Error::Rigid)?;
+        advance_world(world, dt, &hits)?;
         self.commit_step(time);
         Ok(count)
     }
+}
+
+pub(super) fn advance_world(
+    world: &mut System,
+    dt: f64,
+    hits: &[SphereContact],
+) -> Result<(), Error> {
+    world
+        .step_with_loads(dt, |bodies| {
+            for hit in hits {
+                bodies[hit.body].apply_force_at(hit.force, hit.point_b);
+            }
+        })
+        .map_err(Error::Rigid)
 }

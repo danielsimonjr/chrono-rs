@@ -4,7 +4,7 @@ use super::{Error, Mesh};
 use crate::{
     geometry::{CollisionMesh, Contact},
     math::{Frame, Vec3},
-    physics::{smc, HertzMaterial, Material, Smc, SmcMaterial},
+    physics::{smc, HertzMaterial, Material, Smc, SmcMaterial, System},
 };
 pub use sphere::SphereContact;
 
@@ -331,16 +331,58 @@ impl Mesh {
         settings: &[SelfContact],
         self_contact: &[bool],
     ) -> Result<usize, Error> {
+        Self::advance_group(meshes, None, dt, settings, self_contact)
+    }
+
+    /// Advance a group and one shared rigid world from the same starting state.
+    /// Includes sphere contacts on every shell and the shell contacts selected
+    /// by [Self::step_group]. The count excludes rigid-only contacts. All shells
+    /// must share the world's clock and SMC law. Failure advances no participant.
+    pub fn step_group_with_spheres(
+        meshes: &mut [Self],
+        world: &mut System,
+        dt: f64,
+        settings: &[SelfContact],
+        self_contact: &[bool],
+    ) -> Result<usize, Error> {
+        Self::advance_group(meshes, Some(world), dt, settings, self_contact)
+    }
+
+    fn advance_group(
+        meshes: &mut [Self],
+        world: Option<&mut System>,
+        dt: f64,
+        settings: &[SelfContact],
+        self_contact: &[bool],
+    ) -> Result<usize, Error> {
+        let mut remaining = 1 << 24;
         let mut loads = vec![Vec::new(); meshes.len().min(Self::MAX_GROUP_SIZE)];
-        let count = Self::visit_group(meshes, dt, settings, self_contact, |hit| {
-            let [i, j] = hit.meshes;
-            let c = hit.contact;
-            loads[i].push((c.faces[0], c.point_a, -c.force));
-            loads[j].push((c.faces[1], c.point_b, c.force));
-        })?;
+        let mut count =
+            Self::visit_group(meshes, dt, settings, self_contact, &mut remaining, |hit| {
+                let [i, j] = hit.meshes;
+                let c = hit.contact;
+                loads[i].push((c.faces[0], c.point_a, -c.force));
+                loads[j].push((c.faces[1], c.point_b, c.force));
+            })?;
+        let mut sphere_hits = Vec::new();
+        if let Some(system) = world.as_deref() {
+            for (i, mesh) in meshes.iter().enumerate() {
+                let hits =
+                    mesh.sphere_contacts_with_budget(system, dt, settings[i], &mut remaining)?;
+                count += hits.len();
+                if count > CollisionMesh::MAX_ELEMENTS {
+                    return Err(Error::ContactLimit);
+                }
+                loads[i].extend(hits.iter().map(|h| (h.face, h.point_a, -h.force)));
+                sphere_hits.extend(hits);
+            }
+        }
         let time = meshes[0].time;
         for (mesh, contacts) in meshes.iter_mut().zip(&loads) {
             mesh.prepare_step(dt, &[], contacts)?;
+        }
+        if let Some(system) = world {
+            sphere::advance_world(system, dt, &sphere_hits)?;
         }
         for mesh in meshes {
             mesh.commit_step(time + dt);
@@ -358,7 +400,10 @@ impl Mesh {
         self_contact: &[bool],
     ) -> Result<Vec<GroupContact>, Error> {
         let mut contacts = Vec::new();
-        Self::visit_group(meshes, dt, settings, self_contact, |hit| contacts.push(hit))?;
+        let mut remaining = 1 << 24;
+        Self::visit_group(meshes, dt, settings, self_contact, &mut remaining, |hit| {
+            contacts.push(hit)
+        })?;
         Ok(contacts)
     }
 
@@ -367,6 +412,7 @@ impl Mesh {
         dt: f64,
         settings: &[SelfContact],
         self_contact: &[bool],
+        remaining: &mut usize,
         mut visit: impl FnMut(GroupContact),
     ) -> Result<usize, Error> {
         let n = meshes.len();
@@ -398,7 +444,6 @@ impl Mesh {
                 .inflate(Vec3::new(radius, radius, radius));
             prepared.push((geometry, bounds, surface));
         }
-        let mut remaining = 1 << 24;
         let mut count = 0;
         for i in 0..n {
             let (first, bounds, a) = &prepared[i];
@@ -419,7 +464,7 @@ impl Mesh {
                         (i != j).then_some(second),
                         settings[i].sweep_radius,
                         settings[j].sweep_radius,
-                        &mut remaining,
+                        remaining,
                     )
                     .ok_or(Error::ContactLimit)?;
                 count += hits.len();

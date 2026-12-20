@@ -2344,6 +2344,10 @@ export async function createShellSphereSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
     const world = rigidApi(wasm, gravity, { standalone: true });
     const shell = shellApi(wasm, gravity);
+    return { world, shell, ...shellSphereApi(wasm) };
+}
+
+function shellSphereApi(wasm) {
     function evaluate(report, dt, options, selfContact = false) {
         check(typeof wasm.shell_spheres === "function" && Number.isFinite(dt) && dt > 0);
         const { surface, law } = shellSurface(options);
@@ -2356,7 +2360,6 @@ export async function createShellSphereSystem(source, gravity = [0, 0, 0]) {
         return count;
     }
     return {
-        world, shell,
         contacts(dt, options) {
             const count = evaluate(true, dt, options);
             if (!count) return [];
@@ -2376,13 +2379,22 @@ export async function createShellSphereSystem(source, gravity = [0, 0, 0]) {
 }
 
 export async function createShellGroup(source, count, gravities) {
+    return shellGroupApi(await instantiate(source), count, gravities);
+}
+
+export async function createShellSphereGroup(source, count, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
+    check(typeof wasm.shell_group_step_with_spheres === "function" && typeof wasm.shell_spheres === "function");
+    const world = rigidApi(wasm, gravity, { standalone: true });
+    return shellGroupApi(wasm, count, gravity, world);
+}
+
+function shellGroupApi(wasm, count, gravity, world) {
     check(Number.isSafeInteger(count) && count > 0 && count <= 256 && wasm.shell_group_init?.(count));
+    const gravities = world ? Array(count).fill(gravity) : gravity;
     if (gravities !== undefined) check(Array.isArray(gravities) && gravities.length === count);
-    const shells = Array.from({ length: count }, (_, i) => {
-        const slot = shellSlot(wasm, () => check(wasm.shell_group_swap(i)));
-        return shellApi(slot, gravities === undefined ? [0, 0, 0] : gravities[i]);
-    });
+    const slots = Array.from({ length: count }, (_, i) => shellSlot(wasm, () => check(wasm.shell_group_swap(i))));
+    const shells = slots.map((slot, i) => shellApi(slot, gravities === undefined ? [0, 0, 0] : gravities[i]));
     function evaluate(operation, dt, options, selfContact) {
         check(typeof operation === "function");
         check(Number.isFinite(dt) && dt > 0 && Array.isArray(options) && options.length === count);
@@ -2404,12 +2416,18 @@ export async function createShellGroup(source, count, gravities) {
     }
     return {
         shells: Object.freeze(shells),
+        ...(world && {
+            world,
+            sphereContacts(i, dt, options) {
+                return shellSphereApi(slots[index(i, count)]).contacts(dt, options);
+            },
+        }),
         contacts(dt, options, selfContact) {
             const report = wasm.shell_group_evaluate?.bind(null, true);
             return shellContactRecords(wasm, evaluate(report, dt, options, selfContact), true);
         },
         step(dt, options, selfContact) {
-            return evaluate(wasm.shell_group_step, dt, options, selfContact);
+            return evaluate(world ? wasm.shell_group_step_with_spheres : wasm.shell_group_step, dt, options, selfContact);
         },
     };
 }
