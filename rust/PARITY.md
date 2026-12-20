@@ -2301,8 +2301,27 @@ over 64 steps of 1/256 s. Checkpoints replay the impact and separation.
 Both runs have six contacts at step 22. Defaults take all 50 sweeps.
 With omega 0.875, sharpness 0.75, tolerance 0.01 and a 20-sweep limit,
 impact takes 11 sweeps and all other steps take one. Step 23 has three
-unloaded contacts under defaults and one with custom settings. Mixed
-friction and angular resistance still need rigid PSOR trajectory coverage.
+unloaded contacts under defaults and one with custom settings.
+
+### Sequential projected SOR with two supports
+
+Run `bash src/tests/rust/pjacobi-multiple.sh BUILD OUT --psor` against
+Chrono_core at `71678e3` and compare `OUT/cpp.csv` with
+`rust/tests/psor-multiple.csv`. Repeat with `--psor-mixed` and
+`--psor-mixed-wall` for `psor-mixed.csv` and `psor-mixed-wall.csv`.
+A spinning sphere touches a swept triangle floor and wall for 128 steps
+of 1/512 s. The baseline uses rolling and spinning resistance on both
+supports. The mixed cases disable both on the floor or wall respectively.
+Chrono processes the sliding-only contact first in each mixed case.
+This matters because the second contact sees the first contact's velocity
+change within the same sweep.
+
+All three runs use 50 cold sweeps per step with unit relaxation and
+sharpness. Compare the sphere state, solver diagnostics and all three
+bodies' forces and torques. The C++ generator checks momentum using
+the applied impulse, accounting for the change to the reported normal
+multiplier during torque projection. These traces cover orthogonal
+supports and zero normal recovery speed.
 
 ### Projected Jacobi for scalar rows
 

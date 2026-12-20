@@ -10,12 +10,19 @@ const defaults = { maxIterations: 50, omega: 0.2, sharpness: 1, tolerance: 0 };
 const custom = { maxIterations: 12, omega: 0.4, sharpness: 0.75, tolerance: 0.001 };
 const cross = ([a, b, c], [x, y, z]) => [b * z - c * y, c * x - a * z, a * y - b * x];
 
-async function replayFixture(file, { settings, slidingOnly, apgd = false, first = false } = {}) {
+const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
+
+async function replayFixture(file, { settings, slidingOnly, solver = "pjacobi", first = false } = {}) {
     const gravity = [0, -10, -10];
     const world = await createSystem(module, gravity);
     const { maxIterations, tolerance } = settings ?? defaults;
-    const statsFor = system => apgd ? system.apgdSolveStats() : system.jacobiSolveStats();
-    world.setJointSolver(apgd ? "apgd" : "pjacobi");
+    const apgd = solver === "apgd";
+    const statsFor = system => {
+        if (apgd) return system.apgdSolveStats();
+        if (solver === "chrono-psor") return system.chronoPsorSolveStats();
+        return system.jacobiSolveStats();
+    };
+    world.setJointSolver(solver);
     world.setMeshContactMode("scalar");
     if (settings) world.setJacobiSettings(settings);
     world.setNsc({ friction: 0.5, restitution: 0, recovery: 0, maxRecoverySpeed: 0 });
@@ -51,6 +58,7 @@ async function replayFixture(file, { settings, slidingOnly, apgd = false, first 
             replay.restore(saved);
             assert.deepEqual(replay.jacobiSettings(), settings ?? defaults);
             assert.deepEqual(replay.apgdSettings(), { maxIterations: 50, tolerance: 0 });
+            assert.deepEqual(replay.chronoPsorSettings(), { ...defaults, omega: 1 });
             assert.equal(statsFor(replay), null);
             assert.deepEqual(replay.checkpoint(), saved);
         }
@@ -110,19 +118,33 @@ async function replayFixture(file, { settings, slidingOnly, apgd = false, first 
                 assert.ok(Math.abs(2 * dv - dt * force[i]) < 1e-12);
                 assert.ok(Math.abs(0.05 * dw - dt * torque[i]) < 1e-12);
             }
-        } else if (slidingOnly) {
-            // Angular projection can still change the reported impulse along
-            // the second normal after the linear increment has been applied.
-            const { normal, pointB } = hits[1];
+        } else {
+            // Angular projection can change the reported normal impulse after
+            // its linear increment has been applied. Resolve this difference
+            // in the two contact normals, which need not be exactly orthogonal.
             const { force, torque } = loads[ball];
             const excess = force.map((f, i) => f * dt - 2 * (velocity[i] - before.velocity[i] - dt * gravity[i]));
-            const along = excess.reduce((sum, x, i) => sum + x * normal[i], 0);
-            const correction = cross(pointB.map((x, i) => x - before.position[i]), excess);
-            assert.ok(along > 0);
+            const [n, m] = hits.map(hit => hit.normal);
+            const c = dot(n, m);
+            const firstNormal = (dot(n, excess) - c * dot(m, excess)) / (1 - c * c);
+            const amounts = [firstNormal, dot(m, excess) - c * firstNormal];
+            if (slidingOnly) {
+                assert.ok(Math.abs(firstNormal) < 1e-10);
+                assert.ok(amounts[1] > 0);
+            }
+            const angular = torque.map(t => dt * t);
+            for (const [k, { normal, pointB }] of hits.entries()) {
+                assert.ok(amounts[k] >= -1e-10);
+                const delta = normal.map(x => x * amounts[k]);
+                const correction = cross(pointB.map((x, i) => x - before.position[i]), delta);
+                for (let i = 0; i < 3; i++) {
+                    excess[i] -= delta[i];
+                    angular[i] -= correction[i];
+                }
+            }
             for (let i = 0; i < 3; i++) {
-                assert.ok(Math.abs(excess[i] - along * normal[i]) < 1e-10);
-                const angular = 0.05 * (angularVelocity[i] - before.angularVelocity[i]);
-                assert.ok(Math.abs(angular - dt * torque[i] + correction[i]) < 1e-10);
+                assert.ok(Math.abs(excess[i]) < 1e-10);
+                assert.ok(Math.abs(0.05 * (angularVelocity[i] - before.angularVelocity[i]) - angular[i]) < 1e-10);
             }
         }
         const actual = [
@@ -135,12 +157,11 @@ async function replayFixture(file, { settings, slidingOnly, apgd = false, first 
     }
 }
 
-await replayFixture("./pjacobi-multiple.csv");
+for (const [prefix, solver] of [["pjacobi", "pjacobi"], ["apgd", "apgd"], ["psor", "chrono-psor"]]) {
+    await replayFixture(`./${prefix}-multiple.csv`, { solver });
+    await replayFixture(`./${prefix}-mixed.csv`, { solver, slidingOnly: "floor" });
+    await replayFixture(`./${prefix}-mixed-wall.csv`, { solver, slidingOnly: "wall" });
+}
 await replayFixture("./pjacobi-custom.csv", { settings: custom });
 await replayFixture("./pjacobi-early.csv", { settings: { ...custom, tolerance: 0.9 } });
-await replayFixture("./pjacobi-mixed.csv", { slidingOnly: "floor" });
-await replayFixture("./pjacobi-mixed-wall.csv", { slidingOnly: "wall" });
-await replayFixture("./apgd-multiple.csv", { apgd: true });
-await replayFixture("./apgd-mixed.csv", { apgd: true, slidingOnly: "floor" });
-await replayFixture("./apgd-mixed-wall.csv", { apgd: true, slidingOnly: "wall" });
-await replayFixture("./apgd-first.csv", { apgd: true, first: true });
+await replayFixture("./apgd-first.csv", { solver: "apgd", first: true });
