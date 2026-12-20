@@ -5,7 +5,7 @@
 use crate::math::Vec3;
 
 mod projection;
-pub use projection::{NodePlane, PlaneContact, Projection};
+pub use projection::{NodePlane, NodeTriangle, PlaneContact, Projection};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -25,7 +25,7 @@ impl std::fmt::Display for Error {
             Self::InvalidNode => "unknown node",
             Self::InvalidTetra => "unknown or invalid solid element",
             Self::InvalidBar => "unknown bar or invalid bar properties",
-            Self::InvalidProjection => "invalid node link, plane or projection settings",
+            Self::InvalidProjection => "invalid node link, contact surface or projection settings",
             Self::InvalidStep => "time must advance by a finite positive amount",
             Self::MasslessNode => "a free node requires a connected element",
             Self::DegenerateBar => "coincident endpoints have no axial direction",
@@ -71,9 +71,9 @@ pub(crate) struct Bar {
     pub(crate) damping: f64,
 }
 
-// Match ChVector3::Length for bar stiffness and trial extensions. Retain
+// Match ChVector3::Length for bar extensions and contact distances. Retain
 // the scaled norm when squaring components would lose the exponent range.
-fn bar_length(delta: Vec3) -> f64 {
+fn chrono_length(delta: Vec3) -> f64 {
     let squared = delta.norm_squared();
     if squared.is_normal() {
         squared.sqrt()
@@ -82,21 +82,25 @@ fn bar_length(delta: Vec3) -> f64 {
     }
 }
 
+// ChVector3 normalizes with a single reciprocal for ordinary lengths.
+fn direction(delta: Vec3, length: f64) -> Vec3 {
+    if length.is_normal() {
+        delta * length.recip()
+    } else {
+        delta / length
+    }
+}
+
 impl Bar {
     pub(crate) fn evaluate(&self, nodes: &[Node]) -> Result<(Vec3, BarState), Error> {
         let a = &nodes[self.a];
         let b = &nodes[self.b];
         let delta = b.position - a.position;
-        let length = bar_length(delta);
+        let length = chrono_length(delta);
         if length == 0.0 {
             return Err(Error::DegenerateBar);
         }
-        // ChElementBar normalizes with a single reciprocal in ChVector3.
-        let axis = if length.is_normal() {
-            delta * length.recip()
-        } else {
-            delta / length
-        };
+        let axis = direction(delta, length);
         let speed = axis.dot(b.velocity - a.velocity);
         let extension = length - self.rest;
         let strain = extension / self.rest;
@@ -202,7 +206,7 @@ impl Mesh {
     ) -> Result<usize, Error> {
         let na = self.node(a).ok_or(Error::InvalidNode)?;
         let nb = self.node(b).ok_or(Error::InvalidNode)?;
-        let rest = bar_length(nb.reference - na.reference);
+        let rest = chrono_length(nb.reference - na.reference);
         if rest == 0.0 {
             return Err(Error::DegenerateBar);
         }

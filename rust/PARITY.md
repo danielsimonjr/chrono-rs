@@ -2545,8 +2545,23 @@ rebound speed is 1/256 m/s. The three traces contain 22, 6 and 22
 contacts. The first vertical reactions are 6, 6.8 and 6 N.
 
 Native and Wasm tests also check a moving belt and a lifting plane
-against analytical impulses. A C++ moving-surface trajectory and
-projected node-to-triangle collision remain open.
+against analytical impulses. A C++ moving-surface trajectory remains open.
+
+### Projected node contact with a fixed triangle
+
+Run `bash src/tests/rust/fea-plane.sh BUILD OUT --triangle` with the
+FEA build at `7cff72f`. Compare `OUT/cpp.csv` with
+`rust/tests/fea-triangle.csv`. The same bar now carries (4, 0, −8) N
+throughout. Its 1/8 m tip radius reaches the triangle with vertices
+(1/32, −1, 0), (1/32, 1, 0) and (−1, 0, 0) m. The C++ callback uses
+the known y = 0 path to clamp the closest point to the triangle's
+intersection with the X axis. Rust and Wasm use the general 3D query.
+
+With zero friction, 23 face contacts precede five edge contacts at
+steps 25, 26, 28, 30 and 33. At friction 0.25, the last two of 16
+contacts lie on the edge at steps 37 and 46. At friction 1 the tip
+sticks for all 128 steps. Separate analytical tests cover vertices
+and the reverse side. Contact with deforming faces remains open.
 
 ### Sequential projected SOR in a spinning mesh stack
 

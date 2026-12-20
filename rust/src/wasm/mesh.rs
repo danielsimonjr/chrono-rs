@@ -1,7 +1,7 @@
 //! Mesh and rigid body worlds have separate clocks and lifetimes.
 use super::geometry::{index, DATA};
 use crate::{
-    fea::{ExplicitMethod, Mesh, NodePlane, PlaneContact, Projection},
+    fea::{ExplicitMethod, Mesh, NodePlane, NodeTriangle, PlaneContact, Projection},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -110,14 +110,20 @@ pub extern "C" fn mesh_step_projected(
     )
 }
 
+enum ContactKind {
+    Plane,
+    Surface,
+    Triangle,
+}
+
 macro_rules! projection_export {
-    ($name:ident, $width:literal) => {
+    ($name:ident, $kind:ident) => {
         #[no_mangle]
         pub extern "C" fn $name(
             dt: f64,
             method: u32,
             link_count: usize,
-            plane_count: usize,
+            contact_count: usize,
             stabilization: f64,
             max_recovery_speed: f64,
             max_iterations: usize,
@@ -136,27 +142,56 @@ macro_rules! projection_export {
                     warm_start: false,
                 },
             };
-            project(dt, method, link_count, plane_count, $width, settings)
+            project(
+                dt,
+                method,
+                link_count,
+                contact_count,
+                ContactKind::$kind,
+                settings,
+            )
         }
     };
 }
 
-// DATA holds node pairs then (node, nx, ny, nz, offset, friction) records.
+// DATA holds node pairs, then one record per contact. Plane records are
+// (node, nx, ny, nz, offset, friction). Triangle records are
+// (node, vertex A xyz, vertex B xyz, vertex C xyz, radius, friction).
 // Surface records append (vx, vy, vz, restitution, bounce threshold).
-projection_export!(mesh_step_projected_contacts, 6);
-projection_export!(mesh_step_projected_surfaces, 11);
+projection_export!(mesh_step_projected_contacts, Plane);
+projection_export!(mesh_step_projected_surfaces, Surface);
+projection_export!(mesh_step_projected_triangles, Triangle);
 
-/// Return xyz forces in the same order, including inactive plane contacts.
+fn plane_contact(record: &[f64]) -> Option<PlaneContact> {
+    let plane = NodePlane {
+        node: index(record[0])?,
+        normal: Vec3::new(record[1], record[2], record[3]),
+        offset: record[4],
+        friction: record[5],
+    };
+    match &record[6..] {
+        [] => Some(PlaneContact::from(plane)),
+        &[x, y, z, restitution, bounce_threshold] => Some(PlaneContact {
+            plane,
+            velocity: Vec3::new(x, y, z),
+            restitution,
+            bounce_threshold,
+        }),
+        _ => None,
+    }
+}
+
+/// Return xyz forces in the same order, including inactive contacts.
 fn project(
     dt: f64,
     method: u32,
     link_count: usize,
-    plane_count: usize,
-    width: usize,
+    contact_count: usize,
+    kind: ContactKind,
     settings: Projection,
 ) -> i32 {
     // Each link or active contact imposes three scalar constraints.
-    let Some(count) = link_count.checked_add(plane_count) else {
+    let Some(count) = link_count.checked_add(contact_count) else {
         return -1;
     };
     let max_iterations = settings.solver.max_iterations;
@@ -175,7 +210,12 @@ fn project(
     };
     DATA.with_borrow_mut(|data| {
         // Reserve the entire return buffer before the native step commits.
-        let input_len = 2 * link_count + width * plane_count;
+        let width = match kind {
+            ContactKind::Plane => 6,
+            ContactKind::Surface => 11,
+            ContactKind::Triangle => 12,
+        };
+        let input_len = 2 * link_count + width * contact_count;
         let extra = (3 * count).saturating_sub(input_len);
         if data.len() != input_len || data.try_reserve_exact(extra).is_err() {
             return -1;
@@ -188,31 +228,41 @@ fn project(
             };
             links.push([a, b]);
         }
-        let mut planes = Vec::with_capacity(plane_count);
-        for record in records.chunks_exact(width) {
-            let Some(node) = index(record[0]) else {
+        let result = if let ContactKind::Triangle = kind {
+            let mut triangles = Vec::with_capacity(contact_count);
+            for &[id, ax, ay, az, bx, by, bz, cx, cy, cz, radius, friction] in
+                records.as_chunks::<12>().0
+            {
+                let Some(node) = index(id) else {
+                    return -1;
+                };
+                triangles.push(NodeTriangle {
+                    node,
+                    vertices: [
+                        Vec3::new(ax, ay, az),
+                        Vec3::new(bx, by, bz),
+                        Vec3::new(cx, cy, cz),
+                    ],
+                    radius,
+                    friction,
+                });
+            }
+            MESH.with_borrow_mut(|mesh| {
+                mesh.step_projected_triangles(dt, method, &links, &triangles, settings)
+            })
+        } else {
+            let Some(planes) = records
+                .chunks_exact(width)
+                .map(plane_contact)
+                .collect::<Option<Vec<_>>>()
+            else {
                 return -1;
             };
-            let plane = NodePlane {
-                node,
-                normal: Vec3::new(record[1], record[2], record[3]),
-                offset: record[4],
-                friction: record[5],
-            };
-            planes.push(match &record[6..] {
-                [] => PlaneContact::from(plane),
-                &[x, y, z, restitution, bounce_threshold] => PlaneContact {
-                    plane,
-                    velocity: Vec3::new(x, y, z),
-                    restitution,
-                    bounce_threshold,
-                },
-                _ => return -1,
-            });
-        }
-        let Ok(forces) = MESH.with_borrow_mut(|mesh| {
-            mesh.step_projected_surfaces(dt, method, &links, &planes, settings)
-        }) else {
+            MESH.with_borrow_mut(|mesh| {
+                mesh.step_projected_surfaces(dt, method, &links, &planes, settings)
+            })
+        };
+        let Ok(forces) = result else {
             return -1;
         };
         data.clear();

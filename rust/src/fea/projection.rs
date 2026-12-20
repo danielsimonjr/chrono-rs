@@ -1,4 +1,4 @@
-//! ChTimestepperExplicitProjected with node links and fixed contact planes.
+//! ChTimestepperExplicitProjected with node links and prescribed surfaces.
 use super::{Error, ExplicitMethod, Mesh, Vec3};
 use crate::solver::{ChronoPsor, Constraint, SolveError};
 
@@ -56,25 +56,111 @@ impl From<NodePlane> for PlaneContact {
     }
 }
 
-impl NodePlane {
-    fn contact(&self, mesh: &Mesh) -> Result<Option<([Vec3; 3], f64)>, Error> {
-        let node = mesh.node(self.node).ok_or(Error::InvalidNode)?;
-        let length = self.normal.norm();
+/// A free node with spherical contact radius against one fixed, two-sided
+/// triangle. Supply the three vertices in world coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NodeTriangle {
+    pub node: usize,
+    pub vertices: [Vec3; 3],
+    pub radius: f64,
+    pub friction: f64,
+}
+
+struct Hit {
+    node: usize,
+    axes: [Vec3; 3],
+    gap: f64,
+    friction: f64,
+    velocity: Vec3,
+    restitution: f64,
+    bounce_threshold: f64,
+}
+
+trait Target {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error>;
+}
+
+impl Target for NodePlane {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        PlaneContact::from(*self).contact(mesh)
+    }
+}
+
+impl Target for PlaneContact {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        let plane = self.plane;
+        let node = mesh.node(plane.node).ok_or(Error::InvalidNode)?;
+        let length = plane.normal.norm();
         if node.fixed
             || !length.is_finite()
             || length == 0.
-            || !self.offset.is_finite()
+            || !plane.offset.is_finite()
+            || !plane.friction.is_finite()
+            || plane.friction < 0.
+            || !self.velocity.is_finite()
+            || !(0.0..=1.0).contains(&self.restitution)
+            || !self.bounce_threshold.is_finite()
+            || self.bounce_threshold < 0.
+        {
+            return Err(Error::InvalidProjection);
+        }
+        let axes = crate::math::contact_axes(plane.normal / length);
+        let gap = axes[0].dot(node.position) - plane.offset;
+        if !gap.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        Ok((gap <= 0.).then_some(Hit {
+            node: plane.node,
+            axes,
+            gap,
+            friction: plane.friction,
+            velocity: self.velocity,
+            restitution: self.restitution,
+            bounce_threshold: self.bounce_threshold,
+        }))
+    }
+}
+
+impl Target for NodeTriangle {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        let node = mesh.node(self.node).ok_or(Error::InvalidNode)?;
+        let [a, b, c] = self.vertices;
+        let cross = (b - a).cross(c - a);
+        let length = cross.norm();
+        if node.fixed
+            || !length.is_finite()
+            || length == 0.
+            || !self.radius.is_finite()
+            || self.radius <= 0.
             || !self.friction.is_finite()
             || self.friction < 0.
         {
             return Err(Error::InvalidProjection);
         }
-        let axes = crate::math::contact_axes(self.normal / length);
-        let gap = axes[0].dot(node.position) - self.offset;
-        if !gap.is_finite() {
+        let face = cross / length;
+        let delta = crate::geometry::triangle_displacement(&self.vertices, node.position, face)
+            .ok_or(Error::NonFinite)?;
+        let distance = super::chrono_length(delta);
+        if !distance.is_finite() {
             return Err(Error::NonFinite);
         }
-        Ok((gap <= 0.).then_some((axes, gap)))
+        if distance > self.radius {
+            return Ok(None);
+        }
+        let normal = if distance == 0. {
+            face
+        } else {
+            super::direction(delta, distance)
+        };
+        Ok(Some(Hit {
+            node: self.node,
+            axes: crate::math::contact_axes(normal),
+            gap: distance - self.radius,
+            friction: self.friction,
+            velocity: Vec3::ZERO,
+            restitution: 0.,
+            bounce_threshold: 0.,
+        }))
     }
 }
 
@@ -122,12 +208,26 @@ impl Mesh {
         self.project(dt, method, links, surfaces, settings)
     }
 
-    fn project<P: Copy + Into<PlaneContact>>(
+    /// Solve links followed by fixed triangle contacts, in input order.
+    /// At zero distance the vertex winding determines the normal. Each
+    /// pair has its own force slot, even if adjacent faces share an edge.
+    pub fn step_projected_triangles(
         &mut self,
         dt: f64,
         method: ExplicitMethod,
         links: &[[usize; 2]],
-        planes: &[P],
+        triangles: &[NodeTriangle],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, triangles, settings)
+    }
+
+    fn project<P: Target>(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        targets: &[P],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
         let limit = settings.max_recovery_speed;
@@ -147,22 +247,14 @@ impl Mesh {
             }
         }
         let mut contacts = Vec::new();
-        for (index, &entry) in planes.iter().enumerate() {
-            let surface = entry.into();
-            if !surface.velocity.is_finite()
-                || !(0.0..=1.0).contains(&surface.restitution)
-                || !surface.bounce_threshold.is_finite()
-                || surface.bounce_threshold < 0.
-            {
-                return Err(Error::InvalidProjection);
-            }
-            if let Some((axes, gap)) = surface.plane.contact(self)? {
-                contacts.push((index, axes, gap));
+        for (index, target) in targets.iter().enumerate() {
+            if let Some(hit) = target.contact(self)? {
+                contacts.push((index, hit));
             }
         }
         if links.is_empty() && contacts.is_empty() {
             self.step_with(dt, method)?;
-            return Ok(vec![Vec3::ZERO; planes.len()]);
+            return Ok(vec![Vec3::ZERO; targets.len()]);
         }
         let time = self.predict(dt, method)?;
         let scale = settings.stabilization / dt;
@@ -203,15 +295,14 @@ impl Mesh {
         }
         let joint_rows = rows.len();
         let mut friction = Vec::with_capacity(contacts.len());
-        for &(index, axes, gap) in &contacts {
-            let surface = planes[index].into();
-            let plane = surface.plane;
-            let base = offsets[plane.node].ok_or(Error::InvalidProjection)?;
+        for (_, surface) in &contacts {
+            let base = offsets[surface.node].ok_or(Error::InvalidProjection)?;
+            let gap = surface.gap;
             let jacobian = |v: Vec3| vec![(base, v.x), (base + 1, v.y), (base + 2, v.z)];
             // ChContactNSC uses the velocity after prediction, but retains
             // the gap from collision detection at the start of the step.
-            let [n, u, v] = axes;
-            let relative = self.next[plane.node].velocity - surface.velocity;
+            let [n, u, v] = surface.axes;
+            let relative = self.next[surface.node].velocity - surface.velocity;
             let rebound = -relative.dot(n) * surface.restitution;
             if !rebound.is_finite() {
                 return Err(Error::NonFinite);
@@ -231,7 +322,7 @@ impl Mesh {
                     -tangent.dot(surface.velocity),
                 ));
             }
-            friction.push(plane.friction);
+            friction.push(surface.friction);
         }
         let solved = settings
             .solver
@@ -253,14 +344,13 @@ impl Mesh {
                 return Err(Error::NonFinite);
             }
         }
-        let mut reactions = vec![Vec3::ZERO; links.len() + planes.len()];
+        let mut reactions = vec![Vec3::ZERO; links.len() + targets.len()];
         let (link_rows, contact_rows) = rows.split_at(joint_rows);
         for (out, [x, y, z]) in reactions.iter_mut().zip(link_rows.as_chunks::<3>().0) {
             *out = Vec3::new(x.lambda, y.lambda, z.lambda) * dt.recip();
         }
-        for ((index, [n, u, v], _), [a, b, c]) in
-            contacts.into_iter().zip(contact_rows.as_chunks::<3>().0)
-        {
+        for ((index, hit), [a, b, c]) in contacts.into_iter().zip(contact_rows.as_chunks::<3>().0) {
+            let [n, u, v] = hit.axes;
             reactions[links.len() + index] =
                 (n * a.lambda + u * b.lambda + v * c.lambda) * dt.recip();
         }

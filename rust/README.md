@@ -1991,6 +1991,32 @@ the plane times restitution must strictly exceed `bounceThreshold`
 (default 0.1 m/s) to trigger a bounce. Otherwise the recovery settings
 apply. The friction cone can change the final normal impulse during slip.
 
+### Projecting structural nodes against finite triangles
+
+Use `stepProjectedTriangles` for a spherical node against a fixed
+triangle. The free node below has a contact radius of 0.125 m. As it
+passes the right edge, the normal turns toward the node center.
+
+```js
+const obstacle = {
+    node: 1, vertices: [[1 / 32, -1, 0], [1 / 32, 1, 0], [-1, 0, 0]],
+    radius: 1 / 8, friction: 0.25,
+};
+const [force] = mesh.stepProjectedTriangles(1 / 128, [], [obstacle], {
+    stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4,
+});
+```
+
+Rust accepts a slice of `fea::NodeTriangle` values in
+`Mesh::step_projected_triangles(dt, method, links, triangles, settings)`.
+Use three noncollinear world vertices, a positive radius and nonnegative
+friction. Both sides can contact. At zero center distance the winding
+determines the normal. Detection uses the nearest face, edge or vertex
+at the start of the step. Each supplied pair contributes a separate
+constraint if touching or overlapping. Shared features are not merged.
+Results list link forces first and then one force on the node for each
+triangle, with zero for a miss. The triangles have no motion or restitution.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.
