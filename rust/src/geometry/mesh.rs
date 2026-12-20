@@ -18,6 +18,27 @@ mod rounded;
 mod scalar_query;
 mod sphere;
 
+/// Displacement from the closest point on one triangle to a sphere center.
+/// The caller supplies the unit face normal and validates the triangle.
+pub(crate) fn triangle_displacement(
+    vertices: &[Vec3; 3],
+    center: Vec3,
+    normal: Vec3,
+) -> Option<Vec3> {
+    let (feature, delta) = sphere::projection(vertices, [0, 1, 2], center, normal)?;
+    if feature.is_none() {
+        // Dividing the normal components separately can turn an exact
+        // coplanar dot product into a small negative height, flipping sides.
+        let [a, b, c] = *vertices;
+        let area = (b - a).cross(c - a);
+        let volume = area.dot(center - a);
+        if volume == 0. || volume.is_normal() {
+            return Some(normal * (volume / area.norm()));
+        }
+    }
+    Some(delta)
+}
+
 #[derive(Debug, PartialEq)]
 struct Data {
     vertices: Vec<Vec3>,

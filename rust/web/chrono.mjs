@@ -1321,9 +1321,9 @@ function barState(data) {
 function meshApi(wasm, gravity) {
     let nodes, bars, solids;
     const explicitMethods = ["euler", "heun", "rk4", "explicit"];
-    function project(dt, links, planes, options, contacts) {
+    function project(dt, links, contacts, options, kind) {
         check(Number.isFinite(dt) && dt > 0);
-        check(Array.isArray(links) && Array.isArray(planes));
+        check(Array.isArray(links) && Array.isArray(contacts));
         check(Object.prototype.toString.call(options) === "[object Object]");
         const { method = "explicit", stabilization = 0.8, maxRecoverySpeed = 0,
             maxIterations = 50, omega = 1, sharpness = 1, tolerance = 0, ...unknown } = options;
@@ -1332,17 +1332,22 @@ function meshApi(wasm, gravity) {
         check(Number.isFinite(stabilization) && stabilization >= 0 && stabilization <= 1);
         check(Number.isFinite(maxRecoverySpeed) && maxRecoverySpeed >= 0);
         checkSweepSettings(maxIterations, omega, sharpness, tolerance);
-        const linkCount = links.length, planeCount = planes.length, count = linkCount + planeCount;
+        const linkCount = links.length, contactCount = contacts.length, count = linkCount + contactCount;
         check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
         // The six-field plane ABI remains available on earlier modules.
         // Never discard a requested surface velocity or bounce setting.
-        const extended = planes.some(p => p?.velocity !== undefined ||
+        const extended = kind === "planes" && contacts.some(p => p?.velocity !== undefined ||
             p?.restitution !== undefined || p?.bounceThreshold !== undefined);
-        const operation = extended ? wasm.mesh_step_projected_surfaces :
-            contacts ? wasm.mesh_step_projected_contacts : wasm.mesh_step_projected;
+        let operation = wasm.mesh_step_projected, stride = 0;
+        if (kind === "triangles") {
+            operation = wasm.mesh_step_projected_triangles;
+            stride = 12;
+        } else if (kind === "planes") {
+            operation = extended ? wasm.mesh_step_projected_surfaces : wasm.mesh_step_projected_contacts;
+            stride = extended ? 11 : 6;
+        }
         check(typeof operation === "function");
-        const stride = extended ? 11 : 6;
-        const records = new Float64Array(2 * linkCount + stride * planeCount);
+        const records = new Float64Array(2 * linkCount + stride * contactCount);
         for (let i = 0; i < linkCount; i++) {
             const link = links[i];
             check((Array.isArray(link) || ArrayBuffer.isView(link)) && link.length === 2);
@@ -1351,15 +1356,26 @@ function meshApi(wasm, gravity) {
             records[2 * i] = a;
             records[2 * i + 1] = b;
         }
-        for (let i = 0; i < planeCount; i++) {
-            const plane = planes[i];
-            check(Object.prototype.toString.call(plane) === "[object Object]");
-            const { node, normal, offset, friction, velocity = [0, 0, 0],
-                restitution = 0, bounceThreshold = 0.1, ...extra } = plane;
-            check(Object.keys(extra).length === 0 && Number.isFinite(offset));
+        for (let i = 0; i < contactCount; i++) {
+            const contact = contacts[i];
+            check(Object.prototype.toString.call(contact) === "[object Object]");
+            const { node, friction, ...geometry } = contact;
             check(Number.isFinite(friction) && friction >= 0);
             const start = 2 * linkCount + stride * i;
-            records.set([index(node, nodes), ...vector(normal), offset, friction], start);
+            records[start] = index(node, nodes);
+            if (kind === "triangles") {
+                const { vertices, radius, ...extra } = geometry;
+                check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
+                check(Array.isArray(vertices) && vertices.length === 3);
+                for (let j = 0; j < 3; j++) records.set(vector(vertices[j]), start + 1 + 3 * j);
+                records[start + 10] = radius;
+                records[start + 11] = friction;
+                continue;
+            }
+            const { normal, offset, velocity = [0, 0, 0],
+                restitution = 0, bounceThreshold = 0.1, ...extra } = geometry;
+            check(Object.keys(extra).length === 0 && Number.isFinite(offset));
+            records.set([...vector(normal), offset, friction], start + 1);
             if (extended) {
                 check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
                 check(Number.isFinite(bounceThreshold) && bounceThreshold >= 0);
@@ -1367,7 +1383,7 @@ function meshApi(wasm, gravity) {
             }
         }
         writeVectors(wasm, wasm.mesh_values, records);
-        const counts = contacts ? [linkCount, planeCount] : [linkCount];
+        const counts = kind === "links" ? [linkCount] : [linkCount, contactCount];
         const size = operation(dt, code, ...counts, stabilization, maxRecoverySpeed,
             maxIterations, omega, sharpness, tolerance);
         check(size === 3 * count);
@@ -1420,13 +1436,16 @@ function meshApi(wasm, gravity) {
             const index = explicitMethods.indexOf(method);
             check(index >= 0 && wasm.mesh_step_explicit?.(dt, index));
         },
-        // Forces on the first nodes of the links, then on the plane-contact
+        // Forces on the first nodes of the links, then on the contact
         // nodes in input order. Inactive contacts return zero vectors.
         stepProjected(dt, links, options = {}) {
-            return project(dt, links, [], options, false);
+            return project(dt, links, [], options, "links");
         },
         stepProjectedContacts(dt, links, planes, options = {}) {
-            return project(dt, links, planes, options, true);
+            return project(dt, links, planes, options, "planes");
+        },
+        stepProjectedTriangles(dt, links, triangles, options = {}) {
+            return project(dt, links, triangles, options, "triangles");
         },
     };
 }
