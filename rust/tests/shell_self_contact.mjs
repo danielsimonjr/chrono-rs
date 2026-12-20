@@ -129,11 +129,43 @@ for (const row of cases) {
 }
 
 {
+    const shell = await createShell(module);
+    shell.addNode(zero);
+    shell.addNode([1, 0, 0], true);
+    shell.setVelocity(0, [0, 1, 0]);
+    assert.throws(() => shell.setVelocity(0, [NaN, 0, 0]));
+    assert.throws(() => shell.setVelocity(1, [1, 0, 0]));
+    assert.throws(() => shell.setVelocity(2, zero));
+    near(shell.node(0).velocity, [0, 1, 0]);
+    near(shell.node(1).velocity, zero);
+}
+
+for (const [suffix, initial] of [["", zero], ["-slide", [0.25, 0, -0.125]]]) {
     const shell = await panels();
+    for (let i = 3; i < 6; i++) shell.setVelocity(i, initial);
+    const before = momentum(shell);
+    const csv = await readFile(new URL(`shell-self-contact${suffix}.csv`, import.meta.url), "utf8");
+    const rows = csv.trim().split("\n");
+    assert.equal(rows.length, 256);
     let active = 0;
     for (let i = 0; i < 256; i++) {
-        if (shell.stepWithSelfContact(dt, settings)) active++;
-        near(momentum(shell), zero);
+        const count = shell.stepWithSelfContact(dt, settings);
+        if (count) active++;
+        const row = [i, count];
+        for (let id = 0; id < 6; id++) {
+            const { position, velocity } = shell.node(id);
+            row.push(...position, ...velocity);
+        }
+        const expected = rows[i].split(",").map(Number);
+        assert.equal(expected.length, 38);
+        assert.equal(expected[0], i);
+        assert.equal(expected[1], count);
+        for (let j = 2; j < row.length; j++) {
+            const tolerance = (j - 2) % 6 < 3 ? 1e-9 : 1e-8;
+            assert.ok(Math.abs(row[j] - expected[j]) <= tolerance,
+                `step ${i}, field ${j}, ${row[j]} vs ${expected[j]}`);
+        }
+        near(momentum(shell), before);
     }
     assert.ok(active > 1 && active < 256);
     assert.equal(shell.stepWithSelfContact(dt, settings), 0);

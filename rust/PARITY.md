@@ -163,12 +163,29 @@ Plain Coulomb and Flores, direct and material-based coefficients, and
 three prescribed relative velocities. Both runtimes recover the force
 from the lower panel's momentum change within 1e−9 N. The C++ fixture
 uses the original material and force laws with prescribed witnesses.
-The separate 256-step separation tests check total linear momentum
-within 1e−12 kg·m/s. They do not compare full trajectories against
-ChSystemSMC. Persistent friction history and implicit contact Jacobians
-remain outside these tests.
+
+The trajectory fixtures use Chrono at `67cb0b6` with FEA enabled.
+Two disconnected BST triangles separate under Hooke contact in zero
+gravity with a lumped mass solver and semi-implicit Euler. The upper
+panel starts at rest or moves at (0.25, 0, −0.125) m/s. Each CSV row
+contains the zero-based step, contact count and all six nodes' world
+positions and velocities (x, y, z in m and m/s) after a 1/1024 s step.
+
+Both native Rust and Wasm match ChSystemSMC contact counts at every
+step of both 256-step runs (93 active steps from rest, 108 with sliding).
+Maximum absolute component differences were below 3.13e−10 m and
+5.62e−9 m/s. Tests require 1e−9 m and 1e−8 m/s and track linear momentum
+within 1e−12 kg·m/s. These cases do not exercise bending between
+neighboring elements, persistent friction history or implicit contact
+Jacobians.
+
+To regenerate, set `BUILD` to a shared Chrono_core build with FEA.
 
 ```sh
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/rest
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/slide --slide
+cp out/rest/cpp.csv rust/tests/shell-self-contact.csv
+cp out/slide/cpp.csv rust/tests/shell-self-contact-slide.csv
 bash src/tests/rust/smc.sh --shell-fixture > shell-smc.csv
 cmp rust/tests/shell-smc.csv shell-smc.csv
 cargo test --locked --test shell_self_contact

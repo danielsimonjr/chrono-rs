@@ -222,13 +222,60 @@ fn distinct_nodes_at_the_same_position_do_not_create_adjacency() {
 }
 
 #[test]
-fn free_panels_separate_without_creating_linear_momentum() {
-    let mut mesh = panels(false);
-    let mut active = 0;
-    for _ in 0..256 {
-        active += usize::from(mesh.step_with_self_contact(DT, hooke()).unwrap() > 0);
-        assert!(momentum(&mesh).norm() < 1e-12);
+fn invalid_velocity_preserves_node_state() {
+    let mut m = Mesh::new(Vec3::ZERO);
+    let free = m.add_node(Vec3::ZERO, false).unwrap();
+    let fixed = m.add_node(Vec3::X, true).unwrap();
+    m.set_velocity(free, Vec3::Y).unwrap();
+    assert!(m.set_velocity(free, Vec3::new(f64::NAN, 0., 0.)).is_err());
+    assert!(m.set_velocity(fixed, Vec3::X).is_err());
+    assert!(m.set_velocity(2, Vec3::Z).is_err());
+    assert_eq!(m.node(free).unwrap().velocity, Vec3::Y);
+    assert_eq!(m.node(fixed).unwrap().velocity, Vec3::ZERO);
+}
+
+#[test]
+fn free_panel_trajectories_match_chrono_smc() {
+    for (fixture, velocity) in [
+        (include_str!("shell-self-contact.csv"), Vec3::ZERO),
+        (
+            include_str!("shell-self-contact-slide.csv"),
+            Vec3::new(0.25, 0., -0.125),
+        ),
+    ] {
+        let mut mesh = panels(false);
+        for i in 3..6 {
+            mesh.set_velocity(i, velocity).unwrap();
+        }
+        let before = momentum(&mesh);
+        let mut active = 0;
+        assert_eq!(fixture.lines().count(), 256);
+        for (step, row) in fixture.lines().enumerate() {
+            let mut fields = row.split(',');
+            assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), step);
+            let count = mesh.step_with_self_contact(DT, hooke()).unwrap();
+            assert_eq!(
+                count,
+                fields.next().unwrap().parse::<usize>().unwrap(),
+                "step {step}"
+            );
+            active += usize::from(count > 0);
+            for i in 0..6 {
+                let node = mesh.node(i).unwrap();
+                for (v, tolerance) in [(node.position, 1e-9), (node.velocity, 1e-8)] {
+                    for actual in [v.x, v.y, v.z] {
+                        let expected = fields.next().unwrap().parse::<f64>().unwrap();
+                        assert!(
+                            (actual - expected).abs() <= tolerance,
+                            "step {step}, node {i}, {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
+            assert!(fields.next().is_none());
+            assert!((momentum(&mesh) - before).norm() < 1e-12);
+        }
+        assert!(active > 1 && active < 256);
+        assert_eq!(mesh.step_with_self_contact(DT, hooke()).unwrap(), 0);
     }
-    assert!(active > 1 && active < 256);
-    assert_eq!(mesh.step_with_self_contact(DT, hooke()).unwrap(), 0);
 }

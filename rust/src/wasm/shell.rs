@@ -30,6 +30,11 @@ pub extern "C" fn shell_node(x: f64, y: f64, z: f64, fixed: bool) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn shell_set_velocity(i: usize, x: f64, y: f64, z: f64) -> bool {
+    MESH.with_borrow_mut(|m| m.set_velocity(i, Vec3::new(x, y, z)).is_ok())
+}
+
+#[no_mangle]
 pub extern "C" fn shell_ply(
     first: bool,
     rho: f64,

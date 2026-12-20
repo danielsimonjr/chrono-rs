@@ -2637,6 +2637,10 @@ force law. See `rust/tests/shell_contact.mjs` for a momentum check.
 
 #### Automatic shell self-contact
 
+Use `mesh.set_velocity(id, velocity)` in Rust or
+`shell.setVelocity(id, [vx, vy, vz])` in standalone Wasm to set a
+node's world-space velocity in m/s. Fixed nodes accept only zero velocity.
+
 For a standalone triangular shell, replace the ordinary step with
 `stepWithSelfContact` to detect nonadjacent faces, calculate frictional
 forces and advance the shell once. Supply a positive sweep radius in
