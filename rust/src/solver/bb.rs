@@ -198,6 +198,7 @@ impl Bb {
         }
         let mut best = lambda.clone();
         let mut max_violation = f64::INFINITY;
+        let mut best_norm = f64::INFINITY;
         let mut iterations = 0;
         let mut gradient = vec![0.0; lambda.len()];
         let mut direction = vec![0.0; lambda.len()];
@@ -269,10 +270,13 @@ impl Bb {
                     *p = (*p - x) / GDIFF;
                 }
                 let squared = dot(&direction, &direction);
-                violation = finite(squared.sqrt() / initial_norm)?;
+                violation = finite(squared.sqrt())?;
             }
-            if (!coupled || iterations > 0 || self.warm_start) && violation < max_violation {
-                max_violation = violation;
+            // ChSolverBB selects the rollback candidate before normalization.
+            // Distinct projected norms can round to the same relative residual.
+            if (!coupled || iterations > 0 || self.warm_start) && violation < best_norm {
+                best_norm = violation;
+                max_violation = finite(best_norm / initial_norm)?;
                 best.copy_from_slice(&lambda);
             }
             if max_violation <= self.tolerance || iterations == self.max_iterations {
