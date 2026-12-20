@@ -762,6 +762,45 @@ pub extern "C" fn shell_spheres(
     ) else {
         return -1;
     };
+    evaluate_rigid(report, dt, smc, self_contact, false)
+}
+
+/// As in shell_spheres, with body, shell face, rigid face before the
+/// witness points. The force is applied to the rigid body.
+#[no_mangle]
+pub extern "C" fn shell_rigid_meshes(
+    report: bool,
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+    self_contact: bool,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    evaluate_rigid(report, dt, smc, self_contact, true)
+}
+
+fn evaluate_rigid(
+    report: bool,
+    dt: f64,
+    smc: crate::physics::Smc,
+    self_contact: bool,
+    rigid_meshes: bool,
+) -> i32 {
     let Some(settings) =
         DATA.with_borrow(|data| Some(decode_surface(smc, data.as_slice().try_into().ok()?)))
     else {
@@ -770,7 +809,9 @@ pub extern "C" fn shell_spheres(
     if !report {
         return MESH.with_borrow_mut(|mesh| {
             super::WORLD.with_borrow_mut(|world| {
-                if self_contact {
+                if rigid_meshes {
+                    mesh.step_with_rigid_meshes(world, dt, settings, self_contact)
+                } else if self_contact {
                     mesh.step_with_spheres_and_self_contact(world, dt, settings)
                 } else {
                     mesh.step_with_spheres(world, dt, settings)
@@ -779,20 +820,63 @@ pub extern "C" fn shell_spheres(
             })
         });
     }
-    let Ok(hits) = MESH.with_borrow(|mesh| {
-        super::WORLD.with_borrow(|world| mesh.sphere_contacts(world, dt, settings))
-    }) else {
-        return -1;
-    };
-    DATA.with_borrow_mut(|data| {
-        data.clear();
-        for h in &hits {
-            data.extend([h.face as f64, h.body as f64]);
-            for v in [h.point_a, h.point_b, h.normal] {
-                data.extend([v.x, v.y, v.z]);
-            }
-            data.extend([h.depth, h.effective_radius, h.force.x, h.force.y, h.force.z]);
-        }
-    });
-    hits.len() as i32
+    MESH.with_borrow(|mesh| {
+        super::WORLD.with_borrow(|world| {
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                if rigid_meshes {
+                    let Ok(hits) = mesh.rigid_mesh_contacts(world, dt, settings) else {
+                        return -1;
+                    };
+                    for hit in &hits {
+                        let c = &hit.contact;
+                        data.push(hit.body as f64);
+                        data.extend(c.faces.map(|id| id as f64));
+                        write_rigid_contact(
+                            data,
+                            c.point_a,
+                            c.point_b,
+                            c.normal,
+                            c.depth,
+                            c.effective_radius,
+                            c.force,
+                        );
+                    }
+                    hits.len() as i32
+                } else {
+                    let Ok(hits) = mesh.sphere_contacts(world, dt, settings) else {
+                        return -1;
+                    };
+                    for h in &hits {
+                        data.extend([h.face as f64, h.body as f64]);
+                        write_rigid_contact(
+                            data,
+                            h.point_a,
+                            h.point_b,
+                            h.normal,
+                            h.depth,
+                            h.effective_radius,
+                            h.force,
+                        );
+                    }
+                    hits.len() as i32
+                }
+            })
+        })
+    })
+}
+
+fn write_rigid_contact(
+    data: &mut Vec<f64>,
+    point_a: Vec3,
+    point_b: Vec3,
+    normal: Vec3,
+    depth: f64,
+    effective_radius: f64,
+    force: Vec3,
+) {
+    for v in [point_a, point_b, normal] {
+        data.extend([v.x, v.y, v.z]);
+    }
+    data.extend([depth, effective_radius, force.x, force.y, force.z]);
 }

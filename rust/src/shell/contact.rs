@@ -1,12 +1,12 @@
 //! Frictional smooth contact within a shell or between two shells.
-mod sphere;
+mod rigid;
 use super::{Error, Mesh};
 use crate::{
     geometry::{CollisionMesh, Contact},
     math::{Frame, Vec3},
     physics::{smc, HertzMaterial, Material, Smc, SmcMaterial, System},
 };
-pub use sphere::SphereContact;
+pub use rigid::{RigidMeshContact, SphereContact};
 
 /// Contact properties of one shell surface. Set a positive
 /// sweep radius in metres before stepping. The default law is Hertz.
@@ -382,7 +382,11 @@ impl Mesh {
             mesh.prepare_step(dt, &[], contacts)?;
         }
         if let Some(system) = world {
-            sphere::advance_world(system, dt, &sphere_hits)?;
+            rigid::advance_world(
+                system,
+                dt,
+                sphere_hits.iter().map(|h| (h.body, h.force, h.point_b)),
+            )?;
         }
         for mesh in meshes {
             mesh.commit_step(time + dt);

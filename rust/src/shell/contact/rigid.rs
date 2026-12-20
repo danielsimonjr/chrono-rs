@@ -1,0 +1,260 @@
+//! Two-way smooth contact between deformable triangles and rigid spheres or triangle meshes.
+use super::{smc, CollisionFilter, CollisionMesh, Error, Mesh, SelfContact, ShellContact, Vec3};
+use crate::physics::System;
+
+/// A contact between shell face A and rigid sphere B, in world coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SphereContact {
+    pub face: usize,
+    pub body: usize,
+    pub point_a: Vec3,
+    pub point_b: Vec3,
+    pub normal: Vec3,
+    /// Signed separation in metres, negative for penetration.
+    pub depth: f64,
+    pub effective_radius: f64,
+    /// Force on the sphere in newtons at point_b.
+    pub force: Vec3,
+}
+
+/// One shell–rigid mesh contact. Face IDs are local to the shell and
+/// rigid collision mesh respectively. The force acts on the rigid body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigidMeshContact {
+    pub body: usize,
+    pub contact: ShellContact,
+}
+
+#[derive(Clone, Copy)]
+enum Shape {
+    Sphere,
+    Mesh,
+}
+
+impl Mesh {
+    /// Evaluate only rigid triangle meshes without advancing either clock.
+    pub fn rigid_mesh_contacts(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<Vec<RigidMeshContact>, Error> {
+        let mut remaining = 1 << 24;
+        self.rigid_contacts(world, dt, settings, &mut remaining, Shape::Mesh, |hit| hit)
+    }
+
+    /// Step the shell and rigid world together, coupling only rigid triangle
+    /// meshes to this shell. Include shell self-contact when requested.
+    pub fn step_with_rigid_meshes(
+        &mut self,
+        world: &mut System,
+        dt: f64,
+        settings: SelfContact,
+        self_contact: bool,
+    ) -> Result<usize, Error> {
+        self.step_rigid_contacts(world, dt, settings, self_contact, Shape::Mesh)
+    }
+
+    /// Evaluate sphere contacts without stepping. Only spherical rigid shapes
+    /// participate in shell contact. Both systems must use the same SMC law.
+    pub fn sphere_contacts(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<Vec<SphereContact>, Error> {
+        let mut remaining = 1 << 24;
+        self.sphere_contacts_with_budget(world, dt, settings, &mut remaining)
+    }
+
+    pub(super) fn sphere_contacts_with_budget(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+        budget: &mut usize,
+    ) -> Result<Vec<SphereContact>, Error> {
+        self.rigid_contacts(world, dt, settings, budget, Shape::Sphere, |hit| {
+            let c = hit.contact;
+            SphereContact {
+                face: c.faces[0],
+                body: hit.body,
+                point_a: c.point_a,
+                point_b: c.point_b,
+                normal: c.normal,
+                depth: c.depth,
+                effective_radius: c.effective_radius,
+                force: c.force,
+            }
+        })
+    }
+
+    fn rigid_contacts<T>(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+        budget: &mut usize,
+        shape: Shape,
+        record: impl Fn(RigidMeshContact) -> T,
+    ) -> Result<Vec<T>, Error> {
+        if self.time != world.time() || !dt.is_finite() || dt <= 0. {
+            return Err(Error::InvalidStep);
+        }
+        if world.smc() != Some(settings.smc) {
+            return Err(Error::InvalidMaterial);
+        }
+        let shell = settings.surface()?;
+        if self.nodes.len() > CollisionMesh::MAX_ELEMENTS
+            || self.triangles.len() > CollisionMesh::MAX_ELEMENTS
+        {
+            return Err(Error::ContactLimit);
+        }
+        let mut contacts = Vec::new();
+        if self.triangles.is_empty() {
+            return Ok(contacts);
+        }
+        let mesh = self.collision_surface()?;
+        for (id, body) in world.bodies().iter().enumerate() {
+            body.validate().map_err(Error::Rigid)?;
+            if !self.filter.allows(CollisionFilter {
+                family: body.family,
+                mask: body.mask,
+            }) {
+                continue;
+            }
+            let hits = match shape {
+                Shape::Sphere if body.radius > 0. => {
+                    *budget = budget
+                        .checked_sub(self.triangles.len())
+                        .ok_or(Error::ContactLimit)?;
+                    mesh.indexed_sphere_contacts(
+                        body.collision_frame().position,
+                        body.radius,
+                        settings.sweep_radius,
+                    )
+                    .ok_or(Error::NonFinite)?
+                    .into_iter()
+                    .map(|(face, hit)| ([face, 0], hit))
+                    .collect()
+                }
+                Shape::Sphere => continue,
+                Shape::Mesh => {
+                    let Some(other) = body.mesh.as_ref() else {
+                        continue;
+                    };
+                    mesh.indexed_query_at(
+                        Some(other),
+                        body.collision_frame(),
+                        settings.sweep_radius,
+                        body.mesh_sweep_radius,
+                        budget,
+                    )
+                    .ok_or(Error::ContactLimit)?
+                }
+            };
+            if contacts.len() + hits.len() > CollisionMesh::MAX_ELEMENTS {
+                return Err(Error::ContactLimit);
+            }
+            let rigid = smc::Surface::from(body);
+            let (linear, angular) = if body.fixed {
+                (Vec3::ZERO, Vec3::ZERO)
+            } else {
+                body.limited_velocities()
+            };
+            for (faces, hit) in hits {
+                let va = self.contact_velocity(faces[0], hit.point_a)?;
+                let vb = linear + angular.cross(hit.point_b - body.position);
+                let force = smc::surface_force(settings.smc, &shell, &rigid, hit, vb - va, dt)
+                    .ok_or(Error::NonFinite)?;
+                contacts.push(record(RigidMeshContact {
+                    body: id,
+                    contact: ShellContact {
+                        faces,
+                        point_a: hit.point_a,
+                        point_b: hit.point_b,
+                        normal: hit.normal,
+                        depth: hit.depth,
+                        effective_radius: hit.effective_radius,
+                        force,
+                    },
+                }));
+            }
+        }
+        Ok(contacts)
+    }
+
+    /// Advance the shell and rigid system together. The rigid system retains
+    /// its own interactions. This step excludes shell self-contact.
+    pub fn step_with_spheres(
+        &mut self,
+        world: &mut System,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<usize, Error> {
+        self.step_rigid_contacts(world, dt, settings, false, Shape::Sphere)
+    }
+
+    /// Evaluate shell self-contact and sphere contact from the same initial
+    /// state. Return the combined count, including zero-force witnesses.
+    /// Rigid-only contacts are handled by the world and excluded from the count.
+    pub fn step_with_spheres_and_self_contact(
+        &mut self,
+        world: &mut System,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<usize, Error> {
+        self.step_rigid_contacts(world, dt, settings, true, Shape::Sphere)
+    }
+
+    fn step_rigid_contacts(
+        &mut self,
+        world: &mut System,
+        dt: f64,
+        settings: SelfContact,
+        self_contact: bool,
+        shape: Shape,
+    ) -> Result<usize, Error> {
+        let mut remaining = 1 << 24;
+        let hits = self.rigid_contacts(world, dt, settings, &mut remaining, shape, |hit| hit)?;
+        let mut count = hits.len();
+        let mut loads: Vec<_> = hits
+            .iter()
+            .map(|hit| {
+                (
+                    hit.contact.faces[0],
+                    hit.contact.point_a,
+                    -hit.contact.force,
+                )
+            })
+            .collect();
+        if self_contact {
+            let local = self.self_contacts(dt, settings)?;
+            count += local.len();
+            super::append_self_loads(&mut loads, &local);
+        }
+        let time = self.prepare_step(dt, &[], &loads)?;
+        advance_world(
+            world,
+            dt,
+            hits.iter()
+                .map(|h| (h.body, h.contact.force, h.contact.point_b)),
+        )?;
+        self.commit_step(time);
+        Ok(count)
+    }
+}
+
+pub(super) fn advance_world(
+    world: &mut System,
+    dt: f64,
+    hits: impl Iterator<Item = (usize, Vec3, Vec3)>,
+) -> Result<(), Error> {
+    world
+        .step_with_loads(dt, |bodies| {
+            for (body, force, point) in hits {
+                bodies[body].apply_force_at(force, point);
+            }
+        })
+        .map_err(Error::Rigid)
+}

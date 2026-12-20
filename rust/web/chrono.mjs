@@ -2344,18 +2344,28 @@ export async function createShellSphereSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
     const world = rigidApi(wasm, gravity, { standalone: true });
     const shell = shellApi(wasm, gravity);
-    return { world, shell, ...shellSphereApi(wasm) };
+    return { world, shell, ...shellRigidApi(wasm) };
 }
 
-function shellSphereApi(wasm) {
+export async function createShellRigidMeshSystem(source, gravity = [0, 0, 0]) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.shell_rigid_meshes === "function");
+    const world = rigidApi(wasm, gravity, { standalone: true });
+    const shell = shellApi(wasm, gravity);
+    return { world, shell, ...shellRigidApi(wasm, true) };
+}
+
+function shellRigidApi(wasm, rigidMeshes = false) {
+    const operation = rigidMeshes ? wasm.shell_rigid_meshes : wasm.shell_spheres;
+    const stride = rigidMeshes ? 17 : 16;
     function evaluate(report, dt, options, selfContact = false) {
-        check(typeof wasm.shell_spheres === "function" && Number.isFinite(dt) && dt > 0);
+        check(typeof operation === "function" && Number.isFinite(dt) && dt > 0);
         const { surface, law } = shellSurface(options);
         writeVectors(wasm, wasm.mesh_values, surface);
         check(typeof selfContact === "boolean");
         // Older modules ignore extra arguments. Reject unsupported self-contact.
-        check(!selfContact || wasm.shell_spheres.length === law.length + 3);
-        const count = wasm.shell_spheres(report, dt, ...law, selfContact);
+        check(!selfContact || operation.length === law.length + 3);
+        const count = operation(report, dt, ...law, selfContact);
         check(count >= 0);
         return count;
     }
@@ -2363,12 +2373,14 @@ function shellSphereApi(wasm) {
         contacts(dt, options) {
             const count = evaluate(true, dt, options);
             if (!count) return [];
-            const data = geometryResult(wasm, 16 * count);
+            const data = geometryResult(wasm, stride * count);
             const xyz = i => Array.from(data.subarray(i, i + 3));
             return Array.from({ length: count }, (_, i) => {
-                const k = 16 * i;
+                const k = stride * i + (rigidMeshes ? 1 : 0);
                 return {
-                    face: data[k], body: data[k + 1],
+                    ...(rigidMeshes
+                        ? { body: data[k - 1], faces: [data[k], data[k + 1]] }
+                        : { face: data[k], body: data[k + 1] }),
                     pointA: xyz(k + 2), pointB: xyz(k + 5), normal: xyz(k + 8),
                     depth: data[k + 11], effectiveRadius: data[k + 12], force: xyz(k + 13),
                 };
@@ -2419,7 +2431,7 @@ function shellGroupApi(wasm, count, gravity, world) {
         ...(world && {
             world,
             sphereContacts(i, dt, options) {
-                return shellSphereApi(slots[index(i, count)]).contacts(dt, options);
+                return shellRigidApi(slots[index(i, count)]).contacts(dt, options);
             },
         }),
         contacts(dt, options, selfContact) {
