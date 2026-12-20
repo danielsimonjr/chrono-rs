@@ -1,10 +1,12 @@
-//! Projected Jacobi, successive over-relaxation and Barzilai-Borwein for scalar constraints.
+//! Projected Jacobi, successive over-relaxation, Barzilai-Borwein and accelerated
+//! projected gradient descent for scalar constraints.
 //!
 //! Based on the bilateral and unilateral updates in `src/chrono/solver/ChSolverPSOR.cpp`
 //! (Alessandro Tasora and Radu Serban, Project Chrono, BSD-3-Clause).
 //! Inputs are free velocities and a diagonal inverse mass matrix. The
 //! coulomb module handles grouped contact rows with a friction disk.
 
+mod apgd;
 mod bb;
 mod cone;
 mod pjacobi;
@@ -12,6 +14,7 @@ mod refine;
 pub use pjacobi::{JacobiSolution, PJacobi};
 pub(crate) use refine::refine;
 pub mod coulomb;
+pub use apgd::{Apgd, ApgdSolution};
 pub use bb::Bb;
 
 /// A sparse row with residual `J * velocity + bias + compliance * lambda`.
@@ -140,6 +143,32 @@ pub enum SolveError {
     InvalidConstraint(usize),
     SingularConstraint(usize),
     NumericalOverflow,
+}
+
+// Eigen reduces a dynamic double vector in two alternating pairs on the
+// reference SSE2 build. Preserve that order even on Wasm. A one-bit change
+// in the BB2 denominator can change a later single-precision support point.
+fn dot(values: &[f64], other: &[f64]) -> f64 {
+    debug_assert_eq!(values.len(), other.len());
+    let mut lanes = [0.; 4];
+    let (groups, mut tail) = values.as_chunks::<4>();
+    let (rhs, mut rest) = other.as_chunks::<4>();
+    for (group, r) in groups.iter().zip(rhs) {
+        for ((lane, x), y) in lanes.iter_mut().zip(group).zip(r) {
+            *lane += x * y;
+        }
+    }
+    let mut even = lanes[0] + lanes[2];
+    let mut odd = lanes[1] + lanes[3];
+    if tail.len() >= 2 {
+        even += tail[0] * rest[0];
+        odd += tail[1] * rest[1];
+        tail = &tail[2..];
+        rest = &rest[2..];
+    }
+    tail.iter()
+        .zip(rest)
+        .fold(even + odd, |sum, (x, y)| sum + x * y)
 }
 
 fn finite(value: f64) -> Result<f64, SolveError> {

@@ -1,0 +1,250 @@
+//! Standalone projected Jacobi and APGD. INPUT holds little-endian f64 values:
+//! inverse masses, free velocities, then each row's flags, lower, upper, bias,
+//! compliance, initial impulse, entry count and (index, coefficient) pairs.
+//! Contact solves append (slide, roll, spin) triples. The original Jacobi
+//! sliding entry point still takes one coefficient per contact.
+
+use super::geometry::{index, DATA, INPUT};
+use crate::solver::{Apgd, Constraint, PJacobi, SolveError};
+
+enum Method {
+    Jacobi(PJacobi),
+    Apgd(Apgd),
+}
+
+#[no_mangle]
+pub extern "C" fn solve_pjacobi(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    max_iterations: usize,
+    tolerance: f64,
+    omega: f64,
+    sharpness: f64,
+    warm_start: u32,
+) -> i32 {
+    solve_pjacobi_contacts(
+        n,
+        rows,
+        entries,
+        max_iterations,
+        tolerance,
+        omega,
+        sharpness,
+        warm_start,
+        0,
+    )
+}
+
+macro_rules! contact_export {
+    ($name:ident, $width:literal) => {
+        #[no_mangle]
+        pub extern "C" fn $name(
+            n: usize,
+            rows: usize,
+            entries: usize,
+            max_iterations: usize,
+            tolerance: f64,
+            omega: f64,
+            sharpness: f64,
+            warm_start: u32,
+            contacts: usize,
+        ) -> i32 {
+            let solver = PJacobi {
+                max_iterations,
+                tolerance,
+                omega,
+                sharpness,
+                warm_start: warm_start != 0,
+            };
+            run(
+                n,
+                rows,
+                entries,
+                contacts,
+                $width,
+                warm_start,
+                Method::Jacobi(solver),
+            )
+        }
+    };
+}
+
+contact_export!(solve_pjacobi_contacts, 1);
+contact_export!(solve_pjacobi_resistance, 3);
+
+/// Returns the number of output doubles: iteration index, residual, convergence
+/// flag, velocities and multipliers. Negative values signal a failed solve.
+#[no_mangle]
+pub extern "C" fn solve_apgd(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    max_iterations: usize,
+    tolerance: f64,
+    warm_start: u32,
+    contacts: usize,
+) -> i32 {
+    let solver = Apgd {
+        max_iterations,
+        tolerance,
+        warm_start: warm_start != 0,
+    };
+    run(
+        n,
+        rows,
+        entries,
+        contacts,
+        3,
+        warm_start,
+        Method::Apgd(solver),
+    )
+}
+
+fn run(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    contacts: usize,
+    width: usize,
+    warm_start: u32,
+    method: Method,
+) -> i32 {
+    // APGD's matrix-free products also sweep the velocity vector each trial.
+    let (iterations, extra) = match &method {
+        Method::Jacobi(s) => (s.max_iterations, 0),
+        Method::Apgd(s) => (s.max_iterations, n),
+    };
+    if !(1..=100_000).contains(&n)
+        || rows > 100_000
+        || contacts > rows / 3
+        || entries > 1_000_000
+        || !(1..=100_000).contains(&iterations)
+        || rows + entries + extra > 100_000_000 / iterations
+        || warm_start > 1
+    {
+        return -1;
+    }
+    INPUT.with_borrow(|input| {
+        if input.len() != 8 * (2 * n + 7 * rows + 2 * entries + width * contacts) {
+            return -1;
+        }
+        solve(input, n, rows, entries, contacts, width, method).unwrap_or(-1)
+    })
+}
+
+fn solve(
+    input: &[u8],
+    n: usize,
+    rows: usize,
+    mut entries: usize,
+    contacts: usize,
+    width: usize,
+    method: Method,
+) -> Option<i32> {
+    let mut values = input
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|v| f64::from_le_bytes(*v));
+    let inverse_mass: Vec<_> = values.by_ref().take(n).collect();
+    let free: Vec<_> = values.by_ref().take(n).collect();
+    let mut constraints = Vec::with_capacity(rows);
+    for _ in 0..rows {
+        // Bit 0 selects unilateral. Bits 1 and 2 indicate finite bounds.
+        let flags = index(values.next()?)?;
+        let lower = values.next()?;
+        let upper = values.next()?;
+        if !lower.is_finite()
+            || !upper.is_finite()
+            || (flags & 2 == 0 && lower != 0.)
+            || (flags & 4 == 0 && upper != 0.)
+        {
+            return None;
+        }
+        let bias = values.next()?;
+        let compliance = values.next()?;
+        let lambda = values.next()?;
+        let count = index(values.next()?)?;
+        entries = entries.checked_sub(count)?;
+        if count > n || !lambda.is_finite() {
+            return None;
+        }
+        let mut jacobian = Vec::with_capacity(count);
+        for _ in 0..count {
+            jacobian.push((index(values.next()?)?, values.next()?));
+        }
+        let mut row = match flags {
+            0 => Constraint::bilateral(jacobian, bias),
+            1 => Constraint::unilateral(jacobian, bias),
+            2 => Constraint::bounded(jacobian, bias, lower, f64::INFINITY),
+            4 => Constraint::bounded(jacobian, bias, f64::NEG_INFINITY, upper),
+            6 => Constraint::bounded(jacobian, bias, lower, upper),
+            _ => return None,
+        };
+        row.compliance = compliance;
+        row.lambda = lambda;
+        constraints.push(row);
+    }
+    if entries != 0 {
+        return None;
+    }
+    let mut joint_rows = rows;
+    let mut friction = Vec::with_capacity(contacts);
+    for _ in 0..contacts {
+        let mu = if width == 3 {
+            [values.next()?, values.next()?, values.next()?]
+        } else {
+            [values.next()?, 0., 0.]
+        };
+        joint_rows = joint_rows.checked_sub(if mu[1] > 0. || mu[2] > 0. { 6 } else { 3 })?;
+        friction.push(mu);
+    }
+    let result = match method {
+        Method::Jacobi(solver) => solver
+            .solve_resistance(
+                &inverse_mass,
+                &free,
+                &mut constraints,
+                joint_rows,
+                &friction,
+            )
+            .map(|s| {
+                let header = [
+                    s.iterations as f64,
+                    s.max_violation,
+                    s.max_delta,
+                    f64::from(s.converged),
+                ];
+                output(&header, s.velocity, &constraints)
+            }),
+        Method::Apgd(solver) => solver
+            .solve_resistance(
+                &inverse_mass,
+                &free,
+                &mut constraints,
+                joint_rows,
+                &friction,
+            )
+            .map(|s| {
+                let header = [s.iterations as f64, s.residual, f64::from(s.converged)];
+                output(&header, s.velocity, &constraints)
+            }),
+    };
+    match result {
+        Ok(count) => Some(count),
+        Err(SolveError::SingularConstraint(_)) => Some(-2),
+        Err(SolveError::NumericalOverflow) => Some(-3),
+        Err(_) => None,
+    }
+}
+
+fn output(header: &[f64], velocity: Vec<f64>, constraints: &[Constraint]) -> i32 {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend_from_slice(header);
+        out.extend(velocity);
+        out.extend(constraints.iter().map(|row| row.lambda));
+        out.len() as i32
+    })
+}

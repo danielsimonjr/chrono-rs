@@ -188,6 +188,38 @@ For scalar mesh contacts with `bb-contact` or `pjacobi`, checkpoints also preser
 
 Two-body scalar mesh worlds now save the tree so adding a third body preserves collision order. Older readers that require three tree leaves cannot read these checkpoints. Older checkpoints remain readable, but pair order alone cannot recover earlier interleaving. Readers must support all sections present in a checkpoint. See the [comparison with fresh C++ worlds](PARITY.md#restarting-both-implementations-from-the-same-state).
 
+### Standalone accelerated projected gradient descent
+
+Use `chrono_rs::solver::Apgd` in Rust or `solveApgd` in JavaScript for
+the sequential Chrono solver. Supply a diagonal inverse mass, free
+velocities and sparse constraint rows. For example, a unit mass
+approaching a fixed surface at 2 m/s needs a normal impulse of 2 N s.
+
+```js
+import { solveApgd } from "./chrono.mjs";
+
+const result = await solveApgd(module, [1], [-2], [
+    { jacobian: [[0, 1]], unilateral: true },
+], { maxIterations: 50, tolerance: 1e-8 });
+// result.velocity[0] is 0 and result.lambda[0] is 2.
+```
+
+The row and friction formats match the projected Jacobi examples below.
+Rust provides `solve`, `solve_contacts` and `solve_resistance`. Rust writes
+the selected multipliers to the rows on success. JavaScript returns them
+in `lambda`. With `warmStart: true` the solver uses the supplied multipliers
+as its initial guess. Defaults are a cold start, 50 iterations and zero
+tolerance.
+
+`residual` is the smallest projected gradient norm seen during the solve.
+Check `converged` before relying on a result. The solver retains the best
+trial if the budget runs out. Chrono reports the zero-based iteration
+index on early success, so `iterations` can be zero after one trial.
+A nonempty solve with zero tolerance always reports the full budget and
+`converged: false`. Empty input rows return the free velocities and
+`converged: true`. This API solves supplied rows independently of the
+world's joint solver.
+
 ### Projected Jacobi for scalar constraints
 
 Use `solver::PJacobi::solve` in Rust or `solvePJacobi` in JavaScript to

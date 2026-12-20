@@ -2175,6 +2175,27 @@ for mode in slide friction; do
 done
 ```
 
+### Sequential accelerated projected gradient descent
+
+Run `bash src/tests/rust/apgd.sh BUILD OUT` against shared Chrono_core
+at `8a86a7b`. Compare `OUT/apgd.csv` and `OUT/apgd-contact.csv` with the
+same files under `rust/tests`. The 14 scalar cases mix a bilateral row
+and two unilateral rows. The 56 contact cases pair a joint with a
+sliding contact and vary cohesion, normal bias and friction. Both sets
+include cold and warm starts, fixed budgets and early stopping.
+Native Rust and Wasm check velocities, impulses, projected gradient
+norms and Chrono's iteration index. The scalar cold start at tolerance
+1e-6 and budget 50 returns the same best trial as the fixed 20-step run.
+
+The matrix-free solver follows `ChSolverAPGD`, including its use of
+the Schur product alone on line search retries. It uses the maximum
+diagonal when the initial displacement to the all-ones vector or its
+Schur product vanishes. It stops shrinking the trial step at floating
+point resolution. These safeguards avoid division by zero and overflow
+at stationary points. The warm cohesive cases exercise the latter guard.
+Rigid world integration, C++ angular resistance trajectories and
+multicore APGD remain open.
+
 ### Projected Jacobi for scalar rows
 
 Run `bash src/tests/rust/pjacobi.sh BUILD OUT` against a shared Chrono_core
