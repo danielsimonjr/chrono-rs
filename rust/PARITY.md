@@ -2610,7 +2610,12 @@ step 33 and separates through step 64. The first force has Z component
 80/17 N and X component 0 or −10/17 N. The generator checks the friction
 cone and all four nodal impulses. Native and Wasm peak errors stayed below
 2.5 × 10⁻¹⁶ m, 1.9 × 10⁻¹⁵ m/s and 10⁻¹² N for these explicit pairs.
-Automatic mesh edge selection and mixed face and edge solves remain open.
+Rust and Wasm replay both traces with explicit pairs and automatic edge
+selection. For the latter, compare the sweep with an independent exhaustive
+search over 96 disjoint segments per axis (13,680 possible pairs total).
+Separate tests cover shared vertex ownership, exact tangency and exclusion
+of adjacent edges. These selection rules are tested analytically. The C++
+callback covers interior witnesses only. Mixed face and edge solves remain open.
 
 ### Crossing a deforming seam
 

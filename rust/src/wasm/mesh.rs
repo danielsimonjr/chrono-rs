@@ -114,6 +114,34 @@ pub extern "C" fn mesh_step_projected(
 }
 
 const MAX_PROJECTED_CONTACTS: usize = 100_000 / 3;
+const MAX_CANDIDATES: usize = 10_000_000;
+
+// Both selection queries read packed node IDs and return six doubles per hit.
+fn contact_records<T>(
+    input_len: usize,
+    select: impl FnOnce(&Mesh, &[usize]) -> Result<Vec<T>, crate::fea::Error>,
+    encode: impl Fn(T) -> [f64; 6],
+) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if data.len() != input_len {
+            return -1;
+        }
+        let Some(ids) = data.iter().copied().map(index).collect::<Option<Vec<_>>>() else {
+            return -1;
+        };
+        let Ok(hits) = MESH.with_borrow(|mesh| select(mesh, &ids)) else {
+            return -1;
+        };
+        data.clear();
+        if data.try_reserve_exact(6 * hits.len()).is_err() {
+            return -1;
+        }
+        for hit in hits {
+            data.extend(encode(hit));
+        }
+        data.len() as i32
+    })
+}
 
 /// Read node IDs followed by face triples from DATA. Each result occupies
 /// six doubles and can be used as a mesh_step_projected_faces input record.
@@ -126,19 +154,14 @@ pub extern "C" fn mesh_node_face_contacts(
 ) -> i32 {
     if node_count > 100_000
         || face_count > 100_000
-        || node_count.saturating_mul(face_count) > 10_000_000
+        || node_count.saturating_mul(face_count) > MAX_CANDIDATES
     {
         return -1;
     }
-    DATA.with_borrow_mut(|data| {
-        if data.len() != node_count + 3 * face_count {
-            return -1;
-        }
-        let Some(ids) = data.iter().copied().map(index).collect::<Option<Vec<_>>>() else {
-            return -1;
-        };
-        let (nodes, faces) = ids.split_at(node_count);
-        let Ok(hits) = MESH.with_borrow(|mesh| {
+    contact_records(
+        node_count + 3 * face_count,
+        |mesh, ids| {
+            let (nodes, faces) = ids.split_at(node_count);
             mesh.node_face_contacts_limited(
                 nodes,
                 faces.as_chunks::<3>().0,
@@ -146,20 +169,36 @@ pub extern "C" fn mesh_node_face_contacts(
                 friction,
                 MAX_PROJECTED_CONTACTS,
             )
-        }) else {
-            return -1;
-        };
-        data.clear();
-        if data.try_reserve_exact(6 * hits.len()).is_err() {
-            return -1;
-        }
-        for hit in hits {
-            data.push(hit.node as f64);
-            data.extend(hit.face.map(|id| id as f64));
-            data.extend([hit.radius, hit.friction]);
-        }
-        data.len() as i32
-    })
+        },
+        |hit| {
+            let [a, b, c] = hit.face.map(|id| id as f64);
+            [hit.node as f64, a, b, c, hit.radius, hit.friction]
+        },
+    )
+}
+
+/// Replace endpoint pairs in DATA with mesh_step_projected_edges records.
+#[no_mangle]
+pub extern "C" fn mesh_edge_contacts(edge_count: usize, radius: f64, friction: f64) -> i32 {
+    if edge_count.saturating_mul(edge_count.saturating_sub(1)) / 2 > MAX_CANDIDATES {
+        return -1;
+    }
+    contact_records(
+        2 * edge_count,
+        |mesh, ids| {
+            mesh.edge_contacts_limited(
+                ids.as_chunks::<2>().0,
+                radius,
+                friction,
+                MAX_PROJECTED_CONTACTS,
+            )
+        },
+        |hit| {
+            let [a, b] = hit.first.map(|id| id as f64);
+            let [c, d] = hit.second.map(|id| id as f64);
+            [a, b, c, d, hit.radius, hit.friction]
+        },
+    )
 }
 
 enum ContactKind {

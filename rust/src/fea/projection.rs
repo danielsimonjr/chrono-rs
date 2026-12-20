@@ -1,4 +1,5 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
+mod edge_selection;
 mod selection;
 use super::{Error, ExplicitMethod, Mesh, Vec3};
 use crate::geometry::{triangle_projection, TriangleProjection};
@@ -142,6 +143,12 @@ pub struct EdgePair {
 
 impl Target for EdgePair {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        self.query(mesh, false)
+    }
+}
+
+impl EdgePair {
+    fn query(&self, mesh: &Mesh, skip_immobile: bool) -> Result<Option<Hit>, Error> {
         let [i, j] = self.first;
         let [k, l] = self.second;
         if i == j
@@ -159,6 +166,9 @@ impl Target for EdgePair {
         let [a, b, c, d] = ids.map(|id| mesh.node(id).ok_or(Error::InvalidNode));
         let nodes = [a?, b?, c?, d?];
         if nodes.iter().all(|node| node.fixed) {
+            if skip_immobile {
+                return Ok(None);
+            }
             return Err(Error::InvalidProjection);
         }
         let [a, b, c, d] = nodes.map(|node| node.position);
@@ -174,12 +184,17 @@ impl Target for EdgePair {
         // The two centre lines must define a normal and at least one
         // participating endpoint must be able to respond to the impulse.
         let weights = [1. - u, u, v - 1., -v];
-        if distance == 0.
-            || nodes
-                .iter()
-                .zip(weights)
-                .all(|(node, w)| node.fixed || w == 0.)
+        if nodes
+            .iter()
+            .zip(weights)
+            .all(|(node, w)| node.fixed || w == 0.)
         {
+            if skip_immobile {
+                return Ok(None);
+            }
+            return Err(Error::InvalidProjection);
+        }
+        if distance == 0. {
             return Err(Error::InvalidProjection);
         }
         Ok(Some(Hit {
