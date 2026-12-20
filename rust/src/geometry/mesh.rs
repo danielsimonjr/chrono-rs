@@ -66,19 +66,31 @@ impl CollisionMesh {
             });
             remap.push(id);
         }
-        let mut faces = Vec::with_capacity(surface.faces().len());
+        let faces = surface
+            .faces()
+            .iter()
+            .map(|face| face.map(|i| remap[i]))
+            .collect();
+        Self::from_nodes(vertices, faces)
+    }
+
+    // A deformable shell has persistent node identities. Unlike imported
+    // rigid surfaces, two nodes touching at an instant must not be welded.
+    pub(crate) fn from_nodes(vertices: Vec<Vec3>, faces: Vec<[usize; 3]>) -> Option<Self> {
+        if vertices.len() > Self::MAX_ELEMENTS || faces.len() > Self::MAX_ELEMENTS {
+            return None;
+        }
         let mut vertex_faces = vec![Vec::new(); vertices.len()];
-        for &face in surface.faces() {
-            let [a, b, c] = face.map(|v| remap[v]);
-            // TriangleMesh has already checked the indices and 3D area.
-            let normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]);
-            if !normal.norm().is_finite() {
+        for (id, &[a, b, c]) in faces.iter().enumerate() {
+            let origin = *vertices.get(a)?;
+            let normal = (*vertices.get(b)? - origin).cross(*vertices.get(c)? - origin);
+            let area = normal.norm();
+            if !area.is_finite() || area < f64::MIN_POSITIVE {
                 return None;
             }
             for i in [a, b, c] {
-                vertex_faces[i].push(faces.len());
+                vertex_faces[i].push(id);
             }
-            faces.push([a, b, c]);
         }
         Some(Self(Arc::new(Data {
             vertices,

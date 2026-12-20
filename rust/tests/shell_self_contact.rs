@@ -1,0 +1,234 @@
+//! Compare swept BST self-contact with explicitly applied nodal forces.
+use chrono_rs::{
+    math::Vec3,
+    physics::{Smc, SmcMaterial, SmcModel},
+    shell::{Mesh, SelfContact},
+    shell_material::Material,
+};
+
+const D: f64 = 1. / 32.;
+const DT: f64 = 1. / 1024.;
+
+fn hooke() -> SelfContact {
+    SelfContact {
+        sweep_radius: D,
+        friction: 0.5,
+        smc: Smc {
+            model: SmcModel::Hooke,
+            use_material_properties: false,
+            ..Smc::default()
+        },
+        coefficients: SmcMaterial {
+            kn: 128.,
+            kt: 4096.,
+            gn: 0.,
+            gt: 0.,
+            ..SmcMaterial::default()
+        },
+        ..SelfContact::default()
+    }
+}
+
+fn panels(adjacent: bool) -> Mesh {
+    let mut m = Mesh::new(Vec3::ZERO);
+    let tip = Vec3::Z * D;
+    for p in [
+        -Vec3::X - Vec3::Y,
+        Vec3::X - Vec3::Y,
+        Vec3::Y,
+        tip,
+        tip + (Vec3::X + Vec3::Z) * 0.5,
+    ] {
+        m.add_node(p, false).unwrap();
+    }
+    let last = if adjacent {
+        0
+    } else {
+        m.add_node(tip + (Vec3::Y + Vec3::Z) * 0.5, false).unwrap()
+    };
+    let mat = Material::isotropic(1000., 0.).unwrap();
+    for ids in [[0, 1, 2], [3, 4, last]] {
+        m.add_triangle(ids, mat, 60., 0.1).unwrap();
+    }
+    m
+}
+
+fn same(a: &Mesh, b: &Mesh) {
+    assert_eq!(a.time(), b.time());
+    for id in 0..a.node_count() {
+        let (p, q) = (a.node(id).unwrap(), b.node(id).unwrap());
+        assert_eq!(p.load, q.load);
+        assert!((p.position - q.position).norm() < 1e-12);
+        assert!((p.velocity - q.velocity).norm() < 1e-12);
+    }
+}
+
+fn momentum(m: &Mesh) -> Vec3 {
+    (0..m.node_count()).fold(Vec3::ZERO, |p, i| {
+        let n = m.node(i).unwrap();
+        p + n.velocity * n.mass
+    })
+}
+
+#[test]
+fn one_swept_tip_transfers_equal_and_opposite_hooke_impulses() {
+    let mut m = panels(false);
+    let mut manual = m.clone();
+    // Gap D and two sweeps D give 128 D = 4 N. The projection onto
+    // the lower face has barycentric weights (1/4,1/4,1/2).
+    // The upper witness at zero projects to (-D/3,-D/3,2D/3)
+    // on the plane z=x+y+D, just outside the triangle.
+    for (i, f) in [-1., -1., -2., 4. + 16. * D / 3., -8. * D / 3., -8. * D / 3.]
+        .into_iter()
+        .enumerate()
+    {
+        manual.set_load(i, Vec3::Z * f).unwrap();
+    }
+    manual.step(DT).unwrap();
+    for i in 0..6 {
+        manual.set_load(i, Vec3::ZERO).unwrap();
+    }
+    assert_eq!(m.step_with_self_contact(DT, hooke()).unwrap(), 1);
+    same(&m, &manual);
+    assert!(momentum(&m).norm() < 1e-12);
+    m.step(DT).unwrap();
+    manual.step(DT).unwrap();
+    same(&m, &manual);
+}
+
+#[test]
+fn slipping_tip_is_limited_by_coulomb_friction() {
+    let mut m = panels(false);
+    // Give the entire upper triangle +1 m/s without changing its shape.
+    for id in 3..6 {
+        let mass = m.node(id).unwrap().mass;
+        m.set_load(id, Vec3::X * (mass / DT)).unwrap();
+    }
+    m.step(DT).unwrap();
+    for id in 3..6 {
+        m.set_load(id, Vec3::ZERO).unwrap();
+    }
+    let before = momentum(&m);
+    let mut manual = m.clone();
+    // Trial kt*dt*slip=4 N is limited to 0.5*4=2 N.
+    let f = Vec3::new(-2., 0., 4.);
+    let point = m.node(3).unwrap().position;
+    manual
+        .step_with_contacts(DT, &[(0, point, -f), (1, point - Vec3::Z * D, f)])
+        .unwrap();
+    assert_eq!(m.step_with_self_contact(DT, hooke()).unwrap(), 1);
+    same(&m, &manual);
+    assert!((momentum(&m) - before).norm() < 1e-12);
+}
+
+#[test]
+fn incident_faces_and_exact_tangency_skip_the_response() {
+    for (adjacent, radius) in [(true, D), (false, D / 2.)] {
+        let mut m = panels(adjacent);
+        let mut free = m.clone();
+        free.step(DT).unwrap();
+        let mut settings = hooke();
+        settings.sweep_radius = radius;
+        assert_eq!(m.step_with_self_contact(DT, settings).unwrap(), 0);
+        same(&m, &free);
+    }
+}
+
+#[test]
+fn failed_contact_step_leaves_time_loads_and_state_unchanged() {
+    let mut m = panels(false);
+    m.set_load(4, Vec3::Y).unwrap();
+    let mut clean = m.clone();
+    let mut bad = hooke();
+    bad.sweep_radius = -D;
+    assert!(m.step_with_self_contact(DT, bad).is_err());
+    let mut bad = hooke();
+    bad.coefficients.kn = f64::NAN;
+    assert!(m.step_with_self_contact(DT, bad).is_err());
+    for dt in [0., f64::MAX] {
+        assert!(m.step_with_self_contact(dt, hooke()).is_err());
+        same(&m, &clean);
+    }
+    assert_eq!(m.step_with_self_contact(DT, hooke()).unwrap(), 1);
+    clean.step_with_self_contact(DT, hooke()).unwrap();
+    same(&m, &clean);
+}
+
+#[test]
+fn automatic_response_matches_chrono_smc_at_both_witnesses() {
+    let csv = include_str!("shell-smc.csv");
+    assert_eq!(csv.lines().count(), 24);
+    for row in csv.lines() {
+        let (model, fields) = row.split_once(',').unwrap();
+        let model = match model {
+            "hooke" => SmcModel::Hooke,
+            "hertz" => SmcModel::Hertz,
+            "plainCoulomb" => SmcModel::PlainCoulomb,
+            "flores" => SmcModel::Flores,
+            _ => unreachable!(),
+        };
+        let data: Vec<f64> = fields.split(',').map(|s| s.parse().unwrap()).collect();
+        let velocity = Vec3::new(data[1], 0., data[2]);
+        let expected = Vec3::new(data[3], data[4], data[5]);
+        let mut mesh = panels(false);
+        for id in 3..6 {
+            let mass = mesh.node(id).unwrap().mass;
+            mesh.set_load(id, velocity * (mass / DT)).unwrap();
+        }
+        mesh.step(DT).unwrap();
+        for id in 3..6 {
+            mesh.set_load(id, Vec3::ZERO).unwrap();
+        }
+        let settings = SelfContact {
+            sweep_radius: D,
+            smc: Smc {
+                model,
+                use_material_properties: data[0] == 1.,
+                ..Smc::default()
+            },
+            ..SelfContact::default()
+        };
+        let before = momentum(&mesh);
+        assert_eq!(mesh.step_with_self_contact(DT, settings).unwrap(), 1);
+        let mut lower = Vec3::ZERO;
+        for id in 0..3 {
+            let node = mesh.node(id).unwrap();
+            lower += node.velocity * (node.mass / DT);
+        }
+        assert!((lower + expected).norm() < 1e-9, "{row}: {lower:?}");
+        assert!((momentum(&mesh) - before).norm() < 1e-12);
+    }
+}
+
+#[test]
+fn distinct_nodes_at_the_same_position_do_not_create_adjacency() {
+    let mut m = Mesh::new(Vec3::ZERO);
+    let corner = -Vec3::X - Vec3::Y;
+    for p in [
+        corner,
+        Vec3::X - Vec3::Y,
+        Vec3::Y,
+        Vec3::Z * D,
+        Vec3::new(0.5, 0., 0.5 + D),
+        corner,
+    ] {
+        m.add_node(p, false).unwrap();
+    }
+    for ids in [[0, 1, 2], [3, 4, 5]] {
+        m.add_triangle(ids, Material::isotropic(1000., 0.).unwrap(), 60., 0.1)
+            .unwrap();
+    }
+    assert!(m.step_with_self_contact(DT, hooke()).unwrap() > 0);
+}
+
+#[test]
+fn free_panels_separate_without_creating_linear_momentum() {
+    let mut mesh = panels(false);
+    let mut active = 0;
+    for _ in 0..256 {
+        active += usize::from(mesh.step_with_self_contact(DT, hooke()).unwrap() > 0);
+        assert!(momentum(&mesh).norm() < 1e-12);
+    }
+    assert!(active > 1 && active < 256);
+    assert_eq!(mesh.step_with_self_contact(DT, hooke()).unwrap(), 0);
+}

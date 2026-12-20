@@ -2635,6 +2635,37 @@ query from current world positions in the same face order. Supply the
 two forces at their respective witness points. The caller chooses the
 force law. See `rust/tests/shell_contact.mjs` for a momentum check.
 
+#### Automatic shell self-contact
+
+For a standalone triangular shell, replace the ordinary step with
+`stepWithSelfContact` to detect nonadjacent faces, calculate frictional
+forces and advance the shell once. Supply a positive sweep radius in
+metres on each face. The return value counts geometric contacts before
+integration, including any whose force is zero.
+
+```js
+const count = shell.stepWithSelfContact(1 / 1024, {
+    sweepRadius: 1 / 32,
+    friction: 0.5,
+    smc: { model: "hooke", useMaterialProperties: false },
+    coefficients: { kn: 128, kt: 4096, gn: 0, gt: 0 },
+});
+```
+
+In Rust use `mesh.step_with_self_contact(dt, shell::SelfContact {
+sweep_radius: 0.01, ..Default::default() })`. Both APIs default to Hertz
+with friction 0.6 and restitution 0.4. The JavaScript `smc`, `coefficients`
+and `elasticity` options follow the rigid system's `setSmc`,
+`setSmcMaterial` and `setHertzMaterial` settings. These properties apply
+uniformly to the shell, independently of its elastic plies.
+
+The search rebuilds from the current nodes each step. Shared node IDs
+exclude a pair. Distinct nodes at the same position retain their identities.
+The limits are 65,536 nodes, faces and output contacts each and the same
+work budget as the mesh query. Use a step small enough to resolve the
+elastic and contact response. Discrete detection can miss fast crossings.
+This API does not handle contact between separate shell instances.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.

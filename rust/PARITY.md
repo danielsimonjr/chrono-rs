@@ -147,8 +147,33 @@ node rust/tests/shell_contact.mjs dist-runtime/chrono_rs.wasm
 ```
 
 The Wasm test also feeds equal and opposite forces from a self-contact
-pair to two free triangles and checks linear momentum. Automatic force
-generation, friction and full FEA trajectories remain unverified.
+pair to two free triangles and checks linear momentum. The automatic
+response is checked separately below.
+
+### Automatic shell self-contact
+
+`shell::Mesh::step_with_self_contact` and `shell.stepWithSelfContact`
+apply smooth forces at both swept witnesses, using projected velocities
+and preserving the identity of distinct coincident nodes. The contact
+mass is 1 kg on each side as in `ChContactTriangleXYZ::GetContactableMass`.
+The shell integrator uses the actual lumped masses.
+
+The C++ force comparison covers 24 combinations of Hooke, Hertz,
+Plain Coulomb and Flores, direct and material-based coefficients, and
+three prescribed relative velocities. Both runtimes recover the force
+from the lower panel's momentum change within 1e−9 N. The C++ fixture
+uses the original material and force laws with prescribed witnesses.
+The separate 256-step separation tests check total linear momentum
+within 1e−12 kg·m/s. They do not compare full trajectories against
+ChSystemSMC. Persistent friction history and implicit contact Jacobians
+remain outside these tests.
+
+```sh
+bash src/tests/rust/smc.sh --shell-fixture > shell-smc.csv
+cmp rust/tests/shell-smc.csv shell-smc.csv
+cargo test --locked --test shell_self_contact
+node rust/tests/shell_self_contact.mjs dist-runtime/chrono_rs.wasm
+```
 
 ### Continuous mesh-pair impacts
 
