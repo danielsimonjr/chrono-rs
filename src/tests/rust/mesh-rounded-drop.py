@@ -20,13 +20,19 @@ class Layout:
         self.hits = self.count + 2
 
 
-def traces(path, layout):
+def cases(filtered):
+    for pair, mu in itertools.product(PAIRS, (0, 0.5)):
+        for variant in range(12 if filtered and pair == "sphere-capsule" else 2):
+            yield pair, mu, variant
+
+
+def traces(path, layout, filtered):
     with path.open(newline="") as stream:
         reader = csv.reader(stream)
-        for pair, mu, reverse in itertools.product(PAIRS, (0, 0.5), (0, 1)):
+        for pair, mu, variant in cases(filtered):
             rows = []
             for step in range(STEPS):
-                key = pair, mu, reverse, step
+                key = pair, mu, variant, step
                 line = next(reader, [])
                 if not line or line[0] != pair:
                     raise ValueError((path, key, "missing or out of order"))
@@ -118,13 +124,13 @@ def fixture(rows, layout):
     for row in rows:
         sequence = "".join(str(int(i) - 1) for i in row[layout.hits + 1::12])
         schedule.append(f"{int(row[layout.count + 1])}:{sequence}")
-    pair, mu, reverse = rows[0][:3]
-    return [pair, f"{mu:g}", int(reverse), " ".join(schedule), *rows[-1][4:layout.impulse]]
+    pair, mu, variant = rows[0][:3]
+    return [pair, f"{mu:g}", int(variant), " ".join(schedule), *rows[-1][4:layout.impulse]]
 
 
 def main(folder, output, cohesive, mobile, filtered):
     layout = Layout(mobile or filtered)
-    sources = [traces(folder / filename, layout) for filename in ("cpp.csv", "native.csv", "wasm.csv")]
+    sources = [traces(folder / filename, layout, filtered) for filename in ("cpp.csv", "native.csv", "wasm.csv")]
     totals = []
     fixtures = []
     tension = at_limit = 0

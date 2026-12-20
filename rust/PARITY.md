@@ -1116,9 +1116,8 @@ it to contact. Native Rust and Wasm match the C++ order, gap, witnesses
 and normal to 1e−14 across 360 sphere and 432 capsule contacts. There
 are 18 empty passes and 108 reported contacts with positive gaps. The
 tests restore after each step, then reset all three poses and velocities.
-[Filtered free motion](#filtered-probes-on-a-moving-mesh) covers two
-insertion orders at zero envelope. The padded case and the other four
-orders still have prescribed poses only.
+[Filtered free motion](#filtered-probes-on-a-moving-mesh) covers all six
+insertion orders and both envelope settings in a separate drop test.
 
 ```sh
 bash src/tests/rust/mesh-rounded-repeat.sh build out/rounded
@@ -1328,16 +1327,26 @@ cmp rust/tests/mesh-rounded-drop-mobile.csv "$out/summary.csv"
 The same seven shape combinations as the mobile stacks start side by
 side, 0.25 m apart. Both probes belong to family 1 and exclude their own
 family. Their shapes can overlap while each contacts the free four-face
-mesh independently. All three bodies have zero collision envelopes and
-rolling and spinning resistance. Two friction settings and forward and
-reverse insertion give 28 trajectories of 128 steps at 1/256 s.
+mesh independently. All three bodies have rolling and spinning resistance.
+Each combination runs with two friction settings and both forward and
+reverse insertion at zero envelope. The sphere and capsule also run in
+the other four insertion orders. All six orders for that pair repeat with
+a 1/512 m mesh envelope and 1/256 m probe envelopes. This gives 48
+trajectories of 128 steps at 1/256 s.
+
+For the sphere and capsule, positive envelopes increase the contact count
+from 144 to 300. The count with positive gaps rises from 120 to 276. Comparing
+C++ positions at the same step, friction and insertion order, the largest
+displacement between envelope settings is below 3.27e−8 m. With envelopes
+held constant, changing insertion order from forward to any other order
+changes positions by less than 2.23e−16 m.
 
 Native Rust and Wasm match the C++ positions, velocities, spins, impulses,
-ordered contact geometry and iteration counts over 3,584 steps. The
+ordered contact geometry and iteration counts over 6,144 steps. The
 orientation tolerance is 1e−15 after normalizing the C++ quaternion.
-There are 494 contacts across 270 steps. Both probes contact the mesh
-on 96 steps and both receive vertical impulses above 1e−9 N·s on 28.
-The solver uses 9,252 iterations. Eighteen solves reach the 300-iteration
+There are 890 contacts across 542 steps. Both probes contact the mesh
+on 220 steps and both receive vertical impulses above 1e−9 N·s on 48.
+The solver uses 14,992 iterations. Twenty-eight solves reach the 300-iteration
 cap, so matching results do not establish convergence for those solves.
 
 ```sh

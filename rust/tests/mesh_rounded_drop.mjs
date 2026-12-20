@@ -29,7 +29,11 @@ function halfHeight(shape) {
 
 const mobile = mode => mode === "mobile" || mode === "filtered";
 
-function setup(pair, friction, reverse, mode) {
+// Variants 0 and 1 retain the original forward and reverse insertion order.
+// The filtered sphere-capsule fixture repeats all six orders with envelopes.
+const orders = [[0, 1, 2], [2, 1, 0], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1]];
+
+function setup(pair, friction, variant, mode) {
     world.reset(gravity);
     world.setJointSolver("bb-contact");
     world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
@@ -44,10 +48,11 @@ function setup(pair, friction, reverse, mode) {
     const layers = [base, { ...a, mass: 2, position: [filtered ? 0.375 : 0.5, 0.5, za] },
         { ...b, mass: 2, position: [filtered ? 0.625 : 0.5, 0.5, zb] }];
     const ids = [];
-    for (const layer of reverse ? [2, 1, 0] : [0, 1, 2]) {
+    for (const layer of orders[variant % orders.length]) {
         const shape = layers[layer];
         const id = world.addBody(shape);
         ids[layer] = id;
+        if (variant >= orders.length) world.setCollisionEnvelope(id, layer === 0 ? 1 / 512 : 1 / 256);
         if (filtered && layer) world.setCollisionFilter(id, 1, 0x7ffd);
         else world.setCollisionFilter(id, 0, 0x7fff);
         if (mode === "cohesive") world.setCohesionImpulse(id, 1 / 256);
@@ -87,17 +92,18 @@ async function compare(mode, suffix, trace) {
     let scene = 0;
     for (const pair of pairs) {
         for (const friction of [0, 0.5]) {
-            for (const reverse of [0, 1]) {
+            const variants = mode === "filtered" && pair === "sphere-capsule" ? 2 * orders.length : 2;
+            for (let variant = 0; variant < variants; variant++) {
                 const [name, mu, order, schedule, ...state] = fixtures[scene++].split(",");
-                assert.deepEqual([name, Number(mu), Number(order)], [pair, friction, reverse]);
+                assert.deepEqual([name, Number(mu), Number(order)], [pair, friction, variant]);
                 const expected = schedule.split(" ");
                 assert.equal(expected.length, 128);
-                const ids = setup(pair, friction, reverse, mode);
+                const ids = setup(pair, friction, variant, mode);
                 const movers = ids.slice(1);
                 if (mobile(mode)) movers.push(ids[0]);
                 assert.equal(state.length, 13 * movers.length);
                 for (let step = 0; step < 128; step++) {
-                    const row = [pair, friction, reverse, step];
+                    const row = [pair, friction, variant, step];
                     const key = row.join("/");
                     const hits = world.contacts();
                     const before = movers.map(id => world.state(id).velocity);

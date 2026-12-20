@@ -10,7 +10,7 @@
 # --mobile frees the floor with the same resistance as --resistance.
 # Both free-floor modes add a third state after B and a third impulse after B's impulse.
 # Same single-precision Bullet build as mesh-drop.sh. OUT/cpp.csv has
-# no header. Each row records pair, friction, reverse insertion, zero-based
+# no header. Each row records pair, friction, variant, zero-based
 # step, post-step states of A then B (position, quaternion wxyz, velocity,
 # world spin), total contact impulse on A and on B (xyz each), hit count
 # and raw BB iterations for this solve (including empty steps).
@@ -18,7 +18,8 @@
 # and upper IDs, signed gap, lower point, upper point and normal from lower
 # to upper, all from the beginning of the step. IDs always count from the
 # floor (0) to the middle sphere or capsule (1) and the top primitive (2).
-# Reverse insertion adds B, A, floor, in that order.
+# Variants 0 and 1 insert layers 012 and 210. Filtered sphere-capsule
+# adds 021, 102, 120, 201 then repeats all six with positive envelopes.
 set -euo pipefail
 if (( $# > 3 )) || [[ $# == 3 && $3 != --resistance && $3 != --mixed-resistance && $3 != --compliant && $3 != --cohesive && $3 != --mobile && $3 != --filtered ]]; then
     echo "Usage: bash mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant|--cohesive|--mobile|--filtered]" >&2
@@ -140,7 +141,7 @@ void xyz(const V& p) {
     std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z();
 }
 
-void run(const std::string& pair, double friction, bool reverse, Mode mode) {
+void run(const std::string& pair, double friction, int variant, Mode mode) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -185,7 +186,8 @@ void run(const std::string& pair, double friction, bool reverse, Mode mode) {
         floor->SetInertiaXX(V(1, 1, 1));
     }
     floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, !mobile, false, 1. / 32.));
-    floor->GetCollisionModel()->SetEnvelope(0);
+    const bool padded = variant >= 6;
+    floor->GetCollisionModel()->SetEnvelope(padded ? 1. / 512. : 0.);
     floor->EnableCollision(true);
     // Use the dimensions and margins of mesh-direct-rounded.sh and
     // mesh-direct-special.sh. All collision envelopes are zero.
@@ -212,7 +214,7 @@ void run(const std::string& pair, double friction, bool reverse, Mode mode) {
     for (const auto& body : {a, b}) {
         body->SetMass(2.);
         body->SetInertiaXX({1, 1, 1});
-        body->GetCollisionModel()->SetEnvelope(0);
+        body->GetCollisionModel()->SetEnvelope(padded ? 1. / 256. : 0.);
         if (filtered) {
             body->GetCollisionModel()->SetFamily(1);
             body->GetCollisionModel()->DisallowCollisionsWith(1);
@@ -233,8 +235,9 @@ void run(const std::string& pair, double friction, bool reverse, Mode mode) {
         b->SetPos({0.5, 0.5, z + half_a + half_b - 1. / 1024.});
     b->SetPosDt({0, 0, -0.75});
     const Stack stack{floor, a, b};
-    for (size_t i = 0; i < stack.size(); ++i)
-        sys.AddBody(stack[reverse ? stack.size() - 1 - i : i]);
+    constexpr size_t orders[6][3] = {{0, 1, 2}, {2, 1, 0}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}};
+    for (auto layer : orders[variant % 6])
+        sys.AddBody(stack[layer]);
 
     std::vector<std::shared_ptr<ChBody>> movers{a, b};
     if (mobile)
@@ -256,7 +259,7 @@ void run(const std::string& pair, double friction, bool reverse, Mode mode) {
         const auto iterations = solver->GetIterations();
         at_limit += iterations == 300;
         contacts += report->hits.size();
-        std::cout << pair << ',' << friction << ',' << reverse << ',' << step;
+        std::cout << pair << ',' << friction << ',' << variant << ',' << step;
         for (const auto& body : movers) {
             xyz(body->GetPos());
             const auto& q = body->GetRot();
@@ -285,7 +288,7 @@ void run(const std::string& pair, double friction, bool reverse, Mode mode) {
         }
         std::cout << '\n';
     }
-    std::cerr << "C++ " << pair << " mu=" << friction << " reverse=" << reverse << " contacts=" << contacts
+    std::cerr << "C++ " << pair << " mu=" << friction << " variant=" << variant << " contacts=" << contacts
               << " simultaneous=" << simultaneous << " steps at iteration limit=" << at_limit;
     if (mode != Mode::None && mode != Mode::Cohesive)
         std::cerr << " rolling=" << rolls << " spinning=" << spins;
@@ -312,8 +315,8 @@ int main(int argc, char** argv) {
     for (auto pair : {"sphere-box", "sphere-cylinder", "capsule-cylinder", "sphere-sphere", "sphere-capsule",
                       "capsule-capsule", "capsule-box"})
         for (double friction : {0., 0.5})
-            for (bool reverse : {false, true})
-                run(pair, friction, reverse, mode);
+            for (int variant = 0; variant < (mode == Mode::Filtered && std::string(pair) == "sphere-capsule" ? 12 : 2); ++variant)
+                run(pair, friction, variant, mode);
 }
 CPP
 
