@@ -2243,8 +2243,25 @@ angular velocity (0, 1, 0.5) rad/s. Both bodies have rolling length
 the time step exceeds the applied normal impulse by up to 0.013131 N·s.
 Check the angular impulse using the direct couple plus the moment of
 the applied impulse about the pre-step center. These comparisons cover
-a single active angular contact. Multiple interacting resistance contacts
-still need a C++ trajectory.
+a single active angular contact.
+
+### Projected Jacobi with two simultaneous resistance contacts
+
+Run `bash src/tests/rust/pjacobi-multiple.sh BUILD OUT` against Chrono_core
+at `8d9bb67`. Save `OUT/cpp.csv` as `rust/tests/pjacobi-multiple.csv`.
+Repeat with `--custom` and `--early` for `pjacobi-custom.csv` and
+`pjacobi-early.csv`. A spinning sphere contacts a swept triangle floor and
+wall throughout 128 steps of 1/512 s. Both contacts use rolling and
+spinning resistance. The native and Wasm tests compare sphere state,
+all three bodies’ loads, contact counts and solver diagnostics, then
+replay from a checkpoint after 64 steps.
+
+Defaults use 50 sweeps. With relaxation 0.4, sharpness 0.75 and tolerance
+0.001 the solver uses all 12 allowed sweeps. Tolerance 0.9 deliberately
+exercises early termination. With zero-based indexing, step 104 takes
+six sweeps and steps 105–127 take one each. Mixed sliding and resistance
+contacts and interacting mesh-to-mesh contacts still need separate
+projected Jacobi comparisons.
 
 ### Replaying the coupled solver
 

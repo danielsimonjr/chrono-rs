@@ -19,6 +19,7 @@ use crate::{
     links::Link,
     loads::{BodyLoad, Bushing},
     math::{Frame, Vec3},
+    solver::PJacobi,
     surface::TriangleMesh,
     terrain::Terrain,
     tsda::{ForceLaw, Response},
@@ -64,6 +65,7 @@ const MESH_FILTER_TAG: [u8; 4] = *b"MF01";
 const MESH_FILTER_EDITS_TAG: [u8; 4] = *b"MF02";
 const MESH_BINDING_TAG: [u8; 4] = *b"MB01";
 const DIRECT_PAIR_TAG: [u8; 4] = *b"PD01";
+const PJACOBI_TAG: [u8; 4] = *b"PJ01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -1514,6 +1516,7 @@ impl System {
     /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode, mesh pair dispatch
     /// order, mesh tree topology and bounds, child pair order and manifolds, rigid terrain,
     /// spring force laws, speed limits and gyroscopic torque settings are preserved.
+    /// Jacobi settings persist even when another solver is selected.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
@@ -1833,6 +1836,20 @@ impl System {
         write_mesh_order(&mut w, self)?;
         write_mesh_tree(&mut w, self)?;
         write_direct_history(&mut w, self)?;
+        let jacobi = self.jacobi_settings();
+        if jacobi != PJacobi::default() {
+            // Rigid steps always start cold. There are no seed multipliers to save.
+            if jacobi.warm_start {
+                return None;
+            }
+            for byte in PJACOBI_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(jacobi.max_iterations)?;
+            w.f64(jacobi.tolerance)?;
+            w.f64(jacobi.omega)?;
+            w.f64(jacobi.sharpness)?;
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1937,6 +1954,7 @@ impl System {
             MESH_FILTER_EDITS_TAG,
             MESH_BINDING_TAG,
             DIRECT_PAIR_TAG,
+            PJACOBI_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -2224,6 +2242,18 @@ impl System {
                 MESH_FILTER_EDITS_TAG => read_mesh_filter_edits(&mut r, &mut system)?,
                 MESH_BINDING_TAG => read_mesh_bindings(&mut r, &mut system)?,
                 DIRECT_PAIR_TAG => read_direct_history(&mut r, &mut system)?,
+                PJACOBI_TAG => {
+                    let jacobi = PJacobi {
+                        max_iterations: r.usize()?,
+                        tolerance: r.f64()?,
+                        omega: r.f64()?,
+                        sharpness: r.f64()?,
+                        warm_start: false,
+                    };
+                    if jacobi == PJacobi::default() || !system.set_jacobi_settings(jacobi) {
+                        return None;
+                    }
+                }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -2379,10 +2409,80 @@ mod tests {
             let bytes = archive(tag);
             let restored = System::from_checkpoint(&bytes).unwrap();
             assert_eq!(restored.joint_solver, solver);
+            assert_eq!(restored.jacobi_settings(), PJacobi::default());
             assert_eq!(restored.checkpoint().unwrap(), bytes);
         }
         for tag in [4, u8::MAX] {
             assert!(System::from_checkpoint(&archive(tag)).is_none());
+        }
+    }
+
+    #[test]
+    fn custom_jacobi_settings_roundtrip_even_when_inactive() {
+        let custom = PJacobi {
+            max_iterations: 100_000,
+            tolerance: 1e-9,
+            omega: 0.875,
+            sharpness: 0.625,
+            warm_start: false,
+        };
+        for solver in [Solver::PJacobi, Solver::Psor] {
+            let mut world = System::new(Vec3::ZERO);
+            world.joint_solver = solver;
+            world.nsc = Some(MATERIAL);
+            let legacy = world.checkpoint().unwrap();
+            assert!(world.set_jacobi_settings(custom));
+            let bytes = world.checkpoint().unwrap();
+            let at = legacy.len() - 4;
+            assert_eq!(&bytes[..at], &legacy[..at]);
+            assert_eq!(&bytes[at..at + 4], b"PJ01");
+            assert_eq!(bytes.len(), legacy.len() + 32);
+            let mut restored = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.joint_solver, solver);
+            assert_eq!(restored.jacobi_settings(), custom);
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            assert!(restored.set_jacobi_settings(PJacobi::default()));
+            assert_eq!(restored.checkpoint().unwrap(), legacy);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_or_redundant_jacobi_sections() {
+        let record = |iterations: u32, tolerance: f64, omega: f64, sharpness: f64| {
+            let mut bytes = PJACOBI_TAG.to_vec();
+            bytes.extend(iterations.to_le_bytes());
+            for x in [tolerance, omega, sharpness] {
+                bytes.extend(x.to_le_bytes());
+            }
+            bytes
+        };
+        let read = |tail: &[u8]| {
+            let mut w = legacy_bodies(0);
+            for &byte in tail {
+                w.u8(byte).unwrap();
+            }
+            System::from_checkpoint(&w.finish())
+        };
+        let valid = record(1, 0., 0.5, 1.);
+        assert!(read(&valid).is_some());
+        for end in 1..valid.len() {
+            assert!(read(&valid[..end]).is_none());
+        }
+        for invalid in [
+            record(50, 0., 0.2, 1.), // Redundant defaults.
+            record(0, 0., 0.5, 1.),
+            record(100_001, 0., 0.5, 1.),
+            record(1, -1., 0.5, 1.),
+            record(1, f64::NAN, 0.5, 1.),
+            record(1, 0., 0., 1.),
+            record(1, 0., 2., 1.),
+            record(1, 0., 0.5, 0.),
+            record(1, 0., 0.5, 1.01),
+            valid.repeat(2),
+            [valid.as_slice(), b"MC01\x01"].concat(),
+            [valid.as_slice(), &[1]].concat(), // No warm-start flag.
+        ] {
+            assert!(read(&invalid).is_none());
         }
     }
 
