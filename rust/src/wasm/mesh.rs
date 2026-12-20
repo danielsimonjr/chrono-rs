@@ -2,8 +2,8 @@
 use super::geometry::{index, DATA};
 use crate::{
     fea::{
-        EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace, NodePlane, NodeTriangle,
-        PlaneContact, Projection,
+        ContactSettings, EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace, NodePlane,
+        NodeTriangle, PlaneContact, Projection,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -117,9 +117,9 @@ const MAX_PROJECTED_CONTACTS: usize = 100_000 / 3;
 const MAX_CANDIDATES: usize = 10_000_000;
 
 enum ContactQuery {
-    Faces,
-    Edges,
-    Mixed,
+    Faces(ContactSettings),
+    Edges(ContactSettings),
+    Mixed(ContactSettings, ContactSettings),
 }
 
 // Each query reads packed node IDs and returns six doubles per hit.
@@ -129,8 +129,6 @@ fn contact_records(
     node_count: usize,
     face_count: usize,
     edge_count: usize,
-    radius: f64,
-    friction: f64,
 ) -> i32 {
     let edge_pairs = edge_count.saturating_mul(edge_count.saturating_sub(1)) / 2;
     if node_count > 100_000
@@ -155,20 +153,20 @@ fn contact_records(
         let edges = edges.as_chunks::<2>().0;
         let limit = MAX_PROJECTED_CONTACTS;
         let hits = MESH.with_borrow(|mesh| match query {
-            ContactQuery::Faces => mesh
+            ContactQuery::Faces(ContactSettings { radius, friction }) => mesh
                 .node_face_contacts_limited(nodes, faces, radius, friction, limit)
                 .map(|faces| (faces, Vec::new())),
-            ContactQuery::Edges => mesh
+            ContactQuery::Edges(ContactSettings { radius, friction }) => mesh
                 .edge_contacts_limited(edges, radius, friction, limit)
                 .map(|edges| (Vec::new(), edges)),
-            ContactQuery::Mixed => mesh
-                .mixed_contacts_limited(nodes, faces, edges, radius, friction, limit)
+            ContactQuery::Mixed(face_settings, edge_settings) => mesh
+                .mixed_contacts_limited(nodes, faces, edges, face_settings, edge_settings, limit)
                 .map(|hits| (hits.faces, hits.edges)),
         });
         let Ok((faces, edges)) = hits else {
             return -1;
         };
-        let header = matches!(query, ContactQuery::Mixed);
+        let header = matches!(query, ContactQuery::Mixed(..));
         data.clear();
         if data
             .try_reserve_exact(usize::from(header) + 6 * (faces.len() + edges.len()))
@@ -202,19 +200,22 @@ pub extern "C" fn mesh_node_face_contacts(
     friction: f64,
 ) -> i32 {
     contact_records(
-        ContactQuery::Faces,
+        ContactQuery::Faces(ContactSettings { radius, friction }),
         node_count,
         face_count,
         0,
-        radius,
-        friction,
     )
 }
 
 /// Replace endpoint pairs in DATA with mesh_step_projected_edges records.
 #[no_mangle]
 pub extern "C" fn mesh_edge_contacts(edge_count: usize, radius: f64, friction: f64) -> i32 {
-    contact_records(ContactQuery::Edges, 0, 0, edge_count, radius, friction)
+    contact_records(
+        ContactQuery::Edges(ContactSettings { radius, friction }),
+        0,
+        0,
+        edge_count,
+    )
 }
 
 /// Read node IDs, face triples, then edge pairs. Return the number of
@@ -227,13 +228,39 @@ pub extern "C" fn mesh_mixed_contacts(
     radius: f64,
     friction: f64,
 ) -> i32 {
+    let settings = ContactSettings { radius, friction };
     contact_records(
-        ContactQuery::Mixed,
+        ContactQuery::Mixed(settings, settings),
         node_count,
         face_count,
         edge_count,
-        radius,
-        friction,
+    )
+}
+
+/// Same record layout as mesh_mixed_contacts with independent face and edge settings.
+#[no_mangle]
+pub extern "C" fn mesh_mixed_contacts_with(
+    node_count: usize,
+    face_count: usize,
+    edge_count: usize,
+    face_radius: f64,
+    face_friction: f64,
+    edge_radius: f64,
+    edge_friction: f64,
+) -> i32 {
+    let faces = ContactSettings {
+        radius: face_radius,
+        friction: face_friction,
+    };
+    let edges = ContactSettings {
+        radius: edge_radius,
+        friction: edge_friction,
+    };
+    contact_records(
+        ContactQuery::Mixed(faces, edges),
+        node_count,
+        face_count,
+        edge_count,
     )
 }
 

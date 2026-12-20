@@ -14,6 +14,23 @@ pub(super) fn parameters([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> Result<[f64; 2
         return Err(Error::InvalidProjection);
     }
 
+    // Match ChUtilsGeometry::ClosestLinesPoints for well-conditioned
+    // interior crossings. Near parallelism the determinant loses precision,
+    // so use the scaled cross product below instead.
+    let aa = ab.dot(ab);
+    let bb = cd.dot(cd);
+    let ba = cd.dot(ab);
+    let det = aa * bb - ba * ba;
+    if det.is_finite() && det >= 1e-20 && det > f64::EPSILON.sqrt() * aa * bb {
+        let da = (-gap).dot(ab);
+        let db = (-gap).dot(cd);
+        let s = (db * ba - da * bb) / det;
+        let t = (db + ba * s) / bb;
+        if s > 0. && s < 1. && t > 0. && t < 1. {
+            return Ok([s, t]);
+        }
+    }
+
     // Scale independently so tiny or large edges need no absolute length cutoff.
     // The cross product avoids subtracting nearly equal squared dot products
     // when the lines are nearly parallel.

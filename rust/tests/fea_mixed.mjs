@@ -5,15 +5,12 @@ import { createMesh } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const csv = await readFile(new URL("fea-mixed.csv", import.meta.url), "utf8");
-const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 const dt = 1 / 128, radius = 1 / 8;
 const initial = [[0, 0, radius], [-1, -1, 0], [1, -1, 0], [0, 1, 0],
     [1, 0, radius], [3 / 8, -5 / 8, 0], [3 / 8, 3 / 8, 0]];
 const face = { node: 0, face: [1, 2, 3], radius, friction: 0 };
 const edge = { first: [0, 4], second: [5, 6], radius, friction: 0 };
 const options = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4 };
-assert.equal(rows.length, 128);
 
 async function truss() {
     const mesh = await createMesh(module);
@@ -27,24 +24,33 @@ async function truss() {
 const nodes = mesh => initial.map((_, i) => mesh.node(i));
 const snapshot = mesh => [mesh.time, ...nodes(mesh), ...initial.map((_, i) => mesh.bar(i))];
 
-async function replay(select) {
+async function replay(file, select, edgeSettings) {
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 128);
     for (const [id, friction] of [0, 0.5].entries()) {
         const mesh = await truss();
-        const faces = [{ ...face, friction }], edges = [{ ...edge, friction }];
+        const faceLaw = { radius, friction };
+        const edgeLaw = edgeSettings ? edgeSettings(friction) : faceLaw;
+        const faces = [{ ...face, ...faceLaw }], edges = [{ ...edge, ...edgeLaw }];
         const fixed = initial.map((_, i) => mesh.node(i + 7));
         for (let step = 1; step <= 64; step++) {
             const [mu, index, time, ...data] = rows[id * 64 + step - 1];
-            const label = `${select ? "detected" : "explicit"} mu=${mu}, step ${step}`;
+            const label = `${file}, ${select ? "detected" : "explicit"} mu=${mu}, step ${step}`;
             assert.deepEqual([mu, index, time, data.length], [friction, step, step * dt, 49]);
             if (step === 33) mesh.setLoad(0, [0, 0, 8]);
             const mask = data[42];
             const expected = { faces: mask & 1 ? faces : [], edges: mask & 2 ? edges : [] };
             assert.deepEqual(mesh.nodeFaceContacts([0], [face.face], radius, friction), expected.faces, label);
-            assert.deepEqual(mesh.edgeContacts([edge.first, edge.second], radius, friction), expected.edges, label);
-            const active = select
-                ? mesh.mixedContacts([0], [face.face], [edge.first, edge.second], radius, friction)
-                : { faces, edges };
-            if (select) assert.deepEqual(active, expected, label);
+            assert.deepEqual(mesh.edgeContacts([edge.first, edge.second], edgeLaw.radius, edgeLaw.friction), expected.edges, label);
+            let active = { faces, edges };
+            if (select) {
+                const inputs = [[0], [face.face], [edge.first, edge.second]];
+                active = edgeSettings
+                    ? mesh.mixedContactsWith(...inputs, faceLaw, edgeLaw)
+                    : mesh.mixedContacts(...inputs, radius, friction);
+                assert.deepEqual(active, expected, label);
+            }
             const reactions = mesh.stepProjectedMixed(dt, [], active.faces, active.edges, options);
             assert.equal(mesh.time, time);
             assert.equal(reactions.length, active.faces.length + active.edges.length);
@@ -65,8 +71,9 @@ async function replay(select) {
     }
 }
 
-await replay(false);
-await replay(true);
+await replay("fea-mixed.csv", false);
+await replay("fea-mixed.csv", true);
+await replay("fea-materials.csv", true, mu => ({ radius: radius + 1 / 1024, friction: 0.5 - mu }));
 
 // A vertical segment ends just above the boundary of a horizontal face.
 // The same witness is found by both queries. Shifting it slightly into
@@ -84,6 +91,17 @@ for (const x of [0, -(2 ** -12), 2 ** -20]) {
         const edges = [{ first, second, radius, friction: 0 }];
         assert.deepEqual(patch.edgeContacts([first, second], radius, 0), edges);
         assert.deepEqual(patch.mixedContacts(...inputs), { faces: [face], edges: x > 0 ? edges : [] });
+        // Only identical boundary witnesses compete. The larger reach wins
+        // even if its sliding coefficient is smaller. Equal reach favors the face.
+        const targets = inputs.slice(0, 3);
+        for (const edgeRadius of [radius / 2 + 1 / 64, radius, radius + 1 / 64]) {
+            const faceLaw = Object.freeze({ radius, friction: 0.75 });
+            const edgeLaw = Object.freeze({ radius: edgeRadius, friction: 0.125 });
+            assert.deepEqual(patch.mixedContactsWith(...targets, faceLaw, edgeLaw), {
+                faces: x > 0 || radius >= edgeRadius ? [{ ...face, ...faceLaw }] : [],
+                edges: x > 0 || edgeRadius > radius ? [{ first, second, ...edgeLaw }] : [],
+            });
+        }
         assert.deepEqual(inputs, original);
         assert.deepEqual(state(), before);
     }
@@ -132,6 +150,23 @@ const triangles = [face.face], segments = [edge.first, edge.second];
 assert.deepEqual(mesh.mixedContacts([], [], [], radius, 0), { faces: [], edges: [] });
 assert.deepEqual(mesh.mixedContacts([0], triangles, [], radius, 0), { faces: [face], edges: [] });
 assert.deepEqual(mesh.mixedContacts([], [], segments, radius, 0), { faces: [], edges: [edge] });
+// Both gaps start at exactly 1/8. Vary each contact distance independently.
+const touching = { radius, friction: 0.25 }, short = { radius: radius - 1 / 1024, friction: 0.5 };
+const detect = (a, b) => mesh.mixedContactsWith([0], triangles, segments, a, b);
+for (const a of [short, touching]) {
+    for (const b of [short, touching]) {
+        assert.deepEqual(detect(a, b), {
+            faces: a === touching ? [{ ...face, ...a }] : [],
+            edges: b === touching ? [{ ...edge, ...b }] : [],
+        });
+    }
+}
+for (const bad of [null, undefined, { radius }, { friction: 0 }, { ...touching, radius: 0 },
+    { ...touching, radius: Infinity }, { ...touching, friction: -1 }, { ...touching, friction: NaN },
+    { ...touching, unknown: true }]) {
+    assert.throws(() => detect(bad, touching), RangeError);
+    assert.throws(() => detect(touching, bad), RangeError);
+}
 assert.deepEqual(snapshot(mesh), before);
 for (const [ids, faces, edges, r = radius, mu = 0] of [
     [[0, 0], triangles, segments], [[7], triangles, segments], [[0], [[1, 2, 3], [3, 2, 1]], segments],

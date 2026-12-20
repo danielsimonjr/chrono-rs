@@ -2141,8 +2141,24 @@ probe owns the contact. Matching uses node IDs, so nearby interior
 contacts remain distinct. WebAssembly counts both searches toward the
 same 10 million candidate and 33,333 output limits.
 
-For different radii or materials, supply explicit pairs and choose a
-single owner for each shared contact before stepping.
+For separate face and edge settings use `Mesh::mixed_contacts_with` with
+two `fea::ContactSettings` values, or call `mixedContactsWith` in JavaScript.
+
+```js
+const contacts = mesh.mixedContactsWith(
+    [0], [[1, 2, 3]], [[0, 4], [5, 6]],
+    { radius: 1 / 8, friction: 0.5 },
+    { radius: 1 / 8 + 1 / 1024, friction: 0 },
+);
+mesh.stepProjectedMixed(1 / 128, [], contacts.faces, contacts.edges);
+```
+
+The first radius is the spherical node radius. The second is the sum of
+the edge sweep radii. At the same boundary feature the larger radius
+gives the deeper penetration, so its pair supplies the contact and
+friction. Equal radii give priority to the face. The solver still handles
+faces before edges. For variation within a family, supply explicit pairs
+and choose one owner for each repeated contact.
 
 ### Solids, heat transfer and beams
 

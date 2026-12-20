@@ -1,13 +1,21 @@
-//! Simultaneous node/face and edge/edge projection (src/tests/rust/fea-mixed.sh).
+//! Simultaneous node/face and edge/edge projection
+//! (src/tests/rust/fea-mixed.sh with and without --materials).
 use chrono_rs::{
-    fea::{EdgePair, Error, ExplicitMethod, FaceContact, Mesh, NodeFace, Projection},
+    fea::{
+        ContactSettings, EdgePair, Error, ExplicitMethod, FaceContact, Mesh, NodeFace, Projection,
+    },
     math::Vec3,
     solver::ChronoPsor,
 };
 
 const DT: f64 = 1. / 128.;
 const RADIUS: f64 = 1. / 8.;
+const WIDER: f64 = RADIUS + 1. / 1024.;
 const METHOD: ExplicitMethod = ExplicitMethod::SemiImplicit;
+
+fn material(radius: f64, friction: f64) -> ContactSettings {
+    ContactSettings { radius, friction }
+}
 
 fn bars() -> Mesh {
     let mut mesh = Mesh::new(Vec3::ZERO);
@@ -72,22 +80,22 @@ fn reactions(
     [p, a, b, c, q, d, e]: [Vec3; 7],
     [tip, edge]: [Vec3; 2],
     mask: usize,
-    mu: f64,
+    [face_material, edge_material]: [ContactSettings; 2],
 ) -> [Vec3; 7] {
-    let check = |delta: Vec3, n: Vec3, force: Vec3, bit: usize| {
-        let gap = delta.dot(n) - RADIUS;
+    let check = |delta: Vec3, n: Vec3, force: Vec3, bit: usize, props: ContactSettings| {
+        let gap = delta.dot(n) - props.radius;
         if mask & bit != 0 {
             assert!(gap <= 1e-14);
             let load = force.dot(n);
             assert!(load >= 0.);
-            assert!((force - n * load).norm() <= mu * load + 1e-13);
+            assert!((force - n * load).norm() <= props.friction * load + 1e-13);
         } else {
             assert!(gap >= -1e-14);
             assert_eq!(force, Vec3::ZERO);
         }
     };
     let area = (b - a).cross(c - a);
-    check(p - a, area.normalized(), tip, 1);
+    check(p - a, area.normalized(), tip, 1, face_material);
     let [wa, wb, wc] = [
         (b - p).cross(c - p),
         (c - p).cross(a - p),
@@ -96,7 +104,7 @@ fn reactions(
     .map(|v| v.dot(area) / area.norm_squared());
     let (u, v) = (q - p, e - d);
     let cross = u.cross(v);
-    check(p - d, cross.normalized(), edge, 2);
+    check(p - d, cross.normalized(), edge, 2, edge_material);
     let s = (d - p).cross(v).dot(cross) / cross.norm_squared();
     let t = (d - p).cross(u).dot(cross) / cross.norm_squared();
     assert!([wa, wb, wc, s, t].into_iter().all(|w| w > 0. && w < 1.));
@@ -113,8 +121,27 @@ fn reactions(
 
 #[test]
 fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
-    let mut rows = include_str!("fea-mixed.csv").lines();
+    replay(include_str!("fea-mixed.csv"), false);
+}
+
+#[test]
+fn distinct_face_and_edge_materials_match_chrono() {
+    replay(include_str!("fea-materials.csv"), true);
+}
+
+fn replay(csv: &str, separate: bool) {
+    let mut rows = csv.lines();
     for mu in [0., 0.5] {
+        let face_material = material(RADIUS, mu);
+        let edge_material = if separate {
+            material(WIDER, 0.5 - mu)
+        } else {
+            face_material
+        };
+        let line_pair = EdgePair {
+            radius: edge_material.radius,
+            ..edge(edge_material.friction)
+        };
         let mut mesh = bars();
         let mut automatic = mesh.clone();
         let mut masks = [0; 4];
@@ -134,8 +161,22 @@ fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
             }
             let points = std::array::from_fn(|id| mesh.node(id).unwrap().position);
             let selected = automatic
-                .mixed_contacts(&[0], &[[1, 2, 3]], &[[0, 4], [5, 6]], RADIUS, mu)
+                .mixed_contacts_with(
+                    &[0],
+                    &[[1, 2, 3]],
+                    &[[0, 4], [5, 6]],
+                    face_material,
+                    edge_material,
+                )
                 .unwrap();
+            if !separate {
+                assert_eq!(
+                    selected,
+                    automatic
+                        .mixed_contacts(&[0], &[[1, 2, 3]], &[[0, 4], [5, 6]], RADIUS, mu)
+                        .unwrap()
+                );
+            }
             let mask = selected.faces.len() + 2 * selected.edges.len();
             assert_eq!(row[45], mask as f64, "friction {mu}, step {index}");
             masks[mask] += 1;
@@ -146,7 +187,7 @@ fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let forces = mesh
-                .step_projected_mixed(DT, METHOD, &[], &[face(mu)], &[edge(mu)], settings())
+                .step_projected_mixed(DT, METHOD, &[], &[face(mu)], &[line_pair], settings())
                 .unwrap();
             let [tip, line]: [Vec3; 2] = forces.try_into().unwrap();
             let mut expected = Vec::new();
@@ -171,14 +212,13 @@ fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
                 }
             };
             assert_eq!(mesh.time(), row[2]);
-            // The scaled segment projection rounds differently from
-            // ChUtilsGeometry::ClosestLinesPoints in the coupled solve.
             compare(46, tip, 2e-12);
             compare(49, line, 2e-12);
             let mut total = Vec3::ZERO;
-            for (id, reaction) in reactions(points, [tip, line], mask, mu)
-                .into_iter()
-                .enumerate()
+            for (id, reaction) in
+                reactions(points, [tip, line], mask, [face_material, edge_material])
+                    .into_iter()
+                    .enumerate()
             {
                 let node = mesh.node(id).unwrap();
                 compare(3 + 6 * id, node.position, 1e-13);
@@ -192,8 +232,16 @@ fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
             }
             assert!(total.norm() < 1e-13);
         }
-        assert_eq!(masks, [31, 8, 4, 21]);
-        assert_eq!(loaded, [28, 20]);
+        if !separate {
+            assert_eq!(masks, [31, 8, 4, 21]);
+            assert_eq!(loaded, [28, 20]);
+        } else if mu == 0. {
+            assert_eq!(masks, [31, 3, 4, 26]);
+            assert_eq!(loaded, [28, 25]);
+        } else {
+            assert_eq!(masks, [31, 1, 4, 28]);
+            assert_eq!(loaded, [28, 26]);
+        }
     }
     assert!(rows.next().is_none());
 }
@@ -303,6 +351,85 @@ fn close_interior_witnesses_remain_distinct() {
 }
 
 #[test]
+fn separate_radii_activate_face_and_edge_independently() {
+    let mesh = bars();
+    for face_active in [false, true] {
+        for edge_active in [false, true] {
+            let radius = |active| if active { RADIUS } else { RADIUS.next_down() };
+            let hits = mesh
+                .mixed_contacts_with(
+                    &[0],
+                    &[[1, 2, 3]],
+                    &[[0, 4], [5, 6]],
+                    material(radius(face_active), 0.125),
+                    material(radius(edge_active), 0.75),
+                )
+                .unwrap();
+            assert_eq!(
+                hits.faces.as_slice(),
+                face_active.then_some(face(0.125).pair).as_slice()
+            );
+            assert_eq!(
+                hits.edges.as_slice(),
+                edge_active.then_some(edge(0.75)).as_slice()
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_witness_uses_the_larger_radius_and_its_friction_with_face_first_on_ties() {
+    let edges = [[0, 4], [1, 2]];
+    for y in [-1., 0.] {
+        // The lower witness is either inside segment 1–2 or at vertex 1.
+        let mesh = junction(0., y);
+        for (face_radius, edge_radius) in [(RADIUS, WIDER), (WIDER, RADIUS), (WIDER, WIDER)] {
+            let hits = mesh
+                .mixed_contacts_with(
+                    &[0],
+                    &[[1, 2, 3]],
+                    &edges,
+                    material(face_radius, 0.),
+                    material(edge_radius, 0.5),
+                )
+                .unwrap();
+            if edge_radius > face_radius {
+                assert!(hits.faces.is_empty());
+                assert_eq!(
+                    hits.edges,
+                    [EdgePair {
+                        second: edges[1],
+                        radius: WIDER,
+                        ..edge(0.5)
+                    }]
+                );
+            } else {
+                assert!(hits.edges.is_empty());
+                assert_eq!(
+                    hits.faces,
+                    [NodeFace {
+                        radius: WIDER,
+                        ..face(0.).pair
+                    }]
+                );
+            }
+            let mut trial = mesh.clone();
+            trial.set_load(0, Vec3::new(2., 0., -8.)).unwrap();
+            let faces: Vec<_> = hits.faces.into_iter().map(FaceContact::from).collect();
+            let forces = trial
+                .step_projected_mixed(DT, METHOD, &[], &faces, &hits.edges, settings())
+                .unwrap();
+            // Recovery adds 1 N to the free load. Only the edge has enough
+            // friction to stop the tangential slip at the contact.
+            let x = if edge_radius > face_radius { -2. } else { 0. };
+            let mass_factor = if y == 0. { 2. } else { 1.5 };
+            assert_eq!(forces.len(), 1);
+            assert!((forces[0] - Vec3::new(x, 0., 9.) / mass_factor).norm() < 1e-13);
+        }
+    }
+}
+
+#[test]
 fn mixed_selection_validates_both_lists_and_the_contact_parameters() {
     let mesh = bars();
     let before = mesh.clone();
@@ -333,8 +460,11 @@ fn mixed_selection_validates_both_lists_and_the_contact_parameters() {
     );
     for (radius, mu) in [
         (0., 0.),
+        (-1., 0.),
         (f64::NAN, 0.),
+        (f64::INFINITY, 0.),
         (RADIUS, -1.),
+        (RADIUS, f64::NAN),
         (RADIUS, f64::INFINITY),
     ] {
         assert_eq!(
@@ -342,6 +472,14 @@ fn mixed_selection_validates_both_lists_and_the_contact_parameters() {
                 .unwrap_err(),
             Error::InvalidProjection
         );
+        let valid = material(RADIUS, 0.5);
+        let bad = material(radius, mu);
+        for (node, line) in [(valid, bad), (bad, valid)] {
+            assert_eq!(
+                mesh.mixed_contacts_with(&[0], &faces, &edges, node, line),
+                Err(Error::InvalidProjection)
+            );
+        }
     }
     same_state(&mesh, &before);
 }
