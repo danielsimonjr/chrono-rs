@@ -2110,6 +2110,28 @@ other contact point suppresses the vertex contact. The earliest pair
 owns a repeated contact at the same feature. WebAssembly accepts up to
 10 million possible pairs before filtering and 33,333 returned pairs.
 
+### Solving face and edge contacts together
+
+When a spherical node also belongs to a contacting edge, query both
+sets on the same configuration and advance time once. For example,
+node 0 can press on a triangle while its segment crosses a second edge.
+
+```js
+const faces = mesh.nodeFaceContacts([0], [[1, 2, 3]], 1 / 8, 0.5);
+const edges = mesh.edgeContacts([[0, 4], [5, 6]], 1 / 8, 0.5);
+const forces = mesh.stepProjectedMixed(1 / 128, [], faces, edges);
+const faceForces = forces.slice(0, faces.length);
+const edgeForces = forces.slice(faces.length);
+```
+
+In Rust use `Mesh::step_projected_mixed` with slices of `fea::FaceContact`
+and `fea::EdgePair`. Convert selected node-face pairs with
+`fea::FaceContact::from` for zero restitution. Each solver sweep processes
+links, faces and edges in that order. The output follows the same order,
+including zero forces for separated pairs. An invalid pair rejects the
+entire step. The two queries resolve shared features within their own
+sets. Supply distinct physical contacts across the sets.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.

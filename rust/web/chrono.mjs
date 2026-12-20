@@ -1345,9 +1345,11 @@ function meshApi(wasm, gravity) {
         records[start] = restitution;
         records[start + 1] = bounceThreshold;
     }
-    function project(dt, links, contacts, options, kind) {
+    function project(dt, links, contacts, options, kind, edges) {
         check(Number.isFinite(dt) && dt > 0);
         check(Array.isArray(links) && Array.isArray(contacts));
+        const withEdges = kind === "edges" || kind === "mixed";
+        check(!withEdges || Array.isArray(edges));
         check(Object.prototype.toString.call(options) === "[object Object]");
         const { method = "explicit", stabilization = 0.8, maxRecoverySpeed = 0,
             maxIterations = 50, omega = 1, sharpness = 1, tolerance = 0, ...unknown } = options;
@@ -1356,20 +1358,23 @@ function meshApi(wasm, gravity) {
         check(Number.isFinite(stabilization) && stabilization >= 0 && stabilization <= 1);
         check(Number.isFinite(maxRecoverySpeed) && maxRecoverySpeed >= 0);
         checkSweepSettings(maxIterations, omega, sharpness, tolerance);
-        const linkCount = links.length, contactCount = contacts.length, count = linkCount + contactCount;
+        const linkCount = links.length, contactCount = contacts.length, edgeCount = withEdges ? edges.length : 0;
+        const count = linkCount + contactCount + edgeCount;
         check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
         // The six-field plane and face ABIs remain available on earlier modules.
         // Never discard a requested surface velocity or bounce setting.
-        const extended = (kind === "planes" || kind === "faces") && contacts.some(p =>
+        const extended = kind === "mixed" || (kind === "planes" || kind === "faces") && contacts.some(p =>
             p?.restitution !== undefined || p?.bounceThreshold !== undefined ||
             (kind === "planes" && p?.velocity !== undefined));
         let operation = wasm.mesh_step_projected, stride = 0;
-        if (kind === "faces") {
+        if (kind === "mixed") {
+            operation = wasm.mesh_step_projected_mixed;
+            stride = 8;
+        } else if (kind === "faces") {
             operation = extended ? wasm.mesh_step_projected_face_impacts : wasm.mesh_step_projected_faces;
             stride = extended ? 8 : 6;
         } else if (kind === "edges") {
             operation = wasm.mesh_step_projected_edges;
-            stride = 6;
         } else if (kind === "triangles") {
             operation = wasm.mesh_step_projected_triangles;
             stride = 12;
@@ -1378,25 +1383,17 @@ function meshApi(wasm, gravity) {
             stride = extended ? 11 : 6;
         }
         check(typeof operation === "function");
-        const records = new Float64Array(2 * linkCount + stride * contactCount);
+        const edgeStart = 2 * linkCount + stride * contactCount;
+        const records = new Float64Array(edgeStart + 6 * edgeCount);
         for (let i = 0; i < linkCount; i++) records.set(edgeIds(links[i]), 2 * i);
         for (let i = 0; i < contactCount; i++) {
             const contact = contacts[i];
             check(Object.prototype.toString.call(contact) === "[object Object]");
-            const { friction, ...pair } = contact;
+            const { node, friction, ...geometry } = contact;
             check(Number.isFinite(friction) && friction >= 0);
             const start = 2 * linkCount + stride * i;
-            if (kind === "edges") {
-                const { first, second, radius, ...extra } = pair;
-                check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
-                const [a, b] = edgeIds(first), [c, d] = edgeIds(second);
-                check(a !== c && a !== d && b !== c && b !== d);
-                records.set([a, b, c, d, radius, friction], start);
-                continue;
-            }
-            const { node, ...geometry } = pair;
             records[start] = index(node, nodes);
-            if (kind === "faces") {
+            if (kind === "faces" || kind === "mixed") {
                 const { face, radius, restitution, bounceThreshold, ...extra } = geometry;
                 check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
                 const ids = faceIds(face);
@@ -1422,8 +1419,20 @@ function meshApi(wasm, gravity) {
                 writeBounce(records, start + 9, restitution, bounceThreshold);
             }
         }
+        for (let i = 0; i < edgeCount; i++) {
+            const pair = edges[i];
+            check(Object.prototype.toString.call(pair) === "[object Object]");
+            const { first, second, radius, friction, ...extra } = pair;
+            check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
+            check(Number.isFinite(friction) && friction >= 0);
+            const [a, b] = edgeIds(first), [c, d] = edgeIds(second);
+            check(a !== c && a !== d && b !== c && b !== d);
+            records.set([a, b, c, d, radius, friction], edgeStart + 6 * i);
+        }
         writeVectors(wasm, wasm.mesh_values, records);
-        const counts = kind === "links" ? [linkCount] : [linkCount, contactCount];
+        const counts = [linkCount];
+        if (kind !== "links" && kind !== "edges") counts.push(contactCount);
+        if (withEdges) counts.push(edgeCount);
         const size = operation(dt, code, ...counts, stabilization, maxRecoverySpeed,
             maxIterations, omega, sharpness, tolerance);
         check(size === 3 * count);
@@ -1525,7 +1534,11 @@ function meshApi(wasm, gravity) {
         },
         // Each pair reports the total force on its first edge.
         stepProjectedEdges(dt, links, pairs, options = {}) {
-            return project(dt, links, pairs, options, "edges");
+            return project(dt, links, [], options, "edges", pairs);
+        },
+        // Solve together and return link, face, then edge forces.
+        stepProjectedMixed(dt, links, faces, edges, options = {}) {
+            return project(dt, links, faces, options, "mixed", edges);
         },
     };
 }
