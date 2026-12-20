@@ -206,8 +206,8 @@ for 80 steps, followed by 176 steps without contact. The largest
 observed component differences were below 2.012e−9 m and 1.132e−8 m/s.
 After measuring this case, the paired tests set limits of 3e−9 m and
 1.5e−8 m/s. They check exact contact counts and equal and opposite
-momentum transfers within 1e−12 kg·m/s on every step. The pair API
-does not combine self-contact and cross-mesh contact in one step.
+momentum transfers within 1e−12 kg·m/s on every step. The ordinary pair step
+excludes self-contact.
 
 The distinct-material fixture at `2913dbb` keeps the same geometry and
 changes the second surface to kn=256, kt=2048, gn=6, gt=3, friction
@@ -219,6 +219,17 @@ limits as the shared-material case and check reversed surface order.
 This direct-coefficient fixture does not exercise restitution-dependent
 damping.
 
+### Combined shell contacts
+
+The combined case at `d113319` places two triangles on mesh A and one
+on mesh B. A stationary tip on A and a sliding tip on B both press on
+the same base triangle on A. The initial normal loads are 4 N and
+4.125 N. Both contacts persist for 66 steps. One remains for six more
+steps, then the meshes separate. The trace records all nine nodes for
+256 steps. The tests require exact counts and component errors within
+3e−9 m and 1.5e−8 m/s. The self-contact flags control each surface independently.
+The paired solver still supports only two interacting shells.
+
 To regenerate, set `BUILD` to a shared Chrono_core build with FEA.
 
 ```sh
@@ -228,6 +239,8 @@ bash src/tests/rust/shell-self-contact.sh "$BUILD" out/fold --fold
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/multi --multi
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/pair --pair
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/materials --materials
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/combined --combined
+cp out/combined/cpp.csv rust/tests/shell-combined.csv
 cp out/materials/cpp.csv rust/tests/shell-contact-materials.csv
 cp out/pair/cpp.csv rust/tests/shell-contact-pair.csv
 cp out/multi/cpp.csv rust/tests/shell-self-contact-multi.csv
@@ -236,7 +249,8 @@ cp out/rest/cpp.csv rust/tests/shell-self-contact.csv
 cp out/slide/cpp.csv rust/tests/shell-self-contact-slide.csv
 bash src/tests/rust/smc.sh --shell-fixture > shell-smc.csv
 cmp rust/tests/shell-smc.csv shell-smc.csv
-cargo test --locked --test shell_self_contact --test shell_pair
+cargo test --locked --test shell_self_contact --test shell_pair --test shell_combined
+node rust/tests/shell_combined.mjs dist-runtime/chrono_rs.wasm
 node rust/tests/shell_pair.mjs dist-runtime/chrono_rs.wasm
 node rust/tests/shell_self_contact.mjs dist-runtime/chrono_rs.wasm
 ```

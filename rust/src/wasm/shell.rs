@@ -278,20 +278,59 @@ pub extern "C" fn shell_pair_materials(
     ) else {
         return -1;
     };
+    let Some((a, b)) = pair_materials(smc) else {
+        return -1;
+    };
+    evaluate_contacts(report_only, dt, a, Some(b))
+}
+
+#[no_mangle]
+pub extern "C" fn shell_step_combined(
+    self_a: bool,
+    self_b: bool,
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    let Some((a, b)) = pair_materials(smc) else {
+        return -1;
+    };
+    MESH.with_borrow_mut(|mesh| {
+        OTHER.with_borrow_mut(|other| {
+            mesh.step_with_combined_contacts(other, dt, a, b, [self_a, self_b])
+                .map_or(-1, |count| count as i32)
+        })
+    })
+}
+
+fn pair_materials(smc: crate::physics::Smc) -> Option<(SelfContact, SelfContact)> {
     let decode = |&[sweep_radius, friction, restitution, kn, kt, gn, gt, adhesion, adhesion_dmt, young, poisson]: &[f64; 11]| SelfContact {
         sweep_radius, friction, restitution, smc,
         coefficients: SmcMaterial { kn, kt, gn, gt, adhesion, adhesion_dmt },
         elasticity: HertzMaterial { young, poisson },
     };
-    let Some((a, b)) = DATA.with_borrow(|data| {
+    DATA.with_borrow(|data| {
         let ([a, b], []) = data.as_chunks::<11>() else {
             return None;
         };
         Some((decode(a), decode(b)))
-    }) else {
-        return -1;
-    };
-    evaluate_contacts(report_only, dt, a, Some(b))
+    })
 }
 
 fn evaluate_contacts(
