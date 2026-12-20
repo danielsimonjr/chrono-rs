@@ -344,3 +344,31 @@ fn group_report_matches_chrono_contact_callback() {
     }
     assert!(rows.next().is_none());
 }
+
+#[test]
+fn scalar_geometry_is_selected_per_pair_and_can_be_disabled() {
+    let mut panels = [mesh(0), mesh(1), mesh(2)];
+    let surfaces = [settings(0), settings(1), settings(2)];
+    let flags = [false; 3];
+    // Move the vertices off their exactly representable initial coordinates.
+    Mesh::step_group(&mut panels, DT, &surfaces, &flags).unwrap();
+    let query = |m: &[Mesh]| Mesh::group_contacts(m, DT, &surfaces, &flags).unwrap();
+    let geometric = query(&panels);
+    assert_eq!(geometric.len(), 2);
+    panels[0].set_scalar_contacts(true);
+    assert_eq!(query(&panels), geometric);
+    panels[2].set_scalar_contacts(true);
+    let mixed = query(&panels);
+    assert_eq!(mixed.len(), 2);
+    for (before, hit) in geometric.iter().zip(&mixed) {
+        let [i, j] = hit.meshes;
+        assert_eq!([i, j], before.meshes);
+        let pair = panels[i]
+            .contacts_with_materials(&panels[j], DT, surfaces[i], surfaces[j])
+            .unwrap();
+        assert_eq!(pair, [hit.contact]);
+        assert_eq!(before != hit, j == 2);
+    }
+    panels[0].set_scalar_contacts(false);
+    assert_eq!(query(&panels), geometric);
+}

@@ -2812,6 +2812,14 @@ Use `mesh.set_velocity(id, velocity)` in Rust or
 `shell.setVelocity(id, [vx, vy, vz])` in standalone Wasm to set a
 node's world-space velocity in m/s. Fixed nodes accept only zero velocity.
 
+Shells default to double-precision collision geometry. To match Bullet's
+rounding of contact points and gaps, use `mesh.set_scalar_contacts(true)`
+in Rust or `shell.setScalarContacts(true)` in JavaScript. This selects the
+geometry for subsequent queries and steps. Pass `false` to switch back.
+The shell integrator retains double precision. Scalar mode rounds each
+witness independently, so the projected distance between them may differ
+slightly from the reported depth.
+
 For a standalone triangular shell, replace the ordinary step with
 `stepWithSelfContact` to detect nonadjacent faces, calculate frictional
 forces and advance the shell once. Supply a positive sweep radius in
@@ -2878,6 +2886,12 @@ const options = { sweepRadius: 1 / 64, friction: 0.5 };
 const hits = pair.contacts(1 / 1024, options, 3 / 64);
 const count = pair.step(1 / 1024, options, 3 / 64);
 ```
+
+For scalar geometry on a pair, call `pair.a.setScalarContacts(true)` and
+`pair.b.setScalarContacts(true)`. Groups use the same rule for each pair.
+If either shell uses the default, their shared contacts use double
+precision. Each shell's self-contact follows its own setting. The flags
+that enable self-contact and the family masks still apply.
 
 In Rust call `a.contacts_with(&b, dt, settings, other_radius)` or
 `a.step_with_mesh(&mut b, dt, settings, other_radius)`. The settings
@@ -3117,8 +3131,9 @@ step. Give both surfaces a positive sweep radius. The smaller radius
 sets the contact breaking threshold. Scalar mode processes the rigid
 mesh first, then returns the points and face IDs in shell-first order.
 The solver rebuilds contacts from the current shell geometry each step.
-The default mode keeps double-precision mesh geometry. Shell self-contact
-and contact between two shells still use double precision.
+The default mode keeps double-precision mesh geometry. The world setting
+is independent of [shell self-contact](#automatic-shell-self-contact)
+and contacts between deformable shells.
 
 #### Rigid spheres and triangle meshes in the same step
 

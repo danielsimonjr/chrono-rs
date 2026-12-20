@@ -201,7 +201,7 @@ impl Mesh {
                 }
                 mesh.indexed_query_at(
                     Some(other),
-                    body.collision_frame(),
+                    Some(body.collision_frame()),
                     settings.sweep_radius,
                     body.mesh_sweep_radius,
                     world.mesh_contact_mode == MeshContactMode::Scalar,

@@ -267,7 +267,17 @@ fn failed_contact_step_leaves_time_loads_and_state_unchanged() {
 
 #[test]
 fn automatic_response_matches_chrono_smc_at_both_witnesses() {
+    check_response(false);
+}
+
+#[test]
+fn scalar_response_matches_chrono_smc_at_both_witnesses() {
+    check_response(true);
+}
+
+fn check_response(scalar: bool) {
     let csv = include_str!("shell-smc.csv");
+    let tolerance = if scalar { 1e-11 } else { 1e-9 };
     assert_eq!(csv.lines().count(), 24);
     for row in csv.lines() {
         let (model, fields) = row.split_once(',').unwrap();
@@ -282,6 +292,7 @@ fn automatic_response_matches_chrono_smc_at_both_witnesses() {
         let velocity = Vec3::new(data[1], 0., data[2]);
         let expected = Vec3::new(data[3], data[4], data[5]);
         let mut mesh = panels(false);
+        mesh.set_scalar_contacts(scalar);
         for id in 3..6 {
             let mass = mesh.node(id).unwrap().mass;
             mesh.set_load(id, velocity * (mass / DT)).unwrap();
@@ -306,7 +317,7 @@ fn automatic_response_matches_chrono_smc_at_both_witnesses() {
             let node = mesh.node(id).unwrap();
             lower += node.velocity * (node.mass / DT);
         }
-        assert!((lower + expected).norm() < 1e-9, "{row}: {lower:?}");
+        assert!((lower + expected).norm() < tolerance, "{row}: {lower:?}");
         assert!((momentum(&mesh) - before).norm() < 1e-12);
     }
 }
@@ -360,6 +371,17 @@ fn restoring_exact_bending_matches_the_default() {
 
 #[test]
 fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
+    check_trajectories(false);
+}
+
+#[test]
+fn scalar_free_panel_and_folded_strip_trajectories_match_chrono_smc() {
+    check_trajectories(true);
+}
+
+fn check_trajectories(scalar: bool) {
+    // Bullet rounds the depth and both world-space witnesses independently.
+    let gap_tolerance = if scalar { 3e-9 } else { 1e-12 };
     let mut folded = folded_strip();
     folded.set_bending_model(BendingModel::Chrono);
     for (fixture, mut mesh, settings, position_tolerance) in [
@@ -388,6 +410,7 @@ fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
             2e-9,
         ),
     ] {
+        mesh.set_scalar_contacts(scalar);
         let before = momentum(&mesh);
         let mut active = 0;
         assert_eq!(fixture.lines().count(), 256);
@@ -399,7 +422,7 @@ fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
                 let projected = (hit.point_b - hit.point_a).dot(hit.normal);
                 assert!((hit.normal.norm() - 1.).abs() < 1e-12, "step {step}");
                 assert!(
-                    hit.depth < 0. && (projected - hit.depth).abs() < 1e-12,
+                    hit.depth < 0. && (projected - hit.depth).abs() < gap_tolerance,
                     "step {step}"
                 );
                 assert_eq!(hit.effective_radius, 0.1);
@@ -414,7 +437,8 @@ fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
             active += usize::from(count > 0);
             for i in 0..6 {
                 let node = mesh.node(i).unwrap();
-                for (v, tolerance) in [(node.position, position_tolerance), (node.velocity, 1e-8)] {
+                for (v, geometric) in [(node.position, position_tolerance), (node.velocity, 1e-8)] {
+                    let tolerance = if scalar { 1e-11 } else { geometric };
                     for actual in [v.x, v.y, v.z] {
                         let expected = fields.next().unwrap().parse::<f64>().unwrap();
                         assert!(

@@ -673,51 +673,36 @@ impl CollisionMesh {
     /// This is a geometric query only. It does not apply forces. The
     /// work and output limits are the same as for [Self::mesh_contacts].
     pub fn self_contacts(&self, radius: f64) -> Option<Vec<([usize; 2], Contact)>> {
-        let mut remaining = 1 << 24;
-        self.indexed_query(None, radius, radius, &mut remaining)
+        self.indexed_contacts(None, radius, radius, false)
     }
 
-    /// Contacts of two world-space meshes. Each face ID indexes its own
-    /// mesh, so equal vertex IDs across the two meshes are unrelated.
+    /// Contacts of world-space meshes. Equal vertex IDs across distinct
+    /// meshes are unrelated. A missing second mesh selects self-contact.
     pub(crate) fn indexed_contacts(
-        &self,
-        other: &Self,
-        radius: f64,
-        other_radius: f64,
-    ) -> Option<Vec<([usize; 2], Contact)>> {
-        let mut remaining = 1 << 24;
-        self.indexed_query(Some(other), radius, other_radius, &mut remaining)
-    }
-
-    /// Self or pair contacts charged to the caller's shared work budget.
-    pub(crate) fn indexed_query(
         &self,
         other: Option<&Self>,
         radius: f64,
         other_radius: f64,
-        remaining: &mut usize,
+        scalar: bool,
     ) -> Option<Vec<([usize; 2], Contact)>> {
-        self.indexed_query_at(
-            other,
-            Frame::IDENTITY,
-            radius,
-            other_radius,
-            false,
-            remaining,
-        )
+        let mut remaining = 1 << 24;
+        self.indexed_query_at(other, None, radius, other_radius, scalar, &mut remaining)
     }
 
-    /// Keep the shell in world coordinates and transform the rigid vertices
-    /// without welding or reordering the original face indices.
+    /// Charge the caller's shared work budget. A rigid partner supplies
+    /// its pose even at identity so scalar contacts use rigid-first order.
+    /// Shell pairs and self-contact retain input order.
     pub(crate) fn indexed_query_at(
         &self,
         other: Option<&Self>,
-        other_frame: Frame,
+        rigid_frame: Option<Frame>,
         radius: f64,
         other_radius: f64,
         scalar: bool,
         remaining: &mut usize,
     ) -> Option<Vec<([usize; 2], Contact)>> {
+        let other_frame = rigid_frame.unwrap_or(Frame::IDENTITY);
+        let reverse = scalar && rigid_frame.is_some();
         let reach = radius + other_radius;
         if radius < 0. || other_radius < 0. || !reach.is_finite() {
             return None;
@@ -747,17 +732,18 @@ impl CollisionMesh {
         // Chrono processes the rigid mesh first. Bullet reconstructs its
         // witness from the shell point and gap, so swapping after rounding
         // is essential to preserve the moment arm on the rigid body.
-        let mut pair = if scalar {
-            let mut pair = Contacts::new(other_radius, radius);
+        let mut pair = if reverse {
+            Contacts::new(other_radius, radius)
+        } else {
+            Contacts::new(radius, other_radius)
+        };
+        if scalar {
             pair.scalar = Some(ScalarPair::new(
                 [other_frame, Frame::IDENTITY],
                 radius.min(other_radius),
                 0.,
             )?);
-            pair
-        } else {
-            Contacts::new(radius, other_radius)
-        };
+        }
         let mut hits = Vec::new();
         let mut local = Vec::with_capacity(4);
         visit_candidates(&first, second, reach, remaining, |i, j, budget| {
@@ -766,15 +752,17 @@ impl CollisionMesh {
             {
                 return Some(());
             }
-            if scalar {
+            if reverse {
                 pair.process(&second[j], &first[i], Frame::IDENTITY, budget, &mut local)?;
-                local.retain(|hit| hit.depth < 0.);
                 for hit in &mut local {
                     std::mem::swap(&mut hit.point_a, &mut hit.point_b);
                     hit.normal = -hit.normal;
                 }
             } else {
                 pair.process(&first[i], &second[j], Frame::IDENTITY, budget, &mut local)?;
+            }
+            if scalar {
+                local.retain(|hit| hit.depth < 0.);
             }
             if hits.len() + local.len() > Self::MAX_ELEMENTS {
                 *budget = 0;
@@ -1192,7 +1180,9 @@ mod tests {
             point().vertices(),
             [0., 16., 8.].into_iter().map(|x| Vec3::X * x + Vec3::Z * D),
         );
-        let hits = floor.indexed_contacts(&probes, D, D / 2.).unwrap();
+        let hits = floor
+            .indexed_contacts(Some(&probes), D, D / 2., false)
+            .unwrap();
         assert_eq!(
             hits.iter().map(|h| h.0).collect::<Vec<_>>(),
             [[0, 0], [1, 2], [2, 1]]
@@ -1201,9 +1191,16 @@ mod tests {
             hits.into_iter().map(|h| h.1).collect::<Vec<_>>(),
             floor.mesh_contacts(I, &probes, I, D, D / 2.).unwrap(),
         );
-        assert!(floor.indexed_contacts(&probes, 0., 0.).unwrap().is_empty());
-        assert!(floor.indexed_contacts(&probes, D, -D).is_none());
-        assert!(floor.indexed_contacts(&probes, f64::NAN, D).is_none());
+        assert!(floor
+            .indexed_contacts(Some(&probes), 0., 0., false)
+            .unwrap()
+            .is_empty());
+        assert!(floor
+            .indexed_contacts(Some(&probes), D, -D, false)
+            .is_none());
+        assert!(floor
+            .indexed_contacts(Some(&probes), f64::NAN, D, false)
+            .is_none());
     }
 
     #[test]
@@ -1212,12 +1209,18 @@ mod tests {
         let b = copies(a.vertices(), [Vec3::ZERO, Vec3::X * 4.].into_iter());
         // Two faces and six vertices, plus a 2x2 scan for self-contact.
         let mut remaining = 12 + 13;
-        assert!(b.indexed_query(None, D, D, &mut remaining).is_some());
+        assert!(b
+            .indexed_query_at(None, None, D, D, false, &mut remaining)
+            .is_some());
         assert_eq!(remaining, 13);
         // Pair preparation costs 4 + 8, leaving one unit for two tests.
-        assert!(a.indexed_query(Some(&b), D, D, &mut remaining).is_none());
+        assert!(a
+            .indexed_query_at(Some(&b), None, D, D, false, &mut remaining)
+            .is_none());
         assert_eq!(remaining, 0);
-        assert!(b.indexed_query(None, D, D, &mut remaining).is_none());
+        assert!(b
+            .indexed_query_at(None, None, D, D, false, &mut remaining)
+            .is_none());
     }
 
     #[test]

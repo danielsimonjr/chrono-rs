@@ -304,15 +304,15 @@ impl Mesh {
             return Ok(Vec::new());
         }
         let mesh = self.collision_surface()?;
-        let hits = match pair {
-            Some((second, material)) => mesh.indexed_contacts(
-                &second.collision_surface()?,
+        let second = pair.map(|(mesh, _)| mesh.collision_surface()).transpose()?;
+        let hits = mesh
+            .indexed_contacts(
+                second.as_ref(),
                 settings.sweep_radius,
-                material.sweep_radius,
-            ),
-            None => mesh.self_contacts(settings.sweep_radius),
-        }
-        .ok_or(Error::ContactLimit)?;
+                pair.map_or(settings.sweep_radius, |(_, material)| material.sweep_radius),
+                self.scalar_contacts && other.scalar_contacts,
+            )
+            .ok_or(Error::ContactLimit)?;
         hits.into_iter()
             .map(|hit| contact_force([self, other], [&surface, partner], settings.smc, dt, hit))
             .collect()
@@ -490,10 +490,12 @@ impl Mesh {
                     continue;
                 }
                 let hits = first
-                    .indexed_query(
+                    .indexed_query_at(
                         (i != j).then_some(second),
+                        None,
                         settings[i].sweep_radius,
                         settings[j].sweep_radius,
+                        meshes[i].scalar_contacts && meshes[j].scalar_contacts,
                         remaining,
                     )
                     .ok_or(Error::ContactLimit)?;

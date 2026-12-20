@@ -219,6 +219,23 @@ limits as the shared-material case and check reversed surface order.
 This direct-coefficient fixture does not exercise restitution-dependent
 damping.
 
+### Scalar shell contacts
+
+The self-contact and pair trajectories above also run with scalar
+geometry enabled on every participating shell. The four self-contact
+cases and two shell pairs cover 1,536 steps and 1,058 contact points.
+Native Rust and WebAssembly compare every contact count and each
+node position and velocity with the C++ traces. Scalar state tolerances
+are 1e-11 per component in Rust and 1e-13 in Wasm. The two rounded contact points and signed depth
+are checked for consistency within 3e-9 m.
+
+The triangle algorithm preserves face order for self-contact and mesh
+input order for shell pairs. Reversing the calculation before rounding
+changed velocities by up to 1.09e-8 m/s in these traces. Separate tests
+cover mixed precision groups, collision masks and changes to individual
+shell settings. Default double-precision trajectories retain their
+original tolerances.
+
 ### Combined shell contacts
 
 The combined case at `d113319` places two triangles on mesh A and one

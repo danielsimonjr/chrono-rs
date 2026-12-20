@@ -226,6 +226,7 @@ pub enum BendingModel {
 
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
+    scalar_contacts: bool,
     bending: BendingModel,
     filter: contact::CollisionFilter,
     pub gravity: Vec3,
@@ -245,6 +246,13 @@ impl Mesh {
             ..Self::default()
         }
     }
+    /// Enable Bullet-compatible scalar geometry for self-contact and contact
+    /// with other opted-in shells. Mixed pairs keep double precision.
+    /// The rigid world's mesh contact mode controls shell-to-rigid queries.
+    pub fn set_scalar_contacts(&mut self, enabled: bool) {
+        self.scalar_contacts = enabled;
+    }
+
     /// Select the bending convention for subsequent force and state evaluations.
     pub fn set_bending_model(&mut self, model: BendingModel) {
         self.bending = model;
