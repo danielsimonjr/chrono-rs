@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Drop two moving primitives onto a four-face fan and each other.
-#   bash src/tests/rust/mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant]
+#   bash src/tests/rust/mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant|--cohesive]
 # --resistance sets rolling and spinning friction to 1/128 m and 1/256 m
 # respectively on both moving bodies and the floor.
 # --mixed-resistance applies those coefficients to the floor and A only.
 # --compliant adds damped linear and angular compliance to --resistance.
+# --cohesive uses a tensile impulse of 1/256 N s per contact without angular resistance.
 # Same single-precision Bullet build as mesh-drop.sh. OUT/cpp.csv has
 # no header. Each row records pair, friction, reverse insertion, zero-based
 # step, post-step states of A then B (position, quaternion wxyz, velocity,
@@ -16,8 +17,8 @@
 # floor (0) to the middle sphere or capsule (1) and the top primitive (2).
 # Reverse insertion adds B, A, floor, in that order.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && $3 != --resistance && $3 != --mixed-resistance && $3 != --compliant ]]; then
-    echo "Usage: bash mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant]" >&2
+if (( $# > 3 )) || [[ $# == 3 && $3 != --resistance && $3 != --mixed-resistance && $3 != --compliant && $3 != --cohesive ]]; then
+    echo "Usage: bash mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant|--cohesive]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
@@ -70,7 +71,8 @@ static_assert(sizeof(cbtScalar) == 4, "This test requires single-precision Bulle
 constexpr double dt = 1. / 256.;
 constexpr double rolling = 1. / 128.;
 constexpr double spinning = 1. / 256.;
-enum class Resistance { None, All, Mixed, Compliant };
+constexpr double cohesion = 1. / 256.;
+enum class Mode { None, All, Mixed, Compliant, Cohesive };
 using Stack = std::array<std::shared_ptr<ChBody>, 3>;
 
 struct Hit {
@@ -82,12 +84,12 @@ struct Hit {
 struct Report : ChContactContainer::ReportContactCallback {
     const Stack& stack;
     double friction;
-    Resistance mode;
+    Mode mode;
     std::vector<Hit> hits;
     std::array<double, 2> impulses{};
     int rolls = 0, spins = 0;
 
-    Report(const Stack& stack, double mu, Resistance mode) : stack(stack), friction(mu), mode(mode) {}
+    Report(const Stack& stack, double mu, Mode mode) : stack(stack), friction(mu), mode(mode) {}
 
     size_t index(ChContactable* body) const {
         for (size_t i = 0; i < stack.size(); ++i)
@@ -103,15 +105,16 @@ struct Report : ChContactContainer::ReportContactCallback {
             throw std::runtime_error("Unexpected contact pair");
         const double normal = dt * reaction.x();
         const double tangent = dt * std::hypot(reaction.y(), reaction.z());
-        if (!(normal >= -1e-9 && tangent <= friction * normal + 1e-9))
+        const double shifted = normal + (mode == Mode::Cohesive ? cohesion : 0.);
+        if (!(shifted >= -1e-9 && tangent <= friction * shifted + 1e-9))
             throw std::runtime_error("Impulse outside friction cone");
         // The callback gives the direct couple in the contact frame,
         // before adding the moment of the force about either body.
         const bool floor = i == 0 || j == 0;
-        const bool resistance = mode == Resistance::All || mode == Resistance::Compliant ||
-                                (mode == Resistance::Mixed && floor);
+        const bool resistance = mode == Mode::All || mode == Mode::Compliant ||
+                                (mode == Mode::Mixed && floor);
         // Chrono reports ordinary NSC contacts before the rolling list.
-        if (mode == Resistance::Mixed && !floor && !hits.empty() && hits.back().lower == 0)
+        if (mode == Mode::Mixed && !floor && !hits.empty() && hits.back().lower == 0)
             throw std::runtime_error("Ordinary contact after rolling contact");
         const double roll = dt * std::hypot(torque.y(), torque.z());
         const double spin = dt * std::abs(torque.x());
@@ -133,7 +136,7 @@ void xyz(const V& p) {
     std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z();
 }
 
-void run(const std::string& pair, double friction, bool reverse, Resistance mode) {
+void run(const std::string& pair, double friction, bool reverse, Mode mode) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     const V gravity(0, 0, -9.81);
@@ -152,7 +155,9 @@ void run(const std::string& pair, double friction, bool reverse, Resistance mode
             material->SetRollingFriction(rolling);
             material->SetSpinningFriction(spinning);
         }
-        if (mode == Resistance::Compliant) {
+        if (mode == Mode::Cohesive)
+            material->SetCohesion(cohesion);
+        if (mode == Mode::Compliant) {
             material->SetCompliance(1. / 32768.);
             material->SetComplianceT(1. / 65536.);
             material->SetComplianceRolling(1. / 131072.);
@@ -161,8 +166,8 @@ void run(const std::string& pair, double friction, bool reverse, Resistance mode
         }
         return material;
     };
-    auto material = make_material(mode != Resistance::None);
-    auto upper = mode == Resistance::Mixed ? make_material(false) : material;
+    auto material = make_material(mode != Mode::None && mode != Mode::Cohesive);
+    auto upper = mode == Mode::Mixed ? make_material(false) : material;
 
     auto mesh = std::make_shared<ChTriangleMeshConnected>();
     mesh->GetCoordsVertices() = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0.5, 0.5, 0}};
@@ -262,21 +267,23 @@ void run(const std::string& pair, double friction, bool reverse, Resistance mode
     }
     std::cerr << "C++ " << pair << " mu=" << friction << " reverse=" << reverse << " contacts=" << contacts
               << " simultaneous=" << simultaneous << " steps at iteration limit=" << at_limit;
-    if (mode != Resistance::None)
+    if (mode != Mode::None && mode != Mode::Cohesive)
         std::cerr << " rolling=" << rolls << " spinning=" << spins;
     std::cerr << '\n';
 }
 
 int main(int argc, char** argv) {
-    Resistance mode = Resistance::None;
+    Mode mode = Mode::None;
     if (argc == 2 && std::string(argv[1]) == "--resistance")
-        mode = Resistance::All;
+        mode = Mode::All;
     else if (argc == 2 && std::string(argv[1]) == "--mixed-resistance")
-        mode = Resistance::Mixed;
+        mode = Mode::Mixed;
     else if (argc == 2 && std::string(argv[1]) == "--compliant")
-        mode = Resistance::Compliant;
+        mode = Mode::Compliant;
+    else if (argc == 2 && std::string(argv[1]) == "--cohesive")
+        mode = Mode::Cohesive;
     else if (argc != 1)
-        throw std::runtime_error("Expected [--resistance|--mixed-resistance|--compliant]");
+        throw std::runtime_error("Expected [--resistance|--mixed-resistance|--compliant|--cohesive]");
     std::cout << std::setprecision(17);
     for (auto pair : {"sphere-box", "sphere-cylinder", "capsule-cylinder", "sphere-sphere", "sphere-capsule",
                       "capsule-capsule", "capsule-box"})

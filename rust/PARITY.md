@@ -1269,6 +1269,31 @@ for mode in resistance mixed-resistance compliant; do
 done
 ```
 
+### Cohesive stacks on a four-face floor
+
+These 28 stacks use a cohesion impulse of 1/256 N·s per contact on all
+three bodies, with zero compliance and no rolling or spinning resistance.
+The C++ callback checks the friction cone after adding cohesion to the
+normal impulse. The comparison also checks the lower bound on vertical
+impulse at each interface using its measured contact normals.
+
+Over 3,584 steps, 623 carry a negative vertical impulse below −1e−9 N·s
+at one or both interfaces. Both interfaces have contacts on 2,323 steps.
+Native Rust and Wasm match the C++ positions, velocities, spins, linear
+impulses, ordered geometry of 12,526 contacts and all iteration counts.
+The solver takes 809,347 iterations and reaches its 300-iteration limit
+on 2,684 steps. These results verify replay of the best available
+iterate. They give limited evidence about converged motion.
+
+```sh
+out="$PWD/out/cohesive"
+bash src/tests/rust/mesh-rounded-drop.sh build "$out" --cohesive
+CHRONO_COHESIVE_TRACE="$out/native.csv" cargo test --locked --test mesh_rounded_drop cohesion
+CHRONO_COHESIVE_TRACE="$out/wasm.csv" node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
+python3 src/tests/rust/mesh-rounded-drop.py "$out" --cohesive --fixture "$out/summary.csv"
+cmp rust/tests/mesh-rounded-drop-cohesive.csv "$out/summary.csv"
+```
+
 ### Connected triangles against boxes
 
 `src/tests/rust/mesh-box.sh` compares 2,880 placements against ChSystemNSC, including sharp boxes and boxes with a 0.01 m safe margin, both insertion orders, swept sheets, positive envelopes, seams and rotated supports. The script checks the C++ and Wasm data separately against analytical geometry and reports differences between engines. A passing run does not imply identical Bullet contact sets.

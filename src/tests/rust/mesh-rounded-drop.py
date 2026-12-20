@@ -34,19 +34,24 @@ def traces(path):
             raise ValueError((path, "extra rows"))
 
 
-def validate(rows):
+def validate(rows, cohesive=False):
     # Only the upper interface can accelerate B beyond gravity. The
     # summed momentum change cancels both sides of its contact impulse.
     velocities = [(0.125, 0, -0.375), (0, 0, -0.75)]
     together = loaded = contacts = iterations = 0
     for row in rows:
         key = row[:4]
-        interfaces = set()
+        interfaces = {}
         for k in range(38, len(row), 12):
             ids = tuple(row[k:k + 2])
             if ids not in ((0, 1), (1, 2)) or abs(math.hypot(*row[k + 9:k + 12]) - 1) > 1e-14:
                 raise ValueError((key, "invalid interface or normal", ids))
-            interfaces.add(ids)
+            # When the shifted cone points upward, its lowest vertical
+            # impulse is the projection of its tensile tip onto Z.
+            nx, ny, nz = row[k + 9:k + 12]
+            if cohesive and nz < row[1] * math.hypot(nx, ny):
+                raise ValueError((key, ids, "cone permits unbounded downward impulse"))
+            interfaces[ids] = interfaces.get(ids, 0.) + nz
         for body, start in enumerate((4, 17)):
             v = row[start + 7:start + 10]
             impulse = [2 * (x - y - g / 256) for x, y, g in zip(v, velocities[body], (0, 0, -9.81))]
@@ -56,7 +61,8 @@ def validate(rows):
         floor = row[32] + row[35]
         top = row[35]
         for ids, impulse in [((0, 1), floor), ((1, 2), top)]:
-            if impulse < -1e-9 or (ids not in interfaces and abs(impulse) > 1e-9):
+            capacity = interfaces.get(ids, 0) / 256 if cohesive else 0.
+            if impulse < -capacity - 1e-9 or (ids not in interfaces and abs(impulse) > 1e-9):
                 raise ValueError((key, ids, "unsupported impulse", impulse))
         together += len(interfaces) == 2
         loaded += min(floor, top) > 1e-9
@@ -97,16 +103,24 @@ def fixture(rows):
     return [pair, f"{mu:g}", int(reverse), " ".join(schedule), *rows[-1][4:30]]
 
 
-def main(folder, output):
+def main(folder, output, cohesive):
     sources = [traces(folder / filename) for filename in ("cpp.csv", "native.csv", "wasm.csv")]
     totals = []
     fixtures = []
+    tension = at_limit = 0
     for ref, native, wasm in zip(*sources, strict=True):
-        stats = validate(ref)
+        stats = validate(ref, cohesive)
         compare(ref, native, wasm)
+        if cohesive:
+            tension += sum(min(row[32] + row[35], row[35]) < -1e-9 for row in ref)
+            at_limit += sum(row[37] == 300 for row in ref)
         totals.append(stats)
         fixtures.append(fixture(ref))
         print(*ref[0][:3], *stats)
+    if cohesive:
+        if not tension:
+            raise ValueError("Cohesive stacks never carried tension")
+        print("Steps with tension, steps at iteration limit:", tension, at_limit)
     if output:
         with output.open("w", newline="") as stream:
             csv.writer(stream, lineterminator="\n").writerows(fixtures)
@@ -118,5 +132,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--fixture", type=Path, help="write the compact CI reference from cpp.csv")
+    parser.add_argument("--cohesive", action="store_true", help="allow 1/256 N s of tension per contact")
     args = parser.parse_args()
-    main(args.folder, args.fixture)
+    main(args.folder, args.fixture, args.cohesive)
