@@ -2111,9 +2111,8 @@ const [upperForce] = mesh.stepProjectedEdges(1 / 128, [], [contact]);
 Each record accepts exactly one of `radius` and `radii`. Both radii must
 be nonnegative and their sum must be positive and finite. In Rust use
 `fea::SweptEdgeContact` with `Mesh::step_projected_swept_edges` or
-`Mesh::step_projected_swept_mixed`. For automatic selection, query with
-the sum and replace the returned radius with the ordered radii before
-stepping. The sum determines contact activation. The solver uses each
+`Mesh::step_projected_swept_mixed`. For automatic selection, use
+`Mesh::swept_edge_contacts` or `mesh.sweptEdgeContacts` as shown below. The sum determines contact activation. The solver uses each
 radius to locate its surface point and projects both points onto the
 predicted lines to measure relative speed.
 A collapsed predicted segment rejects an active rebound step.
@@ -2138,6 +2137,21 @@ At a shared vertex, an eligible neighboring edge pointing toward the
 other contact point suppresses the vertex contact. The earliest pair
 owns a repeated contact at the same feature. WebAssembly accepts up to
 10 million possible pairs before filtering and 33,333 returned pairs.
+
+For edges of different thickness, pass one nonnegative radius per edge.
+The returned pairs include both radii in segment order.
+
+```js
+const edges = [[0, 1], [2, 3], [4, 5]];
+const hits = mesh.sweptEdgeContacts(edges, [1 / 32, 3 / 32, 0], 0.5);
+const reactions = mesh.stepProjectedEdges(1 / 128, [], hits);
+```
+
+Two zero-radius edges are skipped. A zero-radius edge can still contact
+one with positive radius. At a shared endpoint the largest combined
+radius wins, then the earliest pair in input order. A thinner neighboring
+segment cannot suppress a thicker endpoint just by pointing toward the
+opposite segment. Selected pairs default to zero restitution.
 
 ### Solving face and edge contacts together
 
@@ -2186,8 +2200,21 @@ The first radius is the spherical node radius. The second is the sum of
 the edge sweep radii. At the same boundary feature the larger radius
 gives the deeper penetration, so its pair supplies the contact and
 friction. Equal radii give priority to the face. The solver still handles
-faces before edges. For variation within a family, supply explicit pairs
-and choose one owner for each repeated contact.
+faces before edges. For individual segment radii, use
+`Mesh::swept_mixed_contacts` or `mesh.sweptMixedContacts`.
+
+```js
+const hits = mesh.sweptMixedContacts(
+    [0], [[1, 2, 3]], [[0, 4], [5, 6]], [1 / 32, 3 / 32],
+    { radius: 1 / 8, friction: 0.5 }, 0.25,
+);
+mesh.stepProjectedMixed(1 / 128, [], hits.faces, hits.edges);
+```
+
+In Rust, convert the returned node-face pairs with `FaceContact::from`
+and pass them alongside the selected edges to `step_projected_swept_mixed`.
+Each edge pair competes with faces using its own sum of radii. The same
+depth and tie rules apply.
 
 ### Solids, heat transfer and beams
 

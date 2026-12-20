@@ -2708,6 +2708,16 @@ Native Rust and Wasm matched all 9,600 motion and force components.
 Swapping the two segments and their radii preserves motion and reverses
 the reaction on the first edge in the analytical test.
 
+Replay the unequal-radius traces using `swept_edge_contacts` and
+`swept_mixed_contacts` as well as explicit pairs. In JavaScript the
+corresponding methods are `sweptEdgeContacts` and `sweptMixedContacts`.
+Each returns the radii in segment order. Set restitution and threshold
+on the selected pairs before stepping. The selection tests compare
+13,680 pairs of varying thickness with independent distance calculations
+and cover coincident feature ownership, exact tangency with decimal
+radii, and two unswept segments. The C++ trajectories cover interior
+contacts. The shared-vertex ownership rules are tested analytically.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

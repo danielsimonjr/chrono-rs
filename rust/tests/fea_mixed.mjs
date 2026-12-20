@@ -24,7 +24,7 @@ async function truss() {
 const nodes = mesh => initial.map((_, i) => mesh.node(i));
 const snapshot = mesh => [mesh.time, ...nodes(mesh), ...initial.map((_, i) => mesh.bar(i))];
 
-async function replay(file, select, { edgeSettings, impact = {} } = {}) {
+async function replay(file, select, { edgeSettings, impact = {}, radii } = {}) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
@@ -32,7 +32,8 @@ async function replay(file, select, { edgeSettings, impact = {} } = {}) {
         const mesh = await truss();
         const faceLaw = { radius, friction };
         const edgeLaw = edgeSettings ? edgeSettings(friction) : faceLaw;
-        const faces = [{ ...face, ...faceLaw }], edges = [{ ...edge, ...edgeLaw }];
+        const faces = [{ ...face, ...faceLaw }];
+        const edges = radii ? [{ first: edge.first, second: edge.second, radii, friction }] : [{ ...edge, ...edgeLaw }];
         const fixed = initial.map((_, i) => mesh.node(i + 7));
         for (let step = 1; step <= 64; step++) {
             const [mu, index, time, ...data] = rows[id * 64 + step - 1];
@@ -42,18 +43,19 @@ async function replay(file, select, { edgeSettings, impact = {} } = {}) {
             const mask = data[42];
             const expected = { faces: mask & 1 ? faces : [], edges: mask & 2 ? edges : [] };
             assert.deepEqual(mesh.nodeFaceContacts([0], [face.face], radius, friction), expected.faces, label);
-            assert.deepEqual(mesh.edgeContacts([edge.first, edge.second], edgeLaw.radius, edgeLaw.friction), expected.edges, label);
+            const segments = [edge.first, edge.second];
+            const separate = radii ? mesh.sweptEdgeContacts(segments, radii, friction)
+                : mesh.edgeContacts(segments, edgeLaw.radius, edgeLaw.friction);
+            assert.deepEqual(separate, expected.edges, label);
             let active = { faces, edges };
             if (select) {
-                const inputs = [[0], [face.face], [edge.first, edge.second]];
-                active = edgeSettings
-                    ? mesh.mixedContactsWith(...inputs, faceLaw, edgeLaw)
-                    : mesh.mixedContacts(...inputs, radius, friction);
+                const inputs = [[0], [face.face], segments];
+                if (radii) active = mesh.sweptMixedContacts(...inputs, radii, faceLaw, friction);
+                else if (edgeSettings) active = mesh.mixedContactsWith(...inputs, faceLaw, edgeLaw);
+                else active = mesh.mixedContacts(...inputs, radius, friction);
                 assert.deepEqual(active, expected, label);
             }
-            const pairs = active.edges.map(e => impact.radii
-                ? { first: e.first, second: e.second, friction: e.friction, ...impact }
-                : { ...e, ...impact });
+            const pairs = active.edges.map(e => ({ ...e, ...impact }));
             const reactions = mesh.stepProjectedMixed(dt, [], active.faces, pairs, options);
             assert.equal(mesh.time, time);
             assert.equal(reactions.length, active.faces.length + active.edges.length);
@@ -78,7 +80,7 @@ const impact = { restitution: 0.5, bounceThreshold: 1 / 256 };
 for (const select of [false, true]) {
     await replay("fea-mixed.csv", select);
     await replay("fea-mixed-rebound.csv", select, { impact });
-    await replay("fea-mixed-radii.csv", select, { impact: { ...impact, radii: [1 / 32, 3 / 32] } });
+    await replay("fea-mixed-radii.csv", select, { impact, radii: [1 / 32, 3 / 32] });
 }
 await replay("fea-materials.csv", true, {
     edgeSettings: mu => ({ radius: radius + 1 / 1024, friction: 0.5 - mu }),
@@ -125,10 +127,32 @@ for (const x of [0, -(2 ** -12), 2 ** -20]) {
                 faces: x > 0 || radius >= edgeRadius ? [{ ...face, ...faceLaw }] : [],
                 edges: x > 0 || edgeRadius > radius ? [{ first, second, ...edgeLaw }] : [],
             });
+            const radii = [1 / 32, edgeRadius - 1 / 32];
+            assert.deepEqual(patch.sweptMixedContacts(...targets, radii, faceLaw, edgeLaw.friction), {
+                faces: x > 0 || radius >= edgeRadius ? [{ ...face, ...faceLaw }] : [],
+                edges: x > 0 || edgeRadius > radius ? [{ first, second, radii, friction: edgeLaw.friction }] : [],
+            });
         }
         assert.deepEqual(inputs, original);
         assert.deepEqual(state(), before);
     }
+}
+
+// Two incident probe edges and the node-face query share a witness.
+// Only the second edge reaches farther than the face. Reducing that
+// edge to a tie must give the face ownership again.
+{
+    const patch = await createMesh(module);
+    patch.addNode([0, 0, 1 / 16]);
+    for (const p of [[0, -1, 0], [0, 1, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 1]]) patch.addNode(p, true);
+    const segments = [[0, 4], [0, 5], [1, 2]];
+    const select = r => patch.sweptMixedContacts([0], [face.face], segments,
+        [1 / 32, r, 1 / 16], { radius, friction: 0 }, 0.5);
+    assert.deepEqual(select(3 / 32), {
+        faces: [],
+        edges: [{ first: segments[1], second: segments[2], radii: [3 / 32, 1 / 16], friction: 0.5 }],
+    });
+    assert.deepEqual(select(1 / 16), { faces: [face], edges: [] });
 }
 
 // Probing both ends of the same vertex pair yields one contact owned
@@ -201,9 +225,19 @@ for (const a of [short, touching]) {
 for (const bad of [null, undefined, { radius }, { friction: 0 }, { ...touching, radius: 0 },
     { ...touching, radius: Infinity }, { ...touching, friction: -1 }, { ...touching, friction: NaN },
     { ...touching, unknown: true }]) {
+    assert.throws(() => mesh.sweptMixedContacts([0], triangles, segments, [0, radius], bad, 0), RangeError);
     assert.throws(() => detect(bad, touching), RangeError);
     assert.throws(() => detect(touching, bad), RangeError);
 }
+const swept = (radii, mu = 0) => mesh.sweptMixedContacts([0], triangles, segments, radii, touching, mu);
+assert.deepEqual(swept([0, 0]), { faces: [{ ...face, ...touching }], edges: [] });
+assert.deepEqual(swept(new Float64Array([0, radius])), {
+    faces: [{ ...face, ...touching }], edges: [{ first: edge.first, second: edge.second, radii: [0, radius], friction: 0 }],
+});
+for (const invalid of [[radius], [0, 0, 0], [-1, 2], [Infinity, 0], [0, NaN], [Number.MAX_VALUE, Number.MAX_VALUE]]) {
+    assert.throws(() => swept(invalid), RangeError);
+}
+assert.throws(() => swept([radius, 0], -1), RangeError);
 assert.deepEqual(snapshot(mesh), before);
 for (const [ids, faces, edges, r = radius, mu = 0] of [
     [[0, 0], triangles, segments], [[7], triangles, segments], [[0], [[1, 2, 3], [3, 2, 1]], segments],
