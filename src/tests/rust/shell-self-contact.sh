@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi && $3 != --pair && $3 != --materials && $3 != --combined && $3 != --group ]]; then
-    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair|--materials|--combined|--group]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi && $3 != --pair && $3 != --materials && $3 != --combined && $3 != --group && $3 != --filtered ]]; then
+    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair|--materials|--combined|--group|--filtered]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -35,7 +35,8 @@ using namespace chrono::fea;
 int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
-    const bool group = std::string(argv[2]) == "--group";
+    const bool filtered = std::string(argv[2]) == "--filtered";
+    const bool group = filtered || std::string(argv[2]) == "--group";
     const bool combined = group || std::string(argv[2]) == "--combined";
     const bool materials = std::string(argv[2]) == "--materials";
     const bool pair = materials || std::string(argv[2]) == "--pair";
@@ -69,7 +70,7 @@ int main(int argc, char** argv) {
         {0, 0, d}, {0.5, 0, 0.5 + d}, {0, 0.5, 0.5 + d}
     };
     if (combined) {
-        // Only --group puts the stationary tip on a separate shell.
+        // The grouped cases put the stationary tip on a separate shell.
         positions[3] = {-0.375, -0.25, d};
         positions[4] = {-0.625, -0.25, 0.5 + d};
         positions[5] = {-0.375, -0.5, 0.5 + d};
@@ -135,6 +136,14 @@ int main(int argc, char** argv) {
         if (pair)
             skin->DisableSelfCollisions(1 + static_cast<int>(first));
         skin->AddFacesFromBoundary(*mesh, radius, true);
+        if (filtered) {
+            for (const auto& triangle : skin->GetTrianglesXYZ()) {
+                auto model = triangle->GetCollisionModel();
+                model->SetFamily(1 + static_cast<int>(first));
+                if (mesh == stationary)
+                    model->DisallowCollisionsWith(1);
+            }
+        }
         mesh->AddContactSurface(skin);
         sys.Add(mesh);
         if (skin->GetTrianglesXYZ().size() != faces)
@@ -162,7 +171,8 @@ int main(int argc, char** argv) {
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         if (step == 0) {
-            if (sys.GetNumContacts() != (combined ? 2u : (multi ? 3u : 1u)))
+            const unsigned int initial = multi ? 3 : (combined && !filtered ? 2 : 1);
+            if (sys.GetNumContacts() != initial)
                 throw std::runtime_error("Unexpected initial swept contact count");
             ChVectorDynamic<> mass = ChVectorDynamic<>::Zero(3 * nodes.size());
             double error = 0.;

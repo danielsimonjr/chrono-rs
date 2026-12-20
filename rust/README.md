@@ -2748,7 +2748,7 @@ friction coefficient.
 
 Use `pair.stepCombined(dt, lower, upper, [true, true])` to include
 self-contact on both sides. The flags select A and B independently.
-Cross-mesh contacts are always included. The third argument can also be
+Cross-mesh contacts are included when both family masks allow them. The third argument can also be
 a numeric radius to share A's contact material. In Rust use
 `a.step_with_combined_contacts(&mut b, dt, lower, upper, [true, true])`.
 
@@ -2774,7 +2774,7 @@ const contacts = group.step(1 / 1024, [lower, middle, upper], [true, false, true
 
 Only the first options object specifies the system-wide `smc` law.
 Each flag enables self-contact on the corresponding shell. Cross-mesh
-contact is always enabled. In Rust call
+contact is enabled when both family masks allow it. In Rust call
 `Mesh::step_group(&mut meshes, dt, &settings, &flags)` with one
 `SelfContact` per mesh and matching `smc` fields. All clocks must agree.
 The step returns the total number of contacts. A failure preserves
@@ -2783,6 +2783,20 @@ every shell's position, velocity, persistent loads and time.
 The group shares a budget of 2²⁴ triangle search work units and limits
 of 65,536 nodes, faces and contacts each. Pairs with disjoint swept
 bounds skip triangle testing.
+
+#### Filtering shell collisions
+
+Use `mesh.set_collision_filter(family, mask)` in Rust or
+`shell.setCollisionFilter(family, mask)` in JavaScript. Each shell
+starts in family 0 with mask 0xffff. Bit *i* permits family *i* (0–15).
+Both masks must permit the other family. Self-contact also requires
+the shell's own bit, even when the step enables self-contact.
+
+For example, `group.shells[1].setCollisionFilter(2, 0xfffd)` assigns
+family 2 and blocks contact with family 1. Read the current values
+with `mesh.collision_filter()` or `shell.collisionFilter()`.
+Changes apply to the next query or step. Excluded contacts generate
+no automatic loads. Explicit loads and integration still run.
 
 ### Flexible boundaries
 

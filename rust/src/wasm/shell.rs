@@ -30,6 +30,20 @@ pub extern "C" fn shell_init(x: f64, y: f64, z: f64) -> bool {
     true
 }
 #[no_mangle]
+pub extern "C" fn shell_set_collision_filter(family: u32, mask: u32) -> bool {
+    let (Ok(family), Ok(mask)) = (u8::try_from(family), u16::try_from(mask)) else {
+        return false;
+    };
+    MESH.with_borrow_mut(|mesh| mesh.set_collision_filter(family, mask).is_ok())
+}
+
+#[no_mangle]
+pub extern "C" fn shell_collision_filter() -> u32 {
+    let (family, mask) = MESH.with_borrow(Mesh::collision_filter);
+    (u32::from(family) << 16) | u32::from(mask)
+}
+
+#[no_mangle]
 pub extern "C" fn shell_node(x: f64, y: f64, z: f64, fixed: bool) -> i32 {
     MESH.with_borrow_mut(|m| {
         m.add_node(Vec3::new(x, y, z), fixed)
