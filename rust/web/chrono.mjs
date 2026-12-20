@@ -2319,6 +2319,10 @@ function shellApi(wasm, gravity, coupled = false) {
     };
     // A coupled shell must advance through the fluid integrator.
     if (!coupled) {
+        shell.setBendingModel = model => {
+            check(model === "exact" || model === "chrono");
+            check(wasm.shell_set_bending_model?.(model === "chrono" ? 1 : 0));
+        };
         shell.setVelocity = (i, v) => {
             check(wasm.shell_set_velocity?.(index(i, nodes), ...vector(v)));
         };

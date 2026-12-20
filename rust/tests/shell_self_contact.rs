@@ -2,7 +2,7 @@
 use chrono_rs::{
     math::Vec3,
     physics::{Smc, SmcMaterial, SmcModel},
-    shell::{Mesh, SelfContact},
+    shell::{BendingModel, Mesh, SelfContact},
     shell_material::Material,
 };
 
@@ -48,6 +48,26 @@ fn panels(adjacent: bool) -> Mesh {
     };
     let mat = Material::isotropic(1000., 0.).unwrap();
     for ids in [[0, 1, 2], [3, 4, last]] {
+        m.add_triangle(ids, mat, 60., 0.1).unwrap();
+    }
+    m
+}
+
+fn folded_strip() -> Mesh {
+    let mut m = Mesh::new(Vec3::ZERO);
+    for p in [
+        Vec3::new(-1., -1., 0.),
+        Vec3::new(1., -1., 0.),
+        Vec3::Y,
+        Vec3::new(1., -1., 0.5),
+        Vec3::new(0., 1., 0.5),
+        Vec3::Z * D,
+    ] {
+        m.add_node(p, false).unwrap();
+    }
+    let mat = Material::isotropic(1000., 0.).unwrap();
+    // The two end faces can touch while the hinged middle faces bend.
+    for ids in [[0, 1, 2], [2, 1, 3], [2, 3, 4], [4, 3, 5]] {
         m.add_triangle(ids, mat, 60., 0.1).unwrap();
     }
     m
@@ -235,18 +255,33 @@ fn invalid_velocity_preserves_node_state() {
 }
 
 #[test]
-fn free_panel_trajectories_match_chrono_smc() {
-    for (fixture, velocity) in [
-        (include_str!("shell-self-contact.csv"), Vec3::ZERO),
-        (
-            include_str!("shell-self-contact-slide.csv"),
-            Vec3::new(0.25, 0., -0.125),
-        ),
+fn restoring_exact_bending_matches_the_default() {
+    let mut initial = folded_strip();
+    let mut reset = initial.clone();
+    reset.set_bending_model(BendingModel::Chrono);
+    reset.set_bending_model(BendingModel::Exact);
+    for _ in 0..32 {
+        initial.step_with_self_contact(DT, hooke()).unwrap();
+        reset.step_with_self_contact(DT, hooke()).unwrap();
+    }
+    same(&initial, &reset);
+}
+
+#[test]
+fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
+    let mut sliding = panels(false);
+    for i in 3..6 {
+        sliding
+            .set_velocity(i, Vec3::new(0.25, 0., -0.125))
+            .unwrap();
+    }
+    let mut folded = folded_strip();
+    folded.set_bending_model(BendingModel::Chrono);
+    for (fixture, mut mesh) in [
+        (include_str!("shell-self-contact.csv"), panels(false)),
+        (include_str!("shell-self-contact-slide.csv"), sliding),
+        (include_str!("shell-self-contact-fold.csv"), folded),
     ] {
-        let mut mesh = panels(false);
-        for i in 3..6 {
-            mesh.set_velocity(i, velocity).unwrap();
-        }
         let before = momentum(&mesh);
         let mut active = 0;
         assert_eq!(fixture.lines().count(), 256);

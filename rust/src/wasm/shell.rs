@@ -2,7 +2,7 @@ use super::geometry::{index, DATA};
 use crate::{
     math::Vec3,
     physics::{HertzMaterial, SmcMaterial},
-    shell::{Mesh, Ply, SelfContact},
+    shell::{BendingModel, Mesh, Ply, SelfContact},
     shell_material::Material,
 };
 use std::cell::RefCell;
@@ -27,6 +27,17 @@ pub extern "C" fn shell_node(x: f64, y: f64, z: f64, fixed: bool) -> i32 {
         m.add_node(Vec3::new(x, y, z), fixed)
             .map_or(-1, |i| i as i32)
     })
+}
+
+#[no_mangle]
+pub extern "C" fn shell_set_bending_model(model: u32) -> bool {
+    let model = match model {
+        0 => BendingModel::Exact,
+        1 => BendingModel::Chrono,
+        _ => return false,
+    };
+    MESH.with_borrow_mut(|m| m.set_bending_model(model));
+    true
 }
 
 #[no_mangle]

@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide ]]; then
-    echo "Usage: $0 BUILD OUT [--slide]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold ]]; then
+    echo "Usage: $0 BUILD OUT [--slide|--fold]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
     const bool slide = std::string(argv[2]) == "--slide";
+    const bool fold = std::string(argv[2]) == "--fold";
     std::ofstream csv(argv[1]);
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv << std::setprecision(17);
@@ -57,10 +58,15 @@ int main(int argc, char** argv) {
     auto elastic = std::make_shared<ChElasticityKirchhoffIsothropic>(1000., 0.);
     auto material = std::make_shared<ChMaterialShellKirchhoff>(elastic);
     material->SetDensity(60.);
-    const ChVector3d positions[] = {
+    ChVector3d positions[] = {
         {-1, -1, 0}, {1, -1, 0}, {0, 1, 0},
         {0, 0, d}, {0.5, 0, 0.5 + d}, {0, 0.5, 0.5 + d}
     };
+    if (fold) {
+        positions[3] = {1, -1, 0.5};
+        positions[4] = {0, 1, 0.5};
+        positions[5] = {0, 0, d};
+    }
     std::array<std::shared_ptr<ChNodeFEAxyz>, 6> nodes;
     for (int i = 0; i < 6; ++i) {
         nodes[i] = std::make_shared<ChNodeFEAxyz>(positions[i]);
@@ -69,9 +75,21 @@ int main(int argc, char** argv) {
             nodes[i]->SetPosDt(ChVector3d(0.25, 0., -0.125));
         mesh->AddNode(nodes[i]);
     }
-    for (int i : {0, 3}) {
+    // Three CCW corners followed by the node opposite each shared
+    // edge in the adjacent face. A negative index denotes a free edge.
+    constexpr int strip[][6] = {
+        {0, 1, 2,  3, -1, -1},
+        {2, 1, 3, -1,  4,  0},
+        {2, 3, 4,  5, -1,  1},
+        {4, 3, 5, -1, -1,  2}
+    };
+    constexpr int panels[][6] = {{0, 1, 2, -1, -1, -1}, {3, 4, 5, -1, -1, -1}};
+    const auto* ids = fold ? strip : panels;
+    const size_t count = fold ? 4 : 2;
+    for (size_t i = 0; i < count; ++i) {
+        auto node = [&](int j) { return ids[i][j] < 0 ? nullptr : nodes[ids[i][j]]; };
         auto face = std::make_shared<ChElementShellBST>();
-        face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
+        face->SetNodes(node(0), node(1), node(2), node(3), node(4), node(5));
         face->AddLayer(0.1, 0., material);
         mesh->AddElement(face);
     }
@@ -87,12 +105,12 @@ int main(int argc, char** argv) {
     skin->AddFacesFromBoundary(*mesh, d, true);
     mesh->AddContactSurface(skin);
     sys.Add(mesh);
-    // Preserve the winding, +Z on the base and (-1,-1,1)/sqrt(3) at the tip.
-    if (skin->GetTrianglesXYZ().size() != 2)
-        throw std::runtime_error("Expected two contact triangles");
-    for (int i = 0; i < 6; ++i)
-        if (skin->GetTrianglesXYZ()[i / 3]->GetNode(i % 3) != nodes[i])
-            throw std::runtime_error("Unexpected contact triangle order");
+    if (skin->GetTrianglesXYZ().size() != count)
+        throw std::runtime_error("Unexpected number of contact triangles");
+    for (size_t i = 0; i < count; ++i)
+        for (int j = 0; j < 3; ++j)
+            if (skin->GetTrianglesXYZ()[i]->GetNode(j) != nodes[ids[i][j]])
+                throw std::runtime_error("Unexpected contact triangle order");
 
     for (int step = 0; step < 256; ++step) {
         if (!sys.DoStepDynamics(dt))
@@ -103,13 +121,21 @@ int main(int argc, char** argv) {
             ChVectorDynamic<> mass = ChVectorDynamic<>::Zero(18);
             double error = 0.;
             sys.LoadLumpedMass_Md(mass, error, 1.);
+            // Each face contributes twice its reference area to each
+            // corner (density * thickness / 3). The wall has two faces.
+            const double wall = std::sqrt(5.) / 2.;
+            const double dz = 0.5 - d;
+            const double tip = std::sqrt(1. + 5. * dz * dz);
+            const double folded[] = {4., 4. + wall, 4. + 2.*wall, 2.*wall + tip, wall + tip, tip};
             for (int i = 0; i < 18; ++i) {
-                double expected = i < 9 ? 4. : std::sqrt(3.) / 4.;
+                double expected = fold ? folded[i / 3] : (i < 9 ? 4. : std::sqrt(3.) / 4.);
                 if (!(std::abs(mass(i) - expected) < 1e-12))
                     throw std::runtime_error("Unexpected shell mass");
             }
-            std::cerr << std::setprecision(17) << "BST mass per node (kg): "
-                      << mass(0) << ", " << mass(9) << '\n';
+            std::cerr << std::setprecision(17) << "BST mass per node (kg)";
+            for (int i = 0; i < 18; i += 3)
+                std::cerr << ' ' << mass(i);
+            std::cerr << '\n';
         }
         csv << step << ',' << sys.GetNumContacts();
         for (const auto& node : nodes) {
