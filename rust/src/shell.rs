@@ -9,7 +9,7 @@ use crate::{
     math::Vec3,
     shell_material::{Layer, Material},
 };
-pub use contact::{GroupContact, SelfContact, ShellContact};
+pub use contact::{GroupContact, SelfContact, ShellContact, SphereContact};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +18,7 @@ pub enum Error {
     InvalidFace,
     InvalidMaterial,
     InvalidFamily,
+    Rigid(crate::physics::Error),
     InvalidTopology,
     ContactLimit,
     MasslessNode,
@@ -30,6 +31,7 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Self::InvalidNode => "unknown shell node or nonzero velocity on a fixed node",
             Self::InvalidFace => "unknown or degenerate shell triangle",
+            Self::Rigid(_) => "rigid-body validation or stepping failed",
             Self::InvalidFamily => "shell collision family must be in 0..=15",
             Self::InvalidMaterial => "invalid shell thickness, density or material",
             Self::InvalidTopology => "duplicate face, nonmanifold edge or inconsistent winding",

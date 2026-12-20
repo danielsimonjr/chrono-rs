@@ -685,3 +685,60 @@ pub extern "C" fn flex_load(id: usize, marker: bool, i: usize) -> f64 {
             .unwrap_or(f64::NAN)
     })
 }
+
+/// The input buffer holds one shell surface. The rigid materials live on
+/// their respective bodies. Output records are face, body, both witnesses,
+/// normal, signed depth, geometric radius and force on the sphere.
+#[no_mangle]
+pub extern "C" fn shell_spheres(
+    report: bool,
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    let Some(settings) =
+        DATA.with_borrow(|data| Some(decode_surface(smc, data.as_slice().try_into().ok()?)))
+    else {
+        return -1;
+    };
+    if !report {
+        return MESH.with_borrow_mut(|mesh| {
+            super::WORLD.with_borrow_mut(|world| {
+                mesh.step_with_spheres(world, dt, settings)
+                    .map_or(-1, |count| count as i32)
+            })
+        });
+    }
+    let Ok(hits) = MESH.with_borrow(|mesh| {
+        super::WORLD.with_borrow(|world| mesh.sphere_contacts(world, dt, settings))
+    }) else {
+        return -1;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        for h in &hits {
+            data.extend([h.face as f64, h.body as f64]);
+            for v in [h.point_a, h.point_b, h.normal] {
+                data.extend([v.x, v.y, v.z]);
+            }
+            data.extend([h.depth, h.effective_radius, h.force.x, h.force.y, h.force.z]);
+        }
+    });
+    hits.len() as i32
+}
