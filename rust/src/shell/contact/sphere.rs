@@ -102,11 +102,39 @@ impl Mesh {
         dt: f64,
         settings: SelfContact,
     ) -> Result<usize, Error> {
+        self.step_sphere_contacts(world, dt, settings, false)
+    }
+
+    /// Evaluate shell self-contact and sphere contact from the same initial
+    /// state. Return the combined count, including zero-force witnesses.
+    /// Rigid-only contacts are handled by the world and excluded from the count.
+    pub fn step_with_spheres_and_self_contact(
+        &mut self,
+        world: &mut System,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<usize, Error> {
+        self.step_sphere_contacts(world, dt, settings, true)
+    }
+
+    fn step_sphere_contacts(
+        &mut self,
+        world: &mut System,
+        dt: f64,
+        settings: SelfContact,
+        self_contact: bool,
+    ) -> Result<usize, Error> {
         let hits = self.sphere_contacts(world, dt, settings)?;
-        let loads: Vec<_> = hits
+        let mut count = hits.len();
+        let mut loads: Vec<_> = hits
             .iter()
             .map(|hit| (hit.face, hit.point_a, -hit.force))
             .collect();
+        if self_contact {
+            let local = self.self_contacts(dt, settings)?;
+            count += local.len();
+            super::append_self_loads(&mut loads, &local);
+        }
         let time = self.prepare_step(dt, &[], &loads)?;
         world
             .step_with_loads(dt, |bodies| {
@@ -116,6 +144,6 @@ impl Mesh {
             })
             .map_err(Error::Rigid)?;
         self.commit_step(time);
-        Ok(hits.len())
+        Ok(count)
     }
 }

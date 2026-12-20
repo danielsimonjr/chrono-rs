@@ -270,6 +270,22 @@ The last seven fields record each face's force on the sphere in world
 coordinates and a bit mask of contacting faces. Tests use the same position
 and velocity tolerances, 2e-7 rad/s for spin and 1e-5 N per force component.
 
+### Simultaneous sphere and shell self-contact
+
+Run `bash src/tests/rust/shell-sphere.sh BUILD OUT --self` with an FEA-enabled
+build of the C++ sources at `02db506` and compare `OUT/cpp.csv` with
+`rust/tests/shell-mixed.csv`. A second triangle presses against the base
+away from the sliding sphere. Both contacts act for steps 0–65. Only the
+sphere touches for steps 66–165. The last 90 steps have no contact.
+The last seven fields report forces on the sphere and the second triangle,
+then a mask with bit 0 for the sphere and bit 1 for self-contact.
+
+Native and Wasm tests compare all six nodes, sphere motion and both forces
+after each step. Absolute component tolerances are 1e-8 m, 1e-7 m/s,
+1e-7 rad/s and 1e-5 N. This tests a single shell with disconnected triangles
+under smooth Hooke contact. Coupling a group of shells to the same rigid
+world remains open.
+
 ### Shell collision families
 
 The filtered group at `d018d8e` uses families 1, 2 and 3. Only the

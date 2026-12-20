@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --seam ]]; then
-    echo "Usage: $0 BUILD OUT [--seam]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --seam && $3 != --self ]]; then
+    echo "Usage: $0 BUILD OUT [--seam|--self]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -34,10 +34,12 @@ cat > "$out/sphere.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
-// The two triangles of the square can both contact the same sphere.
+// Slot 0 is the force on the sphere from the base. Slot 1 is the force
+// on the sphere from the other face (--seam) or on the tip from the base (--self).
 // Keep the geometric contact mask even when SMC clips the load to zero.
-struct SeamReport : ChContactContainer::ReportContactCallback {
-    std::shared_ptr<ChContactSurfaceMesh> skin;
+struct ContactReport : ChContactContainer::ReportContactCallback {
+    std::array<ChContactable*, 2> source;
+    std::array<ChContactable*, 2> target;
     std::array<ChVector3d, 2> forces;
     unsigned int mask = 0;
 
@@ -45,17 +47,18 @@ struct SeamReport : ChContactContainer::ReportContactCallback {
                          double, double, const ChVector3d& local, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int) override {
         for (int i = 0; i < 2; ++i) {
-            auto triangle = skin->GetTrianglesXYZ().at(i).get();
-            if (first != triangle && second != triangle)
+            const bool forward = first == source[i] && second == target[i];
+            const bool reverse = second == source[i] && first == target[i];
+            if (!forward && !reverse)
                 continue;
             if (mask & (1u << i))
-                throw std::runtime_error("Duplicate sphere contact on one face");
+                throw std::runtime_error("Duplicate contact on one pair");
             mask |= 1u << i;
             const ChVector3d world = plane * local;
-            forces[i] = first == triangle ? world : -world;
+            forces[i] = forward ? world : -world;
             return true;
         }
-        throw std::runtime_error("Unexpected sphere contact");
+        throw std::runtime_error("Unexpected contact pair");
     }
 };
 
@@ -63,6 +66,8 @@ int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
     const bool seam = std::string(argv[2]) == "--seam";
+    const bool mixed = std::string(argv[2]) == "--self";
+    const double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv << std::setprecision(17);
@@ -95,8 +100,17 @@ int main(int argc, char** argv) {
     auto elastic = std::make_shared<ChElasticityKirchhoffIsothropic>(1000., 0.);
     auto material = std::make_shared<ChMaterialShellKirchhoff>(elastic);
     material->SetDensity(60.);
-    const ChVector3d positions[] = {{-1, -1, 0}, {1, -1, 0}, {seam ? -1. : 0., 1, 0}, {1, 1, 0}};
-    std::vector<std::shared_ptr<ChNodeFEAxyz>> nodes(seam ? 4 : 3);
+    std::vector<ChVector3d> positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    if (seam) {
+        positions[2] = {-1, 1, 0};
+        positions.push_back({1, 1, 0});
+    } else if (mixed) {
+        // The stationary tip bears on the left side, clear of the sliding sphere.
+        positions.push_back({-0.375, -0.25, sweep});
+        positions.push_back({-0.625, -0.25, sweep + 0.5});
+        positions.push_back({-0.375, -0.5, sweep + 0.5});
+    }
+    std::vector<std::shared_ptr<ChNodeFEAxyz>> nodes(positions.size());
     for (size_t i = 0; i < nodes.size(); ++i) {
         nodes[i] = std::make_shared<ChNodeFEAxyz>(positions[i]);
         nodes[i]->SetMass(0.);
@@ -106,15 +120,19 @@ int main(int argc, char** argv) {
     face->SetNodes(nodes[0], nodes[1], nodes[2], seam ? nodes[3] : nullptr, nullptr, nullptr);
     face->AddLayer(0.1, 0., material);
     mesh->AddElement(face);
-    if (seam) {
-        // Shared edge (1,2) lies opposite nodes 0 and 3 respectively.
+    if (seam || mixed) {
         auto other = std::make_shared<ChElementShellBST>();
-        other->SetNodes(nodes[1], nodes[3], nodes[2], nullptr, nodes[0], nullptr);
+        if (seam) {
+            // Shared edge (1,2) lies opposite nodes 0 and 3 respectively.
+            other->SetNodes(nodes[1], nodes[3], nodes[2], nullptr, nodes[0], nullptr);
+        } else {
+            other->SetNodes(nodes[3], nodes[4], nodes[5], nullptr, nullptr, nullptr);
+        }
         other->AddLayer(0.1, 0., material);
         mesh->AddElement(other);
     }
     auto skin = std::make_shared<ChContactSurfaceMesh>(contact);
-    skin->AddFacesFromBoundary(*mesh, 1. / 32., true);
+    skin->AddFacesFromBoundary(*mesh, sweep, true);
     mesh->AddContactSurface(skin);
     sys.Add(mesh);
 
@@ -128,8 +146,13 @@ int main(int argc, char** argv) {
     sphere->EnableCollision(true);
     sys.AddBody(sphere);
 
-    auto report = std::make_shared<SeamReport>();
-    report->skin = skin;
+    auto report = std::make_shared<ContactReport>();
+    if (seam || mixed) {
+        ChContactable* base = skin->GetTrianglesXYZ().at(0).get();
+        ChContactable* other = skin->GetTrianglesXYZ().at(1).get();
+        report->source = {base, seam ? other : base};
+        report->target = {sphere.get(), seam ? sphere.get() : other};
+    }
     auto write = [&](const ChVector3d& v) {
         if (!std::isfinite(v.Length()))
             throw std::runtime_error("Non-finite state");
@@ -144,7 +167,7 @@ int main(int argc, char** argv) {
             const ChVector3d per_face(-0.25 * (4096 * dt + 0.5), 0., 128. / 32. + 0.125);
             const ChVector3d force = per_face * count;
             const ChVector3d torque(0., -radius * force.x(), 0.);
-            if (sys.GetNumContacts() != count ||
+            if (sys.GetNumContacts() != count + unsigned(mixed) ||
                 ((sphere->GetPosDt() - velocity) / dt - force).Length() > 1e-10 ||
                 (sphere->GetAngVelParent() * (inertia / dt) - torque).Length() > 1e-10)
                 throw std::runtime_error("Unexpected first contact impulse");
@@ -157,7 +180,7 @@ int main(int argc, char** argv) {
         write(sphere->GetPos());
         write(sphere->GetPosDt());
         write(sphere->GetAngVelParent());
-        if (seam) {
+        if (seam || mixed) {
             report->mask = 0;
             report->forces.fill(VNULL);
             sys.GetContactContainer()->ReportAllContacts(report);
