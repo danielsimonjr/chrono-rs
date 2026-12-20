@@ -342,14 +342,7 @@ pub extern "C" fn add_mesh_body_with_sweep(
     let Ok(mut body) = Body::new(mass, Vec3::new(x, y, z)) else {
         return -1;
     };
-    let Some(mesh) = geometry::DATA.with_borrow(|values| {
-        let mut data = values.as_slice();
-        let surface = geometry::read_surface(&mut data, nv, nt, CollisionMesh::MAX_ELEMENTS)?;
-        if !data.is_empty() {
-            return None;
-        }
-        CollisionMesh::new(surface)
-    }) else {
+    let Some(mesh) = read_collision_mesh(nv, nt) else {
         return -1;
     };
     body.mesh = Some(mesh);
@@ -360,6 +353,48 @@ pub extern "C" fn add_mesh_body_with_sweep(
         return -1;
     }
     WORLD.with_borrow_mut(|w| w.add_body(body) as i32)
+}
+
+fn read_collision_mesh(nv: usize, nt: usize) -> Option<CollisionMesh> {
+    geometry::DATA.with_borrow(|values| {
+        let mut data = values.as_slice();
+        let surface = geometry::read_surface(&mut data, nv, nt, CollisionMesh::MAX_ELEMENTS)?;
+        if !data.is_empty() {
+            return None;
+        }
+        CollisionMesh::new(surface)
+    })
+}
+
+/// Query an indexed surface without creating a body. Each DATA output row
+/// contains two face IDs, both local witnesses, the normal and signed depth.
+#[no_mangle]
+pub extern "C" fn mesh_self_contacts(nv: usize, nt: usize, sweep_radius: f64) -> i32 {
+    let Some(hits) = read_collision_mesh(nv, nt).and_then(|mesh| mesh.self_contacts(sweep_radius))
+    else {
+        return -1;
+    };
+    let Some(size) = hits
+        .len()
+        .checked_mul(12)
+        .and_then(|n| i32::try_from(n).ok())
+    else {
+        return -1;
+    };
+    geometry::DATA.with_borrow_mut(|data| {
+        data.clear();
+        if data.try_reserve_exact(size as usize).is_err() {
+            return -1;
+        }
+        for ([i, j], hit) in hits {
+            data.extend([i as f64, j as f64]);
+            for p in [hit.point_a, hit.point_b, hit.normal] {
+                data.extend([p.x, p.y, p.z]);
+            }
+            data.push(hit.depth);
+        }
+        size
+    })
 }
 
 mod dem;

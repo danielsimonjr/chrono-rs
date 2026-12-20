@@ -168,14 +168,16 @@ cpp += method(algo, 'void cbtChTriangleShapeCollisionAlgorithm::processCollision
 cpp += method(algo, 'void cbtChTriangleShapeCollisionAlgorithm::_add_contact(')
 cpp += r"""
 struct Contact { ChVector3d vpA,vpB,vN; double distance; };
-int main(){
+int main(int argc, char** argv){
+    const bool self=argc==2 && std::string(argv[1])=="--self";
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
     std::cout<<std::setprecision(17);
     for(;;){
-        Body a,b;
+        Body a,other;
+        Body& b=self?a:other;
         if(!a.read()) break;
-        if(!b.read()) return 1;
+        if(!self && !b.read()) return 1;
         int raw=0,merged=0,pruned=0;
         std::vector<cbtManifoldPoint> pre,post;
         // cbtCollisionDispatcher: relative thresholds are enabled by default.
@@ -183,6 +185,9 @@ int main(){
         const double threshold=std::min(a.model.getContactBreakingThreshold(gContactBreakingThreshold),
                                         b.model.getContactBreakingThreshold(gContactBreakingThreshold));
         for(auto& u:a.faces) for(auto& v:b.faces){
+            // In self mode the two references address the same vector.
+            // Let Chrono reject shared vertices by pointer identity.
+            if(self && &u>=&v) continue;
             ChCollisionModelBullet::ShapeData ad{&a.model,&u},bd{&b.model,&v};
             u.data=&ad;v.data=&bd;
             cbtCollisionObjectWrapper A{&a,&u}, B{&b,&v};
@@ -419,6 +424,36 @@ for(const [i,{label,A,B,expected}] of cases.entries()){
         if(differences++<4) console.error(JSON.stringify({i,label,A,B,ref,hits,message:err.message}));
     }
 }
+
+// The same indexed surface supplies both triangles. Compare a common
+// vertex with a separate vertex above the same corner.
+const surfaces=[];
+for(let i=0;i<128;i++){
+    const z=r*(0.25+1.5*rand());
+    const vertices=[...floor.vertices,[sym()/4,sym()/4,z],[0,.25,.5]];
+    surfaces.push(place(mesh(vertices,[[0,1,2],[0,3,4]]),r));
+    surfaces.push(place(mesh([...vertices,[-2,-2,.5]],[[0,1,2],[5,3,4]]),r));
+}
+const selfRows=execFileSync(exe,['--self'],{
+    input:surfaces.map(encode).join('\n')+'\n',encoding:'utf8'
+}).trim().split('\n');
+assert.equal(selfRows.length,surfaces.length);
+let selfContacts=0;
+for(const [i,row] of selfRows.entries()){
+    const [,,,,,count,...data]=row.split(' ').map(Number);
+    if(i%2===0) assert.equal(count,0);
+    else assert(count>0);
+    selfContacts+=count;
+    if(!world) continue;
+    const hits=world.meshSelfContacts(surfaces[i].mesh);
+    assert.equal(hits.length,count);
+    for(const [j,hit] of hits.entries()){
+        assert.deepEqual(hit.faces,[0,1]);
+        const actual=[hit.depth,...hit.normal,...hit.pointA,...hit.pointB];
+        actual.forEach((value,k)=>check('self contact',Math.abs(value-data[10*j+k]),2e-10));
+    }
+}
+console.log('Self contact cases and contacts',surfaces.length,selfContacts);
 
 console.log(world?'Wasm vs connected triangle C++':'C++ only',
     {cases:cases.length,overlaps:count,contacts,rawTotal,merges,prunes,refreshed,beforeRefresh,refreshLoss,lossScenes,differences,stats,maxima});

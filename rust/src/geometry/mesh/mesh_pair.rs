@@ -616,6 +616,89 @@ fn child_order(old: &[u8], a: [Aabb; 2], b: [Aabb; 2], visited: [bool; 4]) -> Op
     Some(order)
 }
 
+fn visit_candidates(
+    first: &[Face],
+    second: &[Face],
+    reach: f64,
+    remaining: &mut usize,
+    mut visit: impl FnMut(usize, usize, &mut usize) -> Option<()>,
+) -> Option<()> {
+    let margin = Vec3::new(reach, reach, reach);
+    // Direct scanning costs less for small inputs. Keep the tree on B
+    // for large queries so we never transpose Bullet's local-A cache.
+    let tree = if first.len() <= 8 || second.len() <= 8 {
+        charge(remaining, first.len() * second.len())?;
+        None
+    } else {
+        let tree = Tree::build(second, remaining)?;
+        for a in first {
+            charge(remaining, tree.query(a.bounds.inflate(margin), |_| {}))?;
+        }
+        Some(tree)
+    };
+    let mut candidates = Vec::new();
+    for (index, a) in first.iter().enumerate() {
+        let expanded = a.bounds.inflate(margin);
+        candidates.clear();
+        if let Some(tree) = &tree {
+            tree.query(expanded, |ids| {
+                candidates.extend(
+                    ids.iter()
+                        .copied()
+                        .filter(|&i| expanded.overlaps(second[i].bounds)),
+                )
+            });
+            // Restore the former nested-loop order regardless of split
+            // axis and traversal, including coincident seam witnesses.
+            candidates.sort_unstable();
+        } else {
+            candidates.extend((0..second.len()).filter(|&i| expanded.overlaps(second[i].bounds)));
+        }
+        for &i in &candidates {
+            visit(index, i, remaining)?;
+        }
+    }
+    Some(())
+}
+
+impl CollisionMesh {
+    /// Local contacts between nonadjacent triangles of this mesh. Both
+    /// triangles use the same sweep radius. Face pairs are in ascending
+    /// index order and each pair may contribute up to four contacts.
+    /// Sharing even one vertex index excludes a pair, as in Chrono's
+    /// connected triangle algorithm. [Self::new] welds exact duplicates.
+    ///
+    /// This is a geometric query only. It does not apply forces. The
+    /// work and output limits are the same as for [Self::mesh_contacts].
+    pub fn self_contacts(&self, radius: f64) -> Option<Vec<([usize; 2], Contact)>> {
+        let reach = radius + radius;
+        if radius < 0. || !reach.is_finite() {
+            return None;
+        }
+        if radius == 0. || self.faces().len() < 2 {
+            return Some(Vec::new());
+        }
+        let mut remaining = 1 << 24;
+        charge(&mut remaining, self.vertices().len() + self.faces().len())?;
+        let faces = prepare(self, self.vertices())?;
+        let mut pair = Contacts::new(radius, radius);
+        let mut hits = Vec::new();
+        let mut local = Vec::with_capacity(4);
+        visit_candidates(&faces, &faces, reach, &mut remaining, |i, j, budget| {
+            if i >= j || self.faces()[i].iter().any(|v| self.faces()[j].contains(v)) {
+                return Some(());
+            }
+            pair.process(&faces[i], &faces[j], Frame::IDENTITY, budget, &mut local)?;
+            if hits.len() + local.len() > Self::MAX_ELEMENTS {
+                return None;
+            }
+            hits.extend(local.drain(..).map(|hit| ([i, j], hit)));
+            Some(())
+        })?;
+        Some(hits)
+    }
+}
+
 impl CollisionMesh {
     /// Chrono connected triangle contacts with nonnegative sphere sweeps.
     /// Face winding is outward. Only positive gaps strictly below the sum
@@ -798,44 +881,10 @@ impl CollisionMesh {
             }
             return Some(hits);
         }
-        let margin = Vec3::new(reach, reach, reach);
-        // Direct scanning costs less for small inputs. Keep the tree on B
-        // for large queries so we never transpose Bullet's local-A cache.
-        let tree = if first.len() <= 8 || second.len() <= 8 {
-            charge(remaining, first.len() * second.len())?;
-            None
-        } else {
-            let tree = Tree::build(&second, remaining)?;
-            for a in &first {
-                charge(remaining, tree.query(a.bounds.inflate(margin), |_| {}))?;
-            }
-            Some(tree)
-        };
         let mut hits = Vec::new();
-        let mut candidates = Vec::new();
-        for a in &first {
-            let expanded = a.bounds.inflate(margin);
-            candidates.clear();
-            if let Some(tree) = &tree {
-                tree.query(expanded, |ids| {
-                    candidates.extend(
-                        ids.iter()
-                            .copied()
-                            .filter(|&i| expanded.overlaps(second[i].bounds)),
-                    )
-                });
-                // Restore the former nested-loop order regardless of split
-                // axis and traversal, including coincident seam witnesses.
-                candidates.sort_unstable();
-            } else {
-                candidates
-                    .extend((0..second.len()).filter(|&i| expanded.overlaps(second[i].bounds)));
-            }
-            for &i in &candidates {
-                let b = &second[i];
-                pair.process(a, b, frame, remaining, &mut hits)?;
-            }
-        }
+        visit_candidates(&first, &second, reach, remaining, |i, j, budget| {
+            pair.process(&first[i], &second[j], frame, budget, &mut hits)
+        })?;
         Some(hits)
     }
 }

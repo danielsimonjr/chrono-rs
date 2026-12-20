@@ -888,6 +888,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return Array.from({ length: size / 10 }, (_, i) =>
                 ({ ...manifoldPoint(data, 10 * i), distance: data[10 * i + 9] }));
         },
+        // Surface-local witnesses, indexed by the original triangle order.
+        meshSelfContacts(mesh) {
+            const { nv, nt, data } = indexedMesh(mesh, 2 ** 16);
+            const { sweepRadius = 0 } = mesh;
+            check(typeof wasm.mesh_self_contacts === "function" && Number.isFinite(sweepRadius) && sweepRadius >= 0);
+            writeVectors(wasm, wasm.mesh_values, ...data);
+            const size = wasm.mesh_self_contacts(nv, nt, sweepRadius);
+            check(size >= 0 && size % 12 === 0);
+            if (size === 0) return [];
+            const values = geometryResult(wasm, size);
+            const xyz = start => Array.from(values.subarray(start, start + 3));
+            return Array.from({ length: size / 12 }, (_, i) => {
+                const k = i * 12;
+                return { faces: [values[k], values[k + 1]], pointA: xyz(k + 2), pointB: xyz(k + 5),
+                    normal: xyz(k + 8), depth: values[k + 11] };
+            });
+        },
         contacts() {
             const count = wasm.contact_geometry();
             if (!count) return [];
