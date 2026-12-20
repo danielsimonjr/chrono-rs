@@ -2352,11 +2352,12 @@ export async function createShellRigidMeshSystem(source, gravity = [0, 0, 0]) {
     check(typeof wasm.shell_rigid_meshes === "function");
     const world = rigidApi(wasm, gravity, { standalone: true });
     const shell = shellApi(wasm, gravity);
-    return { world, shell, ...shellRigidApi(wasm, true) };
+    return { world, shell, ...shellRigidApi(wasm, "shell_rigid_meshes") };
 }
 
-function shellRigidApi(wasm, rigidMeshes = false) {
-    const operation = rigidMeshes ? wasm.shell_rigid_meshes : wasm.shell_spheres;
+function shellRigidApi(wasm, name = "shell_spheres") {
+    const operation = wasm[name];
+    const rigidMeshes = name === "shell_rigid_meshes";
     const stride = rigidMeshes ? 17 : 16;
     function evaluate(report, dt, options, selfContact = false) {
         check(typeof operation === "function" && Number.isFinite(dt) && dt > 0);
@@ -2446,7 +2447,10 @@ function shellGroupApi(wasm, count, gravity, world, rigidMeshes = false) {
         }),
         ...(rigidMeshes && {
             rigidMeshContacts(i, dt, options) {
-                return shellRigidApi(slots[index(i, count)], true).contacts(dt, options);
+                return shellRigidApi(slots[index(i, count)], "shell_rigid_meshes").contacts(dt, options);
+            },
+            capsuleContacts(i, dt, options) {
+                return shellRigidApi(slots[index(i, count)], "shell_capsules").contacts(dt, options);
             },
         }),
         contacts(dt, options, selfContact) {
