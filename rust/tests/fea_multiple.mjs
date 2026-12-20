@@ -1,4 +1,4 @@
-// A single XYZ patch on two independently moving triangular supports.
+// One or two XYZ patches on two independently moving triangular supports.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createMesh } from "../web/chrono.mjs";
@@ -29,9 +29,10 @@ function localWitness({ position = [0, 0, 0], rotation = [1, 0, 0, 0] }, point) 
     return cross(axis, s).map((value, i) => r[i] + 2 * (value - w * s[i]));
 }
 
-async function truss() {
+async function truss(self = false) {
     const mesh = await createMesh(module);
     const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
+    if (self) points.push(...points.map(([x, y, z]) => [x + 1 / 32, y + 1 / 32, z + 1 / 16]));
     points.forEach(p => mesh.addNode(p));
     points.forEach(([x, y, z], i) => {
         const anchor = mesh.addNode([x, y, z + 1], true);
@@ -40,8 +41,9 @@ async function truss() {
     return mesh;
 }
 
-function checkRollback(mesh, bodies, advance) {
-    const snapshot = () => [mesh.time, ...faces[0].map(i => mesh.node(i)), ...faces[0].map(i => mesh.bar(i)), bodies];
+function checkRollback(mesh, bodies, advance, faces) {
+    const ids = faces.flat();
+    const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const saved = structuredClone(snapshot());
     const [first, second] = bodies;
     for (const invalid of [
@@ -59,7 +61,7 @@ function checkRollback(mesh, bodies, advance) {
         assert.deepEqual(snapshot(), saved);
     }
     for (const args of [
-        [dt, bodies, [[0, 1, 6]], radii, 0], [dt, bodies, faces, [0, 0], 0],
+        [dt, bodies, [[0, 1, 2 * ids.length]], radii, 0], [dt, bodies, faces, [0, 0], 0],
         [dt, bodies, faces, radii, -1], [dt, bodies, faces, radii, 0, { maxIterations: 0 }],
         [Number.MAX_VALUE, bodies, faces, radii, 0, settings],
     ]) {
@@ -68,16 +70,20 @@ function checkRollback(mesh, bodies, advance) {
     }
 }
 
-async function replay(file, supports, trial, rows) {
+async function replay(file, supports, trial, rows, self) {
     const friction = trial / 2;
     const indexed = supports[0].faces !== undefined;
-    const mesh = await truss();
-    const advance = indexed ? mesh.stepRigidMeshes : mesh.stepRigidTriangles;
+    const mesh = await truss(self);
+    const advance = self ? mesh.stepRigidMeshesWithSelfContact
+        : indexed ? mesh.stepRigidMeshes : mesh.stepRigidTriangles;
+    const patches = self ? [...faces, [3, 4, 5]] : faces;
+    const ids = patches.flat();
+    const start = self ? 40 : 22, stride = self ? 15 : 14;
     let bodies = structuredClone(supports);
-    const counts = [0, 0], loaded = [0, 0];
+    const counts = self ? [0, 0, 0] : [0, 0], loaded = counts.slice();
     for (let step = 1; step <= 64; step++) {
         const row = rows[trial * 64 + step - 1];
-        const end = 22 + 14 * row[21];
+        const end = start + stride * row[start - 1];
         const label = `${file} mu=${friction}, step ${step}`;
         assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 38, friction, step, step * dt]);
         function compare(column, values, tolerance = 1e-13) {
@@ -88,38 +94,49 @@ async function replay(file, supports, trial, rows) {
             });
         }
 
-        for (const i of faces[0]) mesh.setLoad(i, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
-        if (step === 20) checkRollback(mesh, bodies, advance);
+        for (const i of ids) mesh.setLoad(i, step <= 32 ? [1, 0, i < 3 ? -8 : -16] : [0, 0, 8]);
+        if (step === 20) checkRollback(mesh, bodies, advance, patches);
         const before = structuredClone(bodies);
-        const { bodies: next, contacts } = advance(dt, bodies, faces, radii, friction, settings);
+        const { bodies: next, contacts, selfContacts = [] } = advance(dt, bodies, patches, radii, friction, settings);
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, bodies.length);
-        assert.equal(contacts.length, row[21], label);
-        if (indexed && step === 1) {
+        assert.equal(contacts.length + selfContacts.length, row[start - 1], label);
+        if (indexed && !self && step === 1) {
             assert.deepEqual(contacts.map(h => [h.bodyIndex, h.rigidFace]),
                 [[1, 1], [1, 1], [1, 0], [0, 1], [0, 1], [0, 0]]);
         }
-        for (const i of faces[0]) {
+        for (const i of ids) {
             const node = mesh.node(i);
             compare(3 + 6 * i, [...node.position, ...node.velocity]);
         }
-        for (const [i, hit] of contacts.entries()) {
-            const offset = 22 + 14 * i;
-            assert.equal(hit.bodyIndex, row[offset], label);
-            assert.deepEqual(hit.face, faces[0], label);
-            if (indexed) {
-                // The C++ callback reports only the body ID. Recover the face
-                // from the reference witness and the support's local diagonal.
-                const [x, y] = localWitness(bodies[hit.bodyIndex], row.slice(offset + 8, offset + 11));
-                const side = hit.bodyIndex === 0 ? x + y - 1 / 8 : 1 / 8 - x + y;
-                assert.ok(Math.abs(side) > 0.05, label);
-                assert.equal(hit.rigidFace, Number(side > 0), label);
+        // The C++ callback interleaves two lists. Compare both in report
+        // order, including the forces produced by their shared solve.
+        let rigidIndex = 0, selfIndex = 0;
+        for (let base = start; base < end; base += stride) {
+            const support = row[base], patch = self ? row[base + 1] : 0;
+            const offset = base + stride - 13;
+            const hit = support === 2 ? selfContacts[selfIndex++] : contacts[rigidIndex++];
+            assert.ok(hit, label);
+            if (support === 2) {
+                assert.equal(patch, 1);
+                assert.deepEqual([hit.first, hit.second], patches, label);
+                assert.equal(hit.friction, friction);
+            } else {
+                assert.equal(hit.bodyIndex, support, label);
+                assert.deepEqual(hit.face, patches[patch], label);
+                if (indexed) {
+                    // Recover the rigid face from the reference witness and local diagonal.
+                    const [x, y] = localWitness(bodies[support], row.slice(offset + 7, offset + 10));
+                    const side = support === 0 ? x + y - 1 / 8 : 1 / 8 - x + y;
+                    assert.ok(Math.abs(side) > 0.05, label);
+                    assert.equal(hit.rigidFace, Number(side > 0), label);
+                }
             }
-            compare(offset + 1, hit.force, 2e-12);
-            compare(offset + 4, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB]);
-            counts[hit.bodyIndex]++;
-            if (Math.hypot(...hit.force) > 0) loaded[hit.bodyIndex]++;
+            compare(offset, hit.force, 2e-12);
+            compare(offset + 3, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB]);
+            counts[support]++;
+            if (Math.hypot(...hit.force) > 0) loaded[support]++;
         }
 
         // The floor triangles move independently. Each resultant uses only
@@ -139,16 +156,25 @@ async function replay(file, supports, trial, rows) {
         }
         bodies = next;
     }
+    if (self) {
+        assert.deepEqual(counts, [[187, 197, 67], [189, 197, 64]][trial]);
+        assert.deepEqual(loaded, [[86, 98, 33], [87, 101, 33]][trial]);
+        return;
+    }
     const expectedCounts = indexed ? [[139, 153], [141, 154]][trial] : [44, 88];
     assert.deepEqual(counts, expectedCounts);
     assert.deepEqual(loaded, indexed ? [96, 96] : [32, 64]);
 }
 
-for (const [file, supports] of [["fea-bullet-multiple.csv", initial], ["fea-bullet-multiple-compound.csv", compound]]) {
+for (const [file, supports, self] of [
+    ["fea-bullet-multiple.csv", initial, false],
+    ["fea-bullet-multiple-compound.csv", compound, false],
+    ["fea-bullet-multiple-self.csv", compound, true],
+]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
-    for (const trial of [0, 1]) await replay(file, supports, trial, rows);
+    for (const trial of [0, 1]) await replay(file, supports, trial, rows, self);
 }
 
 // At the one-body limit both methods should agree, including force sign.

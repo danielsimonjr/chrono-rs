@@ -756,8 +756,53 @@ fn read_rigid_body(data: &mut &[f64], indexed: Option<(usize, usize)>) -> Option
     })
 }
 
+fn append_internal_contacts(data: &mut Vec<f64>, internal: Vec<(TriangleContact, Vec3)>) {
+    for (hit, force) in internal {
+        append_triangle_contact(data, hit);
+        data.extend([force.x, force.y, force.z]);
+    }
+}
+
+// Output replaces the input list of deformable face triples. Every rigid
+// body has at least one face, so the returned difference is nonnegative.
+fn rigid_output_space(
+    rigid_face_count: usize,
+    face_count: usize,
+    contact_width: usize,
+    combined: bool,
+    max_iterations: usize,
+) -> Option<usize> {
+    // Reserve up to four witnesses per face pair before advancing the mesh.
+    let max_hits = face_count
+        .saturating_mul(rigid_face_count)
+        .saturating_mul(4);
+    let max_internal = if combined {
+        // Four witnesses for each of n * (n - 1) / 2 unordered pairs.
+        face_count
+            .saturating_mul(face_count.saturating_sub(1))
+            .saturating_mul(2)
+    } else {
+        0
+    };
+    if !projection_budget(max_hits.saturating_add(max_internal), max_iterations) {
+        return None;
+    }
+    Some(
+        contact_width * max_hits
+            + (TRIANGLE_CONTACT_WIDTH + 3) * max_internal
+            + 2 * usize::from(combined)
+            - 3 * face_count,
+    )
+}
+
+enum RigidBatch {
+    Triangles,
+    Meshes,
+    WithSelfContact,
+}
+
 macro_rules! rigid_batch_export {
-    ($name:ident, $indexed:literal) => {
+    ($name:ident, $mode:ident) => {
         #[no_mangle]
         pub extern "C" fn $name(
             dt: f64,
@@ -780,7 +825,7 @@ macro_rules! rigid_batch_export {
             step_rigid_batch(
                 dt,
                 [body_count, face_count],
-                $indexed,
+                RigidBatch::$mode,
                 [rigid_radius, mesh_radius],
                 [rigid_envelope, mesh_envelope],
                 [friction, restitution, bounce_threshold],
@@ -800,18 +845,22 @@ macro_rules! rigid_batch_export {
 // Triangle bodies repeat the 26-double record. Indexed bodies instead prefix
 // each mesh record with local vertex and face counts. Deformable faces follow
 // all bodies. Contacts begin with the body index and, when indexed, face ID.
-rigid_batch_export!(mesh_step_rigid_triangles, false);
-rigid_batch_export!(mesh_step_rigid_meshes, true);
+rigid_batch_export!(mesh_step_rigid_triangles, Triangles);
+rigid_batch_export!(mesh_step_rigid_meshes, Meshes);
+// Combined output prefixes both arrays with their counts as in the single-body case.
+rigid_batch_export!(mesh_step_rigid_meshes_with_self_contact, WithSelfContact);
 
 fn step_rigid_batch(
     dt: f64,
     [body_count, face_count]: [usize; 2],
-    indexed: bool,
+    mode: RigidBatch,
     radii: [f64; 2],
     envelopes: [f64; 2],
     [friction, restitution, bounce_threshold]: [f64; 3],
     settings: Projection,
 ) -> i32 {
+    let indexed = !matches!(mode, RigidBatch::Triangles);
+    let combined = matches!(mode, RigidBatch::WithSelfContact);
     if !(1..=256).contains(&body_count) {
         return -1;
     }
@@ -840,19 +889,38 @@ fn step_rigid_batch(
             bodies.push(read_rigid_body(&mut input, counts)?);
             ends.push(data.len() - input.len());
         }
-        let max_hits = rigid_faces.saturating_mul(face_count).saturating_mul(4);
-        if !projection_budget(max_hits, settings.solver.max_iterations)
-            || input.len() != 3 * face_count
-        {
+        let extra = rigid_output_space(
+            rigid_faces,
+            face_count,
+            17 + usize::from(indexed),
+            combined,
+            settings.solver.max_iterations,
+        )?;
+        if input.len() != 3 * face_count {
             return None;
         }
         let faces = read_faces(input)?;
         let body_len = data.len() - input.len();
-        let extra = (17 + usize::from(indexed)) * max_hits - 3 * face_count;
         data.try_reserve_exact(extra).ok()?;
-        let hits = MESH
+        let (rigid, internal) = MESH
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
+                    if combined {
+                        return mesh
+                            .step_rigid_meshes_with_self_contact(
+                                dt,
+                                &mut bodies,
+                                &faces,
+                                radii,
+                                envelopes,
+                                friction,
+                                restitution,
+                                bounce_threshold,
+                                settings,
+                                history,
+                            )
+                            .map(|hits| (hits.rigid, hits.internal));
+                    }
                     mesh.step_rigid_meshes(
                         dt,
                         &mut bodies,
@@ -865,6 +933,7 @@ fn step_rigid_batch(
                         settings,
                         history,
                     )
+                    .map(|rigid| (rigid, Vec::new()))
                 })
             })
             .ok()?;
@@ -878,13 +947,17 @@ fn step_rigid_batch(
                 body.angular_velocity,
             );
         }
-        for (id, hit) in hits {
+        if combined {
+            data.extend([rigid.len() as f64, internal.len() as f64]);
+        }
+        for (id, hit) in rigid {
             data.push(id as f64);
             if indexed {
                 data.push(hit.rigid_face as f64);
             }
             append_rigid_contact(data, hit);
         }
+        append_internal_contacts(data, internal);
         Some(data.len() as i32)
     })
     .unwrap_or(-1)
@@ -979,24 +1052,16 @@ fn step_rigid(
     {
         return -1;
     }
-    // Reserve up to four witnesses per face pair before advancing the mesh.
-    let max_hits = face_count
-        .saturating_mul(rigid_face_count)
-        .saturating_mul(4);
-    let max_internal = if combined {
-        // Four witnesses for each of n * (n - 1) / 2 unordered pairs.
-        face_count
-            .saturating_mul(face_count.saturating_sub(1))
-            .saturating_mul(2)
-    } else {
-        0
-    };
-    if !projection_budget(
-        max_hits.saturating_add(max_internal),
+    let contact_width = 16 + usize::from(indexed.is_some());
+    let Some(extra) = rigid_output_space(
+        rigid_face_count,
+        face_count,
+        contact_width,
+        combined,
         settings.solver.max_iterations,
-    ) {
+    ) else {
         return -1;
-    }
+    };
     let geometry_len = 3
         * (vertex_count
             + if indexed.is_some() {
@@ -1005,13 +1070,8 @@ fn step_rigid(
                 0
             });
     let body_width = geometry_len + 17;
-    let contact_width = 16 + usize::from(indexed.is_some());
     let [friction, restitution, bounce_threshold] = impact;
     DATA.with_borrow_mut(|data| {
-        let extra = contact_width * max_hits
-            + (TRIANGLE_CONTACT_WIDTH + 3) * max_internal
-            + 2 * usize::from(combined)
-            - 3 * face_count;
         if data.len() != body_width + 3 * face_count || data.try_reserve_exact(extra).is_err() {
             return -1;
         }
@@ -1108,10 +1168,7 @@ fn step_rigid(
             }
             append_rigid_contact(data, hit);
         }
-        for (hit, force) in internal {
-            append_triangle_contact(data, hit);
-            data.extend([force.x, force.y, force.z]);
-        }
+        append_internal_contacts(data, internal);
         data.len() as i32
     })
 }

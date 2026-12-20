@@ -2526,8 +2526,16 @@ Each of the 1–256 bodies can have one or more triangles. The batch
 accepts up to 65,536 rigid vertices and 65,536 rigid faces in total.
 WebAssembly also limits the product of total rigid faces and deformable
 faces to 8,333, subject to the iteration budget. All bodies share
-contact settings. The batch solves contacts with the deformable surface
-only, excluding rigid-to-rigid collisions and deformable self-contact.
+contact settings. Rigid bodies exclude one another.
+The default batch method skips self-contact.
+
+Use `Mesh::step_rigid_meshes_with_self_contact` or
+`mesh.stepRigidMeshesWithSelfContact` with the same arguments to
+include contacts between deformable faces in the same velocity solve.
+Rust returns `fea::MultipleContacts` with body-indexed `rigid` entries and
+an `internal` list. JavaScript returns `{ bodies, contacts, selfContacts }`.
+Internal contacts follow the same force convention and count toward
+the same Wasm pair budget described below.
 
 ### Solving rigid contact and self-contact together
 

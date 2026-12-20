@@ -3036,6 +3036,21 @@ covers separate body motion and reactions with rigid-to-rigid collisions
 disabled. Self-contact and rigid-to-rigid contact in the same multibody
 projection remain outside this test.
 
+### Multiple moving supports with simultaneous XYZ self-contact
+
+The multiple-support generator also writes `OUT/self.csv` for
+`rust/tests/fea-bullet-multiple-self.csv`. Two deformable faces share
+the solve with both compound supports. During steps 16–42 the internal
+contact comes after six rigid contacts on the first deformable face
+and before four on the second. The solver preserves that order before
+separating the two contact families for reporting.
+
+Across 64 steps at each of friction 0 and 0.5, the C++ reference records
+901 contacts, including 438 carrying load. The native and Wasm tests
+compare node and body motion, contacts and reactions. The supports
+exclude one another and share one contact law with the deformable faces.
+Per-body material composition and rigid-to-rigid coupling remain open.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

@@ -1602,16 +1602,18 @@ function meshApi(wasm, gravity) {
         return { record, vertexCount, rigidCount };
     }
     function stepRigid(dt, body, faces, radii, material, options, kind) {
-        const multiple = kind === "triangles" || kind === "meshes", separate = kind === "materials";
+        const multiple = kind === "triangles" || kind === "meshes" || kind === "combinedMeshes";
         const indexed = kind !== "triangle" && kind !== "triangles";
-        const combined = kind === "combined" || separate;
+        const separate = kind === "materials";
+        const combined = kind === "combined" || kind === "combinedMeshes" || separate;
         check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
         const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
         const pair = nonnegativePair(envelopes);
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (multiple) step = indexed ? wasm.mesh_step_rigid_meshes : wasm.mesh_step_rigid_triangles;
+        if (multiple && combined) step = wasm.mesh_step_rigid_meshes_with_self_contact;
+        else if (multiple) step = indexed ? wasm.mesh_step_rigid_meshes : wasm.mesh_step_rigid_triangles;
         else if (separate) step = wasm.mesh_step_rigid_mesh_with_materials;
         else if (combined) step = wasm.mesh_step_rigid_mesh_with_self_contact;
         else if (kind === "tracked") step = wasm.mesh_step_rigid_mesh_tracked;
@@ -1690,13 +1692,13 @@ function meshApi(wasm, gravity) {
             if (indexed) hit.rigidFace = index(data[j - 1], layouts[bodyIndex].rigidCount);
             return hit;
         });
-        if (multiple) return { bodies: updated, contacts };
-        if (!combined) return { body: updated[0], contacts };
-        const selfContacts = Array.from({ length: selfCount }, (_, i) => {
+        const result = multiple ? { bodies: updated, contacts } : { body: updated[0], contacts };
+        if (!combined) return result;
+        result.selfContacts = Array.from({ length: selfCount }, (_, i) => {
             const j = selfStart + i * selfStride;
             return { ...meshContact(data, j, triple), force: triple(j + meshContactWidth) };
         });
-        return { body: updated[0], contacts, selfContacts };
+        return result;
     }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.mesh_reset(...vector(g)));
@@ -1836,6 +1838,9 @@ function meshApi(wasm, gravity) {
         // shared with stepRigidTriangles and cleared by clearRigidHistory.
         stepRigidMeshes(dt, bodies, faces, radii, friction, options = {}) {
             return stepRigid(dt, bodies, faces, radii, friction, options, "meshes");
+        },
+        stepRigidMeshesWithSelfContact(dt, bodies, faces, radii, friction, options = {}) {
+            return stepRigid(dt, bodies, faces, radii, friction, options, "combinedMeshes");
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");
