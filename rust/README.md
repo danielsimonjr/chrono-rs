@@ -2072,6 +2072,28 @@ contact. Connectivity uses node IDs, so coincident but separately indexed
 corners stay independent. Wasm accepts up to 100,000 probes and 100,000
 faces, at most 10 million combinations and 33,333 returned pairs.
 
+### Contact between deforming edges
+
+Use `Mesh::step_projected_edges` with `fea::EdgePair` in Rust or supply
+the same fields to `stepProjectedEdges` in JavaScript.
+
+```js
+const edges = { first: [0, 1], second: [2, 3], radius: 1 / 8, friction: 0.5 };
+const [force] = mesh.stepProjectedEdges(1 / 128, [], [edges]);
+```
+
+Each pair needs four distinct nodes. Use the sum of the two sweep
+radii for `radius`. Resupply the pairs each step. After any link forces,
+the result contains the total world force on each first edge. The second
+edge receives the opposite force. Each edge divides its load between
+its endpoints according to the closest point along the segment.
+
+Each pair contributes at most one contact, with zero restitution.
+For parallel overlaps the first eligible point along the first edge
+wins. Zero-length edges, coincident closest points and contacts with
+no movable endpoint carrying weight reject the step. Avoid duplicate
+pairs or adjacent edges sharing the same contact.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.
