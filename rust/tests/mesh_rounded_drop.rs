@@ -59,14 +59,15 @@ fn probe(kind: &str, upper: bool) -> (Body, f64) {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Resistance {
+enum Mode {
     None,
     Both,
     FloorOnly,
     CompliantBoth,
+    Cohesive,
 }
 
-fn run(out: &mut impl Write, fixture: &str, mode: Resistance) -> io::Result<()> {
+fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
     let mut fields = fixture.split(',');
     let pair = fields.next().unwrap();
     let friction: f64 = fields.next().unwrap().parse().unwrap();
@@ -99,14 +100,18 @@ fn run(out: &mut impl Write, fixture: &str, mode: Resistance) -> io::Result<()> 
         rolling: 1. / 128.,
         spinning: 1. / 256.,
     };
-    if mode != Resistance::None {
+    if mode == Mode::Cohesive {
+        for body in &mut bodies {
+            body.cohesion_impulse = 1. / 256.;
+        }
+    } else if mode != Mode::None {
         bodies[0].resistance = resistance;
         bodies[1].resistance = resistance;
-        if matches!(mode, Resistance::Both | Resistance::CompliantBoth) {
+        if matches!(mode, Mode::Both | Mode::CompliantBoth) {
             bodies[2].resistance = resistance;
         }
     }
-    if mode == Resistance::CompliantBoth {
+    if mode == Mode::CompliantBoth {
         for body in &mut bodies {
             body.compliance = ContactCompliance {
                 normal: 1. / 32768.,
@@ -205,7 +210,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Resistance) -> io::Result<()> 
     Ok(())
 }
 
-fn replay(fixtures: &str, mode: Resistance, trace: &str) -> io::Result<()> {
+fn replay(fixtures: &str, mode: Mode, trace: &str) -> io::Result<()> {
     let sink: Box<dyn Write> = match std::env::var_os(trace) {
         Some(path) => Box::new(File::create(path)?),
         None => Box::new(io::sink()),
@@ -224,7 +229,7 @@ fn replay(fixtures: &str, mode: Resistance, trace: &str) -> io::Result<()> {
 fn rounded_stacks_match_chrono_and_restart() -> io::Result<()> {
     replay(
         include_str!("mesh-rounded-drop.csv"),
-        Resistance::None,
+        Mode::None,
         "CHRONO_ROUNDED_TRACE",
     )
 }
@@ -233,7 +238,7 @@ fn rounded_stacks_match_chrono_and_restart() -> io::Result<()> {
 fn resistance_at_both_interfaces() -> io::Result<()> {
     replay(
         include_str!("mesh-rounded-drop-resistance.csv"),
-        Resistance::Both,
+        Mode::Both,
         "CHRONO_RESISTANCE_TRACE",
     )
 }
@@ -242,7 +247,7 @@ fn resistance_at_both_interfaces() -> io::Result<()> {
 fn sliding_before_rolling_in_mixed_stacks() -> io::Result<()> {
     replay(
         include_str!("mesh-rounded-drop-mixed-resistance.csv"),
-        Resistance::FloorOnly,
+        Mode::FloorOnly,
         "CHRONO_MIXED_TRACE",
     )
 }
@@ -251,7 +256,16 @@ fn sliding_before_rolling_in_mixed_stacks() -> io::Result<()> {
 fn compliance_and_resistance_at_both_interfaces() -> io::Result<()> {
     replay(
         include_str!("mesh-rounded-drop-compliant.csv"),
-        Resistance::CompliantBoth,
+        Mode::CompliantBoth,
         "CHRONO_COMPLIANT_TRACE",
+    )
+}
+
+#[test]
+fn cohesion_at_both_interfaces() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop-cohesive.csv"),
+        Mode::Cohesive,
+        "CHRONO_COHESIVE_TRACE",
     )
 }

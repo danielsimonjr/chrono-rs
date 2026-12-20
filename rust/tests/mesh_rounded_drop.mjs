@@ -44,6 +44,7 @@ function setup(pair, friction, reverse, mode) {
         const id = world.addBody(shape);
         ids[layer] = id;
         world.setCollisionFilter(id, 0, 0x7fff);
+        if (mode === "cohesive") world.setCohesionImpulse(id, 1 / 256);
         if (mode === "both" || mode === "compliant" || (mode === "floor" && layer < 2)) {
             world.setContactResistance(id, { rolling: 1 / 128, spinning: 1 / 256 });
         }
@@ -140,3 +141,4 @@ await compare("none", "", process.env.CHRONO_ROUNDED_TRACE);
 await compare("both", "-resistance", process.env.CHRONO_RESISTANCE_TRACE);
 await compare("floor", "-mixed-resistance", process.env.CHRONO_MIXED_TRACE);
 await compare("compliant", "-compliant", process.env.CHRONO_COMPLIANT_TRACE);
+await compare("cohesive", "-cohesive", process.env.CHRONO_COHESIVE_TRACE);
