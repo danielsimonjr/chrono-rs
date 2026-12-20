@@ -5,12 +5,12 @@ build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
 usage() {
-    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal|--box|--cylinder|--cylinder-cap|--cylinder-side]" >&2
+    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal|--box|--cylinder|--cylinder-cap|--cylinder-side|--cylinder-tip]" >&2
     exit 2
 }
 if (( $# > 3 )); then usage; fi
 case ${3:-} in
-    ""|--sphere|--capsule|--horizontal|--box|--cylinder|--cylinder-cap|--cylinder-side) ;;
+    ""|--sphere|--capsule|--horizontal|--box|--cylinder|--cylinder-cap|--cylinder-side|--cylinder-tip) ;;
     *) usage ;;
 esac
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -90,7 +90,8 @@ int main(int argc, char** argv) {
     const bool box = std::string(argv[2]) == "--box";
     const bool rim = std::string(argv[2]) == "--cylinder";
     const bool side = std::string(argv[2]) == "--cylinder-side";
-    const bool cylinder = rim || side || std::string(argv[2]) == "--cylinder-cap";
+    const bool tip = std::string(argv[2]) == "--cylinder-tip";
+    const bool cylinder = rim || side || tip || std::string(argv[2]) == "--cylinder-cap";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
@@ -156,6 +157,8 @@ int main(int argc, char** argv) {
         if (rim)
             body->SetRot(ChQuaternion<>(2., 0., 1., 0.).GetNormalized());
         body->SetPosDt(velocity);
+        if (tip)
+            body->SetAngVelParent({0., 1., 0.});
         body->AddCollisionShape(shape);
         if (box || cylinder)
             body->GetCollisionModel()->SetSafeMargin(margin);
@@ -190,6 +193,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Non-finite state");
         csv << ',' << v.x() << ',' << v.y() << ',' << v.z();
     };
+    bool reached_rim = false;
     for (int step = 0; step < 256; ++step) {
         report->mask = 0;
         for (auto& sample : report->samples) {
@@ -234,7 +238,9 @@ int main(int argc, char** argv) {
                     throw std::runtime_error("Unexpected cylinder rim witness");
                 if (side && (radial <= 0 || (step == 0 && axial > 0)))
                     throw std::runtime_error("Unexpected cylinder side witness");
-                if (!side && !rim && (radial > 0 || axial <= 0 || local.z() >= 0))
+                if (tip && radial > 0)
+                    reached_rim = true;
+                if (!side && !rim && ((radial > 0 && (!tip || step == 0)) || axial <= 0 || local.z() >= 0))
                     throw std::runtime_error("Unexpected cylinder cap witness");
             }
             if (step == 0) {
@@ -242,8 +248,9 @@ int main(int argc, char** argv) {
                 // mass is 1/2 kg and the initial slip is below the friction cap.
                 ChVector3d expected(-1.125, 0., 4.125);
                 if (cylinder) {
-                    const double speed = Vdot(velocity, sample.normal);
-                    const auto tangent = velocity - speed * sample.normal;
+                    const auto slip = sample.speed + Vcross(sample.omega, sample.point - sample.center);
+                    const double speed = Vdot(slip, sample.normal);
+                    const auto tangent = slip - speed * sample.normal;
                     expected = (-128. * sample.gap - speed) * sample.normal - (4096. * dt + 0.5) * tangent;
                 }
                 if (!report->mask || (sample.force - expected).Length() > 1e-10)
@@ -280,6 +287,8 @@ int main(int argc, char** argv) {
         csv << '\n';
     }
     csv.close();
+    if (tip && !reached_rim)
+        throw std::runtime_error("Cylinder never tipped onto its rim");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

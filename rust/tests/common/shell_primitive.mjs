@@ -30,17 +30,17 @@ function addBody(create, world, x, margin) {
     return id;
 }
 
-async function scene(create, count = 1, index = 0) {
+async function scene(create, count = 1, index = 0, build = panel) {
     const group = await createShellRigidGroup(module, count);
     group.world.setSmc(smc);
     addBody(create, group.world, 0, 1 / 128);
-    panel(group.shells[index], 0);
+    build(group.shells[index], 0);
     return group;
 }
 
-function momentum(shell) {
+function momentum(shell, nodes = 3) {
     const p = [0, 0, 0];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < nodes; i++) {
         const { velocity, mass } = shell.node(i);
         velocity.forEach((v, j) => p[j] += mass * v);
     }
@@ -53,8 +53,10 @@ export function near(actual, expected, tolerance = 1e-12) {
 }
 
 export async function replay({ create, contacts }, file, unloaded, total,
-    { gapTolerance = 5e-9, tolerance = 1e-10, inspect } = {}) {
-    const group = await scene(create);
+    { gapTolerance = 5e-9, tolerance = 1e-10, inspect, pairedPanel } = {}) {
+    const group = await scene(create, 1, 0, pairedPanel);
+    const nodes = pairedPanel ? 4 : 3;
+    const unloadSteps = pairedPanel ? unloaded : [unloaded];
     let first;
     const { world, shells: [shell] } = group;
     const csv = await readFile(file, "utf8");
@@ -63,22 +65,27 @@ export async function replay({ create, contacts }, file, unloaded, total,
     let active = 0;
     for (const [step, line] of rows.entries()) {
         const row = line.split(",").map(Number);
-        assert.equal(row.length, 39);
+        assert.equal(row.length, pairedPanel ? 52 : 39);
         assert.equal(row[0], step);
-        const p = momentum(shell), before = world.state(0);
+        const p = momentum(shell, nodes), before = world.state(0);
         const hits = contacts(group, 0, dt, settings);
         assert.equal(hits.length, row[1], `step ${step}`);
         const force = [0, 0, 0], torque = [0, 0, 0];
+        const byFace = Array(unloadSteps.length);
+        let mask = 0;
         for (const hit of hits) {
             const { pointA, pointB, normal, depth } = hit;
-            assert.equal(hit.face, 0);
+            assert.ok(hit.face >= 0 && hit.face < byFace.length);
+            assert.equal(byFace[hit.face], undefined);
+            byFace[hit.face] = hit;
+            mask |= 1 << hit.face;
             assert.equal(hit.body, 0);
             assert.equal(hit.effectiveRadius, 0.1);
             assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12);
             // The scalar solver rounds each witness independently to f32.
             const gap = normal.reduce((s, n, i) => s + n * (pointB[i] - pointA[i]), 0);
             assert.ok(depth < 0 && Math.abs(depth - gap) < gapTolerance);
-            assert.equal(hit.force.every(v => v === 0), step >= unloaded && step < total);
+            assert.equal(hit.force.every(v => v === 0), step >= unloadSteps[hit.face]);
             const arm = pointB.map((v, i) => v - before.position[i]);
             inspect?.(step, arm, before.orientation);
             hit.force.forEach((f, i) => {
@@ -93,7 +100,7 @@ export async function replay({ create, contacts }, file, unloaded, total,
         assert.equal(world.time, (step + 1) * dt);
         assert.equal(shell.time, world.time);
         const body = world.state(0);
-        near(momentum(shell), p.map((v, i) => v - dt * force[i]));
+        near(momentum(shell, nodes), p.map((v, i) => v - dt * force[i]));
         near(body.velocity, before.velocity.map((v, i) => v + dt * force[i]));
         near(body.angularVelocity, before.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
         let column = 2;
@@ -104,7 +111,7 @@ export async function replay({ create, contacts }, file, unloaded, total,
                 column++;
             }
         }
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < nodes; i++) {
             const n = shell.node(i);
             compare(n.position);
             compare(n.velocity);
@@ -113,8 +120,11 @@ export async function replay({ create, contacts }, file, unloaded, total,
         compare(body.velocity);
         compare(body.angularVelocity);
         compare(body.orientation);
-        compare(force);
-        compare(hits[0]?.pointB ?? [0, 0, 0]);
+        if (pairedPanel) assert.equal(mask, row[column++]);
+        for (const hit of byFace) {
+            compare(hit?.force ?? [0, 0, 0]);
+            compare(hit?.pointB ?? [0, 0, 0]);
+        }
         assert.equal(column, row.length);
     }
     assert.equal(active, total);
