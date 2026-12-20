@@ -59,8 +59,10 @@ for (const reverse of [false, true]) {
     }
 }
 
-{
+for (const scalar of [false, true]) {
     const { shells, base, tip } = await pair();
+    base.setScalarContacts(scalar);
+    tip.setScalarContacts(scalar);
     const csv = await readFile(new URL("./shell-combined.csv", import.meta.url), "utf8");
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
@@ -79,7 +81,8 @@ for (const reverse of [false, true]) {
         assert.equal(tip.time, base.time);
         let column = 2;
         for (const { position, velocity } of [...nodes(base, 6), ...nodes(tip, 3)]) {
-            for (const [v, tolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
+            for (const [v, geometric] of [[position, 3e-9], [velocity, 1.5e-8]]) {
+                const tolerance = scalar ? 1e-13 : geometric;
                 for (const value of v) {
                     assert.ok(Math.abs(value - expected[column]) <= tolerance,
                         `step ${step}, field ${column}, ${value} vs ${expected[column]}`);

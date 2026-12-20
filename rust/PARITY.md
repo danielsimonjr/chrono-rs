@@ -245,6 +245,9 @@ the same base triangle on A. The initial normal loads are 4 N and
 steps, then the meshes separate. The trace records all nine nodes for
 256 steps. The tests require exact counts and component errors within
 3e−9 m and 1.5e−8 m/s. The self-contact flags control each surface independently.
+The scalar replay checks every position and velocity component within
+1e-13 and verifies the impulse on each of the three triangles separately.
+
 ### Groups of deformable meshes
 
 The group fixture at `e66efb3` assigns the three triangles above to
@@ -267,6 +270,25 @@ on the 0.1 m geometric radius. The 126 records compare against pre-step Rust and
 queries with component tolerances of 5e−8 m and 2e−6 N. The simulation
 tests check the impulse on each mesh independently for both mesh orders
 and with a one-sided collision mask.
+
+### Scalar contact order in groups of three shells
+
+Run `bash src/tests/rust/shell-self-contact.sh BUILD OUT --group-reverse`
+with the FEA-enabled C++ sources at `b47091e`. Compare `OUT/cpp.csv` and
+`OUT/forces.csv` with `rust/tests/shell-group-reverse.csv` and
+`rust/tests/shell-group-reverse-forces.csv`. Repeat with
+`--filtered-reverse` for `rust/tests/shell-filtered-reverse.csv`.
+The generator reverses insertion into the system while preserving
+the original node columns and mesh IDs in the reports.
+
+Both orders produce 126 contacts without filtering and 61 with the
+one-sided mask. In the unfiltered C++ traces, reversing insertion changes
+individual velocity components by up to 1.42e-8 m/s and force components
+by up to 2.43e-7 N. Each scalar replay uses the trace for its own order.
+Compare both witnesses, the force on the higher numbered original mesh,
+normal, depth and effective radius before stepping. After stepping check
+the impulse on each shell and the positions and velocities of all nine
+nodes for 256 steps.
 
 ### Rigid sphere on a swept shell
 

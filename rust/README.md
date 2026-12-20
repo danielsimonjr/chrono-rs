@@ -2971,6 +2971,11 @@ the first shell at its own witness when replaying loads. JavaScript
 records expose `faces`, `pointA`, `pointB` and `force` directly.
 Rust stores those fields in `GroupContact::contact` as a `ShellContact`.
 
+To reproduce a Chrono run in scalar mode, keep the shells in the order
+they were added to the C++ system. Swapping the order can change which
+witness Bullet reconstructs from the rounded gap. This can affect the
+force even when the same faces stay in contact.
+
 The group shares a budget of 2²⁴ triangle search work units and limits
 of 65,536 nodes, faces and contacts each. Pairs with disjoint swept
 bounds skip triangle testing.
