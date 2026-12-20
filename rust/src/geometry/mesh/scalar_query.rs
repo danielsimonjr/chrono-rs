@@ -244,21 +244,25 @@ enum TriangleSource<'a> {
 }
 
 impl CollisionMesh {
-    pub(crate) fn scalar_shell_capsule(
+    pub(crate) fn scalar_shell_primitive(
         &self,
         pose: Frame,
-        capsule: crate::geometry::Capsule,
+        shape: Primitive,
         sweep: f64,
+        rounding: f64,
         remaining: &mut usize,
     ) -> Option<Vec<(usize, Contact)>> {
         let mut ids = Vec::new();
         let contacts = self.scalar_triangles(
             Frame::IDENTITY,
             pose,
-            Primitive::Capsule(capsule),
+            shape,
             MeshContactOptions {
                 sweep,
-                mesh_first: Some(true),
+                rounding,
+                // Chrono's rigid primitive is proxy A in the shell fixtures.
+                // Restore shell-first normals and points when reporting.
+                mesh_first: Some(false),
                 ..Default::default()
             },
             remaining,
@@ -315,7 +319,7 @@ impl CollisionMesh {
             return Some(Vec::new());
         }
         // Bullet dispatches compounds with their triangle children first.
-        let mesh_first = self.faces().len() > 1 || options.mesh_first?;
+        let mesh_first = (!shell && self.faces().len() > 1) || options.mesh_first?;
         let (a, b) = if mesh_first {
             (mesh_frame, primitive_frame)
         } else {

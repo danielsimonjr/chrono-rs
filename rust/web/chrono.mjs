@@ -2452,6 +2452,9 @@ function shellGroupApi(wasm, count, gravity, world, rigidMeshes = false) {
             capsuleContacts(i, dt, options) {
                 return shellRigidApi(slots[index(i, count)], "shell_capsules").contacts(dt, options);
             },
+            boxContacts(i, dt, options) {
+                return shellRigidApi(slots[index(i, count)], "shell_boxes").contacts(dt, options);
+            },
         }),
         contacts(dt, options, selfContact) {
             const report = wasm.shell_group_evaluate?.bind(null, true);

@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere && $3 != --capsule && $3 != --horizontal ]]; then
-    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere && $3 != --capsule && $3 != --horizontal && $3 != --box ]]; then
+    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal|--box]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -22,6 +22,7 @@ cat > "$out/rigid.cpp" <<'CPP'
 #include <string>
 #include <vector>
 
+#include "chrono/collision/ChCollisionShapeBox.h"
 #include "chrono/collision/ChCollisionShapeCapsule.h"
 #include "chrono/collision/ChCollisionShapeSphere.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
@@ -76,6 +77,8 @@ int main(int argc, char** argv) {
     const bool with_sphere = std::string(argv[2]) == "--sphere";
     const bool horizontal = std::string(argv[2]) == "--horizontal";
     const bool capsule = horizontal || std::string(argv[2]) == "--capsule";
+    const bool box = std::string(argv[2]) == "--box";
+    constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -133,13 +136,21 @@ int main(int argc, char** argv) {
         body->SetPos(center);
         if (horizontal)
             body->SetRot(QuatFromAngleX(-CH_PI_2));
+        if (box)
+            body->SetRot(ChQuaternion<>(2., 1., 1., 0.).GetNormalized());
         body->SetPosDt(velocity);
         body->AddCollisionShape(shape);
+        if (box)
+            body->GetCollisionModel()->SetSafeMargin(margin);
         body->EnableCollision(true);
         sys.AddBody(body);
         report->samples.push_back({body});
     };
-    if (capsule) {
+    if (box) {
+        // Local +X,-Y,-Z corner points down. The rounded shape reaches
+        // (5/3)*(1/8 - margin) + margin = 13/64 m below its centre.
+        add({0., 0., 13. / 64.}, std::make_shared<ChCollisionShapeBox>(contact, ChVector3d(0.25)));
+    } else if (capsule) {
         // Orient the segment along Y or Z with the lowest point at z=0.
         add({0., 0., horizontal ? 0.125 : 0.25}, std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
     } else {
@@ -166,6 +177,7 @@ int main(int argc, char** argv) {
             sample.point = sample.center;
             sample.force = VNULL;
         }
+        const auto rotation = report->samples.front().body->GetRot();
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         sys.GetContactContainer()->ReportAllContacts(report);
@@ -179,6 +191,14 @@ int main(int argc, char** argv) {
             const auto torque = Vcross(sample.point - sample.center, sample.force);
             const auto dv = sample.body->GetPosDt() - sample.speed;
             const auto dw = sample.body->GetAngVelParent() - sample.omega;
+            if (box && report->mask) {
+                const double h = 0.125 - margin;
+                const auto local = rotation.RotateBack(sample.point - sample.center);
+                const auto offset = local - ChVector3d(h, -h, -h);
+                if (offset.x() <= 0 || offset.y() >= 0 || offset.z() >= 0 ||
+                    std::abs(offset.Length() - margin) > 1e-6)
+                    throw std::runtime_error("Unexpected rounded box corner");
+            }
             if (step == 0 && (sample.force - ChVector3d(-1.125, 0., 4.125)).Length() > 1e-10)
                 throw std::runtime_error("Unexpected initial force");
             if ((dv - sample.force * dt).Length() > 1e-10 ||
@@ -204,7 +224,7 @@ int main(int argc, char** argv) {
         }
         // A horizontal capsule can move its witness between the centre
         // and either end. Use the pre-step rigid witness for torque checks.
-        if (horizontal)
+        if (horizontal || box)
             write(report->mask ? report->samples.front().point : VNULL);
         // Geometric contacts can remain after the force is clipped to zero.
         if (with_sphere)

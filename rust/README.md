@@ -2951,7 +2951,7 @@ returned count. Use `system.step(dt, options, true)` for self-contact.
 
 Use `shell.step_with_rigid_bodies(&mut world, dt, settings, false)` for
 one shell or `Mesh::step_group_with_rigid_bodies` for a group. Both paths
-include spheres, capsules and triangle meshes. A group also resolves shell pairs
+include spheres, capsules, boxes and triangle meshes. A group also resolves shell pairs
 and optional self-contact on each shell. All contact loads use the same
 starting state and each clock advances once.
 
@@ -3025,10 +3025,41 @@ For the horizontal example, start the capsule at `[0, 0, 0.125]` and set
 `caps.world.setOrientation(cap, [Math.cos(Math.PI / 4), -Math.sin(Math.PI / 4), 0, 0])`.
 
 Scalar mode uses single-precision Bullet contact geometry for each
-deforming face independently. The shell is the first object in the pair.
+deforming face independently. The rigid primitive is processed first. Reports still give the shell witness first.
 No contact anchors carry over to the next step. A triangle that collapses
 at single precision can cause the query to fail. The default analytical
 path remains available for higher precision geometry.
+
+#### Box contact on a shell
+
+Use `shell.box_contacts(&world, dt, settings)` to inspect the current
+contacts. The mixed step includes boxes automatically. Box dimensions
+are full lengths. A positive `body.mesh_box_margin` rounds the corners
+inside those dimensions and uses Bullet-compatible scalar geometry.
+The default zero margin uses a sharp box with a geometric contact test
+on each face. Both paths report force on the box at `pointB`.
+
+This tilted cube uses the same panel helper, module, timestep and material
+as the capsule example.
+
+```js
+import { createShellRigidGroup } from "./chrono.mjs";
+
+const boxes = await createShellRigidGroup(module, 1);
+panel(boxes.shells[0], [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]);
+boxes.world.setSmc(options.smc);
+const cube = boxes.world.addBody({
+    mass: 1, box: [0.25, 0.25, 0.25], position: [0, 0, 13 / 64],
+    inertia: [0.025, 0.025, 0.025],
+});
+boxes.world.setMeshBoxMargin(cube, 1 / 128);
+boxes.world.setOrientation(cube, [2, 1, 1, 0].map(v => v / Math.sqrt(6)));
+boxes.world.setVelocity(cube, [0.25, 0, -0.125]);
+boxes.world.setMaterial(cube, { friction: options.friction });
+boxes.world.setSmcMaterial(cube, options.coefficients);
+const boxHits = boxes.boxContacts(0, dt, options);
+const boxCount = boxes.step(dt, [options], [false]);
+```
 
 ### Flexible boundaries
 

@@ -202,6 +202,43 @@ impl CollisionMesh {
         cuboid: Cuboid,
         options: MeshContactOptions,
     ) -> Option<Vec<Contact>> {
+        self.box_hits(frame, box_frame, cuboid, options, None)
+    }
+
+    /// Sharp box against a world-space shell. Keep the original face ID
+    /// for each penetrating child so loads can be distributed to its nodes.
+    pub(crate) fn indexed_box_contacts(
+        &self,
+        box_frame: Frame,
+        cuboid: Cuboid,
+        sweep: f64,
+    ) -> Option<Vec<(usize, Contact)>> {
+        if !sweep.is_finite() || sweep < 0. {
+            return None;
+        }
+        let mut indexed = Vec::new();
+        self.box_hits(
+            Frame::IDENTITY,
+            box_frame,
+            cuboid,
+            MeshContactOptions {
+                sweep,
+                mesh_first: Some(true),
+                ..MeshContactOptions::default()
+            },
+            Some(&mut indexed),
+        )?;
+        Some(indexed)
+    }
+
+    fn box_hits(
+        &self,
+        frame: Frame,
+        box_frame: Frame,
+        cuboid: Cuboid,
+        options: MeshContactOptions,
+        mut indexed: Option<&mut Vec<(usize, Contact)>>,
+    ) -> Option<Vec<Contact>> {
         let frame = checked_frame(frame)?;
         let box_frame = checked_frame(box_frame)?;
         let MeshContactOptions {
@@ -229,6 +266,17 @@ impl CollisionMesh {
             c.point_b -= c.normal * rounding;
             c.point_a += c.normal * sweep;
             to_world(c, box_frame)
+        };
+        let mut emit_child = |id, contact| {
+            let hit = emit(contact)?;
+            if let Some(hits) = &mut indexed {
+                if hit.depth < 0. {
+                    hits.push((id, hit));
+                }
+            } else {
+                out.push(hit);
+            }
+            Some(())
         };
         for (id, face) in self.faces().iter().enumerate() {
             let triangle = face.map(|i| vertices[i]);
@@ -287,7 +335,7 @@ impl CollisionMesh {
                         effective_radius: EDGE_RADIUS,
                     };
                     if mesh_first.is_some() {
-                        out.push(emit(c)?);
+                        emit_child(id, c)?;
                         continue;
                     }
                     nearest.insert(id, c);
@@ -328,7 +376,7 @@ impl CollisionMesh {
                         Some(relative.inverse_transform_point(a))
                     },
                 ) {
-                    out.push(emit(hit)?);
+                    emit_child(id, hit)?;
                 }
             } else {
                 hits[id] = Some(plane);
@@ -464,6 +512,42 @@ mod tests {
                 }
                 assert_eq!(seen, [true; 4]);
             }
+        }
+    }
+
+    #[test]
+    fn indexed_box_keeps_face_ids_and_only_penetrating_children() {
+        let mesh = floor();
+        let pose = Frame::new(Vec3::new(-3., 3., 1.125), Quat::IDENTITY);
+        let hits = mesh.indexed_box_contacts(pose, cube(), 0.25).unwrap();
+        assert_eq!(hits.len(), 1);
+        let (id, c) = hits[0];
+        assert_eq!(id, 1);
+        check(c, Vec3::Z, 0.125);
+        assert_eq!(c.effective_radius, 0.1);
+        assert!((c.point_a.z - 0.25).abs() < 1e-10);
+        for sweep in [0., 0.125] {
+            assert!(mesh
+                .indexed_box_contacts(pose, cube(), sweep)
+                .unwrap()
+                .is_empty());
+        }
+        for sweep in [-1., f64::NAN, f64::INFINITY] {
+            assert!(mesh.indexed_box_contacts(pose, cube(), sweep).is_none());
+        }
+    }
+
+    #[test]
+    fn indexed_tilted_box_loads_both_faces_across_the_diagonal() {
+        let angle = std::f64::consts::FRAC_PI_6;
+        let pose = Frame::new(1.2 * Vec3::Z, Quat::from_axis_angle(Vec3::Y, angle));
+        let hits = floor().indexed_box_contacts(pose, cube(), 0.).unwrap();
+        assert_eq!(hits.len(), 2);
+        for (expected, (id, c)) in hits.into_iter().enumerate() {
+            assert_eq!(id, expected);
+            check(c, Vec3::Z, angle.cos() + angle.sin() - 1.2);
+            assert_eq!(c.effective_radius, 0.1);
+            assert!((c.point_b.x - (angle.cos() - angle.sin())).abs() < 1e-10);
         }
     }
 

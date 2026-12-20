@@ -60,9 +60,8 @@ for (const horizontal of [false, true]) {
     const { world, shells: [shell] } = group;
     const file = horizontal ? "./shell-horizontal.csv" : "./shell-capsule.csv";
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
-    const positionTolerance = horizontal ? 1.5e-8 : 1e-8;
     // The scalar algorithm rounds the two witnesses independently to f32.
-    const gapTolerance = horizontal ? 5e-9 : 1e-12;
+    const gapTolerance = horizontal ? 7e-9 : 1e-12;
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
     let active = 0;
@@ -108,7 +107,8 @@ for (const horizontal of [false, true]) {
         near(body.velocity, before.velocity.map((v, i) => v + dt * force[i]));
         near(body.angularVelocity, before.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
         let column = 2;
-        function compare(vector, tolerance) {
+        function compare(vector, uprightTolerance) {
+            const tolerance = horizontal ? 1e-10 : uprightTolerance;
             for (const value of vector) {
                 assert.ok(Math.abs(value - row[column]) <= tolerance,
                     `step ${step}, column ${column}, ${value} vs ${row[column]}`);
@@ -117,15 +117,15 @@ for (const horizontal of [false, true]) {
         }
         for (let i = 0; i < 3; i++) {
             const n = shell.node(i);
-            compare(n.position, positionTolerance);
+            compare(n.position, 1e-8);
             compare(n.velocity, 1e-7);
         }
-        compare(body.position, positionTolerance);
+        compare(body.position, 1e-8);
         compare(body.velocity, 1e-7);
         compare(body.angularVelocity, 2e-7);
         compare(body.orientation, 2e-8);
         compare(force, 1e-5);
-        if (horizontal) compare(hits[0]?.pointB ?? [0, 0, 0], 3e-7);
+        if (horizontal) compare(hits[0]?.pointB ?? [0, 0, 0], 1e-10);
         assert.equal(column, row.length);
     }
     assert.equal(active, horizontal ? 168 : 167);
