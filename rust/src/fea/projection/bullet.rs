@@ -117,6 +117,28 @@ impl Mesh {
         radii: [f64; 2],
         friction: f64,
     ) -> Result<Vec<TriangleContact>, Error> {
+        self.triangle_contacts(first, Some(second), radii, friction)
+    }
+
+    /// Query one deforming surface using the same scalar geometry as
+    /// [Self::bullet_surface_contacts]. Return each pair once in face index
+    /// order, excluding triangles with any shared node ID.
+    pub fn bullet_self_contacts(
+        &self,
+        faces: &[[usize; 3]],
+        radius: f64,
+        friction: f64,
+    ) -> Result<Vec<TriangleContact>, Error> {
+        self.triangle_contacts(faces, None, [radius; 2], friction)
+    }
+
+    fn triangle_contacts(
+        &self,
+        first: &[[usize; 3]],
+        other: Option<&[[usize; 3]]>,
+        radii: [f64; 2],
+        friction: f64,
+    ) -> Result<Vec<TriangleContact>, Error> {
         let sum = radii[0] + radii[1];
         if radii.iter().any(|&r| r < 0.)
             || !sum.is_finite()
@@ -128,12 +150,15 @@ impl Mesh {
         }
         let mut used = BTreeSet::new();
         let a = surface(self, first, &mut used)?;
-        let b = surface(self, second, &mut used)?;
+        let b = other
+            .map(|faces| surface(self, faces, &mut used))
+            .transpose()?;
+        let second = other.unwrap_or(first);
         if first.is_empty() || second.is_empty() {
             return Ok(Vec::new());
         }
         let hits = a
-            .indexed_contacts(Some(&b), radii[0], radii[1], true)
+            .indexed_xyz_contacts(b.as_ref(), radii)
             .ok_or(Error::InvalidProjection)?;
         let mut result = Vec::with_capacity(hits.len());
         for ([i, j], hit) in hits {

@@ -3,6 +3,8 @@
 # OUT/cpp.csv, no header: mu, step, time, six position/velocity pairs
 # in free node order, contact count, world force on upper triangle 012,
 # signed gap, lower-to-upper normal, lower witness, upper witness (zeros on miss).
+# OUT/manifold.csv keeps the same first 40 fields, then one 13-field
+# force/gap/normal/witness group per reported contact, in solver order.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -18,6 +20,8 @@ cat > "$out/bullet.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "chrono/collision/ChCollisionModel.h"
 #include "chrono/fea/ChContactSurfaceMesh.h"
@@ -37,33 +41,40 @@ using namespace chrono::fea;
 constexpr double dt = 1./128.;
 using Nodes = std::array<std::shared_ptr<ChNodeFEAxyz>, 12>;
 
-struct Report : ChContactContainer::ReportContactCallback {
-    ChContactTriangleXYZ *upper, *lower;
+struct Hit {
     ChVector3d force = VNULL, normal = VNULL, low = VNULL, high = VNULL;
     double gap = 0.;
-    int count = 0;
     double fn = 0., ft = 0.;
+};
+
+struct Report : ChContactContainer::ReportContactCallback {
+    ChContactTriangleXYZ *upper, *lower;
+    std::vector<Hit> hits;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
-                         ChContactable* first, ChContactable* second, int) override {
-        if (++count > 1 || first != upper || second != lower)
-            throw std::runtime_error("Unexpected triangle contact");
-        fn = reaction.x();
-        ft = std::hypot(reaction.y(), reaction.z());
-        gap = distance;
+                         ChContactable* first, ChContactable* second, int offset) override {
+        if (first != upper || second != lower || offset != 3 * static_cast<int>(hits.size()))
+            throw std::runtime_error("Unexpected triangle contact or solver order");
+        Hit hit;
+        hit.fn = reaction.x();
+        hit.ft = std::hypot(reaction.y(), reaction.z());
+        hit.gap = distance;
         // Bullet supplies the force on B (lower). Record the opposite
         // force and normal so the load on the upper triangle is explicit.
-        low = b;
-        high = a;
-        normal = -plane.GetAxisX();
-        force = -(plane * reaction);
-        if (!(gap < 0. && normal.z() > 0. && (high - low - gap * normal).Length() < 1e-8))
+        hit.low = b;
+        hit.high = a;
+        hit.normal = -plane.GetAxisX();
+        hit.force = -(plane * reaction);
+        // Bullet refreshes the witnesses in single precision, so a tiny
+        // penetration can have two identical points and a zero signed gap.
+        if (!(distance <= 0. && hit.normal.z() > 0. && (a - b - distance * hit.normal).Length() < 2e-8))
             throw std::runtime_error("Unexpected contact witnesses");
+        hits.push_back(hit);
         return true;
     }
 };
 
-void run(double mu) {
+void run(double mu, bool manifold, bool self) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -81,8 +92,11 @@ void run(double mu) {
 
     auto mesh = std::make_shared<ChMesh>();
     mesh->SetAutomaticGravity(false);
-    const ChVector3d initial[6] = {{-.375, 0., .125}, {.625, 0., .125}, {0., -.5, .625},
+    const ChVector3d crossing[6] = {{-.375, 0., .125}, {.625, 0., .125}, {0., -.5, .625},
                                   {0., -.625, 0.}, {0., .375, 0.}, {-.5, 0., -.5}};
+    const ChVector3d nested[6] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
+                                 {-1., -1., 0.}, {2., -1., 0.}, {-1., 2., 0.}};
+    const auto& initial = manifold ? nested : crossing;
     Nodes nodes;
     for (int i = 0; i < 12; ++i) {
         auto position = initial[i % 6];
@@ -105,34 +119,47 @@ void run(double mu) {
         bars[i] = bar;
     }
     ChCollisionModel::SetDefaultSuggestedEnvelope(0.);
-    auto attach = [&](int i) {
+    std::array<std::shared_ptr<ChContactTriangleXYZ>, 2> triangles;
+    auto attach = [&](int start, int count, double radius) {
         auto material = std::make_shared<ChContactMaterialNSC>();
         material->SetFriction(mu);
         material->SetRestitution(0.);
         auto skin = std::make_shared<ChContactSurfaceMesh>(material);
-        // AddFace is private. Feed its public boundary builder one triangle
-        // with the same live nodes. Only the bars contribute mass and stiffness.
+        // AddFace is private. Feed its public boundary builder triangles
+        // with the live nodes. Only the bars contribute mass and stiffness.
         ChMesh boundary;
-        auto face = std::make_shared<ChElementShellBST>();
-        face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
-        boundary.AddElement(face);
-        skin->AddFacesFromBoundary(boundary, 1./16., true);
+        for (int j = start; j < start + count; ++j) {
+            const int i = 3 * j;
+            auto face = std::make_shared<ChElementShellBST>();
+            face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
+            boundary.AddElement(face);
+        }
+        skin->AddFacesFromBoundary(boundary, radius, true);
         mesh->AddContactSurface(skin);
-        auto triangle = skin->GetTrianglesXYZ().at(0);
-        if (skin->GetNumTriangles() != 1 || triangle->GetCollisionModel()->GetEnvelope() != 0.)
+        if (skin->GetNumTriangles() != count)
             throw std::runtime_error("Unexpected collision surface");
-        for (int j = 0; j < 3; ++j)
-            if (triangle->GetNode(j) != nodes[i+j])
-                throw std::runtime_error("Unexpected winding");
-        return triangle;
+        for (int j = start; j < start + count; ++j) {
+            auto triangle = skin->GetTrianglesXYZ().at(j - start);
+            if (triangle->GetCollisionModel()->GetEnvelope() != 0.)
+                throw std::runtime_error("Unexpected envelope");
+            for (int i = 0; i < 3; ++i)
+                if (triangle->GetNode(i) != nodes[3*j+i])
+                    throw std::runtime_error("Unexpected winding");
+            triangles[j] = triangle;
+        }
     };
-    auto upper = attach(0);
-    auto lower = attach(3);
+    if (self) {
+        attach(0, 2, 1./16.);
+    } else {
+        attach(0, 1, manifold ? 1./32. : 1./16.);
+        attach(1, 1, manifold ? 3./32. : 1./16.);
+    }
     sys.Add(mesh);
 
     bool tangential = false;
     for (int step = 1; step <= 64; ++step) {
-        nodes[0]->SetForce(step <= 32 ? ChVector3d(1., 0., -8.) : ChVector3d(0., 0., 8.));
+        for (int i = 0; i < (manifold ? 3 : 1); ++i)
+            nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., -8.) : ChVector3d(0., 0., 8.));
         std::array<ChVector3d, 6> position, velocity, applied;
         for (int i = 0; i < 6; ++i) {
             position[i] = nodes[i]->GetPos();
@@ -143,59 +170,71 @@ void run(double mu) {
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
-        report->upper = upper.get();
-        report->lower = lower.get();
+        report->upper = triangles[0].get();
+        report->lower = triangles[1].get();
         sys.GetContactContainer()->ReportAllContacts(report);
-        if (sys.GetNumContacts() != report->count || solver->GetIterations() != 4)
+        const auto& hits = report->hits;
+        if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
-        const auto& f = report->force;
-        tangential |= report->ft > 1e-8;
-        // Initial tangency does not count. At step 33 the unloaded
-        // contact persists until the triangles separate on the next step.
-        if (report->count != (step >= 2 && step <= 33) || (report->fn > 0.) != (step >= 2 && step <= 32))
-            throw std::runtime_error("Unexpected contact or force timing");
-        if (!(report->fn >= 0. && report->ft <= mu * report->fn + 1e-12))
-            throw std::runtime_error("Invalid contact cone");
-        std::array<double, 6> weights{};
-        if (report->count) {
+        // The crossing has a single witness. The nested face initially
+        // has one per corner, and can partially separate under load.
+        if ((!hits.empty()) != (step >= 2 && step <= 33) || hits.size() > (manifold ? 3 : 1) ||
+            (manifold && step == 2 && hits.size() != 3))
+            throw std::runtime_error("Unexpected contact timing or count");
+        std::array<ChVector3d, 6> loads{};
+        for (const auto& hit : hits) {
+            if ((hit.fn > 0.) != (step <= 32))
+                throw std::runtime_error("Unexpected contact unloading");
+            tangential |= hit.ft > 1e-8;
+            if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
+                throw std::runtime_error("Invalid contact cone");
             for (int j : {0, 3}) {
                 double u, v;
                 bool inside;
                 ChVector3d projected;
-                utils::PointTrianglePlaneDistance(j ? report->low : report->high, position[j], position[j+1],
+                utils::PointTrianglePlaneDistance(j ? hit.low : hit.high, position[j], position[j+1],
                                                   position[j+2], u, v, inside, projected);
                 const double sign = j ? -1. : 1.;
-                weights[j] = sign * (1. - u - v);
-                weights[j+1] = sign * u;
-                weights[j+2] = sign * v;
+                loads[j] += sign * (1. - u - v) * hit.force;
+                loads[j+1] += sign * u * hit.force;
+                loads[j+2] += sign * v * hit.force;
             }
         }
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
         for (int i = 0; i < 6; ++i) {
             // Each free node has mass 2. The lower triangle receives the opposite
             // contact force distributed by the incoming barycentric weights.
-            const auto impulse = dt * (applied[i] + weights[i] * f);
+            const auto impulse = dt * (applied[i] + loads[i]);
             if (!((2. * (nodes[i]->GetPosDt() - velocity[i]) - impulse).Length() < 1e-11))
                 throw std::runtime_error("Unexpected nodal impulse");
             for (const auto& v : {nodes[i]->GetPos(), nodes[i]->GetPosDt()})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
         }
-        std::cout << ',' << report->count << ',' << f.x() << ',' << f.y() << ',' << f.z() << ',' << report->gap;
-        for (const auto& v : {report->normal, report->low, report->high})
-            std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        std::cout << ',' << hits.size();
+        if (!manifold && hits.empty())
+            std::cout << ",0,0,0,0,0,0,0,0,0,0,0,0,0";
+        for (const auto& hit : hits) {
+            std::cout << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
+            for (const auto& v : {hit.normal, hit.low, hit.high})
+                std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        }
         std::cout << '\n';
     }
     if (tangential != (mu > 0.))
         throw std::runtime_error("Unexpected friction");
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu);
+        run(mu, mode == "--manifold", mode == "--self");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/bullet.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/bullet"
 "$out/bullet" > "$out/cpp.csv"
+"$out/bullet" --manifold > "$out/manifold.csv"
+# Grouping both crossing faces into one self-colliding surface must preserve the response.
+"$out/bullet" --self | cmp - "$out/cpp.csv"

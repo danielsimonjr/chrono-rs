@@ -397,11 +397,27 @@ pub extern "C" fn mesh_bullet_surface_contacts(
     second_radius: f64,
     friction: f64,
 ) -> i32 {
-    let Some(hits) = query_surfaces(first_count, second_count, |mesh, first, second| {
+    query_surfaces(first_count, second_count, |mesh, first, second| {
         mesh.bullet_surface_contacts(first, second, [first_radius, second_radius], friction)
-    }) else {
+    })
+    .map_or(-1, write_triangle_contacts)
+}
+
+/// Query unordered triangle pairs on a single surface. Return the same
+/// records as mesh_bullet_surface_contacts, excluding adjacent faces.
+#[no_mangle]
+pub extern "C" fn mesh_bullet_self_contacts(face_count: usize, radius: f64, friction: f64) -> i32 {
+    let pairs = face_count.saturating_mul(face_count.saturating_sub(1)) / 2;
+    if pairs > MAX_CANDIDATES / 15 {
         return -1;
-    };
+    }
+    query_contacts(3 * face_count, 0, |mesh, ids, _| {
+        mesh.bullet_self_contacts(ids.as_chunks::<3>().0, radius, friction)
+    })
+    .map_or(-1, write_triangle_contacts)
+}
+
+fn write_triangle_contacts(hits: Vec<TriangleContact>) -> i32 {
     if hits.len() > MAX_PROJECTED_CONTACTS {
         return -1;
     }
