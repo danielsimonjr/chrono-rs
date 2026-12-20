@@ -1,6 +1,6 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
 mod bullet;
-pub use bullet::TriangleContact;
+pub use bullet::{TriangleContact, TriangleImpact};
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
 mod selection;
@@ -226,6 +226,12 @@ fn edge_speed(a: &super::Node, b: &super::Node, witness: Vec3) -> Result<Vec3, E
     Ok(a.velocity * (1. - t) + b.velocity * t)
 }
 
+// ChContactTriangleXYZ evaluates incoming witnesses on the predicted face.
+fn face_speed(nodes: [&super::Node; 3], witness: Vec3) -> Result<Vec3, Error> {
+    let [a, b, c] = face_weights(nodes.map(|node| node.position), witness)?;
+    Ok(nodes[0].velocity * a + nodes[1].velocity * b + nodes[2].velocity * c)
+}
+
 fn face_weights([a, b, c]: [Vec3; 3], witness: Vec3) -> Result<[f64; 3], Error> {
     let cross = (b - a).cross(c - a);
     let length = super::chrono_length(cross);
@@ -359,7 +365,10 @@ impl EdgePair {
 }
 
 enum Participants {
-    Triangles([(usize, f64); 6]),
+    Triangles {
+        nodes: [(usize, f64); 6],
+        witnesses: [Vec3; 2],
+    },
     Node(usize),
     Face {
         node: usize,
@@ -797,7 +806,7 @@ impl Mesh {
             let jacobian = |v: Vec3| {
                 let mut row = Vec::with_capacity(match surface.participants {
                     Participants::Node(_) => 3,
-                    Participants::Triangles(_) => 18,
+                    Participants::Triangles { .. } => 18,
                     _ => 12,
                 });
                 let mut add = |id: usize, w: Vec3| {
@@ -807,7 +816,7 @@ impl Mesh {
                 };
                 match surface.participants {
                     Participants::Node(id) => add(id, v),
-                    Participants::Triangles(nodes) => {
+                    Participants::Triangles { nodes, .. } => {
                         for (id, weight) in nodes {
                             add(id, v * weight);
                         }
@@ -834,20 +843,20 @@ impl Mesh {
             } else {
                 let relative = match surface.participants {
                     Participants::Node(id) => self.next[id].velocity - surface.velocity,
-                    Participants::Triangles(nodes) => nodes
-                        .into_iter()
-                        .fold(Vec3::ZERO, |sum, (id, w)| sum + self.next[id].velocity * w),
+                    Participants::Triangles {
+                        nodes,
+                        witnesses: [p, q],
+                    } => {
+                        let [a, b, c, d, e, f] = nodes.map(|(id, _)| &self.next[id]);
+                        face_speed([d, e, f], q)? - face_speed([a, b, c], p)?
+                    }
                     Participants::Face {
                         node,
                         support,
                         witness,
                     } => {
-                        let nodes = support.map(|(id, _)| &self.next[id]);
-                        let [a, b, c] = face_weights(nodes.map(|node| node.position), witness)?;
                         self.next[node].velocity
-                            - (nodes[0].velocity * a
-                                + nodes[1].velocity * b
-                                + nodes[2].velocity * c)
+                            - face_speed(support.map(|(id, _)| &self.next[id]), witness)?
                     }
                     Participants::Edges {
                         ids: [a, b, c, d],

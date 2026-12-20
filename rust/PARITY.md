@@ -2810,8 +2810,25 @@ step 34 until the pair leaves the envelope. The replays cover approach,
 predictive force, penetration and release. Self-contact with a common
 envelope is cross-checked against the paired Rust query.
 
-All four fixtures use zero restitution. More general pair ordering on
-large meshes and implicit coupled dynamics remain unverified here.
+### Restitution on swept XYZ triangles
+
+The preceding four fixtures use zero restitution. The same generator
+writes `OUT/rebound.csv` and `OUT/bounce.csv` for
+`rust/tests/fea-bullet-rebound.csv` and `rust/tests/fea-bullet-bounce.csv`.
+Both use restitution 0.75, a minimum rebound speed of 1/128 m/s and
+the original two friction settings.
+
+With unequal envelopes, all 86 reported contacts have positive gaps
+and 17 carry load. Without envelopes, each friction setting produces
+seven impacts on steps 2, 6, 11, 16, 21, 26 and 31. All 14 impacts
+have negative gaps and carry load.
+
+ChContactTriangleXYZ interpolates speed at each incoming witness using
+the predicted node positions and velocities. The impulse calculation
+keeps the original barycentric weights. Native tests cover strict speed
+and gap thresholds and rollback when a predicted triangle collapses.
+More general pair ordering on large meshes and implicit coupled dynamics
+remain unverified here.
 
 ### Crossing a deforming seam
 

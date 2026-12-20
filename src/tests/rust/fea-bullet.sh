@@ -4,6 +4,8 @@
 # in free node order, contact count, world force on upper triangle 012,
 # signed gap, lower-to-upper normal, lower witness, upper witness (zeros on miss).
 # OUT/envelope.csv uses the same columns for crossing edges with unequal envelopes.
+# OUT/rebound.csv repeats the envelope case with restitution .75 and bounce threshold 1/128.
+# OUT/bounce.csv uses the same restitution and threshold on the original zero-envelope crossing.
 # OUT/manifold.csv keeps the same first 40 fields, then one 13-field
 # force/gap/normal/witness group per reported contact, in solver order.
 # OUT/seam.csv has seven free nodes (46 initial fields), then each group
@@ -81,10 +83,14 @@ struct Report : ChContactContainer::ReportContactCallback {
 };
 
 void run(double mu, const std::string& mode) {
-    const bool envelope = mode == "--envelope";
+    const bool bounce = mode == "--bounce";
+    const bool rebound = mode == "--rebound";
+    const bool envelope = mode == "--envelope" || rebound;
     const bool seam = mode == "--seam";
     const bool manifold = mode == "--manifold" || seam;
     ChSystemNSC sys;
+    if (rebound || bounce)
+        sys.SetMinBounceSpeed(1./128.);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
     sys.SetGravitationalAcceleration(VNULL);
@@ -140,7 +146,7 @@ void run(double mu, const std::string& mode) {
         ChCollisionModel::SetDefaultSuggestedEnvelope(margin);
         auto material = std::make_shared<ChContactMaterialNSC>();
         material->SetFriction(mu);
-        material->SetRestitution(0.);
+        material->SetRestitution(rebound || bounce ? .75f : 0.f);
         auto skin = std::make_shared<ChContactSurfaceMesh>(material);
         // AddFace is private. Feed its public boundary builder triangles
         // with the live nodes. Only the bars contribute mass and stiffness.
@@ -197,16 +203,26 @@ void run(double mu, const std::string& mode) {
             throw std::runtime_error("Unexpected contact or sweep count");
         // The crossing has a single witness. The nested face initially
         // has one per corner, and can partially separate under load.
-        const bool active = envelope ? step <= 44 : (step >= 2 && step <= 33);
+        bool active = step >= 2 && step <= 33;
+        if (envelope)
+            active = step <= (rebound ? 43 : 44);
+        if (bounce)
+            active = step == 2 || (step >= 6 && step <= 31 && step % 5 == 1);
         if ((!hits.empty()) != active || hits.size() > (manifold ? 3 : 1) ||
             (manifold && step == 2 && hits.size() != 3))
             throw std::runtime_error("Unexpected contact timing or count");
         std::vector<ChVector3d> loads(n, VNULL);
         for (const auto& hit : hits) {
             // Predictive impulses begin while the surfaces are still apart.
-            if (envelope && ((hit.gap > 0.) != (step <= 8 || step >= 34) || (step == 1 && hit.gap != 1./512.)))
+            // With restitution, they keep the gap positive throughout.
+            if (envelope && ((hit.gap > 0.) != (rebound || step <= 8 || step >= 34) ||
+                             (step == 1 && hit.gap != 1./512.)))
                 throw std::runtime_error("Unexpected envelope gap");
-            if ((hit.fn > 0.) != (step <= 32 && (!envelope || step >= 5)))
+            const bool loaded = rebound ? (step == 5 || step == 13 || step == 14 || step == 19 ||
+                                           step == 20 || step == 25 || step == 26 || step == 31 ||
+                                           (step == 30 && mu == 0.))
+                                        : (step <= 32 && (!envelope || step >= 5));
+            if ((hit.fn > 0.) != loaded || (bounce && hit.gap >= 0.))
                 throw std::runtime_error("Unexpected contact unloading");
             tangential |= hit.ft > 1e-8;
             if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
@@ -262,6 +278,8 @@ CPP
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/bullet"
 "$out/bullet" > "$out/cpp.csv"
 "$out/bullet" --envelope > "$out/envelope.csv"
+"$out/bullet" --rebound > "$out/rebound.csv"
+"$out/bullet" --bounce > "$out/bounce.csv"
 "$out/bullet" --manifold > "$out/manifold.csv"
 "$out/bullet" --seam > "$out/seam.csv"
 # Grouping both crossing faces into one self-colliding surface must preserve the response.

@@ -38,11 +38,14 @@ const snapshot = mesh => [mesh.time, ...nodes(mesh), ...free.map(i => mesh.bar(i
 
 // Bullet reports upper first. The reference normal and force are oriented
 // toward the upper surface, while the API targets the second surface.
-async function replay(file, points, radii, loaded, { faces = lower, envelopes } = {}) {
+async function replay(file, points, radii, loaded, { faces = lower, envelopes, bounce } = {}) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
-    const single = file === "fea-bullet.csv" || file === "fea-envelope.csv";
+    const single = points === crossing || points === separated;
+    const expectedHit = envelopes
+        ? step => step <= (bounce ? 43 : 44)
+        : step => bounce ? [2, 6, 11, 16, 21, 26, 31].includes(step) : step >= 2 && step <= 33;
     const indexed = faces.length > 1;
     const header = 4 + 6 * points.length;
     // At a seam each contact record starts with the lower triangle index.
@@ -88,23 +91,27 @@ async function replay(file, points, radii, loaded, { faces = lower, envelopes } 
                 }
             }
             assert.equal(contacts.length, row[header - 1], label);
-            assert.equal(contacts.length > 0, envelopes ? step <= 44 : step >= 2 && step <= 33);
+            assert.equal(contacts.length > 0, expectedHit(step));
             for (const [i, hit] of contacts.entries()) {
                 const face = indexed ? row[forceColumn(i) - 1] : 0;
                 assert.deepEqual([hit.first, hit.second, hit.friction], [upper[0], faces[face], friction], label);
                 assert.ok(Math.abs(Math.hypot(...hit.normal) - 1) < 1e-13);
-                assert.equal(hit.distance > 0, !!envelopes && (step <= 8 || step >= 34));
+                assert.equal(hit.distance > 0, !!envelopes && (!!bounce || step <= 8 || step >= 34));
                 // A strict penetration can round to coincident witnesses in Bullet.
                 if (hit.distance === 0) zeroGaps.push(step);
                 compare(forceColumn(i) + 3,
                     [hit.distance, ...hit.normal.map(x => -x), ...hit.pointB, ...hit.pointA], 1e-13);
             }
-            const reactions = mesh.stepProjectedMeshContacts(dt, [], contacts, options);
+            const pairs = bounce ? contacts.map(hit => ({ ...hit, ...bounce })) : contacts;
+            const reactions = mesh.stepProjectedMeshContacts(dt, [], pairs, options);
             assert.equal(mesh.time, row[2]);
             assert.equal(reactions.length, contacts.length);
             for (const [i, force] of reactions.entries()) {
                 assert.ok(Array.isArray(force) && force.length === 3);
-                assert.equal(Math.hypot(...force) > 0, step <= 32 && (!envelopes || step >= 5));
+                const active = envelopes && bounce
+                    ? [5, 13, 14, 19, 20, 25, 26, 31].includes(step) || (step === 30 && friction === 0)
+                    : step <= 32 && (!envelopes || step >= 5);
+                assert.equal(Math.hypot(...force) > 0, active, label);
                 compare(forceColumn(i), force.map(x => -x), 2e-12);
             }
             if (single && !contacts.length) assert.deepEqual(row.slice(header), Array(13).fill(0));
@@ -117,7 +124,11 @@ async function replay(file, points, radii, loaded, { faces = lower, envelopes } 
 await replay("fea-bullet.csv", crossing, radii, [0]);
 await replay("fea-manifold.csv", patch, [1 / 32, 3 / 32], upper[0]);
 await replay("fea-bullet-seam.csv", seam, [1 / 32, 3 / 32], upper[0], { faces: [...lower, [4, 6, 5]] });
-await replay("fea-envelope.csv", separated, radii, [0], { envelopes: [1 / 256, 1 / 128] });
+const envelopes = [1 / 256, 1 / 128];
+await replay("fea-envelope.csv", separated, radii, [0], { envelopes });
+const bounce = { restitution: 0.75, bounceThreshold: 1 / 128 };
+await replay("fea-bullet-rebound.csv", separated, radii, [0], { envelopes, bounce });
+await replay("fea-bullet-bounce.csv", crossing, radii, [0], { bounce });
 
 // Start at exact tangency and advance to a penetrating configuration.
 const mesh = await truss();
@@ -151,6 +162,8 @@ for (const invalid of [
     { normal: [0, 0, 0] }, { normal: [0, 0, 2] }, { normal: [NaN, 0, 1] },
     { pointA: [0, 1] }, { pointB: [0, 0, Infinity] }, { friction: -1 },
     { distance: Infinity }, { distance: NaN },
+    { restitution: -1 }, { restitution: 1.01 }, { restitution: NaN },
+    { bounceThreshold: -1 }, { bounceThreshold: Infinity }, { bounceThreshold: null },
     ...Object.keys(contact).map(key => ({ [key]: undefined })),
 ]) {
     assert.throws(() => mesh.stepProjectedMeshContacts(dt, [], [contact, { ...contact, ...invalid }]), RangeError);
@@ -179,3 +192,19 @@ nodes(mesh).forEach((node, i) => {
         node[key].forEach((v, j) => assert.ok(Math.abs(v - other[key][j]) < 1e-13));
     }
 });
+
+// Two aligned corner nodes of mass 2 give an effective mass of 1.
+// The free speed is 2 dt. Restitution acts only above the rebound threshold.
+for (const [bounceThreshold, target] of [[dt / 2, dt], [dt, 0]]) {
+    const aligned = await truss([...patch.slice(0, 3), [0, 0, 0], [1, 0, 0], [0, 1, 0]]);
+    // Translate the full upper face so its predicted plane stays horizontal.
+    for (const i of upper[0]) aligned.setLoad(i, [0, 0, -4]);
+    const hit = {
+        first: upper[0], second: lower[0], pointA: [0, 0, 1 / 16], pointB: [0, 0, 1 / 16],
+        normal: [0, 0, -1], distance: 0, friction: 0, restitution: 0.5, bounceThreshold,
+    };
+    const [force] = aligned.stepProjectedMeshContacts(dt, [], [hit], options);
+    const speed = aligned.node(0).velocity[2] - aligned.node(3).velocity[2];
+    assert.ok(Math.abs(speed - target) < 1e-13);
+    assert.ok(Math.abs(force[2] * dt + 2 * dt + target) < 1e-13);
+}

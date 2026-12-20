@@ -1,7 +1,7 @@
 //! Projected contacts between triangular bar meshes, compared with Bullet
 //! and ChSolverLumpedPSOR via src/tests/rust/fea-bullet.sh.
 use chrono_rs::{
-    fea::{Error, ExplicitMethod, Mesh, Projection, TriangleContact},
+    fea::{Error, ExplicitMethod, Mesh, Projection, TriangleContact, TriangleImpact},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -23,30 +23,52 @@ fn bars<const N: usize>(points: [Vec3; N], up: [bool; N]) -> Mesh {
     mesh
 }
 
-fn project(mesh: &mut Mesh, hits: &[TriangleContact]) -> Result<Vec<Vec3>, Error> {
-    let settings = Projection {
+fn projection() -> Projection {
+    Projection {
         stabilization: 0.75,
         max_recovery_speed: 1. / 256.,
         solver: ChronoPsor {
             max_iterations: 4,
             ..ChronoPsor::default()
         },
-    };
-    mesh.step_projected_mesh_contacts(DT, ExplicitMethod::SemiImplicit, &[], hits, settings)
+    }
+}
+
+fn project(mesh: &mut Mesh, hits: &[TriangleContact]) -> Result<Vec<Vec3>, Error> {
+    mesh.step_projected_mesh_contacts(DT, ExplicitMethod::SemiImplicit, &[], hits, projection())
+}
+
+fn impact(mesh: &mut Mesh, hits: &[TriangleImpact]) -> Result<Vec<Vec3>, Error> {
+    mesh.step_projected_mesh_impacts(DT, ExplicitMethod::SemiImplicit, &[], hits, projection())
 }
 
 enum Scene {
     Crossing,
+    Bounce,
     Envelope,
+    Rebound,
     Manifold,
     Seam,
 }
 
 impl Scene {
+    fn uses_envelopes(&self) -> bool {
+        matches!(self, Self::Envelope | Self::Rebound)
+    }
+
+    fn single_contact(&self) -> bool {
+        matches!(
+            self,
+            Self::Crossing | Self::Bounce | Self::Envelope | Self::Rebound
+        )
+    }
+
     fn lower_faces_in_order(&self, step: usize, mu: f64) -> &'static [usize] {
         match self {
+            Self::Bounce if matches!(step, 2 | 6 | 11 | 16 | 21 | 26 | 31) => &[0],
             Self::Envelope if step <= 44 => &[0],
-            Self::Envelope => &[],
+            Self::Rebound if step <= 43 => &[0],
+            Self::Bounce | Self::Envelope | Self::Rebound => &[],
             _ if !(2..=33).contains(&step) => &[],
             Self::Crossing => &[0],
             Self::Manifold if mu == 0. && matches!(step, 14 | 24) => &[0],
@@ -100,6 +122,24 @@ fn unequal_envelopes_match_chrono_approach_and_release() {
 }
 
 #[test]
+fn swept_triangle_impacts_match_chrono_rebound_and_release() {
+    replay(
+        include_str!("fea-bullet-rebound.csv"),
+        crossing(1. / 512.),
+        Scene::Rebound,
+    );
+}
+
+#[test]
+fn zero_envelope_impacts_match_chrono_bounces() {
+    replay(
+        include_str!("fea-bullet-bounce.csv"),
+        crossing(0.),
+        Scene::Bounce,
+    );
+}
+
+#[test]
 fn three_vertex_manifold_matches_chrono_in_report_order() {
     let points = [
         Vec3::new(0., 0., 0.125),
@@ -132,11 +172,12 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
         Scene::Seam => &[[3, 4, 5], [4, 6, 5]],
         _ => &[[3, 4, 5]],
     };
-    let (driven, radii) = match scene {
-        Scene::Crossing | Scene::Envelope => (&upper[..1], RADII),
-        _ => (&upper[..], [1. / 32., 3. / 32.]),
+    let (driven, radii) = if scene.single_contact() {
+        (&upper[..1], RADII)
+    } else {
+        (&upper[..], [1. / 32., 3. / 32.])
     };
-    let envelopes = if matches!(scene, Scene::Envelope) {
+    let envelopes = if scene.uses_envelopes() {
         ENVELOPES
     } else {
         [0.; 2]
@@ -176,7 +217,7 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             };
             // The upper face is Bullet A. The CSV records the normal and
             // force on that face, while the solver reports them on B.
-            let hits = if matches!(scene, Scene::Envelope) {
+            let hits = if scene.uses_envelopes() {
                 mesh.bullet_surface_contacts_with_envelopes(&[upper], lower, radii, envelopes, mu)
             } else {
                 mesh.bullet_surface_contacts(&[upper], lower, radii, mu)
@@ -185,14 +226,14 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             assert_eq!(hits.len() as f64, row[count], "friction {mu}, step {index}");
             let face_order = scene.lower_faces_in_order(index, mu);
             assert_eq!(hits.len(), face_order.len());
-            if matches!(scene, Scene::Crossing) {
+            if matches!(scene, Scene::Crossing | Scene::Bounce) {
                 assert_eq!(
                     mesh.bullet_self_contacts(&[upper, lower[0]], RADII[0], mu)
                         .unwrap(),
                     hits
                 );
             }
-            if matches!(scene, Scene::Crossing | Scene::Envelope) {
+            if scene.single_contact() {
                 assert_eq!(row.len(), 53);
                 if hits.is_empty() {
                     assert_eq!(row[40..], [0.; 13]);
@@ -202,10 +243,28 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             }
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let forces = project(&mut mesh, &hits).unwrap();
+            let forces = if matches!(scene, Scene::Rebound | Scene::Bounce) {
+                let impacts: Vec<_> = hits
+                    .iter()
+                    .map(|&contact| TriangleImpact {
+                        contact,
+                        restitution: 0.75,
+                        bounce_threshold: 1. / 128.,
+                    })
+                    .collect();
+                impact(&mut mesh, &impacts)
+            } else {
+                project(&mut mesh, &hits)
+            }
+            .unwrap();
             assert_eq!(forces.len(), hits.len());
             assert_eq!(mesh.time(), row[2]);
             let loaded = match scene {
+                Scene::Bounce => !hits.is_empty(),
+                Scene::Rebound => {
+                    matches!(index, 5 | 13 | 14 | 19 | 20 | 25 | 26 | 31)
+                        || (index == 30 && mu == 0.)
+                }
                 Scene::Envelope => (5..=32).contains(&index),
                 _ => (2..=32).contains(&index),
             };
@@ -231,8 +290,11 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
                     && i == 2
                     && matches!(index, 16 | 18 | 20 | 22 | 25);
                 assert_eq!(hit.distance == 0., rounded);
-                let separated =
-                    matches!(scene, Scene::Envelope) && matches!(index, 1..=8 | 34..=44);
+                let separated = match scene {
+                    Scene::Rebound => true,
+                    Scene::Envelope => matches!(index, 1..=8 | 34..=44),
+                    _ => false,
+                };
                 assert_eq!(hit.distance > 0., separated);
                 assert_eq!(force != Vec3::ZERO, loaded);
                 vector(start, -force, 2e-12);
@@ -330,6 +392,53 @@ fn a_positive_gap_allows_limited_approach() {
         let force = project(&mut mesh.clone(), &[hit]).unwrap()[0];
         assert!((force - Vec3::Z * expected).norm() < 1e-13);
     }
+}
+
+#[test]
+fn rebound_requires_strict_predicted_speed_and_gap_checks() {
+    let mut mesh = parallel();
+    // Both faces translate toward each other at DT after the free step.
+    // Restitution 1/2 would yield DT of relative speed away from contact.
+    for id in 0..6 {
+        mesh.set_load(id, Vec3::Z * if id < 3 { 2. } else { -2. })
+            .unwrap();
+    }
+    let threshold = DT;
+    let travel = DT * threshold;
+    let valid = threshold.next_down();
+    let center = contact().point_a;
+    for (bounce_threshold, distance, target) in [
+        (threshold, 0., 0.),
+        (valid, 0., threshold),
+        (valid, travel, -0.75 * threshold),
+        (valid, travel.next_down(), threshold),
+    ] {
+        let hit = TriangleImpact {
+            contact: TriangleContact {
+                distance,
+                point_b: center + Vec3::Z * distance,
+                ..contact()
+            },
+            restitution: 0.5,
+            bounce_threshold,
+        };
+        let mut trial = mesh.clone();
+        let forces = impact(&mut trial, &[hit]).unwrap();
+        // Combined inverse mass at the two interior witnesses is 3/8.
+        let expected = (2. * DT + target) / (DT * (3. / 8.));
+        assert!((forces[0] - Vec3::Z * expected).norm() < 1e-13);
+        let speed = |id| trial.node(id).unwrap().velocity.z;
+        let face_speed = |i| 0.5 * speed(i) + 0.25 * (speed(i + 1) + speed(i + 2));
+        assert!((face_speed(3) - face_speed(0) - target).abs() < 1e-14);
+    }
+    let plain = TriangleImpact::from(contact());
+    assert_eq!((plain.restitution, plain.bounce_threshold), (0., 0.1));
+    let mut trial = mesh.clone();
+    assert_eq!(
+        impact(&mut trial, &[plain]).unwrap(),
+        project(&mut mesh, &[contact()]).unwrap()
+    );
+    unchanged(&trial, &mesh);
 }
 
 #[test]
@@ -454,6 +563,47 @@ fn invalid_second_contact_rejects_the_whole_step() {
         },
         bad,
     );
+}
+
+#[test]
+fn invalid_impact_settings_and_collapsed_prediction_abort_projection() {
+    let mut mesh = parallel();
+    mesh.set_load(3, -Vec3::Z * 8.).unwrap();
+    let original = mesh.clone();
+    let hit = TriangleImpact::from(contact());
+    let mut reject = |bad| {
+        assert_eq!(
+            impact(&mut mesh, &[hit, bad]),
+            Err(Error::InvalidProjection)
+        );
+        unchanged(&mesh, &original);
+    };
+    for restitution in [-0.01, 1.01, f64::INFINITY, f64::NAN] {
+        reject(TriangleImpact { restitution, ..hit });
+    }
+    for bounce_threshold in [-0.01, f64::INFINITY, f64::NAN] {
+        reject(TriangleImpact {
+            bounce_threshold,
+            ..hit
+        });
+    }
+    // Rebound samples the velocity field on the predicted triangles.
+    // Translate node 4 onto node 3, keeping both supporting bars intact.
+    let mut mesh = parallel();
+    mesh.set_load(4, -Vec3::X * (2. / (DT * DT))).unwrap();
+    let before = mesh.clone();
+    let mut free = mesh.clone();
+    free.step(DT).unwrap();
+    assert_eq!(
+        free.node(3).unwrap().position,
+        free.node(4).unwrap().position
+    );
+    let active = TriangleImpact {
+        restitution: 0.5,
+        ..hit
+    };
+    assert_eq!(impact(&mut mesh, &[active]), Err(Error::InvalidProjection));
+    unchanged(&mesh, &before);
 }
 
 #[test]

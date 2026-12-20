@@ -22,6 +22,36 @@ pub struct TriangleContact {
     pub friction: f64,
 }
 
+/// A swept triangle contact with Newton restitution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TriangleImpact {
+    pub contact: TriangleContact,
+    /// Coefficient in [0, 1].
+    pub restitution: f64,
+    /// Minimum rebound speed in metres per second.
+    pub bounce_threshold: f64,
+}
+
+impl From<TriangleContact> for TriangleImpact {
+    fn from(contact: TriangleContact) -> Self {
+        Self {
+            contact,
+            restitution: 0.,
+            bounce_threshold: 0.1,
+        }
+    }
+}
+
+impl Target for TriangleImpact {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        super::impact(
+            || self.contact.contact(mesh),
+            self.restitution,
+            self.bounce_threshold,
+        )
+    }
+}
+
 impl Target for TriangleContact {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
         if !self.point_a.is_finite()
@@ -54,7 +84,10 @@ impl Target for TriangleContact {
             return Ok(None);
         }
         Ok(Some(Hit {
-            participants: Participants::Triangles(nodes),
+            participants: Participants::Triangles {
+                nodes,
+                witnesses: [self.point_a, self.point_b],
+            },
             axes: crate::math::contact_axes(self.normal),
             gap: self.distance,
             friction: self.friction,
@@ -207,6 +240,19 @@ impl Mesh {
             }
         }
         Ok(result)
+    }
+
+    /// Project triangle contacts with per-contact restitution. Return link
+    /// forces followed by the world reaction on each second triangle.
+    pub fn step_projected_mesh_impacts(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        contacts: &[TriangleImpact],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, contacts, NO_EDGES, settings)
     }
 
     /// Project supplied triangle contacts with zero restitution. Return link
