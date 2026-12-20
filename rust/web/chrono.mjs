@@ -1572,27 +1572,28 @@ function sparseCount(count) {
     return count;
 }
 
-function checkJacobiSettings(maxIterations, omega, sharpness, tolerance) {
+function checkProjectedSettings(maxIterations, tolerance) {
     check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
-    check([tolerance, omega, sharpness].every(Number.isFinite) &&
-        tolerance >= 0 && omega > 0 && omega < 2 && sharpness > 0 && sharpness <= 1);
+    check(Number.isFinite(tolerance) && tolerance >= 0);
 }
 
-// Projected Jacobi with a diagonal inverse mass matrix. Sparse
+function checkJacobiSettings(maxIterations, omega, sharpness, tolerance) {
+    checkProjectedSettings(maxIterations, tolerance);
+    check(Number.isFinite(omega) && omega > 0 && omega < 2 &&
+        Number.isFinite(sharpness) && sharpness > 0 && sharpness <= 1);
+}
+
+// Both projected solvers use a diagonal inverse mass matrix. Sparse
 // Jacobians contain [degree of freedom, coefficient] pairs. Supply
 // unilateral: true or finite lower/upper bounds to project the impulse.
 // Friction groups trailing rows as N,U,V for a scalar or [slide,roll,spin].
 // Nonzero roll or spin adds spin, roll-U, roll-V to that contact.
-export async function solvePJacobi(source, inverseMass, freeVelocity, rows, options = {}) {
-    check(Object.prototype.toString.call(options) === "[object Object]");
-    const { maxIterations = 50, tolerance = 0, omega = 0.2, sharpness = 1,
-        warmStart = false, friction = [], ...unknown } = options;
-    check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
-    checkJacobiSettings(maxIterations, omega, sharpness, tolerance);
+async function projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, apgd) {
     const n = inverseMass?.length;
     check(Number.isInteger(n) && n > 0 && n <= 100000 && freeVelocity?.length === n);
     check(Array.isArray(rows) && rows.length <= 100000);
-    check(Array.isArray(friction) && 3 * friction.length <= rows.length);
+    const size = rows.length;
+    check(Array.isArray(friction) && 3 * friction.length <= size);
     const contacts = friction.length;
     let contactRows = 0;
     const coefficients = new Float64Array(3 * contacts);
@@ -1604,7 +1605,7 @@ export async function solvePJacobi(source, inverseMass, freeVelocity, rows, opti
         coefficients.set(triple, 3 * i);
         contactRows += triple[1] || triple[2] ? 6 : 3;
     }
-    check(contactRows <= rows.length);
+    check(contactRows <= size);
     const resistance = contactRows > 3 * contacts;
     let entries = 0;
     for (const row of rows) {
@@ -1612,11 +1613,13 @@ export async function solvePJacobi(source, inverseMass, freeVelocity, rows, opti
         entries += row.jacobian.length;
         check(entries <= 1000000);
     }
-    check((rows.length + entries) * maxIterations <= 100000000);
+    check((size + entries + (apgd ? n : 0)) * maxIterations <= 100000000);
 
     const wasm = await instantiate(source);
-    const width = resistance ? 3 : 1;
-    const put = doubleWriter(wasm, 2 * n + 7 * rows.length + 2 * entries + width * contacts);
+    if (apgd) check(typeof wasm.solve_apgd === "function");
+    // Preserve the original Jacobi scalar and sliding-only entry points.
+    const width = apgd || resistance ? 3 : 1;
+    const put = doubleWriter(wasm, 2 * n + 7 * size + 2 * entries + width * contacts);
     for (let i = 0; i < n; i++) put(inverseMass[i]);
     for (let i = 0; i < n; i++) put(freeVelocity[i]);
     for (const row of rows) {
@@ -1639,16 +1642,47 @@ export async function solvePJacobi(source, inverseMass, freeVelocity, rows, opti
     for (let i = 0; i < contacts; i++) {
         for (let j = 0; j < width; j++) put(coefficients[3 * i + j]);
     }
-    const args = [n, rows.length, entries, maxIterations, tolerance, omega, sharpness, warmStart];
+    return { wasm, n, size, entries, contacts, resistance };
+}
+
+export async function solvePJacobi(source, inverseMass, freeVelocity, rows, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { maxIterations = 50, tolerance = 0, omega = 0.2, sharpness = 1,
+        warmStart = false, friction = [], ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
+    checkJacobiSettings(maxIterations, omega, sharpness, tolerance);
+    const { wasm, n, size, entries, contacts, resistance } =
+        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, false);
+    const args = [n, size, entries, maxIterations, tolerance, omega, sharpness, warmStart];
     const operation = resistance ? wasm.solve_pjacobi_resistance : wasm.solve_pjacobi_contacts;
     const count = contacts ? operation?.(...args, contacts) : wasm.solve_pjacobi?.(...args);
     if (count === -2) throw new RangeError("Singular projected Jacobi constraint");
     if (count === -3) throw new RangeError("Projected Jacobi numerical overflow");
-    check(count === 4 + n + rows.length);
+    check(count === 4 + n + size);
     const data = geometryResult(wasm, count);
     return {
         iterations: data[0], maxViolation: data[1], maxDelta: data[2], converged: Boolean(data[3]),
         velocity: data.subarray(4, 4 + n), lambda: data.subarray(4 + n),
+    };
+}
+
+// APGD returns Chrono's best projected gradient norm and the zero-based
+// iteration index on early exit, or the full budget when exhausted.
+export async function solveApgd(source, inverseMass, freeVelocity, rows, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { maxIterations = 50, tolerance = 0, warmStart = false, friction = [], ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
+    checkProjectedSettings(maxIterations, tolerance);
+    const { wasm, n, size, entries, contacts } =
+        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, true);
+    const count = wasm.solve_apgd(n, size, entries, maxIterations, tolerance, warmStart, contacts);
+    if (count === -2) throw new RangeError("Singular APGD constraint");
+    if (count === -3) throw new RangeError("APGD numerical overflow");
+    check(count === 3 + n + size);
+    const data = geometryResult(wasm, count);
+    return {
+        iterations: data[0], residual: data[1], converged: Boolean(data[2]),
+        velocity: data.subarray(3, 3 + n), lambda: data.subarray(3 + n),
     };
 }
 
