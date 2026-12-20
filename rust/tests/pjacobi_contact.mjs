@@ -95,7 +95,9 @@ const once = { omega: 1, maxIterations: 1 };
     const saved = structuredClone(rows);
     const scalar = await solve(inverse, free, rows);
     assert.deepEqual(await solve(inverse, free, rows, { friction: [] }), scalar);
-    for (const friction of [null, 0.5, [0.5, 0.5], [-1], [NaN], [Infinity], ["1"], [[0.5, 0, 0]]]) {
+    assert.deepEqual(await solve(inverse, free, rows, { friction: [[0.5, 0, 0]] }),
+        await solve(inverse, free, rows, { friction: [0.5] }));
+    for (const friction of [null, 0.5, [0.5, 0.5], [-1], [NaN], [Infinity], ["1"]]) {
         await assert.rejects(solve(inverse, free, rows, { friction }), RangeError);
     }
     const options = { friction: [0.5] };

@@ -1,7 +1,8 @@
 //! Standalone projected Jacobi. INPUT holds little-endian f64 values:
 //! inverse masses, free velocities, then each row's flags, lower, upper, bias,
 //! compliance, initial impulse, entry count and (index, coefficient) pairs.
-//! Contact solves append one sliding friction coefficient per trailing N,U,V triple.
+//! Contact solves append one slide coefficient per contact or the triple
+//! (slide, roll, spin) per contact for the resistance entry point.
 
 use super::geometry::{index, DATA, INPUT};
 use crate::solver::{Constraint, PJacobi, SolveError};
@@ -30,42 +31,49 @@ pub extern "C" fn solve_pjacobi(
     )
 }
 
-#[no_mangle]
-pub extern "C" fn solve_pjacobi_contacts(
-    n: usize,
-    rows: usize,
-    entries: usize,
-    max_iterations: usize,
-    tolerance: f64,
-    omega: f64,
-    sharpness: f64,
-    warm_start: u32,
-    contacts: usize,
-) -> i32 {
-    if !(1..=100_000).contains(&n)
-        || rows > 100_000
-        || contacts > rows / 3
-        || entries > 1_000_000
-        || !(1..=100_000).contains(&max_iterations)
-        || rows + entries > 100_000_000 / max_iterations
-        || warm_start > 1
-    {
-        return -1;
-    }
-    let solver = PJacobi {
-        max_iterations,
-        tolerance,
-        omega,
-        sharpness,
-        warm_start: warm_start != 0,
-    };
-    INPUT.with_borrow(|input| {
-        if input.len() != 8 * (2 * n + 7 * rows + 2 * entries + contacts) {
-            return -1;
+macro_rules! contact_export {
+    ($name:ident, $width:literal) => {
+        #[no_mangle]
+        pub extern "C" fn $name(
+            n: usize,
+            rows: usize,
+            entries: usize,
+            max_iterations: usize,
+            tolerance: f64,
+            omega: f64,
+            sharpness: f64,
+            warm_start: u32,
+            contacts: usize,
+        ) -> i32 {
+            if !(1..=100_000).contains(&n)
+                || rows > 100_000
+                || contacts > rows / 3
+                || entries > 1_000_000
+                || !(1..=100_000).contains(&max_iterations)
+                || rows + entries > 100_000_000 / max_iterations
+                || warm_start > 1
+            {
+                return -1;
+            }
+            let solver = PJacobi {
+                max_iterations,
+                tolerance,
+                omega,
+                sharpness,
+                warm_start: warm_start != 0,
+            };
+            INPUT.with_borrow(|input| {
+                if input.len() != 8 * (2 * n + 7 * rows + 2 * entries + $width * contacts) {
+                    return -1;
+                }
+                solve(input, n, rows, entries, contacts, $width, solver).unwrap_or(-1)
+            })
         }
-        solve(input, n, rows, entries, contacts, solver).unwrap_or(-1)
-    })
+    };
 }
+
+contact_export!(solve_pjacobi_contacts, 1);
+contact_export!(solve_pjacobi_resistance, 3);
 
 fn solve(
     input: &[u8],
@@ -73,6 +81,7 @@ fn solve(
     rows: usize,
     mut entries: usize,
     contacts: usize,
+    width: usize,
     solver: PJacobi,
 ) -> Option<i32> {
     let mut values = input
@@ -124,6 +133,21 @@ fn solve(
     }
     let solution = if contacts == 0 {
         solver.solve(&inverse_mass, &free, &mut constraints)
+    } else if width == 3 {
+        let mut joint_rows = rows;
+        let mut friction = Vec::with_capacity(contacts);
+        for _ in 0..contacts {
+            let mu = [values.next()?, values.next()?, values.next()?];
+            joint_rows = joint_rows.checked_sub(if mu[1] > 0. || mu[2] > 0. { 6 } else { 3 })?;
+            friction.push(mu);
+        }
+        solver.solve_resistance(
+            &inverse_mass,
+            &free,
+            &mut constraints,
+            joint_rows,
+            &friction,
+        )
     } else {
         let friction: Vec<_> = values.collect();
         solver.solve_contacts(

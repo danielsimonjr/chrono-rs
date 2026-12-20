@@ -2222,9 +2222,29 @@ triangle under gravity for 128 steps of 1/512 s. The initial overlap is
 Compare pre-step witnesses, normals and signed gaps, post-step motion,
 contact loads and incoming violation on the last sweep. Verify the
 checkpoint at step 64 preserves the selected solver and subsequent
-motion. The solver also accepts joint-only steps. Rolling and spinning
-resistance remain unsupported in projected Jacobi. A step that requires
-either returns a constraint failure before committing the new state.
+motion. The solver also accepts joint-only steps.
+
+### Projected Jacobi with rolling and spinning resistance
+
+Run `bash src/tests/rust/pjacobi-resistance.sh BUILD OUT` against the
+shared Chrono_core build at `c6fce82`. Compare `OUT/cpp.csv` with
+`rust/tests/pjacobi-resistance.csv`. The 30 cases cover rolling alone,
+spinning alone and their combination. The Schur averages are 1.3125
+for force and 1 for torque. With the default relaxation on the first
+cold sweep, the applied normal impulse is 0.43495625. The stored value
+is 0.52672615 for spin alone or 0.56721068 with rolling. Chrono saves
+the force increment before the angular projection modifies the normal.
+
+For the 128-step trajectory, use `bash src/tests/rust/pjacobi-rigid.sh
+BUILD OUT --resistance` and compare with
+`rust/tests/pjacobi-rigid-resistance.csv`. The same sphere starts at
+angular velocity (0, 1, 0.5) rad/s. Both bodies have rolling length
+1/64 m and spinning length 1/128 m. The reported normal force times
+the time step exceeds the applied normal impulse by up to 0.013131 N·s.
+Check the angular impulse using the direct couple plus the moment of
+the applied impulse about the pre-step center. These comparisons cover
+a single active angular contact. Multiple interacting resistance contacts
+still need a C++ trajectory.
 
 ### Replaying the coupled solver
 
