@@ -402,9 +402,27 @@ box replay. Bullet approximates the rim with a chord, so the initial
 contact point lies about 0.154 mm inside the analytical rounded surface.
 The generator checks the initial Hooke force using the reported gap and
 normal. Native and Wasm tests check the reported cylinder point, force,
-motion and impulse balance. The sharp rim has separate geometric tests.
-Flat cap support, side contact and transitions between features still
-need C++ trajectory comparisons.
+motion and impulse balance.
+
+### Cylinder cap and side contact on a deformable shell
+
+Run the same script with `--cylinder-cap` and `--cylinder-side` against
+the FEA-enabled sources at `2731f5a`. Compare each output with the matching
+`rust/tests/shell-cylinder-{cap,side}.csv`. Both cylinders start 0.125 m
+above the panel. The upright cylinder starts along Z and the horizontal
+one along X. Each replay has 160 loaded steps, eight contacts at zero
+force and 88 steps after separation.
+
+Classify the contact point in the cylinder frame **before** stepping.
+The core radius and half-height are both 15/128 m. The upright case
+stays on the lower cap. The horizontal case has 153 side contacts and
+15 points beyond both core dimensions on the rounded rim. The first
+switch occurs at step 12 and reverses at step 13. Comparing the world
+point at every step catches changes in torque even at similar depths.
+
+The sharp cylinder has a separate geometric test at 33 orientations
+from vertical to horizontal. A dynamic cap-to-rim transition and contact
+across several deforming faces still need C++ comparisons.
 
 ### Shell collision families
 
