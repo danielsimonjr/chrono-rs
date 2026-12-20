@@ -23,32 +23,65 @@ async function truss(x, z, load) {
     return mesh;
 }
 
-for (const [id, friction] of coefficients.entries()) {
-    const mesh = await truss(0, radius, [4, 0, -8]);
-    const fixed = mesh.node(0);
-    const contacts = [{ ...triangle, friction }];
-    for (let step = 1; step <= 128; step++) {
-        const [mu, index, time, ...data] = rows[id * 128 + step - 1];
-        assert.deepEqual([mu, index, time, data.length], [friction, step, dt * step, 10]);
-        // In the symmetry plane the closest point lies on the face or its right edge.
-        const [x, y, z] = mesh.node(1).position;
-        assert.ok(Math.abs(y) < 1e-12 && x >= -1);
-        const distance = Math.hypot(Math.max(x - edge, 0), z);
-        assert.equal(Number(distance <= radius), data[6], `mu=${mu}, step ${step}, count`);
-        const forces = mesh.stepProjectedTriangles(dt, [], contacts, options);
-        assert.equal(mesh.time, time);
-        assert.deepEqual(mesh.node(0), fixed);
-        assert.ok(Array.isArray(forces) && forces.length === 1);
-        const [force] = forces;
-        assert.ok(Array.isArray(force) && force.length === 3);
-        const { position, velocity } = mesh.node(1);
-        [...position, ...velocity].forEach((value, i) => assert.ok(Math.abs(value - data[i]) < 1e-12,
-            `mu=${mu}, step ${step}, state ${i}: ${value} vs ${data[i]}`));
-        force.forEach((value, i) => assert.ok(Math.abs(value - data[7 + i]) < 5e-12,
-            `mu=${mu}, step ${step}, force ${i}: ${value} vs ${data[7 + i]}`));
-        if (!data[6]) assert.equal(Math.hypot(...force), 0);
+async function replay(mixed) {
+    for (const [id, friction] of coefficients.entries()) {
+        const mesh = await truss(0, radius, [4, 0, -8]);
+        const fixed = mesh.node(0);
+        const face = mixed ? vertices.map(p => mesh.addNode(p, true)) : [];
+        const edges = [[0, 1], [2, 3]];
+        const duplicates = [];
+        const contacts = [{ ...triangle, friction }];
+        for (let step = 1; step <= 128; step++) {
+            const [mu, index, time, ...data] = rows[id * 128 + step - 1];
+            assert.deepEqual([mu, index, time, data.length], [friction, step, dt * step, 10]);
+            // In the symmetry plane the closest point lies on the face or its right edge.
+            const [x, y, z] = mesh.node(1).position;
+            assert.ok(Math.abs(y) < 1e-12 && x >= -1);
+            const distance = Math.hypot(Math.max(x - edge, 0), z);
+            assert.equal(Number(distance <= radius), data[6], `mu=${mu}, step ${step}, count`);
+            let forces;
+            if (mixed) {
+                // Supply the bar and right edge when the closest triangle feature
+                // is that edge. Interior projections need only the face candidate.
+                const candidates = x >= edge ? edges : [];
+                const selected = mesh.mixedContacts([1], [face], candidates, radius, friction);
+                const expected = data[6] ? [{ node: 1, face, radius, friction }] : [];
+                assert.deepEqual(selected, { faces: expected, edges: [] });
+                if (candidates.length || (friction === 0.25 && step === 32)) {
+                    const separate = mesh.edgeContacts(edges, radius, friction);
+                    if (x >= edge) {
+                        assert.equal(separate.length, data[6]);
+                        if (separate.length) duplicates.push(step);
+                    } else {
+                        // Step 32 has two distinct witnesses. Passing the extra edge
+                        // to the solver would change the triangle-only trajectory.
+                        assert.equal(separate.length, 1);
+                        assert.deepEqual(mesh.mixedContacts([1], [face], edges, radius, friction),
+                            { faces: expected, edges: separate });
+                    }
+                }
+                forces = mesh.stepProjectedMixed(dt, [], selected.faces, selected.edges, options);
+            } else {
+                forces = mesh.stepProjectedTriangles(dt, [], contacts, options);
+            }
+            assert.equal(mesh.time, time);
+            assert.deepEqual(mesh.node(0), fixed);
+            assert.ok(Array.isArray(forces) && forces.length === (mixed ? data[6] : 1));
+            const [force = [0, 0, 0]] = forces;
+            assert.ok(Array.isArray(force) && force.length === 3);
+            const { position, velocity } = mesh.node(1);
+            [...position, ...velocity].forEach((value, i) => assert.ok(Math.abs(value - data[i]) < 1e-12,
+                `mu=${mu}, step ${step}, state ${i}: ${value} vs ${data[i]}`));
+            force.forEach((value, i) => assert.ok(Math.abs(value - data[7 + i]) < 5e-12,
+                `mu=${mu}, step ${step}, force ${i}: ${value} vs ${data[7 + i]}`));
+            if (!data[6]) assert.equal(Math.hypot(...force), 0);
+        }
+        if (mixed) assert.deepEqual(duplicates, [[25, 26, 28, 30, 33], [37, 46], []][id]);
     }
 }
+
+await replay(false);
+await replay(true);
 
 // A load into the back of the face must be resisted for either winding.
 for (const winding of [vertices, [...vertices].reverse()]) {

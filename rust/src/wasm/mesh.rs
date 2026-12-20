@@ -116,35 +116,84 @@ pub extern "C" fn mesh_step_projected(
 const MAX_PROJECTED_CONTACTS: usize = 100_000 / 3;
 const MAX_CANDIDATES: usize = 10_000_000;
 
-// Both selection queries read packed node IDs and return six doubles per hit.
-fn contact_records<T>(
-    input_len: usize,
-    select: impl FnOnce(&Mesh, &[usize]) -> Result<Vec<T>, crate::fea::Error>,
-    encode: impl Fn(T) -> [f64; 6],
+enum ContactQuery {
+    Faces,
+    Edges,
+    Mixed,
+}
+
+// Each query reads packed node IDs and returns six doubles per hit.
+// Only mixed queries include a leading count of the face records.
+fn contact_records(
+    query: ContactQuery,
+    node_count: usize,
+    face_count: usize,
+    edge_count: usize,
+    radius: f64,
+    friction: f64,
 ) -> i32 {
+    let edge_pairs = edge_count.saturating_mul(edge_count.saturating_sub(1)) / 2;
+    if node_count > 100_000
+        || face_count > 100_000
+        || node_count
+            .saturating_mul(face_count)
+            .saturating_add(edge_pairs)
+            > MAX_CANDIDATES
+    {
+        return -1;
+    }
     DATA.with_borrow_mut(|data| {
-        if data.len() != input_len {
+        if data.len() != node_count + 3 * face_count + 2 * edge_count {
             return -1;
         }
         let Some(ids) = data.iter().copied().map(index).collect::<Option<Vec<_>>>() else {
             return -1;
         };
-        let Ok(hits) = MESH.with_borrow(|mesh| select(mesh, &ids)) else {
+        let (nodes, rest) = ids.split_at(node_count);
+        let (faces, edges) = rest.split_at(3 * face_count);
+        let faces = faces.as_chunks::<3>().0;
+        let edges = edges.as_chunks::<2>().0;
+        let limit = MAX_PROJECTED_CONTACTS;
+        let hits = MESH.with_borrow(|mesh| match query {
+            ContactQuery::Faces => mesh
+                .node_face_contacts_limited(nodes, faces, radius, friction, limit)
+                .map(|faces| (faces, Vec::new())),
+            ContactQuery::Edges => mesh
+                .edge_contacts_limited(edges, radius, friction, limit)
+                .map(|edges| (Vec::new(), edges)),
+            ContactQuery::Mixed => mesh
+                .mixed_contacts_limited(nodes, faces, edges, radius, friction, limit)
+                .map(|hits| (hits.faces, hits.edges)),
+        });
+        let Ok((faces, edges)) = hits else {
             return -1;
         };
+        let header = matches!(query, ContactQuery::Mixed);
         data.clear();
-        if data.try_reserve_exact(6 * hits.len()).is_err() {
+        if data
+            .try_reserve_exact(usize::from(header) + 6 * (faces.len() + edges.len()))
+            .is_err()
+        {
             return -1;
         }
-        for hit in hits {
-            data.extend(encode(hit));
+        if header {
+            data.push(faces.len() as f64);
+        }
+        for hit in faces {
+            data.push(hit.node as f64);
+            data.extend(hit.face.map(|id| id as f64));
+            data.extend([hit.radius, hit.friction]);
+        }
+        for hit in edges {
+            data.extend(hit.first.map(|id| id as f64));
+            data.extend(hit.second.map(|id| id as f64));
+            data.extend([hit.radius, hit.friction]);
         }
         data.len() as i32
     })
 }
 
-/// Read node IDs followed by face triples from DATA. Each result occupies
-/// six doubles and can be used as a mesh_step_projected_faces input record.
+/// Replace node IDs and face triples with mesh_step_projected_faces records.
 #[no_mangle]
 pub extern "C" fn mesh_node_face_contacts(
     node_count: usize,
@@ -152,52 +201,39 @@ pub extern "C" fn mesh_node_face_contacts(
     radius: f64,
     friction: f64,
 ) -> i32 {
-    if node_count > 100_000
-        || face_count > 100_000
-        || node_count.saturating_mul(face_count) > MAX_CANDIDATES
-    {
-        return -1;
-    }
     contact_records(
-        node_count + 3 * face_count,
-        |mesh, ids| {
-            let (nodes, faces) = ids.split_at(node_count);
-            mesh.node_face_contacts_limited(
-                nodes,
-                faces.as_chunks::<3>().0,
-                radius,
-                friction,
-                MAX_PROJECTED_CONTACTS,
-            )
-        },
-        |hit| {
-            let [a, b, c] = hit.face.map(|id| id as f64);
-            [hit.node as f64, a, b, c, hit.radius, hit.friction]
-        },
+        ContactQuery::Faces,
+        node_count,
+        face_count,
+        0,
+        radius,
+        friction,
     )
 }
 
 /// Replace endpoint pairs in DATA with mesh_step_projected_edges records.
 #[no_mangle]
 pub extern "C" fn mesh_edge_contacts(edge_count: usize, radius: f64, friction: f64) -> i32 {
-    if edge_count.saturating_mul(edge_count.saturating_sub(1)) / 2 > MAX_CANDIDATES {
-        return -1;
-    }
+    contact_records(ContactQuery::Edges, 0, 0, edge_count, radius, friction)
+}
+
+/// Read node IDs, face triples, then edge pairs. Return the number of
+/// doubles in DATA, with a face count followed by face and edge records.
+#[no_mangle]
+pub extern "C" fn mesh_mixed_contacts(
+    node_count: usize,
+    face_count: usize,
+    edge_count: usize,
+    radius: f64,
+    friction: f64,
+) -> i32 {
     contact_records(
-        2 * edge_count,
-        |mesh, ids| {
-            mesh.edge_contacts_limited(
-                ids.as_chunks::<2>().0,
-                radius,
-                friction,
-                MAX_PROJECTED_CONTACTS,
-            )
-        },
-        |hit| {
-            let [a, b] = hit.first.map(|id| id as f64);
-            let [c, d] = hit.second.map(|id| id as f64);
-            [a, b, c, d, hit.radius, hit.friction]
-        },
+        ContactQuery::Mixed,
+        node_count,
+        face_count,
+        edge_count,
+        radius,
+        friction,
     )
 }
 

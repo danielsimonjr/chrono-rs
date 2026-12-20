@@ -116,6 +116,7 @@ fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
     let mut rows = include_str!("fea-mixed.csv").lines();
     for mu in [0., 0.5] {
         let mut mesh = bars();
+        let mut automatic = mesh.clone();
         let mut masks = [0; 4];
         let mut loaded = [0; 2];
         for index in 1..=64 {
@@ -129,21 +130,34 @@ fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
             assert_eq!(row[..3], [mu, index as f64, index as f64 * DT]);
             if index == 33 {
                 mesh.set_load(0, Vec3::Z * 8.).unwrap();
+                automatic.set_load(0, Vec3::Z * 8.).unwrap();
             }
             let points = std::array::from_fn(|id| mesh.node(id).unwrap().position);
-            let faces = mesh
-                .node_face_contacts(&[0], &[[1, 2, 3]], RADIUS, mu)
+            let selected = automatic
+                .mixed_contacts(&[0], &[[1, 2, 3]], &[[0, 4], [5, 6]], RADIUS, mu)
                 .unwrap();
-            let edges = mesh.edge_contacts(&[[0, 4], [5, 6]], RADIUS, mu).unwrap();
-            let mask = faces.len() + 2 * edges.len();
+            let mask = selected.faces.len() + 2 * selected.edges.len();
             assert_eq!(row[45], mask as f64, "friction {mu}, step {index}");
             masks[mask] += 1;
+            let faces: Vec<_> = selected.faces.into_iter().map(FaceContact::from).collect();
+            let active = automatic
+                .step_projected_mixed(DT, METHOD, &[], &faces, &selected.edges, settings())
+                .unwrap();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let forces = mesh
                 .step_projected_mixed(DT, METHOD, &[], &[face(mu)], &[edge(mu)], settings())
                 .unwrap();
             let [tip, line]: [Vec3; 2] = forces.try_into().unwrap();
+            let mut expected = Vec::new();
+            if mask & 1 != 0 {
+                expected.push(tip);
+            }
+            if mask & 2 != 0 {
+                expected.push(line);
+            }
+            assert_eq!(active, expected);
+            same_state(&automatic, &mesh);
             loaded[0] += usize::from(tip != Vec3::ZERO);
             loaded[1] += usize::from(line != Vec3::ZERO);
             let compare = |column: usize, v: Vec3, tolerance: f64| {
@@ -182,6 +196,154 @@ fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
         assert_eq!(loaded, [28, 20]);
     }
     assert!(rows.next().is_none());
+}
+
+// The probe at node 0 is also an endpoint of the upper edge 0–4.
+// Face 1–2–3 lies below it, and 0–4–5 forms the upper face.
+fn junction(x: f64, y: f64) -> Mesh {
+    let points = [
+        Vec3::Z * RADIUS,
+        Vec3::new(x, y, 0.),
+        Vec3::new(x, 1., 0.),
+        -Vec3::X,
+        Vec3::new(1., 0., RADIUS),
+        Vec3::new(0., -1., RADIUS),
+    ];
+    let mut mesh = Mesh::new(Vec3::ZERO);
+    for p in points {
+        mesh.add_node(p, false).unwrap();
+    }
+    for (id, p) in points.into_iter().enumerate() {
+        let anchor = mesh.add_node(p + Vec3::Z, true).unwrap();
+        mesh.add_bar(id, anchor, 0.25, 16., 400., 1. / 64.).unwrap();
+    }
+    mesh.set_load(0, -Vec3::Z * 8.).unwrap();
+    mesh
+}
+
+#[test]
+fn node_face_owns_the_shared_vertex_to_edge_witness() {
+    for edges in [[[0, 4], [1, 2]], [[2, 1], [4, 0]]] {
+        let mut mesh = junction(0., -1.);
+        assert_eq!(mesh.edge_contacts(&edges, RADIUS, 0.).unwrap().len(), 1);
+        let hits = mesh
+            .mixed_contacts(&[0], &[[1, 2, 3]], &edges, RADIUS, 0.)
+            .unwrap();
+        assert_eq!(hits.faces, [face(0.).pair]);
+        assert!(hits.edges.is_empty());
+        let forces = mesh
+            .step_projected_mixed(
+                DT,
+                METHOD,
+                &[],
+                &[hits.faces[0].into()],
+                &hits.edges,
+                settings(),
+            )
+            .unwrap();
+        // The supporting edge shares its impulse equally between nodes 1 and 2.
+        assert_eq!(forces.len(), 1);
+        assert!((forces[0] - Vec3::Z * (16. / 3.)).norm() < 1e-13);
+        for id in [1, 2] {
+            let node = mesh.node(id).unwrap();
+            assert!((node.velocity * node.mass + forces[0] * (DT / 2.)).norm() < 1e-13);
+        }
+    }
+}
+
+#[test]
+fn reciprocal_vertex_contacts_keep_the_first_face_pair() {
+    let (lower, upper) = ([1, 2, 3], [0, 4, 5]);
+    let edges = [[0, 4], [1, 2]];
+    for (nodes, faces, sign) in [([0, 1], [upper, lower], 1.), ([1, 0], [lower, upper], -1.)] {
+        let mut mesh = junction(0., 0.);
+        let pairs = mesh.node_face_contacts(&nodes, &faces, RADIUS, 0.).unwrap();
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(mesh.edge_contacts(&edges, RADIUS, 0.).unwrap().len(), 1);
+        let hits = mesh
+            .mixed_contacts(&nodes, &faces, &edges, RADIUS, 0.)
+            .unwrap();
+        assert_eq!(hits.faces, [pairs[0]]);
+        assert_eq!(hits.faces[0].node, nodes[0]);
+        assert!(hits.edges.is_empty());
+        let forces = mesh
+            .step_projected_mixed(
+                DT,
+                METHOD,
+                &[],
+                &[hits.faces[0].into()],
+                &hits.edges,
+                settings(),
+            )
+            .unwrap();
+        assert_eq!(forces, [Vec3::Z * (4. * sign)]);
+        for id in [0, 1] {
+            assert_eq!(mesh.node(id).unwrap().velocity, -Vec3::Z * (2. * DT));
+        }
+    }
+}
+
+#[test]
+fn close_interior_witnesses_remain_distinct() {
+    // Shift the lower edge slightly right. The node now projects inside
+    // the face and both segment witnesses lie inside their edges.
+    let mesh = junction(2f64.powi(-30), -1.);
+    let edges = [[0, 4], [1, 2]];
+    let hits = mesh
+        .mixed_contacts(&[0], &[[1, 2, 3]], &edges, RADIUS, 0.5)
+        .unwrap();
+    assert_eq!(hits.faces, [face(0.5).pair]);
+    assert_eq!(
+        hits.edges,
+        [EdgePair {
+            second: [1, 2],
+            ..edge(0.5)
+        }]
+    );
+}
+
+#[test]
+fn mixed_selection_validates_both_lists_and_the_contact_parameters() {
+    let mesh = bars();
+    let before = mesh.clone();
+    let faces = [[1, 2, 3]];
+    let edges = [[0, 4], [5, 6]];
+    let query = |nodes: &[usize], faces: &[[usize; 3]], edges: &[[usize; 2]]| {
+        mesh.mixed_contacts(nodes, faces, edges, RADIUS, 0.)
+    };
+    assert_eq!(
+        query(&[0, 0], &faces, &edges).unwrap_err(),
+        Error::InvalidProjection
+    );
+    assert_eq!(
+        query(&[0], &[[1, 2, 3], [3, 2, 1]], &edges).unwrap_err(),
+        Error::InvalidProjection
+    );
+    assert_eq!(
+        query(&[0], &faces, &[[0, 4], [4, 0]]).unwrap_err(),
+        Error::InvalidProjection
+    );
+    assert_eq!(
+        query(&[0], &faces, &[[0, 14]]).unwrap_err(),
+        Error::InvalidNode
+    );
+    assert_eq!(
+        query(&[0], &[[14, 2, 3]], &edges).unwrap_err(),
+        Error::InvalidNode
+    );
+    for (radius, mu) in [
+        (0., 0.),
+        (f64::NAN, 0.),
+        (RADIUS, -1.),
+        (RADIUS, f64::INFINITY),
+    ] {
+        assert_eq!(
+            mesh.mixed_contacts(&[0], &faces, &edges, radius, mu)
+                .unwrap_err(),
+            Error::InvalidProjection
+        );
+    }
+    same_state(&mesh, &before);
 }
 
 #[test]

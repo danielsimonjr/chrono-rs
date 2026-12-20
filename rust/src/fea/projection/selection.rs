@@ -1,10 +1,27 @@
 //! Sweep node centers through expanded face bounds, then resolve shared features.
-use super::{Error, Mesh, NodeFace, NodeTriangle, Vec3};
+use super::{EdgePair, Error, Mesh, NodeFace, NodeTriangle, Vec3};
 use crate::geometry::Aabb;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn key(i: usize, j: usize) -> [usize; 2] {
     [i.min(j), i.max(j)]
+}
+
+// A vertex uses the same node twice. Canonicalize both endpoints of
+// each edge and the order of the two features, independent of winding.
+pub(super) type Features = BTreeSet<[[usize; 2]; 2]>;
+
+pub(super) fn feature_pair([a, b]: [usize; 2], [c, d]: [usize; 2]) -> [[usize; 2]; 2] {
+    let x = key(a, b);
+    let y = key(c, d);
+    [x.min(y), x.max(y)]
+}
+
+/// Distinct contact pairs selected on one incoming configuration.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MixedContacts {
+    pub faces: Vec<NodeFace>,
+    pub edges: Vec<EdgePair>,
 }
 
 fn canonical(mut face: [usize; 3]) -> [usize; 3] {
@@ -43,6 +60,35 @@ impl Incidence {
 }
 
 impl Mesh {
+    /// Select node-face and edge-edge contacts with a common contact
+    /// distance and friction. A node-face pair owns a repeated boundary
+    /// witness. Reciprocal vertex contacts follow probe order.
+    pub fn mixed_contacts(
+        &self,
+        nodes: &[usize],
+        faces: &[[usize; 3]],
+        edges: &[[usize; 2]],
+        radius: f64,
+        friction: f64,
+    ) -> Result<MixedContacts, Error> {
+        self.mixed_contacts_limited(nodes, faces, edges, radius, friction, usize::MAX)
+    }
+
+    pub(crate) fn mixed_contacts_limited(
+        &self,
+        nodes: &[usize],
+        faces: &[[usize; 3]],
+        edges: &[[usize; 2]],
+        radius: f64,
+        friction: f64,
+        limit: usize,
+    ) -> Result<MixedContacts, Error> {
+        let mut owned = Features::new();
+        let faces = self.select_faces(nodes, faces, radius, friction, limit, Some(&mut owned))?;
+        let edges = self.select_edges(edges, radius, friction, limit - faces.len(), &owned)?;
+        Ok(MixedContacts { faces, edges })
+    }
+
     /// Return touching and overlapping spherical node/face pairs in input
     /// node order, then face order. Recompute before each projected step.
     /// Faces containing the probing node are excluded. A shared edge or
@@ -65,6 +111,24 @@ impl Mesh {
         friction: f64,
         limit: usize,
     ) -> Result<Vec<NodeFace>, Error> {
+        self.select_faces(nodes, faces, radius, friction, limit, None)
+    }
+
+    fn select_faces(
+        &self,
+        nodes: &[usize],
+        faces: &[[usize; 3]],
+        radius: f64,
+        friction: f64,
+        limit: usize,
+        mut owned: Option<&mut Features>,
+    ) -> Result<Vec<NodeFace>, Error> {
+        // At most two reciprocal probes can select the same vertex pair.
+        let candidate_limit = if owned.is_some() {
+            limit.saturating_mul(2)
+        } else {
+            limit
+        };
         if !radius.is_finite() || radius <= 0. || !friction.is_finite() || friction < 0. {
             return Err(Error::InvalidProjection);
         }
@@ -158,20 +222,29 @@ impl Mesh {
                     let (first, count) = votes.entry(feature).or_insert((index, 0));
                     *count += 1;
                     if *count == incidence.required(node, feature) {
-                        selected.push((order, *first));
+                        selected.push((order, *first, Some(feature)));
                     }
                 } else {
-                    selected.push((order, index));
+                    selected.push((order, index, None));
                 }
-                if selected.len() > limit {
+                if selected.len() > candidate_limit {
                     return Err(Error::InvalidProjection);
                 }
             }
         }
         selected.sort_unstable();
+        if let Some(owned) = &mut owned {
+            selected.retain(|&(i, _, feature)| match feature {
+                None => true,
+                Some(edge) => owned.insert(feature_pair([nodes[i]; 2], edge)),
+            });
+            if selected.len() > limit {
+                return Err(Error::InvalidProjection);
+            }
+        }
         Ok(selected
             .into_iter()
-            .map(|(i, j)| NodeFace {
+            .map(|(i, j, _)| NodeFace {
                 node: nodes[i],
                 face: faces[j],
                 radius,
