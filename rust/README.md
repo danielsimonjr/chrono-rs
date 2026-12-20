@@ -2088,7 +2088,19 @@ the result contains the total world force on each first edge. The second
 edge receives the opposite force. Each edge divides its load between
 its endpoints according to the closest point along the segment.
 
-Each pair contributes at most one contact, with zero restitution.
+Each pair contributes at most one contact. Restitution defaults to zero.
+For rebound, pass `{ ...edges, restitution: 0.5, bounceThreshold: 1 / 256 }`
+as an edge record in `stepProjectedEdges` or `stepProjectedMixed`. In Rust
+use `fea::EdgeContact` with `Mesh::step_projected_edge_impacts` or
+`Mesh::step_projected_mixed_impacts`. Convert a selected pair with
+`EdgeContact::from` for the defaults.
+
+Restitution ranges from 0 to 1. The outgoing relative normal speed must
+exceed the threshold (default 0.1 m/s). The solver divides the combined
+radius equally between segments to locate the two surface points. It
+projects these points onto the predicted lines to measure relative speed.
+A collapsed predicted segment rejects an active rebound step.
+
 For parallel overlaps the first eligible point along the first edge
 wins. Zero-length edges, coincident closest points and contacts with
 no movable endpoint carrying weight reject the step. Avoid duplicate

@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Usage: bash fea-edge.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# Usage: bash fea-edge.sh BUILD OUT [--rebound] (FEA-enabled shared Chrono_core)
 # OUT/cpp.csv, no header: mu, step, time, four position/velocity
 # pairs in free node order, contact count, world force on segment 0–1.
+# --rebound gives only the edge contact restitution .5 at minimum bounce speed 1/256.
 set -euo pipefail
+if (( $# > 3 )) || [[ $# == 3 && $3 != --rebound ]]; then
+    echo "Expected BUILD OUT [--rebound]" >&2
+    exit 2
+fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -46,11 +51,11 @@ struct Edges : ChSystem::CustomCollisionCallback {
     std::array<double, 4> weights;
     bool active = false;
 
-    Edges(ChMesh* mesh, const Nodes& nodes, double mu)
+    Edges(ChMesh* mesh, const Nodes& nodes, double mu, bool rebound)
         : material(std::make_shared<ChContactMaterialNSC>()), skin(material, mesh),
           upper(nodes[0], nodes[1], &skin), lower(nodes[2], nodes[3], &skin) {
         material->SetFriction(mu);
-        material->SetRestitution(0.);
+        material->SetRestitution(rebound ? .5f : 0.f);
         bottom.SetContactable(&lower);
         top.SetContactable(&upper);
     }
@@ -95,8 +100,10 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu) {
+void run(double mu, bool rebound) {
     ChSystemNSC sys;
+    if (rebound)
+        sys.SetMinBounceSpeed(1./256.);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
     sys.SetGravitationalAcceleration(VNULL);
@@ -137,7 +144,7 @@ void run(double mu) {
         bars[i] = bar;
     }
     sys.Add(mesh);
-    auto contact = std::make_shared<Edges>(mesh.get(), nodes, mu);
+    auto contact = std::make_shared<Edges>(mesh.get(), nodes, mu, rebound);
     sys.RegisterCustomCollisionCallback(contact);
 
     bool tangential = false, separated = false;
@@ -177,13 +184,13 @@ void run(double mu) {
         throw std::runtime_error("Unexpected friction or release");
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu);
+        run(mu, argc == 2);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/edge.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/edge"
-"$out/edge" > "$out/cpp.csv"
+"$out/edge" "${@:3}" > "$out/cpp.csv"

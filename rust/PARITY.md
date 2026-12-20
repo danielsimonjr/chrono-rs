@@ -2673,6 +2673,26 @@ segments as in `ChContactSegmentXYZ::ComputeUfromP`. Each segment gets
 half the total radius for this projection. Nearly parallel edges retain
 the scaled cross-product calculation.
 
+### Rebound between deforming edges
+
+Run `bash src/tests/rust/fea-edge.sh BUILD OUT --rebound` and
+`bash src/tests/rust/fea-mixed.sh BUILD OUT2 --rebound` against an FEA
+build at `6f3afc1`. Compare the two `cpp.csv` outputs to
+`fea-edge-rebound.csv` and `fea-mixed-rebound.csv` in `rust/tests`.
+The columns match the respective zero-restitution traces. Edge
+restitution is 0.5, face restitution is zero and minimum bounce speed
+is 1/256 m/s. The edge radius is 1/16 m per segment.
+
+For both friction values, the standalone pair carries load on steps
+1, 3 and every third step through 33. In the mixed case, the edge
+carries load on steps 1, 3, 10, 16, 22 and 29 without friction and
+1, 3, 10, 17, 23 and 30 with friction 0.5. The face is active on
+all six of these steps. This checks the incoming surface points and
+the velocity interpolation on both predicted lines. The reference
+uses interior contacts and equal sweep radii.
+Native Rust and Wasm matched all 9,600 C++ motion and force components
+across the two rebound traces in local tests.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

@@ -2,8 +2,8 @@
 use super::geometry::{index, DATA};
 use crate::{
     fea::{
-        ContactSettings, EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace, NodePlane,
-        NodeTriangle, PlaneContact, Projection,
+        ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace,
+        NodePlane, NodeTriangle, PlaneContact, Projection,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -272,6 +272,7 @@ enum ContactKind {
     FaceImpact,
     Edge,
     Mixed(usize),
+    MixedImpacts(usize),
 }
 
 macro_rules! projection_export {
@@ -320,6 +321,7 @@ macro_rules! projection_export {
 // Face impacts append (restitution, bounce threshold) to face records.
 // Edge records are (first A, first B, second A, second B, radius, friction).
 // Mixed input counts face impacts and edge pairs separately, in that order.
+// Mixed impacts also append (restitution, bounce threshold) to each edge.
 // Surfaces append (vx, vy, vz, restitution, bounce threshold) to plane records.
 projection_export!(mesh_step_projected_contacts, Plane);
 projection_export!(mesh_step_projected_surfaces, Surface);
@@ -328,14 +330,24 @@ projection_export!(mesh_step_projected_faces, Face);
 projection_export!(mesh_step_projected_face_impacts, FaceImpact);
 projection_export!(mesh_step_projected_edges, Edge);
 projection_export!(mesh_step_projected_mixed, Mixed, edge_count);
+projection_export!(mesh_step_projected_mixed_impacts, MixedImpacts, edge_count);
 
-fn edge_pair(record: &[f64; 6]) -> Option<EdgePair> {
-    Some(EdgePair {
+fn edge_contact(record: &[f64]) -> Option<EdgeContact> {
+    let pair = EdgePair {
         first: [index(record[0])?, index(record[1])?],
         second: [index(record[2])?, index(record[3])?],
         radius: record[4],
         friction: record[5],
-    })
+    };
+    match &record[6..] {
+        [] => Some(EdgeContact::from(pair)),
+        &[restitution, bounce_threshold] => Some(EdgeContact {
+            pair,
+            restitution,
+            bounce_threshold,
+        }),
+        _ => None,
+    }
 }
 
 fn face_contact(record: &[f64]) -> Option<FaceContact> {
@@ -385,9 +397,10 @@ fn project(
     settings: Projection,
 ) -> i32 {
     // Each link or active contact imposes three scalar constraints.
-    let extra_edges = match kind {
-        ContactKind::Mixed(n) => n,
-        _ => 0,
+    let (extra_edges, edge_width) = match kind {
+        ContactKind::Mixed(n) => (n, 6),
+        ContactKind::MixedImpacts(n) => (n, 8),
+        _ => (0, 6),
     };
     let count = link_count
         .saturating_add(contact_count)
@@ -410,11 +423,11 @@ fn project(
         // Reserve the entire return buffer before the native step commits.
         let width = match kind {
             ContactKind::Plane | ContactKind::Face | ContactKind::Edge => 6,
-            ContactKind::FaceImpact | ContactKind::Mixed(_) => 8,
+            ContactKind::FaceImpact | ContactKind::Mixed(_) | ContactKind::MixedImpacts(_) => 8,
             ContactKind::Surface => 11,
             ContactKind::Triangle => 12,
         };
-        let input_len = 2 * link_count + width * contact_count + 6 * extra_edges;
+        let input_len = 2 * link_count + width * contact_count + edge_width * extra_edges;
         let extra = (3 * count).saturating_sub(input_len);
         if data.len() != input_len || data.try_reserve_exact(extra).is_err() {
             return -1;
@@ -431,7 +444,8 @@ fn project(
             ContactKind::Edge
             | ContactKind::Face
             | ContactKind::FaceImpact
-            | ContactKind::Mixed(_) => {
+            | ContactKind::Mixed(_)
+            | ContactKind::MixedImpacts(_) => {
                 let face_count = if matches!(kind, ContactKind::Edge) {
                     0
                 } else {
@@ -446,16 +460,14 @@ fn project(
                     return -1;
                 };
                 let Some(edges) = edge_data
-                    .as_chunks::<6>()
-                    .0
-                    .iter()
-                    .map(edge_pair)
+                    .chunks_exact(edge_width)
+                    .map(edge_contact)
                     .collect::<Option<Vec<_>>>()
                 else {
                     return -1;
                 };
                 MESH.with_borrow_mut(|mesh| {
-                    mesh.step_projected_mixed(dt, method, &links, &faces, &edges, settings)
+                    mesh.step_projected_mixed_impacts(dt, method, &links, &faces, &edges, settings)
                 })
             }
             ContactKind::Triangle => {

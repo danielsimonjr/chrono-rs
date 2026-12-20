@@ -1,8 +1,9 @@
 //! Simultaneous node/face and edge/edge projection
-//! (src/tests/rust/fea-mixed.sh with and without --materials).
+//! (src/tests/rust/fea-mixed.sh, including --materials and --rebound).
 use chrono_rs::{
     fea::{
-        ContactSettings, EdgePair, Error, ExplicitMethod, FaceContact, Mesh, NodeFace, Projection,
+        ContactSettings, EdgeContact, EdgePair, Error, ExplicitMethod, FaceContact, Mesh, NodeFace,
+        Projection,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -119,17 +120,49 @@ fn reactions(
     ]
 }
 
+enum Replay {
+    Shared,
+    Materials,
+    Rebound,
+}
+
+impl Replay {
+    fn step(&self, mesh: &mut Mesh, faces: &[FaceContact], edges: &[EdgePair]) -> Vec<Vec3> {
+        if matches!(self, Self::Rebound) {
+            let impacts: Vec<_> = edges
+                .iter()
+                .map(|&pair| EdgeContact {
+                    pair,
+                    restitution: 0.5,
+                    bounce_threshold: 1. / 256.,
+                })
+                .collect();
+            mesh.step_projected_mixed_impacts(DT, METHOD, &[], faces, &impacts, settings())
+                .unwrap()
+        } else {
+            mesh.step_projected_mixed(DT, METHOD, &[], faces, edges, settings())
+                .unwrap()
+        }
+    }
+}
+
 #[test]
 fn coupled_projection_matches_chrono_and_conserves_contact_momentum() {
-    replay(include_str!("fea-mixed.csv"), false);
+    replay(include_str!("fea-mixed.csv"), Replay::Shared);
 }
 
 #[test]
 fn distinct_face_and_edge_materials_match_chrono() {
-    replay(include_str!("fea-materials.csv"), true);
+    replay(include_str!("fea-materials.csv"), Replay::Materials);
 }
 
-fn replay(csv: &str, separate: bool) {
+#[test]
+fn mixed_contacts_with_rebounding_edges_match_chrono() {
+    replay(include_str!("fea-mixed-rebound.csv"), Replay::Rebound);
+}
+
+fn replay(csv: &str, mode: Replay) {
+    let separate = matches!(mode, Replay::Materials);
     let mut rows = csv.lines();
     for mu in [0., 0.5] {
         let face_material = material(RADIUS, mu);
@@ -181,14 +214,10 @@ fn replay(csv: &str, separate: bool) {
             assert_eq!(row[45], mask as f64, "friction {mu}, step {index}");
             masks[mask] += 1;
             let faces: Vec<_> = selected.faces.into_iter().map(FaceContact::from).collect();
-            let active = automatic
-                .step_projected_mixed(DT, METHOD, &[], &faces, &selected.edges, settings())
-                .unwrap();
+            let active = mode.step(&mut automatic, &faces, &selected.edges);
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let forces = mesh
-                .step_projected_mixed(DT, METHOD, &[], &[face(mu)], &[line_pair], settings())
-                .unwrap();
+            let forces = mode.step(&mut mesh, &[face(mu)], &[line_pair]);
             let [tip, line]: [Vec3; 2] = forces.try_into().unwrap();
             let mut expected = Vec::new();
             if mask & 1 != 0 {
@@ -201,6 +230,14 @@ fn replay(csv: &str, separate: bool) {
             same_state(&automatic, &mesh);
             loaded[0] += usize::from(tip != Vec3::ZERO);
             loaded[1] += usize::from(line != Vec3::ZERO);
+            if matches!(mode, Replay::Rebound) {
+                let impacts = if mu == 0. {
+                    [1, 3, 10, 16, 22, 29]
+                } else {
+                    [1, 3, 10, 17, 23, 30]
+                };
+                assert_eq!(line != Vec3::ZERO, impacts.contains(&index));
+            }
             let compare = |column: usize, v: Vec3, tolerance: f64| {
                 for (i, component) in [v.x, v.y, v.z].into_iter().enumerate() {
                     let expected = row[column + i];
@@ -232,7 +269,10 @@ fn replay(csv: &str, separate: bool) {
             }
             assert!(total.norm() < 1e-13);
         }
-        if !separate {
+        if matches!(mode, Replay::Rebound) {
+            assert_eq!(masks, [34, 24, 0, 6]);
+            assert_eq!(loaded, [28, 6]);
+        } else if !separate {
             assert_eq!(masks, [31, 8, 4, 21]);
             assert_eq!(loaded, [28, 20]);
         } else if mu == 0. {
@@ -591,6 +631,22 @@ fn invalid_pair_or_post_projection_collapse_rolls_back_every_node() {
     let before = mesh.clone();
     assert_eq!(
         mesh.step_projected_mixed(DT, METHOD, &[], &[face(0.)], &[edge(0.), bad], settings()),
+        Err(Error::InvalidProjection)
+    );
+    same_state(&mesh, &before);
+    let invalid_impact = EdgeContact {
+        restitution: 1.1,
+        ..edge(0.).into()
+    };
+    assert_eq!(
+        mesh.step_projected_mixed_impacts(
+            DT,
+            METHOD,
+            &[],
+            &[face(0.)],
+            &[invalid_impact],
+            settings()
+        ),
         Err(Error::InvalidProjection)
     );
     same_state(&mesh, &before);

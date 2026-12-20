@@ -1375,6 +1375,9 @@ function meshApi(wasm, gravity) {
             }),
         };
     }
+    function hasBounce(contact) {
+        return contact?.restitution !== undefined || contact?.bounceThreshold !== undefined;
+    }
     function writeBounce(records, start, restitution = 0, bounceThreshold = 0.1) {
         check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
         check(Number.isFinite(bounceThreshold) && bounceThreshold >= 0);
@@ -1397,14 +1400,16 @@ function meshApi(wasm, gravity) {
         const linkCount = links.length, contactCount = contacts.length, edgeCount = withEdges ? edges.length : 0;
         const count = linkCount + contactCount + edgeCount;
         check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
-        // The six-field plane and face ABIs remain available on earlier modules.
-        // Never discard a requested surface velocity or bounce setting.
-        const extended = kind === "mixed" || (kind === "planes" || kind === "faces") && contacts.some(p =>
-            p?.restitution !== undefined || p?.bounceThreshold !== undefined ||
-            (kind === "planes" && p?.velocity !== undefined));
+        // Keep the original exports when no optional fields are requested.
+        // Edge-only impacts use the mixed export with zero faces.
+        const edgeImpacts = withEdges && edges.some(hasBounce);
+        const edgeStride = edgeImpacts ? 8 : 6;
+        const mixed = kind === "mixed" || edgeImpacts;
+        const extended = mixed || (kind === "planes" || kind === "faces") && contacts.some(p =>
+            hasBounce(p) || (kind === "planes" && p?.velocity !== undefined));
         let operation = wasm.mesh_step_projected, stride = 0;
-        if (kind === "mixed") {
-            operation = wasm.mesh_step_projected_mixed;
+        if (mixed) {
+            operation = edgeImpacts ? wasm.mesh_step_projected_mixed_impacts : wasm.mesh_step_projected_mixed;
             stride = 8;
         } else if (kind === "faces") {
             operation = extended ? wasm.mesh_step_projected_face_impacts : wasm.mesh_step_projected_faces;
@@ -1420,7 +1425,7 @@ function meshApi(wasm, gravity) {
         }
         check(typeof operation === "function");
         const edgeStart = 2 * linkCount + stride * contactCount;
-        const records = new Float64Array(edgeStart + 6 * edgeCount);
+        const records = new Float64Array(edgeStart + edgeStride * edgeCount);
         for (let i = 0; i < linkCount; i++) records.set(edgeIds(links[i]), 2 * i);
         for (let i = 0; i < contactCount; i++) {
             const contact = contacts[i];
@@ -1458,16 +1463,18 @@ function meshApi(wasm, gravity) {
         for (let i = 0; i < edgeCount; i++) {
             const pair = edges[i];
             check(Object.prototype.toString.call(pair) === "[object Object]");
-            const { first, second, radius, friction, ...extra } = pair;
+            const { first, second, radius, friction, restitution, bounceThreshold, ...extra } = pair;
             check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
             check(Number.isFinite(friction) && friction >= 0);
             const [a, b] = edgeIds(first), [c, d] = edgeIds(second);
             check(a !== c && a !== d && b !== c && b !== d);
-            records.set([a, b, c, d, radius, friction], edgeStart + 6 * i);
+            const start = edgeStart + edgeStride * i;
+            records.set([a, b, c, d, radius, friction], start);
+            if (edgeImpacts) writeBounce(records, start + 6, restitution, bounceThreshold);
         }
         writeVectors(wasm, wasm.mesh_values, records);
         const counts = [linkCount];
-        if (kind !== "links" && kind !== "edges") counts.push(contactCount);
+        if (stride) counts.push(contactCount);
         if (withEdges) counts.push(edgeCount);
         const size = operation(dt, code, ...counts, stabilization, maxRecoverySpeed,
             maxIterations, omega, sharpness, tolerance);
