@@ -557,7 +557,7 @@ fn cleanup_pairs(
     order: &mut Vec<(usize, usize)>,
     cursor: usize,
     callbacks: usize,
-    present: impl Fn((usize, usize)) -> bool,
+    mut present: impl FnMut((usize, usize)) -> bool,
 ) -> usize {
     // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
     // cache on updates. A separated pair retains its slot until the
@@ -589,6 +589,7 @@ fn cleanup_pairs(
 pub(crate) struct TriangleProxies {
     tree: Option<MeshTree>,
     order: Vec<(usize, usize)>,
+    manifolds: Vec<(usize, usize)>,
 }
 
 impl TriangleProxies {
@@ -609,10 +610,12 @@ impl TriangleProxies {
         }
         // On failure leave no partially updated topology for a later call.
         let mut order = std::mem::take(&mut self.order);
+        let mut manifolds = std::mem::take(&mut self.manifolds);
         let tree = self.tree.take().filter(|t| t.leaf_count() <= n);
         let old = tree.as_ref().map_or(0, MeshTree::leaf_count);
         let mut tree = tree.unwrap_or_else(|| {
             order.clear();
+            manifolds.clear();
             MeshTree::empty(n)
         });
         tree.grow(n)?;
@@ -641,15 +644,35 @@ impl TriangleProxies {
                 Some(())
             })?;
         }
+        // The broadphase inserts new pairs before cleanup, but the
+        // dispatcher allocates their manifolds only after cleanup.
+        // releaseManifold fills each hole with the last existing manifold.
+        let mut slots: std::collections::BTreeMap<_, _> = manifolds
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(slot, pair)| (pair, slot))
+            .collect();
         if moved {
             tree.cleanup = cleanup_pairs(&mut order, tree.cleanup, callbacks, |(a, b)| {
-                intersects(tree.nodes[a].bounds, tree.nodes[b].bounds)
+                let present = intersects(tree.nodes[a].bounds, tree.nodes[b].bounds);
+                if !present {
+                    if let Some(slot) = slots.remove(&(a, b)) {
+                        manifolds.swap_remove(slot);
+                        if let Some(&last) = manifolds.get(slot) {
+                            slots.insert(last, slot);
+                        }
+                    }
+                }
+                present
             });
         }
+        manifolds.extend(order.iter().copied().filter(|key| !slots.contains_key(key)));
         tree.optimize(&mut budget)?;
         self.order = order;
+        self.manifolds = manifolds;
         self.tree = Some(tree);
-        Some(&self.order)
+        Some(&self.manifolds)
     }
 }
 
@@ -757,6 +780,22 @@ mod tests {
         assert_eq!(saved.order, initial);
         assert!(proxies.advance(&bounds[..1]).unwrap().is_empty());
         assert!(proxies.advance(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn manifold_release_precedes_dispatch_of_new_pairs() {
+        let mut proxies = TriangleProxies::default();
+        let mut bounds = [interval(0.), interval(0.25), interval(4.), interval(4.25)];
+        assert_eq!(proxies.advance(&bounds).unwrap(), [(0, 1), (2, 3)]);
+        // The first proxy leaves one pair and joins two in a single pass.
+        // Cleanup fills the first pair slot from the new pairs. Only the
+        // surviving old manifold can fill the first dispatcher slot.
+        bounds[0] = interval(4.5);
+        let contacts = proxies.advance(&bounds).unwrap().to_vec();
+        assert_eq!(contacts[0], (2, 3));
+        assert_eq!(proxies.order[1], (2, 3));
+        assert_eq!(contacts[1..], [proxies.order[0], proxies.order[2]]);
+        assert_eq!(proxies.advance(&bounds).unwrap(), contacts);
     }
 
     #[test]
