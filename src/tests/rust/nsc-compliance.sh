@@ -4,11 +4,17 @@
 #   cmake -S . -B build -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF \
 #       -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_ENABLE_MODULE_FEA=OFF
 #   cmake --build build --target Chrono_core
-#   bash nsc-compliance.sh /path/to/chrono-build /path/to/output [/path/to/wasm-runtime]
+#   bash nsc-compliance.sh /path/to/chrono-build /path/to/output [/path/to/wasm-runtime [--scalar]]
 # Actual ChSystemNSC/Bullet constraints, compared to the unpreconditioned
 # BB equations and optionally to packaged Wasm. The settling run includes
 # both ordinary Bullet contacts and exact planar witnesses via a callback.
+# --scalar uses Bullet witnesses for the ordinary cases and adds a sliding
+# trial that reaches the BB iteration limit. The exact callback stays analytical.
 set -euo pipefail
+if (( $# > 4 )) || [[ ${3:-} == --scalar ]] || [[ $# == 4 && ( $4 != --scalar || -z $3 ) ]]; then
+    echo "Usage: bash nsc-compliance.sh BUILD OUT [RUNTIME [--scalar]]" >&2
+    exit 2
+fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
 out=$(realpath "$2")
@@ -159,7 +165,7 @@ void simulate(const Case& c) {
     }
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout<<std::setprecision(17)
         <<"case,step,gap,iterations,relativeResidual,rhs,N,U,V,spin,rollU,rollV,x,y,z,vx,vy,vz,wx,wy,wz,fx,fy,fz,tx,ty,tz,cx,cy,cz\n";
     // Total normal compliance = 1/16384 m/N, static compression = 20/16384 m.
@@ -183,19 +189,20 @@ int main() {
         Case{"low-speed",1,false,d,V(0,0,-.125),VNULL,0,0,.5,a,b},
         Case{"bounce",1,false,d,V(.01,0,-2),w,.5,.125,.5,a,b}
     }) simulate(c);
+    if(argc>1) simulate(Case{"stress",1,false,d,V(.5,-.375,0),VNULL,.5,0,0,b,a});
 }
 CPP
 "${CXX:-$compiler}" -O1 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -std=c++17 \
     -I"$build" -I"$root/src" -isystem "$root/src/chrono_thirdparty" -isystem "$eigen" \
     "$out/compliance.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -pthread -o "$out/compliance"
-"$out/compliance" > "$out/contacts.csv"
+"$out/compliance" "${@:4}" > "$out/contacts.csv"
 
-node --input-type=module - "$out/contacts.csv" "${3:-}" <<'JS' | tee "$out/comparison.csv"
+node --input-type=module - "$out/contacts.csv" "${3:-}" "${4:-}" <<'JS' | tee "$out/comparison.csv"
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const [file,dir]=process.argv.slice(2);
+const [file,dir,option]=process.argv.slice(2);
 const api=dir?await import(pathToFileURL(resolve(dir,'chrono.mjs'))):null;
 const world=api?await api.createSystem(readFileSync(resolve(dir,'chrono_rs.wasm')),[0,0,-10]):null;
 const h=1/512,m=2,R=.5,I=.2,d=20/16384,zero=[0,0,0];
@@ -211,6 +218,7 @@ const scenes={
     'angular-only':{w,resistance:.125,surfaces:hard},
     'low-speed':{v:[0,0,-.125],e:.5},bounce:{v:[.01,0,-2],w,mu:.5,resistance:.125,e:.5}
 };
+if(option==='--scalar') scenes.stress={...scenes.sliding,v:[.5,-.375,0]};
 const add=(a,b)=>a.map((x,i)=>x+b[i]),scale=(a,s)=>a.map(x=>x*s);
 const error=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 const limits={position:1e-9,v:1e-9,w:1e-9,force:1e-6,torque:1e-6,couple:1e-6};
@@ -235,7 +243,7 @@ function descriptor(c,gap,v) {
 }
 // Independently solve one axis-aligned contact using the Schur complement.
 // The two slip components couple to opposite rolling axes through the radius.
-// The single sliding case reaches the coupled Coulomb cone generator.
+// Sliding reaches the coupled Coulomb cone generator.
 // All angular cases remain strictly inside their rolling and spinning limits.
 function analytic(c,prior,terms) {
     const [rhs,n,t,,spin,roll]=terms;
@@ -261,11 +269,13 @@ function analytic(c,prior,terms) {
     const next=add(add(v,[0,0,-10*h]),scale(force,h/m));
     return {position:add(position,scale(next,h)),v:next,w:add(w,scale(torque,h/I)),force,torque,couple};
 }
-function configure(c,state) {
+function configure(c,state,scalar) {
     world.reset([0,0,-10]);
+    if(scalar) world.setMeshContactMode('scalar');
     world.setJointSolver('bb-contact');
     world.setNsc({friction:c.mu,restitution:c.e,recovery:1,maxRecoverySpeed:.6,bounceThreshold:.1});
     const base=world.addBody({fixed:true,box:[4,4,.25],position:[0,0,-.125]});
+    if(scalar) world.setMeshBoxMargin(base,.01);
     const ball=world.addBody({mass:m,position:state.position,radius:R});
     world.setInertia(ball,[I,I,I]);
     world.setVelocity(ball,c.v);
@@ -293,7 +303,8 @@ console.log('case,step,cpp_iterations,cpp_residual,cpp_z,cpp_Fz,wasm_iterations,
 for(const [name,overrides] of Object.entries(scenes)) {
     const c={steps:1,depth:d,surfaces:[a,b],mu:0,e:0,resistance:0,v:zero,w:zero,...overrides};
     let previous={position:[0,0,R-c.depth],v:c.v,w:c.w},wasmPrevious=previous;
-    const ball=world?configure(c,previous):null;
+    const scalar=option==='--scalar' && name!=='exact';
+    const ball=world?configure(c,previous,scalar):null;
     const summary={name,steps:c.steps,cppResidual:0,wasmResidual:0,maxErrors:{}};
     for(let step=1;step<=c.steps;step++) {
         const [key,...row]=rows[cursor++].split(',');
@@ -309,7 +320,7 @@ for(const [name,overrides] of Object.entries(scenes)) {
         const expected=analytic(c,previous,terms);
         for(const field of fields) close(name+' C++ '+field,cpp[field],expected[field],limits[field]);
         previous=cpp;
-        assert(it>0&&it<=300&&res<=1e-11,name+' C++ convergence '+res);
+        assert(name==='stress'?it===300&&res>1e-11:it>0&&it<=300&&res<=1e-11,name+' C++ convergence '+res);
         summary.cppResidual=Math.max(summary.cppResidual,res);
         const record=[name,step,it,res,cpp.position[2],cpp.force[2]];
         if(world) {
@@ -318,14 +329,19 @@ for(const [name,overrides] of Object.entries(scenes)) {
             wasmPrevious=wasm;
             record.push(wasm.iterations,wasm.relativeResidual,wasm.position[2],wasm.force[2]);
             summary.wasmResidual=Math.max(summary.wasmResidual,wasm.relativeResidual);
-            assert(wasm.converged&&wasm.relativeResidual<=1e-11,name+' Wasm convergence '+wasm.relativeResidual);
+            assert.equal(wasm.converged,res<=1e-11,name);
+            if(scalar) {
+                assert.equal(wasm.iterations,it,name);
+                assert.equal(wasm.gap,gap,name);
+                assert(Math.abs(wasm.relativeResidual-res)<1e-14,name);
+            }
             // Only Bullet's evolving, single-precision gap in the settling
             // trajectory needs extra tolerance. Both laws are also verified
             // at every step using their respective measured penetrations.
             const rounded={position:1e-7,v:2e-6,force:.002};
             for(const field of fields) {
                 close(name+' Wasm '+field,wasm[field],reference[field],limits[field]);
-                const tolerance=(name==='settle'?rounded[field]:undefined)??limits[field];
+                const tolerance=scalar?1e-12:((name==='settle'?rounded[field]:undefined)??limits[field]);
                 const delta=close(name+' '+field,wasm[field],cpp[field],tolerance);
                 summary.maxErrors[field]=Math.max(summary.maxErrors[field]??0,delta);
                 record.push(delta);

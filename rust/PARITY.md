@@ -1006,7 +1006,27 @@ The 252 trials include 84 rebounds, 120 uncapped corrections, 36 capped correcti
 
 Run `bash src/tests/rust/nsc-compliance.sh build out/compliance dist-runtime`. This compares 410 steps across 12 cases, including settlement, sliding, angular compliance, rigid normal contact and bounce. The reference checks the actual C++ constraint coefficients. In both implementations a 20 N load compressed a surface pair with combined compliance 1/16384 m/N by 1.220703125 mm. The native `compliance.rs` regression also compares 500 steps of both solvers with an independent implicit spring and damper calculation.
 
-With unmodified Bullet witnesses, peak settlement differences were below 1.23 × 10⁻⁸ m and 0.000814 N. With a diagnostic callback supplying precise sphere contact points the differences fell below 1.68 × 10⁻¹⁶ m and 1.11 × 10⁻¹¹ N. Both implementations converged in the reference cases. The sliding case required two iterations in C++ and five in Wasm. A separate sliding trial at velocity (0.5, −0.375, 0) m/s narrowly exceeded the C++ relative tolerance after 300 iterations despite close force agreement.
+With automatic detection, peak settlement differences against Bullet
+were below 1.22 × 10⁻⁸ m and 0.000813 N. Supplying analytical sphere
+contact points to C++ reduced these to 1.12 × 10⁻¹⁶ m and 1.30 × 10⁻¹¹ N.
+All 410 steps converged, including sliding in two iterations.
+
+For scalar replay, set the box margin to 0.01 m in single precision
+and keep both envelopes at zero. Chrono multiplies the measured gap by
+the reciprocal of the step plus damping. Direct division changed the
+settling force at step 17. Native Rust and Wasm now match all 211 Bullet
+steps exactly for gap, position, velocity, spin, force, torque and
+iteration count. The fixture excludes the 200 analytical callback steps.
+It includes one additional sliding trial at (0.5, −0.375, 0) m/s.
+All three solvers return the same best iterate after 300 iterations
+with relative residual 1.09914 × 10⁻¹¹, above the 10⁻¹¹ tolerance.
+
+```sh
+bash src/tests/rust/nsc-compliance.sh build out/compliance-scalar dist-runtime --scalar
+awk -F, '$1!="exact"' out/compliance-scalar/contacts.csv | cmp - rust/tests/scalar-compliance.csv
+cargo test --locked --test scalar_compliance
+node rust/tests/scalar_compliance.mjs dist-runtime/chrono_rs.wasm
+```
 
 ### NSC cohesion
 
