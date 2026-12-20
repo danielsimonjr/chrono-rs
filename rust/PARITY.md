@@ -2286,8 +2286,23 @@ a scalar row updates the velocity immediately. A friction triple shares
 one incoming velocity, projects its three multipliers together and then
 applies their changes. The angular resistance triple sees the velocity
 after the force impulse. Its projection can revise the stored normal
-without revising the preceding velocity increment. A dedicated rigid
-world mode with these exact update rules still needs trajectory tests.
+without revising the preceding velocity increment.
+
+### Sequential projected SOR in a spinning mesh stack
+
+Run `bash src/tests/rust/pjacobi-stack.sh BUILD OUT --psor` against
+Chrono_core at `0514dda`. Compare `OUT/cpp.csv` with `rust/tests/psor-stack.csv`.
+Repeat with `--psor-custom` for `psor-stack-custom.csv`. Two oppositely
+spinning triangles strike a fixed swept triangle and each other in zero
+gravity. Native Rust and Wasm compare both moving poses and velocities,
+all three bodies' forces and torques, contact counts and solver statistics
+over 64 steps of 1/256 s. Checkpoints replay the impact and separation.
+
+Both runs have six contacts at step 22. Defaults take all 50 sweeps.
+With omega 0.875, sharpness 0.75, tolerance 0.01 and a 20-sweep limit,
+impact takes 11 sweeps and all other steps take one. Step 23 has three
+unloaded contacts under defaults and one with custom settings. Mixed
+friction and angular resistance still need rigid PSOR trajectory coverage.
 
 ### Projected Jacobi for scalar rows
 

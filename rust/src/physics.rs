@@ -15,7 +15,7 @@ use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
 use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
-use crate::solver::{Apgd, PJacobi};
+use crate::solver::{Apgd, ChronoPsor, PJacobi};
 use crate::tsda::ForceLaw;
 pub use contact::{ContactLoad, Hit, MeshContactMode};
 
@@ -555,7 +555,10 @@ pub struct ApgdSolveStats {
     pub converged: bool,
 }
 
-/// Final sweep diagnostics for the projected Jacobi solver.
+/// Final sweep diagnostics for sequential Chrono PSOR.
+pub type ChronoPsorSolveStats = JacobiSolveStats;
+
+/// Final sweep diagnostics for projected Jacobi and sequential Chrono PSOR.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JacobiSolveStats {
     pub iterations: usize,
@@ -567,6 +570,7 @@ pub struct JacobiSolveStats {
 pub(crate) enum SolveStats {
     Bb(ContactSolveStats),
     Jacobi(JacobiSolveStats),
+    ChronoPsor(ChronoPsorSolveStats),
     Apgd(ApgdSolveStats),
 }
 
@@ -705,6 +709,20 @@ impl System {
 
     pub fn apgd_settings(&self) -> Apgd {
         self.solver_settings.apgd
+    }
+
+    /// Configure sequential Chrono PSOR independently of solver selection.
+    /// Rigid steps start cold and accept 1 through 100,000 sweeps.
+    pub fn set_chrono_psor_settings(&mut self, settings: ChronoPsor) -> bool {
+        if !settings.valid() || settings.max_iterations > 100_000 || settings.warm_start {
+            return false;
+        }
+        self.solver_settings.chrono_psor = settings;
+        true
+    }
+
+    pub fn chrono_psor_settings(&self) -> ChronoPsor {
+        self.solver_settings.chrono_psor
     }
 
     /// Configure projected Jacobi independently of the selected joint solver.
@@ -1054,6 +1072,15 @@ impl System {
         }
     }
 
+    /// Sequential Chrono PSOR diagnostics for the last successful step.
+    /// NSC free flight reports empty sweeps. Restoring clears diagnostics.
+    pub fn chrono_psor_solve_stats(&self) -> Option<ChronoPsorSolveStats> {
+        match self.contact_stats {
+            Some(SolveStats::ChronoPsor(stats)) => Some(stats),
+            _ => None,
+        }
+    }
+
     /// Jacobi diagnostics for the last successful constraint solve.
     /// NSC free flight reports empty sweeps. Restoring clears diagnostics.
     pub fn jacobi_solve_stats(&self) -> Option<JacobiSolveStats> {
@@ -1324,7 +1351,7 @@ impl System {
                 }
             }
             // Reproduce the empty solve without round-tripping velocities.
-            // Jacobi stops on strict violation < tolerance, so a zero
+            // Jacobi and Chrono PSOR stop on strict violation < tolerance, so a zero
             // violation still exhausts the budget at zero tolerance.
             let stats = match self.joint_solver {
                 crate::joints::Solver::BarzilaiBorweinContact if coupled => {
@@ -1339,6 +1366,13 @@ impl System {
                     residual: 0.,
                     converged: true,
                 })),
+                crate::joints::Solver::ChronoPsor if coupled => {
+                    Some(SolveStats::ChronoPsor(ChronoPsorSolveStats {
+                        iterations: self.solver_settings.chrono_psor.empty_iterations(),
+                        max_violation: 0.,
+                        max_delta: 0.,
+                    }))
+                }
                 crate::joints::Solver::PJacobi if coupled => {
                     Some(SolveStats::Jacobi(JacobiSolveStats {
                         iterations: self.solver_settings.jacobi.empty_iterations(),

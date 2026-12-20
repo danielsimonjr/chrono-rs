@@ -7,17 +7,34 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = 1 / 256;
 
-async function run(solver, custom) {
-    const file = `./${solver}-stack${custom ? "-custom" : ""}.csv`;
-    const settings = custom ?? { maxIterations: 50, tolerance: 0 };
-    const world = await createSystem(module, [0, 0, 0]);
+const defaults = { maxIterations: 50, tolerance: 0 };
+const jacobiDefaults = { ...defaults, omega: 0.2, sharpness: 1 };
+const psorDefaults = { ...defaults, omega: 1, sharpness: 1 };
+
+// Each impact entry counts [top-middle, middle-floor] contacts from step 22.
+async function run(solver, impacts, custom) {
+    const psor = solver === "chrono-psor";
     const apgd = solver === "apgd";
-    const diagnostics = system => apgd ? system.apgdSolveStats() : system.jacobiSolveStats();
-    const checkSettings = system => {
-        assert.deepEqual(system.apgdSettings(), settings);
-        assert.deepEqual(system.jacobiSettings(), { maxIterations: 50, tolerance: 0, omega: 0.2, sharpness: 1 });
+    const file = `./${psor ? "psor" : solver}-stack${custom ? "-custom" : ""}.csv`;
+    const world = await createSystem(module, [0, 0, 0]);
+    const diagnostics = system => {
+        const all = {
+            "chrono-psor": system.chronoPsorSolveStats(),
+            pjacobi: system.jacobiSolveStats(),
+            apgd: system.apgdSolveStats(),
+        };
+        for (const [name, stats] of Object.entries(all)) {
+            if (name !== solver) assert.equal(stats, null);
+        }
+        return all[solver];
     };
-    if (custom) world.setApgdSettings(settings);
+    const checkSettings = system => {
+        assert.deepEqual(system.apgdSettings(), apgd && custom ? custom : defaults);
+        assert.deepEqual(system.chronoPsorSettings(), psor && custom ? custom : psorDefaults);
+        assert.deepEqual(system.jacobiSettings(), jacobiDefaults);
+    };
+    if (custom && apgd) world.setApgdSettings(custom);
+    if (custom && psor) world.setChronoPsorSettings(custom);
     world.setJointSolver(solver);
     checkSettings(world);
     world.setMeshContactMode("scalar");
@@ -40,7 +57,7 @@ async function run(solver, custom) {
     const lines = csv.trim().split("\n").slice(1);
     assert.equal(lines.length, 64);
     assert.equal(diagnostics(world), null);
-    const lowerContacts = custom ? [3, 3, 3, 3, 3] : [3, apgd ? 3 : 2];
+    const { tolerance, maxIterations } = custom ?? defaults;
     let replay;
     for (const [step, line] of lines.entries()) {
         const row = line.split(",").map(Number);
@@ -59,10 +76,7 @@ async function run(solver, custom) {
         const before = movers.map(id => world.state(id));
         const hits = world.contacts();
         assert.equal(hits.length, row[1]);
-        // APGD makes a second upper interface impact. With early stopping,
-        // the custom run still has both interfaces active at that point.
-        const upperCount = step === 22 || (apgd && step === 24) ? 3 : 0;
-        const lowerCount = lowerContacts[step - 22] ?? 0;
+        const [upperCount, lowerCount] = impacts[step - 22] ?? [0, 0];
         assert.deepEqual(hits.map(({ a, b }) => [a, b]), [
             ...Array(upperCount).fill([top, middle]),
             ...Array(lowerCount).fill([middle, floor]),
@@ -73,15 +87,21 @@ async function run(solver, custom) {
         assert.equal(stats.iterations, row[2]);
         assert.equal(world.contactSolveStats(), null);
         if (apgd) {
-            assert.equal(world.jacobiSolveStats(), null);
-            assert.equal(stats.converged, !hits.length || row[3] < settings.tolerance);
-            assert.equal(stats.converged, stats.iterations < settings.maxIterations);
+            assert.equal(stats.converged, !hits.length || row[3] < tolerance);
+            assert.equal(stats.converged, stats.iterations < maxIterations);
             if (!hits.length) assert.deepEqual(stats, { iterations: 0, residual: 0, converged: true });
+        } else if (!hits.length) {
+            assert.deepEqual(stats, { iterations: tolerance > 0 ? 1 : maxIterations, maxViolation: 0, maxDelta: 0 });
+        } else if (tolerance === 0) {
+            assert.equal(stats.iterations, maxIterations);
         } else {
-            assert.equal(world.apgdSolveStats(), null);
-            assert.equal(stats.iterations, 50);
+            assert.ok(stats.iterations < maxIterations && stats.maxViolation < tolerance);
         }
         const loads = ids.map(id => world.contactLoad(id));
+        if (psor && step !== 22) {
+            // The surviving floor contacts at step 23 are already separating.
+            for (const { force, torque } of loads) assert.ok([...force, ...torque].every(x => x === 0));
+        }
         if (replay) {
             replay.step(dt);
             assert.deepEqual(diagnostics(replay), stats);
@@ -112,6 +132,8 @@ async function run(solver, custom) {
     }
 }
 
-await run("pjacobi");
-await run("apgd");
-await run("apgd", { maxIterations: 20, tolerance: 1.5 });
+await run("pjacobi", [[3, 3], [0, 2]]);
+await run("apgd", [[3, 3], [0, 3], [3, 0]]);
+await run("apgd", [[3, 3], [0, 3], [3, 3], [0, 3], [0, 3]], { maxIterations: 20, tolerance: 1.5 });
+await run("chrono-psor", [[3, 3], [0, 3]]);
+await run("chrono-psor", [[3, 3], [0, 1]], { maxIterations: 20, tolerance: 0.01, omega: 0.875, sharpness: 0.75 });

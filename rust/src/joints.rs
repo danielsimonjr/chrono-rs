@@ -278,6 +278,8 @@ pub enum Solver {
     BarzilaiBorweinContact,
     /// Simultaneous sweeps for scalar and NSC contact rows using the world’s Jacobi settings.
     PJacobi,
+    /// Sequential ChSolverPSOR updates for joint and NSC contact rows.
+    ChronoPsor,
     /// Sequential accelerated projected gradient descent for joint and NSC rows.
     Apgd,
 }
@@ -285,6 +287,7 @@ pub enum Solver {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SolverSettings {
     pub jacobi: crate::solver::PJacobi,
+    pub chrono_psor: crate::solver::ChronoPsor,
     pub apgd: crate::solver::Apgd,
 }
 
@@ -292,7 +295,7 @@ impl Solver {
     pub(crate) fn coupled_contacts(self) -> bool {
         matches!(
             self,
-            Self::BarzilaiBorweinContact | Self::PJacobi | Self::Apgd
+            Self::BarzilaiBorweinContact | Self::PJacobi | Self::ChronoPsor | Self::Apgd
         )
     }
 }
@@ -639,17 +642,36 @@ pub(crate) fn project(
             converged: result.converged,
         };
         (result.velocity, Some(SolveStats::Apgd(stats)))
-    } else if solver == Solver::PJacobi {
-        let result = settings
-            .jacobi
-            .solve_resistance(&inv, &free, &mut constraints, contact_start, &friction)
-            .map_err(|_| ())?;
+    } else if matches!(solver, Solver::PJacobi | Solver::ChronoPsor) {
+        let result = if solver == Solver::ChronoPsor {
+            settings.chrono_psor.solve_resistance(
+                &inv,
+                &free,
+                &mut constraints,
+                contact_start,
+                &friction,
+            )
+        } else {
+            settings.jacobi.solve_resistance(
+                &inv,
+                &free,
+                &mut constraints,
+                contact_start,
+                &friction,
+            )
+        }
+        .map_err(|_| ())?;
         let stats = JacobiSolveStats {
             iterations: result.iterations,
             max_violation: result.max_violation,
             max_delta: result.max_delta,
         };
-        (result.velocity, Some(SolveStats::Jacobi(stats)))
+        let diagnostics = if solver == Solver::ChronoPsor {
+            SolveStats::ChronoPsor(stats)
+        } else {
+            SolveStats::Jacobi(stats)
+        };
+        (result.velocity, Some(diagnostics))
     } else {
         let solution = if coupled {
             Bb {

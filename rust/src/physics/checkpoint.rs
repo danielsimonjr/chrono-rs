@@ -19,7 +19,7 @@ use crate::{
     links::Link,
     loads::{BodyLoad, Bushing},
     math::{Frame, Vec3},
-    solver::{Apgd, PJacobi},
+    solver::{Apgd, ProjectedSweep},
     surface::TriangleMesh,
     terrain::Terrain,
     tsda::{ForceLaw, Response},
@@ -67,6 +67,39 @@ const MESH_BINDING_TAG: [u8; 4] = *b"MB01";
 const DIRECT_PAIR_TAG: [u8; 4] = *b"PD01";
 const APGD_TAG: [u8; 4] = *b"AP01";
 const PJACOBI_TAG: [u8; 4] = *b"PJ01";
+const CHRONO_PSOR_TAG: [u8; 4] = *b"PS01";
+
+fn write_sweep<const SEQUENTIAL: bool>(
+    w: &mut Writer,
+    tag: [u8; 4],
+    settings: ProjectedSweep<SEQUENTIAL>,
+) -> Option<()> {
+    if settings != ProjectedSweep::default() {
+        // Rigid steps always start cold. There are no seed multipliers to save.
+        if settings.warm_start {
+            return None;
+        }
+        for byte in tag {
+            w.u8(byte)?;
+        }
+        w.usize(settings.max_iterations)?;
+        w.f64(settings.tolerance)?;
+        w.f64(settings.omega)?;
+        w.f64(settings.sharpness)?;
+    }
+    Some(())
+}
+
+fn read_sweep<const SEQUENTIAL: bool>(r: &mut Reader<'_>) -> Option<ProjectedSweep<SEQUENTIAL>> {
+    let settings = ProjectedSweep {
+        max_iterations: r.usize()?,
+        tolerance: r.f64()?,
+        omega: r.f64()?,
+        sharpness: r.f64()?,
+        warm_start: false,
+    };
+    (settings != ProjectedSweep::default()).then_some(settings)
+}
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -1534,6 +1567,7 @@ impl System {
             Solver::BarzilaiBorweinContact => 2,
             Solver::PJacobi => 3,
             Solver::Apgd => 4,
+            Solver::ChronoPsor => 5,
         })?;
         w.usize(self.bodies.len())?;
         for body in &self.bodies {
@@ -1838,20 +1872,7 @@ impl System {
         write_mesh_order(&mut w, self)?;
         write_mesh_tree(&mut w, self)?;
         write_direct_history(&mut w, self)?;
-        let jacobi = self.jacobi_settings();
-        if jacobi != PJacobi::default() {
-            // Rigid steps always start cold. There are no seed multipliers to save.
-            if jacobi.warm_start {
-                return None;
-            }
-            for byte in PJACOBI_TAG {
-                w.u8(byte)?;
-            }
-            w.usize(jacobi.max_iterations)?;
-            w.f64(jacobi.tolerance)?;
-            w.f64(jacobi.omega)?;
-            w.f64(jacobi.sharpness)?;
-        }
+        write_sweep(&mut w, PJACOBI_TAG, self.jacobi_settings())?;
         let apgd = self.apgd_settings();
         if apgd != Apgd::default() {
             for byte in APGD_TAG {
@@ -1860,6 +1881,7 @@ impl System {
             w.usize(apgd.max_iterations)?;
             w.f64(apgd.tolerance)?;
         }
+        write_sweep(&mut w, CHRONO_PSOR_TAG, self.chrono_psor_settings())?;
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1889,6 +1911,7 @@ impl System {
             2 => Solver::BarzilaiBorweinContact,
             3 => Solver::PJacobi,
             4 => Solver::Apgd,
+            5 => Solver::ChronoPsor,
             _ => return None,
         };
 
@@ -1967,6 +1990,7 @@ impl System {
             DIRECT_PAIR_TAG,
             PJACOBI_TAG,
             APGD_TAG,
+            CHRONO_PSOR_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -2265,14 +2289,12 @@ impl System {
                     }
                 }
                 PJACOBI_TAG => {
-                    let jacobi = PJacobi {
-                        max_iterations: r.usize()?,
-                        tolerance: r.f64()?,
-                        omega: r.f64()?,
-                        sharpness: r.f64()?,
-                        warm_start: false,
-                    };
-                    if jacobi == PJacobi::default() || !system.set_jacobi_settings(jacobi) {
+                    if !system.set_jacobi_settings(read_sweep(&mut r)?) {
+                        return None;
+                    }
+                }
+                CHRONO_PSOR_TAG => {
+                    if !system.set_chrono_psor_settings(read_sweep(&mut r)?) {
                         return None;
                     }
                 }
@@ -2301,6 +2323,7 @@ impl System {
 mod tests {
     use super::*;
     use crate::drive::Drive;
+    use crate::solver::{ChronoPsor, PJacobi};
 
     fn mechanism() -> System {
         let mut system = System::new(-Vec3::Y * 9.81);
@@ -2428,15 +2451,18 @@ mod tests {
             (2, Solver::BarzilaiBorweinContact),
             (3, Solver::PJacobi),
             (4, Solver::Apgd),
+            (5, Solver::ChronoPsor),
         ] {
             let bytes = archive(tag);
             let restored = System::from_checkpoint(&bytes).unwrap();
             assert_eq!(restored.joint_solver, solver);
             assert_eq!(restored.jacobi_settings(), PJacobi::default());
+            assert_eq!(restored.chrono_psor_settings(), ChronoPsor::default());
+            assert!(restored.chrono_psor_solve_stats().is_none());
             assert!(restored.apgd_solve_stats().is_none());
             assert_eq!(restored.checkpoint().unwrap(), bytes);
         }
-        for tag in [5, u8::MAX] {
+        for tag in [6, u8::MAX] {
             assert!(System::from_checkpoint(&archive(tag)).is_none());
         }
     }
@@ -2466,6 +2492,55 @@ mod tests {
             assert_eq!(restored.jacobi_settings(), custom);
             assert_eq!(restored.checkpoint().unwrap(), bytes);
             assert!(restored.set_jacobi_settings(PJacobi::default()));
+            assert_eq!(restored.checkpoint().unwrap(), legacy);
+        }
+    }
+
+    #[test]
+    fn chrono_psor_settings_are_independent_of_active_solver_and_other_sweeps() {
+        let custom = ChronoPsor {
+            max_iterations: 17,
+            tolerance: 1e-8,
+            omega: 1.25,
+            sharpness: 0.75,
+            warm_start: false,
+        };
+        for solver in [
+            Solver::ChronoPsor,
+            Solver::Psor,
+            Solver::PJacobi,
+            Solver::Apgd,
+        ] {
+            let mut world = System::new(Vec3::ZERO);
+            world.joint_solver = solver;
+            let jacobi = PJacobi {
+                omega: 1.,
+                ..PJacobi::default()
+            };
+            let apgd = Apgd {
+                max_iterations: 7,
+                ..Apgd::default()
+            };
+            assert!(world.set_jacobi_settings(jacobi));
+            assert!(world.set_apgd_settings(apgd));
+            let legacy = world.checkpoint().unwrap();
+            assert!(world.set_chrono_psor_settings(custom));
+            let bytes = world.checkpoint().unwrap();
+            let at = legacy.len() - 4;
+            assert_eq!(&bytes[..at], &legacy[..at]);
+            assert_eq!(&bytes[at..at + 4], b"PS01");
+            assert_eq!(bytes.len(), legacy.len() + 32);
+            let mut restored = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.joint_solver, solver);
+            assert_eq!(restored.jacobi_settings(), jacobi);
+            assert_eq!(restored.apgd_settings(), apgd);
+            assert_eq!(restored.chrono_psor_settings(), custom);
+            assert!(!restored.set_chrono_psor_settings(ChronoPsor {
+                warm_start: true,
+                ..custom
+            }));
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            assert!(restored.set_chrono_psor_settings(ChronoPsor::default()));
             assert_eq!(restored.checkpoint().unwrap(), legacy);
         }
     }
@@ -2530,14 +2605,6 @@ mod tests {
 
     #[test]
     fn rejects_invalid_or_redundant_projected_solver_sections() {
-        let record = |iterations: u32, tolerance: f64, omega: f64, sharpness: f64| {
-            let mut bytes = PJACOBI_TAG.to_vec();
-            bytes.extend(iterations.to_le_bytes());
-            for x in [tolerance, omega, sharpness] {
-                bytes.extend(x.to_le_bytes());
-            }
-            bytes
-        };
         let read = |tail: &[u8]| {
             let mut w = legacy_bodies(0);
             for &byte in tail {
@@ -2556,11 +2623,6 @@ mod tests {
         for end in 1..active.len() {
             assert!(read(&active[..end]).is_none());
         }
-        let valid = record(1, 0., 0.5, 1.);
-        assert!(read(&valid).is_some());
-        for end in 1..valid.len() {
-            assert!(read(&valid[..end]).is_none());
-        }
         for invalid in [
             apgd(50, 0.),
             apgd(0, 0.),
@@ -2568,21 +2630,44 @@ mod tests {
             apgd(1, -1.),
             apgd(1, f64::NAN),
             active.repeat(2),
-            [active.as_slice(), valid.as_slice()].concat(),
-            record(50, 0., 0.2, 1.), // Redundant defaults.
-            record(0, 0., 0.5, 1.),
-            record(100_001, 0., 0.5, 1.),
-            record(1, -1., 0.5, 1.),
-            record(1, f64::NAN, 0.5, 1.),
-            record(1, 0., 0., 1.),
-            record(1, 0., 2., 1.),
-            record(1, 0., 0.5, 0.),
-            record(1, 0., 0.5, 1.01),
-            valid.repeat(2),
-            [valid.as_slice(), b"MC01\x01"].concat(),
-            [valid.as_slice(), &[1]].concat(), // No warm-start flag.
         ] {
             assert!(read(&invalid).is_none());
+        }
+        for (tag, default_omega) in [(PJACOBI_TAG, 0.2), (CHRONO_PSOR_TAG, 1.)] {
+            let record = |iterations: u32, tolerance: f64, omega: f64, sharpness: f64| {
+                let mut bytes = tag.to_vec();
+                bytes.extend(iterations.to_le_bytes());
+                for x in [tolerance, omega, sharpness] {
+                    bytes.extend(x.to_le_bytes());
+                }
+                bytes
+            };
+            let valid = record(1, 0., 0.5, 1.);
+            assert!(read(&valid).is_some());
+            for end in 1..valid.len() {
+                assert!(read(&valid[..end]).is_none());
+            }
+            for invalid in [
+                if tag == PJACOBI_TAG {
+                    [active.as_slice(), valid.as_slice()].concat()
+                } else {
+                    [valid.as_slice(), active.as_slice()].concat()
+                },
+                record(50, 0., default_omega, 1.), // Redundant defaults.
+                record(0, 0., 0.5, 1.),
+                record(100_001, 0., 0.5, 1.),
+                record(1, -1., 0.5, 1.),
+                record(1, f64::NAN, 0.5, 1.),
+                record(1, 0., 0., 1.),
+                record(1, 0., 2., 1.),
+                record(1, 0., 0.5, 0.),
+                record(1, 0., 0.5, 1.01),
+                valid.repeat(2),
+                [valid.as_slice(), b"MC01\x01"].concat(),
+                [valid.as_slice(), &[1]].concat(), // No warm-start flag.
+            ] {
+                assert!(read(&invalid).is_none());
+            }
         }
     }
 

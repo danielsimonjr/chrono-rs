@@ -1027,16 +1027,26 @@ fn write_solver_values<const N: usize>(values: [f64; N]) -> usize {
     })
 }
 
-/// Return the persistent settings even when another solver is active.
-#[no_mangle]
-pub extern "C" fn jacobi_settings() -> usize {
-    let settings = WORLD.with_borrow(|world| world.jacobi_settings());
+fn write_sweep_settings<const SEQUENTIAL: bool>(
+    settings: crate::solver::ProjectedSweep<SEQUENTIAL>,
+) -> usize {
     write_solver_values([
         settings.max_iterations as f64,
         settings.omega,
         settings.sharpness,
         settings.tolerance,
     ])
+}
+
+/// Return the persistent settings even when another solver is active.
+#[no_mangle]
+pub extern "C" fn jacobi_settings() -> usize {
+    write_sweep_settings(WORLD.with_borrow(|world| world.jacobi_settings()))
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_psor_settings() -> usize {
+    write_sweep_settings(WORLD.with_borrow(|world| world.chrono_psor_settings()))
 }
 
 #[no_mangle]
@@ -1060,19 +1070,26 @@ pub extern "C" fn apgd_solve_stats() -> usize {
     })
 }
 
+fn write_sweep_stats(stats: Option<crate::physics::JacobiSolveStats>) -> usize {
+    let Some(stats) = stats else {
+        return 0;
+    };
+    write_solver_values([
+        stats.iterations as f64,
+        stats.max_violation,
+        stats.max_delta,
+    ])
+}
+
 /// Projected Jacobi diagnostics from the last successful step, or zero fields.
 #[no_mangle]
 pub extern "C" fn jacobi_solve_stats() -> usize {
-    WORLD.with_borrow(|world| {
-        let Some(stats) = world.jacobi_solve_stats() else {
-            return 0;
-        };
-        write_solver_values([
-            stats.iterations as f64,
-            stats.max_violation,
-            stats.max_delta,
-        ])
-    })
+    write_sweep_stats(WORLD.with_borrow(|world| world.jacobi_solve_stats()))
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_psor_solve_stats() -> usize {
+    write_sweep_stats(WORLD.with_borrow(|world| world.chrono_psor_solve_stats()))
 }
 
 /// Return the iteration count, relative residual and convergence flag, or zero fields.

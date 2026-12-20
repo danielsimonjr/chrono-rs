@@ -444,6 +444,21 @@ pub extern "C" fn set_apgd_settings(max_iterations: usize, tolerance: f64) -> bo
     })
 }
 
+fn sweep_settings<const SEQUENTIAL: bool>(
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> crate::solver::ProjectedSweep<SEQUENTIAL> {
+    crate::solver::ProjectedSweep {
+        max_iterations,
+        omega,
+        sharpness,
+        tolerance,
+        warm_start: false,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn set_jacobi_settings(
     max_iterations: usize,
@@ -451,15 +466,24 @@ pub extern "C" fn set_jacobi_settings(
     sharpness: f64,
     tolerance: f64,
 ) -> bool {
-    WORLD.with_borrow_mut(|world| {
-        world.set_jacobi_settings(crate::solver::PJacobi {
-            max_iterations,
-            omega,
-            sharpness,
-            tolerance,
-            warm_start: false,
-        })
-    })
+    let settings = sweep_settings(max_iterations, omega, sharpness, tolerance);
+    WORLD.with_borrow_mut(|world| world.set_jacobi_settings(settings))
+}
+
+#[no_mangle]
+pub extern "C" fn set_chrono_psor_settings(
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> bool {
+    let settings = sweep_settings(max_iterations, omega, sharpness, tolerance);
+    WORLD.with_borrow_mut(|world| world.set_chrono_psor_settings(settings))
+}
+
+#[no_mangle]
+pub extern "C" fn set_chrono_psor_solver() {
+    WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::ChronoPsor);
 }
 
 #[no_mangle]
