@@ -4,12 +4,14 @@ use chrono_rs::{
     geometry::CollisionMesh,
     joints::Solver,
     math::Vec3,
-    physics::{Body, ContactResistance, MeshContactMode, Nsc, System},
+    physics::{Body, ContactLoad, ContactResistance, Hit, MeshContactMode, Nsc, System},
     solver::PJacobi,
     surface::TriangleMesh,
 };
 
 const DT: f64 = 1. / 512.;
+const MASS: f64 = 2.;
+const INERTIA: f64 = 0.05;
 const RESISTANCE: ContactResistance = ContactResistance {
     rolling: 1. / 64.,
     spinning: 1. / 128.,
@@ -22,7 +24,7 @@ const CUSTOM: PJacobi = PJacobi {
     warm_start: false,
 };
 
-fn scene(custom: Option<PJacobi>) -> System {
+fn scene(custom: Option<PJacobi>, sliding: Option<usize>) -> System {
     let mut world = System::new(Vec3::new(0., -10., -10.));
     world.joint_solver = Solver::PJacobi;
     world.mesh_contact_mode = MeshContactMode::Scalar;
@@ -36,18 +38,21 @@ fn scene(custom: Option<PJacobi>) -> System {
         max_recovery_speed: 0.,
         ..Nsc::default()
     })));
-    for (u, v) in [(Vec3::X, Vec3::Y), (Vec3::Z, Vec3::X)] {
+    let faces = [(Vec3::X, Vec3::Y), (Vec3::Z, Vec3::X)];
+    for (id, (u, v)) in faces.into_iter().enumerate() {
         let face = TriangleMesh::new(vec![Vec3::ZERO, 2. * u, 2. * v], vec![[0, 1, 2]]).unwrap();
         let mut support = Body::new(1., Vec3::ZERO).unwrap();
         support.fixed = true;
         support.mesh = Some(CollisionMesh::new(face).unwrap());
         support.mesh_sweep_radius = 1. / 32.;
-        support.resistance = RESISTANCE;
+        if sliding != Some(id) {
+            support.resistance = RESISTANCE;
+        }
         world.add_body(support);
     }
-    let mut ball = Body::new(2., Vec3::new(0.5, 0.2734375, 0.2734375)).unwrap();
+    let mut ball = Body::new(MASS, Vec3::new(0.5, 0.2734375, 0.2734375)).unwrap();
     ball.radius = 0.25;
-    ball.inertia = Vec3::new(0.05, 0.05, 0.05);
+    ball.inertia = Vec3::new(INERTIA, INERTIA, INERTIA);
     ball.velocity = 0.5 * Vec3::X;
     ball.angular_velocity = Vec3::new(0., 1., -1.);
     ball.resistance = RESISTANCE;
@@ -55,8 +60,51 @@ fn scene(custom: Option<PJacobi>) -> System {
     world
 }
 
-fn replay_fixture(csv: &str, custom: Option<PJacobi>) {
-    let mut world = scene(custom);
+fn check_balance(
+    hits: [Hit; 2],
+    loads: [ContactLoad; 3],
+    center: Vec3,
+    impulse: Vec3,
+    angular: Vec3,
+    sliding: Option<usize>,
+) {
+    assert!((loads[0].force + loads[1].force + loads[2].force).norm() < 1e-10);
+    // Angular projection updates the reported normal reactions after the
+    // velocity increments are computed. Resolve the excess along both actual
+    // contact normals, which can differ slightly from the coordinate axes.
+    let excess = DT * loads[2].force - impulse;
+    let [a, b] = hits.map(|hit| hit.contact.normal);
+    let dot = a.dot(b);
+    let u = (a.dot(excess) - dot * b.dot(excess)) / (1. - dot * dot);
+    let v = b.dot(excess) - u * dot;
+    assert!((excess - u * a - v * b).norm() < 1e-10);
+    let mut moment = Vec3::ZERO;
+    let mut correction = Vec3::ZERO;
+    for (hit, delta) in hits.into_iter().zip([u, v]) {
+        assert!(hit.a < 2 && hit.b == 2);
+        let support = loads[hit.a];
+        let couple = support.torque - hit.contact.point_a.cross(support.force);
+        if sliding == Some(hit.a) {
+            assert!(couple.norm() < 1e-10);
+            assert!(delta.abs() < 1e-10);
+        } else if sliding.is_some() {
+            // In both mixed trajectories the resisting support carries a
+            // nonzero couple and all the excess impulse on every step.
+            assert!(couple.norm() > 1e-10);
+            assert!(delta > 1e-10);
+        } else {
+            assert!(delta >= -1e-10);
+        }
+        let arm = hit.contact.point_b - center;
+        moment -= arm.cross(support.force) + couple;
+        correction += arm.cross(delta * hit.contact.normal);
+    }
+    assert!((moment - loads[2].torque).norm() < 1e-10);
+    assert!((angular - (DT * moment - correction)).norm() < 1e-10);
+}
+
+fn replay_fixture(csv: &str, custom: Option<PJacobi>, sliding: Option<usize>) {
+    let mut world = scene(custom, sliding);
     let settings = custom.unwrap_or_default();
     let mut restarted = None;
     let lines = csv.lines().skip(1);
@@ -74,10 +122,14 @@ fn replay_fixture(csv: &str, custom: Option<PJacobi>) {
             assert_eq!(replay.checkpoint().unwrap(), saved);
             restarted = Some(replay);
         }
-        let center = world.body(2).unwrap().position;
-        let hits = world.contacts().unwrap().to_vec();
-        assert_eq!(hits.len(), 2);
+        let before = world.body(2).unwrap();
+        let (center, velocity, spin) = (before.position, before.velocity, before.angular_velocity);
+        let hits: [Hit; 2] = world.contacts().unwrap().try_into().unwrap();
         assert_eq!(hits.len() as f64, row[1]);
+        if let Some(first) = sliding {
+            // Chrono reports the sliding triple before the six resistance rows.
+            assert_eq!(hits.map(|hit| (hit.a, hit.b)), [(first, 2), (1 - first, 2)]);
+        }
         world.step(DT).unwrap();
         let stats = world.jacobi_solve_stats().unwrap();
         assert_eq!(stats.iterations as f64, row[2], "step {step}");
@@ -101,18 +153,15 @@ fn replay_fixture(csv: &str, custom: Option<PJacobi>) {
             assert_eq!([0, 1, 2].map(|id| replay.contact_load(id).unwrap()), loads);
         }
 
-        // Reconstruct the sphere torque about its incoming center, including
-        // the opposite rolling and spinning couple at each fixed support.
-        let mut moment = Vec3::ZERO;
-        for hit in hits {
-            assert!(hit.a < 2 && hit.b == 2);
-            let support = loads[hit.a];
-            let couple = support.torque - hit.contact.point_a.cross(support.force);
-            moment -= (hit.contact.point_b - center).cross(support.force) + couple;
-        }
-        assert!((loads[0].force + loads[1].force + loads[2].force).norm() < 1e-10);
-        assert!((moment - loads[2].torque).norm() < 1e-10);
-
+        let body = world.body(2).unwrap();
+        check_balance(
+            hits,
+            loads,
+            center,
+            MASS * (body.velocity - velocity - DT * world.gravity),
+            INERTIA * (body.angular_velocity - spin),
+            sliding,
+        );
         let check = |column: usize, value: f64| {
             let expected = row[column];
             assert!(
@@ -127,7 +176,6 @@ fn replay_fixture(csv: &str, custom: Option<PJacobi>) {
             check(offset + 1, v.y);
             check(offset + 2, v.z);
         };
-        let body = world.body(2).unwrap();
         vector(5, body.position);
         let q = body.orientation;
         for (i, value) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
@@ -144,12 +192,12 @@ fn replay_fixture(csv: &str, custom: Option<PJacobi>) {
 
 #[test]
 fn two_contacts_match_chrono_with_default_settings() {
-    replay_fixture(include_str!("pjacobi-multiple.csv"), None);
+    replay_fixture(include_str!("pjacobi-multiple.csv"), None, None);
 }
 
 #[test]
 fn two_contacts_match_chrono_with_custom_settings() {
-    replay_fixture(include_str!("pjacobi-custom.csv"), Some(CUSTOM));
+    replay_fixture(include_str!("pjacobi-custom.csv"), Some(CUSTOM), None);
 }
 
 #[test]
@@ -158,5 +206,15 @@ fn two_contacts_match_chrono_when_convergence_stops_the_solve() {
         tolerance: 0.9,
         ..CUSTOM
     };
-    replay_fixture(include_str!("pjacobi-early.csv"), Some(early));
+    replay_fixture(include_str!("pjacobi-early.csv"), Some(early), None);
+}
+
+#[test]
+fn sliding_floor_precedes_resisting_wall() {
+    replay_fixture(include_str!("pjacobi-mixed.csv"), None, Some(0));
+}
+
+#[test]
+fn sliding_wall_precedes_resisting_floor() {
+    replay_fixture(include_str!("pjacobi-mixed-wall.csv"), None, Some(1));
 }

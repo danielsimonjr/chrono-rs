@@ -56,6 +56,15 @@ fn violation(row: &Constraint, lambda: f64, residual: f64) -> f64 {
 }
 
 impl PJacobi {
+    // An empty sweep has zero violation. The stopping test is strict.
+    pub(crate) fn empty_iterations(&self) -> usize {
+        if self.tolerance > 0. {
+            1
+        } else {
+            self.max_iterations
+        }
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.max_iterations > 0
             && self.tolerance.is_finite()
@@ -138,6 +147,15 @@ impl PJacobi {
             self.warm_start,
             joint_rows,
         )?;
+        if rows.is_empty() {
+            return Ok(JacobiSolution {
+                velocity,
+                iterations: self.empty_iterations(),
+                max_violation: 0.,
+                max_delta: 0.,
+                converged: self.tolerance > 0.,
+            });
+        }
         // Chrono averages the three Schur entries including compliance before
         // the first sweep. An individual tangent may have zero inverse mass.
         for (group, block) in rows[joint_rows..]
@@ -159,7 +177,7 @@ impl PJacobi {
         let mut iterations = 0;
         let mut max_violation = 0.0_f64;
         let mut max_delta = 0.0_f64;
-        while !rows.is_empty() && iterations < self.max_iterations {
+        while iterations < self.max_iterations {
             max_violation = 0.;
             max_delta = 0.;
             // Evaluate all trials before updating any velocities.

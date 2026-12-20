@@ -2187,6 +2187,11 @@ both limits and warm starts close to the limits. Native and Wasm replays
 check the iteration count, last incoming violation, maximum change in
 impulse, final velocities and multipliers.
 
+At `89c1206` the C++ solver also reproduces the free velocity of 3 for
+a single variable of mass 2 with input impulse 6 and no constraint rows.
+The updated generator checks seven empty sweeps with zero tolerance
+and one with tolerance 1e-12. Both return zero violation and change.
+
 The default relaxation is 0.2. Chrono measures violation before applying
 each simultaneous update and uses strict inequality for early stopping.
 Unilateral rows ignore positive residuals. Boxed rows ignore the residual
@@ -2259,8 +2264,20 @@ replay from a checkpoint after 64 steps.
 Defaults use 50 sweeps. With relaxation 0.4, sharpness 0.75 and tolerance
 0.001 the solver uses all 12 allowed sweeps. Tolerance 0.9 deliberately
 exercises early termination. With zero-based indexing, step 104 takes
-six sweeps and steps 105–127 take one each. Mixed sliding and resistance
-contacts still need a separate projected Jacobi comparison.
+six sweeps and steps 105–127 take one each.
+
+### Mixed sliding and resistance contacts in projected Jacobi
+
+With Chrono_core at `89c1206`, repeat the floor and wall run with
+`--mixed` for `rust/tests/pjacobi-mixed.csv` and `--mixed-wall` for
+`rust/tests/pjacobi-mixed-wall.csv`. The first case disables angular
+resistance on the floor and the second disables it on the wall.
+Both use default solver settings. Each of the 256 steps has one
+sliding-only contact with three rows and one resistance contact with six.
+Chrono injects the sliding-only rows first in both configurations.
+Only the resistance contact can apply a direct torque or revise its
+reported normal impulse after the velocity increment. Both supports
+can experience a moment from the force at the contact point.
 
 ### Projected Jacobi with a spinning mesh stack
 

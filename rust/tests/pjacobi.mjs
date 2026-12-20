@@ -62,7 +62,14 @@ const j = { jacobian: [[0, 1]] };
     const empty = await solve(inverse, [1, 2, 3], []);
     assert.deepEqual([...empty.velocity], [1, 2, 3]);
     assert.equal(empty.lambda.length, 0);
-    assert.equal(empty.iterations, 0);
+    assert.equal(empty.iterations, 50);
+    assert.equal(empty.converged, false);
+    for (const [tolerance, iterations] of [[0, 7], [1e-12, 1]]) {
+        const free = await solve([0.5], [3], [], { maxIterations: 7, tolerance });
+        assert.deepEqual([...free.velocity], [3]);
+        assert.deepEqual([free.iterations, free.maxViolation, free.maxDelta, free.converged],
+            [iterations, 0, 0, tolerance > 0]);
+    }
 }
 
 {
