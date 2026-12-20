@@ -2211,7 +2211,35 @@ torque and best projected gradient norm. The resistance case keeps a
 contact on all steps but produces no load on odd steps 5 through 127
 (zero-based). The maximum residual is about 0.075. Matching Chrono's
 best trial does not imply convergence. Check restart after 64 steps.
-Multiple mesh contacts still need a separate APGD trajectory.
+
+### Sequential APGD with simultaneous mesh contacts
+
+Use `bash src/tests/rust/pjacobi-stack.sh BUILD OUT --apgd` against
+Chrono_core at `6bc41ef` and compare `OUT/cpp.csv` with
+`rust/tests/apgd-stack.csv`. Repeat with `--apgd-custom` for
+`rust/tests/apgd-stack-custom.csv`. Both use the same spinning stack
+as the projected Jacobi comparison. Each trajectory spans 64 steps of
+1/256 s. Check both moving triangles, all three bodies' loads, impulse
+balance and diagnostics. Restart before and after impact at step 22.
+
+With 50 iterations and zero tolerance the contact counts on steps
+22–24 are 6, 3 and 3. The best residual on step 22 is about 1.177.
+The custom case deliberately uses a loose tolerance of 1.5 with a
+20-iteration limit to test early exits. The contact counts on steps
+22–26 are 6, 3, 6, 3 and 3. Chrono reports indices 0, 0, 5, 0 and 0,
+so the third contact step evaluates six trials. Empty solves return
+zero before Chrono resets its iteration counter. The generator uses
+the return value and records zero iterations for these empty steps
+to avoid carrying the previous impact's counter into free flight.
+
+Unlike the public contact query, the APGD solver needs the mesh pair
+in Bullet dispatch order. Reversing the bodies negates one tangent row.
+That changes the initial scale computed from the Schur product with an
+all-ones vector. At step 22 the reference scale is 1.0656558561041014.
+During the default solve Chrono doubles its line search scale to infinity
+on iteration 2. Rust uses a zero step when a rejected retry stalls at
+machine precision, preserving projection and acceleration without
+introducing a nonfinite value.
 
 ### Projected Jacobi for scalar rows
 

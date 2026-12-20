@@ -15,7 +15,7 @@ use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
 use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
-use crate::solver::PJacobi;
+use crate::solver::{Apgd, PJacobi};
 use crate::tsda::ForceLaw;
 pub use contact::{ContactLoad, Hit, MeshContactMode};
 
@@ -578,7 +578,7 @@ pub struct System {
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
-    jacobi_settings: PJacobi,
+    solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
@@ -621,7 +621,7 @@ impl System {
             gravity,
             mesh_contact_mode: MeshContactMode::Auto,
             joint_solver: Default::default(),
-            jacobi_settings: PJacobi::default(),
+            solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
@@ -692,6 +692,21 @@ impl System {
         self.nsc
     }
 
+    /// Set the rigid APGD budget and strict projected gradient tolerance.
+    /// Rigid steps start cold and accept 1 through 100,000 iterations.
+    /// Invalid settings leave the world unchanged.
+    pub fn set_apgd_settings(&mut self, settings: Apgd) -> bool {
+        if !settings.valid() || settings.max_iterations > 100_000 || settings.warm_start {
+            return false;
+        }
+        self.solver_settings.apgd = settings;
+        true
+    }
+
+    pub fn apgd_settings(&self) -> Apgd {
+        self.solver_settings.apgd
+    }
+
     /// Configure projected Jacobi independently of the selected joint solver.
     /// Rigid steps rebuild the constraint rows, so they always start cold.
     /// Accept up to 100,000 sweeps. Invalid settings leave the world unchanged.
@@ -699,12 +714,12 @@ impl System {
         if !settings.valid() || settings.max_iterations > 100_000 || settings.warm_start {
             return false;
         }
-        self.jacobi_settings = settings;
+        self.solver_settings.jacobi = settings;
         true
     }
 
     pub fn jacobi_settings(&self) -> PJacobi {
-        self.jacobi_settings
+        self.solver_settings.jacobi
     }
 
     /// Set global sliding friction for penalty contacts (disabled by default).
@@ -1260,6 +1275,9 @@ impl System {
             && self.mesh_contact_mode == MeshContactMode::Scalar
             && self.joint_solver.coupled_contacts()
         {
+            if self.joint_solver == crate::joints::Solver::Apgd {
+                contact::orient_apgd_mesh_hits(&self.sweep, &self.next, &mut self.hits);
+            }
             local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
         for (id, body) in self.next.iter_mut().enumerate() {
@@ -1277,7 +1295,7 @@ impl System {
             || shafts.is_some()
         {
             let reactions = crate::joints::project(
-                (self.joint_solver, self.jacobi_settings),
+                (self.joint_solver, self.solver_settings),
                 (&self.joints, &self.reactions),
                 shafts,
                 contacts,
@@ -1323,7 +1341,7 @@ impl System {
                 })),
                 crate::joints::Solver::PJacobi if coupled => {
                     Some(SolveStats::Jacobi(JacobiSolveStats {
-                        iterations: self.jacobi_settings.empty_iterations(),
+                        iterations: self.solver_settings.jacobi.empty_iterations(),
                         max_violation: 0.,
                         max_delta: 0.,
                     }))

@@ -1,19 +1,25 @@
-//! Spinning triangle stack from src/tests/rust/pjacobi-stack.sh.
+//! Spinning triangle stack from src/tests/rust/pjacobi-stack.sh, including
+//! its --apgd and --apgd-custom runs.
 use chrono_rs::{
     geometry::CollisionMesh,
     joints::Solver,
     math::Vec3,
     physics::{Body, MeshContactMode, Nsc, System},
-    solver::PJacobi,
+    solver::{Apgd, PJacobi},
     surface::TriangleMesh,
 };
 
 const DT: f64 = 1. / 256.;
 const IMPACT: usize = 22;
 
-fn stack() -> System {
+fn stack(apgd: Option<Apgd>) -> System {
     let mut world = System::new(Vec3::ZERO);
-    world.joint_solver = Solver::PJacobi;
+    world.joint_solver = if let Some(settings) = apgd {
+        assert!(world.set_apgd_settings(settings));
+        Solver::Apgd
+    } else {
+        Solver::PJacobi
+    };
     world.mesh_contact_mode = MeshContactMode::Scalar;
     assert!(world.set_nsc(Some(Nsc {
         friction: 0.5,
@@ -48,24 +54,57 @@ fn stack() -> System {
 
 #[test]
 fn spinning_stack_matches_chrono_before_and_after_impact() {
-    let mut world = stack();
-    let mut restarted = None;
-    let lines = include_str!("pjacobi-stack.csv").lines().skip(1);
+    replay_fixture(include_str!("pjacobi-stack.csv"), None, &[6, 2]);
+}
+
+#[test]
+fn apgd_stack_matches_chrono_with_default_settings() {
+    replay_fixture(
+        include_str!("apgd-stack.csv"),
+        Some(Apgd::default()),
+        &[6, 3, 3],
+    );
+}
+
+#[test]
+fn apgd_stack_matches_chrono_with_custom_settings() {
+    let settings = Apgd {
+        max_iterations: 20,
+        tolerance: 1.5,
+        warm_start: false,
+    };
+    replay_fixture(
+        include_str!("apgd-stack-custom.csv"),
+        Some(settings),
+        &[6, 3, 6, 3, 3],
+    );
+}
+
+fn replay_fixture(csv: &str, apgd: Option<Apgd>, contact_counts: &[usize]) {
+    let mut world = stack(apgd);
+    let mut restarted = Vec::new();
+    // Only projected Jacobi records a maximum change in the multipliers.
+    let state_start = if apgd.is_some() { 4 } else { 5 };
+    let loads_start = state_start + 2 * 13;
+    let lines = csv.lines().skip(1);
     assert_eq!(lines.clone().count(), 64);
     for (step, line) in lines.enumerate() {
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(row.len(), 49);
+        assert_eq!(row.len(), loads_start + 3 * 6);
         assert_eq!(row[0], step as f64);
-        if step == IMPACT {
-            // Both interfaces already have allocated slots in free flight.
+        if step == IMPACT || step == IMPACT + 1 {
+            // Resume both a free-flight state and the state after the first
+            // simultaneous impact. Neither snapshot carries solver diagnostics.
             let saved = world.checkpoint().unwrap();
             let replay = System::from_checkpoint(&saved).unwrap();
-            assert_eq!(replay.joint_solver, Solver::PJacobi);
+            assert_eq!(replay.joint_solver, world.joint_solver);
             assert_eq!(replay.jacobi_settings(), PJacobi::default());
+            assert_eq!(replay.apgd_settings(), apgd.unwrap_or_default());
             assert_eq!(replay.mesh_contact_mode, MeshContactMode::Scalar);
             assert!(replay.jacobi_solve_stats().is_none());
+            assert!(replay.apgd_solve_stats().is_none());
             assert_eq!(replay.checkpoint().unwrap(), saved);
-            restarted = Some(replay);
+            restarted.push(replay);
         }
         let before = [1, 2].map(|id| {
             let body = world.body(id).unwrap();
@@ -73,21 +112,24 @@ fn spinning_stack_matches_chrono_before_and_after_impact() {
         });
         let hits = world.contacts().unwrap();
         assert_eq!(hits.len() as f64, row[1], "step {step}");
+        let expected = step
+            .checked_sub(IMPACT)
+            .and_then(|index| contact_counts.get(index))
+            .copied()
+            .unwrap_or(0);
+        assert_eq!(hits.len(), expected, "step {step}");
         if step == IMPACT {
             let pairs: Vec<_> = hits.iter().map(|h| (h.a, h.b)).collect();
             assert_eq!(pairs, [(2, 1), (2, 1), (2, 1), (1, 0), (1, 0), (1, 0)]);
-        } else if step == IMPACT + 1 {
-            assert_eq!(hits.len(), 2);
-        } else {
-            assert!(hits.is_empty());
         }
+        let free_flight = hits.is_empty();
         world.step(DT).unwrap();
-        let stats = world.jacobi_solve_stats().unwrap();
         let loads = [0, 1, 2].map(|id| world.contact_load(id).unwrap());
-        if let Some(replay) = &mut restarted {
+        for replay in &mut restarted {
             replay.step(DT).unwrap();
             assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
-            assert_eq!(replay.jacobi_solve_stats(), Some(stats));
+            assert_eq!(replay.jacobi_solve_stats(), world.jacobi_solve_stats());
+            assert_eq!(replay.apgd_solve_stats(), world.apgd_solve_stats());
             assert_eq!([0, 1, 2].map(|id| replay.contact_load(id).unwrap()), loads);
         }
 
@@ -103,20 +145,44 @@ fn spinning_stack_matches_chrono_before_and_after_impact() {
             check(offset + 1, v.y);
             check(offset + 2, v.z);
         };
-        assert_eq!(stats.iterations, 50);
-        assert_eq!(stats.iterations as f64, row[2]);
-        // Even the two contacts remaining during separation carry no load.
-        if step != IMPACT {
-            assert_eq!((stats.max_violation, stats.max_delta), (0., 0.));
+        if let Some(settings) = apgd {
+            assert!(world.jacobi_solve_stats().is_none());
+            let stats = world.apgd_solve_stats().unwrap();
+            assert_eq!(stats.iterations as f64, row[2], "step {step}");
+            check(3, stats.residual);
+            if free_flight {
+                assert_eq!(
+                    (stats.iterations, stats.residual, stats.converged),
+                    (0, 0., true)
+                );
+            } else {
+                assert_eq!(stats.converged, stats.residual < settings.tolerance);
+                assert_eq!(stats.converged, stats.iterations < settings.max_iterations);
+                if settings.tolerance > 0. {
+                    // The custom solve exits on its first trial except on
+                    // the second simultaneous impact, where it needs six.
+                    assert_eq!(stats.iterations, if step == IMPACT + 2 { 5 } else { 0 });
+                }
+            }
+        } else {
+            assert!(world.apgd_solve_stats().is_none());
+            let stats = world.jacobi_solve_stats().unwrap();
+            assert_eq!(stats.iterations, 50);
+            assert_eq!(stats.iterations as f64, row[2]);
+            if step != IMPACT {
+                assert_eq!((stats.max_violation, stats.max_delta), (0., 0.));
+            }
+            check(3, stats.max_violation);
+            check(4, stats.max_delta);
+        }
+        if free_flight || (apgd.is_none() && step != IMPACT) {
             assert!(loads
                 .iter()
                 .all(|load| load.force == Vec3::ZERO && load.torque == Vec3::ZERO));
         }
-        check(3, stats.max_violation);
-        check(4, stats.max_delta);
         for (index, (velocity, spin)) in before.into_iter().enumerate() {
             let body = world.body(index + 1).unwrap();
-            let base = 5 + index * 13;
+            let base = state_start + index * 13;
             vector(base, body.position);
             let q = body.orientation;
             for (i, value) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
@@ -131,8 +197,8 @@ fn spinning_stack_matches_chrono_before_and_after_impact() {
         }
         assert!((loads[0].force + loads[1].force + loads[2].force).norm() < 1e-10);
         for (id, load) in loads.into_iter().enumerate() {
-            vector(31 + id * 6, load.force);
-            vector(34 + id * 6, load.torque);
+            vector(loads_start + id * 6, load.force);
+            vector(loads_start + id * 6 + 3, load.torque);
         }
     }
 }

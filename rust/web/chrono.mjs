@@ -556,7 +556,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(["psor", "bb"].includes(name));
             wasm.set_solver(name === "bb");
         },
-        // Configure future Jacobi solves without switching the active solver.
+        // Configure projected solvers without switching the active solver.
+        setApgdSettings(options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { maxIterations = 50, tolerance = 0, ...unknown } = options;
+            check(Object.keys(unknown).length === 0);
+            checkProjectedSettings(maxIterations, tolerance);
+            check(wasm.set_apgd_settings?.(maxIterations, tolerance));
+        },
+        apgdSettings() {
+            check(wasm.apgd_settings?.() === 2);
+            const [maxIterations, tolerance] = geometryResult(wasm, 2);
+            return { maxIterations, tolerance };
+        },
         setJacobiSettings(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { maxIterations = 50, omega = 0.2, sharpness = 1, tolerance = 0, ...unknown } = options;

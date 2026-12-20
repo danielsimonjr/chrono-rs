@@ -282,6 +282,12 @@ pub enum Solver {
     Apgd,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SolverSettings {
+    pub jacobi: crate::solver::PJacobi,
+    pub apgd: crate::solver::Apgd,
+}
+
 impl Solver {
     pub(crate) fn coupled_contacts(self) -> bool {
         matches!(
@@ -391,7 +397,7 @@ pub(crate) struct ContactStep<'a> {
 
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
 pub(crate) fn project(
-    (solver, jacobi): (Solver, crate::solver::PJacobi),
+    (solver, settings): (Solver, SolverSettings),
     (joints, previous_reactions): (&[Joint], &[f64]),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<ContactStep<'_>>,
@@ -623,7 +629,8 @@ pub(crate) fn project(
         return Ok((reactions, None));
     }
     let (velocity, stats) = if solver == Solver::Apgd {
-        let result = crate::solver::Apgd::default()
+        let result = settings
+            .apgd
             .solve_rigid(&inv, &free, &mut constraints, contact_start, &friction)
             .map_err(|_| ())?;
         let stats = ApgdSolveStats {
@@ -633,7 +640,8 @@ pub(crate) fn project(
         };
         (result.velocity, Some(SolveStats::Apgd(stats)))
     } else if solver == Solver::PJacobi {
-        let result = jacobi
+        let result = settings
+            .jacobi
             .solve_resistance(&inv, &free, &mut constraints, contact_start, &friction)
             .map_err(|_| ())?;
         let stats = JacobiSolveStats {
