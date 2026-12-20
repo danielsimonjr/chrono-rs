@@ -18,7 +18,7 @@
 # and upper IDs, signed gap, lower point, upper point and normal from lower
 # to upper, all from the beginning of the step. IDs always count from the
 # floor (0) to the middle sphere or capsule (1) and the top primitive (2).
-# Variants 0 and 1 insert layers 012 and 210. Filtered sphere-capsule
+# Variants 0 and 1 insert layers 012 and 210. Filtered mode
 # adds 021, 102, 120, 201 then repeats all six with positive envelopes.
 set -euo pipefail
 if (( $# > 3 )) || [[ $# == 3 && $3 != --resistance && $3 != --mixed-resistance && $3 != --compliant && $3 != --cohesive && $3 != --mobile && $3 != --filtered ]]; then
@@ -190,7 +190,7 @@ void run(const std::string& pair, double friction, int variant, Mode mode) {
     floor->GetCollisionModel()->SetEnvelope(padded ? 1. / 512. : 0.);
     floor->EnableCollision(true);
     // Use the dimensions and margins of mesh-direct-rounded.sh and
-    // mesh-direct-special.sh. All collision envelopes are zero.
+    // mesh-direct-special.sh.
     const auto split = pair.find('-');
     const bool capsule = pair.substr(0, split) == "capsule";
     const auto top = pair.substr(split + 1);
@@ -315,7 +315,7 @@ int main(int argc, char** argv) {
     for (auto pair : {"sphere-box", "sphere-cylinder", "capsule-cylinder", "sphere-sphere", "sphere-capsule",
                       "capsule-capsule", "capsule-box"})
         for (double friction : {0., 0.5})
-            for (int variant = 0; variant < (mode == Mode::Filtered && std::string(pair) == "sphere-capsule" ? 12 : 2); ++variant)
+            for (int variant = 0; variant < (mode == Mode::Filtered ? 12 : 2); ++variant)
                 run(pair, friction, variant, mode);
 }
 CPP

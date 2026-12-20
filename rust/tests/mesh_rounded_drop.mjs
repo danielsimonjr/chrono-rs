@@ -30,7 +30,7 @@ function halfHeight(shape) {
 const mobile = mode => mode === "mobile" || mode === "filtered";
 
 // Variants 0 and 1 retain the original forward and reverse insertion order.
-// The filtered sphere-capsule fixture repeats all six orders with envelopes.
+// The filtered fixture repeats all six orders with envelopes.
 const orders = [[0, 1, 2], [2, 1, 0], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1]];
 
 function setup(pair, friction, variant, mode) {
@@ -92,7 +92,7 @@ async function compare(mode, suffix, trace) {
     let scene = 0;
     for (const pair of pairs) {
         for (const friction of [0, 0.5]) {
-            const variants = mode === "filtered" && pair === "sphere-capsule" ? 2 * orders.length : 2;
+            const variants = mode === "filtered" ? 2 * orders.length : 2;
             for (let variant = 0; variant < variants; variant++) {
                 const [name, mu, order, schedule, ...state] = fixtures[scene++].split(",");
                 assert.deepEqual([name, Number(mu), Number(order)], [pair, friction, variant]);
