@@ -338,6 +338,54 @@ impl Mesh {
             .evaluate(&self.nodes, None)
     }
 
+    // ChContactTriangleXYZ::ComputeUVfromP uses the current node positions.
+    // A swept witness can lie off the plane or outside the face. Clamping
+    // weights here would change both the velocity and the applied moment.
+    fn contact_weights(&self, face: usize, point: Vec3) -> Result<[(usize, f64); 3], Error> {
+        let ids = self.triangle_nodes(face).ok_or(Error::InvalidFace)?;
+        if !point.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let [a, b, c] = ids.map(|i| self.nodes[i].position);
+        let normal = (b - a).cross(c - a);
+        let length = normal.norm();
+        if length < 1e-10 || !length.is_finite() {
+            return Err(Error::InvalidFace);
+        }
+        let n = normal / length;
+        let projected = point - n * (point - a).dot(n);
+        let [u, v] = crate::geometry::triangle_uv([a, b, c], projected);
+        let w = 1. - u - v;
+        if ![w, u, v].iter().all(|x| x.is_finite()) {
+            return Err(Error::NonFinite);
+        }
+        Ok([(ids[0], w), (ids[1], u), (ids[2], v)])
+    }
+
+    /// Interpolate world velocity at the projection of a world-space
+    /// contact point on the current triangle plane. Weights are unclamped.
+    pub fn contact_velocity(&self, face: usize, point: Vec3) -> Result<Vec3, Error> {
+        let mut velocity = Vec3::ZERO;
+        for (id, weight) in self.contact_weights(face, point)? {
+            velocity += self.nodes[id].velocity * weight;
+        }
+        velocity
+            .is_finite()
+            .then_some(velocity)
+            .ok_or(Error::NonFinite)
+    }
+
+    /// Advance one step with transient (face, world point, world force)
+    /// loads. Each force acts at its projection onto the current face plane.
+    /// Persistent node loads are unchanged. The caller supplies the forces.
+    pub fn step_with_contacts(
+        &mut self,
+        dt: f64,
+        contacts: &[(usize, Vec3, Vec3)],
+    ) -> Result<(), Error> {
+        self.advance(dt, &[], contacts)
+    }
+
     /// Explicit internal forces and semi-implicit Euler. Choose dt to resolve
     /// the fastest elastic modes. A failed step preserves all nodal states.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
@@ -347,6 +395,15 @@ impl Mesh {
     // Transient interface forces are added to the force buffer only. They
     // must never overwrite persistent node loads, even on a rejected step.
     pub(crate) fn step_with_loads(&mut self, dt: f64, loads: &[Vec3]) -> Result<(), Error> {
+        self.advance(dt, loads, &[])
+    }
+
+    fn advance(
+        &mut self,
+        dt: f64,
+        loads: &[Vec3],
+        contacts: &[(usize, Vec3, Vec3)],
+    ) -> Result<(), Error> {
         if !loads.is_empty() && loads.len() != self.nodes.len() {
             return Err(Error::InvalidNode);
         }
@@ -363,6 +420,14 @@ impl Mesh {
             *force += load;
             if !force.is_finite() {
                 return Err(Error::NonFinite);
+            }
+        }
+        for &(face, point, force) in contacts {
+            for (id, weight) in self.contact_weights(face, point)? {
+                self.forces[id] += force * weight;
+                if !self.forces[id].is_finite() {
+                    return Err(Error::NonFinite);
+                }
             }
         }
         for face in &self.triangles {

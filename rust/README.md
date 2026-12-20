@@ -2609,6 +2609,32 @@ Call `await createShell(source, gravity)` and use `addNode(position, fixed)`, `s
 
 Bending uses adjacent triangles and the current dihedral-angle gradient. Free edges have zero moment. Large-deformation forces can differ from the original BST approximation. The explicit solver requires small steps and does not model plasticity.
 
+#### Contact forces on a shell
+
+Use `shell.contactVelocity(face, point)` to sample motion at a world
+point. Supply forces in newtons for one step with `stepWithContacts`.
+For example, on an existing shell with triangle 0 you can apply a
+downward force for one millisecond.
+
+```js
+const point = [0.25, 0.25, 0];
+const velocity = shell.contactVelocity(0, point);
+shell.stepWithContacts(0.001, [{ face: 0, point, force: [0, 0, -10] }]);
+```
+
+Both operations project the point onto the current triangle plane.
+An outside point can give a node a negative share of the force.
+The Rust equivalents are `shell::Mesh::contact_velocity` and
+`step_with_contacts(dt, &[(face, point, force)])`. Contact forces add to
+persistent loads for this step only. A failed step preserves time and
+node state. The standalone Wasm shell accepts up to 65,536 entries per
+step. Fluid-coupled shells advance through their coupled integrator.
+
+To use [self-contact witnesses](#self-contact-within-a-mesh), build the
+query from current world positions in the same face order. Supply the
+two forces at their respective witness points. The caller chooses the
+force law. See `rust/tests/shell_contact.mjs` for a momentum check.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.

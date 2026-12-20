@@ -2272,10 +2272,10 @@ export async function createShell(source, gravity = [0, 0, 0]) {
     return shellApi(await instantiate(source), gravity);
 }
 
-function shellApi(wasm, gravity) {
+function shellApi(wasm, gravity, coupled = false) {
     check(wasm.shell_init(...vector(gravity)));
     let nodes = 0, triangles = 0;
-    return {
+    const shell = {
         get time() { return wasm.shell_time(); },
         addNode(position, fixed = false) {
             check(typeof fixed === "boolean");
@@ -2307,13 +2307,35 @@ function shellApi(wasm, gravity) {
             return { area: d[0], normal: d.slice(1, 4), strain: d.slice(4, 7), curvature: d.slice(7, 10),
                      force: d.slice(10, 13), moment: d.slice(13) };
         },
+        contactVelocity(face, point) {
+            check(wasm.shell_contact_velocity?.(index(face, triangles), ...vector(point)) === 3);
+            return Array.from(geometryResult(wasm, 3));
+        },
         step(dt) { check(Number.isFinite(dt) && wasm.shell_step(dt)); },
     };
+    // A coupled shell must advance through the fluid integrator.
+    if (!coupled) {
+        shell.stepWithContacts = (dt, contacts) => {
+            check(typeof wasm.shell_step_with_contacts === "function" && Number.isFinite(dt) && dt > 0);
+            check(Array.isArray(contacts) && contacts.length <= 65536);
+            const data = new Float64Array(contacts.length * 7);
+            for (let i = 0; i < contacts.length; i++) {
+                const contact = contacts[i];
+                check(contact && typeof contact === "object" && !Array.isArray(contact));
+                data[7 * i] = index(contact.face, triangles);
+                data.set(vector(contact.point), 7 * i + 1);
+                data.set(vector(contact.force), 7 * i + 4);
+            }
+            writeVectors(wasm, wasm.mesh_values, data);
+            check(wasm.shell_step_with_contacts(dt));
+        };
+    }
+    return shell;
 }
 
 export async function createFlexibleSystem(source, options) {
     const wasm = await instantiate(source);
-    const shell = shellApi(wasm, options.gravity ?? [0, 0, 0]);
+    const shell = shellApi(wasm, options.gravity ?? [0, 0, 0], true);
     const fluid = coupledFluidApi(wasm, options, "flex");
     let markers = 0;
     return {
