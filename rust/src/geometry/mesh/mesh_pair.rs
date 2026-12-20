@@ -716,13 +716,14 @@ impl CollisionMesh {
     pub(crate) fn indexed_xyz_contacts(
         &self,
         other: Option<&Self>,
+        offsets: [f64; 2],
         radii: [f64; 2],
     ) -> Option<Vec<([usize; 2], Contact)>> {
         let mut remaining = 1 << 24;
         self.indexed_with_margin(
             other,
             None,
-            radii,
+            offsets,
             // InjectTriangleProxy stores each sweep as a float safe margin.
             Some(f64::from(radii[0] as f32) + f64::from(radii[1] as f32)),
             &mut remaining,

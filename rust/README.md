@@ -2271,6 +2271,26 @@ own triangle and distributes the impulse using all six barycentric weights.
 Link reactions come first, followed by the force on each second triangle.
 Restitution is zero.
 
+To detect approaching surfaces before they touch, pass two nonnegative
+envelopes in metres after friction. Omitted envelopes default to zero.
+
+```js
+const nearby = mesh.bulletSurfaceContacts(
+    upper, lower, [1 / 16, 1 / 16], 0.5, [1 / 256, 1 / 128],
+);
+mesh.stepProjectedMeshContacts(1 / 128, [], nearby);
+```
+
+The Rust equivalent is
+`mesh.bullet_surface_contacts_with_envelopes(&upper, &lower, radii, envelopes, friction)`.
+For self-contact use `mesh.bulletSelfContacts(faces, radius, friction, envelope)`
+or `mesh.bullet_self_contacts_with_envelope(&faces, radius, envelope, friction)`.
+
+Reported points lie on the physical swept surfaces. A positive distance
+means separation. Keep these contacts in the projected step because a
+closing pair can carry load before penetration. The query samples the
+current configuration and can miss motion beyond the envelope in one step.
+
 Adjacent triangles on one side may share nodes. For example, a lower
 patch `[[3, 4, 5], [4, 6, 5]]` receives contributions from both faces
 at nodes 4 and 5. Query the patch together and pass all returned

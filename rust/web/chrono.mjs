@@ -1401,17 +1401,22 @@ function meshApi(wasm, gravity) {
         records[start] = restitution;
         records[start + 1] = bounceThreshold;
     }
+    function nonnegativePair(values) {
+        check((Array.isArray(values) || ArrayBuffer.isView(values)) && values.length === 2);
+        const a = values[0], b = values[1];
+        check(Number.isFinite(a) && a >= 0 && Number.isFinite(b) && b >= 0 && Number.isFinite(a + b));
+        return [a, b];
+    }
     function edgeRadii(radius, radii) {
         if (radii === undefined) {
             check(Number.isFinite(radius) && radius > 0);
             // Preserve the total even when halving a subnormal radius.
             return [radius / 2, radius - radius / 2];
         }
-        check(radius === undefined && (Array.isArray(radii) || ArrayBuffer.isView(radii)) && radii.length === 2);
-        const a = radii[0], b = radii[1];
-        check(Number.isFinite(a) && a >= 0 && Number.isFinite(b) && b >= 0);
-        check(Number.isFinite(a + b) && a + b > 0);
-        return [a, b];
+        check(radius === undefined);
+        const pair = nonnegativePair(radii);
+        check(pair[0] + pair[1] > 0);
+        return pair;
     }
     function writeSurfaces(first, second = []) {
         const n = first.length, m = second.length;
@@ -1420,7 +1425,7 @@ function meshApi(wasm, gravity) {
         for (let i = 0; i < m; i++) ids.set(faceIds(second[i]), 3 * (n + i));
         writeVectors(wasm, wasm.mesh_values, ids);
     }
-    function surfaceContacts(operation, first, second, radii, friction) {
+    function surfaceContacts(operation, first, second, radii, friction, envelopes = []) {
         check(typeof operation === "function");
         check(Array.isArray(first) && Array.isArray(second));
         const n = first.length, m = second.length;
@@ -1428,7 +1433,7 @@ function meshApi(wasm, gravity) {
         const [a, b] = edgeRadii(undefined, radii);
         check(Number.isFinite(friction) && friction >= 0);
         writeSurfaces(first, second);
-        return operation(n, m, a, b, friction);
+        return operation(n, m, a, b, ...envelopes, friction);
     }
     function readMeshContacts(size) {
         const count = size / meshContactWidth;
@@ -1496,7 +1501,7 @@ function meshApi(wasm, gravity) {
             const start = 2 * linkCount + stride * i;
             if (kind === "meshContacts") {
                 const { first, second, pointA, pointB, normal, distance, friction, ...extra } = contact;
-                check(Object.keys(extra).length === 0 && Number.isFinite(distance) && distance <= 0);
+                check(Object.keys(extra).length === 0 && Number.isFinite(distance));
                 check(Number.isFinite(friction) && friction >= 0);
                 const a = faceIds(first), b = faceIds(second);
                 check(!a.some(id => b.includes(id)));
@@ -1653,18 +1658,23 @@ function meshApi(wasm, gravity) {
             return readContactRecords("mixed", size, true);
         },
         // Recompute witnesses on the current triangles before each projected step.
-        bulletSurfaceContacts(first, second, radii, friction) {
-            return readMeshContacts(surfaceContacts(wasm.mesh_bullet_surface_contacts, first, second, radii, friction));
+        bulletSurfaceContacts(first, second, radii, friction, envelopes = [0, 0]) {
+            const pair = nonnegativePair(envelopes);
+            const extended = pair[0] > 0 || pair[1] > 0;
+            const query = extended ? wasm.mesh_bullet_surface_contacts_with_envelopes : wasm.mesh_bullet_surface_contacts;
+            return readMeshContacts(surfaceContacts(query, first, second, radii, friction, extended ? pair : []));
         },
         // Each face uses the same sweep. Pairs sharing a node are excluded.
-        bulletSelfContacts(faces, radius, friction) {
-            check(typeof wasm.mesh_bullet_self_contacts === "function" && Array.isArray(faces));
+        bulletSelfContacts(faces, radius, friction, envelope = 0) {
+            check(Number.isFinite(envelope) && envelope >= 0 && Number.isFinite(2 * envelope));
+            const query = envelope > 0 ? wasm.mesh_bullet_self_contacts_with_envelope : wasm.mesh_bullet_self_contacts;
+            check(typeof query === "function" && Array.isArray(faces));
             const n = faces.length;
             check(15 * n * (n - 1) / 2 <= 10000000);
             check(Number.isFinite(radius) && radius > 0 && Number.isFinite(2 * radius));
             check(Number.isFinite(friction) && friction >= 0);
             writeSurfaces(faces);
-            return readMeshContacts(wasm.mesh_bullet_self_contacts(n, radius, friction));
+            return readMeshContacts(envelope > 0 ? query(n, radius, envelope, friction) : query(n, radius, friction));
         },
         // Link forces first, then the reaction on the second triangle of each contact.
         stepProjectedMeshContacts(dt, links, contacts, options = {}) {

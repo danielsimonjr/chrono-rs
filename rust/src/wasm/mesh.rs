@@ -397,8 +397,36 @@ pub extern "C" fn mesh_bullet_surface_contacts(
     second_radius: f64,
     friction: f64,
 ) -> i32 {
+    mesh_bullet_surface_contacts_with_envelopes(
+        first_count,
+        second_count,
+        first_radius,
+        second_radius,
+        0.,
+        0.,
+        friction,
+    )
+}
+
+/// Same records, with a separate collision envelope for each surface.
+#[no_mangle]
+pub extern "C" fn mesh_bullet_surface_contacts_with_envelopes(
+    first_count: usize,
+    second_count: usize,
+    first_radius: f64,
+    second_radius: f64,
+    first_envelope: f64,
+    second_envelope: f64,
+    friction: f64,
+) -> i32 {
     query_surfaces(first_count, second_count, |mesh, first, second| {
-        mesh.bullet_surface_contacts(first, second, [first_radius, second_radius], friction)
+        mesh.bullet_surface_contacts_with_envelopes(
+            first,
+            second,
+            [first_radius, second_radius],
+            [first_envelope, second_envelope],
+            friction,
+        )
     })
     .map_or(-1, write_triangle_contacts)
 }
@@ -407,12 +435,22 @@ pub extern "C" fn mesh_bullet_surface_contacts(
 /// records as mesh_bullet_surface_contacts, excluding adjacent faces.
 #[no_mangle]
 pub extern "C" fn mesh_bullet_self_contacts(face_count: usize, radius: f64, friction: f64) -> i32 {
+    mesh_bullet_self_contacts_with_envelope(face_count, radius, 0., friction)
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_bullet_self_contacts_with_envelope(
+    face_count: usize,
+    radius: f64,
+    envelope: f64,
+    friction: f64,
+) -> i32 {
     let pairs = face_count.saturating_mul(face_count.saturating_sub(1)) / 2;
     if pairs > MAX_CANDIDATES / 15 {
         return -1;
     }
     query_contacts(3 * face_count, 0, |mesh, ids, _| {
-        mesh.bullet_self_contacts(ids.as_chunks::<3>().0, radius, friction)
+        mesh.bullet_self_contacts_with_envelope(ids.as_chunks::<3>().0, radius, envelope, friction)
     })
     .map_or(-1, write_triangle_contacts)
 }
