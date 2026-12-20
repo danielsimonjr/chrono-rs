@@ -2607,7 +2607,16 @@ console.log(tank.fluidLoad(wall));
 
 Call `await createShell(source, gravity)` and use `addNode(position, fixed)`, `setLoad(id, force)`, `step(dt)` and `node(id)` as for an explicit mesh. Add consistently wound triangles with `addTriangle([a,b,c], material)`. The material may be a single ply or an ordered array. Supply density, thickness, Poisson ratio as `poisson`, and either `young` or orthotropic moduli `ex`, `ey`, `gxy`. Optional `angle` is in radians relative to the first edge. `triangle(id)` reports area, normal, strain, curvature, force and moment resultants. The last four vectors use local xx, yy, xy order.
 
-Bending uses adjacent triangles and the current dihedral-angle gradient. Free edges have zero moment. Large-deformation forces can differ from the original BST approximation. The explicit solver requires small steps and does not model plasticity.
+The default `exact` model wraps changes in dihedral angle at ±π and
+uses the energy gradient at the current geometry. To reproduce
+ChElementShellBST bending, call `shell.setBendingModel("chrono")` on a
+standalone shell or `mesh.set_bending_model(chrono_rs::shell::BendingModel::Chrono)`
+in Rust before stepping. Chrono uses reference edge projections with
+current face normals and subtracts angles directly. Crossing ±π can
+therefore cause a jump in curvature. Switching models changes subsequent
+forces and triangle state queries without resetting positions or velocities.
+
+Free edges have zero moment. The explicit solver requires small steps and does not model plasticity.
 
 #### Contact forces on a shell
 

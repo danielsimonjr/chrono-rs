@@ -7,6 +7,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = 1 / 1024, d = 1 / 32;
 const zero = [0, 0, 0];
+const ply = { young: 1000, poisson: 0, density: 60, thickness: 0.1 };
 const settings = {
     sweepRadius: d, friction: 0.5,
     smc: { model: "hooke", useMaterialProperties: false },
@@ -17,9 +18,15 @@ async function panels(adjacent = false) {
     const m = await createShell(module);
     for (const p of [[-1, -1, 0], [1, -1, 0], [0, 1, 0], [0, 0, d], [0.5, 0, 0.5 + d]]) m.addNode(p);
     if (!adjacent) m.addNode([0, 0.5, 0.5 + d]);
-    const ply = { young: 1000, poisson: 0, density: 60, thickness: 0.1 };
     m.addTriangle([0, 1, 2], ply);
     m.addTriangle([3, 4, adjacent ? 0 : 5], ply);
+    return m;
+}
+
+async function foldedStrip() {
+    const m = await createShell(module);
+    for (const p of [[-1, -1, 0], [1, -1, 0], [0, 1, 0], [1, -1, 0.5], [0, 1, 0.5], [0, 0, d]]) m.addNode(p);
+    for (const ids of [[0, 1, 2], [2, 1, 3], [2, 3, 4], [4, 3, 5]]) m.addTriangle(ids, ply);
     return m;
 }
 
@@ -140,9 +147,26 @@ for (const row of cases) {
     near(shell.node(1).velocity, zero);
 }
 
-for (const [suffix, initial] of [["", zero], ["-slide", [0.25, 0, -0.125]]]) {
-    const shell = await panels();
-    for (let i = 3; i < 6; i++) shell.setVelocity(i, initial);
+{
+    const initial = await foldedStrip(), reset = await foldedStrip();
+    reset.setBendingModel("chrono");
+    reset.setBendingModel("exact");
+    for (let i = 0; i < 32; i++) {
+        initial.stepWithSelfContact(dt, settings);
+        reset.stepWithSelfContact(dt, settings);
+    }
+    same(initial, reset);
+}
+
+const sliding = await panels();
+for (let i = 3; i < 6; i++) sliding.setVelocity(i, [0.25, 0, -0.125]);
+const folded = await foldedStrip();
+folded.setBendingModel("chrono");
+// Rejection must leave the selected bending model in effect for the replay.
+for (const invalid of ["unknown", 1, null]) {
+    assert.throws(() => folded.setBendingModel(invalid), RangeError);
+}
+for (const [suffix, shell] of [["", await panels()], ["-slide", sliding], ["-fold", folded]]) {
     const before = momentum(shell);
     const csv = await readFile(new URL(`shell-self-contact${suffix}.csv`, import.meta.url), "utf8");
     const rows = csv.trim().split("\n");

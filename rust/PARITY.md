@@ -175,15 +175,25 @@ Both native Rust and Wasm match ChSystemSMC contact counts at every
 step of both 256-step runs (93 active steps from rest, 108 with sliding).
 Maximum absolute component differences were below 3.13e−10 m and
 5.62e−9 m/s. Tests require 1e−9 m and 1e−8 m/s and track linear momentum
-within 1e−12 kg·m/s. These cases do not exercise bending between
-neighboring elements, persistent friction history or implicit contact
-Jacobians.
+within 1e−12 kg·m/s.
+
+The folded strip fixture at `dbd0f45` connects four triangles across
+three hinges. Only the end faces can contact. With the Chrono bending
+model the same tolerances apply to all 256 steps, including 176 with
+contact. The default exact gradient uses current edge projections and
+individual face heights. Chrono uses reference projections and assumes
+equal heights when distributing the hinge moment. On this strip the
+maximum position component difference from C++ falls from 1.44e−5 m
+to below 1.81e−10 m with Chrono bending. The fixtures do not exercise
+persistent friction history or implicit contact Jacobians.
 
 To regenerate, set `BUILD` to a shared Chrono_core build with FEA.
 
 ```sh
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/rest
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/slide --slide
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/fold --fold
+cp out/fold/cpp.csv rust/tests/shell-self-contact-fold.csv
 cp out/rest/cpp.csv rust/tests/shell-self-contact.csv
 cp out/slide/cpp.csv rust/tests/shell-self-contact-slide.csv
 bash src/tests/rust/smc.sh --shell-fixture > shell-smc.csv

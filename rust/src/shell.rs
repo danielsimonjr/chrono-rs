@@ -132,7 +132,12 @@ impl Triangle {
         })
     }
 
-    fn evaluate(&self, nodes: &[Node], forces: Option<&mut [Vec3]>) -> Result<State, Error> {
+    fn evaluate(
+        &self,
+        model: BendingModel,
+        nodes: &[Node],
+        forces: Option<&mut [Vec3]>,
+    ) -> Result<State, Error> {
         let p = self.ids.map(|id| nodes[id].position);
         let (normal, area) = geometry(p)?;
         let derivative = |d: [f64; 3]| (p[1] - p[0]) * d[1] + (p[2] - p[0]) * d[2];
@@ -148,8 +153,11 @@ impl Triangle {
             let geom = geometry([a, nodes[h.opposite].position, b])?;
             adjacent_geometry[i] = geom;
             let delta = angle(normal, geom.0, (b - a).normalized()) - h.angle;
-            // Wrap the angle difference at the atan2 branch cut.
-            curvature += h.weight * delta.sin().atan2(delta.cos());
+            curvature += h.weight
+                * match model {
+                    BendingModel::Exact => delta.sin().atan2(delta.cos()),
+                    BendingModel::Chrono => delta,
+                };
         }
         let (force, moment) = self.section.stress(strain, curvature);
         if !force.is_finite() || !moment.is_finite() {
@@ -164,15 +172,24 @@ impl Triangle {
                 let (adjacent, other_area) = adjacent_geometry[i];
                 let a = self.ids[(i + 1) % 3];
                 let b = self.ids[(i + 2) % 3];
-                let edge = nodes[b].position - nodes[a].position;
+                // Chrono's cM and cI use reference edge projections and
+                // approximate the ratio of main to adjacent heights as one.
+                // Both formulations use the current face normals.
+                let point = |k: usize| match model {
+                    BendingModel::Exact => nodes[k].position,
+                    BendingModel::Chrono => nodes[k].reference,
+                };
+                let edge = point(b) - point(a);
                 let length = edge.norm();
                 let torque = -self.area * moment.dot(h.weight);
-                // Exact dihedral derivative at the current geometry. Each
-                // opposite vertex has gradient normal / altitude. Distribute
-                // its reaction at the perpendicular foot on the shared edge.
-                for (k, n, s) in [(id, normal, area), (h.opposite, adjacent, other_area)] {
+                for (k, n, current_area) in [(id, normal, area), (h.opposite, adjacent, other_area)]
+                {
+                    let s = match model {
+                        BendingModel::Exact => current_area,
+                        BendingModel::Chrono => self.area,
+                    };
                     let load = n * (torque * length / (2.0 * s));
-                    let t = (nodes[k].position - nodes[a].position).dot(edge / length) / length;
+                    let t = (point(k) - point(a)).dot(edge / length) / length;
                     f[k] += load;
                     f[a] -= load * (1.0 - t);
                     f[b] -= load * t;
@@ -190,8 +207,19 @@ impl Triangle {
     }
 }
 
+/// Dihedral angle and force convention for shared shell edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BendingModel {
+    /// Wrapped angle change and the exact current-geometry energy gradient.
+    #[default]
+    Exact,
+    /// ChElementShellBST angle subtraction and reference force coefficients.
+    Chrono,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
+    bending: BendingModel,
     pub gravity: Vec3,
     nodes: Vec<Node>,
     triangles: Vec<Triangle>,
@@ -209,6 +237,11 @@ impl Mesh {
             ..Self::default()
         }
     }
+    /// Select the bending convention for subsequent force and state evaluations.
+    pub fn set_bending_model(&mut self, model: BendingModel) {
+        self.bending = model;
+    }
+
     pub fn time(&self) -> f64 {
         self.time
     }
@@ -335,7 +368,7 @@ impl Mesh {
                 updates[i] = Some((other, j, neighbor.hinge(&self.nodes, j, ids[i])?));
             }
         }
-        face.evaluate(&self.nodes, None)?;
+        face.evaluate(self.bending, &self.nodes, None)?;
         let index = self.triangles.len();
         for (i, edge) in edges.into_iter().enumerate() {
             self.edges.insert(edge, (index, i));
@@ -352,7 +385,7 @@ impl Mesh {
         self.triangles
             .get(id)
             .ok_or(Error::InvalidFace)?
-            .evaluate(&self.nodes, None)
+            .evaluate(self.bending, &self.nodes, None)
     }
 
     // ChContactTriangleXYZ::ComputeUVfromP uses the current node positions.
@@ -448,7 +481,7 @@ impl Mesh {
             }
         }
         for face in &self.triangles {
-            face.evaluate(&self.nodes, Some(&mut self.forces))?;
+            face.evaluate(self.bending, &self.nodes, Some(&mut self.forces))?;
         }
         self.next.clone_from(&self.nodes);
         for (node, &force) in self.next.iter_mut().zip(&self.forces) {
@@ -465,7 +498,7 @@ impl Mesh {
             }
         }
         for face in &self.triangles {
-            face.evaluate(&self.next, None)?;
+            face.evaluate(self.bending, &self.next, None)?;
         }
         std::mem::swap(&mut self.nodes, &mut self.next);
         self.time = time;
@@ -489,6 +522,24 @@ mod tests {
         mesh.add_triangle([0, 1, 2], material(), 60., 0.1).unwrap();
         mesh.add_triangle([1, 0, 3], material(), 60., 0.1).unwrap();
         mesh
+    }
+
+    #[test]
+    fn chrono_preserves_raw_angle_change_across_branch_cut() {
+        let mut mesh = Mesh::default();
+        for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Y + Vec3::Z * 0.01] {
+            mesh.add_node(p, false).unwrap();
+        }
+        mesh.add_triangle([0, 1, 2], material(), 60., 0.1).unwrap();
+        mesh.add_triangle([1, 0, 3], material(), 60., 0.1).unwrap();
+        mesh.nodes[3].position.z = -0.01;
+        let wrapped = mesh.triangle_state(0).unwrap().curvature;
+        assert!(wrapped.norm() < 0.03);
+        mesh.set_bending_model(BendingModel::Chrono);
+        let raw = mesh.triangle_state(0).unwrap().curvature;
+        assert!(raw.norm() > 6.);
+        mesh.set_bending_model(BendingModel::Exact);
+        assert_eq!(mesh.triangle_state(0).unwrap().curvature, wrapped);
     }
 
     #[test]
@@ -533,13 +584,14 @@ mod tests {
         mesh.nodes[3].position += Vec3::new(-0.03, 0.01, 0.1);
         let mut forces = [Vec3::ZERO; 4];
         for t in &mesh.triangles {
-            t.evaluate(&mesh.nodes, Some(&mut forces)).unwrap();
+            t.evaluate(mesh.bending, &mesh.nodes, Some(&mut forces))
+                .unwrap();
         }
         let energy = |mesh: &Mesh| {
             mesh.triangles
                 .iter()
                 .map(|t| {
-                    let state = t.evaluate(&mesh.nodes, None).unwrap();
+                    let state = t.evaluate(mesh.bending, &mesh.nodes, None).unwrap();
                     0.5 * t.area
                         * (state.strain.dot(state.force) + state.curvature.dot(state.moment))
                 })
