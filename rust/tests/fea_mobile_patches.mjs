@@ -33,7 +33,28 @@ function rigidFace(body, point) {
     return Number(u + v > 1 / 8);
 }
 
-async function replay(file, origins, friction, rows) {
+function invalidMaterials(mesh, body, materials, options) {
+    const snapshot = () => [mesh.time, ...faces.flat().map(i => mesh.node(i)), body];
+    const saved = structuredClone(snapshot());
+    const [floor, skin] = materials;
+    for (const invalid of [
+        null, [], [floor], [floor, skin, skin], [floor, null],
+        [{ friction: 0 }, skin], [floor, { restitution: 0 }],
+        [{ ...floor, friction: -1 }, skin], [floor, { ...skin, friction: Infinity }],
+        [{ ...floor, restitution: NaN }, skin], [floor, { ...skin, restitution: 1.01 }],
+        [{ ...floor, restitution: -0.1 }, skin], [floor, { ...skin, extra: true }],
+    ]) {
+        assert.throws(() => mesh.stepRigidMeshWithMaterials(dt, body, faces, radii, invalid, options), RangeError);
+        assert.deepEqual(snapshot(), saved);
+    }
+    for (const invalid of [{ restitution: 0 }, { restitution: undefined }, { bounceThreshold: -1 }]) {
+        assert.throws(() => mesh.stepRigidMeshWithMaterials(dt, body, faces, radii, materials,
+            { ...options, ...invalid }), RangeError);
+        assert.deepEqual(snapshot(), saved);
+    }
+}
+
+async function replay(file, origins, friction, rows, materials) {
     const self = origins === stacked;
     const points = origins.flatMap(([x, y, z]) => [[x, y, z], [x + 1 / 4, y, z], [x, y + 1 / 4, z]]);
     const mesh = await createMesh(module);
@@ -43,7 +64,10 @@ async function replay(file, origins, friction, rows) {
         mesh.addBar(i, anchor, { area: 0.25, density: 16, young: 400, damping: 1 / 64 });
     });
     let body = structuredClone(initial);
-    const advance = self ? mesh.stepRigidMeshWithSelfContact : mesh.stepRigidMeshTracked;
+    const advance = materials ? mesh.stepRigidMeshWithMaterials :
+        self ? mesh.stepRigidMeshWithSelfContact : mesh.stepRigidMeshTracked;
+    const options = materials ? { ...settings, bounceThreshold: 1 / 256 } : settings;
+    const input = materials ?? friction;
     const totals = Array(self ? 3 : 2).fill(0), loaded = totals.slice();
     for (let step = 1; step <= 64; step++) {
         const row = rows[step - 1];
@@ -73,15 +97,16 @@ async function replay(file, origins, friction, rows) {
                 momentum[Math.floor(i / 3)][j] += node.mass * node.velocity[j] + dt * (f + internal);
             });
         });
+        if (materials && step === 20) invalidMaterials(mesh, body, materials, options);
         if (self && step === 38) {
             // A failed prediction must preserve both the state and the contact order on retry.
             const snapshot = () => [mesh.time, ...points.map((_, i) => mesh.node(i)), body];
             const before = structuredClone(snapshot());
             const away = { ...body, position: [0, 0, -10] };
-            assert.throws(() => advance(Number.MAX_VALUE, away, faces, radii, friction, settings), RangeError);
+            assert.throws(() => advance(Number.MAX_VALUE, away, faces, radii, input, options), RangeError);
             assert.deepEqual(snapshot(), before);
         }
-        const { body: next, contacts, selfContacts = [] } = advance(dt, body, faces, radii, friction, settings);
+        const { body: next, contacts, selfContacts = [] } = advance(dt, body, faces, radii, input, options);
         assert.equal(mesh.time, row[2]);
         assert.equal(contacts.length + selfContacts.length, row[39], label);
         if (!self) {
@@ -100,10 +125,17 @@ async function replay(file, origins, friction, rows) {
             assert.ok(hit, label);
             if (patch === 2) {
                 assert.deepEqual([hit.first, hit.second], faces, label);
-                assert.equal(hit.friction, friction);
+                assert.equal(hit.friction, materials ? Math.fround(friction) : friction);
             } else {
                 assert.deepEqual(hit.face, faces[patch], label);
                 assert.equal(hit.rigidFace, rigidFace(body, row.slice(offset + 8, offset + 11)), label);
+            }
+            if (materials) {
+                // Chrono combines the two float-valued friction coefficients by minimum.
+                const mu = Math.fround(patch === 2 ? friction : Math.min(materials[0].friction, friction));
+                const normal = hit.force.reduce((sum, f, j) => sum + f * hit.normal[j], 0);
+                const tangent = Math.hypot(...hit.force.map((f, j) => f - normal * hit.normal[j]));
+                assert.ok(normal >= 0 && tangent <= mu * normal + 1e-12, label);
             }
             hit.force.forEach((f, j) => {
                 if (patch === 2) momentum[0][j] -= dt * f;
@@ -130,7 +162,10 @@ async function replay(file, origins, friction, rows) {
         });
         body = next;
     }
-    if (self) {
+    if (materials) {
+        assert.deepEqual(totals, [119, 52, 92]);
+        assert.deepEqual(loaded, [62, 22, 31]);
+    } else if (self) {
         assert.deepEqual(totals, friction === 0 ? [119, 50, 64] : [123, 49, 106]);
         assert.deepEqual(loaded, friction === 0 ? [62, 22, 32] : [79, 0, 37]);
     } else {
@@ -139,13 +174,18 @@ async function replay(file, origins, friction, rows) {
     }
 }
 
-for (const [file, origins] of [
+for (const [file, origins, materials] of [
     ["fea-bullet-mobile-patches.csv", sideBySide],
     ["fea-bullet-mobile-self.csv", stacked],
+    ["fea-bullet-mobile-materials.csv", stacked, [
+        { friction: 0.05, restitution: 0.1 }, { friction: 0.35, restitution: 0.4 },
+    ]],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 128);
-    await replay(file, origins, 0, rows.slice(0, 64));
-    await replay(file, origins, 0.5, rows.slice(64));
+    const coefficients = materials ? [materials[1].friction] : [0, 0.5];
+    assert.equal(rows.length, coefficients.length * 64);
+    for (const [i, friction] of coefficients.entries()) {
+        await replay(file, origins, friction, rows.slice(64 * i, 64 * (i + 1)), materials);
+    }
 }

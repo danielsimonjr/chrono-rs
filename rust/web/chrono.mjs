@@ -1570,15 +1570,24 @@ function meshApi(wasm, gravity) {
         const data = geometryResult(wasm, size);
         return Array.from({ length: count }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
     }
-    function stepRigid(dt, body, faces, radii, friction, options, kind) {
-        const indexed = kind !== "triangle", combined = kind === "combined";
+    function surfaceMaterial(value) {
+        check(Object.prototype.toString.call(value) === "[object Object]");
+        const { friction, restitution, ...extra } = value;
+        check(Object.keys(extra).length === 0 && Number.isFinite(friction) && friction >= 0);
+        check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
+        return [friction, restitution];
+    }
+    function stepRigid(dt, body, faces, radii, material, options, kind) {
+        const indexed = kind !== "triangle", separate = kind === "materials";
+        const combined = kind === "combined" || separate;
         check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
         const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
         const pair = nonnegativePair(envelopes);
         const impact = indexed || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (combined) step = wasm.mesh_step_rigid_mesh_with_self_contact;
+        if (separate) step = wasm.mesh_step_rigid_mesh_with_materials;
+        else if (combined) step = wasm.mesh_step_rigid_mesh_with_self_contact;
         else if (kind === "tracked") step = wasm.mesh_step_rigid_mesh_tracked;
         else if (indexed) step = wasm.mesh_step_rigid_mesh;
         else if (impact) step = wasm.mesh_step_rigid_triangle_impact;
@@ -1597,10 +1606,19 @@ function meshApi(wasm, gravity) {
         const maxHits = 4 * rigidCount * faceCount;
         const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
         const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits, projection);
-        check(explicitMethods[code] === "explicit" && Number.isFinite(friction) && friction >= 0);
+        check(explicitMethods[code] === "explicit");
         const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
-        const contact = extended ? [...pair, friction] : [friction];
-        if (impact) writeBounce(contact, contact.length, restitution, bounceThreshold);
+        const contact = extended ? pair : [];
+        if (separate) {
+            check(Array.isArray(material) && material.length === 2 && !("restitution" in options));
+            const threshold = bounceThreshold === undefined ? 0.1 : bounceThreshold;
+            check(Number.isFinite(threshold) && threshold >= 0);
+            contact.push(...surfaceMaterial(material[0]), ...surfaceMaterial(material[1]), threshold);
+        } else {
+            check(Number.isFinite(material) && material >= 0);
+            contact.push(material);
+            if (impact) writeBounce(contact, contact.length, restitution, bounceThreshold);
+        }
         check(Number.isFinite(mass) && mass > 0);
         const moments = vector(inertia);
         check(moments.every(x => x > 0));
@@ -1789,6 +1807,10 @@ function meshApi(wasm, gravity) {
         // are reported on the second deformable triangle in each pair.
         stepRigidMeshWithSelfContact(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "combined");
+        },
+        // Material pairs are ordered rigid then deformable, like the radii.
+        stepRigidMeshWithMaterials(dt, body, faces, radii, materials, options = {}) {
+            return stepRigid(dt, body, faces, radii, materials, options, "materials");
         },
         clearRigidHistory() {
             check(typeof wasm.mesh_clear_rigid_history === "function");

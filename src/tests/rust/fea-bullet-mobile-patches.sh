@@ -8,6 +8,8 @@
 # OUT/self.csv uses the same layout with stacked patches. Hit codes 0 and 1
 # denote floor contact with that patch. Code 2 denotes patch 0 against 1,
 # giving force on patch 1, gap, normal 0 to 1, and points on 0 and 1.
+# OUT/materials.csv uses the stacked layout. Its first column is nominal
+# skin friction .35, with floor friction .05. Restitution is .4 and .1.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -83,10 +85,14 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu, bool self) {
+void run(double mu, const std::string& mode) {
+    const bool materials = mode == "--materials";
+    const bool self = mode == "--self" || materials;
     constexpr double rigid_envelope = 1./64.;
     constexpr double node_envelope = 1./128.;
     ChSystemNSC sys;
+    if (materials)
+        sys.SetMinBounceSpeed(1./256.);
     ChCollisionModel::SetDefaultSuggestedEnvelope(rigid_envelope);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -102,16 +108,19 @@ void run(double mu, bool self) {
     solver->EnableWarmStart(false);
     sys.SetSolver(solver);
 
-    auto material = std::make_shared<ChContactMaterialNSC>();
-    material->SetFriction(mu);
-    material->SetRestitution(0.f);
+    auto floor_material = std::make_shared<ChContactMaterialNSC>();
+    floor_material->SetFriction(materials ? .05f : mu);
+    floor_material->SetRestitution(materials ? .1f : 0.f);
+    auto skin_material = std::make_shared<ChContactMaterialNSC>();
+    skin_material->SetFriction(mu);
+    skin_material->SetRestitution(materials ? .4f : 0.f);
     auto ground = std::make_shared<ChTriangleMeshConnected>();
     ground->GetCoordsVertices() = {{-1.,-1.,0.}, {1.125,-1.,0.}, {-1.,1.125,0.}, {1.125,1.125,0.}};
     ground->GetIndicesVertices() = {{0,1,2}, {1,3,2}};
     auto floor = std::make_shared<ChBody>();
     floor->SetMass(8.);
     floor->SetInertiaXX({2., 2., 2.});
-    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false, 3./32.));
+    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(floor_material, ground, false, false, 3./32.));
     floor->EnableCollision(true);
     sys.AddBody(floor);
 
@@ -153,13 +162,14 @@ void run(double mu, bool self) {
         face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
         boundary.AddElement(face);
     }
-    auto skin = std::make_shared<ChContactSurfaceMesh>(material);
+    auto skin = std::make_shared<ChContactSurfaceMesh>(skin_material);
     skin->AddFacesFromBoundary(boundary, 1./32., true);
     mesh->AddContactSurface(skin);
     const auto& triangles = skin->GetTrianglesXYZ();
     sys.Add(mesh);
 
     bool tangential = false;
+    int sliding = 0;
     for (int step = 1; step <= 64; ++step) {
         // In the stacked case press the upper patch more strongly so
         // its unsupported corners also reach the moving floor.
@@ -227,17 +237,23 @@ void run(double mu, bool self) {
                 incoming -= Vcross(hit.low - center, hit.force);
             }
             tangential |= hit.ft > 1e-8;
-            if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
+            const auto friction = (hit.pair == 2 ? skin_material : floor_material)->GetStaticFriction();
+            if (hit.fn > 1e-6 && std::abs(hit.ft / hit.fn - friction) < 1e-12)
+                sliding |= 1 << hit.pair;
+            if (!(hit.fn >= 0. && hit.ft <= friction * hit.fn + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
         }
         if (!self && ((step == 8 && order != "000111") || (step == 20 && order != "111") ||
                       (step == 45 && (order != "111000" || loaded != 3))))
             throw std::runtime_error("Expected active patches to reverse order on return");
-        // The self contacts occupy solver rows between the two sets of
-        // floor contacts. In the frictionless case all three carry load.
-        if (self && ((step == 1 && (order != "0002" || loaded != 5)) ||
-                     (step == 21 && (order != (mu == 0. ? "000211" : "0002211") || loaded != (mu == 0. ? 7 : 5)))))
-            throw std::runtime_error("Unexpected stacked contact order or load");
+        // The self contacts occupy solver rows between the two sets of floor contacts.
+        if (self && step == 1 && (order != "0002" || loaded != 5))
+            throw std::runtime_error("Unexpected initial stacked contacts");
+        if (self && step == 21) {
+            const bool all_loaded = materials || mu == 0.;
+            if (order != (all_loaded ? "000211" : "0002211") || loaded != (all_loaded ? 7 : 5))
+                throw std::runtime_error("Unexpected stacked contact order or load");
+        }
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
         for (int i = 0; i < n; ++i) {
             // The bar contributes half of its 4 kg mass to the free node.
@@ -273,14 +289,20 @@ void run(double mu, bool self) {
             std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
         std::cout << '\n';
     }
+    if (materials && sliding != 7)
+        throw std::runtime_error("Each material pair must reach its friction limit");
     if (tangential != (mu > 0.))
         throw std::runtime_error("Unexpected friction");
 }
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
-    for (double mu : {0., .5})
-        run(mu, argc == 2 && std::string(argv[1]) == "--self");
+    const std::string mode = argc == 2 ? argv[1] : "";
+    if (mode == "--materials")
+        run(.35, mode);
+    else
+        for (double mu : {0., .5})
+            run(mu, mode);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
@@ -288,3 +310,4 @@ CPP
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/patches"
 "$out/patches" > "$out/cpp.csv"
 "$out/patches" --self > "$out/self.csv"
+"$out/patches" --materials > "$out/materials.csv"

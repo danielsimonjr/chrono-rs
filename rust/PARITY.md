@@ -2985,9 +2985,23 @@ contact rows. All three pairs carry load on frictionless step 21.
 The native and Wasm replays check 341 rigid and 170 internal contacts
 over 128 steps, including 232 loaded points. They compare motion and
 reactions and check momentum balance for each patch and the plate.
-The combined solver uses a common material and one rigid body. Separate
-materials, multiple moving bodies and implicit coupling remain unverified
-in this combined solve.
+
+### Separate NSC materials for rigid and internal contact
+
+The same generator writes `OUT/materials.csv` for
+`rust/tests/fea-bullet-mobile-materials.csv`. The stacked scene uses
+friction 0.05 and restitution 0.1 on the plate, friction 0.35 and
+restitution 0.4 on the mesh, and a rebound threshold of 1/256 m/s.
+The material API follows `ChContactMaterial.h` and
+`ChContactMaterialNSC.cpp`. It converts the input coefficients to
+single precision before taking each minimum independently. The other
+step methods still accept precombined double-precision coefficients.
+
+The 64 steps contain 171 rigid and 92 internal contacts, of which
+115 carry load. All three pairs carry force on step 21. Coverage is
+limited to one rigid body and one material per surface. Different
+materials per face, multiple moving bodies and implicit coupling
+remain unverified in this combined solve.
 
 ### Crossing a deforming seam
 
