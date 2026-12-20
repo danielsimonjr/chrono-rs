@@ -16,17 +16,18 @@ const DT: f64 = 1. / 256.;
 const SWEEP: f64 = 1. / 32.;
 const OVERLAP: f64 = 1. / 1024.;
 
-fn floor() -> Body {
+fn floor(mobile: bool) -> Body {
     let corner = Vec3::X + Vec3::Y;
     let surface = TriangleMesh::new(
         vec![Vec3::ZERO, Vec3::X, Vec3::Y, corner, 0.5 * corner],
         vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]],
     )
     .unwrap();
-    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    let mut body = Body::new(if mobile { 2. } else { 1. }, Vec3::ZERO).unwrap();
     body.mesh = Some(CollisionMesh::new(surface).unwrap());
     body.mesh_sweep_radius = SWEEP;
-    body.fixed = true;
+    body.fixed = !mobile;
+    body.inertia = Vec3::new(1., 1., 1.);
     body
 }
 
@@ -65,6 +66,7 @@ enum Mode {
     FloorOnly,
     CompliantBoth,
     Cohesive,
+    Mobile,
 }
 
 fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
@@ -95,7 +97,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
     a.velocity = Vec3::new(0.125, 0., -0.375);
     b.position = a.position + Vec3::Z * (ha + hb - OVERLAP);
     b.velocity = Vec3::new(0., 0., -0.75);
-    let mut bodies = [floor(), a, b];
+    let mut bodies = [floor(mode == Mode::Mobile), a, b];
     let resistance = ContactResistance {
         rolling: 1. / 128.,
         spinning: 1. / 256.,
@@ -107,7 +109,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
     } else if mode != Mode::None {
         bodies[0].resistance = resistance;
         bodies[1].resistance = resistance;
-        if matches!(mode, Mode::Both | Mode::CompliantBoth) {
+        if matches!(mode, Mode::Both | Mode::CompliantBoth | Mode::Mobile) {
             bodies[2].resistance = resistance;
         }
     }
@@ -130,7 +132,13 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
         body.mask = 0x7fff;
         world.add_body(body);
     }
-    let ids = [layer(1), layer(2)];
+    // Trace the two probes first, then the floor if it is free to move.
+    let ids = [layer(1), layer(2), layer(0)];
+    let moving = if mode == Mode::Mobile {
+        &ids[..]
+    } else {
+        &ids[..2]
+    };
     let mut replay = world.clone();
     for step in 0..128 {
         let before = ids.map(|id| world.body(id).unwrap().velocity);
@@ -149,7 +157,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
 
         write!(out, "{pair},{friction},{},{step}", u8::from(reverse))?;
         let xyz = |v: Vec3| [v.x, v.y, v.z];
-        for id in ids {
+        for &id in moving {
             let body = world.body(id).unwrap();
             let q = body.orientation;
             for (component, value) in xyz(body.position)
@@ -171,7 +179,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
                 write!(out, ",{value}")?;
             }
         }
-        for (id, velocity) in ids.into_iter().zip(before) {
+        for (&id, velocity) in moving.iter().zip(before) {
             let impulse = DT * world.contact_load(id).unwrap().force;
             let change = 2. * (world.body(id).unwrap().velocity - velocity - DT * gravity);
             assert!((impulse - change).norm() < 1e-9);
@@ -267,5 +275,14 @@ fn cohesion_at_both_interfaces() -> io::Result<()> {
         include_str!("mesh-rounded-drop-cohesive.csv"),
         Mode::Cohesive,
         "CHRONO_COHESIVE_TRACE",
+    )
+}
+
+#[test]
+fn rounded_stacks_on_mobile_mesh() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop-mobile.csv"),
+        Mode::Mobile,
+        "CHRONO_MOBILE_TRACE",
     )
 }

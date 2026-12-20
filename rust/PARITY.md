@@ -1294,6 +1294,33 @@ python3 src/tests/rust/mesh-rounded-drop.py "$out" --cohesive --fixture "$out/su
 cmp rust/tests/mesh-rounded-drop-cohesive.csv "$out/summary.csv"
 ```
 
+### Rolling and spinning on a freely moving mesh
+
+In the mobile version of the 28 stacks, the four-face mesh starts at
+rest and moves under gravity and contact loads. Its mass is 2 kg and
+each principal moment is 1 kg·m². All three bodies have rolling and
+spinning resistance. The trace records the mesh state after the two
+primitive states and its impulse after their impulses. The comparison
+checks the momentum change of each body and requires the vector sum
+of contact impulses to stay below 1e−9 N·s in magnitude.
+
+Native Rust and Wasm match the C++ positions, velocities, spins,
+impulses, ordered geometry and iteration counts over 3,584 steps.
+There are 988 contacts across 466 steps, with both interfaces active
+on 158 steps. Both interfaces transfer vertical impulses above
+1e−9 N·s on the initial step of each stack. The remaining 3,118
+contact-free steps exercise free flight after separation. The solver takes 8,156
+iterations in total. Fourteen solves reach the 300-iteration limit.
+
+```sh
+out="$PWD/out/mobile"
+bash src/tests/rust/mesh-rounded-drop.sh build "$out" --mobile
+CHRONO_MOBILE_TRACE="$out/native.csv" cargo test --locked --test mesh_rounded_drop mobile
+CHRONO_MOBILE_TRACE="$out/wasm.csv" node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
+python3 src/tests/rust/mesh-rounded-drop.py "$out" --mobile --fixture "$out/summary.csv"
+cmp rust/tests/mesh-rounded-drop-mobile.csv "$out/summary.csv"
+```
+
 ### Connected triangles against boxes
 
 `src/tests/rust/mesh-box.sh` compares 2,880 placements against ChSystemNSC, including sharp boxes and boxes with a 0.01 m safe margin, both insertion orders, swept sheets, positive envelopes, seams and rotated supports. The script checks the C++ and Wasm data separately against analytical geometry and reports differences between engines. A passing run does not imply identical Bullet contact sets.

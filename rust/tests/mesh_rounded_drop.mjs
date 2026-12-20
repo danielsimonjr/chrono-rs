@@ -36,7 +36,8 @@ function setup(pair, friction, reverse, mode) {
     const a = lower[first], b = upper[second];
     const za = halfHeight(a) + floor.mesh.sweepRadius - 1 / 1024;
     const zb = za + halfHeight(a) + halfHeight(b) - 1 / 1024;
-    const layers = [floor, { ...a, mass: 2, position: [0.5, 0.5, za] },
+    const base = mode === "mobile" ? { mesh: floor.mesh, mass: 2 } : floor;
+    const layers = [base, { ...a, mass: 2, position: [0.5, 0.5, za] },
         { ...b, mass: 2, position: [0.5, 0.5, zb] }];
     const ids = [];
     for (const layer of reverse ? [2, 1, 0] : [0, 1, 2]) {
@@ -45,7 +46,7 @@ function setup(pair, friction, reverse, mode) {
         ids[layer] = id;
         world.setCollisionFilter(id, 0, 0x7fff);
         if (mode === "cohesive") world.setCohesionImpulse(id, 1 / 256);
-        if (mode === "both" || mode === "compliant" || (mode === "floor" && layer < 2)) {
+        if (["both", "compliant", "mobile"].includes(mode) || (mode === "floor" && layer < 2)) {
             world.setContactResistance(id, { rolling: 1 / 128, spinning: 1 / 256 });
         }
         if (mode === "compliant") {
@@ -54,8 +55,8 @@ function setup(pair, friction, reverse, mode) {
                 rolling: 1 / 131072, spinning: 1 / 262144, damping: 1 / 64,
             });
         }
+        if (!shape.fixed) world.setInertia(id, [1, 1, 1]);
         if (!layer) continue;
-        world.setInertia(id, [1, 1, 1]);
         if (shape.box) world.setMeshBoxMargin(id, 1 / 128);
         if (shape.cylinder) world.setMeshCylinderMargin(id, 1 / 128);
         world.setVelocity(id, layer === 1 ? [0.125, 0, -0.375] : [0, 0, -0.75]);
@@ -86,9 +87,10 @@ async function compare(mode, suffix, trace) {
                 assert.deepEqual([name, Number(mu), Number(order)], [pair, friction, reverse]);
                 const expected = schedule.split(" ");
                 assert.equal(expected.length, 128);
-                assert.equal(state.length, 26);
                 const ids = setup(pair, friction, reverse, mode);
                 const movers = ids.slice(1);
+                if (mode === "mobile") movers.push(ids[0]);
+                assert.equal(state.length, 13 * movers.length);
                 for (let step = 0; step < 128; step++) {
                     const row = [pair, friction, reverse, step];
                     const key = row.join("/");
@@ -110,16 +112,17 @@ async function compare(mode, suffix, trace) {
                             Math.abs(v - 2 * (velocity[j] - before[i][j] - gravity[j] * dt)) < 1e-10, key));
                         row.push(...impulse);
                     }
-                    row.push(hits.length, world.contactSolveStats()?.iterations ?? 0);
+                    const iterations = world.contactSolveStats()?.iterations ?? 0;
+                    row.push(hits.length, iterations);
                     for (const hit of hits) appendHit(row, hit, ids);
-                    assert.equal(row.length, 38 + 12 * hits.length, key);
+                    assert.equal(row.length, 6 + 16 * movers.length + 12 * hits.length, key);
                     assert.ok(row.slice(1).every(Number.isFinite), key);
                     const sequence = hits.map(hit => {
                         const a = ids.indexOf(hit.a), b = ids.indexOf(hit.b);
                         assert.equal(Math.abs(a - b), 1, key);
                         return Math.min(a, b);
                     }).join("");
-                    assert.equal(row[37] + ":" + sequence, expected[step], key);
+                    assert.equal(iterations + ":" + sequence, expected[step], key);
                     if (step === 127) {
                         state.forEach((value, i) => {
                             const delta = Math.abs(row[i + 4] - Number(value));
@@ -142,3 +145,4 @@ await compare("both", "-resistance", process.env.CHRONO_RESISTANCE_TRACE);
 await compare("floor", "-mixed-resistance", process.env.CHRONO_MIXED_TRACE);
 await compare("compliant", "-compliant", process.env.CHRONO_COMPLIANT_TRACE);
 await compare("cohesive", "-cohesive", process.env.CHRONO_COHESIVE_TRACE);
+await compare("mobile", "-mobile", process.env.CHRONO_MOBILE_TRACE);
