@@ -235,11 +235,14 @@ await assert.rejects(createShellGroup(module, 1, [[0, Infinity, 0]]), RangeError
     for (let step = 0; step < 256; step++) {
         for (const hit of group.contacts(dt, options, flags)) {
             const row = rows[cursor++];
-            assert.equal(row.length, 12);
+            assert.equal(row.length, 17);
             assert.deepEqual([step, ...hit.meshes], row.slice(0, 3));
-            const values = [...hit.pointA, ...hit.pointB, ...hit.force];
+            assert.ok(hit.depth < 0 && Math.abs(hit.depth - row[15]) <= 5e-8);
+            assert.equal(hit.effectiveRadius, row[16]);
+            assert.ok(Math.abs(Math.hypot(...hit.normal) - 1) < 1e-12);
+            const values = [...hit.pointA, ...hit.pointB, ...hit.force, ...hit.normal];
             values.forEach((value, i) => {
-                const tolerance = i < 6 ? 5e-8 : 2e-6;
+                const tolerance = i < 6 ? 5e-8 : i < 9 ? 2e-6 : 1e-7;
                 assert.ok(Math.abs(value - row[i + 3]) <= tolerance,
                     `step ${step}, ${value} vs ${row[i + 3]}`);
             });

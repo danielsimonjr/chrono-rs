@@ -2304,11 +2304,19 @@ function evaluateShellContacts(operation, dt, options) {
 function shellContactRecords(wasm, count, grouped = false) {
     if (!count) return [];
     const stride = grouped ? 13 : 11;
-    const data = geometryResult(wasm, count * stride);
+    const width = wasm.shell_contact_geometry_width?.() ?? 0;
+    check(width === 0 || width === 5);
+    const data = geometryResult(wasm, count * (stride + width));
     return Array.from({ length: count }, (_, i) => {
         const j = i * stride + (grouped ? 2 : 0);
+        const k = count * stride + i * width;
         return {
             ...(grouped ? { meshes: [data[j - 2], data[j - 1]] } : {}),
+            ...(width ? {
+                normal: Array.from(data.subarray(k, k + 3)),
+                depth: data[k + 3],
+                effectiveRadius: data[k + 4],
+            } : {}),
             faces: [data[j], data[j + 1]],
             pointA: Array.from(data.subarray(j + 2, j + 5)),
             pointB: Array.from(data.subarray(j + 5, j + 8)),

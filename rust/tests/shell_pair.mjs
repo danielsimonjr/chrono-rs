@@ -53,6 +53,9 @@ function momentum(nodes) {
         assert.deepEqual(hit.faces, [0, 0]);
         assert.deepEqual(hit.pointA, [x, y, radiusA]);
         assert.deepEqual(hit.pointB, [x, y, gap - radiusB]);
+        assert.ok(hit.normal.every((v, i) => v === [0, 0, 1][i]));
+        assert.equal(hit.depth, gap - radiusA - radiusB);
+        assert.equal(hit.effectiveRadius, 0.1);
         assert.deepEqual(hit.force, [-1.125, 0, 4.125]);
     }
     assert.deepEqual(state(a), state(manual.a));
@@ -86,6 +89,9 @@ function momentum(nodes) {
         const other = back.find(h => h.pointA.every((v, i) => v === hit.pointB[i]));
         assert.ok(other);
         assert.deepEqual(other.pointB, hit.pointA);
+        assert.ok(hit.normal.every((v, i) => other.normal[i] === -v));
+        assert.equal(other.depth, hit.depth);
+        assert.equal(other.effectiveRadius, hit.effectiveRadius);
         assert.ok(hit.force.every((v, i) => other.force[i] === -v));
     }
     assert.equal(shells.step(dt, settings, upperMaterial), 3);
@@ -110,6 +116,12 @@ for (const [file, other] of [
         const before = meshes.map(mesh => momentum(state(mesh).nodes));
         const hits = shells.contacts(dt, settings, other);
         assert.equal(hits.length, expected[1]);
+        for (const { pointA, pointB, normal, depth, effectiveRadius } of hits) {
+            const projected = normal.reduce((sum, n, i) => sum + n * (pointB[i] - pointA[i]), 0);
+            assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12, `step ${step}`);
+            assert.ok(depth < 0 && Math.abs(projected - depth) < 1e-12, `step ${step}`);
+            assert.equal(effectiveRadius, 0.1);
+        }
         assert.equal(shells.step(dt, settings, other), hits.length);
         let column = 2;
         for (const [side, mesh] of meshes.entries()) {
