@@ -597,6 +597,40 @@ pub extern "C" fn mesh_step_rigid_triangle(
     sharpness: f64,
     tolerance: f64,
 ) -> i32 {
+    mesh_step_rigid_triangle_with_envelopes(
+        dt,
+        face_count,
+        rigid_radius,
+        mesh_radius,
+        0.,
+        0.,
+        friction,
+        stabilization,
+        max_recovery_speed,
+        max_iterations,
+        omega,
+        sharpness,
+        tolerance,
+    )
+}
+
+/// Same body and contact records, with separate rigid and mesh envelopes.
+#[no_mangle]
+pub extern "C" fn mesh_step_rigid_triangle_with_envelopes(
+    dt: f64,
+    face_count: usize,
+    rigid_radius: f64,
+    mesh_radius: f64,
+    rigid_envelope: f64,
+    mesh_envelope: f64,
+    friction: f64,
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> i32 {
     const BODY_WIDTH: usize = 26;
     const CONTACT_WIDTH: usize = 16;
     // Bullet stores at most four witnesses per face pair.
@@ -635,11 +669,12 @@ pub extern "C" fn mesh_step_rigid_triangle(
             faces.push([a, b, c]);
         }
         let Ok(hits) = MESH.with_borrow_mut(|mesh| {
-            mesh.step_rigid_triangle(
+            mesh.step_rigid_triangle_with_envelopes(
                 dt,
                 &mut body,
                 &faces,
                 [rigid_radius, mesh_radius],
+                [rigid_envelope, mesh_envelope],
                 friction,
                 settings,
             )

@@ -2916,8 +2916,18 @@ The projected solver includes the body's six velocity components and
 the active nodes in one system. The incoming pose defines the moment
 arms and local angular Jacobian. Chrono reports contact torque about
 the updated center after projection. Both tests check the two moments
-separately. These comparisons exercise a single free rigid triangle,
-zero envelopes and zero restitution. Compound rigid meshes and implicit
+separately.
+
+The generator also writes `OUT/mobile-envelope.csv` for
+`rust/tests/fea-bullet-mobile-envelope.csv`. Envelopes of 1/64 m on the
+body and 1/128 m on the XYZ face expand the search. After Bullet refresh,
+the solver removes each envelope from its witness before computing the
+rigid moment arm and the deformable interpolation weights. Over 128 steps
+the C++ trace contains 258 contacts, including 197 with positive gaps.
+Both friction cases retain three witnesses on steps 33–43 with zero force.
+
+These comparisons exercise a single free rigid triangle with zero
+restitution. Compound rigid meshes and implicit
 coupled dynamics remain unverified in this solver.
 
 ### Crossing a deforming seam

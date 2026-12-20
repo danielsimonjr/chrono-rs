@@ -5,10 +5,6 @@ import { createMesh } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const csv = await readFile(new URL("fea-bullet-mobile.csv", import.meta.url), "utf8");
-const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 128);
-
 const dt = 1 / 128, faces = [[0, 1, 2]], radii = [3 / 32, 1 / 32];
 const options = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4 };
 const initial = {
@@ -33,13 +29,13 @@ function toLocal([w, ...axis], v) {
     return cross(axis, t).map((u, i) => v[i] + 2 * (u - w * t[i]));
 }
 
-for (const [id, friction] of [0, 0.5].entries()) {
+async function replay(file, friction, rows, settings, expected) {
     const mesh = await truss();
     let body = structuredClone(initial);
-    let count = 0, loaded = 0;
+    let count = 0, loaded = 0, separated = 0;
     for (let step = 1; step <= 64; step++) {
-        const row = rows[id * 64 + step - 1];
-        const label = `mu=${friction}, step ${step}`;
+        const row = rows[step - 1];
+        const label = `${file}, mu=${friction}, step ${step}`;
         const end = 22 + 13 * row[21];
         assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 19, friction, step, step * dt]);
         const compare = (column, values, tolerance) => values.forEach((x, i) => {
@@ -50,11 +46,12 @@ for (const [id, friction] of [0, 0.5].entries()) {
 
         for (const i of faces[0]) mesh.setLoad(i, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
         const before = structuredClone(body);
-        const { body: next, contacts } = mesh.stepRigidTriangle(dt, body, faces, radii, friction, options);
+        const { body: next, contacts } = mesh.stepRigidTriangle(dt, body, faces, radii, friction, settings);
         assert.deepEqual(body, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(contacts.length, row[21], label);
         count += contacts.length;
+        if (settings.envelopes) assert.equal(contacts.length, step <= 43 ? 3 : 0, label);
         for (const i of faces[0]) {
             const node = mesh.node(i);
             compare(3 + 6 * i, [...node.position, ...node.velocity], 1e-13);
@@ -63,7 +60,13 @@ for (const [id, friction] of [0, 0.5].entries()) {
             assert.deepEqual(hit.face, faces[0]);
             const offset = 22 + 13 * i;
             assert.equal(hit.force.length, 3);
-            if (Math.hypot(...hit.force) > 0) loaded++;
+            const active = Math.hypot(...hit.force) > 0;
+            if (active) loaded++;
+            if (settings.envelopes) {
+                assert.equal(active, step <= 32, label);
+                if (step === 1) assert.equal(hit.distance, 0, label);
+            }
+            if (hit.distance > 0) separated++;
             compare(offset, hit.force, 2e-12);
             compare(offset + 3, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB], 1e-13);
         }
@@ -85,7 +88,18 @@ for (const [id, friction] of [0, 0.5].entries()) {
         }
         body = next;
     }
-    assert.deepEqual([count, loaded], id === 0 ? [86, 84] : [89, 87]);
+    assert.deepEqual([count, loaded, separated], expected);
+}
+
+for (const [file, settings, counts] of [
+    ["fea-bullet-mobile.csv", options, [[86, 84, 0], [89, 87, 0]]],
+    ["fea-bullet-mobile-envelope.csv", { ...options, envelopes: [1 / 64, 1 / 128] }, [[129, 96, 112], [129, 96, 85]]],
+]) {
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 128);
+    await replay(file, 0, rows.slice(0, 64), settings, counts[0]);
+    await replay(file, 0.5, rows.slice(64), settings, counts[1]);
 }
 
 // Fail after the first free step, when the triangles already overlap.
@@ -103,6 +117,12 @@ for (const invalid of [
     assert.throws(() => mesh.stepRigidTriangle(dt, { ...body, ...invalid }, faces, radii, 0), RangeError);
     assert.deepEqual(state(), before);
 }
+for (const envelopes of [
+    [], [0], [1, 2, 3], [-1, 1], [1, -1], [0, NaN], [Infinity, 0], [Number.MAX_VALUE, Number.MAX_VALUE],
+]) {
+    assert.throws(() => mesh.stepRigidTriangle(dt, body, faces, radii, 0, { envelopes }), RangeError);
+    assert.deepEqual(state(), before);
+}
 for (const args of [
     [0, body, faces, radii, 0], [Number.MAX_VALUE, body, faces, radii, 0],
     [dt, body, [[0, 1, 6]], radii, 0], [dt, body, [[0, 0, 1]], radii, 0],
@@ -114,7 +134,7 @@ for (const args of [
     assert.deepEqual(state(), before);
 }
 const retry = mesh.stepRigidTriangle(dt, body, faces, radii, 0, options);
-assert.equal(retry.contacts.length, rows[1][21]);
+assert.equal(retry.contacts.length, 3);
 assert.equal(mesh.time, 2 * dt);
 
 const control = await truss();

@@ -1,7 +1,7 @@
 //! One rigid triangle and three suspended nodes. Reference from
-//! src/tests/rust/fea-bullet-rigid.sh (mobile.csv).
+//! src/tests/rust/fea-bullet-rigid.sh.
 use chrono_rs::{
-    fea::{Error, Mesh, Projection, RigidTriangle},
+    fea::{Error, Mesh, Projection, RigidContact, RigidTriangle},
     math::{Quat, Vec3},
     solver::ChronoPsor,
 };
@@ -9,6 +9,7 @@ use chrono_rs::{
 const DT: f64 = 1. / 128.;
 const FACES: [[usize; 3]; 1] = [[0, 1, 2]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
+const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
 
 fn settings() -> Projection {
     Projection {
@@ -52,12 +53,32 @@ fn scene() -> (Mesh, RigidTriangle) {
     (mesh, body)
 }
 
+fn step_enveloped(
+    mesh: &mut Mesh,
+    body: &mut RigidTriangle,
+    envelopes: [f64; 2],
+    mu: f64,
+) -> Result<Vec<RigidContact>, Error> {
+    mesh.step_rigid_triangle_with_envelopes(DT, body, &FACES, RADII, envelopes, mu, settings())
+}
+
 #[test]
 fn moving_support_matches_chrono_contacts_motion_and_reactions() {
-    let mut rows = include_str!("fea-bullet-mobile.csv").lines();
+    replay(include_str!("fea-bullet-mobile.csv"), false);
+}
+
+#[test]
+fn moving_support_with_unequal_envelopes_matches_chrono() {
+    replay(include_str!("fea-bullet-mobile-envelope.csv"), true);
+}
+
+fn replay(csv: &str, with_envelopes: bool) {
+    let mut rows = csv.lines();
     for mu in [0., 0.5] {
         let (mut mesh, mut body) = scene();
         let mut contacts = 0;
+        let mut separated = 0;
+        let mut touching = 0;
         for step in 1..=64 {
             let row: Vec<f64> = rows
                 .next()
@@ -86,12 +107,19 @@ fn moving_support_matches_chrono_contacts_motion_and_reactions() {
             let incoming = body;
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let hits = mesh
-                .step_rigid_triangle(DT, &mut body, &FACES, RADII, mu, settings())
-                .unwrap();
+            let hits = if with_envelopes {
+                step_enveloped(&mut mesh, &mut body, ENVELOPES, mu)
+            } else {
+                mesh.step_rigid_triangle(DT, &mut body, &FACES, RADII, mu, settings())
+            }
+            .unwrap();
             assert_eq!(mesh.time(), row[2]);
             assert_eq!(hits.len() as f64, row[21], "friction {mu}, step {step}");
-            assert_eq!(!hits.is_empty(), (2..=33).contains(&step));
+            if with_envelopes {
+                assert_eq!(hits.len(), if step <= 43 { 3 } else { 0 });
+            } else {
+                assert_eq!(!hits.is_empty(), (2..=33).contains(&step));
+            }
             contacts += hits.len();
             let end = 22 + 13 * hits.len();
             assert_eq!(row.len(), end + 19);
@@ -110,6 +138,12 @@ fn moving_support_matches_chrono_contacts_motion_and_reactions() {
                 let base = 22 + 13 * i;
                 vector(base, hit.force, 2e-12);
                 check(base + 3, hit.distance, 1e-13);
+                assert_eq!(
+                    hit.distance.partial_cmp(&0.),
+                    row[base + 3].partial_cmp(&0.)
+                );
+                separated += usize::from(hit.distance > 0.);
+                touching += usize::from(hit.distance == 0.);
                 vector(base + 4, hit.normal, 1e-13);
                 vector(base + 7, hit.point_a, 1e-13);
                 vector(base + 10, hit.point_b, 1e-13);
@@ -137,7 +171,14 @@ fn moving_support_matches_chrono_contacts_motion_and_reactions() {
             assert!((dp - force * DT).norm() < 1e-13);
             assert!((dl - local * DT).norm() < 1e-13);
         }
-        assert_eq!(contacts, if mu == 0. { 86 } else { 89 });
+        if with_envelopes {
+            assert_eq!(
+                (separated, touching),
+                if mu == 0. { (112, 6) } else { (85, 7) }
+            );
+        } else {
+            assert_eq!(contacts, if mu == 0. { 86 } else { 89 });
+        }
     }
     assert!(rows.next().is_none());
 }
@@ -201,6 +242,46 @@ fn rejected_steps_preserve_both_participants() {
     let mut warm = settings();
     warm.solver.warm_start = true;
     reject(body, &FACES, RADII, 0.5, warm);
+}
+
+#[test]
+fn envelope_cutoff_leaves_the_physical_contact_points_unchanged() {
+    let (mesh, mut body) = scene();
+    let gap = 1. / 256.;
+    body.position.z = -gap;
+    let trial = |envelopes| {
+        let mut floor = body;
+        step_enveloped(&mut mesh.clone(), &mut floor, envelopes, 0.).unwrap()
+    };
+    assert!(trial([gap / 2.; 2]).is_empty());
+    let hits = trial(ENVELOPES);
+    assert_eq!(hits.len(), 3);
+    for (id, hit) in hits.iter().enumerate() {
+        let upper = mesh.node(id).unwrap().position - Vec3::Z * RADII[1];
+        assert_eq!(hit.distance, gap);
+        assert_eq!(hit.normal, Vec3::Z);
+        assert_eq!(hit.point_a, upper - Vec3::Z * gap);
+        assert_eq!(hit.point_b, upper);
+        assert_eq!(hit.force, Vec3::ZERO);
+    }
+}
+
+#[test]
+fn invalid_envelopes_preserve_both_participants() {
+    let (mut mesh, mut body) = scene();
+    body.velocity = Vec3::Z;
+    let original = body;
+    let before = mesh.clone();
+    for bad in [-0.01, f64::NAN, f64::INFINITY, f64::MAX] {
+        for envelopes in [[bad, 0.], [0., bad]] {
+            assert_eq!(
+                step_enveloped(&mut mesh, &mut body, envelopes, 0.5),
+                Err(Error::InvalidProjection)
+            );
+            assert_eq!(body, original);
+            unchanged(&mesh, &before);
+        }
+    }
 }
 
 #[test]

@@ -141,8 +141,27 @@ impl Mesh {
         friction: f64,
         settings: Projection,
     ) -> Result<Vec<RigidContact>, Error> {
+        self.step_rigid_triangle_with_envelopes(dt, body, faces, radii, [0.; 2], friction, settings)
+    }
+
+    /// Expand the contact search by nonnegative envelopes in metres, rigid
+    /// first. Witnesses and signed gaps refer to the physical swept surfaces.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_triangle_with_envelopes(
+        &mut self,
+        dt: f64,
+        body: &mut RigidTriangle,
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+        settings: Projection,
+    ) -> Result<Vec<RigidContact>, Error> {
         body.validate()?;
-        if radii.iter().any(|&r| r < 0. || !(r as f32).is_finite())
+        if radii
+            .iter()
+            .chain(&envelopes)
+            .any(|&r| r < 0. || !(r as f32).is_finite())
             || radii[0] + radii[1] <= 0.
             || !friction.is_finite()
             || friction < 0.
@@ -156,8 +175,11 @@ impl Mesh {
             position: body.position,
             rotation: body.rotation,
         };
+        // ChCollisionModel stores the search envelopes as single precision.
+        // Remove them before computing the moment arm and face weights.
+        let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
         let hits = rigid
-            .rigid_xyz_contacts(&skin, frame, radii)
+            .rigid_xyz_contacts(&skin, frame, radii, [ea, eb])
             .ok_or(Error::InvalidProjection)?;
         let pairs: Vec<_> = hits
             .into_iter()
@@ -166,10 +188,10 @@ impl Mesh {
                 friction,
                 hit: RigidContact {
                     face: faces[id],
-                    point_a: hit.point_a,
-                    point_b: hit.point_b,
+                    point_a: hit.point_a - hit.normal * ea,
+                    point_b: hit.point_b + hit.normal * eb,
                     normal: hit.normal,
-                    distance: hit.depth,
+                    distance: hit.depth + ea + eb,
                     force: Vec3::ZERO,
                 },
             })
