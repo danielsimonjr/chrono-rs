@@ -1,22 +1,10 @@
 //! Bullet allocates child manifolds in one dispatcher shared by all proxies.
 //! Local child lists alone cannot predict which slot fills a vacancy.
-use super::{face_bounds, Aabb, CollisionMesh, Frame, IndexedHits, RigidXyzHistory, Transform};
+use super::{face_bounds, Aabb, CollisionMesh, Frame, Transform};
 use crate::broadphase::TriangleProxies;
 use std::collections::BTreeMap;
 
 type Key = (usize, usize, usize);
-
-pub(super) fn bounds(
-    mesh: &CollisionMesh,
-    xyz: &CollisionMesh,
-    frame: Frame,
-    [ma, mb]: [[f32; 2]; 2],
-) -> Option<Vec<Aabb>> {
-    let mut result = Vec::with_capacity(xyz.faces().len() + 1);
-    result.push(mesh.scalar_proxy_bounds(frame, ma[0], ma[1])?);
-    append_xyz(&mut result, xyz, mb)?;
-    Some(result)
-}
 
 pub(super) fn append_xyz(
     result: &mut Vec<Aabb>,
@@ -38,15 +26,16 @@ pub(super) struct Dispatch {
 
 impl Dispatch {
     pub(super) fn begin(
-        previous: &RigidXyzHistory,
+        previous: &TriangleProxies,
+        order: &[Key],
+        prefix: usize,
         bounds: &[Aabb],
     ) -> Option<(Self, Vec<(usize, usize)>)> {
-        let mut proxies = previous.proxies.clone();
+        let mut proxies = previous.clone();
         let mut dispatch = Self {
             proxies: TriangleProxies::default(),
-            slots: previous.order.clone(),
-            positions: previous
-                .order
+            slots: order.to_vec(),
+            positions: order
                 .iter()
                 .copied()
                 .enumerate()
@@ -56,7 +45,7 @@ impl Dispatch {
         // Broadphase cleanup destroys entire child algorithms before new
         // pairs are processed. A compound releases children by shape index.
         let pairs = proxies
-            .advance_dispatch(bounds, |(a, b)| {
+            .advance_dispatch(bounds, prefix, |(a, b)| {
                 while let Some((&key, _)) = dispatch
                     .positions
                     .range((a, b, 0)..=(a, b, usize::MAX))
@@ -90,8 +79,13 @@ impl Dispatch {
         }
     }
 
-    pub(super) fn finish(self, next: &mut RigidXyzHistory, hits: &mut IndexedHits) {
-        hits.sort_by_key(|&([i, j], _)| self.positions[&(0, j + 1, i)]);
+    pub(super) fn finish_multiple(
+        self,
+        next: &mut super::RigidTriangleHistory,
+        hits: &mut super::BodyHits,
+        split: usize,
+    ) {
+        hits.sort_by_key(|&([id, i, j], _)| self.positions[&(id, split + j, i)]);
         next.order = self.slots;
         next.proxies = self.proxies;
     }

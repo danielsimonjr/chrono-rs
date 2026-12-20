@@ -617,9 +617,10 @@ impl TriangleProxies {
     pub(crate) fn advance_dispatch(
         &mut self,
         bounds: &[Aabb],
+        prefix: usize,
         on_release: impl FnMut((usize, usize)),
     ) -> Option<&[(usize, usize)]> {
-        self.update(bounds, 0, on_release)?;
+        self.update(bounds, prefix, on_release)?;
         Some(&self.order)
     }
 
@@ -835,7 +836,7 @@ mod tests {
         let mut dispatcher = proxies.clone();
         let mut released = Vec::new();
         let raw = dispatcher
-            .advance_dispatch(&bounds, |pair| released.push(pair))
+            .advance_dispatch(&bounds, 0, |pair| released.push(pair))
             .unwrap();
         let contacts = proxies.advance(&bounds).unwrap().to_vec();
         assert_eq!(released, [(0, 1)]);
@@ -883,7 +884,7 @@ mod tests {
         let mut released = Vec::new();
         let mut release = |pair| released.push(pair);
         assert_eq!(
-            proxies.advance_dispatch(&bounds, &mut release).unwrap(),
+            proxies.advance_dispatch(&bounds, 0, &mut release).unwrap(),
             [(0, 1), (1, 2), (0, 2)]
         );
         // Move two leaves together: (0,1) survives, new pairs fill the
@@ -892,7 +893,7 @@ mod tests {
         bounds[1] = interval(4.5);
         for _ in 0..2 {
             assert_eq!(
-                proxies.advance_dispatch(&bounds, &mut release).unwrap(),
+                proxies.advance_dispatch(&bounds, 0, &mut release).unwrap(),
                 [(0, 1), (1, 3), (0, 3)]
             );
         }

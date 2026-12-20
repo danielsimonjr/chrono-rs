@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: bash fea-bullet-multiple.sh BUILD OUT (FEA-enabled shared Chrono_core)
-# OUT/cpp.csv rows start with mu, step, time, three free-node position and
+# OUT/cpp.csv (single triangles) and OUT/compound.csv (connected quads)
+# start with mu, step, time, three free-node position and
 # velocity pairs and hit count. Each hit gives support ID, force on the
 # upper triangle, gap, support-to-upper normal, lower and upper witnesses.
 # Each support in registration order then contributes world force, world
@@ -20,6 +21,7 @@ cat > "$out/multiple.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
@@ -72,7 +74,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu) {
+void run(double mu, bool compound) {
     constexpr double rigid_envelope = 1./64.;
     constexpr double node_envelope = 1./128.;
     ChSystemNSC sys;
@@ -99,7 +101,13 @@ void run(double mu) {
     std::array<std::shared_ptr<ChBody>, 2> supports;
     for (int j = 0; j < 2; ++j) {
         auto ground = std::make_shared<ChTriangleMeshConnected>();
-        if (j == 0)
+        if (compound && j == 0) {
+            ground->GetCoordsVertices() = {{-1.,-1.,0.}, {1.125,-1.,0.}, {-1.,1.125,0.}, {1.125,1.125,0.}};
+            ground->GetIndicesVertices() = {{0,1,2}, {1,3,2}};
+        } else if (compound) {
+            ground->GetCoordsVertices() = {{-1.,-1.125,0.}, {1.125,-1.125,0.}, {-1.,1.,0.}, {1.125,1.,0.}};
+            ground->GetIndicesVertices() = {{0,1,3}, {0,3,2}};
+        } else if (j == 0)
             ground->AddTriangle({-1.,-1.,0.}, {1.125,-1.,0.}, {-1.,1.125,0.});
         else
             ground->AddTriangle({1.125,-1.,0.}, {1.125,1.125,0.}, {-1.,1.125,0.});
@@ -153,6 +161,7 @@ void run(double mu) {
     sys.Add(mesh);
 
     bool tangential = false;
+    std::array<ChVector3d, n> witness_corners;
     for (int step = 1; step <= 64; ++step) {
         for (const auto& node : {nodes[0], nodes[1], nodes[2]})
             node->SetForce(step <= 32 ? ChVector3d(1., 0., -8.) : ChVector3d(0., 0., 8.));
@@ -190,16 +199,30 @@ void run(double mu) {
             throw std::runtime_error("Unexpected contact or sweep count");
         std::array<ChVector3d, n> loads{};
         std::array<ChVector3d, 2> force{}, torque{}, incoming{};
-        // The last support registered is reported first. Its contacts
-        // belong to corners 1 and 2, followed by corner 0 on support 0.
-        if (hits.size() != (step <= 44 ? 3 : 0))
+        // The last support registered is reported first. Each compound
+        // visits child 1 before child 0. Past step 44 only cached contacts
+        // remain, with the XYZ witnesses from the last collision pass.
+        if (step <= 44)
+            witness_corners = position;
+        int expected = step <= 44 ? 3 : 0;
+        if (compound) {
+            if (step <= (mu == 0. ? 44 : 45))
+                expected = 6;
+            else if (step <= 51)
+                expected = 4;
+            else if (step == 52 && mu > 0.)
+                expected = 1;
+        }
+        if (hits.size() != expected)
             throw std::runtime_error("Unexpected contact timing");
         for (size_t k = 0; k < hits.size(); ++k) {
             const auto& hit = hits[k];
             const int j = hit.support;
-            const int corner = (k + 1) % n;
-            if (j != (corner == 0 ? 0 : 1) || (hit.fn > 0.) != (step <= 32) ||
-                (hit.high + hit.normal / 32. - position[corner]).Length() > 3e-8)
+            constexpr int corners[] = {0, 2, 1, 1, 2, 0};
+            const int corner = compound ? corners[expected == 4 && k == 3 ? 5 : k] : (k + 1) % n;
+            const int support = compound ? k < 3 : corner != 0;
+            if (j != support || (hit.fn > 0.) != (step <= 32) ||
+                (hit.high + hit.normal / 32. - witness_corners[corner]).Length() > 3e-8)
                 throw std::runtime_error("Unexpected support, load or corner order");
             force[j] -= hit.force;
             torque[j] -= Vcross(hit.low - supports[j]->GetPos(), hit.force);
@@ -258,13 +281,14 @@ void run(double mu) {
         throw std::runtime_error("Unexpected friction");
 }
 
-int main() {
+int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu);
+        run(mu, argc == 2 && std::string(argv[1]) == "--compound");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/multiple.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/multiple"
 "$out/multiple" > "$out/cpp.csv"
+"$out/multiple" --compound > "$out/compound.csv"
