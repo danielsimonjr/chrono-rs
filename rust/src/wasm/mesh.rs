@@ -1,11 +1,11 @@
 //! Mesh and rigid body worlds have separate clocks and lifetimes.
-use super::geometry::{index, DATA};
+use super::geometry::{index, read_geometry, DATA};
 use crate::{
     fea::{
         BulletHistory, ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh,
         NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, RigidContact, RigidHistory,
-        RigidMesh, RigidTriangle, RigidTriangleHistory, SurfaceMaterial, SweptEdgeContact,
-        TriangleContact, TriangleImpact,
+        RigidMesh, RigidTriangleHistory, SurfaceMaterial, SweptEdgeContact, TriangleContact,
+        TriangleImpact,
     },
     geometry::CollisionMesh,
     math::{Quat, Vec3},
@@ -726,88 +726,152 @@ fn append_rigid_contact(data: &mut Vec<f64>, hit: RigidContact) {
     data.extend([hit.distance, hit.force.x, hit.force.y, hit.force.z]);
 }
 
-/// Repeat the 26-double triangle record per body, followed by deformable
-/// face triples. Each returned contact starts with its zero-based body index.
-#[no_mangle]
-pub extern "C" fn mesh_step_rigid_triangles(
-    dt: f64,
-    body_count: usize,
-    face_count: usize,
-    rigid_radius: f64,
-    mesh_radius: f64,
-    rigid_envelope: f64,
-    mesh_envelope: f64,
-    friction: f64,
-    restitution: f64,
-    bounce_threshold: f64,
-    stabilization: f64,
-    max_recovery_speed: f64,
-    max_iterations: usize,
-    omega: f64,
-    sharpness: f64,
-    tolerance: f64,
-) -> i32 {
-    const BODY_WIDTH: usize = 26;
-    let max_hits = body_count.saturating_mul(face_count).saturating_mul(4);
-    if !(1..=256).contains(&body_count) || !projection_budget(max_hits, max_iterations) {
-        return -1;
-    }
-    let settings = projection_settings(
-        stabilization,
-        max_recovery_speed,
-        max_iterations,
-        omega,
-        sharpness,
-        tolerance,
-    );
-    let body_len = body_count * BODY_WIDTH;
-    DATA.with_borrow_mut(|data| {
-        let extra = 17 * max_hits - 3 * face_count;
-        if data.len() != body_len + 3 * face_count || data.try_reserve_exact(extra).is_err() {
-            return -1;
-        }
-        let Some(faces) = read_faces(&data[body_len..]) else {
-            return -1;
-        };
-        let mut bodies: Vec<_> = data[..body_len]
-            .as_chunks::<BODY_WIDTH>()
+fn read_rigid_body(data: &mut &[f64], indexed: Option<(usize, usize)>) -> Option<RigidMesh> {
+    let (vertices, faces) = if let Some((nv, nf)) = indexed {
+        let geometry = read_geometry(data, nv, nf, CollisionMesh::MAX_ELEMENTS)?;
+        (geometry.vertices, geometry.triangles)
+    } else {
+        let (xyz, rest) = data.split_at_checked(9)?;
+        *data = rest;
+        let vertices = xyz
+            .as_chunks::<3>()
             .0
             .iter()
-            .map(|record| {
-                let xyz = |i: usize| Vec3::new(record[i], record[i + 1], record[i + 2]);
-                RigidTriangle {
-                    vertices: [xyz(0), xyz(3), xyz(6)],
-                    mass: record[9],
-                    inertia: xyz(10),
-                    position: xyz(13),
-                    rotation: Quat::new(record[16], record[17], record[18], record[19]),
-                    velocity: xyz(20),
-                    angular_velocity: xyz(23),
-                }
-            })
+            .map(|&[x, y, z]| Vec3::new(x, y, z))
             .collect();
-        let Ok(hits) = MESH.with_borrow_mut(|mesh| {
-            TRIANGLE_HISTORY.with_borrow_mut(|history| {
-                mesh.step_rigid_triangles(
-                    dt,
-                    &mut bodies,
-                    &faces,
-                    [rigid_radius, mesh_radius],
-                    [rigid_envelope, mesh_envelope],
-                    friction,
-                    restitution,
-                    bounce_threshold,
-                    settings,
-                    history,
-                )
+        (vertices, vec![[0, 1, 2]])
+    };
+    let (state, rest) = data.split_at_checked(17)?;
+    *data = rest;
+    let xyz = |i: usize| Vec3::new(state[i], state[i + 1], state[i + 2]);
+    Some(RigidMesh {
+        vertices,
+        faces,
+        mass: state[0],
+        inertia: xyz(1),
+        position: xyz(4),
+        rotation: Quat::new(state[7], state[8], state[9], state[10]),
+        velocity: xyz(11),
+        angular_velocity: xyz(14),
+    })
+}
+
+macro_rules! rigid_batch_export {
+    ($name:ident, $indexed:literal) => {
+        #[no_mangle]
+        pub extern "C" fn $name(
+            dt: f64,
+            body_count: usize,
+            face_count: usize,
+            rigid_radius: f64,
+            mesh_radius: f64,
+            rigid_envelope: f64,
+            mesh_envelope: f64,
+            friction: f64,
+            restitution: f64,
+            bounce_threshold: f64,
+            stabilization: f64,
+            max_recovery_speed: f64,
+            max_iterations: usize,
+            omega: f64,
+            sharpness: f64,
+            tolerance: f64,
+        ) -> i32 {
+            step_rigid_batch(
+                dt,
+                [body_count, face_count],
+                $indexed,
+                [rigid_radius, mesh_radius],
+                [rigid_envelope, mesh_envelope],
+                [friction, restitution, bounce_threshold],
+                projection_settings(
+                    stabilization,
+                    max_recovery_speed,
+                    max_iterations,
+                    omega,
+                    sharpness,
+                    tolerance,
+                ),
+            )
+        }
+    };
+}
+
+// Triangle bodies repeat the 26-double record. Indexed bodies instead prefix
+// each mesh record with local vertex and face counts. Deformable faces follow
+// all bodies. Contacts begin with the body index and, when indexed, face ID.
+rigid_batch_export!(mesh_step_rigid_triangles, false);
+rigid_batch_export!(mesh_step_rigid_meshes, true);
+
+fn step_rigid_batch(
+    dt: f64,
+    [body_count, face_count]: [usize; 2],
+    indexed: bool,
+    radii: [f64; 2],
+    envelopes: [f64; 2],
+    [friction, restitution, bounce_threshold]: [f64; 3],
+    settings: Projection,
+) -> i32 {
+    if !(1..=256).contains(&body_count) {
+        return -1;
+    }
+    DATA.with_borrow_mut(|data| {
+        let mut input = data.as_slice();
+        let mut bodies = Vec::with_capacity(body_count);
+        let mut ends = Vec::with_capacity(body_count);
+        let mut vertices = 0;
+        let mut rigid_faces = 0;
+        for _ in 0..body_count {
+            let counts = if indexed {
+                let (counts, rest) = input.split_at_checked(2)?;
+                input = rest;
+                Some((index(counts[0])?, index(counts[1])?))
+            } else {
+                None
+            };
+            let (nv, nf) = counts.unwrap_or((3, 1));
+            if nv > CollisionMesh::MAX_ELEMENTS - vertices
+                || nf > CollisionMesh::MAX_ELEMENTS - rigid_faces
+            {
+                return None;
+            }
+            vertices += nv;
+            rigid_faces += nf;
+            bodies.push(read_rigid_body(&mut input, counts)?);
+            ends.push(data.len() - input.len());
+        }
+        let max_hits = rigid_faces.saturating_mul(face_count).saturating_mul(4);
+        if !projection_budget(max_hits, settings.solver.max_iterations)
+            || input.len() != 3 * face_count
+        {
+            return None;
+        }
+        let faces = read_faces(input)?;
+        let body_len = data.len() - input.len();
+        let extra = (17 + usize::from(indexed)) * max_hits - 3 * face_count;
+        data.try_reserve_exact(extra).ok()?;
+        let hits = MESH
+            .with_borrow_mut(|mesh| {
+                TRIANGLE_HISTORY.with_borrow_mut(|history| {
+                    mesh.step_rigid_meshes(
+                        dt,
+                        &mut bodies,
+                        &faces,
+                        radii,
+                        envelopes,
+                        friction,
+                        restitution,
+                        bounce_threshold,
+                        settings,
+                        history,
+                    )
+                })
             })
-        }) else {
-            return -1;
-        };
+            .ok()?;
         data.truncate(body_len);
-        for (record, body) in data.as_chunks_mut::<BODY_WIDTH>().0.iter_mut().zip(bodies) {
+        for (end, body) in ends.into_iter().zip(bodies) {
             write_motion(
-                &mut record[13..],
+                &mut data[end - 13..end],
                 body.position,
                 body.rotation,
                 body.velocity,
@@ -816,10 +880,14 @@ pub extern "C" fn mesh_step_rigid_triangles(
         }
         for (id, hit) in hits {
             data.push(id as f64);
+            if indexed {
+                data.push(hit.rigid_face as f64);
+            }
             append_rigid_contact(data, hit);
         }
-        data.len() as i32
+        Some(data.len() as i32)
     })
+    .unwrap_or(-1)
 }
 
 #[derive(Clone, Copy)]
@@ -947,33 +1015,12 @@ fn step_rigid(
         if data.len() != body_width + 3 * face_count || data.try_reserve_exact(extra).is_err() {
             return -1;
         }
-        let vertices = data[..3 * vertex_count]
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|&[x, y, z]| Vec3::new(x, y, z))
-            .collect();
-        let rigid_faces = if indexed.is_some() {
-            let Some(faces) = read_faces(&data[3 * vertex_count..geometry_len]) else {
-                return -1;
-            };
-            faces
-        } else {
-            vec![[0, 1, 2]]
+        let mut input = data.as_slice();
+        let counts = indexed.map(|(nv, nf, _)| (nv, nf));
+        let Some(mut body) = read_rigid_body(&mut input, counts) else {
+            return -1;
         };
-        let state = &data[geometry_len..body_width];
-        let xyz = |i: usize| Vec3::new(state[i], state[i + 1], state[i + 2]);
-        let mut body = RigidMesh {
-            vertices,
-            faces: rigid_faces,
-            mass: state[0],
-            inertia: xyz(1),
-            position: xyz(4),
-            rotation: Quat::new(state[7], state[8], state[9], state[10]),
-            velocity: xyz(11),
-            angular_velocity: xyz(14),
-        };
-        let Some(faces) = read_faces(&data[body_width..]) else {
+        let Some(faces) = read_faces(input) else {
             return -1;
         };
         let Ok((rigid, internal)) = MESH.with_borrow_mut(|mesh| {

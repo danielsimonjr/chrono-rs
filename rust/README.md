@@ -2493,6 +2493,42 @@ preserves Bullet's shared contact order across steps. A returning face
 can be processed after a face that stayed in contact. Use the returned
 face IDs to associate loads with triangles, as the array order can change.
 
+### Several independently moving rigid meshes
+
+Use `Mesh::step_rigid_meshes` with a mutable slice of `fea::RigidMesh`
+and one `fea::RigidTriangleHistory` for the batch. JavaScript accepts
+an array of the indexed bodies shown above. For example, starting from
+the initial plate geometry, give the second plate its own mass and spin
+and split it along the opposite diagonal.
+
+```js
+let plates = [
+    plate,
+    { ...plate, mass: 12, inertia: [4, 4, 4],
+      vertices: plate.vertices.map(([x, y, z]) => [x, y - 1 / 8, z]),
+      faces: [[0, 1, 3], [0, 3, 2]], angularVelocity: [0, 0, 0.1] },
+];
+const result = mesh.stepRigidMeshes(
+    1 / 128, plates, [[0, 1, 2]], [3 / 32, 1 / 32], 0.5,
+    { envelopes: [1 / 64, 1 / 128] },
+);
+plates = result.bodies;
+```
+
+For each JavaScript contact, `plates[hit.bodyIndex].faces[hit.rigidFace]`
+identifies the rigid triangle and `hit.face` identifies the deformable
+nodes. Rust returns the body index alongside each `RigidContact`.
+Keep the same body order between steps and clear history when changing
+identities. A change to local geometry, either face list, radii or
+envelopes starts fresh contact tracking.
+
+Each of the 1–256 bodies can have one or more triangles. The batch
+accepts up to 65,536 rigid vertices and 65,536 rigid faces in total.
+WebAssembly also limits the product of total rigid faces and deformable
+faces to 8,333, subject to the iteration budget. All bodies share
+contact settings. The batch solves contacts with the deformable surface
+only, excluding rigid-to-rigid collisions and deformable self-contact.
+
 ### Solving rigid contact and self-contact together
 
 Use `Mesh::step_rigid_mesh_with_self_contact` or

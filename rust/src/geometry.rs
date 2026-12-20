@@ -30,22 +30,17 @@ pub(crate) fn triangle_uv([a, b, c]: [Vec3; 3], p: Vec3) -> [f64; 2] {
     [u, v]
 }
 
-/// One proxy per mobile triangle, then one per deformable XYZ triangle.
-/// Direct triangle pairs clear their witnesses on every collision pass.
+/// One proxy per rigid mesh followed by the XYZ faces. Only compound
+/// meshes retain child manifolds between collision passes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RigidTriangleHistory {
     proxies: crate::broadphase::TriangleProxies,
+    order: Vec<(usize, usize, usize)>,
+    slots: std::collections::BTreeMap<(usize, usize), Vec<(usize, ContactManifold)>>,
 }
 
-/// Rigid child manifolds per world-space XYZ triangle, in registration
-/// order. Each proxy can keep its own skipped children between steps.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct RigidXyzHistory {
-    proxies: crate::broadphase::TriangleProxies,
-    // Proxy IDs (rigid = 0), then the rigid child index.
-    order: Vec<(usize, usize, usize)>,
-    slots: Vec<Vec<(usize, ContactManifold)>>,
-}
+/// The one-body API shares the same dispatcher with rigid proxy zero.
+pub(crate) type RigidXyzHistory = RigidTriangleHistory;
 
 pub(crate) enum SurfacePair {
     Rigid(usize, usize),

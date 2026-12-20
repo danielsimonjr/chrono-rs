@@ -3019,6 +3019,23 @@ its own force, torque, position, rotation, velocity and spin in the
 trace. This comparison excludes rigid-to-rigid collisions, deformable
 self-contact and multiple compound supports.
 
+### Multiple connected rigid meshes on a common XYZ surface
+
+The same generator writes `OUT/compound.csv` for
+`rust/tests/fea-bullet-multiple-compound.csv`. Each support now has two
+connected faces. The two local diagonals lie on x + y = 1/8 m and
+x − y = 1/8 m. The replays use each incoming witness in the appropriate
+body frame to check its face index independently of the reported body ID.
+
+Chrono dispatches three contacts on body 1 followed by three on body 0
+for the first 44 steps of each trajectory. Contacts carry load through
+step 32. The final retained point disappears after step 51 without
+friction and after step 52 at friction 0.5. The reference contains 587
+contacts across 128 steps, including 384 loaded contacts. The comparison
+covers separate body motion and reactions with rigid-to-rigid collisions
+disabled. Self-contact and rigid-to-rigid contact in the same multibody
+projection remain outside this test.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

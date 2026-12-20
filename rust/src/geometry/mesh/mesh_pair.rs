@@ -18,6 +18,7 @@ mod xyz_order;
 
 const EDGE_TOL: f64 = 1e-3;
 
+type BodyHits = Vec<([usize; 3], Contact)>;
 type IndexedHits = Vec<([usize; 2], Contact)>;
 
 fn edge(a: usize, b: usize) -> [usize; 2] {
@@ -760,124 +761,35 @@ impl CollisionMesh {
         envelopes: [f64; 2],
         history: Option<&RigidXyzHistory>,
     ) -> Option<(IndexedHits, RigidXyzHistory)> {
-        if self.faces().is_empty()
-            || [rigid, xyz]
-                .into_iter()
-                .chain(envelopes)
-                .any(|v| v < 0. || !(v as f32).is_finite())
-        {
-            return None;
-        }
-        // InjectTriangleProxy uses sweep + envelope for collision, but
-        // only the sweep as the model's inward safe margin.
-        let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
-        let mut remaining = 1 << 24;
-        let margin = f64::from(rigid as f32) + f64::from(xyz as f32);
-        if self.faces().len() == 1 {
-            let mut hits = deformable.indexed_with_margin(
-                Some(self),
-                Some(frame),
-                [xyz + eb, rigid + ea],
-                Some(margin),
-                &mut remaining,
-            )?;
-            let mut next = RigidXyzHistory::default();
-            if let Some(previous) = history {
-                let bounds = xyz_order::bounds(
-                    self,
-                    deformable,
-                    frame,
-                    [[ea as f32, rigid as f32], [eb as f32, xyz as f32]],
-                )?;
-                next.proxies = previous.proxies.clone();
-                next.order.extend(
-                    next.proxies
-                        .advance(&bounds)?
-                        .iter()
-                        .map(|&(a, b)| (a, b, 0)),
-                );
-                let ranks: BTreeMap<_, _> = next
-                    .order
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(rank, &(a, b, _))| (a == 0).then_some((b, rank)))
-                    .collect();
-                hits.retain(|([_, j], _)| ranks.contains_key(&(*j + 1)));
-                hits.sort_by_key(|([_, j], _)| ranks[&(*j + 1)]);
-            }
-            return Some((hits, next));
-        }
-
-        charge(
-            &mut remaining,
-            self.vertices().len()
-                + self.faces().len()
-                + deformable.vertices().len()
-                + deformable.faces().len(),
-        )?;
-        let first = world_faces(self, frame)?;
-        let second = world_faces(deformable, Frame::IDENTITY)?;
-        let mut pair = Contacts::new(rigid + ea, xyz + eb);
-        pair.scalar = Some(ScalarPair::new(
-            [frame, Frame::IDENTITY],
-            (rigid + ea).min(xyz + eb),
-            margin,
-        )?);
-        let mut hits = Vec::new();
-        let mut local = Vec::with_capacity(4);
-        let mut next = RigidXyzHistory::default();
-        if history.is_some() {
-            next.slots.resize_with(second.len(), Vec::new);
-        }
-        let mut allocated = 0;
-        let dispatch = compound::visit_xyz(
-            self,
-            deformable,
-            frame,
-            [[ea as f32, rigid as f32], [eb as f32, xyz as f32]],
-            history,
-            &mut remaining,
-            |i, j, old, budget| {
-                if let Some(previous) = old {
-                    let scalar = pair.scalar.as_mut()?;
-                    scalar.manifold = previous.clone();
-                    scalar.report(&mut local)?;
-                } else {
-                    pair.process(&first[i], &second[j], frame, budget, &mut local)?;
-                }
-                if history.is_some() {
-                    allocated += 1;
-                    if allocated > Self::MAX_ELEMENTS {
-                        return None;
-                    }
-                    let manifold = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
-                    next.slots[j].push((i, manifold));
-                }
-                if hits.len() + local.len() > Self::MAX_ELEMENTS {
-                    *budget = 0;
-                    return None;
-                }
-                hits.extend(local.drain(..).map(|hit| ([i, j], hit)));
-                Some(())
-            },
-        )?;
-        if let Some(dispatch) = dispatch {
-            dispatch.finish(&mut next, &mut hits);
-        }
-        Some((hits, next))
+        let (hits, next) =
+            deformable.xyz_query(&[(self.clone(), frame)], [rigid, xyz], envelopes, history)?;
+        Some((
+            hits.into_iter().map(|([_, i, j], h)| ([i, j], h)).collect(),
+            next,
+        ))
     }
 
-    /// Mobile single-triangle bodies against this world-space XYZ skin.
-    /// Rigid proxies precede the skin and exclude one another by family.
-    /// Skin pairs occupy dispatcher slots but emit no solver contacts here.
-    /// Witnesses retain both envelopes and use rigid-first orientation.
+    /// Rigid meshes against this world-space XYZ skin. Rigid proxies
+    /// precede the skin and exclude one another by family. Skin pairs
+    /// occupy dispatcher slots but emit no solver contacts here.
+    /// Padded witnesses follow [body, rigid face, XYZ face] order.
     pub(crate) fn multiple_xyz_contacts(
         &self,
         rigid: &[(CollisionMesh, Frame)],
         radii: [f64; 2],
         envelopes: [f64; 2],
         history: &RigidTriangleHistory,
-    ) -> Option<(IndexedHits, RigidTriangleHistory)> {
+    ) -> Option<(BodyHits, RigidTriangleHistory)> {
+        self.xyz_query(rigid, radii, envelopes, Some(history))
+    }
+
+    fn xyz_query(
+        &self,
+        rigid: &[(CollisionMesh, Frame)],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        history: Option<&RigidTriangleHistory>,
+    ) -> Option<(BodyHits, RigidTriangleHistory)> {
         let split = rigid.len();
         if split > Self::MAX_ELEMENTS
             || radii
@@ -887,56 +799,108 @@ impl CollisionMesh {
         {
             return None;
         }
+        // Sweeps and envelopes pad collision geometry, but only the
+        // sweeps contribute to the model's inward safe margin.
+        let [ea, eb] = envelopes.map(|e| e as f32);
+        let [ra, rb] = radii.map(|r| r as f32);
+        let margins = [[ea, ra], [eb, rb]];
+        let width = [radii[0] + f64::from(ea), radii[1] + f64::from(eb)];
+        let margin = f64::from(ra) + f64::from(rb);
+        let mut remaining = 1 << 24;
         let mut bounds = Vec::with_capacity(split + self.faces().len());
         for (mesh, frame) in rigid {
-            if mesh.faces().len() != 1 {
+            if mesh.faces().is_empty() {
                 return None;
             }
-            bounds.push(mesh.scalar_proxy_bounds(*frame, envelopes[0] as f32, radii[0] as f32)?);
+            charge(&mut remaining, mesh.vertices().len() + mesh.faces().len())?;
+            bounds.push(mesh.scalar_proxy_bounds(*frame, ea, ra)?);
         }
-        xyz_order::append_xyz(&mut bounds, self, [envelopes[1] as f32, radii[1] as f32])?;
-        let mut next = history.clone();
-        let mut active = vec![false; split];
-        let mut ranks = BTreeMap::new();
-        for (rank, &(a, b)) in next
-            .proxies
-            .advance_except_prefix(&bounds, split)?
-            .iter()
-            .enumerate()
-        {
-            if a < split && b >= split {
-                active[a] = true;
-                ranks.insert([a, b - split], rank);
-            }
-        }
+        charge(&mut remaining, self.vertices().len() + self.faces().len())?;
+        xyz_order::append_xyz(&mut bounds, self, margins[1])?;
+        let (mut dispatch, pairs) = if let Some(h) = history {
+            let (d, p) = xyz_order::Dispatch::begin(&h.proxies, &h.order, split, &bounds)?;
+            (Some(d), p)
+        } else {
+            // Stateless one-body queries visit skin faces in index order.
+            (None, (split..bounds.len()).map(|b| (0, b)).collect())
+        };
 
-        let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
-        let margin = f64::from(radii[0] as f32) + f64::from(radii[1] as f32);
-        let mut remaining = 1 << 24;
+        let skin = world_faces(self, Frame::IDENTITY)?;
+        let mut prepared = BTreeMap::new();
+        let mut next = RigidTriangleHistory::default();
         let mut hits = Vec::new();
-        for (id, (mesh, frame)) in rigid.iter().enumerate() {
-            if !active[id] {
+        let mut local = Vec::with_capacity(4);
+        for (a, b) in pairs {
+            if a >= split {
+                dispatch.as_mut()?.insert((a, b, 0))?;
                 continue;
             }
-            let local = self.indexed_with_margin(
-                Some(mesh),
-                Some(*frame),
-                [radii[1] + eb, radii[0] + ea],
-                Some(margin),
-                &mut remaining,
-            )?;
-            for ([_, face], hit) in local {
-                let key = [id, face];
-                if ranks.contains_key(&key) {
-                    if hits.len() == Self::MAX_ELEMENTS {
-                        return None;
-                    }
-                    hits.push((key, hit));
+            let (mesh, frame) = &rigid[a];
+            let j = b - split;
+            // Build a local tree only for compounds with overlapping proxies.
+            let (faces, tree, pair) = match prepared.entry(a) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let mut pair = Contacts::new(width[0], width[1]);
+                    pair.scalar = Some(ScalarPair::new(
+                        [*frame, Frame::IDENTITY],
+                        width[0].min(width[1]),
+                        margin,
+                    )?);
+                    let tree = if mesh.faces().len() > 1 {
+                        Some(compound::XyzTree::new(
+                            mesh,
+                            *frame,
+                            margins,
+                            &mut remaining,
+                        )?)
+                    } else {
+                        None
+                    };
+                    e.insert((world_faces(mesh, *frame)?, tree, pair))
                 }
+            };
+            let previous = history
+                .and_then(|h| h.slots.get(&(a, b)))
+                .map_or(&[][..], Vec::as_slice);
+            let children = if let Some(tree) = tree {
+                tree.children(
+                    self,
+                    j,
+                    bounds[b],
+                    (a, b),
+                    previous,
+                    dispatch.as_mut(),
+                    &mut remaining,
+                )?
+            } else {
+                if let Some(d) = &mut dispatch {
+                    d.insert((a, b, 0))?;
+                }
+                vec![(0, None)]
+            };
+            for (i, old) in children {
+                charge(&mut remaining, 1)?;
+                if let Some(k) = old {
+                    let scalar = pair.scalar.as_mut()?;
+                    scalar.manifold = previous[k].1.clone();
+                    scalar.report(&mut local)?;
+                } else {
+                    pair.process(&faces[i], &skin[j], *frame, &mut remaining, &mut local)?;
+                }
+                if history.is_some() && tree.is_some() {
+                    let manifold = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
+                    next.slots.entry((a, b)).or_default().push((i, manifold));
+                }
+                if hits.len() + local.len() > Self::MAX_ELEMENTS {
+                    return None;
+                }
+                hits.extend(local.drain(..).map(|hit| ([a, i, j], hit)));
             }
         }
-        // Preserve each manifold's own witness order.
-        hits.sort_by_key(|(key, _)| ranks[key]);
+        if let Some(d) = dispatch {
+            d.finish_multiple(&mut next, &mut hits, split);
+        }
         Some((hits, next))
     }
 
@@ -1329,9 +1293,12 @@ mod tests {
         let (hits, history) = query(&bodies, &RigidTriangleHistory::default()).unwrap();
         // At equal proximity the second registered floor is visited first.
         assert_eq!(hits.len(), 4);
-        for ((ids, hit), expected) in hits.iter().zip([[1, 0], [0, 0], [1, 1], [0, 1]]) {
+        for ((ids, hit), expected) in hits
+            .iter()
+            .zip([[1, 0, 0], [0, 0, 0], [1, 0, 1], [0, 0, 1]])
+        {
             assert_eq!(*ids, expected);
-            let p = skin.vertices()[skin.faces()[ids[1]][0]];
+            let p = skin.vertices()[skin.faces()[ids[2]][0]];
             assert_eq!(hit.normal, Vec3::Z);
             assert_eq!(hit.point_a, p - Vec3::Z * (D / 4.));
             assert_eq!(hit.point_b, p - Vec3::Z * (5. * D / 8.));
@@ -1341,7 +1308,7 @@ mod tests {
         let (remaining, _) = query(&bodies, &history).unwrap();
         assert_eq!(remaining.len(), 2);
         assert!(remaining.iter().all(|(ids, _)| ids[0] == 1));
-        bodies[0].0 = skin.clone();
+        bodies[0].1.position.x = f64::NAN;
         assert!(query(&bodies, &history).is_none());
     }
 

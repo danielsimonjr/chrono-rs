@@ -168,63 +168,80 @@ pub(in crate::geometry::mesh) fn query_bounds(
     query_tree(&tree, mesh, ma, a, local, world, remaining)
 }
 
-// The rigid surface has one compound tree, whereas each deformable
-// triangle is registered as a separate world-space collision object.
-pub(super) fn visit_xyz(
-    mesh: &CollisionMesh,
-    xyz: &CollisionMesh,
-    frame: Frame,
-    [ma, mb]: [[f32; 2]; 2],
-    history: Option<&super::RigidXyzHistory>,
-    remaining: &mut usize,
-    mut visit: impl FnMut(usize, usize, Option<&super::ContactManifold>, &mut usize) -> Option<()>,
-) -> Option<Option<super::xyz_order::Dispatch>> {
-    let tree = build(mesh, ma, remaining)?;
-    let a = Transform::new(frame)?;
-    let b = Transform::new(Frame::IDENTITY)?;
-    let relative = a.inverse_product(&b);
-    let (mut dispatch, pairs) = if let Some(h) = history {
-        let bounds = super::xyz_order::bounds(mesh, xyz, frame, [ma, mb])?;
-        let (dispatch, pairs) = super::xyz_order::Dispatch::begin(h, &bounds)?;
-        (Some(dispatch), pairs)
-    } else {
-        (None, (1..=xyz.faces().len()).map(|id| (0, id)).collect())
-    };
-    for (first, second) in pairs {
-        if first != 0 {
-            // Deformable-deformable pairs occupy a dispatcher slot even
-            // though their contacts are outside this rigid-body solve.
-            dispatch.as_mut()?.insert((first, second, 0))?;
-            continue;
-        }
-        let j = second - 1;
-        let local = face_bounds(xyz, j, &relative, mb)?;
-        let world = face_bounds(xyz, j, &b, mb)?;
-        let ids = query_tree(&tree, mesh, ma, &a, local, world, remaining)?;
+// Build each compound's local tree once, then query it for all
+// deformable proxies in the shared dispatcher's visitation order.
+pub(super) struct XyzTree<'a> {
+    mesh: &'a CollisionMesh,
+    tree: Vec<Node>,
+    frame: Transform,
+    relative: Transform,
+    margins: [[f32; 2]; 2],
+}
+
+impl<'a> XyzTree<'a> {
+    pub(super) fn new(
+        mesh: &'a CollisionMesh,
+        pose: Frame,
+        margins: [[f32; 2]; 2],
+        remaining: &mut usize,
+    ) -> Option<Self> {
+        let frame = Transform::new(pose)?;
+        let relative = frame.inverse_product(&Transform::new(Frame::IDENTITY)?);
+        let tree = build(mesh, margins[0], remaining)?;
+        Some(Self {
+            mesh,
+            tree,
+            frame,
+            relative,
+            margins,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn children(
+        &self,
+        xyz: &CollisionMesh,
+        j: usize,
+        world: Aabb,
+        (a, b): (usize, usize),
+        previous: &[(usize, super::ContactManifold)],
+        mut dispatch: Option<&mut super::xyz_order::Dispatch>,
+        remaining: &mut usize,
+    ) -> Option<Vec<(usize, Option<usize>)>> {
+        let [ma, mb] = self.margins;
+        let local = face_bounds(xyz, j, &self.relative, mb)?;
+        let ids = query_tree(
+            &self.tree,
+            self.mesh,
+            ma,
+            &self.frame,
+            local,
+            world,
+            remaining,
+        )?;
         if let Some(d) = &mut dispatch {
             for &id in &ids {
-                d.insert((0, second, id))?;
+                d.insert((a, b, id))?;
             }
         }
-        let previous = history
-            .and_then(|h| h.slots.get(j))
-            .map_or(&[][..], Vec::as_slice);
         if previous.is_empty() {
-            for i in ids {
-                visit(i, j, None, remaining)?;
-            }
-        } else {
-            let slots = slots_for_bounds(mesh, ma, &a, world, ids, previous, remaining, |id| {
-                if let Some(d) = &mut dispatch {
-                    d.remove((0, second, id));
-                }
-            })?;
-            for (i, old) in slots {
-                visit(i, j, old.map(|k| &previous[k].1), remaining)?;
-            }
+            return Some(ids.into_iter().map(|id| (id, None)).collect());
         }
+        slots_for_bounds(
+            self.mesh,
+            ma,
+            &self.frame,
+            world,
+            ids,
+            previous,
+            remaining,
+            |id| {
+                if let Some(d) = &mut dispatch {
+                    d.remove((a, b, id));
+                }
+            },
+        )
     }
-    Some(dispatch)
 }
 
 fn query_tree(

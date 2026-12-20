@@ -1,7 +1,10 @@
 //! Two independently moving supports under a suspended XYZ triangle.
 //! Reference from src/tests/rust/fea-bullet-multiple.sh.
 use chrono_rs::{
-    fea::{Error, Mesh, Projection, RigidContact, RigidTriangle, RigidTriangleHistory},
+    fea::{
+        Error, Mesh, Projection, RigidContact, RigidHistory, RigidMesh, RigidTriangle,
+        RigidTriangleHistory,
+    },
     math::{Quat, Vec3},
     solver::ChronoPsor,
 };
@@ -59,6 +62,44 @@ fn scene() -> (Mesh, [RigidTriangle; 2]) {
     (mesh, [a, b])
 }
 
+fn compound([a, b]: [RigidTriangle; 2]) -> [RigidMesh; 2] {
+    let [p, q, r] = a.vertices;
+    let vertices = vec![p, q, r, b.vertices[1]];
+    let shifted = vertices.iter().map(|&v| v - Vec3::Y / 8.).collect();
+    [
+        RigidMesh {
+            vertices,
+            faces: vec![[0, 1, 2], [1, 3, 2]],
+            ..a.into()
+        },
+        RigidMesh {
+            vertices: shifted,
+            faces: vec![[0, 1, 3], [0, 3, 2]],
+            ..b.into()
+        },
+    ]
+}
+
+fn advance_meshes(
+    mesh: &mut Mesh,
+    bodies: &mut [RigidMesh],
+    mu: f64,
+    history: &mut RigidTriangleHistory,
+) -> Result<Vec<(usize, RigidContact)>, Error> {
+    mesh.step_rigid_meshes(
+        DT,
+        bodies,
+        &FACES,
+        RADII,
+        ENVELOPES,
+        mu,
+        0.,
+        1. / 256.,
+        settings(),
+        history,
+    )
+}
+
 fn advance(
     mesh: &mut Mesh,
     bodies: &mut [RigidTriangle],
@@ -82,9 +123,23 @@ fn advance(
 
 #[test]
 fn two_supports_match_chrono_order_motion_and_reactions() {
-    let mut rows = include_str!("fea-bullet-multiple.csv").lines();
+    replay(include_str!("fea-bullet-multiple.csv"), false);
+}
+
+#[test]
+fn compound_supports_match_chrono_child_order_motion_and_reactions() {
+    replay(include_str!("fea-bullet-multiple-compound.csv"), true);
+}
+
+fn replay(csv: &str, connected: bool) {
+    let mut rows = csv.lines();
     for mu in [0., 0.5] {
-        let (mut mesh, mut bodies) = scene();
+        let (mut mesh, mut triangles) = scene();
+        let mut bodies = if connected {
+            compound(triangles)
+        } else {
+            triangles.map(RigidMesh::from)
+        };
         let mut history = RigidTriangleHistory::default();
         let mut contacts = [0; 2];
         let mut loaded = [0; 2];
@@ -113,13 +168,43 @@ fn two_supports_match_chrono_order_motion_and_reactions() {
                     mesh.set_load(id, Vec3::Z * 8.).unwrap();
                 }
             }
-            let incoming = bodies;
+            let incoming = bodies.clone();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let hits = advance(&mut mesh, &mut bodies, mu, 0., &mut history).unwrap();
+            if connected && step == 45 {
+                // Every remaining contact is now outside the envelope.
+                // Dropping the history on failure would lose all of them.
+                reject_after_separation(&mut history);
+                let fresh = advance_meshes(
+                    &mut mesh.clone(),
+                    &mut bodies.clone(),
+                    mu,
+                    &mut RigidTriangleHistory::default(),
+                )
+                .unwrap();
+                assert!(fresh.is_empty());
+            }
+            let hits = if connected {
+                advance_meshes(&mut mesh, &mut bodies, mu, &mut history).unwrap()
+            } else {
+                let hits = advance(&mut mesh, &mut triangles, mu, 0., &mut history).unwrap();
+                bodies = triangles.map(RigidMesh::from);
+                hits
+            };
             assert_eq!(mesh.time(), row[2]);
             assert_eq!(hits.len() as f64, row[21], "friction {mu}, step {step}");
-            assert_eq!(hits.len(), if step <= 44 { 3 } else { 0 });
+            if connected {
+                let count = match step {
+                    1..=44 => 6,
+                    45 if mu > 0. => 6,
+                    45..=51 => 4,
+                    52 if mu > 0. => 1,
+                    _ => 0,
+                };
+                assert_eq!(hits.len(), count);
+            } else {
+                assert_eq!(hits.len(), if step <= 44 { 3 } else { 0 });
+            }
             let end = 22 + 14 * hits.len();
             assert_eq!(row.len(), end + 2 * 19);
             let mut impulse = Vec3::ZERO;
@@ -135,8 +220,26 @@ fn two_supports_match_chrono_order_motion_and_reactions() {
             for (i, (id, hit)) in hits.into_iter().enumerate() {
                 let base = 22 + 14 * i;
                 assert_eq!(id as f64, row[base], "friction {mu}, step {step}, hit {i}");
-                assert_eq!(id, [1, 1, 0][i]);
-                assert_eq!((hit.rigid_face, hit.face), (0, FACES[0]));
+                assert_eq!(hit.face, FACES[0]);
+                if connected {
+                    // The callback exposes the incoming witness. Recover
+                    // the face from each support's distinct local diagonal.
+                    let prior = &incoming[id];
+                    let p = prior
+                        .rotation
+                        .conjugate()
+                        .rotate(hit.point_a - prior.position);
+                    let second = if id == 0 {
+                        p.x + p.y > 0.125
+                    } else {
+                        p.x - p.y < 0.125
+                    };
+                    assert_eq!(hit.rigid_face, usize::from(second));
+                    assert_eq!(hit.distance > ENVELOPES[0] + ENVELOPES[1], step > 44);
+                } else {
+                    assert_eq!(id, [1, 1, 0][i]);
+                    assert_eq!(hit.rigid_face, 0);
+                }
                 vector(base + 1, hit.force, 2e-12);
                 check(base + 4, hit.distance, 1e-13);
                 vector(base + 5, hit.normal, 1e-13);
@@ -176,10 +279,35 @@ fn two_supports_match_chrono_order_motion_and_reactions() {
             }
             assert!(impulse.norm() < 1e-13);
         }
-        assert_eq!(contacts, [44, 88]);
-        assert_eq!(loaded, [32, 64]);
+        if connected {
+            assert_eq!(contacts, if mu == 0. { [139, 153] } else { [141, 154] });
+            assert_eq!(loaded, [96, 96]);
+        } else {
+            assert_eq!(contacts, [44, 88]);
+            assert_eq!(loaded, [32, 64]);
+        }
     }
     assert!(rows.next().is_none());
+}
+
+fn reject_after_separation(history: &mut RigidTriangleHistory) {
+    let (mut trial, triangles) = scene();
+    let mut bodies = compound(triangles);
+    for body in &mut bodies {
+        body.position.z = -4.;
+        body.velocity.x = 0.25;
+    }
+    // Move both supports away, then collapse the first bar so the
+    // projection fails after the candidate histories have been updated.
+    trial.set_load(0, Vec3::Z * (2. / (DT * DT))).unwrap();
+    let before = trial.clone();
+    let original = bodies.clone();
+    assert_eq!(
+        advance_meshes(&mut trial, &mut bodies, 0.5, history),
+        Err(Error::DegenerateBar)
+    );
+    assert_same_mesh(&trial, &before);
+    assert_eq!(bodies, original);
 }
 
 fn assert_same_mesh(a: &Mesh, b: &Mesh) {
@@ -192,6 +320,114 @@ fn assert_same_mesh(a: &Mesh, b: &Mesh) {
             (b.position, b.velocity, b.load)
         );
     }
+}
+
+#[test]
+fn one_compound_support_agrees_with_the_tracked_mesh_api_through_separation() {
+    let (scene, triangles) = scene();
+    for mut body in compound(triangles) {
+        let mut single = scene.clone();
+        let mut multiple = scene.clone();
+        let mut one = [body.clone()];
+        let mut prior = RigidHistory::default();
+        let mut history = RigidTriangleHistory::default();
+        let mut retained = 0;
+        for step in 1..=64 {
+            if step == 33 {
+                for id in 0..3 {
+                    single.set_load(id, Vec3::Z * 8.).unwrap();
+                    multiple.set_load(id, Vec3::Z * 8.).unwrap();
+                }
+            }
+            let expected = single
+                .step_rigid_mesh_tracked(
+                    DT,
+                    &mut body,
+                    &FACES,
+                    RADII,
+                    ENVELOPES,
+                    0.5,
+                    0.,
+                    1. / 256.,
+                    settings(),
+                    &mut prior,
+                )
+                .unwrap();
+            let hits = advance_meshes(&mut multiple, &mut one, 0.5, &mut history).unwrap();
+            retained += hits
+                .iter()
+                .filter(|(_, h)| h.distance > ENVELOPES[0] + ENVELOPES[1])
+                .count();
+            assert_eq!(
+                hits,
+                expected.into_iter().map(|h| (0, h)).collect::<Vec<_>>(),
+                "step {step}"
+            );
+            assert_eq!(one[0], body);
+            assert_same_mesh(&multiple, &single);
+        }
+        assert!(retained > 0);
+    }
+}
+
+#[test]
+fn single_and_compound_supports_keep_their_own_face_indices() {
+    let (mesh, triangles) = scene();
+    let [_, square] = compound(triangles);
+    let triangle = RigidMesh::from(triangles[0]);
+    for index in 0..2 {
+        let mut bodies = [triangle.clone(), square.clone()];
+        bodies.swap(0, index);
+        let hits = advance_meshes(
+            &mut mesh.clone(),
+            &mut bodies,
+            0.,
+            &mut RigidTriangleHistory::default(),
+        )
+        .unwrap();
+        let mut counts = [[0; 2]; 2];
+        let mut forces = [Vec3::ZERO; 2];
+        for (id, hit) in hits {
+            counts[id][hit.rigid_face] += 1;
+            forces[id] -= hit.force;
+        }
+        assert_eq!(counts[index], [1, 0]);
+        assert_eq!(counts[1 - index], [1, 2]);
+        for (body, force) in bodies.iter().zip(forces) {
+            assert!(force.z < 0.);
+            assert!((body.velocity * body.mass - force * DT).norm() < 1e-13);
+        }
+    }
+}
+
+#[test]
+fn invalid_second_support_cannot_advance_the_mesh_or_the_first_support() {
+    let (mut mesh, triangles) = scene();
+    let mut bodies = compound(triangles);
+    bodies[0].velocity.x = 0.25;
+    let before = mesh.clone();
+    let mut history = RigidTriangleHistory::default();
+    for bad in [[1, 2, 4], [3, 1, 0], [1, 2, 2]] {
+        let mut trial = bodies.clone();
+        trial[1].faces[1] = bad;
+        let original = trial.clone();
+        assert_eq!(
+            advance_meshes(&mut mesh, &mut trial, 0.5, &mut history),
+            Err(Error::InvalidProjection)
+        );
+        assert_eq!(trial, original);
+        assert_same_mesh(&mesh, &before);
+    }
+    // A single body would fit within the 65,536 vertex budget,
+    // but together the supports exceed it by one.
+    bodies[1].vertices.resize(65_533, Vec3::ZERO);
+    let original = bodies.clone();
+    assert_eq!(
+        advance_meshes(&mut mesh, &mut bodies, 0.5, &mut history),
+        Err(Error::InvalidProjection)
+    );
+    assert_eq!(bodies, original);
+    assert_same_mesh(&mesh, &before);
 }
 
 #[test]
