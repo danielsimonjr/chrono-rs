@@ -178,15 +178,34 @@ pub(super) fn visit_xyz(
     history: Option<&super::RigidXyzHistory>,
     remaining: &mut usize,
     mut visit: impl FnMut(usize, usize, Option<&super::ContactManifold>, &mut usize) -> Option<()>,
-) -> Option<()> {
+) -> Option<Option<super::xyz_order::Dispatch>> {
     let tree = build(mesh, ma, remaining)?;
     let a = Transform::new(frame)?;
     let b = Transform::new(Frame::IDENTITY)?;
     let relative = a.inverse_product(&b);
-    for j in 0..xyz.faces().len() {
+    let (mut dispatch, pairs) = if let Some(h) = history {
+        let bounds = super::xyz_order::bounds(mesh, xyz, frame, [ma, mb])?;
+        let (dispatch, pairs) = super::xyz_order::Dispatch::begin(h, &bounds)?;
+        (Some(dispatch), pairs)
+    } else {
+        (None, (1..=xyz.faces().len()).map(|id| (0, id)).collect())
+    };
+    for (first, second) in pairs {
+        if first != 0 {
+            // Deformable-deformable pairs occupy a dispatcher slot even
+            // though their contacts are outside this rigid-body solve.
+            dispatch.as_mut()?.insert((first, second, 0))?;
+            continue;
+        }
+        let j = second - 1;
         let local = face_bounds(xyz, j, &relative, mb)?;
         let world = face_bounds(xyz, j, &b, mb)?;
         let ids = query_tree(&tree, mesh, ma, &a, local, world, remaining)?;
+        if let Some(d) = &mut dispatch {
+            for &id in &ids {
+                d.insert((0, second, id))?;
+            }
+        }
         let previous = history
             .and_then(|h| h.slots.get(j))
             .map_or(&[][..], Vec::as_slice);
@@ -195,13 +214,17 @@ pub(super) fn visit_xyz(
                 visit(i, j, None, remaining)?;
             }
         } else {
-            let slots = slots_for_bounds(mesh, ma, &a, world, ids, previous, remaining)?;
+            let slots = slots_for_bounds(mesh, ma, &a, world, ids, previous, remaining, |id| {
+                if let Some(d) = &mut dispatch {
+                    d.remove((0, second, id));
+                }
+            })?;
             for (i, old) in slots {
                 visit(i, j, old.map(|k| &previous[k].1), remaining)?;
             }
         }
     }
-    Some(())
+    Some(dispatch)
 }
 
 fn query_tree(
@@ -249,9 +272,19 @@ pub(super) fn slots(
     let a = Transform::new(frames[0])?;
     let b = Transform::new(frames[1])?;
     let world = face_bounds(other, 0, &b, margins[1])?;
-    slots_for_bounds(mesh, margins[0], &a, world, ids, previous, remaining)
+    slots_for_bounds(
+        mesh,
+        margins[0],
+        &a,
+        world,
+        ids,
+        previous,
+        remaining,
+        |_| {},
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::geometry::mesh) fn slots_for_bounds(
     mesh: &CollisionMesh,
     margins: [f32; 2],
@@ -260,6 +293,7 @@ pub(in crate::geometry::mesh) fn slots_for_bounds(
     ids: Vec<usize>,
     previous: &[(usize, super::ContactManifold)],
     remaining: &mut usize,
+    mut release: impl FnMut(usize),
 ) -> Option<Vec<(usize, Option<usize>)>> {
     let count = mesh.faces().len();
     charge(remaining, count)?;
@@ -287,6 +321,7 @@ pub(in crate::geometry::mesh) fn slots_for_bounds(
             continue;
         }
         if !intersects(world, face_bounds(mesh, id, frame, margins)?) {
+            release(id);
             slots.swap_remove(index);
             if let Some(&(moved, _)) = slots.get(index) {
                 positions[moved] = index;

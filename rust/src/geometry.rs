@@ -34,6 +34,9 @@ pub(crate) fn triangle_uv([a, b, c]: [Vec3; 3], p: Vec3) -> [f64; 2] {
 /// order. Each proxy can keep its own skipped children between steps.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RigidXyzHistory {
+    proxies: crate::broadphase::TriangleProxies,
+    // Proxy IDs (rigid = 0), then the rigid child index.
+    order: Vec<(usize, usize, usize)>,
     slots: Vec<Vec<(usize, ContactManifold)>>,
 }
 

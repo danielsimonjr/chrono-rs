@@ -398,6 +398,7 @@ impl CollisionMesh {
                     ids,
                     previous,
                     remaining,
+                    |_| {},
                 )?
             }
         } else if shell {

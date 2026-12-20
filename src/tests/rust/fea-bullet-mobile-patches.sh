@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# Usage: bash fea-bullet-mobile-patches.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# OUT/cpp.csv rows begin with mu, step, time, six upper node positions and
+# velocities (xyz pairs), then hit count. Each hit in solver order gives
+# upper patch ID, force on patch, gap, floor-to-patch normal and witnesses
+# on floor and patch. Each row ends with 19 values for the mobile floor:
+# force, torque about updated center, position, rotation wxyz, speed, local spin.
+set -euo pipefail
+build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
+mkdir -p "${2:?Provide the output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+cat > "$out/patches.cpp" <<'CPP'
+#include <array>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "chrono/collision/ChCollisionShapeTriangleMesh.h"
+#include "chrono/geometry/ChTriangleMeshConnected.h"
+#include "chrono/physics/ChBody.h"
+#include "chrono/fea/ChContactSurfaceMesh.h"
+#include "chrono/fea/ChElementBar.h"
+#include "chrono/fea/ChElementShellBST.h"
+#include "chrono/fea/ChMesh.h"
+#include "chrono/utils/ChUtilsGeometry.h"
+#include "chrono/physics/ChContactContainer.h"
+#include "chrono/physics/ChContactMaterialNSC.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono/solver/ChSolverLumpedPSOR.h"
+#include "chrono/timestepper/ChTimestepperExplicit.h"
+
+using namespace chrono;
+using namespace chrono::fea;
+
+constexpr double dt = 1./128.;
+struct Hit {
+    int patch;
+    ChVector3d force = VNULL, normal = VNULL, low = VNULL, high = VNULL;
+    double gap = 0.;
+    double fn = 0., ft = 0.;
+};
+
+struct Report : ChContactContainer::ReportContactCallback {
+    ChContactTriangleXYZ* upper[2];
+    ChBody* lower;
+    std::vector<Hit> hits;
+    bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
+                         double distance, double, const ChVector3d& reaction, const ChVector3d&,
+                         ChContactable* first, ChContactable* second, int offset) override {
+        if (first != lower || (second != upper[0] && second != upper[1]) || offset != 3 * static_cast<int>(hits.size()))
+            throw std::runtime_error("Unexpected contact or solver order");
+        Hit hit;
+        hit.patch = second == upper[0] ? 0 : 1;
+        hit.fn = reaction.x();
+        hit.ft = std::hypot(reaction.y(), reaction.z());
+        hit.gap = distance;
+        hit.low = a;
+        hit.high = b;
+        hit.normal = plane.GetAxisX();
+        hit.force = plane * reaction;
+        // Retained points can slide transversely. Their signed gap is
+        // the projection onto the stored normal, not the separation norm.
+        if (!(hit.normal.z() > 0. && std::abs(Vdot(b - a, hit.normal) - distance) < 1e-8))
+            throw std::runtime_error("Unexpected normal gap");
+        hits.push_back(hit);
+        return true;
+    }
+};
+
+void run(double mu) {
+    constexpr double rigid_envelope = 1./64.;
+    constexpr double node_envelope = 1./128.;
+    ChSystemNSC sys;
+    ChCollisionModel::SetDefaultSuggestedEnvelope(rigid_envelope);
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    sys.SetNumThreads(1, 1, 1);
+    sys.SetGravitationalAcceleration(VNULL);
+    auto integrator = std::make_shared<ChTimestepperEulerSemiImplicit>(&sys);
+    auto projected = std::make_shared<ChTimestepperExplicitProjected>(&sys, integrator);
+    projected->SetStabilizationFactor(.75);
+    projected->SetMaxPenetrationRecoverySpeed(1./256.);
+    sys.SetTimestepper(projected);
+    auto solver = std::make_shared<ChSolverLumpedPSOR>();
+    solver->SetMaxIterations(4);
+    solver->SetTolerance(0.);
+    solver->EnableWarmStart(false);
+    sys.SetSolver(solver);
+
+    auto material = std::make_shared<ChContactMaterialNSC>();
+    material->SetFriction(mu);
+    material->SetRestitution(0.f);
+    auto ground = std::make_shared<ChTriangleMeshConnected>();
+    ground->GetCoordsVertices() = {{-1.,-1.,0.}, {1.125,-1.,0.}, {-1.,1.125,0.}, {1.125,1.125,0.}};
+    ground->GetIndicesVertices() = {{0,1,2}, {1,3,2}};
+    auto floor = std::make_shared<ChBody>();
+    floor->SetMass(8.);
+    floor->SetInertiaXX({2., 2., 2.});
+    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false, 3./32.));
+    floor->EnableCollision(true);
+    sys.AddBody(floor);
+
+    ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope);
+    auto mesh = std::make_shared<ChMesh>();
+    mesh->SetAutomaticGravity(false);
+    constexpr int n = 6;
+    const ChVector3d initial[n] = {{-.375, .375, .125}, {-.125, .375, .125}, {-.375, .625, .125},
+                                  {.375, -.375, .15625}, {.625, -.375, .15625}, {.375, -.125, .15625}};
+    std::array<std::shared_ptr<ChNodeFEAxyz>, 2*n> nodes;
+    for (int i = 0; i < 2*n; ++i) {
+        auto position = initial[i % n];
+        if (i >= n)
+            position.z() += 1.;
+        nodes[i] = std::make_shared<ChNodeFEAxyz>(position);
+        nodes[i]->SetMass(0.);
+        nodes[i]->SetFixed(i >= n);
+        mesh->AddNode(nodes[i]);
+    }
+    std::array<std::shared_ptr<ChElementBar>, n> bars;
+    for (int i = 0; i < n; ++i) {
+        auto bar = std::make_shared<ChElementBar>();
+        bar->SetNodes(nodes[i], nodes[i+n]);
+        bar->SetArea(.25);
+        bar->SetDensity(16.);
+        bar->SetYoungModulus(400.);
+        bar->SetRayleighDamping(1./64.);
+        mesh->AddElement(bar);
+        bars[i] = bar;
+    }
+    // Build collision connectivity from the live nodes without including
+    // the temporary shell in the dynamic system. Only the bars carry mass.
+    ChMesh boundary;
+    for (int i : {0, 3}) {
+        auto face = std::make_shared<ChElementShellBST>();
+        face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
+        boundary.AddElement(face);
+    }
+    auto skin = std::make_shared<ChContactSurfaceMesh>(material);
+    skin->AddFacesFromBoundary(boundary, 1./32., true);
+    mesh->AddContactSurface(skin);
+    const auto& triangles = skin->GetTrianglesXYZ();
+    sys.Add(mesh);
+
+    bool tangential = false;
+    for (int step = 1; step <= 64; ++step) {
+        // Lift patch 0 while patch 1 approaches. The returning patch
+        // should be dispatched after the one that remained in contact.
+        const double lift = step <= 4 ? -8. : step <= 17 ? 24. : -20.;
+        for (int i = 0; i < n; ++i)
+            nodes[i]->SetForce(i < 3 ? ChVector3d(1., 0., lift) : ChVector3d(1., 0., -12.));
+        std::array<ChVector3d, n> position, velocity, applied;
+        for (int i = 0; i < n; ++i) {
+            position[i] = nodes[i]->GetPos();
+            velocity[i] = nodes[i]->GetPosDt();
+            const auto axis = (nodes[i+n]->GetPos() - nodes[i]->GetPos()).GetNormalized();
+            applied[i] = nodes[i]->GetForce() + axis * (step == 1 ? 0. : bars[i]->GetCurrentForce());
+        }
+        const auto center = floor->GetPos();
+        const auto rotation = floor->GetRot();
+        const auto speed = floor->GetPosDt();
+        const auto spin = floor->GetAngVelLocal();
+        if (!sys.DoStepDynamics(dt))
+            throw std::runtime_error("Step failed");
+        auto report = std::make_shared<Report>();
+        report->lower = floor.get();
+        if (floor->GetCollisionModel()->GetEnvelope() != rigid_envelope)
+            throw std::runtime_error("Unexpected rigid envelope");
+        for (int j = 0; j < 2; ++j) {
+            report->upper[j] = triangles.at(j).get();
+            if (report->upper[j]->GetCollisionModel()->GetEnvelope() != node_envelope)
+                throw std::runtime_error("Unexpected nodal envelope");
+            for (int k = 0; k < 3; ++k)
+                if (report->upper[j]->GetNode(k) != nodes[3*j+k])
+                    throw std::runtime_error("Unexpected patch order");
+        }
+        sys.GetContactContainer()->ReportAllContacts(report);
+        const auto& hits = report->hits;
+        if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
+            throw std::runtime_error("Unexpected contact or sweep count");
+        std::array<ChVector3d, n> loads{};
+        ChVector3d force = VNULL, torque = VNULL, incoming = VNULL;
+        std::string order;
+        int loaded = 0;
+        for (const auto& hit : hits) {
+            order += hit.patch ? '1' : '0';
+            if (hit.fn > 0.)
+                loaded |= 1 << hit.patch;
+            const int base = 3 * hit.patch;
+            force -= hit.force;
+            torque -= Vcross(hit.low - floor->GetPos(), hit.force);
+            incoming -= Vcross(hit.low - center, hit.force);
+            tangential |= hit.ft > 1e-8;
+            if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
+                throw std::runtime_error("Invalid contact cone");
+            double u, v;
+            bool inside;
+            ChVector3d projected;
+            utils::PointTrianglePlaneDistance(hit.high, position[base], position[base+1], position[base+2],
+                                              u, v, inside, projected);
+            loads[base] += (1. - u - v) * hit.force;
+            loads[base+1] += u * hit.force;
+            loads[base+2] += v * hit.force;
+        }
+        if ((step == 8 && order != "000111") || (step == 20 && order != "111") ||
+            (step == 45 && (order != "111000" || loaded != 3)))
+            throw std::runtime_error("Expected active patches to reverse order on return");
+        std::cout << mu << ',' << step << ',' << sys.GetChTime();
+        for (int i = 0; i < n; ++i) {
+            // The bar contributes half of its 4 kg mass to the free node.
+            const auto impulse = dt * (applied[i] + loads[i]);
+            if (!((2. * (nodes[i]->GetPosDt() - velocity[i]) - impulse).Length() < 1e-11))
+                throw std::runtime_error("Unexpected nodal impulse");
+            for (const auto& v : {nodes[i]->GetPos(), nodes[i]->GetPosDt()})
+                std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        }
+        std::cout << ',' << hits.size();
+        for (const auto& hit : hits) {
+            std::cout << ',' << hit.patch << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
+            for (const auto& v : {hit.normal, hit.low, hit.high})
+                std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        }
+        sys.GetContactContainer()->ComputeContactForces();
+        const auto floor_force = floor->GetContactForce();
+        const auto floor_torque = floor->GetContactTorque();
+        if (!((force - floor_force).Length() < 1e-11 && (torque - floor_torque).Length() < 1e-11))
+            throw std::runtime_error("Unexpected rigid contact resultant");
+        for (const auto& v : {floor_force, floor_torque})
+            std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        // The solver uses the incoming lever arm and local angular velocities.
+        const auto dp = 8. * (floor->GetPosDt() - speed);
+        const auto dl = 2. * (floor->GetAngVelLocal() - spin);
+        if (!((dp - dt * force).Length() < 1e-11 && (dl - dt * rotation.RotateBack(incoming)).Length() < 1e-11))
+            throw std::runtime_error("Unexpected floor impulse");
+        const auto p = floor->GetPos();
+        const auto q = floor->GetRot();
+        std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z()
+                  << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+        for (const auto& v : {floor->GetPosDt(), floor->GetAngVelLocal()})
+            std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        std::cout << '\n';
+    }
+    if (tangential != (mu > 0.))
+        throw std::runtime_error("Unexpected friction");
+}
+
+int main() {
+    std::cout << std::setprecision(17);
+    for (double mu : {0., .5})
+        run(mu);
+}
+CPP
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+    -I"$root/src" -I"$build" -isystem "$eigen" "$out/patches.cpp" \
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/patches"
+"$out/patches" > "$out/cpp.csv"
