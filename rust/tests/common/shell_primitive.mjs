@@ -21,19 +21,19 @@ function panel(shell, x) {
         { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
 }
 
-function addBody(create, world, x, margin) {
-    const id = create(world, x, margin);
+function addBody(create, world, x, margin, y = 0, speed = velocity) {
+    const id = create(world, x, margin, y);
     world.setInertia(id, [inertia, inertia, inertia]);
-    world.setVelocity(id, velocity);
+    world.setVelocity(id, speed);
     world.setMaterial(id, { friction: surface.friction });
     world.setSmcMaterial(id, surface.coefficients);
     return id;
 }
 
-async function scene(create, count = 1, index = 0, build = panel) {
+async function scene(create, count = 1, index = 0, build = panel, bodies = [{ x: 0 }]) {
     const group = await createShellRigidGroup(module, count);
     group.world.setSmc(smc);
-    addBody(create, group.world, 0, 1 / 128);
+    for (const { x, y, speed } of bodies) addBody(create, group.world, x, 1 / 128, y, speed);
     build(group.shells[index], 0);
     return group;
 }
@@ -53,10 +53,12 @@ export function near(actual, expected, tolerance = 1e-12) {
 }
 
 export async function replay({ create, contacts }, file, unloaded, total,
-    { gapTolerance = 5e-9, tolerance = 1e-10, inspect, pairedPanel } = {}) {
-    const group = await scene(create, 1, 0, pairedPanel);
+    { gapTolerance = 5e-9, tolerance = 1e-10, inspect, pairedPanel, bodies } = {}) {
+    const group = await scene(create, 1, 0, pairedPanel, bodies);
     const nodes = pairedPanel ? 4 : 3;
-    const unloadSteps = pairedPanel ? unloaded : [unloaded];
+    // Unload steps are indexed by rigid body, then by shell face.
+    const unloadSteps = pairedPanel ? unloaded : [[unloaded]];
+    assert.equal(unloadSteps.length, bodies?.length ?? 1);
     let first;
     const { world, shells: [shell] } = group;
     const csv = await readFile(file, "utf8");
@@ -65,27 +67,30 @@ export async function replay({ create, contacts }, file, unloaded, total,
     let active = 0;
     for (const [step, line] of rows.entries()) {
         const row = line.split(",").map(Number);
-        assert.equal(row.length, pairedPanel ? 52 : 39);
+        assert.equal(row.length, pairedPanel ? 26 + 26 * unloadSteps.length : 39);
         assert.equal(row[0], step);
-        const p = momentum(shell, nodes), before = world.state(0);
+        const p = momentum(shell, nodes);
+        const records = unloadSteps.map((steps, id) => ({
+            before: world.state(id), force: [0, 0, 0], torque: [0, 0, 0],
+            byFace: Array(steps.length), mask: 0,
+        }));
         const hits = contacts(group, 0, dt, settings);
         assert.equal(hits.length, row[1], `step ${step}`);
-        const force = [0, 0, 0], torque = [0, 0, 0];
-        const byFace = Array(unloadSteps.length);
-        let mask = 0;
         for (const hit of hits) {
             const { pointA, pointB, normal, depth } = hit;
+            const record = records[hit.body];
+            assert.ok(record);
+            const { before, byFace, force, torque } = record;
             assert.ok(hit.face >= 0 && hit.face < byFace.length);
             assert.equal(byFace[hit.face], undefined);
             byFace[hit.face] = hit;
-            mask |= 1 << hit.face;
-            assert.equal(hit.body, 0);
+            record.mask |= 1 << hit.face;
             assert.equal(hit.effectiveRadius, 0.1);
             assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12);
             // The scalar solver rounds each witness independently to f32.
             const gap = normal.reduce((s, n, i) => s + n * (pointB[i] - pointA[i]), 0);
             assert.ok(depth < 0 && Math.abs(depth - gap) < gapTolerance);
-            assert.equal(hit.force.every(v => v === 0), step >= unloadSteps[hit.face]);
+            assert.equal(hit.force.every(v => v === 0), step >= unloadSteps[hit.body][hit.face]);
             const arm = pointB.map((v, i) => v - before.position[i]);
             inspect?.(step, arm, before.orientation);
             hit.force.forEach((f, i) => {
@@ -99,10 +104,7 @@ export async function replay({ create, contacts }, file, unloaded, total,
         active += hits.length;
         assert.equal(world.time, (step + 1) * dt);
         assert.equal(shell.time, world.time);
-        const body = world.state(0);
-        near(momentum(shell, nodes), p.map((v, i) => v - dt * force[i]));
-        near(body.velocity, before.velocity.map((v, i) => v + dt * force[i]));
-        near(body.angularVelocity, before.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
+        near(momentum(shell, nodes), p.map((v, i) => v - dt * records.reduce((sum, r) => sum + r.force[i], 0)));
         let column = 2;
         function compare(vector) {
             for (const value of vector) {
@@ -116,14 +118,19 @@ export async function replay({ create, contacts }, file, unloaded, total,
             compare(n.position);
             compare(n.velocity);
         }
-        compare(body.position);
-        compare(body.velocity);
-        compare(body.angularVelocity);
-        compare(body.orientation);
-        if (pairedPanel) assert.equal(mask, row[column++]);
-        for (const hit of byFace) {
-            compare(hit?.force ?? [0, 0, 0]);
-            compare(hit?.pointB ?? [0, 0, 0]);
+        for (const [id, { before, force, torque, mask, byFace }] of records.entries()) {
+            const body = world.state(id);
+            near(body.velocity, before.velocity.map((v, i) => v + dt * force[i]));
+            near(body.angularVelocity, before.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
+            compare(body.position);
+            compare(body.velocity);
+            compare(body.angularVelocity);
+            compare(body.orientation);
+            if (pairedPanel) assert.equal(mask, row[column++]);
+            for (const hit of byFace) {
+                compare(hit?.force ?? [0, 0, 0]);
+                compare(hit?.pointB ?? [0, 0, 0]);
+            }
         }
         assert.equal(column, row.length);
     }

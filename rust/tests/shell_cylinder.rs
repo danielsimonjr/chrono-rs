@@ -120,12 +120,29 @@ fn last_shell_failure_rolls_back_the_cylinder() {
     rollback(cylinder(MARGIN));
 }
 
-#[test]
-fn horizontal_cylinder_loads_both_faces_of_a_bending_panel() {
+fn replay_bending_panel<const N: usize>(
+    csv: &str,
+    starts: [(f64, f64); N],
+    unloaded: [[usize; 2]; N],
+) -> usize {
     use chrono_rs::{shell::BendingModel, shell_material::Material};
     use shell_primitive::{momentum, rigid_world, DT, INERTIA};
     let body = aligned_cylinder(Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2));
     let (mut world, settings) = rigid_world(body);
+    // Each cylinder starts over the shared diagonal and slides along X.
+    for (id, (offset, speed)) in starts.into_iter().enumerate() {
+        if id != 0 {
+            assert_eq!(world.add_body(world.body(0).unwrap().clone()), id);
+        }
+        let body = world.body_mut(id).unwrap();
+        body.position.x = offset;
+        body.position.y = offset;
+        body.velocity.x = speed;
+    }
+    let initial_momentum = world
+        .bodies()
+        .iter()
+        .fold(Vec3::ZERO, |p, b| p + b.velocity);
     let mut mesh = Mesh::default();
     mesh.set_bending_model(BendingModel::Chrono);
     let [a, b, c, d] = [
@@ -139,45 +156,47 @@ fn horizontal_cylinder_loads_both_faces_of_a_bending_panel() {
         mesh.add_triangle(face, Material::isotropic(1000., 0.).unwrap(), 60., 0.1)
             .unwrap();
     }
-    let csv = include_str!("shell-cylinder-pair.csv");
     assert_eq!(csv.lines().count(), 256);
     let mut total = 0;
     for (step, line) in csv.lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(row.len(), 52);
+        assert_eq!(row.len(), 26 + 26 * N);
         assert_eq!(row[0], step as f64);
         let hits = mesh.cylinder_contacts(&world, DT, settings).unwrap();
         assert_eq!(hits.len() as f64, row[1], "step {step}");
-        let before = world.body(0).unwrap();
-        let (v, w, p) = (before.velocity, before.angular_velocity, momentum(&mesh));
-        let mut mask = 0u8;
-        let mut force = Vec3::ZERO;
-        let mut torque = Vec3::ZERO;
-        let mut faces = [[Vec3::ZERO; 2]; 2];
+        let before: [_; N] = std::array::from_fn(|id| {
+            let b = world.body(id).unwrap();
+            (b.velocity, b.angular_velocity)
+        });
+        let p = momentum(&mesh);
+        let mut mask = [0u8; N];
+        let mut force = [Vec3::ZERO; N];
+        let mut torque = [Vec3::ZERO; N];
+        let mut faces = [[[Vec3::ZERO; 2]; 2]; N];
         for hit in &hits {
-            assert_eq!(hit.body, 0);
-            assert_eq!(hit.force == Vec3::ZERO, step >= [109, 108][hit.face]);
+            let (id, face) = (hit.body, hit.face);
+            assert!(id < N && face < 2);
+            assert_eq!(hit.force == Vec3::ZERO, step >= unloaded[id][face]);
             let gap = (hit.point_b - hit.point_a).dot(hit.normal);
             // Two f32 spacings at the 1/32 m sweep radius.
             assert!(
                 hit.depth < 0. && (gap - hit.depth).abs() < f64::from(f32::EPSILON) * SWEEP * 2.
             );
-            assert_eq!(mask & (1 << hit.face), 0);
-            mask |= 1 << hit.face;
-            faces[hit.face] = [hit.force, hit.point_b];
-            force += hit.force;
-            torque += (hit.point_b - before.position).cross(hit.force);
+            assert_eq!(mask[id] & (1 << face), 0);
+            mask[id] |= 1 << face;
+            faces[id][face] = [hit.force, hit.point_b];
+            force[id] += hit.force;
+            let arm = hit.point_b - world.body(id).unwrap().position;
+            torque[id] += arm.cross(hit.force);
         }
-        assert_eq!(f64::from(mask), row[39], "step {step}");
         let count = mesh
             .step_with_rigid_bodies(&mut world, DT, settings, false)
             .unwrap();
         assert_eq!(count, hits.len());
         total += count;
-        let body = world.body(0).unwrap();
-        assert!((momentum(&mesh) - p + force * DT).norm() < 1e-12);
-        assert!((body.velocity - v - force * DT).norm() < 1e-12);
-        assert!(((body.angular_velocity - w) * INERTIA - torque * DT).norm() < 1e-12);
+        let shell_momentum = momentum(&mesh);
+        let net = force.iter().fold(Vec3::ZERO, |sum, f| sum + *f);
+        assert!((shell_momentum - p + net * DT).norm() < 1e-12);
         let compare = |column: usize, value: Vec3| {
             for (i, x) in [value.x, value.y, value.z].into_iter().enumerate() {
                 let expected = row[column + i];
@@ -193,17 +212,52 @@ fn horizontal_cylinder_loads_both_faces_of_a_bending_panel() {
             compare(2 + 6 * i, node.position);
             compare(5 + 6 * i, node.velocity);
         }
-        compare(26, body.position);
-        compare(29, body.velocity);
-        compare(32, body.angular_velocity);
-        let q = body.orientation;
-        for (i, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
-            assert!((x - row[35 + i]).abs() < 1e-10);
+        // After the four nodes, each body has a 26-column state and face block.
+        let mut combined = shell_momentum;
+        for (id, body) in world.bodies().iter().enumerate() {
+            let (v, w) = before[id];
+            assert!((body.velocity - v - force[id] * DT).norm() < 1e-12);
+            assert!(((body.angular_velocity - w) * INERTIA - torque[id] * DT).norm() < 1e-12);
+            combined += body.velocity; // Unit masses.
+            let base = 26 + 26 * id;
+            compare(base, body.position);
+            compare(base + 3, body.velocity);
+            compare(base + 6, body.angular_velocity);
+            let q = body.orientation;
+            for (i, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
+                assert!((x - row[base + 9 + i]).abs() < 1e-10);
+            }
+            assert_eq!(
+                f64::from(mask[id]),
+                row[base + 13],
+                "step {step}, body {id}"
+            );
+            for (i, [load, point]) in faces[id].into_iter().enumerate() {
+                compare(base + 14 + 6 * i, load);
+                compare(base + 17 + 6 * i, point);
+            }
         }
-        for (i, [load, point]) in faces.into_iter().enumerate() {
-            compare(40 + 6 * i, load);
-            compare(43 + 6 * i, point);
-        }
+        assert!((combined - initial_momentum).norm() < 1e-12);
     }
-    assert_eq!(total, 233);
+    total
+}
+
+#[test]
+fn horizontal_cylinder_loads_both_faces_of_a_bending_panel() {
+    let count = replay_bending_panel(
+        include_str!("shell-cylinder-pair.csv"),
+        [(0., 0.25)],
+        [[109, 108]],
+    );
+    assert_eq!(count, 233);
+}
+
+#[test]
+fn two_cylinders_transfer_impulses_to_both_faces_of_one_panel() {
+    let count = replay_bending_panel(
+        include_str!("shell-cylinder-two.csv"),
+        [(-0.25, 0.25), (0.25, -0.25)],
+        [[106, 105], [105, 106]],
+    );
+    assert_eq!(count, 454);
 }
