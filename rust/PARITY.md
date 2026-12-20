@@ -2561,7 +2561,24 @@ With zero friction, 23 face contacts precede five edge contacts at
 steps 25, 26, 28, 30 and 33. At friction 0.25, the last two of 16
 contacts lie on the edge at steps 37 and 46. At friction 1 the tip
 sticks for all 128 steps. Separate analytical tests cover vertices
-and the reverse side. Contact with deforming faces remains open.
+and the reverse side.
+### Projected node contact with a deforming face
+
+Run `bash src/tests/rust/fea-node-face.sh BUILD OUT` with the FEA build
+at `a88e84c`. Compare `OUT/cpp.csv` with `rust/tests/fea-node-face.csv`.
+Four vertical bars support a spherical tip and the three independent
+nodes of a triangular contact face. Each free node carries 2 kg.
+The C++ callback uses an interior point projection and passes the
+witnesses to Chrono's NSC solver with `ChContactTriangleXYZ` and
+`ChContactNodeXYZ`. The load on the tip changes from (1, 0, −8) N to
+(0, 0, 8) N after step 32. Each trace uses 64 steps of 1/128 s.
+
+Each row gives friction, step, time, XYZ position and velocity of each
+free node in order, contact count and XYZ reaction on the tip. Without
+friction the contact is present on steps 1–25 and 27–33. With friction
+0.5 the contact persists through step 33. Both unload on step 33.
+The C++ generator checks all four nodal impulses. Deforming edge and
+vertex trajectories and automatic candidate generation remain open.
 
 ### Sequential projected SOR in a spinning mesh stack
 

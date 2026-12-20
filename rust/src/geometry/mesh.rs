@@ -18,25 +18,36 @@ mod rounded;
 mod scalar_query;
 mod sphere;
 
-/// Displacement from the closest point on one triangle to a sphere center.
-/// The caller supplies the unit face normal and validates the triangle.
-pub(crate) fn triangle_displacement(
+pub(crate) enum TriangleProjection {
+    Face(f64),
+    Boundary(Vec3),
+}
+
+/// Signed height for an interior projection, otherwise displacement from
+/// the nearest edge or vertex. The caller supplies the unit face normal.
+pub(crate) fn triangle_projection(
     vertices: &[Vec3; 3],
     center: Vec3,
     normal: Vec3,
-) -> Option<Vec3> {
+) -> Option<TriangleProjection> {
     let (feature, delta) = sphere::projection(vertices, [0, 1, 2], center, normal)?;
-    if feature.is_none() {
-        // Dividing the normal components separately can turn an exact
-        // coplanar dot product into a small negative height, flipping sides.
-        let [a, b, c] = *vertices;
-        let area = (b - a).cross(c - a);
-        let volume = area.dot(center - a);
-        if volume == 0. || volume.is_normal() {
-            return Some(normal * (volume / area.norm()));
-        }
+    if feature.is_some() {
+        return Some(TriangleProjection::Boundary(delta));
     }
-    Some(delta)
+    // Match ChUtilsGeometry::PointTrianglePlaneDistance. Check the sign
+    // before normalization too, so cancellation cannot flip coplanar hits.
+    let [a, b, c] = *vertices;
+    let area = (b - a).cross(c - a);
+    let volume = area.dot(center - a);
+    let height = normal.dot(center - a);
+    let signed = if volume == 0. {
+        0.
+    } else if volume.is_normal() && (height == 0. || height.signum() != volume.signum()) {
+        volume / area.norm()
+    } else {
+        height
+    };
+    Some(TriangleProjection::Face(signed))
 }
 
 #[derive(Debug, PartialEq)]
