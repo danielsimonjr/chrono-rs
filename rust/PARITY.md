@@ -2971,8 +2971,23 @@ after the second in callback order. Both carry load on step 45. The
 native and Wasm replays check all 534 contacts across friction 0 and
 0.5, including 195 loaded contacts, along with rigid motion, nodal
 states and resultant loads. The stateless query still starts in input
-order. Simultaneous deformable self-contact and implicit rigid coupling
-remain outside this comparison.
+order.
+
+### Simultaneous rigid contact and deformable self-contact
+
+The same generator writes `OUT/self.csv` for
+`rust/tests/fea-bullet-mobile-self.csv`. Two stacked XYZ triangles on a
+moving plate share one projected solve. The upper triangle is loaded
+twice as heavily as the lower one for 32 steps, then both lift away.
+The internal constraint rows occur between the two sets of rigid
+contact rows. All three pairs carry load on frictionless step 21.
+
+The native and Wasm replays check 341 rigid and 170 internal contacts
+over 128 steps, including 232 loaded points. They compare motion and
+reactions and check momentum balance for each patch and the plate.
+The combined solver uses a common material and one rigid body. Separate
+materials, multiple moving bodies and implicit coupling remain unverified
+in this combined solve.
 
 ### Crossing a deforming seam
 

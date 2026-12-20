@@ -4,7 +4,7 @@ mod mobile;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use bullet::sum_triangle_reactions;
 pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImpact};
-pub use mobile::{RigidContact, RigidHistory, RigidMesh, RigidTriangle};
+pub use mobile::{CoupledContacts, RigidContact, RigidHistory, RigidMesh, RigidTriangle};
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
 mod selection;

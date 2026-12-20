@@ -504,6 +504,15 @@ pub extern "C" fn mesh_bullet_self_contacts_with_envelope(
     .map_or(-1, write_triangle_contacts)
 }
 
+fn append_triangle_contact(data: &mut Vec<f64>, hit: TriangleContact) {
+    data.extend(hit.first.map(|id| id as f64));
+    data.extend(hit.second.map(|id| id as f64));
+    for v in [hit.point_a, hit.point_b, hit.normal] {
+        data.extend([v.x, v.y, v.z]);
+    }
+    data.extend([hit.distance, hit.friction]);
+}
+
 fn write_triangle_contacts(hits: Vec<TriangleContact>) -> i32 {
     if hits.len() > MAX_PROJECTED_CONTACTS {
         return -1;
@@ -517,12 +526,7 @@ fn write_triangle_contacts(hits: Vec<TriangleContact>) -> i32 {
             return -1;
         }
         for hit in hits {
-            data.extend(hit.first.map(|id| id as f64));
-            data.extend(hit.second.map(|id| id as f64));
-            for v in [hit.point_a, hit.point_b, hit.normal] {
-                data.extend([v.x, v.y, v.z]);
-            }
-            data.extend([hit.distance, hit.friction]);
+            append_triangle_contact(data, hit);
         }
         data.len() as i32
     })
@@ -696,8 +700,15 @@ pub extern "C" fn mesh_step_rigid_triangle_impact(
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RigidMode {
+    Stateless,
+    Tracked,
+    WithSelfContact,
+}
+
 macro_rules! rigid_mesh_export {
-    ($name:ident, $tracked:expr) => {
+    ($name:ident, $mode:ident) => {
         /// Like mesh_step_rigid_triangle_impact, with rigid face triples after
         /// the local vertices and a zero-based rigid face index before each hit.
         #[no_mangle]
@@ -722,7 +733,7 @@ macro_rules! rigid_mesh_export {
         ) -> i32 {
             step_rigid(
                 dt,
-                Some((vertex_count, rigid_face_count, $tracked)),
+                Some((vertex_count, rigid_face_count, RigidMode::$mode)),
                 face_count,
                 [rigid_radius, mesh_radius],
                 [rigid_envelope, mesh_envelope],
@@ -740,19 +751,23 @@ macro_rules! rigid_mesh_export {
     };
 }
 
-rigid_mesh_export!(mesh_step_rigid_mesh, false);
-rigid_mesh_export!(mesh_step_rigid_mesh_tracked, true);
+rigid_mesh_export!(mesh_step_rigid_mesh, Stateless);
+rigid_mesh_export!(mesh_step_rigid_mesh_tracked, Tracked);
+// After the body, write the rigid and internal counts, then rigid records,
+// then triangle contact records with an extra xyz force on the second face.
+rigid_mesh_export!(mesh_step_rigid_mesh_with_self_contact, WithSelfContact);
 
 fn step_rigid(
     dt: f64,
-    indexed: Option<(usize, usize, bool)>,
+    indexed: Option<(usize, usize, RigidMode)>,
     face_count: usize,
     radii: [f64; 2],
     envelopes: [f64; 2],
     impact: [f64; 3],
     settings: Projection,
 ) -> i32 {
-    let (vertex_count, rigid_face_count, tracked) = indexed.unwrap_or((3, 1, false));
+    let (vertex_count, rigid_face_count, mode) = indexed.unwrap_or((3, 1, RigidMode::Stateless));
+    let combined = mode == RigidMode::WithSelfContact;
     if !(3..=CollisionMesh::MAX_ELEMENTS).contains(&vertex_count)
         || !(1..=CollisionMesh::MAX_ELEMENTS).contains(&rigid_face_count)
     {
@@ -762,7 +777,18 @@ fn step_rigid(
     let max_hits = face_count
         .saturating_mul(rigid_face_count)
         .saturating_mul(4);
-    if !projection_budget(max_hits, settings.solver.max_iterations) {
+    let max_internal = if combined {
+        // Four witnesses for each of n * (n - 1) / 2 unordered pairs.
+        face_count
+            .saturating_mul(face_count.saturating_sub(1))
+            .saturating_mul(2)
+    } else {
+        0
+    };
+    if !projection_budget(
+        max_hits.saturating_add(max_internal),
+        settings.solver.max_iterations,
+    ) {
         return -1;
     }
     let geometry_len = 3
@@ -776,7 +802,10 @@ fn step_rigid(
     let contact_width = 16 + usize::from(indexed.is_some());
     let [friction, restitution, bounce_threshold] = impact;
     DATA.with_borrow_mut(|data| {
-        let extra = contact_width * max_hits - 3 * face_count;
+        let extra = contact_width * max_hits
+            + (TRIANGLE_CONTACT_WIDTH + 3) * max_internal
+            + 2 * usize::from(combined)
+            - 3 * face_count;
         if data.len() != body_width + 3 * face_count || data.try_reserve_exact(extra).is_err() {
             return -1;
         }
@@ -817,9 +846,26 @@ fn step_rigid(
         let Some(faces) = read_faces(&data[body_width..]) else {
             return -1;
         };
-        let Ok(hits) = MESH.with_borrow_mut(|mesh| {
-            if tracked {
+        let Ok((rigid, internal)) = MESH.with_borrow_mut(|mesh| {
+            if combined {
                 return RIGID_HISTORY.with_borrow_mut(|history| {
+                    mesh.step_rigid_mesh_with_self_contact(
+                        dt,
+                        &mut body,
+                        &faces,
+                        radii,
+                        envelopes,
+                        friction,
+                        restitution,
+                        bounce_threshold,
+                        settings,
+                        history,
+                    )
+                    .map(|hits| (hits.rigid, hits.internal))
+                });
+            }
+            let hits = if mode == RigidMode::Tracked {
+                RIGID_HISTORY.with_borrow_mut(|history| {
                     mesh.step_rigid_mesh_tracked(
                         dt,
                         &mut body,
@@ -832,19 +878,21 @@ fn step_rigid(
                         settings,
                         history,
                     )
-                });
-            }
-            mesh.step_rigid_mesh(
-                dt,
-                &mut body,
-                &faces,
-                radii,
-                envelopes,
-                friction,
-                restitution,
-                bounce_threshold,
-                settings,
-            )
+                })
+            } else {
+                mesh.step_rigid_mesh(
+                    dt,
+                    &mut body,
+                    &faces,
+                    radii,
+                    envelopes,
+                    friction,
+                    restitution,
+                    bounce_threshold,
+                    settings,
+                )
+            };
+            hits.map(|rigid| (rigid, Vec::new()))
         }) else {
             return -1;
         };
@@ -855,7 +903,10 @@ fn step_rigid(
         for v in [body.velocity, body.angular_velocity] {
             data.extend([v.x, v.y, v.z]);
         }
-        for hit in hits {
+        if combined {
+            data.extend([rigid.len() as f64, internal.len() as f64]);
+        }
+        for hit in rigid {
             if indexed.is_some() {
                 data.push(hit.rigid_face as f64);
             }
@@ -864,6 +915,10 @@ fn step_rigid(
                 data.extend([v.x, v.y, v.z]);
             }
             data.extend([hit.distance, hit.force.x, hit.force.y, hit.force.z]);
+        }
+        for (hit, force) in internal {
+            append_triangle_contact(data, hit);
+            data.extend([force.x, force.y, force.z]);
         }
         data.len() as i32
     })

@@ -1435,17 +1435,17 @@ function meshApi(wasm, gravity) {
         writeSurfaces(first, second);
         return operation(n, m, a, b, ...envelopes, friction);
     }
+    function meshContact(data, j, triple) {
+        return { first: triple(j), second: triple(j + 3), pointA: triple(j + 6),
+            pointB: triple(j + 9), normal: triple(j + 12), distance: data[j + 15], friction: data[j + 16] };
+    }
     function readMeshContacts(size) {
         const count = size / meshContactWidth;
         check(Number.isInteger(count) && count >= 0 && count <= 33333);
         if (!count) return [];
         const data = geometryResult(wasm, size);
         const triple = i => [data[i], data[i + 1], data[i + 2]];
-        return Array.from({ length: count }, (_, i) => {
-            const j = i * meshContactWidth;
-            return { first: triple(j), second: triple(j + 3), pointA: triple(j + 6),
-                pointB: triple(j + 9), normal: triple(j + 12), distance: data[j + 15], friction: data[j + 16] };
-        });
+        return Array.from({ length: count }, (_, i) => meshContact(data, i * meshContactWidth, triple));
     }
     function projectionOptions(dt, count, options) {
         check(Number.isFinite(dt) && dt > 0);
@@ -1571,15 +1571,18 @@ function meshApi(wasm, gravity) {
         return Array.from({ length: count }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
     }
     function stepRigid(dt, body, faces, radii, friction, options, kind) {
-        const indexed = kind !== "triangle";
+        const indexed = kind !== "triangle", combined = kind === "combined";
         check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
         const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
         const pair = nonnegativePair(envelopes);
         const impact = indexed || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
-        const step = kind === "tracked" ? wasm.mesh_step_rigid_mesh_tracked : indexed ? wasm.mesh_step_rigid_mesh
-            : impact ? wasm.mesh_step_rigid_triangle_impact
-            : extended ? wasm.mesh_step_rigid_triangle_with_envelopes : wasm.mesh_step_rigid_triangle;
+        let step;
+        if (combined) step = wasm.mesh_step_rigid_mesh_with_self_contact;
+        else if (kind === "tracked") step = wasm.mesh_step_rigid_mesh_tracked;
+        else if (indexed) step = wasm.mesh_step_rigid_mesh;
+        else if (impact) step = wasm.mesh_step_rigid_triangle_impact;
+        else step = extended ? wasm.mesh_step_rigid_triangle_with_envelopes : wasm.mesh_step_rigid_triangle;
         check(typeof step === "function");
         check(Object.prototype.toString.call(body) === "[object Object]");
         const { vertices, faces: rigidFaces, mass, inertia, position = [0, 0, 0], rotation = [1, 0, 0, 0],
@@ -1592,7 +1595,8 @@ function meshApi(wasm, gravity) {
         } else check(vertexCount === 3 && !Object.hasOwn(body, "faces"));
         const rigidCount = indexed ? rigidFaces.length : 1;
         const maxHits = 4 * rigidCount * faceCount;
-        const { code, settings } = projectionOptions(dt, maxHits, projection);
+        const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
+        const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits, projection);
         check(explicitMethods[code] === "explicit" && Number.isFinite(friction) && friction >= 0);
         const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
         const contact = extended ? [...pair, friction] : [friction];
@@ -1613,9 +1617,15 @@ function meshApi(wasm, gravity) {
         const counts = indexed ? [vertexCount, rigidCount, faceCount] : [faceCount];
         const size = step(dt, ...counts, rigidRadius, meshRadius, ...contact, ...settings);
         const bodyWidth = geometryLength + 17, stride = indexed ? 17 : 16;
-        const count = (size - bodyWidth) / stride;
-        check(Number.isInteger(count) && count >= 0 && count <= maxHits);
+        const start = bodyWidth + (combined ? 2 : 0), selfStride = meshContactWidth + 3;
+        check(size >= start && size <= start + stride * maxHits + selfStride * maxSelfHits);
         const data = geometryResult(wasm, size);
+        const count = combined ? data[bodyWidth] : (size - start) / stride;
+        const selfCount = combined ? data[bodyWidth + 1] : 0;
+        check(Number.isInteger(count) && count >= 0 && count <= maxHits);
+        check(Number.isInteger(selfCount) && selfCount >= 0 && selfCount <= maxSelfHits);
+        const selfStart = start + stride * count;
+        check(size === selfStart + selfStride * selfCount);
         const triple = i => [data[i], data[i + 1], data[i + 2]];
         const updated = {
             vertices: Array.from({ length: vertexCount }, (_, i) => triple(3 * i)),
@@ -1625,13 +1635,18 @@ function meshApi(wasm, gravity) {
         };
         if (indexed) updated.faces = Array.from({ length: rigidCount }, (_, i) => triple(3 * (vertexCount + i)));
         const contacts = Array.from({ length: count }, (_, i) => {
-            const j = bodyWidth + stride * i + Number(indexed);
+            const j = start + stride * i + Number(indexed);
             const hit = { face: triple(j), pointA: triple(j + 3), pointB: triple(j + 6), normal: triple(j + 9),
                 distance: data[j + 12], force: triple(j + 13) };
             if (indexed) hit.rigidFace = data[j - 1];
             return hit;
         });
-        return { body: updated, contacts };
+        if (!combined) return { body: updated, contacts };
+        const selfContacts = Array.from({ length: selfCount }, (_, i) => {
+            const j = selfStart + i * selfStride;
+            return { ...meshContact(data, j, triple), force: triple(j + meshContactWidth) };
+        });
+        return { body: updated, contacts, selfContacts };
     }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.mesh_reset(...vector(g)));
@@ -1769,6 +1784,11 @@ function meshApi(wasm, gravity) {
         // Keep the rigid pair's contact history separate from Bullet surface queries.
         stepRigidMeshTracked(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "tracked");
+        },
+        // Solve tracked rigid contacts and self-contacts together. Internal forces
+        // are reported on the second deformable triangle in each pair.
+        stepRigidMeshWithSelfContact(dt, body, faces, radii, friction, options = {}) {
+            return stepRigid(dt, body, faces, radii, friction, options, "combined");
         },
         clearRigidHistory() {
             check(typeof wasm.mesh_clear_rigid_history === "function");

@@ -5,6 +5,9 @@
 # upper patch ID, force on patch, gap, floor-to-patch normal and witnesses
 # on floor and patch. Each row ends with 19 values for the mobile floor:
 # force, torque about updated center, position, rotation wxyz, speed, local spin.
+# OUT/self.csv uses the same layout with stacked patches. Hit codes 0 and 1
+# denote floor contact with that patch. Code 2 denotes patch 0 against 1,
+# giving force on patch 1, gap, normal 0 to 1, and points on 0 and 1.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -42,7 +45,7 @@ using namespace chrono::fea;
 
 constexpr double dt = 1./128.;
 struct Hit {
-    int patch;
+    int pair;
     ChVector3d force = VNULL, normal = VNULL, low = VNULL, high = VNULL;
     double gap = 0.;
     double fn = 0., ft = 0.;
@@ -55,10 +58,15 @@ struct Report : ChContactContainer::ReportContactCallback {
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int offset) override {
-        if (first != lower || (second != upper[0] && second != upper[1]) || offset != 3 * static_cast<int>(hits.size()))
-            throw std::runtime_error("Unexpected contact or solver order");
+        if (offset != 3 * static_cast<int>(hits.size()))
+            throw std::runtime_error("Unexpected solver order");
         Hit hit;
-        hit.patch = second == upper[0] ? 0 : 1;
+        if (first == lower && (second == upper[0] || second == upper[1]))
+            hit.pair = second == upper[0] ? 0 : 1;
+        else if (first == upper[0] && second == upper[1])
+            hit.pair = 2;
+        else
+            throw std::runtime_error("Unexpected contact pair");
         hit.fn = reaction.x();
         hit.ft = std::hypot(reaction.y(), reaction.z());
         hit.gap = distance;
@@ -75,7 +83,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu) {
+void run(double mu, bool self) {
     constexpr double rigid_envelope = 1./64.;
     constexpr double node_envelope = 1./128.;
     ChSystemNSC sys;
@@ -111,8 +119,11 @@ void run(double mu) {
     auto mesh = std::make_shared<ChMesh>();
     mesh->SetAutomaticGravity(false);
     constexpr int n = 6;
-    const ChVector3d initial[n] = {{-.375, .375, .125}, {-.125, .375, .125}, {-.375, .625, .125},
+    const ChVector3d side_by_side[n] = {{-.375, .375, .125}, {-.125, .375, .125}, {-.375, .625, .125},
                                   {.375, -.375, .15625}, {.625, -.375, .15625}, {.375, -.125, .15625}};
+    const ChVector3d stacked[n] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
+                                   {1./32., 1./32., .1875}, {9./32., 1./32., .1875}, {1./32., 9./32., .1875}};
+    const auto& initial = self ? stacked : side_by_side;
     std::array<std::shared_ptr<ChNodeFEAxyz>, 2*n> nodes;
     for (int i = 0; i < 2*n; ++i) {
         auto position = initial[i % n];
@@ -150,11 +161,15 @@ void run(double mu) {
 
     bool tangential = false;
     for (int step = 1; step <= 64; ++step) {
-        // Lift patch 0 while patch 1 approaches. The returning patch
-        // should be dispatched after the one that remained in contact.
+        // In the stacked case press the upper patch more strongly so
+        // its unsupported corners also reach the moving floor.
         const double lift = step <= 4 ? -8. : step <= 17 ? 24. : -20.;
-        for (int i = 0; i < n; ++i)
-            nodes[i]->SetForce(i < 3 ? ChVector3d(1., 0., lift) : ChVector3d(1., 0., -12.));
+        for (int i = 0; i < n; ++i) {
+            if (self)
+                nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., i < 3 ? -8. : -16.) : ChVector3d(0., 0., 8.));
+            else
+                nodes[i]->SetForce(ChVector3d(1., 0., i < 3 ? lift : -12.));
+        }
         std::array<ChVector3d, n> position, velocity, applied;
         for (int i = 0; i < n; ++i) {
             position[i] = nodes[i]->GetPos();
@@ -188,29 +203,41 @@ void run(double mu) {
         ChVector3d force = VNULL, torque = VNULL, incoming = VNULL;
         std::string order;
         int loaded = 0;
-        for (const auto& hit : hits) {
-            order += hit.patch ? '1' : '0';
-            if (hit.fn > 0.)
-                loaded |= 1 << hit.patch;
-            const int base = 3 * hit.patch;
-            force -= hit.force;
-            torque -= Vcross(hit.low - floor->GetPos(), hit.force);
-            incoming -= Vcross(hit.low - center, hit.force);
-            tangential |= hit.ft > 1e-8;
-            if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
-                throw std::runtime_error("Invalid contact cone");
+        auto distribute = [&](int base, const ChVector3d& point, const ChVector3d& load) {
             double u, v;
             bool inside;
             ChVector3d projected;
-            utils::PointTrianglePlaneDistance(hit.high, position[base], position[base+1], position[base+2],
+            utils::PointTrianglePlaneDistance(point, position[base], position[base+1], position[base+2],
                                               u, v, inside, projected);
-            loads[base] += (1. - u - v) * hit.force;
-            loads[base+1] += u * hit.force;
-            loads[base+2] += v * hit.force;
+            loads[base] += (1. - u - v) * load;
+            loads[base+1] += u * load;
+            loads[base+2] += v * load;
+        };
+        for (const auto& hit : hits) {
+            order += char('0' + hit.pair);
+            if (hit.fn > 0.)
+                loaded |= 1 << hit.pair;
+            if (hit.pair == 2) {
+                distribute(0, hit.low, -hit.force);
+                distribute(3, hit.high, hit.force);
+            } else {
+                distribute(3*hit.pair, hit.high, hit.force);
+                force -= hit.force;
+                torque -= Vcross(hit.low - floor->GetPos(), hit.force);
+                incoming -= Vcross(hit.low - center, hit.force);
+            }
+            tangential |= hit.ft > 1e-8;
+            if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
+                throw std::runtime_error("Invalid contact cone");
         }
-        if ((step == 8 && order != "000111") || (step == 20 && order != "111") ||
-            (step == 45 && (order != "111000" || loaded != 3)))
+        if (!self && ((step == 8 && order != "000111") || (step == 20 && order != "111") ||
+                      (step == 45 && (order != "111000" || loaded != 3))))
             throw std::runtime_error("Expected active patches to reverse order on return");
+        // The self contacts occupy solver rows between the two sets of
+        // floor contacts. In the frictionless case all three carry load.
+        if (self && ((step == 1 && (order != "0002" || loaded != 5)) ||
+                     (step == 21 && (order != (mu == 0. ? "000211" : "0002211") || loaded != (mu == 0. ? 7 : 5)))))
+            throw std::runtime_error("Unexpected stacked contact order or load");
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
         for (int i = 0; i < n; ++i) {
             // The bar contributes half of its 4 kg mass to the free node.
@@ -222,7 +249,7 @@ void run(double mu) {
         }
         std::cout << ',' << hits.size();
         for (const auto& hit : hits) {
-            std::cout << ',' << hit.patch << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
+            std::cout << ',' << hit.pair << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
             for (const auto& v : {hit.normal, hit.low, hit.high})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
         }
@@ -250,13 +277,14 @@ void run(double mu) {
         throw std::runtime_error("Unexpected friction");
 }
 
-int main() {
+int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu);
+        run(mu, argc == 2 && std::string(argv[1]) == "--self");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/patches.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/patches"
 "$out/patches" > "$out/cpp.csv"
+"$out/patches" --self > "$out/self.csv"

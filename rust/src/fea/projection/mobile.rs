@@ -1,10 +1,10 @@
 //! Joint velocity projection of a free rigid mesh and an XYZ surface.
 use super::{
-    bullet, face_weights, Error, ExplicitMethod, Hit, Mesh, Participants, Projection, Target, Vec3,
-    NO_EDGES,
+    bullet, face_weights, Error, ExplicitMethod, Hit, Mesh, Participants, Projection, Target,
+    TriangleContact, TriangleImpact, Vec3, NO_EDGES,
 };
 use crate::{
-    geometry::{CollisionMesh, RigidXyzHistory},
+    geometry::{CollisionMesh, RigidXyzHistory, SurfacePair},
     math::{Frame, Quat},
 };
 use std::collections::BTreeSet;
@@ -119,6 +119,29 @@ pub struct RigidContact {
     pub normal: Vec3,
     pub distance: f64,
     pub force: Vec3,
+}
+
+/// Reactions from a joint solve. Entries within each family retain callback order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CoupledContacts {
+    /// Forces on the deformable surface from the rigid body.
+    pub rigid: Vec<RigidContact>,
+    /// Internal contact and world force on its second face.
+    pub internal: Vec<(TriangleContact, Vec3)>,
+}
+
+enum ConstraintPair {
+    Rigid(Pair),
+    Internal(TriangleImpact),
+}
+
+impl Target for ConstraintPair {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        match self {
+            Self::Rigid(pair) => pair.contact(mesh),
+            Self::Internal(pair) => pair.contact(mesh),
+        }
+    }
 }
 
 struct Pair {
@@ -311,7 +334,9 @@ impl Mesh {
             bounce_threshold,
             settings,
             None,
+            false,
         )
+        .map(|result| result.rigid)
     }
 
     /// Advance both participants while retaining Bullet compound child contacts.
@@ -342,6 +367,40 @@ impl Mesh {
             bounce_threshold,
             settings,
             Some(history),
+            false,
+        )
+        .map(|result| result.rigid)
+    }
+
+    /// Project rigid contacts and self-contact between disjoint deformable
+    /// triangles together. Both use the same friction and rebound settings.
+    /// The deformable radius and envelope apply to both sides of self-contact.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_mesh_with_self_contact(
+        &mut self,
+        dt: f64,
+        body: &mut RigidMesh,
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+        restitution: f64,
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidHistory,
+    ) -> Result<CoupledContacts, Error> {
+        self.step_rigid_surface(
+            dt,
+            body,
+            faces,
+            radii,
+            envelopes,
+            friction,
+            restitution,
+            bounce_threshold,
+            settings,
+            Some(history),
+            true,
         )
     }
 
@@ -358,7 +417,8 @@ impl Mesh {
         bounce_threshold: f64,
         settings: Projection,
         history: Option<&mut RigidHistory>,
-    ) -> Result<Vec<RigidContact>, Error> {
+        self_contact: bool,
+    ) -> Result<CoupledContacts, Error> {
         super::validate_impact(restitution, bounce_threshold)?;
         let mut next = Motion {
             mass: body.mass,
@@ -416,24 +476,50 @@ impl Mesh {
                 .ok_or(Error::InvalidProjection)?;
             (hits, RigidXyzHistory::default())
         };
-        let pairs: Vec<_> = hits
-            .into_iter()
-            .map(|([rigid_face, id], hit)| Pair {
-                frame,
-                friction,
-                restitution,
-                bounce_threshold,
-                hit: RigidContact {
-                    rigid_face,
-                    face: faces[id],
-                    point_a: hit.point_a - hit.normal * ea,
-                    point_b: hit.point_b + hit.normal * eb,
-                    normal: hit.normal,
-                    distance: hit.depth + ea + eb,
-                    force: Vec3::ZERO,
-                },
-            })
-            .collect();
+        let internal = if self_contact && radii[1] > 0. && faces.len() > 1 {
+            skin.indexed_xyz_contacts(None, [eb; 2], [radii[1]; 2], None)
+                .ok_or(Error::InvalidProjection)?
+        } else {
+            Vec::new()
+        };
+        let mut pairs = Vec::with_capacity(hits.len() + internal.len());
+        for (pair, hit) in children.ordered_contacts(hits, internal) {
+            match pair {
+                SurfacePair::Rigid(rigid_face, id) => pairs.push(ConstraintPair::Rigid(Pair {
+                    frame,
+                    friction,
+                    restitution,
+                    bounce_threshold,
+                    hit: RigidContact {
+                        rigid_face,
+                        face: faces[id],
+                        point_a: hit.point_a - hit.normal * ea,
+                        point_b: hit.point_b + hit.normal * eb,
+                        normal: hit.normal,
+                        distance: hit.depth + ea + eb,
+                        force: Vec3::ZERO,
+                    },
+                })),
+                SurfacePair::Internal(i, j) => {
+                    let contact = TriangleContact {
+                        first: faces[i],
+                        second: faces[j],
+                        point_a: hit.point_a - hit.normal * eb,
+                        point_b: hit.point_b + hit.normal * eb,
+                        normal: hit.normal,
+                        distance: hit.depth + eb + eb,
+                        friction,
+                    };
+                    if contact.contact(self)?.is_some() {
+                        pairs.push(ConstraintPair::Internal(TriangleImpact {
+                            contact,
+                            restitution,
+                            bounce_threshold,
+                        }));
+                    }
+                }
+            }
+        }
         next.predict(dt, self.gravity)?;
         let forces = self.project_coupled(
             dt,
@@ -455,10 +541,15 @@ impl Mesh {
         body.velocity = next.velocity;
         body.angular_velocity = next.angular_velocity;
 
-        Ok(pairs
-            .into_iter()
-            .zip(forces)
-            .map(|(pair, force)| RigidContact { force, ..pair.hit })
-            .collect())
+        let mut result = CoupledContacts::default();
+        for (pair, force) in pairs.into_iter().zip(forces) {
+            match pair {
+                ConstraintPair::Rigid(pair) => {
+                    result.rigid.push(RigidContact { force, ..pair.hit })
+                }
+                ConstraintPair::Internal(pair) => result.internal.push((pair.contact, force)),
+            }
+        }
+        Ok(result)
     }
 }

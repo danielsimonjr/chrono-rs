@@ -2457,6 +2457,24 @@ preserves Bullet's shared contact order across steps. A returning face
 can be processed after a face that stayed in contact. Use the returned
 face IDs to associate loads with triangles, as the array order can change.
 
+### Solving rigid contact and self-contact together
+
+Use `Mesh::step_rigid_mesh_with_self_contact` or
+`mesh.stepRigidMeshWithSelfContact` with the same arguments as the tracked
+rigid step. This advances the mesh and rigid body once. The solver mixes
+both kinds of constraints in Bullet dispatcher order. Pairs that share
+a node are excluded from self-contact. Both sides of an internal contact
+use the deformable radius and envelope. A zero deformable radius disables
+self-contact. Friction and restitution apply to both kinds of contact.
+
+In Rust, `CoupledContacts::rigid` contains rigid contact records and
+`internal` contains pairs of a triangle contact and a force. JavaScript
+returns `{ body, contacts, selfContacts }`. Each internal force acts on
+the second face, with an equal and opposite force on the first. Use
+only the rigid records to calculate the load on the rigid body.
+The Wasm pair budget includes each unordered pair of deformable faces
+as well as every rigid and deformable face combination.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one
