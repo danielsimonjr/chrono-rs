@@ -20,7 +20,7 @@ mod sphere;
 
 pub(crate) enum TriangleProjection {
     Face(f64),
-    Boundary(Vec3),
+    Boundary([usize; 2], Vec3),
 }
 
 /// Signed height for an interior projection, otherwise displacement from
@@ -31,8 +31,8 @@ pub(crate) fn triangle_projection(
     normal: Vec3,
 ) -> Option<TriangleProjection> {
     let (feature, delta) = sphere::projection(vertices, [0, 1, 2], center, normal)?;
-    if feature.is_some() {
-        return Some(TriangleProjection::Boundary(delta));
+    if let Some(key) = feature {
+        return Some(TriangleProjection::Boundary(key, delta));
     }
     // Match ChUtilsGeometry::PointTrianglePlaneDistance. Check the sign
     // before normalization too, so cancellation cannot flip coplanar hits.

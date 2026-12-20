@@ -110,6 +110,55 @@ pub extern "C" fn mesh_step_projected(
     )
 }
 
+const MAX_PROJECTED_CONTACTS: usize = 100_000 / 3;
+
+/// Read node IDs followed by face triples from DATA. Each result occupies
+/// six doubles and can be used as a mesh_step_projected_faces input record.
+#[no_mangle]
+pub extern "C" fn mesh_node_face_contacts(
+    node_count: usize,
+    face_count: usize,
+    radius: f64,
+    friction: f64,
+) -> i32 {
+    if node_count > 100_000
+        || face_count > 100_000
+        || node_count.saturating_mul(face_count) > 10_000_000
+    {
+        return -1;
+    }
+    DATA.with_borrow_mut(|data| {
+        if data.len() != node_count + 3 * face_count {
+            return -1;
+        }
+        let Some(ids) = data.iter().copied().map(index).collect::<Option<Vec<_>>>() else {
+            return -1;
+        };
+        let (nodes, faces) = ids.split_at(node_count);
+        let Ok(hits) = MESH.with_borrow(|mesh| {
+            mesh.node_face_contacts_limited(
+                nodes,
+                faces.as_chunks::<3>().0,
+                radius,
+                friction,
+                MAX_PROJECTED_CONTACTS,
+            )
+        }) else {
+            return -1;
+        };
+        data.clear();
+        if data.try_reserve_exact(6 * hits.len()).is_err() {
+            return -1;
+        }
+        for hit in hits {
+            data.push(hit.node as f64);
+            data.extend(hit.face.map(|id| id as f64));
+            data.extend([hit.radius, hit.friction]);
+        }
+        data.len() as i32
+    })
+}
+
 enum ContactKind {
     Plane,
     Surface,
@@ -198,7 +247,7 @@ fn project(
         return -1;
     };
     let max_iterations = settings.solver.max_iterations;
-    if count > 100_000 / 3
+    if count > MAX_PROJECTED_CONTACTS
         || !(1..=100_000).contains(&max_iterations)
         || 3 * count > 100_000_000 / max_iterations
     {

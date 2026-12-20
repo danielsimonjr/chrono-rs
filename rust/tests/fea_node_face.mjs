@@ -38,46 +38,53 @@ function projection([point, a, b, c]) {
     return { distance, weights: [1 - s - t, s, t] };
 }
 
-for (const [id, friction] of [0, 0.5].entries()) {
-    const mesh = await truss();
-    const fixed = initial.map((_, i) => mesh.node(i + 4));
-    const faces = [{ ...contact, friction }];
-    for (let step = 1; step <= 64; step++) {
-        const [mu, index, time, ...data] = rows[id * 64 + step - 1];
-        assert.deepEqual([mu, index, time, data.length], [friction, step, dt * step, 28]);
-        const load = step <= 32 ? [1, 0, -8] : [0, 0, 8];
-        if (step === 1 || step === 33) mesh.setLoad(0, load);
-        const before = initial.map((_, i) => mesh.node(i));
-        const bars = initial.map((_, i) => mesh.bar(i));
-        const { distance, weights } = projection(before.map(n => n.position));
-        const label = `mu=${mu}, step ${step}`;
-        assert.equal(Number(distance <= radius), data[24], label);
-        const reactions = mesh.stepProjectedFaces(dt, [], faces, options);
-        assert.equal(mesh.time, time);
-        assert.deepEqual(initial.map((_, i) => mesh.node(i + 4)), fixed);
-        assert.ok(Array.isArray(reactions) && reactions.length === 1);
-        const [force] = reactions;
-        assert.ok(Array.isArray(force) && force.length === 3);
-        force.forEach((x, j) => assert.ok(Math.abs(x - data[25 + j]) < 5e-12,
-            `${label}, force ${j}: ${x} vs ${data[25 + j]}`));
-        if (!data[24]) assert.equal(Math.hypot(...force), 0);
-        const after = initial.map((_, i) => mesh.node(i));
-        after.flatMap(n => [...n.position, ...n.velocity]).forEach((x, j) =>
-            assert.ok(Math.abs(x - data[j]) < 1e-12, `${label}, state ${j}: ${x} vs ${data[j]}`));
+async function replay(select) {
+    for (const [id, friction] of [0, 0.5].entries()) {
+        const mesh = await truss();
+        const fixed = initial.map((_, i) => mesh.node(i + 4));
+        const faces = [{ ...contact, friction }];
+        for (let step = 1; step <= 64; step++) {
+            const [mu, index, time, ...data] = rows[id * 64 + step - 1];
+            assert.deepEqual([mu, index, time, data.length], [friction, step, dt * step, 28]);
+            const load = step <= 32 ? [1, 0, -8] : [0, 0, 8];
+            if (step === 1 || step === 33) mesh.setLoad(0, load);
+            const before = initial.map((_, i) => mesh.node(i));
+            const bars = initial.map((_, i) => mesh.bar(i));
+            const { distance, weights } = projection(before.map(n => n.position));
+            const label = `${select ? "detected" : "explicit"} mu=${mu}, step ${step}`;
+            assert.equal(Number(distance <= radius), data[24], label);
+            const active = select ? mesh.nodeFaceContacts([0], [contact.face], radius, friction) : faces;
+            assert.deepEqual(active, select && !data[24] ? [] : faces, label);
+            const reactions = mesh.stepProjectedFaces(dt, [], active, options);
+            assert.equal(mesh.time, time);
+            assert.deepEqual(initial.map((_, i) => mesh.node(i + 4)), fixed);
+            assert.ok(Array.isArray(reactions) && reactions.length === active.length);
+            const [force = [0, 0, 0]] = reactions;
+            assert.ok(Array.isArray(force) && force.length === 3);
+            force.forEach((x, j) => assert.ok(Math.abs(x - data[25 + j]) < 5e-12,
+                `${label}, force ${j}: ${x} vs ${data[25 + j]}`));
+            if (!data[24]) assert.equal(Math.hypot(...force), 0);
+            const after = initial.map((_, i) => mesh.node(i));
+            after.flatMap(n => [...n.position, ...n.velocity]).forEach((x, j) =>
+                assert.ok(Math.abs(x - data[j]) < 1e-12, `${label}, state ${j}: ${x} vs ${data[j]}`));
 
-        // Subtract the external and bar impulses. Each face vertex receives
-        // its barycentric share of the impulse opposite to the contact node.
-        before.forEach(({ position, velocity, mass }, i) => {
-            const axis = subtract(fixed[i].position, position);
-            const scale = i === 0 ? 1 : -weights[i - 1];
-            force.forEach((f, j) => {
-                const passive = axis[j] * bars[i].force / bars[i].length + (i === 0 ? load[j] : 0);
-                const impulse = mass * (after[i].velocity[j] - velocity[j]) - dt * passive;
-                assert.ok(Math.abs(impulse - dt * scale * f) < 1e-13, `${label}, impulse ${i},${j}`);
+            // Subtract the external and bar impulses. Each face vertex receives
+            // its barycentric share of the impulse opposite to the contact node.
+            before.forEach(({ position, velocity, mass }, i) => {
+                const axis = subtract(fixed[i].position, position);
+                const scale = i === 0 ? 1 : -weights[i - 1];
+                force.forEach((f, j) => {
+                    const passive = axis[j] * bars[i].force / bars[i].length + (i === 0 ? load[j] : 0);
+                    const impulse = mass * (after[i].velocity[j] - velocity[j]) - dt * passive;
+                    assert.ok(Math.abs(impulse - dt * scale * f) < 1e-13, `${label}, impulse ${i},${j}`);
+                });
             });
-        });
+        }
     }
 }
+
+await replay(false);
+await replay(true);
 
 const mesh = await truss([1, 2]);
 mesh.setLoad(0, [0, 0, -8]);
@@ -100,3 +107,53 @@ const [reaction] = mesh.stepProjectedFaces(dt, [], [contact]);
 assert.ok(Math.abs(reaction[2] - 6.4) < 1e-12);
 assert.ok(Math.abs(mesh.node(3).velocity[2] + 1.6 * dt) < 1e-14);
 for (const i of [1, 2]) assert.deepEqual(mesh.node(i), before[i + 1]);
+
+// A square split across the diagonal x + y = 1. Input order breaks exact
+// feature ties. The face or edge with the closer witness wins otherwise.
+{
+    const patch = await createMesh(module);
+    for (const p of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]) patch.addNode(p, true);
+    const edge = patch.addNode([0.5, 0.5, radius]);
+    const vertex = patch.addNode([1 + 1 / 32, -1 / 32, 1 / 16]);
+    const interior = patch.addNode([0.5 + 1 / 32, 0.5 + 1 / 32, 1 / 16]);
+    const side = patch.addNode([1 + 1 / 32, 1 / 32, 1 / 16]);
+    const outside = patch.addNode([0.5, 0.5, radius + 1 / 1024]);
+    const left = [0, 1, 2], right = [1, 3, 2];
+    const hit = (node, face) => ({ node, face, radius, friction: 0.25 });
+    for (const faces of [[left, right], [right, left]]) {
+        const nodes = [side, edge, outside, interior, vertex];
+        assert.deepEqual(patch.nodeFaceContacts(nodes, faces, radius, 0.25), [
+            hit(side, right), hit(edge, faces[0]), hit(interior, right), hit(vertex, faces[0]),
+        ]);
+    }
+    assert.deepEqual(patch.nodeFaceContacts([edge], [[edge, 0, 1], right], radius, 0.25), [hit(edge, right)]);
+
+    const before = Array.from({ length: 9 }, (_, i) => patch.node(i));
+    for (const args of [
+        [null, [left]], [[edge], null], [[0], [left]], [[edge, edge], [left]], [[-1], [left]], [[9], [left]], [[0.5], [left]],
+        [[edge], [left, left]], [[edge], [left, [2, 1, 0]]], [[edge], [left, [1, 2, 0]]],
+        [[edge], [[0, 0, 1]]], [[edge], [[0, 1]]], [[edge], [[0, 1, 2, 3]]],
+        [[edge], [[0, 1, 9]]], [[edge], [[0, 1, -1]]], [[edge], [[0, 1, 1.5]]],
+        [[edge], [left], 0], [[edge], [left], -1], [[edge], [left], NaN],
+        [[edge], [left], radius, -1], [[edge], [left], radius, Infinity],
+    ]) {
+        const [nodes, faces, r = radius, mu = 0] = args;
+        assert.throws(() => patch.nodeFaceContacts(nodes, faces, r, mu), RangeError);
+    }
+    assert.equal(patch.time, 0);
+    assert.deepEqual(before.map((_, i) => patch.node(i)), before);
+    const middle = patch.addNode([0.5, 0, 0], true);
+    assert.throws(() => patch.nodeFaceContacts([edge], [[0, 1, middle]], radius, 0), RangeError);
+}
+
+// Independent faces in reach of both probes keep the supplied ordering.
+{
+    const layers = await createMesh(module);
+    const faces = [0, 1 / 8].map(z =>
+        [[-1, -1, z], [1, -1, z], [0, 1, z]].map(p => layers.addNode(p, true)));
+    const nodes = [1 / 32, 3 / 32].map(z => layers.addNode([0, 0, z]));
+    faces.reverse();
+    nodes.reverse();
+    const expected = nodes.flatMap(node => faces.map(face => ({ node, face, radius, friction: 0 })));
+    assert.deepEqual(layers.nodeFaceContacts(nodes, faces, radius, 0), expected);
+}
