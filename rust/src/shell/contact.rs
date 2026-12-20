@@ -72,6 +72,14 @@ pub struct ShellContact {
     pub force: Vec3,
 }
 
+fn append_self_loads(loads: &mut Vec<(usize, Vec3, Vec3)>, contacts: &[ShellContact]) {
+    loads.reserve(contacts.len() * 2);
+    for hit in contacts {
+        loads.push((hit.faces[0], hit.point_a, -hit.force));
+        loads.push((hit.faces[1], hit.point_b, hit.force));
+    }
+}
+
 impl Mesh {
     /// Detect self-contacts at the current configuration, apply opposing
     /// smooth forces for one step and return the geometric contact count.
@@ -84,11 +92,8 @@ impl Mesh {
         settings: SelfContact,
     ) -> Result<usize, Error> {
         let contacts = self.self_contacts(dt, settings)?;
-        let mut loads = Vec::with_capacity(contacts.len() * 2);
-        for hit in &contacts {
-            loads.push((hit.faces[0], hit.point_a, -hit.force));
-            loads.push((hit.faces[1], hit.point_b, hit.force));
-        }
+        let mut loads = Vec::new();
+        append_self_loads(&mut loads, &contacts);
         self.step_with_contacts(dt, &loads)?;
         Ok(contacts.len())
     }
@@ -171,16 +176,42 @@ impl Mesh {
         settings: SelfContact,
         second: SelfContact,
     ) -> Result<usize, Error> {
+        self.step_with_combined_contacts(other, dt, settings, second, [false, false])
+    }
+
+    /// Advance both shells once with cross-mesh contact and optional
+    /// self-contact on each side, in [self, other] order. All forces use
+    /// the same pre-step states. Returns the total geometric contact count.
+    /// Neither mesh advances if any search or either proposed step fails.
+    pub fn step_with_combined_contacts(
+        &mut self,
+        other: &mut Self,
+        dt: f64,
+        settings: SelfContact,
+        second: SelfContact,
+        self_contact: [bool; 2],
+    ) -> Result<usize, Error> {
         let hits = self.contacts_with_materials(other, dt, settings, second)?;
+        let mut count = hits.len();
         let mut loads = Vec::with_capacity(hits.len());
         loads.extend(hits.iter().map(|c| (c.faces[0], c.point_a, -c.force)));
+        if self_contact[0] {
+            let local = self.self_contacts(dt, settings)?;
+            count += local.len();
+            append_self_loads(&mut loads, &local);
+        }
         let time = self.prepare_step(dt, &[], &loads)?;
         loads.clear();
         loads.extend(hits.iter().map(|c| (c.faces[1], c.point_b, c.force)));
+        if self_contact[1] {
+            let local = other.self_contacts(dt, second)?;
+            count += local.len();
+            append_self_loads(&mut loads, &local);
+        }
         let other_time = other.prepare_step(dt, &[], &loads)?;
         self.commit_step(time);
         other.commit_step(other_time);
-        Ok(hits.len())
+        Ok(count)
     }
 
     fn collision_surface(&self) -> Result<CollisionMesh, Error> {

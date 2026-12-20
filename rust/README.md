@@ -2716,9 +2716,8 @@ In Rust call `a.contacts_with(&b, dt, settings, other_radius)` or
 `a.step_with_mesh(&mut b, dt, settings, other_radius)`. The settings
 provide A's sweep radius and the shared contact material. The final
 argument gives B's sweep radius. Both radii must be positive. Face IDs
-are local to A and B, and the reported force acts on B. Pair queries
-and steps require equal simulation times and exclude contacts within
-either mesh. A rejected step leaves both shells unchanged.
+are local to A and B, and the reported force acts on B. Pair operations require equal simulation times. The ordinary
+pair query and step exclude contacts within either mesh. A rejected step leaves both shells unchanged.
 
 To give each shell its own material, pass a second options object
 instead of the numeric radius. Only A specifies the system-wide
@@ -2744,6 +2743,20 @@ Rust exposes `a.contacts_with_materials(&b, dt, lower, upper)` and
 values with identical `smc` settings. With direct coefficients, Chrono
 averages each stiffness and damping coefficient and uses the lower
 friction coefficient.
+
+#### Combining self-contact and contact between meshes
+
+Use `pair.stepCombined(dt, lower, upper, [true, true])` to include
+self-contact on both sides. The flags select A and B independently.
+Cross-mesh contacts are always included. The third argument can also be
+a numeric radius to share A's contact material. In Rust use
+`a.step_with_combined_contacts(&mut b, dt, lower, upper, [true, true])`.
+
+All forces use the same starting positions and velocities. Each shell
+advances once, and the returned count includes cross-mesh contacts
+and all enabled self-contacts. Each search has its own work and output
+limits. Use this operation in place of separate steps to avoid advancing
+either mesh twice.
 
 ### Flexible boundaries
 

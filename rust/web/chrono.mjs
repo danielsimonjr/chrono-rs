@@ -2352,6 +2352,18 @@ export async function createShellPair(source, gravityA = [0, 0, 0], gravityB = [
         step(dt, options, other) {
             return evaluate(false, dt, options, other);
         },
+        stepCombined(dt, options, other, selfContact) {
+            check(typeof wasm.shell_step_combined === "function" && Number.isFinite(dt) && dt > 0);
+            check(Array.isArray(selfContact) && selfContact.length === 2);
+            const [selfA, selfB] = selfContact;
+            check(typeof selfA === "boolean" && typeof selfB === "boolean");
+            const { surface, law } = shellSurface(options);
+            const partner = typeof other === "number" ? [other, ...surface.slice(1)] : shellSurface(other, true).surface;
+            writeVectors(wasm, wasm.mesh_values, surface, partner);
+            const count = wasm.shell_step_combined(selfA, selfB, dt, ...law);
+            check(count >= 0);
+            return count;
+        },
     };
 }
 
