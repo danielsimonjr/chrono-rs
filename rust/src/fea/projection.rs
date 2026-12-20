@@ -415,7 +415,7 @@ impl Mesh {
         planes: &[NodePlane],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, planes, settings)
+        self.project(dt, method, links, planes, &[], settings)
     }
 
     /// As [Self::step_projected_contacts] with prescribed plane velocities
@@ -428,7 +428,7 @@ impl Mesh {
         surfaces: &[PlaneContact],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, surfaces, settings)
+        self.project(dt, method, links, surfaces, &[], settings)
     }
 
     /// Solve links followed by fixed triangle contacts, in input order.
@@ -442,7 +442,7 @@ impl Mesh {
         triangles: &[NodeTriangle],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, triangles, settings)
+        self.project(dt, method, links, triangles, &[], settings)
     }
 
     /// Project spherical contacts against deforming mesh faces. Supply the
@@ -456,7 +456,7 @@ impl Mesh {
         faces: &[NodeFace],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, faces, settings)
+        self.project(dt, method, links, faces, &[], settings)
     }
 
     /// Like [Self::step_projected_faces] with per-pair rebound settings.
@@ -468,7 +468,7 @@ impl Mesh {
         faces: &[FaceContact],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, faces, settings)
+        self.project(dt, method, links, faces, &[], settings)
     }
 
     /// Resolve explicit edge pairs with friction and zero restitution.
@@ -482,7 +482,26 @@ impl Mesh {
         edges: &[EdgePair],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, edges, settings)
+        self.step_projected_mixed(dt, method, links, &[], edges, settings)
+    }
+
+    /// Resolve node-face and edge-edge contacts in one projected step.
+    ///
+    /// All contacts use the same incoming configuration and free prediction.
+    /// Each solver sweep processes links, faces, then edges in input order.
+    /// The returned world forces follow that order, including zero entries for
+    /// separated pairs. Face forces act on the spherical node and edge forces
+    /// on the first segment. Any invalid pair rejects the entire step.
+    pub fn step_projected_mixed(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        faces: &[FaceContact],
+        edges: &[EdgePair],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, faces, edges, settings)
     }
 
     fn project<P: Target>(
@@ -491,6 +510,7 @@ impl Mesh {
         method: ExplicitMethod,
         links: &[[usize; 2]],
         targets: &[P],
+        edges: &[EdgePair],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
         let limit = settings.max_recovery_speed;
@@ -510,14 +530,21 @@ impl Mesh {
             }
         }
         let mut contacts = Vec::new();
-        for (index, target) in targets.iter().enumerate() {
-            if let Some(hit) = target.contact(self)? {
+        let pair_count = targets.len() + edges.len();
+        // ChContactContainerNSC injects constraints in callback order.
+        // Keep the original index even when earlier pairs have separated.
+        let hits = targets
+            .iter()
+            .map(|p| p.contact(self))
+            .chain(edges.iter().map(|p| p.contact(self)));
+        for (index, result) in hits.enumerate() {
+            if let Some(hit) = result? {
                 contacts.push((index, hit));
             }
         }
         if links.is_empty() && contacts.is_empty() {
             self.step_with(dt, method)?;
-            return Ok(vec![Vec3::ZERO; targets.len()]);
+            return Ok(vec![Vec3::ZERO; pair_count]);
         }
         let time = self.predict(dt, method)?;
         let scale = settings.stabilization / dt;
@@ -653,7 +680,7 @@ impl Mesh {
                 return Err(Error::NonFinite);
             }
         }
-        let mut reactions = vec![Vec3::ZERO; links.len() + targets.len()];
+        let mut reactions = vec![Vec3::ZERO; links.len() + pair_count];
         let (link_rows, contact_rows) = rows.split_at(joint_rows);
         for (out, [x, y, z]) in reactions.iter_mut().zip(link_rows.as_chunks::<3>().0) {
             *out = Vec3::new(x.lambda, y.lambda, z.lambda) * dt.recip();

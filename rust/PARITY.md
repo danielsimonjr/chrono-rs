@@ -2615,7 +2615,28 @@ selection. For the latter, compare the sweep with an independent exhaustive
 search over 96 disjoint segments per axis (13,680 possible pairs total).
 Separate tests cover shared vertex ownership, exact tangency and exclusion
 of adjacent edges. These selection rules are tested analytically. The C++
-callback covers interior witnesses only. Mixed face and edge solves remain open.
+callback covers interior witnesses only.
+
+### Coupled node-face and edge-edge projection
+
+Run `bash src/tests/rust/fea-mixed.sh BUILD OUT` with an FEA build at
+`d2bec86`. Compare `OUT/cpp.csv` with `rust/tests/fea-mixed.csv`.
+Seven bars support a spherical node (0), a triangle (1, 2, 3) and two
+crossing segments (0, 4) and (5, 6). The load on node 0 reverses after
+32 steps. The C++ callback submits the node-face contact before the
+segment pair. The two constraints share the velocity of node 0 in each
+of four PSOR sweeps.
+
+Each row gives friction, step, time, seven XYZ position and velocity
+pairs, contact mask (1 for face, 2 for edges), XYZ force on the sphere
+and XYZ force on the first segment. For each friction value (0 and 0.5),
+31 steps have no contact, eight have only the face, four have only the
+edges and 21 have both. Both contacts carry force for 16 steps.
+The generator checks the impulse of each free node. Native Rust and
+Wasm reproduce all contact masks, with maximum component errors below
+1.4 × 10⁻¹⁶ m, 2.3 × 10⁻¹⁵ m/s and 1.1 × 10⁻¹² N. This case uses
+distinct witnesses and zero restitution. It does not establish automatic
+deduplication of contacts across the two feature types.
 
 ### Crossing a deforming seam
 
