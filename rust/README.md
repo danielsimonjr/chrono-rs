@@ -2388,7 +2388,13 @@ points, normal toward the mesh, signed gap and force on the mesh.
 To obtain the reported rigid load, use
 `mesh.triangleReactions(result.contacts, result.contacts.map(h => h.force), support.position)[0]`.
 Use the incoming center for the angular impulse. Mesh gravity applies
-to both systems. This step uses zero envelopes and restitution, with
+to both systems.
+
+For earlier contact detection use `Mesh::step_rigid_triangle_with_envelopes`
+or add `envelopes: [1 / 64, 1 / 128]` to the JavaScript options. These
+nonnegative distances in metres expand the rigid and deformable searches
+respectively. Both default to zero. A positive gap means the physical
+surfaces are still separated. The step uses zero restitution, with
 no additional body loads or links. WebAssembly accepts up to 8,333
 deformable faces subject to the solver iteration limit.
 

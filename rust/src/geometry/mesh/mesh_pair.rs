@@ -721,22 +721,27 @@ impl CollisionMesh {
     }
 
     /// One local rigid triangle against world-space ChContactTriangleXYZ
-    /// proxies. Both sweeps and returned witnesses follow rigid-first order.
-    /// With zero envelope the full margin equals the safe margin per shape.
+    /// proxies. Sweeps, envelopes and witnesses follow rigid-first order.
+    /// Return the padded witnesses and depth. The caller removes envelopes
+    /// after scalar refresh, as in ChCollisionSystemBullet::ReportContacts.
     pub(crate) fn rigid_xyz_contacts(
         &self,
         deformable: &Self,
         frame: Frame,
         [rigid, xyz]: [f64; 2],
+        envelopes: [f64; 2],
     ) -> Option<Vec<([usize; 2], Contact)>> {
-        if self.faces().len() != 1 {
+        if self.faces().len() != 1 || rigid < 0. || xyz < 0. || envelopes.iter().any(|&e| e < 0.) {
             return None;
         }
+        // InjectTriangleProxy uses sweep + envelope for collision, but
+        // only the sweep as the model's inward safe margin.
+        let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
         let mut remaining = 1 << 24;
         deformable.indexed_with_margin(
             Some(self),
             Some(frame),
-            [xyz, rigid],
+            [xyz + eb, rigid + ea],
             Some(f64::from(rigid as f32) + f64::from(xyz as f32)),
             &mut remaining,
         )
@@ -1126,7 +1131,9 @@ mod tests {
             vec![[0, 1, 2], [3, 4, 5]],
         )
         .unwrap();
-        let hits = floor.rigid_xyz_contacts(&skin, frame, [D, D / 2.]).unwrap();
+        let hits = floor
+            .rigid_xyz_contacts(&skin, frame, [D, D / 2.], [0.; 2])
+            .unwrap();
         assert_eq!(hits.len(), 1);
         let (ids, hit) = hits[0];
         assert_eq!(ids, [0, 1]);
@@ -1134,8 +1141,40 @@ mod tests {
         assert_eq!(hit.point_a, p);
         assert_eq!(hit.point_b, p - Vec3::X * (D / 2.));
         assert_eq!(hit.depth, -D / 2.);
-        assert!(skin.rigid_xyz_contacts(&floor, frame, [D, D]).is_none());
-        assert!(floor.rigid_xyz_contacts(&skin, frame, [D, -D]).is_none());
+        assert!(skin
+            .rigid_xyz_contacts(&floor, frame, [D, D], [0.; 2])
+            .is_none());
+        assert!(floor
+            .rigid_xyz_contacts(&skin, frame, [D, -D], [0.; 2])
+            .is_none());
+    }
+
+    #[test]
+    fn rigid_xyz_reports_padded_witnesses_across_a_positive_physical_gap() {
+        let floor = triangle([
+            Vec3::new(-2., -2., 0.),
+            Vec3::new(2., -2., 0.),
+            Vec3::Y * 2.,
+        ]);
+        let skin = point();
+        let frame = Frame::new(-Vec3::Z * D, Quat::IDENTITY);
+        let radii = [D / 2., D / 4.];
+        let query = |envelopes| floor.rigid_xyz_contacts(&skin, frame, radii, envelopes);
+        assert!(query([0.; 2]).unwrap().is_empty());
+        // Bare gap D equals the combined reach at exact envelope tangency.
+        assert!(query([D / 4., 0.]).unwrap().is_empty());
+        let hits = query([D / 4., D / 8.]).unwrap();
+        assert_eq!(hits.len(), 1);
+        let (ids, hit) = hits[0];
+        assert_eq!(ids, [0, 0]);
+        assert_eq!(hit.normal, Vec3::Z);
+        assert_eq!(hit.point_a, -Vec3::Z * (D / 4.));
+        assert_eq!(hit.point_b, -Vec3::Z * (3. * D / 8.));
+        assert_eq!(hit.depth, -D / 8.);
+        assert_eq!(hit.depth + D / 4. + D / 8., D / 4.);
+        assert!(query([-D / 4., D]).is_none());
+        assert!(query([D, f64::NAN]).is_none());
+        assert!(query([f64::MAX, D]).is_none());
     }
 
     fn check_pair(a: &CollisionMesh, b: &CollisionMesh) {

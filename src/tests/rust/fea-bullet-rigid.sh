@@ -5,6 +5,7 @@
 # force on the upper triangle, gap, lower-to-upper normal, lower and upper witnesses.
 # Six more fields give world force and torque on the floor about its updated center.
 # OUT/mobile.csv appends floor position, rotation wxyz, velocity and local spin.
+# OUT/mobile-envelope.csv repeats the mobile test with unequal contact envelopes.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -51,6 +52,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     ChContactTriangleXYZ* upper;
     ChBody* lower;
     std::vector<Hit> hits;
+    double max_gap = 0.;
     double witness_tolerance = 2e-8;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
@@ -65,7 +67,7 @@ struct Report : ChContactContainer::ReportContactCallback {
         hit.high = b;
         hit.normal = plane.GetAxisX();
         hit.force = plane * reaction;
-        if (!(distance <= 0. && hit.normal.z() > 0. &&
+        if (!(distance <= max_gap && hit.normal.z() > 0. &&
               (hit.high - hit.low - distance * hit.normal).Length() < witness_tolerance))
             throw std::runtime_error("Unexpected contact witnesses");
         hits.push_back(hit);
@@ -73,9 +75,13 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu, bool mobile) {
+void run(double mu, const std::string& mode) {
+    const bool envelope = mode == "--mobile-envelope";
+    const bool mobile = mode == "--mobile" || envelope;
+    const double rigid_envelope = envelope ? 1./64. : 0.;
+    const double node_envelope = envelope ? 1./128. : 0.;
     ChSystemNSC sys;
-    ChCollisionModel::SetDefaultSuggestedEnvelope(0.);
+    ChCollisionModel::SetDefaultSuggestedEnvelope(rigid_envelope);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
     sys.SetGravitationalAcceleration(VNULL);
@@ -103,6 +109,7 @@ void run(double mu, bool mobile) {
     floor->EnableCollision(true);
     sys.AddBody(floor);
 
+    ChCollisionModel::SetDefaultSuggestedEnvelope(node_envelope);
     auto mesh = std::make_shared<ChMesh>();
     mesh->SetAutomaticGravity(false);
     constexpr int n = 3;
@@ -138,8 +145,6 @@ void run(double mu, bool mobile) {
     skin->AddFacesFromBoundary(boundary, 1./32., true);
     mesh->AddContactSurface(skin);
     auto triangle = skin->GetTrianglesXYZ().at(0);
-    if (floor->GetCollisionModel()->GetEnvelope() != 0. || triangle->GetCollisionModel()->GetEnvelope() != 0.)
-        throw std::runtime_error("Unexpected envelope");
     sys.Add(mesh);
 
     bool tangential = false;
@@ -159,7 +164,12 @@ void run(double mu, bool mobile) {
         const auto spin = floor->GetAngVelLocal();
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
+        // Check the registered models after binding to the Bullet system.
+        if (floor->GetCollisionModel()->GetEnvelope() != rigid_envelope ||
+            triangle->GetCollisionModel()->GetEnvelope() != node_envelope)
+            throw std::runtime_error("Unexpected envelope");
         auto report = std::make_shared<Report>();
+        report->max_gap = rigid_envelope + node_envelope;
         report->upper = triangle.get();
         report->lower = floor.get();
         // Refreshing the floor witness through a rotating single-precision
@@ -170,7 +180,8 @@ void run(double mu, bool mobile) {
         const auto& hits = report->hits;
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
-        if ((!hits.empty()) != (step >= 2 && step <= 33) || (!mobile && !hits.empty() && hits.size() != n))
+        const bool active = envelope ? step <= 43 : (step >= 2 && step <= 33);
+        if ((!hits.empty()) != active || ((!mobile || envelope) && active && hits.size() != n))
             throw std::runtime_error("Unexpected collision timing");
         std::array<ChVector3d, n> loads{};
         ChVector3d force = VNULL, torque = VNULL, incoming = VNULL;
@@ -183,6 +194,8 @@ void run(double mu, bool mobile) {
                 ++corner;
             if (corner == n || (hit.fn > 0.) != (step <= 32))
                 throw std::runtime_error("Unexpected load or corner order");
+            if (envelope && ((step == 1 && hit.gap != 0.) || (step > 32 && hit.gap <= 0.)))
+                throw std::runtime_error("Unexpected envelope gap");
             ++corner;
             force -= hit.force;
             torque -= Vcross(hit.low - floor->GetPos(), hit.force);
@@ -243,7 +256,7 @@ void run(double mu, bool mobile) {
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu, argc == 2 && std::string(argv[1]) == "--mobile");
+        run(mu, argc == 2 ? argv[1] : "");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
@@ -251,3 +264,4 @@ CPP
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/rigid"
 "$out/rigid" > "$out/cpp.csv"
 "$out/rigid" --mobile > "$out/mobile.csv"
+"$out/rigid" --mobile-envelope > "$out/mobile-envelope.csv"

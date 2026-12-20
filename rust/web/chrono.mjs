@@ -1698,9 +1698,14 @@ function meshApi(wasm, gravity) {
         // Semi-implicit step with a caller-owned rigid triangle. Return the
         // updated body and contact forces on the deformable mesh.
         stepRigidTriangle(dt, body, faces, radii, friction, options = {}) {
-            check(typeof wasm.mesh_step_rigid_triangle === "function" && Array.isArray(faces));
+            check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
+            const { envelopes = [0, 0], ...projection } = options;
+            const pair = nonnegativePair(envelopes);
+            const extended = pair[0] > 0 || pair[1] > 0;
+            const step = extended ? wasm.mesh_step_rigid_triangle_with_envelopes : wasm.mesh_step_rigid_triangle;
+            check(typeof step === "function");
             const faceCount = faces.length;
-            const { code, settings } = projectionOptions(dt, 4 * faceCount, options);
+            const { code, settings } = projectionOptions(dt, 4 * faceCount, projection);
             check(explicitMethods[code] === "explicit" && Number.isFinite(friction) && friction >= 0);
             const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
             check(Object.prototype.toString.call(body) === "[object Object]");
@@ -1714,7 +1719,7 @@ function meshApi(wasm, gravity) {
             for (let i = 0; i < faceCount; i++) ids.set(faceIds(faces[i]), 3 * i);
             writeVectors(wasm, wasm.mesh_values, vector(vertices[0]), vector(vertices[1]), vector(vertices[2]),
                 [mass], moments, vector(position), vehicleRotation(rotation), vector(velocity), vector(angularVelocity), ids);
-            const size = wasm.mesh_step_rigid_triangle(dt, faceCount, rigidRadius, meshRadius, friction, ...settings);
+            const size = step(dt, faceCount, rigidRadius, meshRadius, ...(extended ? pair : []), friction, ...settings);
             const count = (size - 26) / 16;
             check(Number.isInteger(count) && count >= 0 && count <= 4 * faceCount);
             const data = geometryResult(wasm, size);
