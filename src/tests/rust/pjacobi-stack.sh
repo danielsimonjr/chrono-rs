@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Usage: bash pjacobi-stack.sh BUILD OUT
+# Usage: bash pjacobi-stack.sh BUILD OUT [--apgd|--apgd-custom]
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --apgd && $3 != --apgd-custom ]]; then
+    echo "Usage: $0 BUILD OUT [--apgd|--apgd-custom]" >&2
+    exit 2
+fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/pjacobi.cpp" <<'CPP'
 #include "chrono/solver/ChSolverPJacobi.h"
+#include "chrono/solver/ChSolverAPGD.h"
+#include <string>
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/physics/ChBody.h"
@@ -76,20 +82,39 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-int main() {
+// APGD returns zero before resetting its iteration counter on an empty system.
+// GetError() then holds the initial residual sentinel. Record Solve() directly.
+struct RecordedAPGD : ChSolverAPGD {
+    double error = 0;
+    double Solve(ChSystemDescriptor& descriptor) override {
+        error = ChSolverAPGD::Solve(descriptor);
+        return error;
+    }
+};
+
+int main(int argc, char** argv) {
+    const bool custom = argc == 2 && std::string(argv[1]) == "--apgd-custom";
+    const bool apgd = custom || (argc == 2 && std::string(argv[1]) == "--apgd");
+    const int budget = custom ? 20 : 50;
+    // Exercise both first-iteration and later early exits during impact.
+    const double tolerance = custom ? 1.5 : 0.;
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
     sys.SetGravitationalAcceleration(VNULL);
     sys.SetMaxPenetrationRecoverySpeed(8.);
-    auto solver = std::make_shared<ChSolverPJacobi>();
+    auto accelerated = std::make_shared<RecordedAPGD>();
+    std::shared_ptr<ChIterativeSolverVI> solver = accelerated;
+    if (!apgd) {
+        solver = std::make_shared<ChSolverPJacobi>();
+        solver->SetOmega(.2);
+        solver->SetSharpnessLambda(1.);
+        solver->SetRecordViolation(true);
+    }
     sys.SetSolver(solver);
-    solver->SetOmega(.2);
-    solver->SetSharpnessLambda(1.);
     solver->EnableWarmStart(false);
-    solver->SetMaxIterations(50);
-    solver->SetTolerance(0.);
-    solver->SetRecordViolation(true);
+    solver->SetMaxIterations(budget);
+    solver->SetTolerance(tolerance);
     auto material = std::make_shared<ChContactMaterialNSC>();
     material->SetFriction(mu);
     material->SetRestitution(0.);
@@ -119,7 +144,9 @@ int main() {
         triangle({-.5, -.25, 0.}, {.5, -.25, 0.}, {0., .5, 0.}, 1, .5),
         triangle({-.25, -.125, 0.}, {0., .25, 0.}, {.25, -.125, 0.}, 2, -.5),
     };
-    std::cout << std::setprecision(17) << "step,count,iterations,error,maxDelta";
+    std::cout << std::setprecision(17) << "step,count,iterations,error";
+    if (!apgd)
+        std::cout << ",maxDelta";
     for (auto name : {"middle","top"})
         for (auto field : {"x","y","z","qw","qx","qy","qz","vx","vy","vz","wx","wy","wz"})
             std::cout << ',' << name << '_' << field;
@@ -127,7 +154,7 @@ int main() {
         for (auto field : {"fx","fy","fz","tx","ty","tz"})
             std::cout << ',' << name << '_' << field;
     std::cout << '\n';
-    bool simultaneous = false;
+    bool simultaneous = false, early = false;
     for (int step = 0; step < 64; ++step) {
         auto report = std::make_shared<Report>(layers);
         std::array<V, 3> v, w;
@@ -139,8 +166,14 @@ int main() {
             throw std::runtime_error("step failed");
         sys.GetContactContainer()->ReportAllContacts(report);
         simultaneous |= report->mask == 3;
-        if (sys.GetNumContacts() != report->count || solver->GetIterations() != 50)
+        const bool empty = apgd && report->count == 0;
+        const int iterations = empty ? 0 : solver->GetIterations();
+        const double error = apgd ? accelerated->error : solver->GetError();
+        const bool valid = empty ? error == 0. : (iterations >= 0 && iterations <= budget &&
+            (iterations < budget) == (error < tolerance) && error == solver->GetError());
+        if (sys.GetNumContacts() != report->count || !std::isfinite(error) || !valid)
             throw std::runtime_error("unexpected contact or iteration count");
+        early |= report->count && iterations < budget;
         for (size_t j : {1, 2}) {
             const auto dv = layers[j]->GetPosDt() - v[j];
             const auto dw = layers[j]->GetAngVelParent() - w[j];
@@ -148,8 +181,9 @@ int main() {
                   (dw - dt * report->torque[j]).Length() < 1e-9))
                 throw std::runtime_error("momentum mismatch");
         }
-        std::cout << step << ',' << report->count << ',' << solver->GetIterations() << ','
-                  << solver->GetError() << ',' << solver->GetDeltalambdaHistory().back();
+        std::cout << step << ',' << report->count << ',' << iterations << ',' << error;
+        if (!apgd)
+            std::cout << ',' << solver->GetDeltalambdaHistory().back();
         state(*layers[1]);
         state(*layers[2]);
         for (size_t j = 0; j < layers.size(); ++j) {
@@ -158,6 +192,8 @@ int main() {
         }
         std::cout << '\n';
     }
+    if (custom && !early)
+        throw std::runtime_error("missing early exit");
     if (!simultaneous)
         throw std::runtime_error("no simultaneous contacts");
 }
@@ -165,4 +201,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/pjacobi.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/pjacobi"
-"$out/pjacobi" > "$out/cpp.csv"
+"$out/pjacobi" "${3:-}" > "$out/cpp.csv"

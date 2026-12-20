@@ -19,7 +19,7 @@ use crate::{
     links::Link,
     loads::{BodyLoad, Bushing},
     math::{Frame, Vec3},
-    solver::PJacobi,
+    solver::{Apgd, PJacobi},
     surface::TriangleMesh,
     terrain::Terrain,
     tsda::{ForceLaw, Response},
@@ -65,6 +65,7 @@ const MESH_FILTER_TAG: [u8; 4] = *b"MF01";
 const MESH_FILTER_EDITS_TAG: [u8; 4] = *b"MF02";
 const MESH_BINDING_TAG: [u8; 4] = *b"MB01";
 const DIRECT_PAIR_TAG: [u8; 4] = *b"PD01";
+const APGD_TAG: [u8; 4] = *b"AP01";
 const PJACOBI_TAG: [u8; 4] = *b"PJ01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
@@ -1851,6 +1852,14 @@ impl System {
             w.f64(jacobi.omega)?;
             w.f64(jacobi.sharpness)?;
         }
+        let apgd = self.apgd_settings();
+        if apgd != Apgd::default() {
+            for byte in APGD_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(apgd.max_iterations)?;
+            w.f64(apgd.tolerance)?;
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -1957,6 +1966,7 @@ impl System {
             MESH_BINDING_TAG,
             DIRECT_PAIR_TAG,
             PJACOBI_TAG,
+            APGD_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
@@ -2244,6 +2254,16 @@ impl System {
                 MESH_FILTER_EDITS_TAG => read_mesh_filter_edits(&mut r, &mut system)?,
                 MESH_BINDING_TAG => read_mesh_bindings(&mut r, &mut system)?,
                 DIRECT_PAIR_TAG => read_direct_history(&mut r, &mut system)?,
+                APGD_TAG => {
+                    let settings = Apgd {
+                        max_iterations: r.usize()?,
+                        tolerance: r.f64()?,
+                        warm_start: false,
+                    };
+                    if settings == Apgd::default() || !system.set_apgd_settings(settings) {
+                        return None;
+                    }
+                }
                 PJACOBI_TAG => {
                     let jacobi = PJacobi {
                         max_iterations: r.usize()?,
@@ -2451,7 +2471,65 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_or_redundant_jacobi_sections() {
+    fn independent_apgd_settings_roundtrip_and_reject_invalid_changes() {
+        let mut world = System::new(Vec3::ZERO);
+        world.joint_solver = Solver::PJacobi;
+        let jacobi = PJacobi {
+            max_iterations: 7,
+            ..PJacobi::default()
+        };
+        assert!(world.set_jacobi_settings(jacobi));
+        let legacy = world.checkpoint().unwrap();
+        let custom = Apgd {
+            max_iterations: 100_000,
+            tolerance: 1e-6,
+            warm_start: false,
+        };
+        assert!(world.set_apgd_settings(custom));
+        let saved = world.checkpoint().unwrap();
+        let at = legacy.len() - 4;
+        assert_eq!(&saved[..at], &legacy[..at]);
+        assert_eq!(&saved[at..at + 4], b"AP01");
+        assert_eq!(saved.len(), legacy.len() + 16);
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.joint_solver, Solver::PJacobi);
+        assert_eq!(restored.jacobi_settings(), jacobi);
+        assert_eq!(restored.apgd_settings(), custom);
+        for bad in [
+            Apgd {
+                max_iterations: 0,
+                ..custom
+            },
+            Apgd {
+                max_iterations: 100_001,
+                ..custom
+            },
+            Apgd {
+                tolerance: -1.,
+                ..custom
+            },
+            Apgd {
+                tolerance: f64::INFINITY,
+                ..custom
+            },
+            Apgd {
+                tolerance: f64::NAN,
+                ..custom
+            },
+            Apgd {
+                warm_start: true,
+                ..custom
+            },
+        ] {
+            assert!(!restored.set_apgd_settings(bad));
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+        }
+        assert!(restored.set_apgd_settings(Apgd::default()));
+        assert_eq!(restored.checkpoint().unwrap(), legacy);
+    }
+
+    #[test]
+    fn rejects_invalid_or_redundant_projected_solver_sections() {
         let record = |iterations: u32, tolerance: f64, omega: f64, sharpness: f64| {
             let mut bytes = PJACOBI_TAG.to_vec();
             bytes.extend(iterations.to_le_bytes());
@@ -2467,12 +2545,30 @@ mod tests {
             }
             System::from_checkpoint(&w.finish())
         };
+        let apgd = |iterations: u32, tolerance: f64| {
+            let mut bytes = APGD_TAG.to_vec();
+            bytes.extend(iterations.to_le_bytes());
+            bytes.extend(tolerance.to_le_bytes());
+            bytes
+        };
+        let active = apgd(1, 0.);
+        assert!(read(&active).is_some());
+        for end in 1..active.len() {
+            assert!(read(&active[..end]).is_none());
+        }
         let valid = record(1, 0., 0.5, 1.);
         assert!(read(&valid).is_some());
         for end in 1..valid.len() {
             assert!(read(&valid[..end]).is_none());
         }
         for invalid in [
+            apgd(50, 0.),
+            apgd(0, 0.),
+            apgd(100_001, 0.),
+            apgd(1, -1.),
+            apgd(1, f64::NAN),
+            active.repeat(2),
+            [active.as_slice(), valid.as_slice()].concat(),
             record(50, 0., 0.2, 1.), // Redundant defaults.
             record(0, 0., 0.5, 1.),
             record(100_001, 0., 0.5, 1.),

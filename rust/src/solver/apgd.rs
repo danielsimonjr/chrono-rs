@@ -3,7 +3,7 @@
 //! BSD-3-Clause). Products use sparse rows without forming a dense matrix.
 use super::{cone, dot, finite, prepare_rows, Constraint, SolveError};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Apgd {
     pub max_iterations: usize,
     /// Strict absolute tolerance on the best projected gradient norm.
@@ -36,6 +36,10 @@ fn norm(x: &[f64]) -> Result<f64, SolveError> {
 }
 
 impl Apgd {
+    pub(crate) fn valid(&self) -> bool {
+        self.max_iterations > 0 && self.tolerance.is_finite() && self.tolerance >= 0.
+    }
+
     /// Solve scalar rows and commit multipliers only on success.
     pub fn solve(
         &self,
@@ -94,7 +98,7 @@ impl Apgd {
         friction: &[[f64; 3]],
         jacobian_product: impl Fn(&Constraint, &[f64]) -> f64,
     ) -> Result<ApgdSolution, SolveError> {
-        if self.max_iterations == 0 || !self.tolerance.is_finite() || self.tolerance < 0. {
+        if !self.valid() {
             return Err(SolveError::InvalidSettings);
         }
         cone::validate_layout(rows, joint_rows, friction)?;
@@ -156,6 +160,7 @@ impl Apgd {
         let mut theta: f64 = 1.;
         let mut residual = f64::INFINITY;
         let mut iterations = 0;
+        let mut zero_step = false;
         while iterations < self.max_iterations {
             product(&y, &mut gradient)?;
             for i in 0..n {
@@ -165,6 +170,12 @@ impl Apgd {
             let resolution = f64::EPSILON * y.iter().map(|x| x.abs()).fold(0., f64::max);
             let mut retry = false;
             loop {
+                if zero_step {
+                    trial.copy_from_slice(&y);
+                    project(&mut trial)?;
+                    product(&trial, &mut image)?;
+                    break;
+                }
                 let step = finite(1. / scale)?;
                 for i in 0..n {
                     // The original line search omits the RHS on retries.
@@ -181,11 +192,6 @@ impl Apgd {
                     .all(|(a, b)| (a - b).abs() <= resolution);
                 project(&mut trial)?;
                 product(&trial, &mut image)?;
-                // Reprojection can perturb a boundary point by an ulp even
-                // when the step rounds to zero. Stop before doubling L again.
-                if stalled || trial == y {
-                    break;
-                }
                 for i in 0..n {
                     delta[i] = trial[i] - y[i];
                     work[i] = 0.5 * image[i] - rhs[i];
@@ -196,6 +202,14 @@ impl Apgd {
                 }
                 if objective < finite(base + dot(&delta, &work))? {
                     break;
+                }
+                // Retries use a different direction from the first trial.
+                // When even a retry stalls at machine precision, Chrono
+                // can double L to infinity. Take the limiting zero step
+                // explicitly and retain the projection and acceleration.
+                if retry && stalled {
+                    zero_step = true;
+                    continue;
                 }
                 scale = finite(2. * scale)?;
                 retry = true;

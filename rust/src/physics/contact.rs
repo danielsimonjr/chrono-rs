@@ -113,6 +113,33 @@ fn physical(mut c: Contact, a: f64, b: f64) -> Contact {
 pub(super) type ChildPairs =
     std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>;
 
+// Bullet dispatches a compound before a single face. For equal shape
+// classes the older proxy leads, which can change after rebinding.
+fn dispatch_second_first(sweep: &Sweep, a: usize, b: usize, compounds: (bool, bool)) -> bool {
+    match compounds {
+        (false, true) => true,
+        (true, false) => false,
+        _ => sweep.proxy_precedes(b, a),
+    }
+}
+
+// Public hits use sweep order. APGD estimates its first step with N * ones,
+// so reversing even one tangent row changes its trajectory. Restore Bullet's
+// mesh pair orientation on the step scratch buffer after manifold sorting.
+pub(super) fn orient_apgd_mesh_hits(sweep: &Sweep, bodies: &[Body], hits: &mut [Hit]) {
+    for hit in hits {
+        let (Some(a), Some(b)) = (&bodies[hit.a].mesh, &bodies[hit.b].mesh) else {
+            continue;
+        };
+        let compounds = (a.faces().len() > 1, b.faces().len() > 1);
+        if dispatch_second_first(sweep, hit.a, hit.b, compounds) {
+            std::mem::swap(&mut hit.a, &mut hit.b);
+            std::mem::swap(&mut hit.contact.point_a, &mut hit.contact.point_b);
+            hit.contact.normal = -hit.contact.normal;
+        }
+    }
+}
+
 /// Keep manifold order within each contact list. Chrono reports sliding
 /// contacts before contacts with rolling or spinning resistance.
 pub(super) fn detect(
@@ -193,12 +220,7 @@ pub(super) fn detect(
                 // Equal shape classes dispatch in proxy creation order.
                 // Rebinding can make the higher body ID the older proxy.
                 let compounds = (mesh.faces().len() > 1, other.faces().len() > 1);
-                let swap = scalar
-                    && match compounds {
-                        (false, true) => true,
-                        (true, false) => false,
-                        _ => candidates.proxy_precedes(b, a),
-                    };
+                let swap = scalar && dispatch_second_first(candidates, a, b, compounds);
                 let reverse_history = scalar && compounds == (true, true) && !swap;
                 let margins_a = [ea as f32, first.mesh_sweep_radius as f32];
                 let margins_b = [eb as f32, second.mesh_sweep_radius as f32];

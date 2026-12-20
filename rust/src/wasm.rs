@@ -434,6 +434,17 @@ pub extern "C" fn mesh_contact_mode() -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn set_apgd_settings(max_iterations: usize, tolerance: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world.set_apgd_settings(crate::solver::Apgd {
+            max_iterations,
+            tolerance,
+            warm_start: false,
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn set_jacobi_settings(
     max_iterations: usize,
     omega: f64,

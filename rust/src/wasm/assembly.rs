@@ -1019,28 +1019,30 @@ pub extern "C" fn body_contact_load(id: usize) -> usize {
     })
 }
 
-/// Return the persistent settings even when another solver is active.
-#[no_mangle]
-pub extern "C" fn jacobi_settings() -> usize {
-    let settings = WORLD.with_borrow(|world| world.jacobi_settings());
-    DATA.with_borrow_mut(|out| {
-        out.clear();
-        out.extend([
-            settings.max_iterations as f64,
-            settings.omega,
-            settings.sharpness,
-            settings.tolerance,
-        ]);
-        out.len()
-    })
-}
-
-fn write_solver_stats(values: [f64; 3]) -> usize {
+fn write_solver_values<const N: usize>(values: [f64; N]) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();
         out.extend(values);
         out.len()
     })
+}
+
+/// Return the persistent settings even when another solver is active.
+#[no_mangle]
+pub extern "C" fn jacobi_settings() -> usize {
+    let settings = WORLD.with_borrow(|world| world.jacobi_settings());
+    write_solver_values([
+        settings.max_iterations as f64,
+        settings.omega,
+        settings.sharpness,
+        settings.tolerance,
+    ])
+}
+
+#[no_mangle]
+pub extern "C" fn apgd_settings() -> usize {
+    let settings = WORLD.with_borrow(|world| world.apgd_settings());
+    write_solver_values([settings.max_iterations as f64, settings.tolerance])
 }
 
 /// APGD diagnostics from the last successful step, or zero fields.
@@ -1050,7 +1052,7 @@ pub extern "C" fn apgd_solve_stats() -> usize {
         let Some(stats) = world.apgd_solve_stats() else {
             return 0;
         };
-        write_solver_stats([
+        write_solver_values([
             stats.iterations as f64,
             stats.residual,
             f64::from(stats.converged),
@@ -1065,7 +1067,7 @@ pub extern "C" fn jacobi_solve_stats() -> usize {
         let Some(stats) = world.jacobi_solve_stats() else {
             return 0;
         };
-        write_solver_stats([
+        write_solver_values([
             stats.iterations as f64,
             stats.max_violation,
             stats.max_delta,
@@ -1080,7 +1082,7 @@ pub extern "C" fn contact_solve_stats() -> usize {
         let Some(stats) = world.contact_solve_stats() else {
             return 0;
         };
-        write_solver_stats([
+        write_solver_values([
             stats.iterations as f64,
             stats.relative_residual,
             f64::from(stats.converged),
