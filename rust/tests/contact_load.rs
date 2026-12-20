@@ -160,3 +160,42 @@ fn only_successful_steps_publish_reports_and_restart_clears_them() {
         assert_eq!(load(&world), zero);
     }
 }
+
+#[test]
+fn scalar_smc_ignores_envelopes_and_keeps_sharp_and_rounded_supports() {
+    use chrono_rs::physics::{MeshContactMode, Smc};
+
+    for margin in [0., 1. / 128.] {
+        for cylinder in [false, true] {
+            let mut world = System::new(Vec3::ZERO);
+            world.mesh_contact_mode = MeshContactMode::Scalar;
+            assert!(world.set_smc(Some(Smc::default())));
+            let mut support = if cylinder {
+                let mut c = Body::cylinder(1., -0.5 * Vec3::Z, 1., 1.).unwrap();
+                c.mesh_cylinder_margin = margin;
+                c
+            } else {
+                let mut b = floor();
+                b.mesh_box_margin = margin;
+                b
+            };
+            support.fixed = true;
+            support.collision_envelope = 0.125;
+            world.add_body(support);
+            world.add_body(ball(1., 0.25, 0.26 * Vec3::Z));
+            assert!(world.contacts().unwrap().is_empty());
+            world.step(1. / 1024.).unwrap();
+            assert_eq!(world.contact_load(1).unwrap().force, Vec3::ZERO);
+            world.body_mut(1).unwrap().position.z = 0.24;
+            let hits = world.contacts().unwrap();
+            assert_eq!(hits.len(), 1);
+            assert!((hits[0].contact.depth + 0.01).abs() < 1e-6);
+            world.step(1. / 1024.).unwrap();
+            let load = world.contact_load(1).unwrap();
+            assert!(load.force.z > 0.);
+            near(load.force, -world.contact_load(0).unwrap().force);
+            world.body_mut(1).unwrap().mask = 0;
+            assert!(world.contacts().unwrap().is_empty());
+        }
+    }
+}

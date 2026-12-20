@@ -154,6 +154,7 @@ pub(super) fn detect(
     bodies: &[Body],
     hits: &mut Vec<Hit>,
     solver: Option<crate::joints::Solver>,
+    smc: bool,
     mesh_mode: MeshContactMode,
     previous: &ChildPairs,
 ) -> Result<ChildPairs, Error> {
@@ -162,7 +163,8 @@ pub(super) fn detect(
     let mut child_hits = Vec::new();
     let mut counts = Vec::new();
     let nsc = solver.is_some();
-    let bullet = solver.is_some_and(crate::joints::Solver::coupled_contacts);
+    let scalar_smc = smc && mesh_mode == MeshContactMode::Scalar;
+    let bullet = solver.is_some_and(crate::joints::Solver::coupled_contacts) || scalar_smc;
     let per_triangle = match mesh_mode {
         MeshContactMode::Auto => bullet,
         MeshContactMode::Patch => false,
@@ -382,17 +384,22 @@ pub(super) fn detect(
             if fixed_pair {
                 continue;
             }
-            // A Bullet manifold may retain separated witnesses. Smooth
-            // force laws only accept actual overlap, even at a seam.
             hits.extend(
                 contacts
                     .into_iter()
-                    .filter(|contact| nsc || contact.depth < 0.)
+                    .filter(|contact| nsc || scalar_smc || contact.depth < 0.)
                     .map(|contact| Hit { a, b, contact }),
             );
             continue;
         }
-        if candidates.uses_mesh_tree() {
+        if scalar_smc && bodies[i].fixed && bodies[j].fixed {
+            continue;
+        }
+        // Sharp SMC boxes and cylinders have zero breaking distance.
+        // Keep their analytical contacts to avoid losing them on refresh.
+        if candidates.uses_mesh_tree()
+            && (nsc || (bodies[i].scalar_margin() > 0. && bodies[j].scalar_margin() > 0.))
+        {
             // Chrono always constructs its capsule-box manifold with the
             // capsule first. Other direct pairs use proxy creation order.
             let capsule_box =
@@ -500,7 +507,12 @@ pub(super) fn detect(
         return Err(Error::InvalidBody);
     }
     sweep.order_manifolds(bodies, hits, &child_hits, previous, &active);
-    if bullet && hits.len() > 1 {
+    // Retain separated anchors for the next collision pass. Filter only
+    // after sorting so child IDs still line up with the manifold slots.
+    if scalar_smc {
+        hits.retain(|hit| hit.contact.depth < 0.);
+    }
+    if nsc && bullet && hits.len() > 1 {
         // ChContactContainerNSC injects its three-row list first. Keep
         // the dispatcher's persistent slot order independent of material.
         hits.sort_by_key(|hit| {
@@ -763,6 +775,7 @@ mod tests {
                 &bodies,
                 &mut hits,
                 Some(Solver::Apgd),
+                false,
                 MeshContactMode::Scalar,
                 &ChildPairs::new(),
             )
@@ -804,6 +817,7 @@ mod tests {
                     &bodies,
                     &mut hits,
                     None,
+                    false,
                     MeshContactMode::Auto,
                     &ChildPairs::new(),
                 )
@@ -824,6 +838,7 @@ mod tests {
             &[],
             &mut hits,
             None,
+            false,
             MeshContactMode::Auto,
             &ChildPairs::new(),
         )
@@ -848,6 +863,7 @@ mod tests {
             &bodies,
             &mut hits,
             None,
+            false,
             MeshContactMode::Auto,
             &ChildPairs::new(),
         )

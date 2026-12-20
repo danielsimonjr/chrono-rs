@@ -8,7 +8,7 @@ use chrono_rs::{
     physics::Body,
     shell::Mesh,
 };
-use shell_panel::replay_bending_panel;
+use shell_panel::{replay_bending_panel, replay_panel};
 use shell_primitive::{filtered_group, replay, replay_with_witnesses, rollback, MARGIN, SWEEP};
 
 const CORE: f64 = 0.125 - MARGIN;
@@ -159,4 +159,19 @@ fn two_cylinders_transfer_impulses_to_both_faces_of_one_panel() {
         [[106, 105], [105, 106]],
     );
     assert_eq!(count, 454);
+}
+
+#[test]
+fn colliding_cylinders_exchange_impulses_while_loading_the_panel() {
+    let x = 17. / 128.;
+    let y = 14. / 128.;
+    let counts = replay_panel(
+        include_str!("shell-cylinder-impact.csv"),
+        horizontal_cylinder(),
+        [(-x, -y, 0.25), (x, y, -0.25)],
+        [[106, 105], [105, 106]],
+        true,
+    );
+    // Four initial shell contacts, plus a persistent cylinder pair from steps 38 to 139.
+    assert_eq!(counts, (454, 268));
 }

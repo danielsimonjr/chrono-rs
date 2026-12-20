@@ -1048,6 +1048,7 @@ impl System {
             &self.bodies,
             &mut self.hits,
             self.nsc.as_ref().map(|_| self.joint_solver),
+            self.smc.is_some(),
             self.mesh_contact_mode,
             &self.child_pairs,
         )?;
@@ -1283,6 +1284,7 @@ impl System {
             &self.next,
             &mut self.hits,
             self.nsc.as_ref().map(|_| self.joint_solver),
+            self.smc.is_some(),
             self.mesh_contact_mode,
             &self.child_pairs,
         )?;
