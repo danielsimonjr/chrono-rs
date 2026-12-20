@@ -5,8 +5,8 @@ mod mobile;
 pub(crate) use bullet::sum_triangle_reactions;
 pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImpact};
 pub use mobile::{
-    CoupledContacts, RigidContact, RigidHistory, RigidMesh, RigidTriangle, RigidTriangleHistory,
-    SurfaceMaterial,
+    CoupledContacts, MultipleContacts, RigidContact, RigidHistory, RigidMesh, RigidTriangle,
+    RigidTriangleHistory, SurfaceMaterial,
 };
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;

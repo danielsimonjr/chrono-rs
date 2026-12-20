@@ -10,7 +10,7 @@ use crate::{
 use std::collections::BTreeSet;
 
 mod multiple;
-pub use multiple::RigidTriangleHistory;
+pub use multiple::{MultipleContacts, RigidTriangleHistory};
 
 /// The body frame is at the center of mass and aligned with the principal axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -560,55 +560,23 @@ impl Mesh {
                 .ok_or(Error::InvalidProjection)?;
             (hits, RigidXyzHistory::default())
         };
-        let internal = if skin_material.is_some() && radii[1] > 0. && faces.len() > 1 {
-            skin.indexed_xyz_contacts(None, [eb; 2], [radii[1]; 2], None)
-                .ok_or(Error::InvalidProjection)?
-        } else {
-            Vec::new()
-        };
-        let mut pairs = Vec::with_capacity(hits.len() + internal.len());
-        for (pair, hit) in children.ordered_contacts(hits, internal) {
-            match pair {
-                SurfacePair::Rigid(rigid_face, id) => pairs.push(ConstraintPair::Rigid(Pair {
-                    body_index: 0,
-                    frame,
-                    friction,
-                    restitution,
-                    bounce_threshold,
-                    hit: RigidContact {
-                        rigid_face,
-                        face: faces[id],
-                        point_a: hit.point_a - hit.normal * ea,
-                        point_b: hit.point_b + hit.normal * eb,
-                        normal: hit.normal,
-                        distance: hit.depth + ea + eb,
-                        force: Vec3::ZERO,
-                    },
-                })),
-                SurfacePair::Internal(i, j) => {
-                    let SurfaceMaterial {
-                        friction,
-                        restitution,
-                    } = skin_material.ok_or(Error::InvalidProjection)?;
-                    let contact = TriangleContact {
-                        first: faces[i],
-                        second: faces[j],
-                        point_a: hit.point_a - hit.normal * eb,
-                        point_b: hit.point_b + hit.normal * eb,
-                        normal: hit.normal,
-                        distance: hit.depth + eb + eb,
-                        friction,
-                    };
-                    if contact.contact(self)?.is_some() {
-                        pairs.push(ConstraintPair::Internal(TriangleImpact {
-                            contact,
-                            restitution,
-                            bounce_threshold,
-                        }));
-                    }
-                }
-            }
-        }
+        let hits = hits
+            .into_iter()
+            .map(|([i, j], hit)| ([0, i, j], hit))
+            .collect();
+        let pairs = self.surface_constraints(
+            &skin,
+            faces,
+            radii[1],
+            [ea, eb],
+            interface,
+            skin_material,
+            bounce_threshold,
+            &children,
+            hits,
+            1,
+            |_| frame,
+        )?;
         next.predict(dt, self.gravity)?;
         let forces = self.project_coupled(
             dt,
@@ -640,5 +608,78 @@ impl Mesh {
             }
         }
         Ok(result)
+    }
+
+    // Both APIs project in dispatcher order, including interleaved self contacts.
+    #[allow(clippy::too_many_arguments)]
+    fn surface_constraints(
+        &self,
+        skin: &CollisionMesh,
+        faces: &[[usize; 3]],
+        radius: f64,
+        [ea, eb]: [f64; 2],
+        SurfaceMaterial {
+            friction,
+            restitution,
+        }: SurfaceMaterial,
+        skin_material: Option<SurfaceMaterial>,
+        bounce_threshold: f64,
+        children: &RigidXyzHistory,
+        hits: Vec<([usize; 3], crate::geometry::Contact)>,
+        split: usize,
+        frame: impl Fn(usize) -> Frame,
+    ) -> Result<Vec<ConstraintPair>, Error> {
+        let internal = if skin_material.is_some() && radius > 0. && faces.len() > 1 {
+            skin.indexed_xyz_contacts(None, [eb; 2], [radius; 2], None)
+                .ok_or(Error::InvalidProjection)?
+        } else {
+            Vec::new()
+        };
+        let mut pairs = Vec::with_capacity(hits.len() + internal.len());
+        for (pair, hit) in children.ordered_contacts(hits, internal, split) {
+            match pair {
+                SurfacePair::Rigid(body_index, rigid_face, id) => {
+                    pairs.push(ConstraintPair::Rigid(Pair {
+                        body_index,
+                        frame: frame(body_index),
+                        friction,
+                        restitution,
+                        bounce_threshold,
+                        hit: RigidContact {
+                            rigid_face,
+                            face: faces[id],
+                            point_a: hit.point_a - hit.normal * ea,
+                            point_b: hit.point_b + hit.normal * eb,
+                            normal: hit.normal,
+                            distance: hit.depth + ea + eb,
+                            force: Vec3::ZERO,
+                        },
+                    }))
+                }
+                SurfacePair::Internal(i, j) => {
+                    let SurfaceMaterial {
+                        friction,
+                        restitution,
+                    } = skin_material.ok_or(Error::InvalidProjection)?;
+                    let contact = TriangleContact {
+                        first: faces[i],
+                        second: faces[j],
+                        point_a: hit.point_a - hit.normal * eb,
+                        point_b: hit.point_b + hit.normal * eb,
+                        normal: hit.normal,
+                        distance: hit.depth + eb + eb,
+                        friction,
+                    };
+                    if contact.contact(self)?.is_some() {
+                        pairs.push(ConstraintPair::Internal(TriangleImpact {
+                            contact,
+                            restitution,
+                            bounce_threshold,
+                        }));
+                    }
+                }
+            }
+        }
+        Ok(pairs)
     }
 }

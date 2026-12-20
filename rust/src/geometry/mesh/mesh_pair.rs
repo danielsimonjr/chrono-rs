@@ -1313,6 +1313,63 @@ mod tests {
     }
 
     #[test]
+    fn internal_witness_between_two_rigid_bodies_keeps_its_dispatcher_slot() {
+        use crate::geometry::SurfacePair::{Internal, Rigid};
+        let base = [
+            Vec3::new(-2., -2., 0.),
+            Vec3::new(2., -2., 0.),
+            Vec3::Y * 2.,
+        ];
+        let floor = CollisionMesh::from_nodes(
+            vec![
+                base[0],
+                base[1],
+                Vec3::new(-2., 2., 0.),
+                Vec3::new(2., 2., 0.),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        let tip = Vec3::new(0.5, 0., D);
+        let skin = CollisionMesh::from_nodes(
+            vec![
+                base[0],
+                base[1],
+                base[2],
+                tip,
+                tip + (Vec3::X + Vec3::Z) * 0.5,
+                tip + (Vec3::Y + Vec3::Z) * 0.5,
+            ],
+            vec![[0, 1, 2], [3, 4, 5]],
+        )
+        .unwrap();
+        // The skin base joins the branch of the first floor. Visiting
+        // the second branch first interleaves the three tip contacts.
+        let bodies = [
+            (floor, I),
+            (triangle(base), Frame::new(Vec3::X * 0.125, Quat::IDENTITY)),
+        ];
+        let mut history = RigidTriangleHistory::default();
+        for _ in 0..2 {
+            let (rigid, next) = skin
+                .multiple_xyz_contacts(&bodies, [D; 2], [0.; 2], &history)
+                .unwrap();
+            let internal = skin
+                .indexed_xyz_contacts(None, [0.; 2], [D; 2], None)
+                .unwrap();
+            let hits = next.ordered_contacts(rigid, internal, bodies.len());
+            assert_eq!(
+                hits.iter().map(|(pair, _)| pair).collect::<Vec<_>>(),
+                [&Rigid(1, 0, 1), &Internal(0, 1), &Rigid(0, 1, 1)]
+            );
+            assert_eq!(hits[0].1.depth, -D);
+            assert_eq!(hits[1].1.depth, -D);
+            assert_eq!(hits[2].1.depth, -D);
+            history = next;
+        }
+    }
+
+    #[test]
     fn rigid_xyz_preserves_rigid_first_order_and_world_face_ids() {
         let floor = triangle([
             Vec3::new(-2., -2., 0.),

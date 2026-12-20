@@ -1,10 +1,20 @@
 //! One velocity solve for independent rigid meshes contacting the same mesh.
 use super::{
-    bullet, validate_surface, CollisionMesh, Error, ExplicitMethod, Frame, Mesh, Motion, Pair,
-    Projection, RigidContact, RigidMesh, RigidTriangle, Vec3, NO_EDGES,
+    bullet, validate_surface, CollisionMesh, ConstraintPair, Error, ExplicitMethod, Frame, Mesh,
+    Motion, Projection, RigidContact, RigidMesh, RigidTriangle, SurfaceMaterial, TriangleContact,
+    Vec3, NO_EDGES,
 };
 use crate::geometry;
 use std::collections::BTreeSet;
+
+/// Joint projection results in callback order within each family.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MultipleContacts {
+    /// Body index and reaction on the deformable surface.
+    pub rigid: Vec<(usize, RigidContact)>,
+    /// Internal contact and world force on its second face.
+    pub internal: Vec<(TriangleContact, Vec3)>,
+}
 
 /// Proxy order for a fixed sequence of rigid meshes and deformable faces.
 /// Keep the same body indices across steps, including during free flight.
@@ -87,6 +97,69 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<Vec<(usize, RigidContact)>, Error> {
+        Ok(self
+            .step_rigid_batch(
+                dt,
+                bodies,
+                faces,
+                radii,
+                envelopes,
+                friction,
+                restitution,
+                bounce_threshold,
+                settings,
+                history,
+                false,
+            )?
+            .rigid)
+    }
+
+    /// Solve body-to-surface contacts together with internal surface contacts.
+    /// Rigid bodies exclude one another. All contacts share one material.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_meshes_with_self_contact(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+        restitution: f64,
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<MultipleContacts, Error> {
+        self.step_rigid_batch(
+            dt,
+            bodies,
+            faces,
+            radii,
+            envelopes,
+            friction,
+            restitution,
+            bounce_threshold,
+            settings,
+            history,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_rigid_batch(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+        restitution: f64,
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+        include_self: bool,
+    ) -> Result<MultipleContacts, Error> {
         if !(1..=256).contains(&bodies.len()) {
             return Err(Error::InvalidProjection);
         }
@@ -149,25 +222,23 @@ impl Mesh {
         let (hits, proxies) = skin
             .multiple_xyz_contacts(&rigid, radii, [ea, eb], prior)
             .ok_or(Error::InvalidProjection)?;
-        let pairs: Vec<_> = hits
-            .into_iter()
-            .map(|([body_index, rigid_face, id], hit)| Pair {
-                body_index,
-                frame: rigid[body_index].1,
-                friction,
-                restitution,
-                bounce_threshold,
-                hit: RigidContact {
-                    rigid_face,
-                    face: faces[id],
-                    point_a: hit.point_a - hit.normal * ea,
-                    point_b: hit.point_b + hit.normal * eb,
-                    normal: hit.normal,
-                    distance: hit.depth + ea + eb,
-                    force: Vec3::ZERO,
-                },
-            })
-            .collect();
+        let material = SurfaceMaterial {
+            friction,
+            restitution,
+        };
+        let pairs = self.surface_constraints(
+            &skin,
+            faces,
+            radii[1],
+            [ea, eb],
+            material,
+            include_self.then_some(material),
+            bounce_threshold,
+            &proxies,
+            hits,
+            rigid.len(),
+            |i| rigid[i].1,
+        )?;
         let forces = self.project_coupled(
             dt,
             ExplicitMethod::SemiImplicit,
@@ -190,10 +261,15 @@ impl Mesh {
         history.radii = radii;
         history.envelopes = envelopes;
         history.proxies = proxies;
-        Ok(pairs
-            .into_iter()
-            .zip(forces)
-            .map(|(pair, force)| (pair.body_index, RigidContact { force, ..pair.hit }))
-            .collect())
+        let mut result = MultipleContacts::default();
+        for (pair, force) in pairs.into_iter().zip(forces) {
+            match pair {
+                ConstraintPair::Rigid(pair) => result
+                    .rigid
+                    .push((pair.body_index, RigidContact { force, ..pair.hit })),
+                ConstraintPair::Internal(pair) => result.internal.push((pair.contact, force)),
+            }
+        }
+        Ok(result)
     }
 }
