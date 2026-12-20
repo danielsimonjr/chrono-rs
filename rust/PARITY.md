@@ -2175,6 +2175,30 @@ for mode in slide friction; do
 done
 ```
 
+### Projected Jacobi for scalar rows
+
+Run `bash src/tests/rust/pjacobi.sh BUILD OUT` against a shared Chrono_core
+build at `71fb3fb`. Compare `OUT/cpp.csv` and `OUT/boxed.csv` with
+`rust/tests/pjacobi.csv` and `rust/tests/pjacobi-boxed.csv`, respectively.
+The generator also checks the results against a Python implementation
+of simultaneous updates. The first 18 cases combine bilateral and
+unilateral rows. Another 32 exercise boxed rows, including release at
+both limits and warm starts close to the limits. Native and Wasm replays
+check the iteration count, last incoming violation, maximum change in
+impulse, final velocities and multipliers.
+
+The default relaxation is 0.2. Chrono measures violation before applying
+each simultaneous update and uses strict inequality for early stopping.
+Unilateral rows ignore positive residuals. Boxed rows ignore the residual
+when the previous multiplier lies less than 1e-4 from a bound or beyond
+it. These rules can give different stopping decisions for a unilateral
+row and a boxed row with the same projection. Warm starts retain the
+supplied multipliers without adding their impulses to the free velocity.
+
+The standalone solver accepts diagonal inverse mass and scalar rows.
+Grouped friction projection and use inside the rigid time step remain
+open for projected Jacobi.
+
 ### Replaying the coupled solver
 
 The two frictional seam runs above exercise 2,696 active calls to Chrono's

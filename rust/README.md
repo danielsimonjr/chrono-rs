@@ -185,6 +185,45 @@ For scalar mesh contacts with `bb-contact`, checkpoints also preserve the order 
 
 Two-body scalar mesh worlds now save the tree so adding a third body preserves collision order. Older readers that require three tree leaves cannot read these checkpoints. Older checkpoints remain readable, but pair order alone cannot recover earlier interleaving. Readers must support all sections present in a checkpoint. See the [comparison with fresh C++ worlds](PARITY.md#restarting-both-implementations-from-the-same-state).
 
+### Projected Jacobi for scalar constraints
+
+Use `solver::PJacobi::solve` in Rust or `solvePJacobi` in JavaScript to
+solve sparse rows against a diagonal inverse mass matrix. Each sweep
+evaluates every row at the same velocity, projects the multipliers and
+then applies all impulse changes. For example, one sweep on this chain
+slows the first mass and speeds up the second. The third mass first
+responds during the second sweep.
+
+```js
+import { solvePJacobi } from "./chrono.mjs";
+
+const result = await solvePJacobi(module, [1, 1, 1], [2, 0, 0], [
+    { jacobian: [[0, 1], [1, -1]] },
+    { jacobian: [[1, 1], [2, -1]] },
+], { omega: 1, maxIterations: 1 });
+// result.velocity is [1, 1, 0] and result.lambda is [-1, 0].
+```
+
+Each pair gives a zero-based velocity index and coefficient. Indices
+must be unique within a row. The residual is `J v + bias + compliance * lambda`.
+Rows default to bilateral with zero bias and compliance. Use
+`unilateral: true` to require nonnegative impulses, or set `lower` and
+`upper` for a boxed impulse. A zero inverse mass fixes a velocity.
+
+The defaults are 50 sweeps, `omega: 0.2`, `sharpness: 1`, `tolerance: 0`
+and `warmStart: false`. Decrease omega for strongly coupled rows.
+Sharpness blends the projected multiplier with its previous value.
+With warm starts, Chrono retains each row's initial `lambda` and applies
+only the changes to the supplied velocity.
+
+The result includes velocities, multipliers, `iterations`, `maxDelta`
+(the largest multiplier change on the final sweep), `maxViolation` and
+`converged`. Rust writes multipliers into the rows on success. Chrono
+measures violation before each sweep and stops after that sweep if
+the value is strictly below tolerance. Zero tolerance runs the full
+budget and leaves `converged` false. This standalone API leaves the
+world's joint and friction solvers unchanged.
+
 ### Solve contact rows independently
 
 Use `world.solveContactRows(inverseMass, freeVelocity, rows, friction, options)` to test a coupled Barzilai–Borwein solve without advancing the world or replacing its diagnostics. For example, this unit mass approaches a surface at 1 m/s and slides tangentially at 3 m/s.
