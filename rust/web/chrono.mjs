@@ -2276,6 +2276,68 @@ export async function createShell(source, gravity = [0, 0, 0]) {
     return shellApi(await instantiate(source), gravity);
 }
 
+function evaluateShellContacts(operation, dt, options) {
+    check(typeof operation === "function" && Number.isFinite(dt) && dt > 0);
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { sweepRadius, friction = 0.6, restitution = 0.4, smc = {}, coefficients = {},
+        elasticity = {}, ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && smc !== null);
+    check([sweepRadius, friction, restitution].every(Number.isFinite) &&
+        sweepRadius > 0 && friction >= 0 && restitution >= 0 && restitution <= 1);
+    check(Object.prototype.toString.call(elasticity) === "[object Object]");
+    const { young = 2e5, poisson = 0.3, ...extra } = elasticity;
+    check(Object.keys(extra).length === 0 && Number.isFinite(young) && Number.isFinite(poisson));
+    const count = operation(dt, sweepRadius, friction, restitution,
+        ...smcParameters(smc), ...smcCoefficients(coefficients), young, poisson);
+    check(count >= 0);
+    return count;
+}
+
+function shellContactRecords(wasm, count) {
+    if (!count) return [];
+    const data = geometryResult(wasm, count * 11);
+    return Array.from({ length: count }, (_, i) => {
+        const j = i * 11;
+        return {
+            faces: [data[j], data[j + 1]],
+            pointA: Array.from(data.subarray(j + 2, j + 5)),
+            pointB: Array.from(data.subarray(j + 5, j + 8)),
+            force: Array.from(data.subarray(j + 8, j + 11)),
+        };
+    });
+}
+
+export async function createShellPair(source, gravityA = [0, 0, 0], gravityB = [0, 0, 0]) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.shell_swap === "function" && typeof wasm.shell_evaluate_contacts === "function");
+    // Both meshes live in one instance. Select B only for the synchronous
+    // Wasm call, after JavaScript has validated and converted its arguments.
+    const second = { ...wasm };
+    for (const [name, operation] of Object.entries(wasm)) {
+        if (!name.startsWith("shell_") || typeof operation !== "function") continue;
+        second[name] = (...args) => {
+            wasm.shell_swap();
+            try { return operation(...args); }
+            finally { wasm.shell_swap(); }
+        };
+    }
+    const evaluate = (report, dt, options, otherRadius) => {
+        check(Number.isFinite(otherRadius) && otherRadius > 0);
+        const operation = wasm.shell_evaluate_contacts.bind(null, true, otherRadius, report);
+        return evaluateShellContacts(operation, dt, options);
+    };
+    return {
+        a: shellApi(wasm, gravityA),
+        b: shellApi(second, gravityB),
+        contacts(dt, options, otherRadius) {
+            return shellContactRecords(wasm, evaluate(true, dt, options, otherRadius));
+        },
+        step(dt, options, otherRadius) {
+            return evaluate(false, dt, options, otherRadius);
+        },
+    };
+}
+
 function shellApi(wasm, gravity, coupled = false) {
     check(wasm.shell_init(...vector(gravity)));
     let nodes = 0, triangles = 0;
@@ -2326,36 +2388,10 @@ function shellApi(wasm, gravity, coupled = false) {
         shell.setVelocity = (i, v) => {
             check(wasm.shell_set_velocity?.(index(i, nodes), ...vector(v)));
         };
-        const evaluate = (operation, dt, options) => {
-            check(typeof operation === "function" && Number.isFinite(dt) && dt > 0);
-            check(Object.prototype.toString.call(options) === "[object Object]");
-            const { sweepRadius, friction = 0.6, restitution = 0.4, smc = {}, coefficients = {},
-                elasticity = {}, ...unknown } = options;
-            check(Object.keys(unknown).length === 0 && smc !== null);
-            check([sweepRadius, friction, restitution].every(Number.isFinite) &&
-                sweepRadius > 0 && friction >= 0 && restitution >= 0 && restitution <= 1);
-            check(Object.prototype.toString.call(elasticity) === "[object Object]");
-            const { young = 2e5, poisson = 0.3, ...extra } = elasticity;
-            check(Object.keys(extra).length === 0 && Number.isFinite(young) && Number.isFinite(poisson));
-            const count = operation(dt, sweepRadius, friction, restitution,
-                ...smcParameters(smc), ...smcCoefficients(coefficients), young, poisson);
-            check(count >= 0);
-            return count;
-        };
-        shell.stepWithSelfContact = (dt, options) => evaluate(wasm.shell_step_with_self_contact, dt, options);
+        shell.stepWithSelfContact = (dt, options) => evaluateShellContacts(wasm.shell_step_with_self_contact, dt, options);
         shell.selfContacts = (dt, options) => {
-            const count = evaluate(wasm.shell_evaluate_self_contact?.bind(null, true), dt, options);
-            if (!count) return [];
-            const data = geometryResult(wasm, count * 11);
-            return Array.from({ length: count }, (_, i) => {
-                const j = i * 11;
-                return {
-                    faces: [data[j], data[j + 1]],
-                    pointA: Array.from(data.subarray(j + 2, j + 5)),
-                    pointB: Array.from(data.subarray(j + 5, j + 8)),
-                    force: Array.from(data.subarray(j + 8, j + 11)),
-                };
-            });
+            const count = evaluateShellContacts(wasm.shell_evaluate_self_contact?.bind(null, true), dt, options);
+            return shellContactRecords(wasm, count);
         };
         shell.stepWithContacts = (dt, contacts) => {
             check(typeof wasm.shell_step_with_contacts === "function" && Number.isFinite(dt) && dt > 0);

@@ -196,6 +196,20 @@ for steps 0–79 and zero for steps 80–255. The largest observed component
 differences were below 1.534e−9 m and 9.76e−9 m/s. This fixture allows
 2e−9 m and 1e−8 m/s, with exact counts at every step.
 
+### Separate deformable meshes
+
+The pair fixture uses two ChMesh objects at `869e442`, each with its
+own ChContactSurfaceMesh. Self-collision is disabled on each side.
+The parallel panels use separate sweep radii of 1/64 m and 3/64 m.
+Local triangle 0 on A contacts local triangle 0 on B at three points
+for 80 steps, followed by 176 steps without contact. The largest
+observed component differences were below 2.012e−9 m and 1.132e−8 m/s.
+After measuring this case, the paired tests set limits of 3e−9 m and
+1.5e−8 m/s. They check exact contact counts and equal and opposite
+momentum transfers within 1e−12 kg·m/s on every step. The pair API
+uses one shared contact material and does not combine self-contact
+and cross-mesh contact in a single step.
+
 To regenerate, set `BUILD` to a shared Chrono_core build with FEA.
 
 ```sh
@@ -203,13 +217,16 @@ bash src/tests/rust/shell-self-contact.sh "$BUILD" out/rest
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/slide --slide
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/fold --fold
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/multi --multi
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/pair --pair
+cp out/pair/cpp.csv rust/tests/shell-contact-pair.csv
 cp out/multi/cpp.csv rust/tests/shell-self-contact-multi.csv
 cp out/fold/cpp.csv rust/tests/shell-self-contact-fold.csv
 cp out/rest/cpp.csv rust/tests/shell-self-contact.csv
 cp out/slide/cpp.csv rust/tests/shell-self-contact-slide.csv
 bash src/tests/rust/smc.sh --shell-fixture > shell-smc.csv
 cmp rust/tests/shell-smc.csv shell-smc.csv
-cargo test --locked --test shell_self_contact
+cargo test --locked --test shell_self_contact --test shell_pair
+node rust/tests/shell_pair.mjs dist-runtime/chrono_rs.wasm
 node rust/tests/shell_self_contact.mjs dist-runtime/chrono_rs.wasm
 ```
 

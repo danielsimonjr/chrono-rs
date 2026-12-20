@@ -9,7 +9,14 @@ use std::cell::RefCell;
 
 thread_local! {
     static PLIES:RefCell<Vec<Ply>>=const { RefCell::new(Vec::new()) };
+    static OTHER: RefCell<Mesh> = RefCell::new(Mesh::new(Vec3::ZERO));
     static MESH: RefCell<Mesh> = RefCell::new(Mesh::new(Vec3::ZERO));
+}
+
+/// Temporarily expose the second shell through the single-shell exports.
+#[no_mangle]
+pub extern "C" fn shell_swap() {
+    MESH.with(|a| OTHER.with(|b| a.swap(b)));
 }
 
 #[no_mangle]
@@ -163,6 +170,57 @@ pub extern "C" fn shell_evaluate_self_contact(
     young: f64,
     poisson: f64,
 ) -> i32 {
+    shell_evaluate_contacts(
+        false,
+        0.,
+        report_only,
+        dt,
+        sweep_radius,
+        friction,
+        restitution,
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+        kn,
+        kt,
+        gn,
+        gt,
+        adhesion,
+        adhesion_dmt,
+        young,
+        poisson,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn shell_evaluate_contacts(
+    paired: bool,
+    other_radius: f64,
+    report_only: bool,
+    dt: f64,
+    sweep_radius: f64,
+    friction: f64,
+    restitution: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+    kn: f64,
+    kt: f64,
+    gn: f64,
+    gt: f64,
+    adhesion: f64,
+    adhesion_dmt: f64,
+    young: f64,
+    poisson: f64,
+) -> i32 {
     let Ok(Some(smc)) = super::assembly::decode_smc(
         model,
         use_material_properties,
@@ -190,7 +248,13 @@ pub extern "C" fn shell_evaluate_self_contact(
         elasticity: HertzMaterial { young, poisson },
     };
     if report_only {
-        let Ok(contacts) = MESH.with_borrow(|mesh| mesh.self_contacts(dt, settings)) else {
+        let Ok(contacts) = MESH.with_borrow(|mesh| {
+            if paired {
+                OTHER.with_borrow(|other| mesh.contacts_with(other, dt, settings, other_radius))
+            } else {
+                mesh.self_contacts(dt, settings)
+            }
+        }) else {
             return -1;
         };
         return DATA.with_borrow_mut(|data| {
@@ -205,8 +269,12 @@ pub extern "C" fn shell_evaluate_self_contact(
         });
     }
     MESH.with_borrow_mut(|mesh| {
-        mesh.step_with_self_contact(dt, settings)
-            .map_or(-1, |count| count as i32)
+        let result = if paired {
+            OTHER.with_borrow_mut(|other| mesh.step_with_mesh(other, dt, settings, other_radius))
+        } else {
+            mesh.step_with_self_contact(dt, settings)
+        };
+        result.map_or(-1, |count| count as i32)
     })
 }
 
