@@ -4264,7 +4264,7 @@ mod tests {
     }
 
     #[test]
-    fn sphere_and_capsule_slots_require_mutual_exclusion_for_mixed_trees() {
+    fn sphere_and_capsule_slots_survive_pending_filter_changes() {
         let mut world = mixed_proxy_scene();
         world.bodies[0].mesh = Some(fan_mesh(2));
         world.bodies[1] = Body::new(1., Vec3::ZERO).unwrap();
@@ -4287,43 +4287,32 @@ mod tests {
         assert_eq!(restored.sweep.manifold_order, world.sweep.manifold_order);
         assert_eq!(restored.sweep.mesh_tree.unwrap().fixed_slots, [(1, 0, 2)]);
 
-        // The current filters are eligible, but an MF01 record must also
-        // describe a possible previous tree.
-        let mut w = append_to_checkpoint(&saved);
-        for byte in MESH_FILTER_TAG {
-            w.u8(byte).unwrap();
-        }
-        w.usize(2).unwrap();
-        for id in [1, 2] {
-            write_filter(&mut w, (id, 1, u16::MAX)).unwrap();
-        }
-        assert!(System::from_checkpoint(&w.finish()).is_none());
-
-        // A mask does not authorize a direct sphere/capsule proxy, even
-        // though both primitives can share a tree with meshes.
-        let base = System {
-            bodies: world.bodies.clone(),
-            mesh_contact_mode: MeshContactMode::Scalar,
-            ..System::default()
-        };
-        let mut w = append_to_checkpoint(&base.checkpoint().unwrap());
-        write_order(&mut w, MESH_ORDER_TAG, std::iter::once((1, 2))).unwrap();
-        assert!(System::from_checkpoint(&w.finish()).is_none());
-
-        // Losing eligibility drops ordering records, while PC01 remains
-        // valid for a compound against either primitive in isolation.
+        // Pending filter changes must preserve the previous dispatcher
+        // even when the two probes now accept one another.
+        let tree = world.sweep.mesh_tree.as_mut().unwrap();
+        tree.filters = world.bodies.iter().map(|b| (b.family, b.mask)).collect();
+        let old = tree.filters.clone();
         for id in [1, 2] {
             world.bodies[id].mask = u16::MAX;
         }
         let bytes = world.checkpoint().unwrap();
         let restored = System::from_checkpoint(&bytes).unwrap();
-        assert!(restored.sweep.mesh_tree.is_none());
-        assert!(restored.sweep.mesh_order.is_empty());
-        assert!(restored.sweep.dispatch_order.is_empty());
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        assert_eq!(restored.sweep.mesh_tree.unwrap().filters, old);
+        assert_eq!(restored.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(restored.sweep.dispatch_order, world.sweep.dispatch_order);
         assert_eq!(restored.child_pairs, world.child_pairs);
-        let mut w = append_to_checkpoint(&bytes);
-        write_order(&mut w, MESH_ORDER_TAG, std::iter::once((1, 3))).unwrap();
-        assert!(System::from_checkpoint(&w.finish()).is_none());
+
+        let mut invalid = append_to_checkpoint(&saved);
+        for byte in MESH_FILTER_TAG {
+            invalid.u8(byte).unwrap();
+        }
+        invalid.usize(1).unwrap();
+        invalid.usize(1).unwrap();
+        invalid.u8(16).unwrap();
+        invalid.u8(255).unwrap();
+        invalid.u8(255).unwrap();
+        assert!(System::from_checkpoint(&invalid.finish()).is_none());
     }
 
     fn direct_scene() -> System {

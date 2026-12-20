@@ -360,12 +360,16 @@ pub(super) fn detect(
             continue;
         }
         if candidates.uses_mesh_tree() {
-            // Bullet stores direct anchors in proxy creation order.
-            let (a, b) = if candidates.proxy_precedes(i, j) {
-                (i, j)
-            } else {
-                (j, i)
-            };
+            // Chrono always constructs its capsule-box manifold with the
+            // capsule first. Other direct pairs use proxy creation order.
+            let capsule_box =
+                |a: usize, b: usize| bodies[a].capsule.is_some() && bodies[b].cuboid.is_some();
+            let (a, b) =
+                if capsule_box(i, j) || (!capsule_box(j, i) && candidates.proxy_precedes(i, j)) {
+                    (i, j)
+                } else {
+                    (j, i)
+                };
             let first = bodies[a].primitive_shape().ok_or(Error::InvalidBody)?;
             let second = bodies[b].primitive_shape().ok_or(Error::InvalidBody)?;
             let key = (a.min(b), a.max(b));
@@ -399,6 +403,7 @@ pub(super) fn detect(
                     (
                         bodies[id].cylinder.is_none(),
                         bodies[id].cuboid.is_none(),
+                        bodies[id].capsule.is_none(),
                         id,
                     )
                 };

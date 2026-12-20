@@ -155,10 +155,9 @@ impl Primitive {
             return None;
         }
         let [a, b] = frames;
-        for frame in frames {
-            if !Transform::new(frame)?.origin.widened().is_finite() {
-                return None;
-            }
+        let transforms = [Transform::new(a)?, Transform::new(b)?];
+        if transforms.iter().any(|t| !t.origin.widened().is_finite()) {
+            return None;
         }
         let mut next = manifold.clone();
         // Insert against stored depths before refreshing the old slots.
@@ -176,8 +175,23 @@ impl Primitive {
                     .into_iter()
                     .collect()
             }
-            // Sphere-sphere, capsule-sphere, capsule-capsule and
-            // capsule-box have their own specialized algorithms.
+            [Core::Sphere, Core::Sphere] => {
+                // CLEAR_MANIFOLD is enabled for Bullet sphere pairs.
+                next.clear();
+                super::rounded::spheres(&transforms, full)
+                    .into_iter()
+                    .collect()
+            }
+            [Core::Capsule { .. }, Core::Capsule { .. } | Core::Sphere]
+            | [Core::Sphere, Core::Capsule { .. }] => {
+                super::rounded::capsules(cores, &transforms, full, threshold)
+                    .into_iter()
+                    .collect()
+            }
+            // Chrono registers both insertion orders with capsule first.
+            [Core::Capsule { half_height }, Core::Box(half)] => {
+                super::capsule_box::detect(frames, half_height, half, full)?
+            }
             _ => return None,
         };
         for hit in candidates {
@@ -467,6 +481,109 @@ mod tests {
                 .is_none());
             assert_eq!(cache, original);
         }
+    }
+
+    #[test]
+    fn direct_spheres_include_tangency_and_clear_the_previous_anchor() {
+        let sphere = Primitive::Sphere(crate::geometry::Sphere::new(0.25).unwrap());
+        let mut cache = ContactManifold::default();
+        let mut query = |x| {
+            sphere
+                .scalar_direct(
+                    sphere,
+                    [Frame::IDENTITY, Frame::new(Vec3::X * x, Quat::IDENTITY)],
+                    [0.; 2],
+                    [0.; 2],
+                    &mut cache,
+                )
+                .unwrap()
+        };
+        assert_eq!(query(0.5)[0].depth, 0.);
+        let hits = query(0.);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].normal, -Vec3::X);
+        assert_eq!(hits[0].depth, -0.5);
+        assert!(query(0.501).is_empty());
+        assert!(cache.points().is_empty());
+    }
+
+    #[test]
+    fn direct_capsules_keep_valid_anchors_with_coincident_axes() {
+        let capsule = Primitive::Capsule(crate::geometry::Capsule::new(0.25, 0.5).unwrap());
+        let sphere = Primitive::Sphere(crate::geometry::Sphere::new(0.25).unwrap());
+        for (a, b, fallback) in [
+            (capsule, capsule, Vec3::Y),
+            (capsule, sphere, Vec3::Y),
+            (sphere, capsule, Vec3::X),
+        ] {
+            let mut cache = ContactManifold::default();
+            let mut query = |position| {
+                a.scalar_direct(
+                    b,
+                    [Frame::IDENTITY, Frame::new(position, Quat::IDENTITY)],
+                    [0.; 2],
+                    [0.; 2],
+                    &mut cache,
+                )
+                .unwrap()
+            };
+            let side = query(Vec3::X * -0.375);
+            assert_eq!(side.len(), 1);
+            assert_eq!(side[0].normal, -Vec3::X);
+            let hits = query(Vec3::ZERO);
+            assert_eq!(hits.len(), 2);
+            assert_eq!(hits[0].normal, -Vec3::X);
+            assert_eq!(hits[1].normal, fallback);
+            assert_eq!(hits[1].depth, -0.5);
+            assert_eq!(query(Vec3::ZERO), hits);
+            assert!(query(Vec3::Z * 2.).is_empty());
+        }
+    }
+
+    #[test]
+    fn direct_capsule_sphere_threshold_refreshes_but_does_not_insert() {
+        let capsule = Primitive::Capsule(crate::geometry::Capsule::new(0.3125, 0.5).unwrap());
+        let sphere = Primitive::Sphere(crate::geometry::Sphere::new(0.3125).unwrap());
+        let mut cache = ContactManifold::default();
+        let mut query = |x| {
+            capsule
+                .scalar_direct(
+                    sphere,
+                    [Frame::IDENTITY, Frame::new(Vec3::X * x, Quat::IDENTITY)],
+                    [0.; 2],
+                    [0.; 2],
+                    &mut cache,
+                )
+                .unwrap()
+        };
+        // 0.3f * 0.3125 rounds to exactly 0.09375 in single precision.
+        assert!(query(0.71875).is_empty());
+        assert_eq!(query(0.625)[0].depth, 0.);
+        assert_eq!(query(0.71875)[0].depth, 0.09375);
+        assert!(query(0.719).is_empty());
+    }
+
+    #[test]
+    fn direct_parallel_capsules_clamp_to_nearest_end_and_restore_envelopes() {
+        let capsule = Primitive::Capsule(crate::geometry::Capsule::new(0.25, 0.5).unwrap());
+        let mut cache = ContactManifold::default();
+        let hits = capsule
+            .scalar_direct(
+                capsule,
+                [
+                    Frame::IDENTITY,
+                    Frame::new(Vec3::Z * 1.03125, Quat::IDENTITY),
+                ],
+                [0.015625, 0.03125],
+                [0.; 2],
+                &mut cache,
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].normal, Vec3::Z);
+        assert_eq!(hits[0].point_a, Vec3::Z * 0.5);
+        assert_eq!(hits[0].point_b, Vec3::Z * 0.53125);
+        assert_eq!(hits[0].depth, 0.03125);
     }
 
     #[test]

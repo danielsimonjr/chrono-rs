@@ -255,7 +255,21 @@ fn grouping_preserves_exactly_representable_mesh_tip_and_sphere_pair() {
         assert!(original.iter().any(|&(a, b, _)| a >= 2 && b >= 2));
         for mode in [Patch, PerTriangle, Scalar] {
             world.mesh_contact_mode = mode;
-            assert_eq!(contacts(&mut world), original);
+            let mut expected = original.clone();
+            if nsc && mode == Scalar {
+                // Scalar BB dispatch uses the lower ID first for two
+                // spheres and Chrono's default ChCollisionInfo radius.
+                let (a, b, c) = expected
+                    .iter_mut()
+                    .find(|(a, b, _)| *a >= 2 && *b >= 2)
+                    .unwrap();
+                assert_eq!((*a, *b, c.effective_radius), (3, 2, 0.25));
+                std::mem::swap(a, b);
+                std::mem::swap(&mut c.point_a, &mut c.point_b);
+                c.normal = -c.normal;
+                c.effective_radius = 0.1;
+            }
+            assert_eq!(contacts(&mut world), expected);
         }
     }
 }

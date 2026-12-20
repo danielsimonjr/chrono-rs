@@ -100,57 +100,28 @@ impl MeshTree {
 
     pub(crate) fn direct_pair(a: &Body, b: &Body) -> bool {
         let valid = |body: &Body| body.mesh.is_none() && Self::order_faces(body) == 1;
-        valid(a)
-            && valid(b)
-            && !(Self::rounded(a) && Self::rounded(b)
-                || a.capsule.is_some() && b.cuboid.is_some()
-                || b.capsule.is_some() && a.cuboid.is_some())
+        valid(a) && valid(b)
     }
 
     pub(crate) fn supports(bodies: &[Body]) -> bool {
-        Self::supported_scene(bodies, bodies.iter().map(|b| (b.family, b.mask)))
+        bodies.iter().all(|body| body.family < 16) && Self::supported_scene(bodies)
     }
 
     pub(crate) fn supports_filters(bodies: &[Body], filters: &[(u8, u16)]) -> bool {
-        filters.len() == bodies.len() && Self::supported_scene(bodies, filters.iter().copied())
+        filters.len() == bodies.len()
+            && filters.iter().all(|&(family, _)| family < 16)
+            && Self::supported_scene(bodies)
     }
 
-    fn supported_scene(bodies: &[Body], filters: impl Iterator<Item = (u8, u16)>) -> bool {
-        // Remember which families would accept an unsupported partner.
-        // A mutual match rules out the tree in either insertion order.
-        let mut rounded = [0u16; 16];
-        let mut capsules = [0u16; 16];
-        let mut boxes = [0u16; 16];
+    // Every pair of supported shapes has a scalar dispatcher. Filters
+    // affect which proxies overlap, but no longer restrict tree membership.
+    fn supported_scene(bodies: &[Body]) -> bool {
         let mut meshes = 0;
-        for (body, (family, mask)) in bodies.iter().zip(filters) {
-            if family >= 16 || Self::order_faces(body) == 0 {
+        for body in bodies {
+            if Self::order_faces(body) == 0 {
                 return false;
             }
-            if body.mesh.is_some() {
-                meshes += 1;
-                continue;
-            }
-            let accepts = |prior: &[u16; 16]| {
-                prior
-                    .iter()
-                    .enumerate()
-                    .any(|(id, accepted)| mask & (1 << id) != 0 && accepted & (1 << family) != 0)
-            };
-            let id = family as usize;
-            if Self::rounded(body) {
-                if accepts(&rounded) || body.capsule.is_some() && accepts(&boxes) {
-                    return false;
-                }
-                rounded[id] |= mask;
-                if body.capsule.is_some() {
-                    capsules[id] |= mask;
-                }
-            } else if body.cuboid.is_some() {
-                if accepts(&capsules) {
-                    return false;
-                }
-                boxes[id] |= mask;
-            }
+            meshes += usize::from(body.mesh.is_some());
         }
         meshes > 0 && (bodies.len() >= 3 || meshes == 2 || bodies.iter().any(Self::rounded))
     }
@@ -682,35 +653,46 @@ mod tests {
         sphere.family = 1;
         sphere.mask = 1;
         let capsule = Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap();
-        for (probe, other, allowed) in [
-            (&sphere, primitive(false), true),
-            (&sphere, primitive(true), true),
-            (&capsule, primitive(true), true),
-            (&capsule, primitive(false), false),
-            (&sphere, capsule.clone(), false),
-            (&sphere, sphere.clone(), false),
-            (&capsule, capsule.clone(), false),
-        ] {
-            assert_eq!(MeshTree::direct_pair(probe, &other), allowed);
-            for reverse in [false, true] {
-                let mut bodies = [mesh.clone(), probe.clone(), other.clone()];
-                bodies[1].family = 1;
-                bodies[1].mask = 1;
-                bodies[2].family = 15;
-                bodies[2].mask = 1 | (1 << 1);
-                let probe_id = if reverse {
-                    bodies.swap(1, 2);
-                    2
-                } else {
-                    1
-                };
-                assert!(MeshTree::supports(&bodies));
-                let saved = bodies.each_ref().map(|b| (b.family, b.mask));
-                bodies[probe_id].mask |= 1 << 15;
-                assert_eq!(MeshTree::supports(&bodies), allowed);
-                assert!(MeshTree::supports_filters(&bodies, &saved));
-                bodies[3 - probe_id].mask = 1;
-                assert!(MeshTree::supports(&bodies));
+        for probe in [&sphere, &capsule] {
+            for other in [
+                primitive(false),
+                primitive(true),
+                capsule.clone(),
+                sphere.clone(),
+            ] {
+                assert!(MeshTree::direct_pair(probe, &other));
+                for reverse in [false, true] {
+                    let mut bodies = [mesh.clone(), probe.clone(), other.clone()];
+                    bodies[1].family = 1;
+                    bodies[1].mask = 1;
+                    bodies[2].family = 15;
+                    bodies[2].mask = 1 | (1 << 1);
+                    if reverse {
+                        bodies.swap(1, 2);
+                    }
+                    let mut order = Vec::new();
+                    let mut tree = None;
+                    for (mask1, mask2, expected) in
+                        [(1, 3, false), (0x8001, 3, true), (0x8001, 1, false)]
+                    {
+                        bodies[if reverse { 2 } else { 1 }].mask = mask1;
+                        bodies[if reverse { 1 } else { 2 }].mask = mask2;
+                        assert!(MeshTree::supports(&bodies));
+                        let mut updated = Vec::new();
+                        tree = Some(
+                            MeshTree::advance(
+                                tree.as_ref(),
+                                &bodies,
+                                &order,
+                                &mut updated,
+                                &mut Vec::new(),
+                            )
+                            .unwrap(),
+                        );
+                        order = updated;
+                        assert_eq!(order.contains(&(2, 1)), expected);
+                    }
+                }
             }
         }
     }

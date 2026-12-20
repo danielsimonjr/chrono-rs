@@ -729,7 +729,7 @@ against C++ and compares the uninterrupted and restored checkpoints
 byte for byte.
 
 The tree supports [boxes and cylinders](#a-box-and-cylinder-sharing-one-mesh) and
-[filtered spheres and capsules](#moving-mesh-with-a-sphere-and-a-capsule).
+[spheres and capsules](#direct-contacts-with-spheres-and-capsules).
 Other mixed scenes use approximate global order. The 2²⁴
 work budget covers face counts, insertion descents and overlap traversal.
 The moving-body replays exercise up to three movers and up to four faces
@@ -1065,13 +1065,14 @@ bash src/tests/rust/mesh-capsule.sh build out/capsule dist-runtime
 
 ### Direct contacts with spheres and capsules
 
-In scalar BB scenes containing a mesh, the tree supports sphere–box,
-sphere–cylinder and capsule–cylinder contacts. The dispatcher keeps
-anchors in proxy order. The public contact lists the box or cylinder
-first. If both filters permit sphere–sphere, sphere–capsule,
-capsule–capsule or capsule–box contact, the scene uses approximate
-global order. Older readers can reject the new mixed proxy records.
+In scalar BB scenes with a mesh and two or more primitives, the tree
+supports every combination of sphere, capsule, box and cylinder.
+Bullet stores anchors in proxy order except for capsule–box, where
+Chrono always puts the capsule first. The public order is cylinder,
+box, capsule, sphere, with lower body ID first for ties. Older readers
+can reject the new mixed proxy records.
 
+The first fixture covers sphere–box, sphere–cylinder and capsule–cylinder.
 A distant four-face mesh selects the tree without touching either
 probe. The reference changes insertion order and envelopes, then
 prescribes 12 poses for each pair. The 144 calls include 30 empty
@@ -1080,12 +1081,23 @@ passes retain two points. Both native Rust and Wasm match ordered C++
 witnesses, normals and gaps within 1e−14. For coincident sphere and
 cylinder centers the choice of normal depends on the 256-face EPA limit.
 Bullet counts the new faces before releasing the faces they replace.
-The tests restore after each call. Free motion with simultaneous mesh
-and primitive contacts remains unverified for these pairs.
+The second fixture covers sphere–sphere, sphere–capsule, capsule–capsule
+and capsule–box. Sphere pairs clear old points on every call. Capsule
+pairs can retain contacts between calls, including at coincident centers.
+At a 1/32 m gap the sphere–capsule pair reports a retained contact, while
+two capsules exceed their combined reporting margin. The 256 calls
+include 84 empty passes and 222 contacts, 20 with positive gaps. Native
+Rust and Wasm match C++ contact order, witnesses, normals and gaps within
+1e−14. Both targets also produced byte-identical checkpoints for all 400
+calls across the two fixtures. These tests prescribe the motion. Free
+motion with simultaneous mesh and primitive contacts remains unverified
+for these pairs.
 
 ```sh
 bash src/tests/rust/mesh-direct-rounded.sh build out/direct-rounded
 cmp rust/tests/mesh-direct-rounded.csv out/direct-rounded/rounded.csv
+bash src/tests/rust/mesh-direct-special.sh build out/direct-special
+cmp rust/tests/mesh-direct-special.csv out/direct-special/special.csv
 cargo test --locked --test mesh_direct_rounded
 node rust/tests/mesh_direct_rounded.mjs dist-runtime/chrono_rs.wasm
 ```
