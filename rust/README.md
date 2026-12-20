@@ -2394,8 +2394,16 @@ For earlier contact detection use `Mesh::step_rigid_triangle_with_envelopes`
 or add `envelopes: [1 / 64, 1 / 128]` to the JavaScript options. These
 nonnegative distances in metres expand the rigid and deformable searches
 respectively. Both default to zero. A positive gap means the physical
-surfaces are still separated. The step uses zero restitution, with
-no additional body loads or links. WebAssembly accepts up to 8,333
+surfaces are still separated.
+
+Use `Mesh::step_rigid_triangle_impact` or set `restitution: 0.5` and
+`bounceThreshold: 1 / 256` in the JavaScript options to enable rebound.
+The coefficient ranges from 0 to 1 and defaults to 0. The threshold
+defaults to 0.1 m/s. Rebound requires a speed above the threshold and a
+signed gap smaller than the rebound speed times the step duration.
+The solver includes the body's rotation when evaluating point velocity.
+
+This step accepts no additional body loads or links. WebAssembly accepts up to 8,333
 deformable faces subject to the solver iteration limit.
 
 ### Tracking contact order across frames

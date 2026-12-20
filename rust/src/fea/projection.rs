@@ -182,15 +182,20 @@ impl Target for SweptEdgeContact {
     }
 }
 
+fn validate_impact(restitution: f64, bounce_threshold: f64) -> Result<(), Error> {
+    if !(0.0..=1.0).contains(&restitution) || !bounce_threshold.is_finite() || bounce_threshold < 0.
+    {
+        return Err(Error::InvalidProjection);
+    }
+    Ok(())
+}
+
 fn impact(
     query: impl FnOnce() -> Result<Option<Hit>, Error>,
     restitution: f64,
     bounce_threshold: f64,
 ) -> Result<Option<Hit>, Error> {
-    if !(0.0..=1.0).contains(&restitution) || !bounce_threshold.is_finite() || bounce_threshold < 0.
-    {
-        return Err(Error::InvalidProjection);
-    }
+    validate_impact(restitution, bounce_threshold)?;
     Ok(query()?.map(|mut hit| {
         hit.restitution = restitution;
         hit.bounce_threshold = bounce_threshold;
@@ -370,6 +375,7 @@ impl EdgePair {
 
 enum Participants {
     Rigid {
+        witnesses: [Vec3; 2],
         face: [(usize, f64); 3],
         arm: Vec3,
         rotation: crate::math::Quat,
@@ -846,6 +852,7 @@ impl Mesh {
                         face,
                         arm,
                         rotation,
+                        ..
                     } => {
                         for (id, weight) in face {
                             add(id, v * weight);
@@ -886,7 +893,17 @@ impl Mesh {
                 0.
             } else {
                 let relative = match surface.participants {
-                    Participants::Rigid { .. } => return Err(Error::InvalidProjection),
+                    Participants::Rigid {
+                        face,
+                        witnesses: [p, q],
+                        ..
+                    } => {
+                        let body = rigid.as_deref().ok_or(Error::InvalidProjection)?;
+                        let local = body.rotation.conjugate().rotate(p - body.position);
+                        let speed = body.velocity
+                            + body.rotation.rotate(body.angular_velocity.cross(local));
+                        face_speed(face.map(|(id, _)| &self.next[id]), q)? - speed
+                    }
                     Participants::Node(id) => self.next[id].velocity - surface.velocity,
                     Participants::Triangles {
                         nodes,

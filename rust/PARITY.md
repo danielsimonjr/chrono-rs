@@ -2926,8 +2926,16 @@ rigid moment arm and the deformable interpolation weights. Over 128 steps
 the C++ trace contains 258 contacts, including 197 with positive gaps.
 Both friction cases retain three witnesses on steps 33–43 with zero force.
 
-These comparisons exercise a single free rigid triangle with zero
-restitution. Compound rigid meshes and implicit
+The `OUT/mobile-bounce.csv` case in `rust/tests/fea-bullet-mobile-bounce.csv`
+adds restitution 0.5 and a minimum rebound speed of 1/256 m/s. Chrono
+computes the relative normal speed at the incoming witnesses using the
+predicted rigid pose, spin and mesh state. The impulse still uses the
+incoming moment arm and interpolation weights. Each friction case has
+129 contacts. The frictionless case has 54 loaded contacts and the
+frictional case has 59.
+
+These comparisons exercise a single free rigid triangle.
+Compound rigid meshes and implicit
 coupled dynamics remain unverified in this solver.
 
 ### Crossing a deforming seam
