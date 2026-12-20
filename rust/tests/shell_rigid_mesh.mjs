@@ -2,10 +2,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShellRigidMeshSystem } from "../web/chrono.mjs";
+import { pairedPanel, replay } from "./common/shell_primitive.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = 1 / 1024, d = 1 / 32, inertia = 0.025;
+// Bullet rounds each scalar witness independently to f32.
+const gapLimit = mode => mode === "scalar" ? 3e-9 : 1e-12;
 const base = [[-1, -1, 0], [1, -1, 0], [0, 1, 0]];
 const tip = [[0.125, 0.125, -0.25], [-0.125, 0.125, 0.25], [0.125, -0.125, 0.25]];
 const options = {
@@ -53,9 +56,10 @@ function snapshot({ shell, world }, count = 3) {
     return { time: shell.time, nodes, rigid: world.checkpoint() };
 }
 
-{
+for (const mode of ["auto", "scalar"]) {
     const system = await scene();
     const { shell, world } = system;
+    world.setMeshContactMode(mode);
     const csv = await readFile(new URL("./shell-rigid-mesh.csv", import.meta.url), "utf8");
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
@@ -75,7 +79,7 @@ function snapshot({ shell, world }, count = 3) {
             assert.equal(hit.effectiveRadius, 0.1);
             assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12);
             const gap = normal.reduce((s, n, i) => s + n * (pointB[i] - pointA[i]), 0);
-            assert.ok(depth < 0 && Math.abs(depth - gap) < 1e-12);
+            assert.ok(depth < 0 && Math.abs(depth - gap) < gapLimit(mode));
             const arm = pointB.map((v, i) => v - before.position[i]);
             hit.force.forEach((f, i) => {
                 const j = (i + 1) % 3, k = (i + 2) % 3;
@@ -100,7 +104,8 @@ function snapshot({ shell, world }, count = 3) {
         near(body.velocity, before.velocity.map((v, i) => v + dt * force[i]));
         near(body.angularVelocity, before.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
         let column = 2;
-        function compare(vector, tolerance) {
+        function compare(vector, geometricTolerance) {
+            const tolerance = mode === "scalar" ? 1e-11 : geometricTolerance;
             for (const value of vector) {
                 assert.ok(Math.abs(value - row[column]) <= tolerance,
                     `step ${step}, column ${column}, ${value} vs ${row[column]}`);
@@ -198,4 +203,44 @@ for (const enabled of [false, true]) {
     assert.throws(() => system.contacts(dt, options), RangeError);
     assert.throws(() => system.step(dt, options), RangeError);
     assert.deepEqual(snapshot(system), advanced);
+}
+
+// Two tips of one rigid body load opposite sides of a shell seam. Reordering
+// the rigid faces must change only the second index in each reported pair.
+async function replaySeam(mode, reverse) {
+    const first = tip.map(([x, y, z]) => [x + 0.125, y - 0.375, z]);
+    const vertices = [...first, ...first.map(([x, y, z]) => [-x, -y, z])];
+    const triangles = [[0, 1, 2], [3, 4, 5]];
+    if (reverse) triangles.reverse();
+    const tips = {
+        create(world) {
+            world.setMeshContactMode(mode);
+            return world.addBody({ mass: 1, position: [0, 0, 0.25 + d],
+                mesh: { vertices, triangles, sweepRadius: d } });
+        },
+        contacts(group, ...args) {
+            return group.rigidMeshContacts(...args).map(hit => {
+                const [face, rigid] = hit.faces;
+                assert.equal(rigid, reverse ? 1 - face : face);
+                if (group.world.time === 0) {
+                    const x = face === 0 ? 0.25 : -0.25;
+                    near(hit.pointA, [x, -x, d]);
+                    near(hit.pointB, [x, -x, 0]);
+                    near(hit.force, [-1.125, 0, 4.125]);
+                }
+                return { ...hit, face };
+            });
+        },
+    };
+    await replay(tips, new URL("./shell-mesh-seam.csv", import.meta.url), [[115, 101]], 232, {
+        pairedPanel, gapTolerance: gapLimit(mode),
+        // The geometric mesh path uses f64 witnesses, while Bullet rounds to f32.
+        tolerance: mode === "scalar" ? 1e-11 :
+            { state: 1e-8, velocity: 1e-7, spin: 3e-7, force: 1e-5, witness: 1e-7 },
+    });
+}
+
+for (const mode of ["auto", "scalar"]) {
+    await replaySeam(mode, false);
+    await replaySeam(mode, true);
 }

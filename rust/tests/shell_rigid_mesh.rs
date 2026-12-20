@@ -1,9 +1,9 @@
-//! A swept rigid triangle slides and rotates against a deformable BST shell.
+//! Swept rigid triangles sliding and rotating against deformable BST shells.
 use chrono_rs::{
     geometry::CollisionMesh,
     math::Vec3,
-    physics::{Body, Smc, SmcMaterial, SmcModel, System},
-    shell::{Error, Mesh, SelfContact},
+    physics::{Body, MeshContactMode, Smc, SmcMaterial, SmcModel, System},
+    shell::{BendingModel, Error, Mesh, SelfContact, ShellContact},
     shell_material::Material,
     surface::TriangleMesh,
 };
@@ -18,7 +18,13 @@ fn panel(mesh: &mut Mesh, vertices: [Vec3; 3]) {
         .unwrap();
 }
 
-fn scene() -> (Mesh, System, SelfContact) {
+const TIP: [Vec3; 3] = [
+    Vec3::new(0.125, 0.125, -0.25),
+    Vec3::new(-0.125, 0.125, 0.25),
+    Vec3::new(0.125, -0.125, 0.25),
+];
+
+fn rigid_world(surface: TriangleMesh, center: Vec3) -> (System, SelfContact) {
     let settings = SelfContact {
         sweep_radius: D,
         friction: 0.5,
@@ -36,17 +42,9 @@ fn scene() -> (Mesh, System, SelfContact) {
         },
         ..SelfContact::default()
     };
-    let mut mesh = Mesh::default();
-    panel(&mut mesh, [-Vec3::X - Vec3::Y, Vec3::X - Vec3::Y, Vec3::Y]);
     let mut world = System::new(Vec3::ZERO);
     assert!(world.set_smc(Some(settings.smc)));
-    let vertices = vec![
-        Vec3::new(0.125, 0.125, -0.25),
-        Vec3::new(-0.125, 0.125, 0.25),
-        Vec3::new(0.125, -0.125, 0.25),
-    ];
-    let surface = TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap();
-    let mut body = Body::new(1., Vec3::new(-0.5, -0.375, 0.25 + D)).unwrap();
+    let mut body = Body::new(1., center).unwrap();
     body.mesh = Some(CollisionMesh::new(surface).unwrap());
     body.mesh_sweep_radius = D;
     body.inertia = Vec3::new(INERTIA, INERTIA, INERTIA);
@@ -54,6 +52,14 @@ fn scene() -> (Mesh, System, SelfContact) {
     body.material.friction = Some(settings.friction);
     body.smc_material = settings.coefficients;
     world.add_body(body);
+    (world, settings)
+}
+
+fn scene() -> (Mesh, System, SelfContact) {
+    let mut mesh = Mesh::default();
+    panel(&mut mesh, [-Vec3::X - Vec3::Y, Vec3::X - Vec3::Y, Vec3::Y]);
+    let surface = TriangleMesh::new(TIP.to_vec(), vec![[0, 1, 2]]).unwrap();
+    let (world, settings) = rigid_world(surface, Vec3::new(-0.5, -0.375, 0.25 + D));
     (mesh, world, settings)
 }
 
@@ -64,9 +70,42 @@ fn momentum(mesh: &Mesh) -> Vec3 {
     })
 }
 
+// Scalar mode mirrors Bullet's f32 rounding. In geometric mode the f64
+// witnesses change the lever arms and the differences accumulate in the spin.
+fn reference_tolerance(mode: MeshContactMode, geometric: f64) -> f64 {
+    if mode == MeshContactMode::Scalar {
+        1e-11
+    } else {
+        geometric
+    }
+}
+
+fn check_contact(mode: MeshContactMode, c: ShellContact) {
+    assert_eq!(c.effective_radius, 0.1);
+    assert!((c.normal.norm() - 1.).abs() < 1e-12);
+    // The scalar depth and the two world-space witnesses round independently.
+    let tolerance = if mode == MeshContactMode::Scalar {
+        3e-9
+    } else {
+        1e-12
+    };
+    let gap = (c.point_b - c.point_a).dot(c.normal);
+    assert!(c.depth < 0. && (gap - c.depth).abs() < tolerance);
+}
+
 #[test]
 fn sliding_tip_matches_chrono_and_transfers_linear_and_angular_impulses() {
+    replay_sliding_tip(MeshContactMode::Auto);
+}
+
+#[test]
+fn scalar_sliding_tip_matches_chrono() {
+    replay_sliding_tip(MeshContactMode::Scalar);
+}
+
+fn replay_sliding_tip(mode: MeshContactMode) {
     let (mut mesh, mut world, settings) = scene();
+    world.mesh_contact_mode = mode;
     let csv = include_str!("shell-rigid-mesh.csv");
     assert_eq!(csv.lines().count(), 256);
     let mut active = 0;
@@ -84,10 +123,7 @@ fn sliding_tip_matches_chrono_and_transfers_linear_and_angular_impulses() {
         for hit in &hits {
             let c = hit.contact;
             assert_eq!((hit.body, c.faces), (0, [0, 0]));
-            assert_eq!(c.effective_radius, 0.1);
-            assert!((c.normal.norm() - 1.).abs() < 1e-12);
-            let gap = (c.point_b - c.point_a).dot(c.normal);
-            assert!(c.depth < 0. && (gap - c.depth).abs() < 1e-12);
+            check_contact(mode, c);
             force += c.force;
             torque += (c.point_b - body.position).cross(c.force);
         }
@@ -114,7 +150,8 @@ fn sliding_tip_matches_chrono_and_transfers_linear_and_angular_impulses() {
         assert!(((body.angular_velocity - spin) * INERTIA - torque * DT).norm() < 1e-12);
 
         let mut column = 2;
-        let mut compare = |v: Vec3, tolerance| {
+        let mut compare = |v: Vec3, geometric| {
+            let tolerance = reference_tolerance(mode, geometric);
             for actual in [v.x, v.y, v.z] {
                 let expected = row[column];
                 assert!(
@@ -135,12 +172,15 @@ fn sliding_tip_matches_chrono_and_transfers_linear_and_angular_impulses() {
         let q = body.orientation;
         for (actual, expected) in [q.w, q.x, q.y, q.z].iter().zip(&row[29..33]) {
             assert!(
-                (actual - expected).abs() < 1e-8,
+                (actual - expected).abs() < reference_tolerance(mode, 1e-8),
                 "orientation at step {step}"
             );
         }
         for (actual, expected) in [force.x, force.y, force.z].iter().zip(&row[33..]) {
-            assert!((actual - expected).abs() < 1e-5, "force at step {step}");
+            assert!(
+                (actual - expected).abs() < reference_tolerance(mode, 1e-5),
+                "force at step {step}"
+            );
         }
     }
     assert_eq!(active, 130);
@@ -272,4 +312,140 @@ fn disconnected_faces_keep_local_ids_after_rigid_transform() {
         2
     );
     assert!((momentum(&shell) + Vec3::Z * (8. * DT)).norm() < 1e-12);
+}
+
+#[test]
+fn both_rigid_tips_load_the_bending_panel_independently_of_face_order() {
+    check_face_order(MeshContactMode::Auto);
+}
+
+#[test]
+fn scalar_two_tips_match_chrono_in_both_face_orders() {
+    check_face_order(MeshContactMode::Scalar);
+}
+
+fn check_face_order(mode: MeshContactMode) {
+    let original = replay_two_tips(mode, false);
+    let reversed = replay_two_tips(mode, true);
+    assert_eq!(original, reversed);
+}
+
+fn replay_two_tips(mode: MeshContactMode, reverse: bool) -> Vec<[Vec3; 2]> {
+    let mut mesh = Mesh::default();
+    mesh.set_bending_model(BendingModel::Chrono);
+    let [a, b, c, d] = [
+        -Vec3::X - Vec3::Y,
+        Vec3::X - Vec3::Y,
+        Vec3::X + Vec3::Y,
+        Vec3::Y - Vec3::X,
+    ]
+    .map(|p| mesh.add_node(p, false).unwrap());
+    for face in [[a, b, c], [a, c, d]] {
+        mesh.add_triangle(face, Material::isotropic(1000., 0.).unwrap(), 60., 0.1)
+            .unwrap();
+    }
+    let first = TIP.map(|p| p + Vec3::new(0.125, -0.375, 0.));
+    let second = first.map(|p| Vec3::new(-p.x, -p.y, p.z));
+    let mut faces = vec![[0, 1, 2], [3, 4, 5]];
+    if reverse {
+        faces.reverse();
+    }
+    let surface = TriangleMesh::new([first, second].concat(), faces).unwrap();
+    let (mut world, settings) = rigid_world(surface, Vec3::Z * (0.25 + D));
+    world.mesh_contact_mode = mode;
+    // Reconstruct the rigid vertex in f64 even when Bullet transforms it in f32.
+    let tip_tolerance = if mode == MeshContactMode::Scalar {
+        1e-7
+    } else {
+        1e-12
+    };
+    let initial_momentum = world.body(0).unwrap().velocity;
+    let mut loads = Vec::new();
+    let csv = include_str!("shell-mesh-seam.csv");
+    assert_eq!(csv.lines().count(), 256);
+    for (step, line) in csv.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        assert_eq!(row.len(), 52);
+        assert_eq!(row[0], step as f64);
+        let hits = mesh.rigid_mesh_contacts(&world, DT, settings).unwrap();
+        assert_eq!(hits.len() as f64, row[1], "step {step}");
+        let body = world.body(0).unwrap();
+        let (v, w) = (body.velocity, body.angular_velocity);
+        let p = momentum(&mesh);
+        let mut mask = 0u8;
+        let mut force = [Vec3::ZERO; 2];
+        let mut point = [Vec3::ZERO; 2];
+        let mut torque = Vec3::ZERO;
+        for hit in &hits {
+            let c = hit.contact;
+            let [face, rigid] = c.faces;
+            assert_eq!(hit.body, 0);
+            assert!(face < 2);
+            assert_eq!(rigid, if reverse { 1 - face } else { face });
+            assert_eq!(mask & (1 << face), 0);
+            mask |= 1 << face;
+            check_contact(mode, c);
+            let tip = body.position + body.orientation.rotate([first[0], second[0]][face]);
+            assert!((tip - c.normal * D - c.point_b).norm() < tip_tolerance);
+            assert_eq!(c.force == Vec3::ZERO, step >= [115, 101][face]);
+            if step == 0 {
+                assert_eq!(c.force, Vec3::new(-1.125, 0., 4.125));
+            }
+            force[face] = c.force;
+            point[face] = c.point_b;
+            torque += (c.point_b - body.position).cross(c.force);
+        }
+        // Each pair keeps a zero-force witness for eight steps after unloading.
+        assert_eq!(
+            mask,
+            match step {
+                0..=108 => 3,
+                109..=122 => 1,
+                _ => 0,
+            }
+        );
+        assert_eq!(f64::from(mask), row[39]);
+        loads.push(force);
+        let count = mesh
+            .step_with_rigid_meshes(&mut world, DT, settings, false)
+            .unwrap();
+        assert_eq!(count, hits.len());
+        assert_eq!(world.time(), mesh.time());
+        let body = world.body(0).unwrap();
+        let impulse = DT * (force[0] + force[1]);
+        let shell_momentum = momentum(&mesh);
+        assert!((shell_momentum - p + impulse).norm() < 1e-12);
+        assert!((body.velocity - v - impulse).norm() < 1e-12);
+        assert!((shell_momentum + body.velocity - initial_momentum).norm() < 1e-12);
+        assert!((INERTIA * (body.angular_velocity - w) - DT * torque).norm() < 1e-12);
+        let check = |column: usize, value: f64, tolerance: f64| {
+            let expected = row[column];
+            assert!(
+                (value - expected).abs() < reference_tolerance(mode, tolerance),
+                "step {step} field {column}, {value} vs {expected}"
+            );
+        };
+        let vector = |column, value: Vec3, tolerance| {
+            for (i, x) in [value.x, value.y, value.z].into_iter().enumerate() {
+                check(column + i, x, tolerance);
+            }
+        };
+        for i in 0..4 {
+            let node = mesh.node(i).unwrap();
+            vector(2 + i * 6, node.position, 1e-8);
+            vector(5 + i * 6, node.velocity, 1e-7);
+        }
+        vector(26, body.position, 1e-8);
+        vector(29, body.velocity, 1e-7);
+        vector(32, body.angular_velocity, 3e-7);
+        let q = body.orientation;
+        for (i, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
+            check(35 + i, x, 1e-8);
+        }
+        for i in 0..2 {
+            vector(40 + i * 6, force[i], 1e-5);
+            vector(43 + i * 6, point[i], 1e-7);
+        }
+    }
+    loads
 }
