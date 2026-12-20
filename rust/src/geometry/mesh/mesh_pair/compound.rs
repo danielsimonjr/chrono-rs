@@ -66,6 +66,31 @@ fn build(mesh: &CollisionMesh, ma: [f32; 2], remaining: &mut usize) -> Option<Ve
     Some(tree)
 }
 
+// Each deformable face is a separate Bullet proxy. collideTV visits
+// child 1 first. Inserting a leaf splits an existing leaf without changing
+// the relative traversal order of any previously inserted faces.
+pub(super) fn proxy_ranks(
+    mesh: &CollisionMesh,
+    margins: [f32; 2],
+    remaining: &mut usize,
+) -> Option<Vec<usize>> {
+    let tree = build(mesh, margins, remaining)?;
+    let mut ranks = vec![0; mesh.faces().len()];
+    let mut stack = vec![0];
+    let mut next = 0;
+    while let Some(index) = stack.pop() {
+        charge(remaining, 1)?;
+        match tree[index].kind {
+            Kind::Branch(left) => stack.extend([left, left + 1]),
+            Kind::Face(id) => {
+                ranks[id] = next;
+                next += 1;
+            }
+        }
+    }
+    Some(ranks)
+}
+
 // MycollideTT compares each node pair in A's frame before dispatching
 // child pairs in world space. Recompute the tight world bounds from the
 // triangle vertices, not the rotated local boxes used for traversal.
@@ -248,6 +273,23 @@ mod tests {
         let mut budget = 1;
         assert!(insert(&mut tree, leaf, &mut budget).is_none());
         assert_eq!(budget, 0);
+    }
+
+    #[test]
+    fn proxy_order_follows_branch_proximity_and_newer_child_first() {
+        // Face 2 splits the branch at face 0. A simple reverse ordering
+        // would incorrectly place it before face 1.
+        let vertices = [0., 10., 2.]
+            .into_iter()
+            .flat_map(|x| {
+                let p = Vec3::X * x;
+                [p, p + Vec3::X, p + Vec3::Y]
+            })
+            .collect();
+        let mesh =
+            CollisionMesh::from_nodes(vertices, vec![[0, 1, 2], [3, 4, 5], [6, 7, 8]]).unwrap();
+        assert_eq!(proxy_ranks(&mesh, [0., 0.125], &mut 32).unwrap(), [2, 0, 1]);
+        assert!(proxy_ranks(&mesh, [0., 0.125], &mut 1).is_none());
     }
 
     #[test]

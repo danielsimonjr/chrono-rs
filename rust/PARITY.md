@@ -2827,8 +2827,27 @@ ChContactTriangleXYZ interpolates speed at each incoming witness using
 the predicted node positions and velocities. The impulse calculation
 keeps the original barycentric weights. Native tests cover strict speed
 and gap thresholds and rollback when a predicted triangle collapses.
-More general pair ordering on large meshes and implicit coupled dynamics
-remain unverified here.
+
+### Contact order between two deforming patches
+
+The same generator writes `OUT/patches.csv` for
+`rust/tests/fea-bullet-patches.csv`. Each surface has two triangles.
+An eighth bar supports the fourth upper corner. Each row has 52 fields
+through the contact count, then both face indices and 13 force and
+geometry fields per contact.
+
+Bullet inserts one collision proxy per face. Each new proxy visits
+earlier proxies in bounding tree order, newer child first. The Rust
+query follows that order and preserves the contact slots within each
+pair. At step 2, the (upper, lower) pairs are (0, 0), (1, 1), (0, 1)
+and (0, 1). Grouping by upper face changes the reactions during the
+four solver iterations and alters later contact timing.
+
+The two friction settings yield 250 contacts, 242 carrying load.
+This verifies a fresh binding order on these patches. The stateless
+query does not retain Bullet's pair cache across frames. Ordering after
+proxy removal or reinsertion on large moving meshes and implicit
+coupled dynamics remain unverified.
 
 ### Crossing a deforming seam
 

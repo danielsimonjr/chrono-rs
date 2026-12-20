@@ -211,7 +211,6 @@ impl Mesh {
         // ChCollisionModel stores envelopes as floats. Bullet expands the
         // sweeps before narrowing and refreshing each pair of witnesses.
         let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
-        let offsets = [radii[0] + ea, radii[1] + eb];
         let mut used = BTreeSet::new();
         let a = surface(self, first, &mut used)?;
         let b = other
@@ -222,7 +221,7 @@ impl Mesh {
             return Ok(Vec::new());
         }
         let hits = a
-            .indexed_xyz_contacts(b.as_ref(), offsets, radii)
+            .indexed_xyz_contacts(b.as_ref(), [ea, eb], radii)
             .ok_or(Error::InvalidProjection)?;
         let mut result = Vec::with_capacity(hits.len());
         for ([i, j], hit) in hits {
