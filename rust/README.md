@@ -2261,7 +2261,8 @@ The Rust equivalents are `Mesh::bullet_surface_contacts` and
 `Mesh::step_projected_mesh_contacts`. The Rust implementation uses
 Bullet's scalar precision for contact geometry and requires no Bullet
 library. With zero envelope, exact tangency produces no contact.
-At least one sweep radius must be positive.
+A penetrating contact can round to zero distance and still carry load.
+Keep these records when stepping. At least one sweep radius must be positive.
 
 Each record contains two node triples (`first`, `second`), swept world
 points (`pointA`, `pointB`), a unit `normal` directed from first to second,
@@ -2269,6 +2270,21 @@ signed `distance` and `friction`. The solver projects each point onto its
 own triangle and distributes the impulse using all six barycentric weights.
 Link reactions come first, followed by the force on each second triangle.
 Restitution is zero.
+
+For self-contact, pass one list of faces and a common positive sweep
+radius to `Mesh::bullet_self_contacts` or its JavaScript equivalent.
+
+```js
+const selfHits = mesh.bulletSelfContacts([...upper, ...lower], 1 / 16, 0.5);
+mesh.stepProjectedMeshContacts(1 / 128, [], selfHits);
+```
+
+Each unordered pair is considered once, with the earlier face first.
+Faces sharing even one node ID are excluded. Distinct nodes at the same
+position remain separate. Pass the entire contact list to the solver in
+the returned order so that contacts sharing nodes interact in each
+solver iteration. WebAssembly accepts up to 1,155 faces for self-contact
+and 33,333 returned contacts.
 
 ### Solids, heat transfer and beams
 

@@ -701,8 +701,44 @@ impl CollisionMesh {
         scalar: bool,
         remaining: &mut usize,
     ) -> Option<Vec<([usize; 2], Contact)>> {
+        self.indexed_with_margin(
+            other,
+            rigid_frame,
+            [radius, other_radius],
+            scalar.then_some(0.),
+            remaining,
+        )
+    }
+
+    /// XYZ contacts use a positive safe margin. A strictly penetrating
+    /// candidate can refresh to coincident scalar witnesses and still
+    /// support a load. Shell queries retain their strict zero margin.
+    pub(crate) fn indexed_xyz_contacts(
+        &self,
+        other: Option<&Self>,
+        radii: [f64; 2],
+    ) -> Option<Vec<([usize; 2], Contact)>> {
+        let mut remaining = 1 << 24;
+        self.indexed_with_margin(
+            other,
+            None,
+            radii,
+            // InjectTriangleProxy stores each sweep as a float safe margin.
+            Some(f64::from(radii[0] as f32) + f64::from(radii[1] as f32)),
+            &mut remaining,
+        )
+    }
+
+    fn indexed_with_margin(
+        &self,
+        other: Option<&Self>,
+        rigid_frame: Option<Frame>,
+        [radius, other_radius]: [f64; 2],
+        scalar_margin: Option<f64>,
+        remaining: &mut usize,
+    ) -> Option<Vec<([usize; 2], Contact)>> {
         let other_frame = rigid_frame.unwrap_or(Frame::IDENTITY);
-        let reverse = scalar && rigid_frame.is_some();
+        let reverse = scalar_margin.is_some() && rigid_frame.is_some();
         let reach = radius + other_radius;
         if radius < 0. || other_radius < 0. || !reach.is_finite() {
             return None;
@@ -712,7 +748,7 @@ impl CollisionMesh {
         }
         let mut prepare_world = |mesh: &Self, frame: Frame| {
             charge(remaining, mesh.vertices().len() + mesh.faces().len())?;
-            if scalar {
+            if scalar_margin.is_some() {
                 world_faces(mesh, frame)
             } else if frame == Frame::IDENTITY {
                 prepare(mesh, mesh.vertices())
@@ -737,11 +773,11 @@ impl CollisionMesh {
         } else {
             Contacts::new(radius, other_radius)
         };
-        if scalar {
+        if let Some(margin) = scalar_margin {
             pair.scalar = Some(ScalarPair::new(
                 [other_frame, Frame::IDENTITY],
                 radius.min(other_radius),
-                0.,
+                margin,
             )?);
         }
         let mut hits = Vec::new();
@@ -761,9 +797,7 @@ impl CollisionMesh {
             } else {
                 pair.process(&first[i], &second[j], Frame::IDENTITY, budget, &mut local)?;
             }
-            if scalar {
-                local.retain(|hit| hit.depth < 0.);
-            }
+
             if hits.len() + local.len() > Self::MAX_ELEMENTS {
                 *budget = 0;
                 return None;

@@ -2753,9 +2753,31 @@ The Rust query takes the upper triangle first, so both signs reverse.
 Projection retains negative shape weights when a swept point projects
 outside its triangle.
 
-This checks one crossing pair with equal radii, zero envelope and zero
-restitution. Multiple simultaneous manifolds, nonzero envelopes and
-implicit coupled dynamics remain unverified here.
+The generator also groups the two faces into a single self-colliding
+surface and checks that the crossing trace is byte-identical. Both
+replays compare the self-contact query to the two-surface query.
+Separate topology tests cover shared IDs and coincident nodes.
+
+### Multiple contacts on one deforming triangle pair
+
+The same generator writes `OUT/manifold.csv` for
+`rust/tests/fea-manifold.csv`. The first 40 columns include the
+contact count. Each contact adds 13 columns in Bullet report order.
+Three upper vertices press against one larger lower triangle, with
+sweep radii 1/32 and 3/32 respectively. The 128 steps produce 91
+frictionless contacts and 96 contacts with friction. Of these 187
+contacts, 181 carry load.
+
+The collision candidate must penetrate before scalar rounding.
+At friction 0.5, the third contact on steps 16, 18, 20, 22 and 25
+refreshes to a zero gap and still carries load. Chrono's
+`InjectTriangleProxy` sets each safe margin to the triangle sweep.
+The Rust XYZ query applies the combined margin during reporting.
+Dropping these contacts changes subsequent motion.
+
+Both fixtures use zero envelope and zero restitution. Multiple
+simultaneous triangle pairs, nonzero envelopes and implicit coupled
+dynamics remain unverified here.
 
 ### Crossing a deforming seam
 
