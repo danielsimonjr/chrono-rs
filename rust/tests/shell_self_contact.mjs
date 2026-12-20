@@ -113,6 +113,9 @@ function momentum(m) {
         assert.deepEqual(hit.faces, [0, 1]);
         near(hit.pointA, [x, y, d]);
         near(hit.pointB, [x, y, 0]);
+        near(hit.normal, [0, 0, 1]);
+        assert.equal(hit.depth, -d);
+        assert.equal(hit.effectiveRadius, 0.1);
         // Effective mass 1/2. Tangential force stays below the Coulomb cap.
         near(hit.force, [-(4096 * dt + 0.5) * 0.25, 0, 128 * d + 0.125]);
     }
@@ -123,6 +126,19 @@ function momentum(m) {
     ]));
     assert.equal(shell.stepWithSelfContact(dt, damped), 3);
     same(shell, manual);
+}
+
+{
+    const shell = await panels();
+    const smc = { ...settings.smc, model: "hertz" };
+    const hits = shell.selfContacts(dt, { ...settings, smc });
+    assert.equal(hits.length, 1);
+    const [hit] = hits;
+    assert.equal(hit.effectiveRadius, 0.1);
+    assert.ok(hit.force[2] > 0);
+    // With explicit Hertz coefficients the force scales linearly with radius.
+    const adjusted = shell.selfContacts(dt, { ...settings, smc: { ...smc, effectiveRadius: 0.2 } });
+    assert.deepEqual(adjusted, [{ ...hit, force: hit.force.map(v => 2 * v) }]);
 }
 
 for (const adjacent of [true, false]) {
@@ -220,6 +236,12 @@ for (const [suffix, shell, options, positionTolerance] of [
     let active = 0;
     for (let i = 0; i < 256; i++) {
         const hits = shell.selfContacts(dt, options);
+        for (const { pointA, pointB, normal, depth, effectiveRadius } of hits) {
+            const projected = normal.reduce((sum, n, j) => sum + n * (pointB[j] - pointA[j]), 0);
+            assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12, `step ${i}`);
+            assert.ok(depth < 0 && Math.abs(projected - depth) < 1e-12, `step ${i}`);
+            assert.equal(effectiveRadius, 0.1);
+        }
         const count = shell.stepWithSelfContact(dt, options);
         assert.equal(hits.length, count);
         if (count) active++;

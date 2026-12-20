@@ -317,7 +317,12 @@ fn group_report_matches_chrono_contact_callback() {
                 assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), index);
             }
             let c = hit.contact;
-            for (v, tolerance) in [(c.point_a, 5e-8), (c.point_b, 5e-8), (c.force, 2e-6)] {
+            for (v, tolerance) in [
+                (c.point_a, 5e-8),
+                (c.point_b, 5e-8),
+                (c.force, 2e-6),
+                (c.normal, 1e-7),
+            ] {
                 for actual in [v.x, v.y, v.z] {
                     let expected = fields.next().unwrap().parse::<f64>().unwrap();
                     assert!(
@@ -326,6 +331,13 @@ fn group_report_matches_chrono_contact_callback() {
                     );
                 }
             }
+            let depth = fields.next().unwrap().parse::<f64>().unwrap();
+            assert!(c.depth < 0. && (c.depth - depth).abs() <= 5e-8);
+            assert_eq!(
+                c.effective_radius,
+                fields.next().unwrap().parse::<f64>().unwrap()
+            );
+            assert!((c.normal.norm() - 1.).abs() < 1e-12);
             assert!(fields.next().is_none());
         }
         Mesh::step_group(&mut meshes, DT, &surfaces, &[false; 3]).unwrap();

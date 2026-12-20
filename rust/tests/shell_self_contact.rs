@@ -187,6 +187,9 @@ fn queried_witnesses_and_damped_forces_reproduce_the_first_step() {
         let hit = hits.iter().find(|hit| hit.point_a == p).unwrap();
         assert_eq!(hit.faces, [0, 1]);
         assert_eq!(hit.point_b, p - Vec3::Z * D);
+        assert_eq!(hit.normal, Vec3::Z);
+        assert_eq!(hit.depth, -D);
+        assert_eq!(hit.effective_radius, 0.1);
         // Effective mass 1/2 gives Fn = 128 D + 2/2 * 0.125 and
         // Ft = -(4096 DT + 1/2) * 0.25, below the Coulomb cap.
         assert_eq!(hit.force, Vec3::new(-1.125, 0., 4.125));
@@ -200,6 +203,27 @@ fn queried_witnesses_and_damped_forces_reproduce_the_first_step() {
     manual.step_with_contacts(DT, &loads).unwrap();
     assert_eq!(mesh.step_with_self_contact(DT, damped_hooke()).unwrap(), 3);
     same(&mesh, &manual);
+}
+
+#[test]
+fn hertz_radius_override_changes_only_the_force() {
+    let mesh = panels(false);
+    let mut settings = hooke();
+    settings.smc.model = SmcModel::Hertz;
+    let hits = mesh.self_contacts(DT, settings).unwrap();
+    assert_eq!(hits.len(), 1);
+    let hit = hits[0];
+    assert_eq!(hit.effective_radius, 0.1);
+    assert!(hit.force.z > 0.);
+    // With explicit Hertz coefficients the force scales linearly with radius.
+    settings.smc.effective_radius = Some(0.2);
+    assert_eq!(
+        mesh.self_contacts(DT, settings).unwrap(),
+        [ShellContact {
+            force: hit.force * 2.,
+            ..hit
+        }]
+    );
 }
 
 #[test]
@@ -371,6 +395,15 @@ fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
             let mut fields = row.split(',');
             assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), step);
             let hits = mesh.self_contacts(DT, settings).unwrap();
+            for hit in &hits {
+                let projected = (hit.point_b - hit.point_a).dot(hit.normal);
+                assert!((hit.normal.norm() - 1.).abs() < 1e-12, "step {step}");
+                assert!(
+                    hit.depth < 0. && (projected - hit.depth).abs() < 1e-12,
+                    "step {step}"
+                );
+                assert_eq!(hit.effective_radius, 0.1);
+            }
             let count = mesh.step_with_self_contact(DT, settings).unwrap();
             assert_eq!(hits.len(), count, "step {step}");
             assert_eq!(

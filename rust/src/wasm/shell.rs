@@ -449,6 +449,9 @@ pub extern "C" fn shell_group_evaluate(
                 data.extend(hit.meshes.map(|id| id as f64));
                 write_contact(data, &hit.contact);
             }
+            for hit in &hits {
+                data.extend(contact_geometry(&hit.contact));
+            }
             hits.len() as i32
         })
     })
@@ -461,6 +464,25 @@ fn pair_materials(smc: crate::physics::Smc) -> Option<(SelfContact, SelfContact)
         };
         Some((decode_surface(smc, a), decode_surface(smc, b)))
     })
+}
+
+// Keep the original packed contact records at the front of DATA for
+// older clients. A second block contains one geometry record per hit.
+const GEOMETRY_WIDTH: usize = 5;
+
+#[no_mangle]
+pub extern "C" fn shell_contact_geometry_width() -> usize {
+    GEOMETRY_WIDTH
+}
+
+fn contact_geometry(c: &ShellContact) -> [f64; GEOMETRY_WIDTH] {
+    [
+        c.normal.x,
+        c.normal.y,
+        c.normal.z,
+        c.depth,
+        c.effective_radius,
+    ]
 }
 
 fn write_contact(data: &mut Vec<f64>, c: &ShellContact) {
@@ -492,6 +514,9 @@ fn evaluate_contacts(
             data.clear();
             for c in &contacts {
                 write_contact(data, c);
+            }
+            for c in &contacts {
+                data.extend(contact_geometry(c));
             }
             contacts.len() as i32
         });

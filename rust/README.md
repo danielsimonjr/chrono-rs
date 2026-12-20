@@ -2677,7 +2677,12 @@ or `mesh.self_contacts(dt, settings)` in Rust. The query uses the proposed
 timestep for friction and leaves the shell unchanged. Each record contains
 `faces` in A, B order, world points `pointA` and `pointB` in metres
 (`point_a` and `point_b` in Rust), and the world `force` on B in newtons.
-A receives the opposite force. A pair can have multiple contact points,
+A receives the opposite force. The unit `normal` points from A toward B.
+The signed separation `depth` is negative for penetration, in metres.
+The geometric `effectiveRadius` (`effective_radius` in Rust) is in metres
+and is independent of any radius override used to evaluate the SMC law.
+Pair and group queries report these same fields.
+A pair can have multiple contact points,
 including points with zero force. Use the automatic step or replay the
 forces once through `stepWithContacts`.
 

@@ -100,10 +100,16 @@ fn unequal_sweeps_and_opposite_forces_at_three_vertices() {
         let hit = hits.iter().find(|h| h.point_a == point_a).unwrap();
         assert_eq!(hit.faces, [0, 0]);
         assert_eq!(hit.point_b, point_b);
+        assert_eq!(hit.normal, Vec3::Z);
+        assert_eq!(hit.depth, GAP - A - B);
+        assert_eq!(hit.effective_radius, 0.1);
         // Half a kilogram of effective contact mass on a 1/32 m overlap.
         assert_eq!(hit.force, Vec3::new(-1.125, 0., 4.125));
         let back = reversed.iter().find(|h| h.point_a == point_b).unwrap();
         assert_eq!(back.point_b, point_a);
+        assert_eq!(back.normal, -hit.normal);
+        assert_eq!(back.depth, hit.depth);
+        assert_eq!(back.effective_radius, hit.effective_radius);
         assert_eq!(back.force, -hit.force);
     }
 }
@@ -149,6 +155,15 @@ fn check_trajectory(rows: &str, other: Option<SelfContact>) {
             None => a.contacts_with(&b, DT, settings(A), B),
         }
         .unwrap();
+        for hit in &hits {
+            let projected = (hit.point_b - hit.point_a).dot(hit.normal);
+            assert!((hit.normal.norm() - 1.).abs() < 1e-12, "step {step}");
+            assert!(
+                hit.depth < 0. && (projected - hit.depth).abs() < 1e-12,
+                "step {step}"
+            );
+            assert_eq!(hit.effective_radius, 0.1);
+        }
         let impulse = hits.iter().fold(Vec3::ZERO, |f, h| f + h.force) * DT;
         let count = match other {
             Some(sb) => a.step_with_materials(&mut b, DT, settings(A), sb),

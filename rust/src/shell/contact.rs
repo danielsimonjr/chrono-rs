@@ -68,6 +68,12 @@ pub struct ShellContact {
     pub point_a: Vec3,
     /// Witness on B in metres.
     pub point_b: Vec3,
+    /// Unit normal from A toward B in world coordinates.
+    pub normal: Vec3,
+    /// Signed separation in metres. Negative values indicate penetration.
+    pub depth: f64,
+    /// Geometric effective radius in metres, before any SMC law override.
+    pub effective_radius: f64,
     /// Force on B in newtons. A receives its negative at point_a.
     pub force: Vec3,
 }
@@ -446,6 +452,9 @@ fn contact_force(
         faces,
         point_a: hit.point_a,
         point_b: hit.point_b,
+        normal: hit.normal,
+        depth: hit.depth,
+        effective_radius: hit.effective_radius,
         force,
     })
 }

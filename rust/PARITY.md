@@ -240,10 +240,13 @@ check momentum conservation and rollback on a massless node in the
 final mesh. The implementation allows 256 shells. The C++ trajectory
 comparison covers three.
 
-The C++ group probe at `411bc21` also calls `ReportAllContacts`.
+The C++ group probe at `fee65bb` also calls `ReportAllContacts`.
 It writes one row per contact with the zero-based step, ordered mesh
-IDs, both world witness points and the world force on the higher
-numbered mesh. The 126 records compare against pre-step Rust and Wasm
+IDs, both world witness points, the world force on the higher
+numbered mesh, the A-to-B normal, signed separation and effective
+radius. Tests require unit normals, component errors within 1e−7 for
+the normals, signed distance errors within 5e−8 m and exact agreement
+on the 0.1 m geometric radius. The 126 records compare against pre-step Rust and Wasm
 queries with component tolerances of 5e−8 m and 2e−6 N. The simulation
 tests check the impulse on each mesh independently for both mesh orders
 and with a one-sided collision mask.

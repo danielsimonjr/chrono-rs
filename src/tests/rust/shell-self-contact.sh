@@ -36,11 +36,13 @@ using namespace chrono::fea;
 
 // --group also records one row for each contact in forces.csv. The SMC
 // reaction in the contact frame acts on B. Emit the world force on the
-// higher numbered mesh, swapping witnesses when reversing the pair.
+// higher numbered mesh. Swap witnesses and flip the A-to-B normal when
+// reversing a pair. Distance is signed and negative on penetration.
 struct Report : ChContactContainer::ReportContactCallback {
     struct Hit {
         int i, j;
-        ChVector3d a, b, force;
+        ChVector3d a, b, force, normal;
+        double distance, radius;
     };
     std::vector<ChMesh*> meshes;
     std::vector<Hit> hits;
@@ -53,13 +55,15 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
-                         double, double, const ChVector3d& force, const ChVector3d&,
+                         double distance, double radius, const ChVector3d& force, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int) override {
         int i = index(first), j = index(second);
         ChVector3d f = plane * force;
         if (i == j)
             throw std::runtime_error("Unexpected self-contact on a single triangle");
-        hits.push_back(i < j ? Hit{i, j, a, b, f} : Hit{j, i, b, a, -f});
+        const auto normal = plane.GetAxisX();
+        hits.push_back(i < j ? Hit{i, j, a, b, f, normal, distance, radius}
+                             : Hit{j, i, b, a, -f, -normal, distance, radius});
         return true;
     }
 
@@ -69,9 +73,9 @@ struct Report : ChContactContainer::ReportContactCallback {
         });
         for (const auto& h : hits) {
             out << step << ',' << h.i << ',' << h.j;
-            for (const auto& v : {h.a, h.b, h.force})
+            for (const auto& v : {h.a, h.b, h.force, h.normal})
                 out << ',' << v.x() << ',' << v.y() << ',' << v.z();
-            out << '\n';
+            out << ',' << h.distance << ',' << h.radius << '\n';
         }
         hits.clear();
     }
