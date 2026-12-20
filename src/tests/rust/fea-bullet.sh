@@ -5,6 +5,8 @@
 # signed gap, lower-to-upper normal, lower witness, upper witness (zeros on miss).
 # OUT/manifold.csv keeps the same first 40 fields, then one 13-field
 # force/gap/normal/witness group per reported contact, in solver order.
+# OUT/seam.csv has seven free nodes (46 initial fields), then each group
+# starts with the lower face index (0=345, 1=465) before its 13 hit fields.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -39,23 +41,25 @@ using namespace chrono;
 using namespace chrono::fea;
 
 constexpr double dt = 1./128.;
-using Nodes = std::array<std::shared_ptr<ChNodeFEAxyz>, 12>;
+constexpr int faces[3][3] = {{0,1,2}, {3,4,5}, {4,6,5}};
 
 struct Hit {
+    int face;
     ChVector3d force = VNULL, normal = VNULL, low = VNULL, high = VNULL;
     double gap = 0.;
     double fn = 0., ft = 0.;
 };
 
 struct Report : ChContactContainer::ReportContactCallback {
-    ChContactTriangleXYZ *upper, *lower;
+    ChContactTriangleXYZ *upper, *lower[2];
     std::vector<Hit> hits;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int offset) override {
-        if (first != upper || second != lower || offset != 3 * static_cast<int>(hits.size()))
+        if (first != upper || (second != lower[0] && second != lower[1]) || offset != 3 * static_cast<int>(hits.size()))
             throw std::runtime_error("Unexpected triangle contact or solver order");
         Hit hit;
+        hit.face = second == lower[0] ? 0 : 1;
         hit.fn = reaction.x();
         hit.ft = std::hypot(reaction.y(), reaction.z());
         hit.gap = distance;
@@ -74,7 +78,9 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu, bool manifold, bool self) {
+void run(double mu, const std::string& mode) {
+    const bool seam = mode == "--seam";
+    const bool manifold = mode == "--manifold" || seam;
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -96,21 +102,24 @@ void run(double mu, bool manifold, bool self) {
                                   {0., -.625, 0.}, {0., .375, 0.}, {-.5, 0., -.5}};
     const ChVector3d nested[6] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
                                  {-1., -1., 0.}, {2., -1., 0.}, {-1., 2., 0.}};
-    const auto& initial = manifold ? nested : crossing;
-    Nodes nodes;
-    for (int i = 0; i < 12; ++i) {
-        auto position = initial[i % 6];
-        if (i >= 6)
-            position.z() += i < 9 ? 1. : -1.;
+    const ChVector3d split[7] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
+                                 {-1., -1., 0.}, {1.125, -1., 0.}, {-1., 1.125, 0.}, {1.125, 1.125, 0.}};
+    const auto* initial = seam ? split : (manifold ? nested : crossing);
+    const int n = seam ? 7 : 6;
+    std::vector<std::shared_ptr<ChNodeFEAxyz>> nodes(2*n);
+    for (int i = 0; i < 2*n; ++i) {
+        auto position = initial[i % n];
+        if (i >= n)
+            position.z() += i < n + 3 ? 1. : -1.;
         nodes[i] = std::make_shared<ChNodeFEAxyz>(position);
         nodes[i]->SetMass(0.);
-        nodes[i]->SetFixed(i >= 6);
+        nodes[i]->SetFixed(i >= n);
         mesh->AddNode(nodes[i]);
     }
-    std::array<std::shared_ptr<ChElementBar>, 6> bars;
-    for (int i = 0; i < 6; ++i) {
+    std::vector<std::shared_ptr<ChElementBar>> bars(n);
+    for (int i = 0; i < n; ++i) {
         auto bar = std::make_shared<ChElementBar>();
-        bar->SetNodes(nodes[i], nodes[i+6]);
+        bar->SetNodes(nodes[i], nodes[i+n]);
         bar->SetArea(.25);
         bar->SetDensity(16.);
         bar->SetYoungModulus(400.);
@@ -119,7 +128,7 @@ void run(double mu, bool manifold, bool self) {
         bars[i] = bar;
     }
     ChCollisionModel::SetDefaultSuggestedEnvelope(0.);
-    std::array<std::shared_ptr<ChContactTriangleXYZ>, 2> triangles;
+    std::array<std::shared_ptr<ChContactTriangleXYZ>, 3> triangles;
     auto attach = [&](int start, int count, double radius) {
         auto material = std::make_shared<ChContactMaterialNSC>();
         material->SetFriction(mu);
@@ -129,9 +138,9 @@ void run(double mu, bool manifold, bool self) {
         // with the live nodes. Only the bars contribute mass and stiffness.
         ChMesh boundary;
         for (int j = start; j < start + count; ++j) {
-            const int i = 3 * j;
+            const auto& f = faces[j];
             auto face = std::make_shared<ChElementShellBST>();
-            face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
+            face->SetNodes(nodes[f[0]], nodes[f[1]], nodes[f[2]], nullptr, nullptr, nullptr);
             boundary.AddElement(face);
         }
         skin->AddFacesFromBoundary(boundary, radius, true);
@@ -143,16 +152,16 @@ void run(double mu, bool manifold, bool self) {
             if (triangle->GetCollisionModel()->GetEnvelope() != 0.)
                 throw std::runtime_error("Unexpected envelope");
             for (int i = 0; i < 3; ++i)
-                if (triangle->GetNode(i) != nodes[3*j+i])
+                if (triangle->GetNode(i) != nodes[faces[j][i]])
                     throw std::runtime_error("Unexpected winding");
             triangles[j] = triangle;
         }
     };
-    if (self) {
+    if (mode == "--self") {
         attach(0, 2, 1./16.);
     } else {
         attach(0, 1, manifold ? 1./32. : 1./16.);
-        attach(1, 1, manifold ? 3./32. : 1./16.);
+        attach(1, seam ? 2 : 1, manifold ? 3./32. : 1./16.);
     }
     sys.Add(mesh);
 
@@ -160,18 +169,19 @@ void run(double mu, bool manifold, bool self) {
     for (int step = 1; step <= 64; ++step) {
         for (int i = 0; i < (manifold ? 3 : 1); ++i)
             nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., -8.) : ChVector3d(0., 0., 8.));
-        std::array<ChVector3d, 6> position, velocity, applied;
-        for (int i = 0; i < 6; ++i) {
+        std::vector<ChVector3d> position(n), velocity(n), applied(n);
+        for (int i = 0; i < n; ++i) {
             position[i] = nodes[i]->GetPos();
             velocity[i] = nodes[i]->GetPosDt();
-            const auto axis = (nodes[i+6]->GetPos() - nodes[i]->GetPos()).GetNormalized();
+            const auto axis = (nodes[i+n]->GetPos() - nodes[i]->GetPos()).GetNormalized();
             applied[i] = nodes[i]->GetForce() + axis * (step == 1 ? 0. : bars[i]->GetCurrentForce());
         }
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
         report->upper = triangles[0].get();
-        report->lower = triangles[1].get();
+        report->lower[0] = triangles[1].get();
+        report->lower[1] = triangles[2].get();
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
@@ -181,27 +191,28 @@ void run(double mu, bool manifold, bool self) {
         if ((!hits.empty()) != (step >= 2 && step <= 33) || hits.size() > (manifold ? 3 : 1) ||
             (manifold && step == 2 && hits.size() != 3))
             throw std::runtime_error("Unexpected contact timing or count");
-        std::array<ChVector3d, 6> loads{};
+        std::vector<ChVector3d> loads(n, VNULL);
         for (const auto& hit : hits) {
             if ((hit.fn > 0.) != (step <= 32))
                 throw std::runtime_error("Unexpected contact unloading");
             tangential |= hit.ft > 1e-8;
             if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
-            for (int j : {0, 3}) {
+            for (int j : {0, hit.face + 1}) {
+                const auto& f = faces[j];
                 double u, v;
                 bool inside;
                 ChVector3d projected;
-                utils::PointTrianglePlaneDistance(j ? hit.low : hit.high, position[j], position[j+1],
-                                                  position[j+2], u, v, inside, projected);
+                utils::PointTrianglePlaneDistance(j ? hit.low : hit.high, position[f[0]], position[f[1]],
+                                                  position[f[2]], u, v, inside, projected);
                 const double sign = j ? -1. : 1.;
-                loads[j] += sign * (1. - u - v) * hit.force;
-                loads[j+1] += sign * u * hit.force;
-                loads[j+2] += sign * v * hit.force;
+                loads[f[0]] += sign * (1. - u - v) * hit.force;
+                loads[f[1]] += sign * u * hit.force;
+                loads[f[2]] += sign * v * hit.force;
             }
         }
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < n; ++i) {
             // Each free node has mass 2. The lower triangle receives the opposite
             // contact force distributed by the incoming barycentric weights.
             const auto impulse = dt * (applied[i] + loads[i]);
@@ -214,6 +225,8 @@ void run(double mu, bool manifold, bool self) {
         if (!manifold && hits.empty())
             std::cout << ",0,0,0,0,0,0,0,0,0,0,0,0,0";
         for (const auto& hit : hits) {
+            if (seam)
+                std::cout << ',' << hit.face;
             std::cout << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
             for (const auto& v : {hit.normal, hit.low, hit.high})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
@@ -228,7 +241,7 @@ int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu, mode == "--manifold", mode == "--self");
+        run(mu, mode);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
@@ -236,5 +249,6 @@ CPP
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/bullet"
 "$out/bullet" > "$out/cpp.csv"
 "$out/bullet" --manifold > "$out/manifold.csv"
+"$out/bullet" --seam > "$out/seam.csv"
 # Grouping both crossing faces into one self-colliding surface must preserve the response.
 "$out/bullet" --self | cmp - "$out/cpp.csv"

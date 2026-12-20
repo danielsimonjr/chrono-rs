@@ -1,5 +1,5 @@
 //! Projected contacts between triangular bar meshes, compared with Bullet
-//! and ChSolverLumpedPSOR via src/tests/rust/fea-bullet.sh.
+//! and ChSolverLumpedPSOR via src/tests/rust/fea-bullet{,-seam}.sh.
 use chrono_rs::{
     fea::{Error, ExplicitMethod, Mesh, Projection, TriangleContact},
     math::Vec3,
@@ -9,7 +9,7 @@ use chrono_rs::{
 const DT: f64 = 1. / 128.;
 const RADII: [f64; 2] = [1. / 16.; 2];
 
-fn bars(points: [Vec3; 6], up: [bool; 6]) -> Mesh {
+fn bars<const N: usize>(points: [Vec3; N], up: [bool; N]) -> Mesh {
     let mut mesh = Mesh::new(Vec3::ZERO);
     for point in points {
         mesh.add_node(point, false).unwrap();
@@ -34,6 +34,36 @@ fn project(mesh: &mut Mesh, hits: &[TriangleContact]) -> Result<Vec<Vec3>, Error
     mesh.step_projected_mesh_contacts(DT, ExplicitMethod::SemiImplicit, &[], hits, settings)
 }
 
+enum Scene {
+    Crossing,
+    Manifold,
+    Seam,
+}
+
+impl Scene {
+    fn lower_faces_in_order(&self, step: usize, mu: f64) -> &'static [usize] {
+        if !(2..=33).contains(&step) {
+            return &[];
+        }
+        match self {
+            Self::Crossing => &[0],
+            Self::Manifold if mu == 0. && matches!(step, 14 | 24) => &[0],
+            Self::Manifold if mu == 0. && step == 25 => &[0, 0],
+            Self::Manifold => &[0, 0, 0],
+            Self::Seam if mu == 0. && matches!(step, 19 | 27) => &[1, 1],
+            Self::Seam => &[0, 1, 1],
+        }
+    }
+}
+
+// cbtPersistentManifold::refreshContactPoints computes the signed gap
+// in single precision, before Chrono widens and normalizes the normal.
+fn refreshed_gap(hit: &TriangleContact) -> f64 {
+    let component = |a: f64, b: f64, n: f64| (b as f32 - a as f32) * n as f32;
+    let (a, b, n) = (hit.point_a, hit.point_b, hit.normal);
+    f64::from(component(a.x, b.x, n.x) + component(a.y, b.y, n.y) + component(a.z, b.z, n.z))
+}
+
 #[test]
 fn scalar_bullet_matches_chrono_witnesses_reactions_and_six_node_motion() {
     let points = [
@@ -44,7 +74,7 @@ fn scalar_bullet_matches_chrono_witnesses_reactions_and_six_node_motion() {
         Vec3::new(0., 0.375, 0.),
         Vec3::new(-0.5, 0., -0.5),
     ];
-    replay(include_str!("fea-bullet.csv"), points, RADII, false);
+    replay(include_str!("fea-bullet.csv"), points, Scene::Crossing);
 }
 
 #[test]
@@ -57,21 +87,38 @@ fn three_vertex_manifold_matches_chrono_in_report_order() {
         Vec3::new(2., -1., 0.),
         Vec3::new(-1., 2., 0.),
     ];
-    replay(
-        include_str!("fea-manifold.csv"),
-        points,
-        [1. / 32., 3. / 32.],
-        true,
-    );
+    replay(include_str!("fea-manifold.csv"), points, Scene::Manifold);
 }
 
-fn replay(csv: &str, points: [Vec3; 6], radii: [f64; 2], manifold: bool) {
+#[test]
+fn contacts_across_a_moving_seam_match_chrono_face_ids_and_solver_order() {
+    let points = [
+        Vec3::new(0., 0., 0.125),
+        Vec3::new(0.25, 0., 0.125),
+        Vec3::new(0., 0.25, 0.125),
+        Vec3::new(-1., -1., 0.),
+        Vec3::new(1.125, -1., 0.),
+        Vec3::new(-1., 1.125, 0.),
+        Vec3::new(1.125, 1.125, 0.),
+    ];
+    replay(include_str!("fea-bullet-seam.csv"), points, Scene::Seam);
+}
+
+fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
     let upper = [0, 1, 2];
-    let lower = [3, 4, 5];
+    let lower: &[[usize; 3]] = match scene {
+        Scene::Seam => &[[3, 4, 5], [4, 6, 5]],
+        _ => &[[3, 4, 5]],
+    };
+    let (driven, radii) = match scene {
+        Scene::Crossing => (&upper[..1], RADII),
+        _ => (&upper[..], [1. / 32., 3. / 32.]),
+    };
+    let count = 3 + 6 * N;
+    let fields = if matches!(scene, Scene::Seam) { 14 } else { 13 };
     let mut rows = csv.lines();
     for mu in [0., 0.5] {
-        let mut mesh = bars(points, [true, true, true, false, false, false]);
-        let driven = if manifold { &upper[..] } else { &upper[..1] };
+        let mut mesh = bars(points, std::array::from_fn(|i| i < 3));
         for &id in driven {
             mesh.set_load(id, Vec3::new(1., 0., -8.)).unwrap();
         }
@@ -103,29 +150,23 @@ fn replay(csv: &str, points: [Vec3; 6], radii: [f64; 2], manifold: bool) {
             // The upper face is Bullet A. The CSV records the normal and
             // force on that face, while the solver reports them on B.
             let hits = mesh
-                .bullet_surface_contacts(&[upper], &[lower], radii, mu)
+                .bullet_surface_contacts(&[upper], lower, radii, mu)
                 .unwrap();
-            assert_eq!(hits.len() as f64, row[39], "friction {mu}, step {index}");
-            if manifold {
-                assert_eq!(row.len(), 40 + hits.len() * 13);
-                let expected = match index {
-                    14 | 24 if mu == 0. => 1,
-                    25 if mu == 0. => 2,
-                    2..=33 => 3,
-                    _ => 0,
-                };
-                assert_eq!(hits.len(), expected);
-            } else {
+            assert_eq!(hits.len() as f64, row[count], "friction {mu}, step {index}");
+            let face_order = scene.lower_faces_in_order(index, mu);
+            assert_eq!(hits.len(), face_order.len());
+            if matches!(scene, Scene::Crossing) {
                 assert_eq!(row.len(), 53);
-                assert_eq!(hits.len(), usize::from((2..=33).contains(&index)));
                 assert_eq!(
-                    mesh.bullet_self_contacts(&[upper, lower], RADII[0], mu)
+                    mesh.bullet_self_contacts(&[upper, lower[0]], RADII[0], mu)
                         .unwrap(),
                     hits
                 );
                 if hits.is_empty() {
                     assert_eq!(row[40..], [0.; 13]);
                 }
+            } else {
+                assert_eq!(row.len(), count + 1 + hits.len() * fields);
             }
             let mut free = mesh.clone();
             free.step(DT).unwrap();
@@ -134,27 +175,38 @@ fn replay(csv: &str, points: [Vec3; 6], radii: [f64; 2], manifold: bool) {
             assert_eq!(mesh.time(), row[2]);
             let mut reaction = Vec3::ZERO;
             for (i, (hit, force)) in hits.iter().zip(forces).enumerate() {
-                assert_eq!((hit.first, hit.second, hit.friction), (upper, lower, mu));
+                let mut start = count + 1 + fields * i;
+                let face = face_order[i];
+                assert_eq!(
+                    (hit.first, hit.second, hit.friction),
+                    (upper, lower[face], mu)
+                );
+                if matches!(scene, Scene::Seam) {
+                    assert_eq!(
+                        face as f64, row[start],
+                        "friction {mu}, step {index}, contact {i}"
+                    );
+                    start += 1;
+                }
                 // A small penetration can round to coincident witnesses
                 // when Bullet refreshes the manifold in single precision.
-                let rounded =
-                    manifold && mu == 0.5 && i == 2 && matches!(index, 16 | 18 | 20 | 22 | 25);
+                let rounded = matches!(scene, Scene::Manifold)
+                    && mu == 0.5
+                    && i == 2
+                    && matches!(index, 16 | 18 | 20 | 22 | 25);
                 assert_eq!(hit.distance == 0., rounded);
                 assert!(hit.distance <= 0.);
                 assert_eq!(force != Vec3::ZERO, index <= 32);
-                let start = 40 + 13 * i;
                 vector(start, -force, 2e-12);
                 compare(start + 3, hit.distance, 1e-13);
                 vector(start + 4, -hit.normal, 1e-13);
                 vector(start + 7, hit.point_b, 1e-13);
                 vector(start + 10, hit.point_a, 1e-13);
                 reaction += force;
-                // Bullet narrows the points and distance independently to float.
-                let gap = (hit.point_b - hit.point_a).dot(hit.normal);
-                assert!((gap - hit.distance).abs() < 1e-11);
+                assert_eq!(refreshed_gap(hit), hit.distance);
             }
             assert_eq!(reaction != Vec3::ZERO, (2..=32).contains(&index));
-            for (ids, sign) in [(upper, -1.), (lower, 1.)] {
+            for (ids, sign) in [(0..3, -1.), (3..N, 1.)] {
                 let mut impulse = Vec3::ZERO;
                 for id in ids {
                     let node = mesh.node(id).unwrap();
