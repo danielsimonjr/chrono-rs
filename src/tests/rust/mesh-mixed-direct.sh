@@ -161,7 +161,7 @@ std::vector<int> Identify(const ChSystemNSC& sys, const Report& report, size_t c
     return children;
 }
 
-void Run(const std::string& order, Scenario scenario, bool rotated) {
+void Run(const std::string& order, Scenario scenario, bool rotated, bool anchors) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetGravitationalAcceleration(VNULL);
@@ -198,8 +198,18 @@ void Run(const std::string& order, Scenario scenario, bool rotated) {
         body->GetCollisionModel()->SetEnvelope(0);
         body->EnableCollision(true);
     }
-    for (char id : order)
+    auto add_anchor = [&]() {
+        if (anchors) {
+            auto anchor = std::make_shared<ChBody>();
+            anchor->SetFixed(true);
+            sys.AddBody(anchor);
+        }
+    };
+    add_anchor();
+    for (char id : order) {
         sys.AddBody(id == 'm' ? floor : (id == (alike ? 'a' : 'b') ? first : second));
+        add_anchor();
+    }
 
     // Begin apart. Overlap the +X side by 1/256 m before rotation, hold
     // and slide, then separate. Approach the opposite side and test a
@@ -286,12 +296,12 @@ int main(int argc, char** argv) {
                   << "ax,ay,az,bx,by,bz,nx,ny,nz\n";
         for (auto order : {"mab", "mba", "amb", "bma", "abm", "bam"})
             for (bool rotated : {false, true})
-                Run(order, mode == "--boxes" ? Scenario::Boxes : Scenario::Cylinders, rotated);
+                Run(order, mode == "--boxes" ? Scenario::Boxes : Scenario::Cylinders, rotated, argc > 2);
     } else {
         std::cout << "order,call,boxX,cylinderX,cylinderY,count,ordinal,pair,child,gap,"
                   << "ax,ay,az,bx,by,bz,nx,ny,nz\n";
         for (auto order : {"mbc", "mcb", "bmc", "cmb", "bcm", "cbm"})
-            Run(order, mode == "--jump" ? Scenario::Jump : Scenario::Direct, false);
+            Run(order, mode == "--jump" ? Scenario::Jump : Scenario::Direct, false, argc > 2);
     }
 }
 CPP
@@ -303,3 +313,8 @@ CPP
 "$out/mesh-mixed-direct" --jump > "$out/jump.csv"
 "$out/mesh-mixed-direct" --boxes > "$out/boxes.csv"
 "$out/mesh-mixed-direct" --cylinders > "$out/cylinders.csv"
+
+for mode in direct jump boxes cylinders; do
+    "$out/mesh-mixed-direct" "--$mode" --anchors > "$out/$mode-anchors.csv"
+    cmp "$out/$mode.csv" "$out/$mode-anchors.csv"
+done

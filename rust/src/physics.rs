@@ -790,7 +790,7 @@ impl System {
             .sweep
             .mesh_tree
             .as_mut()
-            .filter(|t| id < t.leaf_count())
+            .filter(|t| t.leaf_index(id).is_some())
         {
             if tree.filter_edits.len() >= crate::broadphase::MeshTree::MAX_FILTER_EDITS
                 || tree.filter_edits.try_reserve(1).is_err()

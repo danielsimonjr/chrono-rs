@@ -23,14 +23,16 @@ impl Node {
 
 #[derive(Clone, Debug)]
 pub(crate) struct MeshTree {
-    // Leaf indices are body IDs. The other n-1 slots hold branches.
+    // Bullet binds only collision models. Leaves use compact indices in
+    // insertion order. Pair caches and queued setters retain public body IDs.
+    pub(crate) body_ids: Vec<usize>,
     nodes: Vec<Node>,
     root: usize,
     path: u32,
     pub(crate) cleanup: usize,
-    // Filters at the last committed collision pass, indexed by body ID.
+    // Filters at the last committed collision pass, indexed by leaf.
     pub(crate) filters: Vec<(u8, u16)>,
-    // Relative Bullet proxy IDs by body. Empty denotes insertion order.
+    // Relative Bullet proxy IDs by leaf. Empty denotes insertion order.
     pub(crate) binding_ranks: Vec<usize>,
     // Ordered setter calls made after binding, including repeated IDs.
     pub(crate) filter_edits: Vec<(usize, u8, u16)>,
@@ -103,26 +105,37 @@ impl MeshTree {
         valid(a) && valid(b)
     }
 
+    fn colliders(bodies: &[Body]) -> impl Iterator<Item = usize> + '_ {
+        bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(id, b)| (Self::order_faces(b) != 0).then_some(id))
+    }
+
     pub(crate) fn supports(bodies: &[Body]) -> bool {
-        bodies.iter().all(|body| body.family < 16) && Self::supported_scene(bodies)
+        Self::colliders(bodies).nth(1).is_some()
+            && Self::colliders(bodies).all(|id| bodies[id].family < 16)
     }
 
     pub(crate) fn supports_filters(bodies: &[Body], filters: &[(u8, u16)]) -> bool {
-        filters.len() == bodies.len()
+        filters.len() >= 2
+            && filters.len() == Self::colliders(bodies).count()
             && filters.iter().all(|&(family, _)| family < 16)
-            && Self::supported_scene(bodies)
     }
 
-    // Every pair of supported shapes has a scalar dispatcher. Filters
-    // affect which proxies overlap, but no longer restrict tree membership.
-    fn supported_scene(bodies: &[Body]) -> bool {
-        // Even one mesh and one convex body need persistent proxy order
-        // when a third body is added after they have already collided.
-        bodies.len() >= 2 && bodies.iter().all(|body| Self::order_faces(body) > 0)
+    pub(crate) fn leaf_index(&self, id: usize) -> Option<usize> {
+        if self.body_ids.get(id) == Some(&id) {
+            Some(id)
+        } else {
+            self.body_ids.binary_search(&id).ok()
+        }
     }
 
     pub(super) fn binding_rank(&self, id: usize) -> usize {
-        self.binding_ranks.get(id).copied().unwrap_or(id)
+        let Some(leaf) = self.leaf_index(id) else {
+            return id;
+        };
+        self.binding_ranks.get(leaf).copied().unwrap_or(leaf)
     }
 
     // A new Bullet proxy ID follows every surviving proxy. Compact IDs
@@ -132,7 +145,7 @@ impl MeshTree {
             let mut order = vec![NONE; existing + changes];
             for (id, &edit) in rebound.iter().enumerate() {
                 let rank = if edit == 0 {
-                    self.binding_rank(id)
+                    self.binding_ranks.get(id).copied().unwrap_or(id)
                 } else {
                     existing + edit - 1
                 };
@@ -152,8 +165,8 @@ impl MeshTree {
     }
 
     pub(crate) fn filter_changed(&self, id: usize, body: &Body) -> bool {
-        self.filters
-            .get(id)
+        self.leaf_index(id)
+            .and_then(|leaf| self.filters.get(leaf))
             .is_some_and(|&old| old != (body.family, body.mask))
     }
 
@@ -171,7 +184,8 @@ impl MeshTree {
     }
 
     pub(crate) fn compatible(&self, bodies: &[Body]) -> bool {
-        self.nodes.len() + 1 == 2 * bodies.len()
+        self.body_ids.len() == self.leaf_count()
+            && Self::colliders(bodies).eq(self.body_ids.iter().copied())
             && Self::supports(bodies)
             // Pending edits replay against the previously committed filters.
             && (self.filters.is_empty() || Self::supports_filters(bodies, &self.filters))
@@ -182,8 +196,12 @@ impl MeshTree {
     }
 
     pub(crate) fn can_extend(&self, bodies: &[Body]) -> bool {
-        self.leaf_count() < bodies.len()
-            && self.compatible(&bodies[..self.leaf_count()])
+        let Some(&last) = self.body_ids.last() else {
+            return false;
+        };
+        last < bodies.len()
+            && Self::colliders(&bodies[last + 1..]).next().is_some()
+            && self.compatible(&bodies[..=last])
             && Self::supports(bodies)
     }
 
@@ -309,7 +327,7 @@ impl MeshTree {
             };
             // Drop pairs invalidated by collider replacements.
             let (first, second) = (bodies.get(a)?, bodies.get(b)?);
-            (first.mesh.is_some() || second.mesh.is_some() || Self::direct_pair(first, second))
+            (Self::order_faces(first) > 0 && Self::order_faces(second) > 0)
                 .then(|| Self::pair_key(bodies, a, b))
         })
     }
@@ -332,7 +350,10 @@ impl MeshTree {
         order: &mut Vec<(usize, usize)>,
         removed: &mut Vec<(usize, usize)>,
     ) -> Option<Self> {
-        let n = bodies.len();
+        let n = Self::colliders(bodies).count();
+        if n < 2 {
+            return None;
+        }
         let mut budget = 1usize << 24;
         // Charge each referenced face, even when bodies share a mesh.
         for b in bodies {
@@ -341,6 +362,7 @@ impl MeshTree {
         let prior = prior.filter(|tree| tree.compatible(bodies) || tree.can_extend(bodies));
         let existing = prior.map_or(0, Self::leaf_count);
         let mut tree = prior.cloned().unwrap_or_else(|| Self {
+            body_ids: Vec::with_capacity(n),
             nodes: vec![Node::leaf(Aabb::default()); 2 * n - 1],
             root: 0,
             path: 0,
@@ -351,6 +373,7 @@ impl MeshTree {
             fixed_slots: Vec::new(),
         });
         tree.grow(n)?;
+        tree.body_ids.extend(Self::colliders(bodies).skip(existing));
         order.extend(tree.retained_pairs(bodies, previous));
         let mut fixed_count = order.iter().filter(|pair| bodies[pair.0].fixed).count();
         let mut callbacks = 1;
@@ -362,11 +385,14 @@ impl MeshTree {
         // Replay setters with the filter values in effect at each call.
         // Direct field edits have no recorded order, so reconcile remaining
         // differences by ID before appending leaves and updating poses.
-        let edits = std::mem::take(&mut tree.filter_edits);
+        let mut edits = std::mem::take(&mut tree.filter_edits);
+        for (id, _, _) in &mut edits {
+            *id = tree.leaf_index(*id).filter(|&leaf| leaf < existing)?;
+        }
         tree.filters.extend(
-            bodies[tree.filters.len()..]
+            tree.body_ids[tree.filters.len()..]
                 .iter()
-                .map(|b| (b.family, b.mask)),
+                .map(|&id| (bodies[id].family, bodies[id].mask)),
         );
         let mut rebound = vec![0; existing];
         let mut changes = 0;
@@ -381,10 +407,13 @@ impl MeshTree {
             .chain(0..existing)
             .map(|id| (id, Update::Pose));
         for (id, update) in setters.chain(reconcile).chain(poses) {
-            let b = &bodies[id];
+            let body_id = tree.body_ids[id];
+            let b = &bodies[body_id];
             let filter = match update {
                 Update::Set(f, m) => Some((f, m)),
-                Update::Reconcile if tree.filter_changed(id, b) => Some((b.family, b.mask)),
+                Update::Reconcile if tree.filters[id] != (b.family, b.mask) => {
+                    Some((b.family, b.mask))
+                }
                 Update::Reconcile => continue,
                 Update::Pose if id < existing && rebound[id] != 0 => continue,
                 Update::Pose => None,
@@ -409,7 +438,7 @@ impl MeshTree {
                 let mut slot = 0;
                 while slot < order.len() {
                     let (a, b) = order[slot];
-                    if a == id || b == id {
+                    if a == body_id || b == body_id {
                         cached.remove(&(a, b));
                         fixed_count -= usize::from(bodies[a].fixed);
                         removed.push(order.swap_remove(slot));
@@ -456,7 +485,7 @@ impl MeshTree {
                 } else if i != id {
                     callbacks += usize::from(moved || added);
                     if tree.allowed(id, i) {
-                        let pair = Self::pair_key(bodies, id, i);
+                        let pair = Self::pair_key(bodies, body_id, tree.body_ids[i]);
                         if cached.insert(pair) {
                             if bodies[pair.0].fixed {
                                 fixed_count += 1;
@@ -471,6 +500,9 @@ impl MeshTree {
             }
         }
         let present = |(m, f): (usize, usize)| {
+            let (Some(m), Some(f)) = (tree.leaf_index(m), tree.leaf_index(f)) else {
+                return false;
+            };
             intersects(tree.nodes[m].bounds, tree.nodes[f].bounds) && tree.allowed(m, f)
         };
         if changed {
@@ -570,6 +602,7 @@ impl MeshTree {
             return None;
         }
         Some(Self {
+            body_ids: (0..n).collect(),
             nodes,
             root: stack[0],
             path,
@@ -773,6 +806,37 @@ mod tests {
         assert!(!final_order.contains(&(3, 2)));
         assert_eq!(final_order.len(), 5);
         assert!(MeshTree::supports_filters(&bodies, &tree.filters));
+    }
+
+    #[test]
+    fn sparse_leaf_indices_survive_rebinding_and_append() {
+        let bare = Body::new(1., Vec3::ZERO).unwrap();
+        let mut bodies = vec![bare.clone()];
+        for collider in triangles([0.; 3]) {
+            bodies.extend([collider, bare.clone()]);
+        }
+        let mut previous = Vec::new();
+        let mut tree =
+            MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        assert_eq!(tree.body_ids, [1, 3, 5]);
+        assert_eq!(tree.leaf_index(2), None);
+        assert_eq!(tree.leaf_index(5), Some(2));
+        assert_eq!(previous.len(), 3);
+        assert!(previous.iter().all(|&(a, b)| a % 2 == 1 && b % 2 == 1));
+        tree.filter_edits.push((3, 0, u16::MAX));
+        bodies.push(bodies[1].clone());
+        assert!(tree.can_extend(&bodies));
+        let next = MeshTree::advance(
+            Some(&tree),
+            &bodies,
+            &previous,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(next.binding_ranks, [0, 2, 1, 3]);
+        bodies[2] = bodies[1].clone();
+        assert!(!tree.can_extend(&bodies));
     }
 
     #[test]
