@@ -716,18 +716,29 @@ impl CollisionMesh {
     pub(crate) fn indexed_xyz_contacts(
         &self,
         other: Option<&Self>,
-        offsets: [f64; 2],
+        envelopes: [f64; 2],
         radii: [f64; 2],
     ) -> Option<Vec<([usize; 2], Contact)>> {
         let mut remaining = 1 << 24;
-        self.indexed_with_margin(
+        let mut hits = self.indexed_with_margin(
             other,
             None,
-            offsets,
+            [radii[0] + envelopes[0], radii[1] + envelopes[1]],
             // InjectTriangleProxy stores each sweep as a float safe margin.
             Some(f64::from(radii[0] as f32) + f64::from(radii[1] as f32)),
             &mut remaining,
-        )
+        )?;
+        // On binding, each later proxy discovers the earlier proxies
+        // in tree order. Keep manifold slots stable within each pair.
+        if hits.windows(2).any(|pair| pair[0].0 != pair[1].0) && self.faces().len() > 1 {
+            let ranks = compound::proxy_ranks(
+                self,
+                [envelopes[0] as f32, radii[0] as f32],
+                &mut remaining,
+            )?;
+            hits.sort_by_key(|&([i, j], _)| (j, ranks[i]));
+        }
+        Some(hits)
     }
 
     fn indexed_with_margin(

@@ -2320,6 +2320,10 @@ const selfHits = mesh.bulletSelfContacts([...upper, ...lower], 1 / 16, 0.5);
 mesh.stepProjectedMeshContacts(1 / 128, [], selfHits);
 ```
 
+The query reconstructs Bullet's initial contact order from the current
+geometry. Keep the returned sequence when stepping. Motion that changes
+the tree topology can yield a different order from a persistent C++ world.
+
 Each unordered pair is considered once, with the earlier face first.
 Faces sharing even one node ID are excluded. Distinct nodes at the same
 position remain separate. Pass the entire contact list to the solver in

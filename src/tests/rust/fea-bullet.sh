@@ -10,6 +10,8 @@
 # force/gap/normal/witness group per reported contact, in solver order.
 # OUT/seam.csv has seven free nodes (46 initial fields), then each group
 # starts with the lower face index (0=345, 1=465) before its 13 hit fields.
+# OUT/patches.csv has eight free nodes (52 initial fields) and prefixes
+# each seam contact with its upper face index (0=012, 1=172).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -44,26 +46,28 @@ using namespace chrono;
 using namespace chrono::fea;
 
 constexpr double dt = 1./128.;
-constexpr int faces[3][3] = {{0,1,2}, {3,4,5}, {4,6,5}};
+constexpr int faces[4][3] = {{0,1,2}, {1,7,2}, {3,4,5}, {4,6,5}};
 
 struct Hit {
-    int face;
+    int upper, lower;
     ChVector3d force = VNULL, normal = VNULL, low = VNULL, high = VNULL;
     double gap = 0.;
     double fn = 0., ft = 0.;
 };
 
 struct Report : ChContactContainer::ReportContactCallback {
-    ChContactTriangleXYZ *upper, *lower[2];
+    ChContactTriangleXYZ *upper[2], *lower[2];
     std::vector<Hit> hits;
     double max_gap = 0.;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int offset) override {
-        if (first != upper || (second != lower[0] && second != lower[1]) || offset != 3 * static_cast<int>(hits.size()))
+        if ((first != upper[0] && first != upper[1]) ||
+            (second != lower[0] && second != lower[1]) || offset != 3 * static_cast<int>(hits.size()))
             throw std::runtime_error("Unexpected triangle contact or solver order");
         Hit hit;
-        hit.face = second == lower[0] ? 0 : 1;
+        hit.upper = first == upper[0] ? 0 : 1;
+        hit.lower = second == lower[0] ? 0 : 1;
         hit.fn = reaction.x();
         hit.ft = std::hypot(reaction.y(), reaction.z());
         hit.gap = distance;
@@ -75,7 +79,11 @@ struct Report : ChContactContainer::ReportContactCallback {
         hit.force = -(plane * reaction);
         // Bullet refreshes the witnesses in single precision, so a tiny
         // penetration can have two identical points and a zero signed gap.
-        if (!(distance <= max_gap && hit.normal.z() > 0. && (a - b - distance * hit.normal).Length() < 2e-8))
+        // The second upper face has a corner at (.25, .25), where both
+        // transverse coordinates can round by half a float spacing.
+        const double witness_tolerance = hit.upper == 1 ? 3e-8 : 2e-8;
+        if (!(distance <= max_gap && hit.normal.z() > 0. &&
+              (a - b - distance * hit.normal).Length() < witness_tolerance))
             throw std::runtime_error("Unexpected contact witnesses");
         hits.push_back(hit);
         return true;
@@ -86,7 +94,8 @@ void run(double mu, const std::string& mode) {
     const bool bounce = mode == "--bounce";
     const bool rebound = mode == "--rebound";
     const bool envelope = mode == "--envelope" || rebound;
-    const bool seam = mode == "--seam";
+    const bool patches = mode == "--patches";
+    const bool seam = mode == "--seam" || patches;
     const bool manifold = mode == "--manifold" || seam;
     ChSystemNSC sys;
     if (rebound || bounce)
@@ -111,17 +120,19 @@ void run(double mu, const std::string& mode) {
                                   {0., -.625, 0.}, {0., .375, 0.}, {-.5, 0., -.5}};
     const ChVector3d nested[6] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
                                  {-1., -1., 0.}, {2., -1., 0.}, {-1., 2., 0.}};
-    const ChVector3d split[7] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
-                                 {-1., -1., 0.}, {1.125, -1., 0.}, {-1., 1.125, 0.}, {1.125, 1.125, 0.}};
+    const ChVector3d split[8] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
+                                 {-1., -1., 0.}, {1.125, -1., 0.}, {-1., 1.125, 0.}, {1.125, 1.125, 0.},
+                                 {.25, .25, .125}};
     const auto* initial = seam ? split : (manifold ? nested : crossing);
-    const int n = seam ? 7 : 6;
+    const int n = patches ? 8 : (seam ? 7 : 6);
+    auto is_upper = [](int i) { return i < 3 || i == 7; };
     std::vector<std::shared_ptr<ChNodeFEAxyz>> nodes(2*n);
     for (int i = 0; i < 2*n; ++i) {
         auto position = initial[i % n];
-        if (envelope && i % n < 3)
+        if (envelope && is_upper(i % n))
             position.z() += 1./512.;
         if (i >= n)
-            position.z() += i < n + 3 ? 1. : -1.;
+            position.z() += is_upper(i - n) ? 1. : -1.;
         nodes[i] = std::make_shared<ChNodeFEAxyz>(position);
         nodes[i]->SetMass(0.);
         nodes[i]->SetFixed(i >= n);
@@ -140,9 +151,9 @@ void run(double mu, const std::string& mode) {
     }
     const double upper_envelope = envelope ? 1./256. : 0.;
     const double lower_envelope = envelope ? 1./128. : 0.;
-    std::array<std::shared_ptr<ChContactTriangleXYZ>, 3> triangles;
-    auto attach = [&](int start, int count, double radius) {
-        const double margin = start == 0 ? upper_envelope : lower_envelope;
+    std::array<std::shared_ptr<ChContactTriangleXYZ>, 4> triangles;
+    auto attach = [&](std::vector<int> ids, double radius) {
+        const double margin = ids.front() == 0 ? upper_envelope : lower_envelope;
         ChCollisionModel::SetDefaultSuggestedEnvelope(margin);
         auto material = std::make_shared<ChContactMaterialNSC>();
         material->SetFriction(mu);
@@ -151,7 +162,7 @@ void run(double mu, const std::string& mode) {
         // AddFace is private. Feed its public boundary builder triangles
         // with the live nodes. Only the bars contribute mass and stiffness.
         ChMesh boundary;
-        for (int j = start; j < start + count; ++j) {
+        for (int j : ids) {
             const auto& f = faces[j];
             auto face = std::make_shared<ChElementShellBST>();
             face->SetNodes(nodes[f[0]], nodes[f[1]], nodes[f[2]], nullptr, nullptr, nullptr);
@@ -159,10 +170,11 @@ void run(double mu, const std::string& mode) {
         }
         skin->AddFacesFromBoundary(boundary, radius, true);
         mesh->AddContactSurface(skin);
-        if (skin->GetNumTriangles() != count)
+        if (skin->GetNumTriangles() != ids.size())
             throw std::runtime_error("Unexpected collision surface");
-        for (int j = start; j < start + count; ++j) {
-            auto triangle = skin->GetTrianglesXYZ().at(j - start);
+        for (size_t k = 0; k < ids.size(); ++k) {
+            int j = ids[k];
+            auto triangle = skin->GetTrianglesXYZ().at(k);
             if (triangle->GetCollisionModel()->GetEnvelope() != margin)
                 throw std::runtime_error("Unexpected envelope");
             for (int i = 0; i < 3; ++i)
@@ -172,17 +184,18 @@ void run(double mu, const std::string& mode) {
         }
     };
     if (mode == "--self") {
-        attach(0, 2, 1./16.);
+        attach({0, 2}, 1./16.);
     } else {
-        attach(0, 1, manifold ? 1./32. : 1./16.);
-        attach(1, seam ? 2 : 1, manifold ? 3./32. : 1./16.);
+        attach(patches ? std::vector<int>{0, 1} : std::vector<int>{0}, manifold ? 1./32. : 1./16.);
+        attach(seam ? std::vector<int>{2, 3} : std::vector<int>{2}, manifold ? 3./32. : 1./16.);
     }
     sys.Add(mesh);
 
     bool tangential = false;
     for (int step = 1; step <= 64; ++step) {
-        for (int i = 0; i < (manifold ? 3 : 1); ++i)
-            nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., -8.) : ChVector3d(0., 0., 8.));
+        for (int i = 0; i < n; ++i)
+            if (i == 0 || (manifold && is_upper(i)))
+                nodes[i]->SetForce(step <= 32 ? ChVector3d(1., 0., -8.) : ChVector3d(0., 0., 8.));
         std::vector<ChVector3d> position(n), velocity(n), applied(n);
         for (int i = 0; i < n; ++i) {
             position[i] = nodes[i]->GetPos();
@@ -194,9 +207,10 @@ void run(double mu, const std::string& mode) {
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
         report->max_gap = upper_envelope + lower_envelope;
-        report->upper = triangles[0].get();
-        report->lower[0] = triangles[1].get();
-        report->lower[1] = triangles[2].get();
+        for (int j = 0; j < 2; ++j) {
+            report->upper[j] = triangles[j].get();
+            report->lower[j] = triangles[j+2].get();
+        }
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
@@ -208,8 +222,9 @@ void run(double mu, const std::string& mode) {
             active = step <= (rebound ? 43 : 44);
         if (bounce)
             active = step == 2 || (step >= 6 && step <= 31 && step % 5 == 1);
-        if ((!hits.empty()) != active || hits.size() > (manifold ? 3 : 1) ||
-            (manifold && step == 2 && hits.size() != 3))
+        const size_t corners = patches ? 4 : (manifold ? 3 : 1);
+        if ((!hits.empty()) != active || hits.size() > corners ||
+            (manifold && step == 2 && hits.size() != corners))
             throw std::runtime_error("Unexpected contact timing or count");
         std::vector<ChVector3d> loads(n, VNULL);
         for (const auto& hit : hits) {
@@ -227,14 +242,14 @@ void run(double mu, const std::string& mode) {
             tangential |= hit.ft > 1e-8;
             if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
-            for (int j : {0, hit.face + 1}) {
+            for (int j : {hit.upper, hit.lower + 2}) {
                 const auto& f = faces[j];
                 double u, v;
                 bool inside;
                 ChVector3d projected;
-                utils::PointTrianglePlaneDistance(j ? hit.low : hit.high, position[f[0]], position[f[1]],
+                utils::PointTrianglePlaneDistance(j >= 2 ? hit.low : hit.high, position[f[0]], position[f[1]],
                                                   position[f[2]], u, v, inside, projected);
-                const double sign = j ? -1. : 1.;
+                const double sign = j >= 2 ? -1. : 1.;
                 loads[f[0]] += sign * (1. - u - v) * hit.force;
                 loads[f[1]] += sign * u * hit.force;
                 loads[f[2]] += sign * v * hit.force;
@@ -254,8 +269,10 @@ void run(double mu, const std::string& mode) {
         if (!manifold && hits.empty())
             std::cout << ",0,0,0,0,0,0,0,0,0,0,0,0,0";
         for (const auto& hit : hits) {
+            if (patches)
+                std::cout << ',' << hit.upper;
             if (seam)
-                std::cout << ',' << hit.face;
+                std::cout << ',' << hit.lower;
             std::cout << ',' << hit.force.x() << ',' << hit.force.y() << ',' << hit.force.z() << ',' << hit.gap;
             for (const auto& v : {hit.normal, hit.low, hit.high})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
@@ -282,5 +299,6 @@ CPP
 "$out/bullet" --bounce > "$out/bounce.csv"
 "$out/bullet" --manifold > "$out/manifold.csv"
 "$out/bullet" --seam > "$out/seam.csv"
+"$out/bullet" --patches > "$out/patches.csv"
 # Grouping both crossing faces into one self-colliding surface must preserve the response.
 "$out/bullet" --self | cmp - "$out/cpp.csv"

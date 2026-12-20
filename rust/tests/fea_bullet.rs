@@ -49,6 +49,7 @@ enum Scene {
     Rebound,
     Manifold,
     Seam,
+    Patches,
 }
 
 impl Scene {
@@ -63,19 +64,24 @@ impl Scene {
         )
     }
 
-    fn lower_faces_in_order(&self, step: usize, mu: f64) -> &'static [usize] {
+    fn face_pairs_in_order(&self, step: usize, mu: f64) -> &'static [[usize; 2]] {
         match self {
-            Self::Bounce if matches!(step, 2 | 6 | 11 | 16 | 21 | 26 | 31) => &[0],
-            Self::Envelope if step <= 44 => &[0],
-            Self::Rebound if step <= 43 => &[0],
+            Self::Bounce if matches!(step, 2 | 6 | 11 | 16 | 21 | 26 | 31) => &[[0, 0]],
+            Self::Envelope if step <= 44 => &[[0, 0]],
+            Self::Rebound if step <= 43 => &[[0, 0]],
             Self::Bounce | Self::Envelope | Self::Rebound => &[],
             _ if !(2..=33).contains(&step) => &[],
-            Self::Crossing => &[0],
-            Self::Manifold if mu == 0. && matches!(step, 14 | 24) => &[0],
-            Self::Manifold if mu == 0. && step == 25 => &[0, 0],
-            Self::Manifold => &[0, 0, 0],
-            Self::Seam if mu == 0. && matches!(step, 19 | 27) => &[1, 1],
-            Self::Seam => &[0, 1, 1],
+            Self::Crossing => &[[0, 0]],
+            Self::Manifold if mu == 0. && matches!(step, 14 | 24) => &[[0, 0]],
+            Self::Manifold if mu == 0. && step == 25 => &[[0, 0]; 2],
+            Self::Manifold => &[[0, 0]; 3],
+            Self::Seam if mu == 0. && matches!(step, 19 | 27) => &[[0, 1]; 2],
+            Self::Seam => &[[0, 0], [0, 1], [0, 1]],
+            Self::Patches if mu == 0. && step == 29 => &[[1, 1], [0, 1], [0, 1]],
+            Self::Patches if mu == 0.5 && matches!(step, 13 | 21 | 22 | 29 | 30) => {
+                &[[0, 0], [1, 1], [0, 1]]
+            }
+            Self::Patches => &[[0, 0], [1, 1], [0, 1], [0, 1]],
         }
     }
 }
@@ -166,16 +172,40 @@ fn contacts_across_a_moving_seam_match_chrono_face_ids_and_solver_order() {
     replay(include_str!("fea-bullet-seam.csv"), points, Scene::Seam);
 }
 
+#[test]
+fn two_triangle_patches_match_chrono_face_pairs_and_solver_order() {
+    let points = [
+        Vec3::new(0., 0., 0.125),
+        Vec3::new(0.25, 0., 0.125),
+        Vec3::new(0., 0.25, 0.125),
+        Vec3::new(-1., -1., 0.),
+        Vec3::new(1.125, -1., 0.),
+        Vec3::new(-1., 1.125, 0.),
+        Vec3::new(1.125, 1.125, 0.),
+        Vec3::new(0.25, 0.25, 0.125),
+    ];
+    replay(
+        include_str!("fea-bullet-patches.csv"),
+        points,
+        Scene::Patches,
+    );
+}
+
 fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
-    let upper = [0, 1, 2];
+    let upper: &[[usize; 3]] = match scene {
+        Scene::Patches => &[[0, 1, 2], [1, 7, 2]],
+        _ => &[[0, 1, 2]],
+    };
     let lower: &[[usize; 3]] = match scene {
-        Scene::Seam => &[[3, 4, 5], [4, 6, 5]],
+        Scene::Seam | Scene::Patches => &[[3, 4, 5], [4, 6, 5]],
         _ => &[[3, 4, 5]],
     };
+    let on_upper = std::array::from_fn(|i| upper.iter().any(|face| face.contains(&i)));
+    let upper_ids: Vec<_> = (0..N).filter(|&i| on_upper[i]).collect();
     let (driven, radii) = if scene.single_contact() {
-        (&upper[..1], RADII)
+        (&upper_ids[..1], RADII)
     } else {
-        (&upper[..], [1. / 32., 3. / 32.])
+        (&upper_ids[..], [1. / 32., 3. / 32.])
     };
     let envelopes = if scene.uses_envelopes() {
         ENVELOPES
@@ -183,10 +213,14 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
         [0.; 2]
     };
     let count = 3 + 6 * N;
-    let fields = if matches!(scene, Scene::Seam) { 14 } else { 13 };
+    let fields = match scene {
+        Scene::Patches => 15,
+        Scene::Seam => 14,
+        _ => 13,
+    };
     let mut rows = csv.lines();
     for mu in [0., 0.5] {
-        let mut mesh = bars(points, std::array::from_fn(|i| i < 3));
+        let mut mesh = bars(points, on_upper);
         for &id in driven {
             mesh.set_load(id, Vec3::new(1., 0., -8.)).unwrap();
         }
@@ -218,17 +252,17 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             // The upper face is Bullet A. The CSV records the normal and
             // force on that face, while the solver reports them on B.
             let hits = if scene.uses_envelopes() {
-                mesh.bullet_surface_contacts_with_envelopes(&[upper], lower, radii, envelopes, mu)
+                mesh.bullet_surface_contacts_with_envelopes(upper, lower, radii, envelopes, mu)
             } else {
-                mesh.bullet_surface_contacts(&[upper], lower, radii, mu)
+                mesh.bullet_surface_contacts(upper, lower, radii, mu)
             }
             .unwrap();
             assert_eq!(hits.len() as f64, row[count], "friction {mu}, step {index}");
-            let face_order = scene.lower_faces_in_order(index, mu);
+            let face_order = scene.face_pairs_in_order(index, mu);
             assert_eq!(hits.len(), face_order.len());
             if matches!(scene, Scene::Crossing | Scene::Bounce) {
                 assert_eq!(
-                    mesh.bullet_self_contacts(&[upper, lower[0]], RADII[0], mu)
+                    mesh.bullet_self_contacts(&[upper[0], lower[0]], RADII[0], mu)
                         .unwrap(),
                     hits
                 );
@@ -271,14 +305,22 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             let mut reaction = Vec3::ZERO;
             for (i, (hit, force)) in hits.iter().zip(forces).enumerate() {
                 let mut start = count + 1 + fields * i;
-                let face = face_order[i];
+                let [a, b] = face_order[i];
                 assert_eq!(
                     (hit.first, hit.second, hit.friction),
-                    (upper, lower[face], mu)
+                    (upper[a], lower[b], mu),
+                    "friction {mu}, step {index}, contact {i}"
                 );
-                if matches!(scene, Scene::Seam) {
+                if matches!(scene, Scene::Patches) {
                     assert_eq!(
-                        face as f64, row[start],
+                        a as f64, row[start],
+                        "friction {mu}, step {index}, contact {i}"
+                    );
+                    start += 1;
+                }
+                if matches!(scene, Scene::Seam | Scene::Patches) {
+                    assert_eq!(
+                        b as f64, row[start],
                         "friction {mu}, step {index}, contact {i}"
                     );
                     start += 1;
@@ -306,16 +348,16 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
                 assert_eq!(refreshed_gap(hit, envelopes), hit.distance);
             }
             assert_eq!(reaction != Vec3::ZERO, loaded);
-            for (ids, sign) in [(0..3, -1.), (3..N, 1.)] {
-                let mut impulse = Vec3::ZERO;
-                for id in ids {
-                    let node = mesh.node(id).unwrap();
-                    vector(3 + 6 * id, node.position, 1e-13);
-                    vector(6 + 6 * id, node.velocity, 1e-13);
-                    impulse += (node.velocity - free.node(id).unwrap().velocity) * node.mass;
-                }
-                assert!((impulse - reaction * (sign * DT)).norm() < 1e-13);
+            let mut impulses = [Vec3::ZERO; 2];
+            for (id, top) in on_upper.iter().copied().enumerate() {
+                let node = mesh.node(id).unwrap();
+                vector(3 + 6 * id, node.position, 1e-13);
+                vector(6 + 6 * id, node.velocity, 1e-13);
+                impulses[usize::from(top)] +=
+                    (node.velocity - free.node(id).unwrap().velocity) * node.mass;
             }
+            assert!((impulses[0] - reaction * DT).norm() < 1e-13);
+            assert!((impulses[1] + reaction * DT).norm() < 1e-13);
         }
     }
     assert!(rows.next().is_none());
