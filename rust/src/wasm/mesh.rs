@@ -1,7 +1,7 @@
 //! Mesh and rigid body worlds have separate clocks and lifetimes.
 use super::geometry::{index, DATA};
 use crate::{
-    fea::{ExplicitMethod, Mesh, Projection},
+    fea::{ExplicitMethod, Mesh, NodePlane, Projection},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -96,7 +96,39 @@ pub extern "C" fn mesh_step_projected(
     sharpness: f64,
     tolerance: f64,
 ) -> i32 {
-    // Each link imposes three scalar constraints for the projection sweep.
+    mesh_step_projected_contacts(
+        dt,
+        method,
+        count,
+        0,
+        stabilization,
+        max_recovery_speed,
+        max_iterations,
+        omega,
+        sharpness,
+        tolerance,
+    )
+}
+
+/// DATA holds node pairs then (node, nx, ny, nz, offset, friction) records.
+/// Return xyz forces in the same order, including inactive plane contacts.
+#[no_mangle]
+pub extern "C" fn mesh_step_projected_contacts(
+    dt: f64,
+    method: u32,
+    link_count: usize,
+    plane_count: usize,
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> i32 {
+    // Each link or active contact imposes three scalar constraints.
+    let Some(count) = link_count.checked_add(plane_count) else {
+        return -1;
+    };
     if count > 100_000 / 3
         || !(1..=100_000).contains(&max_iterations)
         || 3 * count > 100_000_000 / max_iterations
@@ -123,19 +155,34 @@ pub extern "C" fn mesh_step_projected(
     };
     DATA.with_borrow_mut(|data| {
         // Reserve the entire return buffer before the native step commits.
-        if data.len() != 2 * count || data.try_reserve_exact(count).is_err() {
+        let input_len = 2 * link_count + 6 * plane_count;
+        let extra = (3 * count).saturating_sub(input_len);
+        if data.len() != input_len || data.try_reserve_exact(extra).is_err() {
             return -1;
         }
-        let mut links = Vec::with_capacity(count);
-        for &[a, b] in data.as_chunks::<2>().0 {
+        let (pairs, records) = data.split_at(2 * link_count);
+        let mut links = Vec::with_capacity(link_count);
+        for &[a, b] in pairs.as_chunks::<2>().0 {
             let (Some(a), Some(b)) = (index(a), index(b)) else {
                 return -1;
             };
             links.push([a, b]);
         }
-        let Ok(forces) =
-            MESH.with_borrow_mut(|mesh| mesh.step_projected(dt, method, &links, settings))
-        else {
+        let mut planes = Vec::with_capacity(plane_count);
+        for &[id, x, y, z, offset, friction] in records.as_chunks::<6>().0 {
+            let Some(node) = index(id) else {
+                return -1;
+            };
+            planes.push(NodePlane {
+                node,
+                normal: Vec3::new(x, y, z),
+                offset,
+                friction,
+            });
+        }
+        let Ok(forces) = MESH.with_borrow_mut(|mesh| {
+            mesh.step_projected_contacts(dt, method, &links, &planes, settings)
+        }) else {
             return -1;
         };
         data.clear();

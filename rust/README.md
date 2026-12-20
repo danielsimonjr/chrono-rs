@@ -1946,6 +1946,32 @@ In Rust use `fea::Mesh::step_projected(dt, method, &links, settings)`
 with `fea::ExplicitMethod` and `fea::Projection`. Invalid inputs or failed
 steps preserve the accepted mesh and time.
 
+### Sliding structural nodes on stationary planes
+
+Use `stepProjectedContacts` to keep a free node above a floor. Here
+the floor acts on node 1 at z = 0.125 m, with sliding friction 0.5.
+
+```js
+const floor = { node: 1, normal: [0, 0, 1], offset: 0.125, friction: 0.5 };
+const [reaction] = mesh.stepProjectedContacts(1 / 128, [], [floor], {
+    stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4,
+});
+```
+
+In Rust, use `Mesh::step_projected_contacts(dt, method, links, planes, settings)`
+with a slice of `fea::NodePlane` values. The normal points into the allowed
+half-space. The offset measures signed distance from the origin along
+the unit normal. A node on or behind the plane at the start of the step
+participates in the solve. A node crossing from above can penetrate for
+one step before detection. Use a positive recovery speed to correct
+penetration.
+
+Each solver sweep processes the node links first, then active contacts
+in input order. A contact projects the normal and both tangential impulses
+together onto the Coulomb cone. The result lists the link reactions followed
+by the world force on each specified node, with zero for inactive planes.
+The planes are fixed and have no restitution or adhesion.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.

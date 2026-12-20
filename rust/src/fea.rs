@@ -5,7 +5,7 @@
 use crate::math::Vec3;
 
 mod projection;
-pub use projection::Projection;
+pub use projection::{NodePlane, Projection};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -25,7 +25,7 @@ impl std::fmt::Display for Error {
             Self::InvalidNode => "unknown node",
             Self::InvalidTetra => "unknown or invalid solid element",
             Self::InvalidBar => "unknown bar or invalid bar properties",
-            Self::InvalidProjection => "invalid node link or projection settings",
+            Self::InvalidProjection => "invalid node link, plane or projection settings",
             Self::InvalidStep => "time must advance by a finite positive amount",
             Self::MasslessNode => "a free node requires a connected element",
             Self::DegenerateBar => "coincident endpoints have no axial direction",

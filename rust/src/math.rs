@@ -43,6 +43,17 @@ pub struct Vec3 {
     pub z: f64,
 }
 
+// ChContact builds the tangent plane from the normal and global Y.
+pub(crate) fn contact_axes(n: Vec3) -> [Vec3; 3] {
+    let n = n * n.norm_squared().sqrt().recip();
+    let mut z = n.cross(Vec3::Y);
+    if z.norm_squared() == 0. {
+        z = n.cross(Vec3::X + Vec3::Y);
+    }
+    let z = z * z.norm_squared().sqrt().recip();
+    [n, z.cross(n), z]
+}
+
 impl Vec3 {
     pub const ZERO: Self = Self::new(0., 0., 0.);
     pub const X: Self = Self::new(1., 0., 0.);

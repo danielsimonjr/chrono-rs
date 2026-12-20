@@ -2523,7 +2523,23 @@ and velocities, and the force on the first linked node. Both targets check all c
 with absolute tolerance 10⁻¹². All vectors use
 world XYZ coordinates. This checks the position correction, velocity
 projection and impulse-to-force conversion for a bilateral link.
-Projected unilateral contact and friction remain separate work.
+
+### Projected node contact with a fixed plane
+
+Run `bash src/tests/rust/fea-plane.sh BUILD OUT` with FEA at `ec05f97`.
+Compare `OUT/cpp.csv` with `rust/tests/fea-plane.csv`. A custom C++
+collision callback supplies exact plane witnesses to the NSC contact
+container. This isolates projection from Bullet collision detection.
+A vertical 1 m bar with a fixed top has a 2 kg tip initially at z = 1/8 m.
+The tip load changes from (3, 4, −4) N to (0, 0, 8) N after step 64.
+The semi-implicit step uses the preceding projection settings and 1/128 s.
+
+Each 128-step trace records friction, step, time, XYZ tip position and
+velocity, contact count and XYZ tip reaction. Without friction the tip
+contacts the plane on steps 1–61. At friction 0.5 it contacts on steps
+1, 3, 6, 11, 19, 32 and 52. At friction 2 the tip sticks through step 64
+and unloads on step 65. Moving surfaces, restitution and projected
+node-to-triangle collision remain open.
 
 ### Sequential projected SOR in a spinning mesh stack
 
