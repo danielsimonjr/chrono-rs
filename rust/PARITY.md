@@ -109,6 +109,23 @@ The reference extracts the connected triangle algorithm from Chrono's Bullet bac
 
 In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contacts after 1,540 proximity merges and 3,076 slot replacements. The maximum depth difference was below 1.6 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. The double-precision Rust query retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.
 
+### Self-contact within one surface
+
+The same `mesh-pair.sh` command compares `world.meshSelfContacts` with the
+original connected triangle narrow phase using a single collision model
+for both faces. Chrono rejects all 128 pairs sharing a vertex. Moving that
+corner off the first triangle and assigning it a separate vertex produces
+128 contacts. The largest absolute component difference in depth,
+witnesses or normals is below 1.4e−17. This comparison uses positive
+sweeps and zero envelope.
+
+Rust's `CollisionMesh::self_contacts` operates on the welded mesh. Raw C++
+triangle data can keep identical positions under separate vertex IDs.
+The native and Wasm tests in `mesh_self_contact.rs` and
+`mesh_self_contact.mjs` check the welded convention, seam ownership and
+3,000 contacts on 6,000 faces. This is a local geometric query. Deformable
+self-contact forces and time integration remain outside this comparison.
+
 ### Continuous mesh-pair impacts
 
 The scalar rigid path uses Bullet's rounded collision transforms with

@@ -410,6 +410,32 @@ In Rust set `Body.mesh_sweep_radius` or call `CollisionMesh::mesh_contacts` with
 
 Run `node mesh-pair.mjs chrono_rs.wasm mesh-pair.bin > mesh-pair.csv` in the viewer directory with fresh filenames. From the source root compare the trace and midpoint restart using `cargo run --locked --example mesh_pair -- path/to/mesh-pair.bin path/to/mesh-pair.csv`.
 
+### Self-contact within a mesh
+
+Use `CollisionMesh::self_contacts(radius)` in Rust or
+`world.meshSelfContacts(mesh)` in JavaScript to inspect a surface at its
+current vertex positions. This query works in mesh-local coordinates
+and leaves the simulation unchanged. A rigid body does not apply contact
+forces to itself.
+
+```js
+const hits = world.meshSelfContacts({
+    vertices: [[-2,-2,0], [2,-2,0], [0,2,0],
+               [0,0,1/32], [0.5,0,0.5], [0,0.5,0.5]],
+    triangles: [[0,1,2], [3,4,5]],
+    sweepRadius: 1/32,
+});
+console.log(hits[0].faces, hits[0].depth); // [0, 1], -0.03125
+```
+
+Each result identifies two zero-based face indices in ascending order.
+The normal points from the first face toward the second. Both faces use
+the same sweep radius. A zero radius returns no contacts. The query
+skips pairs sharing any vertex after exact coordinate welding. This can
+also exclude separate parts that have coincident vertices. Each pair
+can return up to four witnesses. Invalid inputs and queries exceeding
+the work or output limits return `None` in Rust or throw in JavaScript.
+
 ### Rolling on a triangle mesh
 
 Lay a cylinder and a capsule across the shared diagonal of two triangles. The dimensions are the radius and the length of the straight section. Local Z runs along each body. The quarter turn about X places both axes parallel to the surface.
