@@ -114,9 +114,10 @@ export async function replay({ create, contacts }, file, unloaded, total,
         assert.equal(shell.time, world.time);
         near(momentum(shell, nodes), p.map((v, i) => v - dt * records.reduce((sum, r) => sum + r.force[i], 0)));
         let column = 2;
-        function compare(vector) {
+        function compare(vector, field = "state") {
+            const limit = typeof tolerance === "number" ? tolerance : tolerance[field];
             for (const value of vector) {
-                assert.ok(Math.abs(value - row[column]) <= tolerance,
+                assert.ok(Math.abs(value - row[column]) <= limit,
                     `step ${step}, column ${column}, ${value} vs ${row[column]}`);
                 column++;
             }
@@ -131,13 +132,13 @@ export async function replay({ create, contacts }, file, unloaded, total,
             near(body.velocity, before.velocity.map((v, i) => v + dt * force[i]));
             near(body.angularVelocity, before.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
             compare(body.position);
-            compare(body.velocity);
-            compare(body.angularVelocity);
+            compare(body.velocity, "velocity");
+            compare(body.angularVelocity, "spin");
             compare(body.orientation);
             if (pairedPanel) assert.equal(mask, row[column++]);
             for (const hit of byFace) {
-                compare(hit?.force ?? [0, 0, 0]);
-                compare(hit?.pointB ?? [0, 0, 0]);
+                compare(hit?.force ?? [0, 0, 0], "force");
+                compare(hit?.pointB ?? [0, 0, 0], "witness");
             }
         }
         assert.equal(column, row.length);

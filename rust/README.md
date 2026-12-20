@@ -3109,6 +3109,17 @@ sides. Only triangle mesh bodies interact with the shell in this system.
 Rigid-only interactions still run in the world and are excluded from the
 returned count. Use `system.step(dt, options, true)` for self-contact.
 
+To reproduce Bullet's single-precision collision transforms and contact
+points for a rigid triangle mesh against a shell, call
+`world.setMeshContactMode("scalar")` or set
+`world.mesh_contact_mode = MeshContactMode::Scalar` before the query or
+step. Give both surfaces a positive sweep radius. The smaller radius
+sets the contact breaking threshold. Scalar mode processes the rigid
+mesh first, then returns the points and face IDs in shell-first order.
+The solver rebuilds contacts from the current shell geometry each step.
+The default mode keeps double-precision mesh geometry. Shell self-contact
+and contact between two shells still use double precision.
+
 #### Rigid spheres and triangle meshes in the same step
 
 Use `shell.step_with_rigid_bodies(&mut world, dt, settings, false)` for

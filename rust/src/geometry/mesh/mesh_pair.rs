@@ -159,6 +159,19 @@ struct ScalarPair {
 }
 
 impl ScalarPair {
+    fn new(frames: [Frame; 2], min_sweep: f64, margin: f64) -> Option<Self> {
+        let threshold = 0.3 * min_sweep as f32;
+        if !(threshold * threshold).is_finite() || !margin.is_finite() {
+            return None;
+        }
+        Some(Self {
+            frames,
+            threshold,
+            margin,
+            manifold: ContactManifold::default(),
+        })
+    }
+
     // _add_contact narrows the unswept B witness before offsetting it.
     // Bullet reconstructs A from B and the scalar gap, not from vertex A.
     fn insert(&mut self, a: Vec3, b: Vec3, offset_b: f64, depth: f64) -> Option<()> {
@@ -684,7 +697,14 @@ impl CollisionMesh {
         other_radius: f64,
         remaining: &mut usize,
     ) -> Option<Vec<([usize; 2], Contact)>> {
-        self.indexed_query_at(other, Frame::IDENTITY, radius, other_radius, remaining)
+        self.indexed_query_at(
+            other,
+            Frame::IDENTITY,
+            radius,
+            other_radius,
+            false,
+            remaining,
+        )
     }
 
     /// Keep the shell in world coordinates and transform the rigid vertices
@@ -695,6 +715,7 @@ impl CollisionMesh {
         other_frame: Frame,
         radius: f64,
         other_radius: f64,
+        scalar: bool,
         remaining: &mut usize,
     ) -> Option<Vec<([usize; 2], Contact)>> {
         let reach = radius + other_radius;
@@ -706,7 +727,9 @@ impl CollisionMesh {
         }
         let mut prepare_world = |mesh: &Self, frame: Frame| {
             charge(remaining, mesh.vertices().len() + mesh.faces().len())?;
-            if frame == Frame::IDENTITY {
+            if scalar {
+                world_faces(mesh, frame)
+            } else if frame == Frame::IDENTITY {
                 prepare(mesh, mesh.vertices())
             } else {
                 let vertices = patch::local_vertices(mesh, checked_frame(frame)?, Frame::IDENTITY)?;
@@ -721,7 +744,20 @@ impl CollisionMesh {
         } else {
             &first
         };
-        let mut pair = Contacts::new(radius, other_radius);
+        // Chrono processes the rigid mesh first. Bullet reconstructs its
+        // witness from the shell point and gap, so swapping after rounding
+        // is essential to preserve the moment arm on the rigid body.
+        let mut pair = if scalar {
+            let mut pair = Contacts::new(other_radius, radius);
+            pair.scalar = Some(ScalarPair::new(
+                [other_frame, Frame::IDENTITY],
+                radius.min(other_radius),
+                0.,
+            )?);
+            pair
+        } else {
+            Contacts::new(radius, other_radius)
+        };
         let mut hits = Vec::new();
         let mut local = Vec::with_capacity(4);
         visit_candidates(&first, second, reach, remaining, |i, j, budget| {
@@ -730,7 +766,16 @@ impl CollisionMesh {
             {
                 return Some(());
             }
-            pair.process(&first[i], &second[j], Frame::IDENTITY, budget, &mut local)?;
+            if scalar {
+                pair.process(&second[j], &first[i], Frame::IDENTITY, budget, &mut local)?;
+                local.retain(|hit| hit.depth < 0.);
+                for hit in &mut local {
+                    std::mem::swap(&mut hit.point_a, &mut hit.point_b);
+                    hit.normal = -hit.normal;
+                }
+            } else {
+                pair.process(&first[i], &second[j], Frame::IDENTITY, budget, &mut local)?;
+            }
             if hits.len() + local.len() > Self::MAX_ELEMENTS {
                 *budget = 0;
                 return None;
@@ -818,16 +863,11 @@ impl CollisionMesh {
         let mut pair = Contacts::new(radius, other_radius);
         let (first, second) = if let Some([[_, a], [_, b]]) = scalar_margins {
             let margin = f64::from(a) + f64::from(b);
-            let threshold = 0.3 * radius.min(other_radius) as f32;
-            if !(threshold * threshold).is_finite() || !margin.is_finite() {
-                return None;
-            }
-            pair.scalar = Some(ScalarPair {
-                frames: [frame, other_frame],
-                threshold,
+            pair.scalar = Some(ScalarPair::new(
+                [frame, other_frame],
+                radius.min(other_radius),
                 margin,
-                manifold: ContactManifold::default(),
-            });
+            )?);
             (world_faces(self, frame)?, world_faces(other, other_frame)?)
         } else {
             let vertices = patch::local_vertices(other, other_frame, frame)?;

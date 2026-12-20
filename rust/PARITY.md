@@ -321,6 +321,35 @@ Native and Wasm tests check all three nodes and the moving body at
 for velocity, 2e-7 rad/s for spin, 1e-8 for quaternion components and
 1e-5 N for force. The comparison covers smooth Hooke contact on one shell.
 
+### Two rigid mesh tips on a bending shell
+
+Run `bash src/tests/rust/shell-cylinder-pair.sh BUILD OUT --mesh` using
+the FEA-enabled sources at `98c17c1`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-mesh-seam.csv`. The 52 columns follow the two-face
+panel layout. Two disconnected triangles on one body have tips at
+(0.25, −0.25, −0.25) and (−0.25, 0.25, −0.25) m in body coordinates.
+The body starts at (0, 0, 9/32) m with velocity (0.25, 0, −0.125) m/s.
+Each tip initially receives (−1.125, 0, 4.125) N.
+
+Over 256 steps of 1/1024 s, face 012 unloads at step 115 and separates
+at 123. Face 023 unloads at 101 and separates at 109. Of 232 contacts,
+216 carry force. Replay with both orders of the rigid triangles to
+check that changing rigid indices preserves shell IDs and loads.
+
+Scalar mode computes each pair with the rigid triangle first and
+reconstructs the rigid witness from the shell point and signed gap.
+The order affects rounding and therefore the torque. These comparisons
+cover two separated tips on a bending panel. The tips stay on their
+respective faces throughout contact.
+
+Both targets replay this fixture and the single-tip trajectory in
+default and scalar modes. For the two-tip scene, the default path
+differs from Bullet by up to 8.59e-6 N in force and 8.18e-8 m in
+rigid contact position. Scalar mode matches every recorded rigid
+contact point exactly. Both scalar trajectories use a 1e-11 absolute
+component tolerance against the CSV data. The signed gap reconstructed
+from independently rounded witnesses uses a 3e-9 m tolerance.
+
 ### Combined sphere and rigid mesh contact
 
 Run `bash src/tests/rust/shell-rigid-mesh.sh BUILD OUT --sphere` against

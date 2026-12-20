@@ -4,15 +4,21 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--capsule|--box|--box-tilted]
+# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--capsule|--box|--box-tilted|--mesh]
 # Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv (default),
 # rust/tests/shell-cylinder-two.csv (--two, repeats the body block),
-# rust/tests/shell-capsule-seam.csv (--capsule, upright capsule), or
-# rust/tests/shell-box-{flat,tilted}-seam.csv (--box, --box-tilted).
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --two && $3 != --capsule && $3 != --box && $3 != --box-tilted ]]; then
-    echo "Usage: $0 BUILD OUT [--two|--capsule|--box|--box-tilted]" >&2
+# rust/tests/shell-capsule-seam.csv (--capsule, upright capsule),
+# rust/tests/shell-box-{flat,tilted}-seam.csv (--box, --box-tilted), or
+# rust/tests/shell-mesh-seam.csv (--mesh, two disconnected triangles).
+usage() {
+    echo "Usage: $0 BUILD OUT [--two|--capsule|--box|--box-tilted|--mesh]" >&2
     exit 2
-fi
+}
+(( $# <= 3 )) || usage
+case ${3:-} in
+    ""|--two|--capsule|--box|--box-tilted|--mesh) ;;
+    *) usage ;;
+esac
 # Rows contain step, contact count, four node (position, velocity) pairs,
 # body position, velocity, world spin, quaternion wxyz, face mask,
 # then (force, rigid witness) for each of faces 012 and 023.
@@ -34,6 +40,8 @@ cat > "$out/pair.cpp" <<'CPP'
 #include "chrono/collision/ChCollisionShapeCylinder.h"
 #include "chrono/collision/ChCollisionShapeBox.h"
 #include "chrono/collision/ChCollisionShapeCapsule.h"
+#include "chrono/collision/ChCollisionShapeTriangleMesh.h"
+#include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/core/ChRotation.h"
 #include "chrono/fea/ChContactSurfaceMesh.h"
 #include "chrono/fea/ChElementShellBST.h"
@@ -161,7 +169,14 @@ int main(int argc, char** argv) {
         auto body = std::make_shared<ChBody>();
         body->SetMass(1.);
         body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
-        if (box) {
+        if (mode == "--mesh") {
+            // The two tips straddle the diagonal, one above each panel face.
+            auto tips = std::make_shared<ChTriangleMeshConnected>();
+            tips->AddTriangle({.25, -.25, -.25}, {0., -.25, .25}, {.25, -.5, .25});
+            tips->AddTriangle({-.25, .25, -.25}, {0., .25, .25}, {-.25, .5, .25});
+            body->SetPos({0., 0., .25 + sweep});
+            body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(contact, tips, false, false, sweep));
+        } else if (box) {
             if (tilted) {
                 // The core corner lies 5/3 of a core half-edge below the COM.
                 // With its rounded margin the support height is exactly 13/64.
