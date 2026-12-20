@@ -2,6 +2,7 @@
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
 mod selection;
+mod surface_pair;
 use super::{Error, ExplicitMethod, Mesh, Vec3};
 use crate::geometry::{triangle_projection, TriangleProjection};
 use crate::solver::{ChronoPsor, Constraint, SolveError};

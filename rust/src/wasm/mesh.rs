@@ -147,25 +147,23 @@ fn contact_records(
     {
         return -1;
     }
-    DATA.with_borrow_mut(|data| {
-        let swept = matches!(
-            query,
-            ContactQuery::SweptEdges(_) | ContactQuery::SweptMixed(..)
-        );
-        let id_count = node_count + 3 * face_count + 2 * edge_count;
-        if data.len() != id_count + if swept { edge_count } else { 0 } {
-            return -1;
-        }
-        let (ids, radii) = data.split_at(id_count);
-        let Some(ids) = ids.iter().copied().map(index).collect::<Option<Vec<_>>>() else {
-            return -1;
-        };
+    let swept = matches!(
+        query,
+        ContactQuery::SweptEdges(_) | ContactQuery::SweptMixed(..)
+    );
+    let header = matches!(
+        query,
+        ContactQuery::Mixed(..) | ContactQuery::SweptMixed(..)
+    );
+    let id_count = node_count + 3 * face_count + 2 * edge_count;
+    let radius_count = if swept { edge_count } else { 0 };
+    query_contacts(id_count, radius_count, header, |mesh, ids, radii| {
         let (nodes, rest) = ids.split_at(node_count);
         let (faces, edges) = rest.split_at(3 * face_count);
         let faces = faces.as_chunks::<3>().0;
         let edges = edges.as_chunks::<2>().0;
         let limit = MAX_PROJECTED_CONTACTS;
-        let hits = MESH.with_borrow(|mesh| match query {
+        match query {
             ContactQuery::Faces(ContactSettings { radius, friction }) => mesh
                 .node_face_contacts_limited(nodes, faces, radius, friction, limit)
                 .map(|faces| (faces, EdgeHits::Combined(Vec::new()))),
@@ -181,14 +179,27 @@ fn contact_records(
             ContactQuery::SweptMixed(settings, friction) => mesh
                 .swept_mixed_contacts_limited(nodes, faces, edges, radii, settings, friction, limit)
                 .map(|hits| (hits.faces, EdgeHits::Swept(hits.edges))),
-        });
-        let Ok((faces, edges)) = hits else {
+        }
+    })
+}
+
+fn query_contacts(
+    id_count: usize,
+    radius_count: usize,
+    header: bool,
+    select: impl FnOnce(&Mesh, &[usize], &[f64]) -> Result<(Vec<NodeFace>, EdgeHits), crate::fea::Error>,
+) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if data.len() != id_count + radius_count {
+            return -1;
+        }
+        let (ids, radii) = data.split_at(id_count);
+        let Some(ids) = ids.iter().copied().map(index).collect::<Option<Vec<_>>>() else {
             return -1;
         };
-        let header = matches!(
-            query,
-            ContactQuery::Mixed(..) | ContactQuery::SweptMixed(..)
-        );
+        let Ok((faces, edges)) = MESH.with_borrow(|mesh| select(mesh, &ids, radii)) else {
+            return -1;
+        };
         let edge_len = match &edges {
             EdgeHits::Combined(hits) => 6 * hits.len(),
             EdgeHits::Swept(hits) => 7 * hits.len(),
@@ -330,6 +341,36 @@ pub extern "C" fn mesh_swept_mixed_contacts(
         face_count,
         edge_count,
     )
+}
+
+/// Read two consecutive lists of triangle triples and return the same layout
+/// as mesh_swept_mixed_contacts. Each triangle pair has six vertex-face and
+/// nine edge-edge candidates.
+#[no_mangle]
+pub extern "C" fn mesh_surface_pair_contacts(
+    first_count: usize,
+    second_count: usize,
+    first_radius: f64,
+    second_radius: f64,
+    friction: f64,
+) -> i32 {
+    if first_count > 100_000
+        || second_count > 100_000
+        || first_count.saturating_mul(second_count) > MAX_CANDIDATES / 15
+    {
+        return -1;
+    }
+    query_contacts(3 * (first_count + second_count), 0, true, |mesh, ids, _| {
+        let (first, second) = ids.as_chunks::<3>().0.split_at(first_count);
+        mesh.surface_pair_contacts_limited(
+            first,
+            second,
+            [first_radius, second_radius],
+            friction,
+            MAX_PROJECTED_CONTACTS,
+        )
+        .map(|hits| (hits.faces, EdgeHits::Swept(hits.edges)))
+    })
 }
 
 enum ContactKind {

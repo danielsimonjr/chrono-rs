@@ -2216,6 +2216,36 @@ and pass them alongside the selected edges to `step_projected_swept_mixed`.
 Each edge pair competes with faces using its own sum of radii. The same
 depth and tie rules apply.
 
+### Contact between two structural triangle surfaces
+
+Use `Mesh::surface_pair_contacts` or `mesh.surfacePairContacts` when
+both surfaces use nodes of one structural mesh. Supply two lists of
+triangle triples with disjoint node IDs, one sweep radius for each
+surface and a friction coefficient. Repeat before each time step.
+
+```js
+const upper = [[0, 1, 2]];
+const lower = [[3, 4, 5]];
+const { faces, edges } = mesh.surfacePairContacts(
+    upper, lower, [1 / 16, 1 / 16], 0.5,
+);
+const forces = mesh.stepProjectedMixed(1 / 128, [], faces, edges);
+```
+
+The query tests free vertices of each surface against the other
+surface. Fixed vertices can support faces and edges. Edges are
+extracted once in first occurrence order. An interior crossing
+qualifies when every incident triangle on both edges slopes away
+from the opposing edge. Vertex contacts take precedence at endpoints.
+The query excludes within-surface pairs. Either radius may be zero,
+and their sum must be positive and finite.
+
+The result uses the same format as `sweptMixedContacts`. Face forces
+act on the probing node. Edge forces act on the first surface. The
+query uses the current geometry and does not detect tunnelling between
+steps. WebAssembly accepts at most 100,000 triangles per surface,
+666,666 possible triangle pairs and 33,333 returned contacts.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.

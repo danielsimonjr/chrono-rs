@@ -1365,9 +1365,11 @@ function meshApi(wasm, gravity) {
             parameters.push(friction);
         }
         writeVectors(wasm, wasm.mesh_values, ids);
-        const size = operation(...counts, ...parameters);
+        return readContactRecords(kind, operation(...counts, ...parameters), Boolean(sweep));
+    }
+    function readContactRecords(kind, size, swept) {
         const header = kind === "mixed" ? 1 : 0;
-        const edgeStride = sweep ? 7 : 6;
+        const edgeStride = swept ? 7 : 6;
         check(size >= header && size <= header + edgeStride * 33333);
         const data = size ? geometryResult(wasm, size) : [];
         const faceCount = header ? data[0] : kind === "faces" ? size / 6 : 0;
@@ -1384,7 +1386,7 @@ function meshApi(wasm, gravity) {
             edges: Array.from({ length: edgeCount }, (_, i) => {
                 const j = edgeStart + edgeStride * i;
                 const first = [data[j], data[j + 1]], second = [data[j + 2], data[j + 3]];
-                return sweep ? { first, second, radii: [data[j + 4], data[j + 5]], friction: data[j + 6] }
+                return swept ? { first, second, radii: [data[j + 4], data[j + 5]], friction: data[j + 6] }
                     : { first, second, radius: data[j + 4], friction: data[j + 5] };
             }),
         };
@@ -1601,6 +1603,20 @@ function meshApi(wasm, gravity) {
         sweptMixedContacts(nodeIds, faces, edges, radii, faceSettings, edgeFriction) {
             return contactRecords("mixed", nodeIds, faces, edges, wasm.mesh_swept_mixed_contacts,
                 [faceSettings], { radii, friction: edgeFriction });
+        },
+        // Detect only contacts between the two triangle lists.
+        surfacePairContacts(first, second, radii, friction) {
+            check(typeof wasm.mesh_surface_pair_contacts === "function");
+            check(Array.isArray(first) && Array.isArray(second));
+            const n = first.length, m = second.length;
+            check(n <= 100000 && m <= 100000 && 15 * n * m <= 10000000);
+            const [a, b] = edgeRadii(undefined, radii);
+            check(Number.isFinite(friction) && friction >= 0);
+            const ids = new Float64Array(3 * (n + m));
+            for (let i = 0; i < n; i++) ids.set(faceIds(first[i]), 3 * i);
+            for (let i = 0; i < m; i++) ids.set(faceIds(second[i]), 3 * (n + i));
+            writeVectors(wasm, wasm.mesh_values, ids);
+            return readContactRecords("mixed", wasm.mesh_surface_pair_contacts(n, m, a, b, friction), true);
         },
         // Solve together and return link, face, then edge forces.
         stepProjectedMixed(dt, links, faces, edges, options = {}) {
