@@ -2934,9 +2934,21 @@ incoming moment arm and interpolation weights. Each friction case has
 129 contacts. The frictionless case has 54 loaded contacts and the
 frictional case has 59.
 
-These comparisons exercise a single free rigid triangle.
-Compound rigid meshes and implicit
-coupled dynamics remain unverified in this solver.
+### Connected rigid faces against an XYZ surface
+
+The generator also writes `OUT/mobile-compound.csv` for
+`rust/tests/fea-bullet-mobile-compound.csv`. Two connected triangles
+span a plate with a diagonal at local x + y = 1/8 m. The rigid child
+tree visits face 1 then face 0. In both friction cases the deformable
+corners arrive in order 1, 2, 0 on steps 1–43. All six rigid velocity
+components are shared across the two faces.
+
+The stateless query covers 258 fresh contacts, including all 192 loaded
+contacts. Chrono also refreshes 14 unloaded cached points after separation,
+three on step 44 and one on each of steps 45–48 per friction case.
+The stateless API omits these points. Both replays compare the motion
+and total reactions through step 64. Persistent compound contact history
+and implicit coupled dynamics are still outstanding.
 
 ### Crossing a deforming seam
 

@@ -1,7 +1,7 @@
-//! One rigid triangle and three suspended nodes. Reference from
+//! A rigid support and three suspended nodes. Reference from
 //! src/tests/rust/fea-bullet-rigid.sh.
 use chrono_rs::{
-    fea::{Error, Mesh, Projection, RigidContact, RigidTriangle},
+    fea::{Error, Mesh, Projection, RigidContact, RigidMesh, RigidTriangle},
     math::{Quat, Vec3},
     solver::ChronoPsor,
 };
@@ -62,6 +62,23 @@ fn step_enveloped(
     mesh.step_rigid_triangle_with_envelopes(DT, body, &FACES, RADII, envelopes, mu, settings())
 }
 
+fn compound(body: RigidTriangle) -> RigidMesh {
+    RigidMesh {
+        vertices: vec![
+            Vec3::new(-1., -1., 0.),
+            Vec3::new(1.125, -1., 0.),
+            Vec3::new(-1., 1.125, 0.),
+            Vec3::new(1.125, 1.125, 0.),
+        ],
+        faces: vec![[0, 1, 2], [1, 3, 2]],
+        ..body.into()
+    }
+}
+
+fn step_mesh(mesh: &mut Mesh, floor: &mut RigidMesh, mu: f64) -> Result<Vec<RigidContact>, Error> {
+    mesh.step_rigid_mesh(DT, floor, &FACES, RADII, ENVELOPES, mu, 0., 0.1, settings())
+}
+
 fn impact(
     mesh: &mut Mesh,
     body: &mut RigidTriangle,
@@ -86,6 +103,7 @@ enum Case {
     Base,
     Envelope,
     Bounce,
+    Compound,
 }
 
 #[test]
@@ -106,10 +124,23 @@ fn repeated_impacts_within_the_envelope_match_chrono() {
     replay(include_str!("fea-bullet-mobile-bounce.csv"), Case::Bounce);
 }
 
+#[test]
+fn connected_rigid_faces_match_chrono_contact_and_solver_order() {
+    replay(
+        include_str!("fea-bullet-mobile-compound.csv"),
+        Case::Compound,
+    );
+}
+
 fn replay(csv: &str, case: Case) {
     let mut rows = csv.lines();
     for mu in [0., 0.5] {
-        let (mut mesh, mut body) = scene();
+        let (mut mesh, mut triangle) = scene();
+        let mut body = if matches!(case, Case::Compound) {
+            compound(triangle)
+        } else {
+            triangle.into()
+        };
         let mut contacts = 0;
         let mut loaded = 0;
         let mut separated = 0;
@@ -139,27 +170,52 @@ fn replay(csv: &str, case: Case) {
                     mesh.set_load(id, Vec3::Z * 8.).unwrap();
                 }
             }
-            let incoming = body;
+            let incoming = body.clone();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let hits = match case {
                 Case::Base => {
-                    mesh.step_rigid_triangle(DT, &mut body, &FACES, RADII, mu, settings())
+                    mesh.step_rigid_triangle(DT, &mut triangle, &FACES, RADII, mu, settings())
                 }
-                Case::Envelope => step_enveloped(&mut mesh, &mut body, ENVELOPES, mu),
-                Case::Bounce => impact(&mut mesh, &mut body, mu, 0.5, 1. / 256.),
+                Case::Envelope => step_enveloped(&mut mesh, &mut triangle, ENVELOPES, mu),
+                Case::Bounce => impact(&mut mesh, &mut triangle, mu, 0.5, 1. / 256.),
+                Case::Compound => step_mesh(&mut mesh, &mut body, mu),
             }
             .unwrap();
+            if !matches!(case, Case::Compound) {
+                body = triangle.into();
+            }
             assert_eq!(mesh.time(), row[2]);
-            assert_eq!(hits.len() as f64, row[21], "friction {mu}, step {step}");
+            let reported = row[21] as usize;
+            assert_eq!(row[21], reported as f64);
+            let end = 22 + 13 * reported;
+            assert_eq!(row.len(), end + 19);
+            if matches!(case, Case::Compound) && step > 43 {
+                // Bullet retains unloaded child manifolds after the faces
+                // leave the envelope. The stateless query drops them, while
+                // both trajectories and both resultant loads still agree.
+                assert!(hits.is_empty());
+                assert_eq!(
+                    reported,
+                    match step {
+                        44 => 3,
+                        45..=48 => 1,
+                        _ => 0,
+                    }
+                );
+                for record in row[22..end].as_chunks::<13>().0 {
+                    assert_eq!(record[..3], [0.; 3]);
+                    assert!(record[3] > ENVELOPES[0] + ENVELOPES[1]);
+                }
+            } else {
+                assert_eq!(hits.len(), reported, "friction {mu}, step {step}");
+            }
             if matches!(case, Case::Base) {
                 assert_eq!(!hits.is_empty(), (2..=33).contains(&step));
             } else {
                 assert_eq!(hits.len(), if step <= 43 { 3 } else { 0 });
             }
             contacts += hits.len();
-            let end = 22 + 13 * hits.len();
-            assert_eq!(row.len(), end + 19);
             let mut impulse = Vec3::ZERO;
             for id in 0..3 {
                 let node = mesh.node(id).unwrap();
@@ -172,6 +228,17 @@ fn replay(csv: &str, case: Case) {
             let mut incoming_torque = Vec3::ZERO;
             for (i, hit) in hits.iter().enumerate() {
                 assert_eq!(hit.face, FACES[0]);
+                if matches!(case, Case::Compound) {
+                    // In the incoming body frame the seam is x+y=1/8.
+                    let p = incoming
+                        .rotation
+                        .conjugate()
+                        .rotate(hit.point_a - incoming.position);
+                    assert_eq!(hit.rigid_face, usize::from(p.x + p.y > 0.125));
+                    assert_eq!(hit.rigid_face, [1, 1, 0][i]);
+                } else {
+                    assert_eq!(hit.rigid_face, 0);
+                }
                 let base = 22 + 13 * i;
                 vector(base, hit.force, 2e-12);
                 check(base + 3, hit.distance, 1e-13);
@@ -231,6 +298,7 @@ fn replay(csv: &str, case: Case) {
                 assert_eq!((separated, touching), (126, 3));
                 assert_eq!(loaded, if mu == 0. { 54 } else { 59 });
             }
+            Case::Compound => assert_eq!(loaded, 96),
         }
     }
     assert!(rows.next().is_none());
@@ -295,6 +363,29 @@ fn rejected_steps_preserve_both_participants() {
     let mut warm = settings();
     warm.solver.warm_start = true;
     reject(body, &FACES, RADII, 0.5, warm);
+}
+
+#[test]
+fn invalid_rigid_faces_preserve_both_participants() {
+    let (mut mesh, body) = scene();
+    let before = mesh.clone();
+    for faces in [
+        vec![],
+        vec![[0, 1, 2], [1, 4, 2]],
+        vec![[0, 1, 2], [1, 3, 3]],
+        vec![[0, 1, 2], [2, 1, 0]],
+    ] {
+        let mut floor = compound(body);
+        floor.faces = faces;
+        floor.velocity = Vec3::Z;
+        let original = floor.clone();
+        assert_eq!(
+            step_mesh(&mut mesh, &mut floor, 0.5),
+            Err(Error::InvalidProjection)
+        );
+        assert_eq!(floor, original);
+        unchanged(&mesh, &before);
+    }
 }
 
 #[test]
@@ -429,5 +520,13 @@ fn a_collapsed_bar_rolls_back_the_moving_support() {
         Error::DegenerateBar
     );
     assert_eq!(body, original);
+    unchanged(&mesh, &before);
+    let mut floor = compound(body);
+    let original = floor.clone();
+    assert_eq!(
+        step_mesh(&mut mesh, &mut floor, 0.5),
+        Err(Error::DegenerateBar)
+    );
+    assert_eq!(floor, original);
     unchanged(&mesh, &before);
 }

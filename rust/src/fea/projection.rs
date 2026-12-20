@@ -4,7 +4,7 @@ mod mobile;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use bullet::sum_triangle_reactions;
 pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImpact};
-pub use mobile::{RigidContact, RigidTriangle};
+pub use mobile::{RigidContact, RigidMesh, RigidTriangle};
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
 mod selection;
@@ -754,7 +754,7 @@ impl Mesh {
         links: &[[usize; 2]],
         (targets, edges): (&[P], &[E]),
         settings: Projection,
-        rigid: Option<&mut RigidTriangle>,
+        rigid: Option<&mut mobile::Motion>,
     ) -> Result<Vec<Vec3>, Error> {
         let limit = settings.max_recovery_speed;
         if !limit.is_finite()

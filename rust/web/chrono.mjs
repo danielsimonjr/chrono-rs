@@ -1328,9 +1328,9 @@ function meshApi(wasm, gravity) {
         check(a !== b);
         return [a, b];
     }
-    function faceIds(face) {
+    function faceIds(face, limit = nodes) {
         check((Array.isArray(face) || ArrayBuffer.isView(face)) && face.length === 3);
-        const a = index(face[0], nodes), b = index(face[1], nodes), c = index(face[2], nodes);
+        const a = index(face[0], limit), b = index(face[1], limit), c = index(face[2], limit);
         check(a !== b && b !== c && a !== c);
         return [a, b, c];
     }
@@ -1570,6 +1570,67 @@ function meshApi(wasm, gravity) {
         const data = geometryResult(wasm, size);
         return Array.from({ length: count }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
     }
+    function stepRigid(dt, body, faces, radii, friction, options, indexed) {
+        check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
+        const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
+        const pair = nonnegativePair(envelopes);
+        const impact = indexed || restitution !== undefined || bounceThreshold !== undefined;
+        const extended = impact || pair[0] > 0 || pair[1] > 0;
+        const step = indexed ? wasm.mesh_step_rigid_mesh : impact ? wasm.mesh_step_rigid_triangle_impact
+            : extended ? wasm.mesh_step_rigid_triangle_with_envelopes : wasm.mesh_step_rigid_triangle;
+        check(typeof step === "function");
+        check(Object.prototype.toString.call(body) === "[object Object]");
+        const { vertices, faces: rigidFaces, mass, inertia, position = [0, 0, 0], rotation = [1, 0, 0, 0],
+            velocity = [0, 0, 0], angularVelocity = [0, 0, 0], ...extra } = body;
+        check(Object.keys(extra).length === 0 && Array.isArray(vertices));
+        const vertexCount = vertices.length, faceCount = faces.length;
+        if (indexed) {
+            check(vertexCount >= 3 && vertexCount <= 65536 && Array.isArray(rigidFaces));
+            check(rigidFaces.length >= 1 && rigidFaces.length <= 65536);
+        } else check(vertexCount === 3 && !Object.hasOwn(body, "faces"));
+        const rigidCount = indexed ? rigidFaces.length : 1;
+        const maxHits = 4 * rigidCount * faceCount;
+        const { code, settings } = projectionOptions(dt, maxHits, projection);
+        check(explicitMethods[code] === "explicit" && Number.isFinite(friction) && friction >= 0);
+        const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
+        const contact = extended ? [...pair, friction] : [friction];
+        if (impact) writeBounce(contact, contact.length, restitution, bounceThreshold);
+        check(Number.isFinite(mass) && mass > 0);
+        const moments = vector(inertia);
+        check(moments.every(x => x > 0));
+        const geometryLength = 3 * (vertexCount + (indexed ? rigidCount : 0));
+        const geometry = new Float64Array(geometryLength);
+        for (let i = 0; i < vertexCount; i++) geometry.set(vector(vertices[i]), 3 * i);
+        if (indexed) {
+            for (let i = 0; i < rigidCount; i++) geometry.set(faceIds(rigidFaces[i], vertexCount), 3 * (vertexCount + i));
+        }
+        const ids = new Float64Array(3 * faceCount);
+        for (let i = 0; i < faceCount; i++) ids.set(faceIds(faces[i]), 3 * i);
+        writeVectors(wasm, wasm.mesh_values, geometry, [mass], moments, vector(position),
+            vehicleRotation(rotation), vector(velocity), vector(angularVelocity), ids);
+        const counts = indexed ? [vertexCount, rigidCount, faceCount] : [faceCount];
+        const size = step(dt, ...counts, rigidRadius, meshRadius, ...contact, ...settings);
+        const bodyWidth = geometryLength + 17, stride = indexed ? 17 : 16;
+        const count = (size - bodyWidth) / stride;
+        check(Number.isInteger(count) && count >= 0 && count <= maxHits);
+        const data = geometryResult(wasm, size);
+        const triple = i => [data[i], data[i + 1], data[i + 2]];
+        const updated = {
+            vertices: Array.from({ length: vertexCount }, (_, i) => triple(3 * i)),
+            mass: data[geometryLength], inertia: triple(geometryLength + 1),
+            position: triple(geometryLength + 4), rotation: Array.from(data.subarray(geometryLength + 7, geometryLength + 11)),
+            velocity: triple(geometryLength + 11), angularVelocity: triple(geometryLength + 14),
+        };
+        if (indexed) updated.faces = Array.from({ length: rigidCount }, (_, i) => triple(3 * (vertexCount + i)));
+        const contacts = Array.from({ length: count }, (_, i) => {
+            const j = bodyWidth + stride * i + Number(indexed);
+            const hit = { face: triple(j), pointA: triple(j + 3), pointB: triple(j + 6), normal: triple(j + 9),
+                distance: data[j + 12], force: triple(j + 13) };
+            if (indexed) hit.rigidFace = data[j - 1];
+            return hit;
+        });
+        return { body: updated, contacts };
+    }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.mesh_reset(...vector(g)));
         nodes = bars = solids = 0;
@@ -1695,51 +1756,13 @@ function meshApi(wasm, gravity) {
         stepProjectedMeshContacts(dt, links, contacts, options = {}) {
             return project(dt, links, contacts, options, "meshContacts");
         },
-        // Semi-implicit step with a caller-owned rigid triangle. Return the
-        // updated body and contact forces on the deformable mesh.
+        // Semi-implicit step with caller-owned rigid geometry. Contact forces
+        // act on the deformable mesh. Indexed contacts identify both faces.
         stepRigidTriangle(dt, body, faces, radii, friction, options = {}) {
-            check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
-            const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
-            const pair = nonnegativePair(envelopes);
-            const impact = restitution !== undefined || bounceThreshold !== undefined;
-            const extended = impact || pair[0] > 0 || pair[1] > 0;
-            const step = impact ? wasm.mesh_step_rigid_triangle_impact
-                : extended ? wasm.mesh_step_rigid_triangle_with_envelopes : wasm.mesh_step_rigid_triangle;
-            check(typeof step === "function");
-            const faceCount = faces.length;
-            const { code, settings } = projectionOptions(dt, 4 * faceCount, projection);
-            check(explicitMethods[code] === "explicit" && Number.isFinite(friction) && friction >= 0);
-            const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
-            const contact = extended ? [...pair, friction] : [friction];
-            if (impact) writeBounce(contact, contact.length, restitution, bounceThreshold);
-            check(Object.prototype.toString.call(body) === "[object Object]");
-            const { vertices, mass, inertia, position = [0, 0, 0], rotation = [1, 0, 0, 0],
-                velocity = [0, 0, 0], angularVelocity = [0, 0, 0], ...extra } = body;
-            check(Object.keys(extra).length === 0 && Array.isArray(vertices) && vertices.length === 3);
-            check(Number.isFinite(mass) && mass > 0);
-            const moments = vector(inertia);
-            check(moments.every(x => x > 0));
-            const ids = new Float64Array(3 * faceCount);
-            for (let i = 0; i < faceCount; i++) ids.set(faceIds(faces[i]), 3 * i);
-            writeVectors(wasm, wasm.mesh_values, vector(vertices[0]), vector(vertices[1]), vector(vertices[2]),
-                [mass], moments, vector(position), vehicleRotation(rotation), vector(velocity), vector(angularVelocity), ids);
-            const size = step(dt, faceCount, rigidRadius, meshRadius, ...contact, ...settings);
-            const count = (size - 26) / 16;
-            check(Number.isInteger(count) && count >= 0 && count <= 4 * faceCount);
-            const data = geometryResult(wasm, size);
-            const triple = i => [data[i], data[i + 1], data[i + 2]];
-            return {
-                body: {
-                    vertices: [triple(0), triple(3), triple(6)], mass: data[9], inertia: triple(10),
-                    position: triple(13), rotation: Array.from(data.subarray(16, 20)),
-                    velocity: triple(20), angularVelocity: triple(23),
-                },
-                contacts: Array.from({ length: count }, (_, i) => {
-                    const j = 26 + 16 * i;
-                    return { face: triple(j), pointA: triple(j + 3), pointB: triple(j + 6), normal: triple(j + 9),
-                        distance: data[j + 12], force: triple(j + 13) };
-                }),
-            };
+            return stepRigid(dt, body, faces, radii, friction, options, false);
+        },
+        stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
+            return stepRigid(dt, body, faces, radii, friction, options, true);
         },
         // Supply one force on the second triangle per contact, excluding link forces.
         // The two torques use their respective world witnesses about a common origin.
