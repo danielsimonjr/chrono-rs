@@ -2260,8 +2260,24 @@ Defaults use 50 sweeps. With relaxation 0.4, sharpness 0.75 and tolerance
 0.001 the solver uses all 12 allowed sweeps. Tolerance 0.9 deliberately
 exercises early termination. With zero-based indexing, step 104 takes
 six sweeps and steps 105–127 take one each. Mixed sliding and resistance
-contacts and interacting mesh-to-mesh contacts still need separate
-projected Jacobi comparisons.
+contacts still need a separate projected Jacobi comparison.
+
+### Projected Jacobi with a spinning mesh stack
+
+Run `bash src/tests/rust/pjacobi-stack.sh BUILD OUT` with Chrono_core
+at `0c2483e` and compare `OUT/cpp.csv` with `rust/tests/pjacobi-stack.csv`.
+Two oppositely spinning 2 kg triangles descend onto a fixed triangle
+in zero gravity. Each mesh has a 1/32 m sweep radius. Both interfaces
+activate at step 22 (zero-based), with six contacts in total. Two
+contacts remain at step 23 and the meshes then separate.
+
+The 64 steps of 1/256 s check both moving bodies' poses and velocities,
+all three bodies' forces and torques, contact counts and final sweep
+diagnostics. Replaying from checkpoints around impact checks the contact
+state during separation. At zero tolerance Chrono takes all 50 sweeps
+even in free flight. Rust and Wasm report these empty sweeps directly,
+with zero violation and zero impulse change. With positive tolerance
+the strict stopping test succeeds on the first empty sweep.
 
 ### Replaying the coupled solver
 

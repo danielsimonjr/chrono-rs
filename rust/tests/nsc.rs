@@ -392,7 +392,7 @@ fn coupled_rebound_threshold_and_recovery_are_mutually_exclusive() {
 }
 
 #[test]
-fn projected_jacobi_applies_exactly_fifty_joint_sweeps_and_clears_stats_in_flight() {
+fn projected_jacobi_applies_exactly_fifty_joint_sweeps_and_reports_empty_nsc_sweeps() {
     let mut world = system(Vec3::ZERO, 0., 0.);
     world.joint_solver = chrono_rs::joints::Solver::PJacobi;
     let mut body = sphere(1., Vec3::ZERO);
@@ -413,9 +413,17 @@ fn projected_jacobi_applies_exactly_fifty_joint_sweeps_and_clears_stats_in_fligh
     assert_eq!(velocity.x, 1.);
     assert!((velocity.y - 0.8 * incoming).abs() < 1e-14);
     world.joints.clear();
-    world.step(0.001).unwrap();
-    assert!(world.jacobi_solve_stats().is_none());
-    assert!(world.contact_solve_stats().is_none());
+    let mut settings = world.jacobi_settings();
+    for (limit, tolerance, expected) in [(50, 0., 50), (7, 1e-12, 1), (7, 0., 7)] {
+        settings.max_iterations = limit;
+        settings.tolerance = tolerance;
+        assert!(world.set_jacobi_settings(settings));
+        world.step(0.001).unwrap();
+        let stats = world.jacobi_solve_stats().unwrap();
+        assert_eq!(stats.iterations, expected);
+        assert_eq!((stats.max_violation, stats.max_delta), (0., 0.));
+        assert!(world.contact_solve_stats().is_none());
+    }
 }
 
 #[test]
