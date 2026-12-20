@@ -44,8 +44,14 @@ function setup(pair, friction, reverse, mode) {
         const id = world.addBody(shape);
         ids[layer] = id;
         world.setCollisionFilter(id, 0, 0x7fff);
-        if (mode === "both" || (mode === "floor" && layer < 2)) {
+        if (mode === "both" || mode === "compliant" || (mode === "floor" && layer < 2)) {
             world.setContactResistance(id, { rolling: 1 / 128, spinning: 1 / 256 });
+        }
+        if (mode === "compliant") {
+            world.setContactCompliance(id, {
+                normal: 1 / 32768, tangential: 1 / 65536,
+                rolling: 1 / 131072, spinning: 1 / 262144, damping: 1 / 64,
+            });
         }
         if (!layer) continue;
         world.setInertia(id, [1, 1, 1]);
@@ -133,3 +139,4 @@ async function compare(mode, suffix, trace) {
 await compare("none", "", process.env.CHRONO_ROUNDED_TRACE);
 await compare("both", "-resistance", process.env.CHRONO_RESISTANCE_TRACE);
 await compare("floor", "-mixed-resistance", process.env.CHRONO_MIXED_TRACE);
+await compare("compliant", "-compliant", process.env.CHRONO_COMPLIANT_TRACE);

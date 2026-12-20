@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Drop two moving primitives onto a four-face fan and each other.
-#   bash src/tests/rust/mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance]
+#   bash src/tests/rust/mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant]
 # --resistance sets rolling and spinning friction to 1/128 m and 1/256 m
 # respectively on both moving bodies and the floor.
 # --mixed-resistance applies those coefficients to the floor and A only.
+# --compliant adds damped linear and angular compliance to --resistance.
 # Same single-precision Bullet build as mesh-drop.sh. OUT/cpp.csv has
 # no header. Each row records pair, friction, reverse insertion, zero-based
 # step, post-step states of A then B (position, quaternion wxyz, velocity,
@@ -15,8 +16,8 @@
 # floor (0) to the middle sphere or capsule (1) and the top primitive (2).
 # Reverse insertion adds B, A, floor, in that order.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && $3 != --resistance && $3 != --mixed-resistance ]]; then
-    echo "Usage: bash mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance]" >&2
+if (( $# > 3 )) || [[ $# == 3 && $3 != --resistance && $3 != --mixed-resistance && $3 != --compliant ]]; then
+    echo "Usage: bash mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
@@ -69,7 +70,7 @@ static_assert(sizeof(cbtScalar) == 4, "This test requires single-precision Bulle
 constexpr double dt = 1. / 256.;
 constexpr double rolling = 1. / 128.;
 constexpr double spinning = 1. / 256.;
-enum class Resistance { None, All, Mixed };
+enum class Resistance { None, All, Mixed, Compliant };
 using Stack = std::array<std::shared_ptr<ChBody>, 3>;
 
 struct Hit {
@@ -107,7 +108,8 @@ struct Report : ChContactContainer::ReportContactCallback {
         // The callback gives the direct couple in the contact frame,
         // before adding the moment of the force about either body.
         const bool floor = i == 0 || j == 0;
-        const bool resistance = mode == Resistance::All || (mode == Resistance::Mixed && floor);
+        const bool resistance = mode == Resistance::All || mode == Resistance::Compliant ||
+                                (mode == Resistance::Mixed && floor);
         // Chrono reports ordinary NSC contacts before the rolling list.
         if (mode == Resistance::Mixed && !floor && !hits.empty() && hits.back().lower == 0)
             throw std::runtime_error("Ordinary contact after rolling contact");
@@ -142,13 +144,20 @@ void run(const std::string& pair, double friction, bool reverse, Resistance mode
     solver->EnableDiagonalPreconditioner(false);
     solver->SetMaxIterations(300);
     solver->SetTolerance(1e-11);
-    auto make_material = [friction](bool resistance) {
+    auto make_material = [friction, mode](bool resistance) {
         auto material = std::make_shared<ChContactMaterialNSC>();
         material->SetFriction(friction);
         material->SetRestitution(0);
         if (resistance) {
             material->SetRollingFriction(rolling);
             material->SetSpinningFriction(spinning);
+        }
+        if (mode == Resistance::Compliant) {
+            material->SetCompliance(1. / 32768.);
+            material->SetComplianceT(1. / 65536.);
+            material->SetComplianceRolling(1. / 131072.);
+            material->SetComplianceSpinning(1. / 262144.);
+            material->SetDampingF(1. / 64.);
         }
         return material;
     };
@@ -264,8 +273,10 @@ int main(int argc, char** argv) {
         mode = Resistance::All;
     else if (argc == 2 && std::string(argv[1]) == "--mixed-resistance")
         mode = Resistance::Mixed;
+    else if (argc == 2 && std::string(argv[1]) == "--compliant")
+        mode = Resistance::Compliant;
     else if (argc != 1)
-        throw std::runtime_error("Expected [--resistance|--mixed-resistance]");
+        throw std::runtime_error("Expected [--resistance|--mixed-resistance|--compliant]");
     std::cout << std::setprecision(17);
     for (auto pair : {"sphere-box", "sphere-cylinder", "capsule-cylinder", "sphere-sphere", "sphere-capsule",
                       "capsule-capsule", "capsule-box"})

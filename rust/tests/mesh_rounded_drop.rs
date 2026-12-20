@@ -4,7 +4,7 @@ use chrono_rs::{
     geometry::CollisionMesh,
     joints::Solver,
     math::Vec3,
-    physics::{Body, ContactResistance, MeshContactMode, Nsc, System},
+    physics::{Body, ContactCompliance, ContactResistance, MeshContactMode, Nsc, System},
     surface::TriangleMesh,
 };
 use std::{
@@ -63,6 +63,7 @@ enum Resistance {
     None,
     Both,
     FloorOnly,
+    CompliantBoth,
 }
 
 fn run(out: &mut impl Write, fixture: &str, mode: Resistance) -> io::Result<()> {
@@ -101,8 +102,19 @@ fn run(out: &mut impl Write, fixture: &str, mode: Resistance) -> io::Result<()> 
     if mode != Resistance::None {
         bodies[0].resistance = resistance;
         bodies[1].resistance = resistance;
-        if mode == Resistance::Both {
+        if matches!(mode, Resistance::Both | Resistance::CompliantBoth) {
             bodies[2].resistance = resistance;
+        }
+    }
+    if mode == Resistance::CompliantBoth {
+        for body in &mut bodies {
+            body.compliance = ContactCompliance {
+                normal: 1. / 32768.,
+                tangential: 1. / 65536.,
+                rolling: 1. / 131072.,
+                spinning: 1. / 262144.,
+                damping: 1. / 64.,
+            };
         }
     }
     if reverse {
@@ -232,5 +244,14 @@ fn sliding_before_rolling_in_mixed_stacks() -> io::Result<()> {
         include_str!("mesh-rounded-drop-mixed-resistance.csv"),
         Resistance::FloorOnly,
         "CHRONO_MIXED_TRACE",
+    )
+}
+
+#[test]
+fn compliance_and_resistance_at_both_interfaces() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop-compliant.csv"),
+        Resistance::CompliantBoth,
+        "CHRONO_COMPLIANT_TRACE",
     )
 }

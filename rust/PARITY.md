@@ -1226,21 +1226,44 @@ compares net linear impulses and both angular velocities. It does not
 compare individual torque multipliers. These scenes omit cohesion,
 joints and moving floors.
 
-Run the two additional comparisons from the repository root.
+### Compliant stacks on a four-face floor
+
+The compliant run repeats the 28 stacks with resistance at both
+interfaces. Each surface has normal and tangential compliance of
+1/32768 and 1/65536 m/N, rolling and spinning compliance of
+1/131072 and 1/262144 rad/(N·m), and damping time 1/64 s.
+
+Chrono selects the smallest projected gradient norm before dividing by
+the initial norm to test convergence. In the two-capsule stack with
+friction 0.5 and the floor inserted first, candidates 185 and 207 at
+zero-based step 51 have different norms but identical relative residuals
+after rounding. Selecting 185 changes the iteration count at step 93
+from 63 to 64. The fixture checks that count and the final motion.
+
+The 3,584 steps cover 16,466 contacts and 250,277 solver iterations.
+Both interfaces have contacts on 3,536 steps and carry vertical impulses above
+1e−9 N·s on 3,440. Native Rust and Wasm reproduce the C++ ordered contact
+geometry, positions, velocities, spins, net linear impulses and iteration
+counts exactly. All three runs hit the iteration limit on the same 373
+steps. The comparison checks replay accuracy even on those steps.
+
+Run the three resistance comparisons from the repository root.
 
 ```sh
 out="$PWD/out/rolling"
-for mode in resistance mixed-resistance; do
+for mode in resistance mixed-resistance compliant; do
     bash src/tests/rust/mesh-rounded-drop.sh build "$out/$mode" "--$mode"
 done
 export CHRONO_RESISTANCE_TRACE="$out/resistance/native.csv"
 export CHRONO_MIXED_TRACE="$out/mixed-resistance/native.csv"
+export CHRONO_COMPLIANT_TRACE="$out/compliant/native.csv"
 cargo test --locked --test mesh_rounded_drop
 export CHRONO_RESISTANCE_TRACE="$out/resistance/wasm.csv"
 export CHRONO_MIXED_TRACE="$out/mixed-resistance/wasm.csv"
+export CHRONO_COMPLIANT_TRACE="$out/compliant/wasm.csv"
 node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
-unset CHRONO_RESISTANCE_TRACE CHRONO_MIXED_TRACE
-for mode in resistance mixed-resistance; do
+unset CHRONO_RESISTANCE_TRACE CHRONO_MIXED_TRACE CHRONO_COMPLIANT_TRACE
+for mode in resistance mixed-resistance compliant; do
     python3 src/tests/rust/mesh-rounded-drop.py "$out/$mode" --fixture "$out/$mode/summary.csv"
     cmp "rust/tests/mesh-rounded-drop-$mode.csv" "$out/$mode/summary.csv"
 done
