@@ -792,7 +792,36 @@ pub extern "C" fn shell_spheres(
     ) else {
         return -1;
     };
-    evaluate_rigid(report, dt, smc, self_contact, false)
+    evaluate_rigid(report, dt, smc, self_contact, RigidShape::Sphere)
+}
+
+/// Report-only variant of shell_spheres for capsules. The group step
+/// advances the world and all its shells together.
+#[no_mangle]
+pub extern "C" fn shell_capsules(
+    report: bool,
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+    self_contact: bool,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    evaluate_rigid(report, dt, smc, self_contact, RigidShape::Capsule)
 }
 
 /// As in shell_spheres, with body, shell face, rigid face before the
@@ -821,7 +850,13 @@ pub extern "C" fn shell_rigid_meshes(
     ) else {
         return -1;
     };
-    evaluate_rigid(report, dt, smc, self_contact, true)
+    evaluate_rigid(report, dt, smc, self_contact, RigidShape::Mesh)
+}
+
+enum RigidShape {
+    Sphere,
+    Capsule,
+    Mesh,
 }
 
 fn evaluate_rigid(
@@ -829,7 +864,7 @@ fn evaluate_rigid(
     dt: f64,
     smc: crate::physics::Smc,
     self_contact: bool,
-    rigid_meshes: bool,
+    shape: RigidShape,
 ) -> i32 {
     let Some(settings) =
         DATA.with_borrow(|data| Some(decode_surface(smc, data.as_slice().try_into().ok()?)))
@@ -839,12 +874,15 @@ fn evaluate_rigid(
     if !report {
         return MESH.with_borrow_mut(|mesh| {
             super::WORLD.with_borrow_mut(|world| {
-                if rigid_meshes {
-                    mesh.step_with_rigid_meshes(world, dt, settings, self_contact)
-                } else if self_contact {
-                    mesh.step_with_spheres_and_self_contact(world, dt, settings)
-                } else {
-                    mesh.step_with_spheres(world, dt, settings)
+                match shape {
+                    RigidShape::Mesh => {
+                        mesh.step_with_rigid_meshes(world, dt, settings, self_contact)
+                    }
+                    RigidShape::Sphere if self_contact => {
+                        mesh.step_with_spheres_and_self_contact(world, dt, settings)
+                    }
+                    RigidShape::Sphere => mesh.step_with_spheres(world, dt, settings),
+                    RigidShape::Capsule => return -1,
                 }
                 .map_or(-1, |count| count as i32)
             })
@@ -854,7 +892,7 @@ fn evaluate_rigid(
         super::WORLD.with_borrow(|world| {
             DATA.with_borrow_mut(|data| {
                 data.clear();
-                if rigid_meshes {
+                if matches!(shape, RigidShape::Mesh) {
                     let Ok(hits) = mesh.rigid_mesh_contacts(world, dt, settings) else {
                         return -1;
                     };
@@ -874,7 +912,12 @@ fn evaluate_rigid(
                     }
                     hits.len() as i32
                 } else {
-                    let Ok(hits) = mesh.sphere_contacts(world, dt, settings) else {
+                    let query = if matches!(shape, RigidShape::Capsule) {
+                        Mesh::capsule_contacts
+                    } else {
+                        Mesh::sphere_contacts
+                    };
+                    let Ok(hits) = query(mesh, world, dt, settings) else {
                         return -1;
                     };
                     for h in &hits {

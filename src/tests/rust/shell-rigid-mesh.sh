@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Generate the moving rigid mesh/BST trajectory with an FEA-enabled Chrono_core.
+# Generate the rigid body/BST trajectory with an FEA-enabled Chrono_core.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere ]]; then
-    echo "Usage: $0 BUILD OUT [--sphere]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere && $3 != --capsule ]]; then
+    echo "Usage: $0 BUILD OUT [--sphere|--capsule]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -22,6 +22,7 @@ cat > "$out/rigid.cpp" <<'CPP'
 #include <string>
 #include <vector>
 
+#include "chrono/collision/ChCollisionShapeCapsule.h"
 #include "chrono/collision/ChCollisionShapeSphere.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
@@ -72,6 +73,7 @@ int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
     const bool with_sphere = std::string(argv[2]) == "--sphere";
+    const bool capsule = std::string(argv[2]) == "--capsule";
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -120,9 +122,6 @@ int main(int argc, char** argv) {
     mesh->AddContactSurface(skin);
     sys.Add(mesh);
 
-    // Off-centre tip at (-0.375, -0.25, sweep) starts above the plate.
-    auto triangle = std::make_shared<ChTriangleMeshConnected>();
-    triangle->AddTriangle({0.125, 0.125, -0.25}, {-0.125, 0.125, 0.25}, {0.125, -0.125, 0.25});
     auto report = std::make_shared<ContactReport>();
     report->shell = skin->GetTrianglesXYZ().at(0).get();
     auto add = [&](const ChVector3d& center, std::shared_ptr<ChCollisionShape> shape) {
@@ -136,10 +135,18 @@ int main(int argc, char** argv) {
         sys.AddBody(body);
         report->samples.push_back({body});
     };
-    add({-0.5, -0.375, 0.25 + sweep},
-        std::make_shared<ChCollisionShapeTriangleMesh>(contact, triangle, false, false, sweep));
-    if (with_sphere)
-        add({0.375, -0.25, 0.25}, std::make_shared<ChCollisionShapeSphere>(contact, 0.25));
+    if (capsule) {
+        // Upright capsule with a 0.25 m centre segment and 0.125 m end radii.
+        add({0., 0., 0.25}, std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
+    } else {
+        // Off-centre tip at (-0.375, -0.25, sweep) starts above the plate.
+        auto triangle = std::make_shared<ChTriangleMeshConnected>();
+        triangle->AddTriangle({0.125, 0.125, -0.25}, {-0.125, 0.125, 0.25}, {0.125, -0.125, 0.25});
+        add({-0.5, -0.375, 0.25 + sweep},
+            std::make_shared<ChCollisionShapeTriangleMesh>(contact, triangle, false, false, sweep));
+        if (with_sphere)
+            add({0.375, -0.25, 0.25}, std::make_shared<ChCollisionShapeSphere>(contact, 0.25));
+    }
 
     auto write = [&](const ChVector3d& v) {
         if (!std::isfinite(v.Length()))
@@ -159,7 +166,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Step failed");
         sys.GetContactContainer()->ReportAllContacts(report);
 
-        // Both bodies have unit mass and isotropic inertia. Each shell
+        // All rigid bodies have unit mass and isotropic inertia. Each shell
         // node has one third of the 12 kg reference mass.
         ChVector3d momentum = VNULL;
         for (const auto& node : nodes)

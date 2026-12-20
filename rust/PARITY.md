@@ -339,6 +339,23 @@ triangle when self-contact, a second shell and both rigid shapes load the
 same base. The two rigid bodies stay apart in the C++ fixture. Coupling
 shells to other rigid shapes and non-smooth contact remains open.
 
+### Capsule against a deformable shell
+
+Run `bash src/tests/rust/shell-rigid-mesh.sh BUILD OUT --capsule` with an
+FEA-enabled build of the C++ sources at `32f4b18`. Compare `OUT/cpp.csv`
+with `rust/tests/shell-capsule.csv`. The 36 fields follow the rigid triangle
+fixture above. A sliding capsule of radius 0.125 m and cylindrical length
+0.25 m starts upright over a swept BST triangle. Contact lasts for steps
+0–166. The remaining 89 steps have no contact. The initial force on the
+capsule is (−1.125, 0, 4.125) N and the torque is (0, 0.28125, 0) N·m.
+
+Rust and Wasm check each component within 1e-8 m for position, 1e-7 m/s
+for velocity, 2e-7 rad/s for spin, 2e-8 for quaternion components and
+1e-5 N for force. The largest measured force difference was 5.46e-6 N.
+The tilted and horizontal tests check geometry separately. A horizontal
+sliding trajectory and persistent contact across shell edges still need
+C++ comparisons.
+
 ### Shell collision families
 
 The filtered group at `d018d8e` uses families 1, 2 and 3. Only the

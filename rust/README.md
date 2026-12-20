@@ -2951,7 +2951,7 @@ returned count. Use `system.step(dt, options, true)` for self-contact.
 
 Use `shell.step_with_rigid_bodies(&mut world, dt, settings, false)` for
 one shell or `Mesh::step_group_with_rigid_bodies` for a group. Both paths
-include spheres and triangle meshes. A group also resolves shell pairs
+include spheres, capsules and triangle meshes. A group also resolves shell pairs
 and optional self-contact on each shell. All contact loads use the same
 starting state and each clock advances once.
 
@@ -2983,6 +2983,37 @@ SMC law. For the group step and `mixed.contacts`, specify the law only on
 the first material. The latter query reports shell pairs and enabled
 self-contact. The step counts all contacts involving a shell. Other shapes
 still participate in rigid-only collisions.
+
+#### Capsule contact on a shell
+
+Use `shell.capsule_contacts(&world, dt, settings)` to inspect capsule
+witnesses and `shell.step_with_rigid_bodies` to advance the system.
+The capsule axis is local Z. The two dimensions in JavaScript are radius
+and cylindrical length, excluding the caps. The following example reuses
+the module, panel helper, timestep and material from the rigid mesh example.
+
+```js
+import { createShellRigidGroup } from "./chrono.mjs";
+
+const caps = await createShellRigidGroup(module, 1);
+panel(caps.shells[0], [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]);
+caps.world.setSmc(options.smc);
+const cap = caps.world.addBody({
+    mass: 1, capsule: [0.125, 0.25], position: [0, 0, 0.25],
+    inertia: [0.025, 0.025, 0.025],
+});
+caps.world.setVelocity(cap, [0.25, 0, -0.125]);
+caps.world.setMaterial(cap, { friction: options.friction });
+caps.world.setSmcMaterial(cap, options.coefficients);
+const capHits = caps.capsuleContacts(0, dt, options);
+const capCount = caps.step(dt, [options], [false]);
+```
+
+Each report identifies the shell face and rigid body. The world-space
+force acts at the capsule witness `pointB`. The shell receives the
+opposite load at `pointA`. Queries leave both clocks unchanged. Use the
+mixed group step even for a single capsule. The sphere-only and triangle
+mesh-only steps exclude capsules from shell contact.
 
 ### Flexible boundaries
 

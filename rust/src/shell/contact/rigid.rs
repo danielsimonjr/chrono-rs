@@ -1,8 +1,8 @@
-//! Two-way smooth contact between deformable triangles and rigid spheres or triangle meshes.
+//! Two-way smooth contact between deformable triangles and rigid primitives or triangle meshes.
 use super::{smc, CollisionFilter, CollisionMesh, Error, Mesh, SelfContact, ShellContact, Vec3};
 use crate::physics::System;
 
-/// A contact between shell face A and rigid sphere B, in world coordinates.
+/// A contact between shell face A and rigid sphere or capsule B, in world coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SphereContact {
     pub face: usize,
@@ -13,9 +13,12 @@ pub struct SphereContact {
     /// Signed separation in metres, negative for penetration.
     pub depth: f64,
     pub effective_radius: f64,
-    /// Force on the sphere in newtons at point_b.
+    /// Force on the rigid body in newtons at point_b.
     pub force: Vec3,
 }
+
+/// Capsule contacts have the same world-space fields as sphere contacts.
+pub type CapsuleContact = SphereContact;
 
 /// One shell–rigid mesh contact. Face IDs are local to the shell and
 /// rigid collision mesh respectively. The force acts on the rigid body.
@@ -29,12 +32,13 @@ pub struct RigidMeshContact {
 pub(super) enum Shapes {
     Spheres,
     Meshes,
-    SpheresAndMeshes,
+    Capsules,
+    AllSupported,
 }
 
 impl Mesh {
-    /// Couple this shell to spheres and triangle meshes in one world step.
-    /// Both shape types use the same initial state and SMC law. The returned
+    /// Couple this shell to spheres, capsules and triangle meshes in one world step.
+    /// All shapes use the same initial state and SMC law. The returned
     /// count includes enabled self-contact and excludes rigid-only contacts.
     pub fn step_with_rigid_bodies(
         &mut self,
@@ -85,27 +89,41 @@ impl Mesh {
         dt: f64,
         settings: SelfContact,
     ) -> Result<Vec<SphereContact>, Error> {
+        self.primitive_contacts(world, dt, settings, Shapes::Spheres)
+    }
+
+    /// Report only shell–capsule contacts, with one face ID per witness.
+    /// Use [Self::step_with_rigid_bodies] to apply these loads.
+    pub fn capsule_contacts(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<Vec<CapsuleContact>, Error> {
+        self.primitive_contacts(world, dt, settings, Shapes::Capsules)
+    }
+
+    fn primitive_contacts(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+        shapes: Shapes,
+    ) -> Result<Vec<SphereContact>, Error> {
         let mut remaining = 1 << 24;
-        self.rigid_contacts(
-            world,
-            dt,
-            settings,
-            &mut remaining,
-            Shapes::Spheres,
-            |hit| {
-                let c = hit.contact;
-                SphereContact {
-                    face: c.faces[0],
-                    body: hit.body,
-                    point_a: c.point_a,
-                    point_b: c.point_b,
-                    normal: c.normal,
-                    depth: c.depth,
-                    effective_radius: c.effective_radius,
-                    force: c.force,
-                }
-            },
-        )
+        self.rigid_contacts(world, dt, settings, &mut remaining, shapes, |hit| {
+            let c = hit.contact;
+            SphereContact {
+                face: c.faces[0],
+                body: hit.body,
+                point_a: c.point_a,
+                point_b: c.point_b,
+                normal: c.normal,
+                depth: c.depth,
+                effective_radius: c.effective_radius,
+                force: c.force,
+            }
+        })
     }
 
     pub(super) fn rigid_contacts<T>(
@@ -142,35 +160,40 @@ impl Mesh {
             }) {
                 continue;
             }
-            let hits = match shape {
-                Shapes::Spheres | Shapes::SpheresAndMeshes if body.radius > 0. => {
-                    *budget = budget
-                        .checked_sub(self.triangles.len())
-                        .ok_or(Error::ContactLimit)?;
-                    mesh.indexed_sphere_contacts(
-                        body.collision_frame().position,
+            let hits = if let Some(other) = &body.mesh {
+                if !matches!(shape, Shapes::Meshes | Shapes::AllSupported) {
+                    continue;
+                }
+                mesh.indexed_query_at(
+                    Some(other),
+                    body.collision_frame(),
+                    settings.sweep_radius,
+                    body.mesh_sweep_radius,
+                    budget,
+                )
+                .ok_or(Error::ContactLimit)?
+            } else {
+                let capsule = match (shape, body.capsule) {
+                    (Shapes::Capsules | Shapes::AllSupported, Some(c)) => Some(c),
+                    (Shapes::Spheres | Shapes::AllSupported, _) if body.radius > 0. => None,
+                    _ => continue,
+                };
+                *budget = budget
+                    .checked_sub(self.triangles.len())
+                    .ok_or(Error::ContactLimit)?;
+                let frame = body.collision_frame();
+                let hits = match capsule {
+                    Some(c) => mesh.indexed_capsule_contacts(frame, c, settings.sweep_radius),
+                    None => mesh.indexed_sphere_contacts(
+                        frame.position,
                         body.radius,
                         settings.sweep_radius,
-                    )
-                    .ok_or(Error::NonFinite)?
-                    .into_iter()
+                    ),
+                }
+                .ok_or(Error::NonFinite)?;
+                hits.into_iter()
                     .map(|(face, hit)| ([face, 0], hit))
                     .collect()
-                }
-                Shapes::Spheres => continue,
-                Shapes::Meshes | Shapes::SpheresAndMeshes => {
-                    let Some(other) = body.mesh.as_ref() else {
-                        continue;
-                    };
-                    mesh.indexed_query_at(
-                        Some(other),
-                        body.collision_frame(),
-                        settings.sweep_radius,
-                        body.mesh_sweep_radius,
-                        budget,
-                    )
-                    .ok_or(Error::ContactLimit)?
-                }
             };
             if contacts.len() + hits.len() > CollisionMesh::MAX_ELEMENTS {
                 return Err(Error::ContactLimit);

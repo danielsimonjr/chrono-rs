@@ -143,7 +143,34 @@ struct Query<'a> {
 // the first face attaining it, to avoid duplicate witnesses at creases.
 type Owners = BTreeMap<Feature, (f64, usize)>;
 
-impl Query<'_> {
+impl<'a> Query<'a> {
+    fn new(
+        mesh: &'a CollisionMesh,
+        vertices: &'a [Vec3],
+        capsule: Capsule,
+        sweep: f64,
+        margin: f64,
+        triangle: Option<TriangleMode>,
+    ) -> Option<Self> {
+        let h = capsule.height() * 0.5;
+        let r = capsule.radius();
+        let limit = r + sweep + margin;
+        let tol = h.max(r) * 128. * f64::EPSILON;
+        if !tol.is_normal() || tol >= r || !(h + limit).is_finite() {
+            return None;
+        }
+        Some(Self {
+            mesh,
+            vertices,
+            h,
+            r,
+            sweep,
+            limit,
+            triangle,
+            tol,
+        })
+    }
+
     fn outside(&self, distance: f64) -> bool {
         match &self.triangle {
             Some(mode) => distance > self.limit + mode.threshold,
@@ -286,7 +313,7 @@ impl Query<'_> {
         Some(())
     }
 
-    fn run(&self) -> Option<Vec<Contact>> {
+    fn run(&self, mut indexed: Option<&mut Vec<(usize, Contact)>>) -> Option<Vec<Contact>> {
         let mut out = Vec::new();
         let mut owners = Owners::new();
         let mut points = Vec::new();
@@ -357,6 +384,13 @@ impl Query<'_> {
                         }
                     }
                 }
+                if let Some(hits) = &mut indexed {
+                    for contact in out.drain(start..) {
+                        if contact.depth < 0. {
+                            hits.push((id, patch::to_world(contact, mode.capsule_frame)?));
+                        }
+                    }
+                }
                 continue;
             }
             hits[id] = Some(plane);
@@ -405,6 +439,33 @@ impl CollisionMesh {
         self.capsule_query(frame, capsule_frame, capsule, 0., 0., None)
     }
 
+    /// Penetrating shell witnesses in world coordinates, with the original
+    /// triangle IDs. Shared edges can contribute to both adjacent faces.
+    pub(crate) fn indexed_capsule_contacts(
+        &self,
+        capsule_frame: Frame,
+        capsule: Capsule,
+        sweep: f64,
+    ) -> Option<Vec<(usize, Contact)>> {
+        if !sweep.is_finite() || sweep < 0. {
+            return None;
+        }
+        let capsule_frame = checked_frame(capsule_frame)?;
+        if capsule.height() == 0. {
+            return self.indexed_sphere_contacts(capsule_frame.position, capsule.radius(), sweep);
+        }
+        let vertices = patch::local_vertices(self, Frame::IDENTITY, capsule_frame)?;
+        let triangle = TriangleMode {
+            mesh_frame: Frame::IDENTITY,
+            capsule_frame,
+            mesh_first: true,
+            threshold: 0.,
+        };
+        let mut hits = Vec::new();
+        Query::new(self, &vertices, capsule, sweep, 0., Some(triangle))?.run(Some(&mut hits))?;
+        Some(hits)
+    }
+
     pub(crate) fn capsule_query(
         &self,
         frame: Frame,
@@ -427,29 +488,13 @@ impl CollisionMesh {
         }
         let frame = checked_frame(frame)?;
         let vertices = patch::local_vertices(self, frame, capsule_frame)?;
-        let h = capsule.height() * 0.5;
-        let r = capsule.radius();
-        let limit = r + sweep + margin;
-        let tol = h.max(r) * 128. * f64::EPSILON;
-        if !tol.is_normal() || tol >= r || !(h + limit).is_finite() {
-            return None;
-        }
-        let mut hits = Query {
-            mesh: self,
-            vertices: &vertices,
-            h,
-            r,
-            sweep,
-            limit,
-            triangle: bullet.map(|(threshold, mesh_first)| TriangleMode {
-                mesh_frame: frame,
-                capsule_frame,
-                mesh_first: mesh_first || self.faces().len() > 1,
-                threshold,
-            }),
-            tol,
-        }
-        .run()?;
+        let triangle = bullet.map(|(threshold, mesh_first)| TriangleMode {
+            mesh_frame: frame,
+            capsule_frame,
+            mesh_first: mesh_first || self.faces().len() > 1,
+            threshold,
+        });
+        let mut hits = Query::new(self, &vertices, capsule, sweep, margin, triangle)?.run(None)?;
         for c in &mut hits {
             *c = patch::to_world(*c, capsule_frame)?;
         }
@@ -459,3 +504,68 @@ impl CollisionMesh {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod indexed_tests {
+    use super::*;
+    use crate::{math::Quat, surface::TriangleMesh};
+
+    fn shell() -> CollisionMesh {
+        CollisionMesh::new(
+            TriangleMesh::new(
+                vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y, Vec3::Z],
+                vec![[0, 1, 4], [0, 1, 2], [2, 1, 3]],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn swept_end_on_shared_edge_preserves_both_face_ids() {
+        let mesh = shell();
+        let pose = Frame::new(Vec3::new(0.5, 0.5, 0.4375), Quat::IDENTITY);
+        let capsule = Capsule::new(0.125, 0.5).unwrap();
+        let hits = mesh.indexed_capsule_contacts(pose, capsule, 0.125).unwrap();
+        assert_eq!(hits.len(), 2);
+        for (i, (id, c)) in hits.iter().enumerate() {
+            assert_eq!(*id, i + 1);
+            assert_eq!(c.point_a, Vec3::new(0.5, 0.5, 0.125));
+            assert_eq!(c.point_b, Vec3::new(0.5, 0.5, 0.0625));
+            assert!((c.depth + 0.0625).abs() < 1e-12);
+            assert!((c.normal - Vec3::Z).norm() < 1e-12);
+            assert_eq!(c.effective_radius, 0.1);
+        }
+        assert!(mesh
+            .indexed_capsule_contacts(pose, capsule, 0.0625)
+            .unwrap()
+            .is_empty());
+        for sweep in [-1., f64::NAN, f64::INFINITY] {
+            assert!(mesh
+                .indexed_capsule_contacts(pose, capsule, sweep)
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn horizontal_capsule_uses_each_triangles_axial_support() {
+        let mesh = shell();
+        let pose = Frame::new(
+            Vec3::new(0.5, 0.5, 0.0625),
+            Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2),
+        );
+        let capsule = Capsule::new(0.125, 0.5).unwrap();
+        let hits = mesh.indexed_capsule_contacts(pose, capsule, 0.).unwrap();
+        assert_eq!(hits.len(), 2);
+        for (i, (id, c)) in hits.iter().enumerate() {
+            assert_eq!(*id, i + 1);
+            let lo = 0.25 + 0.25 * i as f64;
+            assert!((lo - 1e-12..=lo + 0.25 + 1e-12).contains(&c.point_a.x));
+            assert!((c.point_a.y - 0.5).abs() < 1e-12 && c.point_a.z.abs() < 1e-12);
+            assert!((c.normal - Vec3::Z).norm() < 1e-12);
+            assert!((c.depth + 0.0625).abs() < 1e-12);
+            assert!((c.point_b - c.point_a - c.normal * c.depth).norm() < 1e-12);
+            assert_eq!(c.effective_radius, 0.1);
+        }
+    }
+}

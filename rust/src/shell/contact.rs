@@ -6,7 +6,7 @@ use crate::{
     math::{Frame, Vec3},
     physics::{smc, HertzMaterial, Material, Smc, SmcMaterial, System},
 };
-pub use rigid::{RigidMeshContact, SphereContact};
+pub use rigid::{CapsuleContact, RigidMeshContact, SphereContact};
 
 /// Contact properties of one shell surface. Set a positive
 /// sweep radius in metres before stepping. The default law is Hertz.
@@ -354,8 +354,8 @@ impl Mesh {
         )
     }
 
-    /// Advance every shell and the rigid world once, including both rigid
-    /// spheres and triangle meshes. Cross-shell, self and rigid contacts
+    /// Advance every shell and the rigid world once, including rigid
+    /// spheres, capsules and triangle meshes. Cross-shell, self and rigid contacts
     /// share the group limits. Rigid-only contacts do not enter the count.
     pub fn step_group_with_rigid_bodies(
         meshes: &mut [Self],
@@ -366,7 +366,7 @@ impl Mesh {
     ) -> Result<usize, Error> {
         Self::advance_group(
             meshes,
-            Some((world, rigid::Shapes::SpheresAndMeshes)),
+            Some((world, rigid::Shapes::AllSupported)),
             dt,
             settings,
             self_contact,
