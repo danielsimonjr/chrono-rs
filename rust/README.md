@@ -2094,6 +2094,22 @@ wins. Zero-length edges, coincident closest points and contacts with
 no movable endpoint carrying weight reject the step. Avoid duplicate
 pairs or adjacent edges sharing the same contact.
 
+To find contacts within an edge list, call `Mesh::edge_contacts` in
+Rust or `edgeContacts` in JavaScript before each step.
+
+```js
+const hits = mesh.edgeContacts([[0, 1], [1, 2], [3, 4]], 1 / 8, 0.5);
+const reactions = mesh.stepProjectedEdges(1 / 128, [], hits);
+```
+
+Supply each undirected edge once. The query leaves the mesh unchanged.
+It returns touching and overlapping pairs in input order, skipping pairs
+that share a node and contacts whose participating endpoints are fixed.
+At a shared vertex, an eligible neighboring edge pointing toward the
+other contact point suppresses the vertex contact. The earliest pair
+owns a repeated contact at the same feature. WebAssembly accepts up to
+10 million possible pairs before filtering and 33,333 returned pairs.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.
