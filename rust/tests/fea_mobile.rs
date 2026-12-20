@@ -62,21 +62,56 @@ fn step_enveloped(
     mesh.step_rigid_triangle_with_envelopes(DT, body, &FACES, RADII, envelopes, mu, settings())
 }
 
+fn impact(
+    mesh: &mut Mesh,
+    body: &mut RigidTriangle,
+    mu: f64,
+    restitution: f64,
+    threshold: f64,
+) -> Result<Vec<RigidContact>, Error> {
+    mesh.step_rigid_triangle_impact(
+        DT,
+        body,
+        &FACES,
+        RADII,
+        ENVELOPES,
+        mu,
+        restitution,
+        threshold,
+        settings(),
+    )
+}
+
+enum Case {
+    Base,
+    Envelope,
+    Bounce,
+}
+
 #[test]
 fn moving_support_matches_chrono_contacts_motion_and_reactions() {
-    replay(include_str!("fea-bullet-mobile.csv"), false);
+    replay(include_str!("fea-bullet-mobile.csv"), Case::Base);
 }
 
 #[test]
 fn moving_support_with_unequal_envelopes_matches_chrono() {
-    replay(include_str!("fea-bullet-mobile-envelope.csv"), true);
+    replay(
+        include_str!("fea-bullet-mobile-envelope.csv"),
+        Case::Envelope,
+    );
 }
 
-fn replay(csv: &str, with_envelopes: bool) {
+#[test]
+fn repeated_impacts_within_the_envelope_match_chrono() {
+    replay(include_str!("fea-bullet-mobile-bounce.csv"), Case::Bounce);
+}
+
+fn replay(csv: &str, case: Case) {
     let mut rows = csv.lines();
     for mu in [0., 0.5] {
         let (mut mesh, mut body) = scene();
         let mut contacts = 0;
+        let mut loaded = 0;
         let mut separated = 0;
         let mut touching = 0;
         for step in 1..=64 {
@@ -107,18 +142,20 @@ fn replay(csv: &str, with_envelopes: bool) {
             let incoming = body;
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let hits = if with_envelopes {
-                step_enveloped(&mut mesh, &mut body, ENVELOPES, mu)
-            } else {
-                mesh.step_rigid_triangle(DT, &mut body, &FACES, RADII, mu, settings())
+            let hits = match case {
+                Case::Base => {
+                    mesh.step_rigid_triangle(DT, &mut body, &FACES, RADII, mu, settings())
+                }
+                Case::Envelope => step_enveloped(&mut mesh, &mut body, ENVELOPES, mu),
+                Case::Bounce => impact(&mut mesh, &mut body, mu, 0.5, 1. / 256.),
             }
             .unwrap();
             assert_eq!(mesh.time(), row[2]);
             assert_eq!(hits.len() as f64, row[21], "friction {mu}, step {step}");
-            if with_envelopes {
-                assert_eq!(hits.len(), if step <= 43 { 3 } else { 0 });
-            } else {
+            if matches!(case, Case::Base) {
                 assert_eq!(!hits.is_empty(), (2..=33).contains(&step));
+            } else {
+                assert_eq!(hits.len(), if step <= 43 { 3 } else { 0 });
             }
             contacts += hits.len();
             let end = 22 + 13 * hits.len();
@@ -149,7 +186,20 @@ fn replay(csv: &str, with_envelopes: bool) {
                 vector(base + 10, hit.point_b, 1e-13);
                 let normal = hit.force.dot(hit.normal);
                 assert!(normal >= 0.);
-                assert_eq!(normal > 0., step <= 32);
+                if matches!(case, Case::Bounce) {
+                    assert_eq!(hit.distance > 0., step > 1);
+                    assert_eq!(normal > 0., row[base..base + 3].iter().any(|&v| v != 0.));
+                    if step == 1 {
+                        // Initial witnesses lie directly below each tip. Four
+                        // solver sweeps bring the relative speed close to 1/64.
+                        let floor_speed = body.velocity + body.angular_velocity.cross(hit.point_a);
+                        let relative = mesh.node(i).unwrap().velocity - floor_speed;
+                        assert!((relative.dot(hit.normal) - 1. / 64.).abs() < 1e-5);
+                    }
+                } else {
+                    assert_eq!(normal > 0., step <= 32);
+                }
+                loaded += usize::from(normal > 0.);
                 assert!((hit.force - hit.normal * normal).norm() <= mu * normal + 1e-12);
                 // The solver uses the incoming center. GetContactTorque
                 // uses the updated center and the same contact witness.
@@ -171,13 +221,16 @@ fn replay(csv: &str, with_envelopes: bool) {
             assert!((dp - force * DT).norm() < 1e-13);
             assert!((dl - local * DT).norm() < 1e-13);
         }
-        if with_envelopes {
-            assert_eq!(
+        match case {
+            Case::Base => assert_eq!(contacts, if mu == 0. { 86 } else { 89 }),
+            Case::Envelope => assert_eq!(
                 (separated, touching),
                 if mu == 0. { (112, 6) } else { (85, 7) }
-            );
-        } else {
-            assert_eq!(contacts, if mu == 0. { 86 } else { 89 });
+            ),
+            Case::Bounce => {
+                assert_eq!((separated, touching), (126, 3));
+                assert_eq!(loaded, if mu == 0. { 54 } else { 59 });
+            }
         }
     }
     assert!(rows.next().is_none());
@@ -282,6 +335,55 @@ fn invalid_envelopes_preserve_both_participants() {
             unchanged(&mesh, &before);
         }
     }
+}
+
+#[test]
+fn rebound_requires_strict_speed_and_distance_thresholds() {
+    let (mut mesh, mut body) = scene();
+    // After the free step, the tips move down at 1/256 m/s and the floor
+    // moves up at that speed. Restitution 1/2 predicts 1/256 m/s rebound.
+    let threshold: f64 = 1. / 256.;
+    body.velocity = Vec3::Z * threshold;
+    for id in 0..3 {
+        mesh.set_load(id, -Vec3::Z).unwrap();
+    }
+    let trial = |gap: f64, restitution, minimum| {
+        let mut floor = body;
+        floor.position.z = -gap;
+        let hits = impact(&mut mesh.clone(), &mut floor, 0., restitution, minimum).unwrap();
+        assert_eq!(hits.len(), 3);
+        assert!(hits.iter().all(|h| h.distance == gap));
+        hits.into_iter().map(|h| h.force.z).sum::<f64>()
+    };
+    let settled = trial(0., 0., 0.);
+    assert!(settled > 0.);
+    assert_eq!(trial(0., 0.5, threshold), settled);
+    let bouncing = trial(0., 0.5, threshold.next_down());
+    assert!((bouncing - 1.5 * settled).abs() < 1e-13);
+    let travel = threshold * DT;
+    assert_eq!(trial(travel, 0.5, 0.), trial(travel, 0., 0.));
+    assert_eq!(trial(travel / 2., 0.5, 0.), bouncing);
+}
+
+#[test]
+fn invalid_impact_parameters_preserve_both_participants() {
+    let (mut mesh, mut body) = scene();
+    body.velocity = Vec3::Z;
+    let original = body;
+    let before = mesh.clone();
+    let mut reject = |coefficient, threshold| {
+        assert_eq!(
+            impact(&mut mesh, &mut body, 0.5, coefficient, threshold),
+            Err(Error::InvalidProjection)
+        );
+        assert_eq!(body, original);
+        unchanged(&mesh, &before);
+    };
+    for bad in [-0.01, f64::NAN, f64::INFINITY] {
+        reject(bad, 0.);
+        reject(0.5, bad);
+    }
+    reject(1.01, 0.);
 }
 
 #[test]

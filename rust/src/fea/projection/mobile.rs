@@ -38,6 +38,8 @@ struct Pair {
     hit: RigidContact,
     frame: Frame,
     friction: f64,
+    restitution: f64,
+    bounce_threshold: f64,
 }
 
 impl Target for Pair {
@@ -48,6 +50,7 @@ impl Target for Pair {
         let [x, y, z] = weights;
         Ok(Some(Hit {
             participants: Participants::Rigid {
+                witnesses: [h.point_a, h.point_b],
                 face: [(a, x), (b, y), (c, z)],
                 arm: self
                     .frame
@@ -60,8 +63,8 @@ impl Target for Pair {
             gap: h.distance,
             velocity: Vec3::ZERO,
             friction: self.friction,
-            restitution: 0.,
-            bounce_threshold: 0.,
+            restitution: self.restitution,
+            bounce_threshold: self.bounce_threshold,
         }))
     }
 }
@@ -157,6 +160,27 @@ impl Mesh {
         friction: f64,
         settings: Projection,
     ) -> Result<Vec<RigidContact>, Error> {
+        self.step_rigid_triangle_impact(
+            dt, body, faces, radii, envelopes, friction, 0., 0.1, settings,
+        )
+    }
+
+    /// Couple a rigid triangle and XYZ surface with Newton restitution.
+    /// The coefficient must be in [0, 1]. The minimum rebound speed is in m/s.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_triangle_impact(
+        &mut self,
+        dt: f64,
+        body: &mut RigidTriangle,
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+        restitution: f64,
+        bounce_threshold: f64,
+        settings: Projection,
+    ) -> Result<Vec<RigidContact>, Error> {
+        super::validate_impact(restitution, bounce_threshold)?;
         body.validate()?;
         if radii
             .iter()
@@ -186,6 +210,8 @@ impl Mesh {
             .map(|([_, id], hit)| Pair {
                 frame,
                 friction,
+                restitution,
+                bounce_threshold,
                 hit: RigidContact {
                     face: faces[id],
                     point_a: hit.point_a - hit.normal * ea,

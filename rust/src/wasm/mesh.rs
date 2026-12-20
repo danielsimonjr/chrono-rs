@@ -631,6 +631,45 @@ pub extern "C" fn mesh_step_rigid_triangle_with_envelopes(
     sharpness: f64,
     tolerance: f64,
 ) -> i32 {
+    mesh_step_rigid_triangle_impact(
+        dt,
+        face_count,
+        rigid_radius,
+        mesh_radius,
+        rigid_envelope,
+        mesh_envelope,
+        friction,
+        0.,
+        0.1,
+        stabilization,
+        max_recovery_speed,
+        max_iterations,
+        omega,
+        sharpness,
+        tolerance,
+    )
+}
+
+/// Same records as mesh_step_rigid_triangle, with a common restitution
+/// coefficient and minimum rebound speed for the whole surface.
+#[no_mangle]
+pub extern "C" fn mesh_step_rigid_triangle_impact(
+    dt: f64,
+    face_count: usize,
+    rigid_radius: f64,
+    mesh_radius: f64,
+    rigid_envelope: f64,
+    mesh_envelope: f64,
+    friction: f64,
+    restitution: f64,
+    bounce_threshold: f64,
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> i32 {
     const BODY_WIDTH: usize = 26;
     const CONTACT_WIDTH: usize = 16;
     // Bullet stores at most four witnesses per face pair.
@@ -669,13 +708,15 @@ pub extern "C" fn mesh_step_rigid_triangle_with_envelopes(
             faces.push([a, b, c]);
         }
         let Ok(hits) = MESH.with_borrow_mut(|mesh| {
-            mesh.step_rigid_triangle_with_envelopes(
+            mesh.step_rigid_triangle_impact(
                 dt,
                 &mut body,
                 &faces,
                 [rigid_radius, mesh_radius],
                 [rigid_envelope, mesh_envelope],
                 friction,
+                restitution,
+                bounce_threshold,
                 settings,
             )
         }) else {

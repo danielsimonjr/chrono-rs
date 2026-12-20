@@ -63,8 +63,20 @@ async function replay(file, friction, rows, settings, expected) {
             const active = Math.hypot(...hit.force) > 0;
             if (active) loaded++;
             if (settings.envelopes) {
-                assert.equal(active, step <= 32, label);
                 if (step === 1) assert.equal(hit.distance, 0, label);
+                if (settings.restitution) {
+                    assert.equal(hit.distance > 0, step > 1, label);
+                    assert.equal(active, Math.hypot(...row.slice(offset, offset + 3)) > 0, label);
+                    if (step === 1) {
+                        // The floor starts at the origin with identity orientation.
+                        // Four sweeps approach half the free closing speed (4 dt).
+                        const floorSpeed = next.velocity[2] + cross(next.angularVelocity, hit.pointA)[2];
+                        const rebound = mesh.node(i).velocity[2] - floorSpeed;
+                        assert.ok(Math.abs(rebound - settings.restitution * 4 * dt) < 1e-5, label);
+                    }
+                } else {
+                    assert.equal(active, step <= 32, label);
+                }
             }
             if (hit.distance > 0) separated++;
             compare(offset, hit.force, 2e-12);
@@ -91,9 +103,12 @@ async function replay(file, friction, rows, settings, expected) {
     assert.deepEqual([count, loaded, separated], expected);
 }
 
+const envelope = { ...options, envelopes: [1 / 64, 1 / 128] };
+const bounce = { ...envelope, restitution: 0.5, bounceThreshold: 1 / 256 };
 for (const [file, settings, counts] of [
     ["fea-bullet-mobile.csv", options, [[86, 84, 0], [89, 87, 0]]],
-    ["fea-bullet-mobile-envelope.csv", { ...options, envelopes: [1 / 64, 1 / 128] }, [[129, 96, 112], [129, 96, 85]]],
+    ["fea-bullet-mobile-envelope.csv", envelope, [[129, 96, 112], [129, 96, 85]]],
+    ["fea-bullet-mobile-bounce.csv", bounce, [[129, 54, 126], [129, 59, 126]]],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
@@ -121,6 +136,13 @@ for (const envelopes of [
     [], [0], [1, 2, 3], [-1, 1], [1, -1], [0, NaN], [Infinity, 0], [Number.MAX_VALUE, Number.MAX_VALUE],
 ]) {
     assert.throws(() => mesh.stepRigidTriangle(dt, body, faces, radii, 0, { envelopes }), RangeError);
+    assert.deepEqual(state(), before);
+}
+for (const invalid of [
+    { restitution: -1 }, { restitution: 1.01 }, { restitution: NaN }, { restitution: null },
+    { bounceThreshold: -1 }, { bounceThreshold: Infinity }, { bounceThreshold: null },
+]) {
+    assert.throws(() => mesh.stepRigidTriangle(dt, body, faces, radii, 0, { ...bounce, ...invalid }), RangeError);
     assert.deepEqual(state(), before);
 }
 for (const args of [

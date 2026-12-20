@@ -6,6 +6,7 @@
 # Six more fields give world force and torque on the floor about its updated center.
 # OUT/mobile.csv appends floor position, rotation wxyz, velocity and local spin.
 # OUT/mobile-envelope.csv repeats the mobile test with unequal contact envelopes.
+# OUT/mobile-bounce.csv repeats the envelope test with restitution .5 and minimum bounce speed 1/256.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -76,11 +77,14 @@ struct Report : ChContactContainer::ReportContactCallback {
 };
 
 void run(double mu, const std::string& mode) {
-    const bool envelope = mode == "--mobile-envelope";
+    const bool bounce = mode == "--mobile-bounce";
+    const bool envelope = mode == "--mobile-envelope" || bounce;
     const bool mobile = mode == "--mobile" || envelope;
     const double rigid_envelope = envelope ? 1./64. : 0.;
     const double node_envelope = envelope ? 1./128. : 0.;
     ChSystemNSC sys;
+    if (bounce)
+        sys.SetMinBounceSpeed(1./256.);
     ChCollisionModel::SetDefaultSuggestedEnvelope(rigid_envelope);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -98,7 +102,7 @@ void run(double mu, const std::string& mode) {
 
     auto material = std::make_shared<ChContactMaterialNSC>();
     material->SetFriction(mu);
-    material->SetRestitution(0.);
+    material->SetRestitution(bounce ? .5f : 0.f);
     auto ground = std::make_shared<ChTriangleMeshConnected>();
     ground->AddTriangle({-1., -1., 0.}, {2., -1., 0.}, {-1., 2., 0.});
     auto floor = std::make_shared<ChBody>();
@@ -175,7 +179,7 @@ void run(double mu, const std::string& mode) {
         // Refreshing the floor witness through a rotating single-precision
         // transform adds a second rounding error to the separation check.
         if (mobile)
-            report->witness_tolerance = 6e-8;
+            report->witness_tolerance = bounce ? 7e-8 : 6e-8;
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
@@ -192,10 +196,22 @@ void run(double mu, const std::string& mode) {
             const auto point = hit.high + hit.normal / 32.;
             while (corner < n && (point - position[corner]).Length() > 3e-8)
                 ++corner;
-            if (corner == n || (hit.fn > 0.) != (step <= 32))
+            if (corner == n || (!bounce && (hit.fn > 0.) != (step <= 32)))
                 throw std::runtime_error("Unexpected load or corner order");
-            if (envelope && ((step == 1 && hit.gap != 0.) || (step > 32 && hit.gap <= 0.)))
+            if (envelope && ((step == 1 && hit.gap != 0.) || (step > (bounce ? 1 : 32) && hit.gap <= 0.)))
                 throw std::runtime_error("Unexpected envelope gap");
+            if (bounce && step == 1) {
+                // Evaluate relative speed on the same incoming contact row
+                // before and after projection. The floor starts at rest.
+                const auto free_speed = velocity[corner] + dt * applied[corner] / 2.;
+                const auto floor_speed = floor->GetPosDt() + Vcross(floor->GetAngVelLocal(), hit.low);
+                const auto relative = nodes[corner]->GetPosDt() - floor_speed;
+                const double approach = Vdot(free_speed, hit.normal);
+                const double rebound = Vdot(relative, hit.normal);
+                // Four sweeps leave a small residual in the coupled corners.
+                if (!(approach < -1./256. && rebound > 0. && std::abs(rebound + .5 * approach) < 1e-5))
+                    throw std::runtime_error("Unexpected rebound speed");
+            }
             ++corner;
             force -= hit.force;
             torque -= Vcross(hit.low - floor->GetPos(), hit.force);
@@ -265,3 +281,4 @@ CPP
 "$out/rigid" > "$out/cpp.csv"
 "$out/rigid" --mobile > "$out/mobile.csv"
 "$out/rigid" --mobile-envelope > "$out/mobile-envelope.csv"
+"$out/rigid" --mobile-bounce > "$out/mobile-bounce.csv"
