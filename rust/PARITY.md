@@ -207,8 +207,17 @@ observed component differences were below 2.012e−9 m and 1.132e−8 m/s.
 After measuring this case, the paired tests set limits of 3e−9 m and
 1.5e−8 m/s. They check exact contact counts and equal and opposite
 momentum transfers within 1e−12 kg·m/s on every step. The pair API
-uses one shared contact material and does not combine self-contact
-and cross-mesh contact in a single step.
+does not combine self-contact and cross-mesh contact in one step.
+
+The distinct-material fixture at `2913dbb` keeps the same geometry and
+changes the second surface to kn=256, kt=2048, gn=6, gt=3, friction
+0.125 and restitution 0.25. Direct Hooke contact averages the four
+coefficients and limits friction to 0.125 times the normal load.
+Each contact initially applies (−0.78125, 0, 6.25) N to the upper
+triangle. All three contacts persist for 67 steps. Tests use the same
+limits as the shared-material case and check reversed surface order.
+This direct-coefficient fixture does not exercise restitution-dependent
+damping.
 
 To regenerate, set `BUILD` to a shared Chrono_core build with FEA.
 
@@ -218,6 +227,8 @@ bash src/tests/rust/shell-self-contact.sh "$BUILD" out/slide --slide
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/fold --fold
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/multi --multi
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/pair --pair
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/materials --materials
+cp out/materials/cpp.csv rust/tests/shell-contact-materials.csv
 cp out/pair/cpp.csv rust/tests/shell-contact-pair.csv
 cp out/multi/cpp.csv rust/tests/shell-self-contact-multi.csv
 cp out/fold/cpp.csv rust/tests/shell-self-contact-fold.csv

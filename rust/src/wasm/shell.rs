@@ -247,10 +247,65 @@ pub extern "C" fn shell_evaluate_contacts(
         },
         elasticity: HertzMaterial { young, poisson },
     };
+    let second = paired.then_some(SelfContact {
+        sweep_radius: other_radius,
+        ..settings
+    });
+    evaluate_contacts(report_only, dt, settings, second)
+}
+
+/// DATA holds two consecutive surface records. The SMC law belongs to the system.
+#[no_mangle]
+pub extern "C" fn shell_pair_materials(
+    report_only: bool,
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    let decode = |&[sweep_radius, friction, restitution, kn, kt, gn, gt, adhesion, adhesion_dmt, young, poisson]: &[f64; 11]| SelfContact {
+        sweep_radius, friction, restitution, smc,
+        coefficients: SmcMaterial { kn, kt, gn, gt, adhesion, adhesion_dmt },
+        elasticity: HertzMaterial { young, poisson },
+    };
+    let Some((a, b)) = DATA.with_borrow(|data| {
+        let ([a, b], []) = data.as_chunks::<11>() else {
+            return None;
+        };
+        Some((decode(a), decode(b)))
+    }) else {
+        return -1;
+    };
+    evaluate_contacts(report_only, dt, a, Some(b))
+}
+
+fn evaluate_contacts(
+    report_only: bool,
+    dt: f64,
+    settings: SelfContact,
+    second: Option<SelfContact>,
+) -> i32 {
     if report_only {
         let Ok(contacts) = MESH.with_borrow(|mesh| {
-            if paired {
-                OTHER.with_borrow(|other| mesh.contacts_with(other, dt, settings, other_radius))
+            if let Some(material) = second {
+                OTHER.with_borrow(|other| {
+                    mesh.contacts_with_materials(other, dt, settings, material)
+                })
             } else {
                 mesh.self_contacts(dt, settings)
             }
@@ -269,8 +324,8 @@ pub extern "C" fn shell_evaluate_contacts(
         });
     }
     MESH.with_borrow_mut(|mesh| {
-        let result = if paired {
-            OTHER.with_borrow_mut(|other| mesh.step_with_mesh(other, dt, settings, other_radius))
+        let result = if let Some(material) = second {
+            OTHER.with_borrow_mut(|other| mesh.step_with_materials(other, dt, settings, material))
         } else {
             mesh.step_with_self_contact(dt, settings)
         };

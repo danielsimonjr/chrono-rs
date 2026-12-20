@@ -37,6 +37,21 @@ fn settings(radius: f64) -> SelfContact {
     }
 }
 
+fn upper_material() -> SelfContact {
+    SelfContact {
+        friction: 0.125,
+        restitution: 0.25,
+        coefficients: SmcMaterial {
+            kn: 256.,
+            kt: 2048.,
+            gn: 6.,
+            gt: 3.,
+            ..SmcMaterial::default()
+        },
+        ..settings(B)
+    }
+}
+
 fn panel(mesh: &mut Mesh, positions: [Vec3; 3]) {
     let ids = positions.map(|p| mesh.add_node(p, false).unwrap());
     mesh.add_triangle(ids, Material::isotropic(1000., 0.).unwrap(), 60., 0.1)
@@ -94,15 +109,52 @@ fn unequal_sweeps_and_opposite_forces_at_three_vertices() {
 }
 
 #[test]
-fn sliding_pair_matches_chrono_and_transfers_the_queried_impulse() {
+fn distinct_materials_mix_symmetrically_and_limit_sliding() {
     let (mut a, mut b) = pair();
-    let rows = include_str!("shell-contact-pair.csv");
+    let (mut other_a, mut other_b) = pair();
+    let (sa, sb) = (settings(A), upper_material());
+    let hits = a.contacts_with_materials(&b, DT, sa, sb).unwrap();
+    let reversed = b.contacts_with_materials(&a, DT, sb, sa).unwrap();
+    assert_eq!(hits.len(), 3);
+    assert_eq!(reversed.len(), 3);
+    // Mean stiffnesses 192 and 3072, damping 4 and 2, reduced mass 1/2.
+    // The smaller friction coefficient caps the 1 N trial at 0.78125 N.
+    let normal = 192. * (A + B - GAP) + 4. * 0.5 * 0.125;
+    let trial = (3072. * DT + 2. * 0.5) * 0.25;
+    let expected = Vec3::new(-trial.min(0.125 * normal), 0., normal);
+    for hit in hits {
+        assert_eq!(hit.force, expected);
+        let back = reversed.iter().find(|h| h.point_a == hit.point_b).unwrap();
+        assert_eq!(back.point_b, hit.point_a);
+        assert_eq!(back.force, -hit.force);
+    }
+    assert_eq!(a.step_with_materials(&mut b, DT, sa, sb).unwrap(), 3);
+    assert_eq!(
+        other_b
+            .step_with_materials(&mut other_a, DT, sb, sa)
+            .unwrap(),
+        3
+    );
+    same(&a, &other_a);
+    same(&b, &other_b);
+}
+
+fn check_trajectory(rows: &str, other: Option<SelfContact>) {
+    let (mut a, mut b) = pair();
     assert_eq!(rows.lines().count(), 256);
     for (step, row) in rows.lines().enumerate() {
         let (pa, pb) = (momentum(&a), momentum(&b));
-        let hits = a.contacts_with(&b, DT, settings(A), B).unwrap();
+        let hits = match other {
+            Some(sb) => a.contacts_with_materials(&b, DT, settings(A), sb),
+            None => a.contacts_with(&b, DT, settings(A), B),
+        }
+        .unwrap();
         let impulse = hits.iter().fold(Vec3::ZERO, |f, h| f + h.force) * DT;
-        let count = a.step_with_mesh(&mut b, DT, settings(A), B).unwrap();
+        let count = match other {
+            Some(sb) => a.step_with_materials(&mut b, DT, settings(A), sb),
+            None => a.step_with_mesh(&mut b, DT, settings(A), B),
+        }
+        .unwrap();
         assert_eq!(count, hits.len());
         assert!((momentum(&a) - pa + impulse).norm() < 1e-12);
         assert!((momentum(&b) - pb - impulse).norm() < 1e-12);
@@ -126,6 +178,40 @@ fn sliding_pair_matches_chrono_and_transfers_the_queried_impulse() {
         }
         assert!(fields.next().is_none());
     }
+}
+
+#[test]
+fn sliding_pair_matches_chrono_and_transfers_the_queried_impulse() {
+    check_trajectory(include_str!("shell-contact-pair.csv"), None);
+}
+
+#[test]
+fn distinct_materials_match_chrono_and_transfer_the_queried_impulse() {
+    check_trajectory(
+        include_str!("shell-contact-materials.csv"),
+        Some(upper_material()),
+    );
+}
+
+#[test]
+fn invalid_second_material_or_different_contact_law_preserves_both_meshes() {
+    let (mut a, mut b) = pair();
+    let (initial_a, initial_b) = pair();
+    let mut mismatched = upper_material();
+    mismatched.smc.model = SmcModel::Hertz;
+    let mut invalid = upper_material();
+    invalid.coefficients.gn = f64::NAN;
+    for sb in [mismatched, invalid, settings(0.)] {
+        assert!(a.contacts_with_materials(&b, DT, settings(A), sb).is_err());
+        assert!(a.step_with_materials(&mut b, DT, settings(A), sb).is_err());
+        same(&a, &initial_a);
+        same(&b, &initial_b);
+    }
+    assert_eq!(
+        a.step_with_materials(&mut b, DT, settings(A), upper_material())
+            .unwrap(),
+        3
+    );
 }
 
 #[test]

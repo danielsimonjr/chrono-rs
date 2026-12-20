@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi && $3 != --pair ]]; then
-    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi && $3 != --pair && $3 != --materials ]]; then
+    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair|--materials]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -35,7 +35,8 @@ using namespace chrono::fea;
 int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
-    const bool pair = std::string(argv[2]) == "--pair";
+    const bool materials = std::string(argv[2]) == "--materials";
+    const bool pair = materials || std::string(argv[2]) == "--pair";
     const bool multi = pair || std::string(argv[2]) == "--multi";
     const bool slide = multi || std::string(argv[2]) == "--slide";
     const bool fold = std::string(argv[2]) == "--fold";
@@ -100,14 +101,15 @@ int main(int argc, char** argv) {
         (i == 0 ? base : top)->AddElement(face);
     }
 
-    auto contact = std::make_shared<ChContactMaterialSMC>();
-    contact->SetKn(128);
-    contact->SetKt(4096);
-    contact->SetGn(multi ? 2 : 0);
-    contact->SetGt(multi ? 1 : 0);
-    contact->SetFriction(0.5f);
-    contact->SetRestitution(0.4f);
     auto attach = [&](const std::shared_ptr<ChMesh>& mesh, size_t first, size_t faces, double radius) {
+        const bool alternate = materials && mesh == top;
+        auto contact = std::make_shared<ChContactMaterialSMC>();
+        contact->SetKn(alternate ? 256 : 128);
+        contact->SetKt(alternate ? 2048 : 4096);
+        contact->SetGn(alternate ? 6 : (multi ? 2 : 0));
+        contact->SetGt(alternate ? 3 : (multi ? 1 : 0));
+        contact->SetFriction(alternate ? 0.125f : 0.5f);
+        contact->SetRestitution(alternate ? 0.25f : 0.4f);
         mesh->SetAutomaticGravity(false);
         auto skin = std::make_shared<ChContactSurfaceMesh>(contact);
         if (pair)
