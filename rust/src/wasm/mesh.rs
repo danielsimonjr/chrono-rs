@@ -1,5 +1,10 @@
 //! Mesh and rigid body worlds have separate clocks and lifetimes.
-use crate::{fea::Mesh, math::Vec3};
+use super::geometry::{index, DATA};
+use crate::{
+    fea::{ExplicitMethod, Mesh, Projection},
+    math::Vec3,
+    solver::ChronoPsor,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -60,16 +65,85 @@ pub extern "C" fn mesh_step(dt: f64, implicit: bool) -> bool {
     })
 }
 
+fn explicit_method(method: u32) -> Option<ExplicitMethod> {
+    match method {
+        0 => Some(ExplicitMethod::Euler),
+        1 => Some(ExplicitMethod::Heun),
+        2 => Some(ExplicitMethod::RungeKutta),
+        _ => None,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn mesh_step_explicit(dt: f64, method: u32) -> bool {
-    use crate::fea::ExplicitMethod;
-    let method = match method {
-        0 => ExplicitMethod::Euler,
-        1 => ExplicitMethod::Heun,
-        2 => ExplicitMethod::RungeKutta,
-        _ => return false,
+    let Some(method) = explicit_method(method) else {
+        return false;
     };
     MESH.with_borrow_mut(|m| m.step_with(dt, method).is_ok())
+}
+
+/// Replace pairs of node IDs in DATA with xyz forces on the first nodes.
+/// Return the number of output doubles, or -1 without advancing the mesh.
+#[no_mangle]
+pub extern "C" fn mesh_step_projected(
+    dt: f64,
+    method: u32,
+    count: usize,
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> i32 {
+    // Each link imposes three scalar constraints for the projection sweep.
+    if count > 100_000 / 3
+        || !(1..=100_000).contains(&max_iterations)
+        || 3 * count > 100_000_000 / max_iterations
+    {
+        return -1;
+    }
+    let method = match method {
+        3 => ExplicitMethod::SemiImplicit,
+        code => match explicit_method(code) {
+            Some(method) => method,
+            None => return -1,
+        },
+    };
+    let settings = Projection {
+        stabilization,
+        max_recovery_speed,
+        solver: ChronoPsor {
+            max_iterations,
+            omega,
+            sharpness,
+            tolerance,
+            warm_start: false,
+        },
+    };
+    DATA.with_borrow_mut(|data| {
+        // Reserve the entire return buffer before the native step commits.
+        if data.len() != 2 * count || data.try_reserve_exact(count).is_err() {
+            return -1;
+        }
+        let mut links = Vec::with_capacity(count);
+        for &[a, b] in data.as_chunks::<2>().0 {
+            let (Some(a), Some(b)) = (index(a), index(b)) else {
+                return -1;
+            };
+            links.push([a, b]);
+        }
+        let Ok(forces) =
+            MESH.with_borrow_mut(|mesh| mesh.step_projected(dt, method, &links, settings))
+        else {
+            return -1;
+        };
+        data.clear();
+        for force in forces {
+            data.extend([force.x, force.y, force.z]);
+        }
+        data.len() as i32
+    })
 }
 
 #[no_mangle]
