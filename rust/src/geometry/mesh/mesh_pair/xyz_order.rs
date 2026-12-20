@@ -14,11 +14,20 @@ pub(super) fn bounds(
 ) -> Option<Vec<Aabb>> {
     let mut result = Vec::with_capacity(xyz.faces().len() + 1);
     result.push(mesh.scalar_proxy_bounds(frame, ma[0], ma[1])?);
+    append_xyz(&mut result, xyz, mb)?;
+    Some(result)
+}
+
+pub(super) fn append_xyz(
+    result: &mut Vec<Aabb>,
+    xyz: &CollisionMesh,
+    margins: [f32; 2],
+) -> Option<()> {
     let identity = Transform::new(Frame::IDENTITY)?;
     for j in 0..xyz.faces().len() {
-        result.push(face_bounds(xyz, j, &identity, mb)?);
+        result.push(face_bounds(xyz, j, &identity, margins)?);
     }
-    Some(result)
+    Some(())
 }
 
 pub(super) struct Dispatch {

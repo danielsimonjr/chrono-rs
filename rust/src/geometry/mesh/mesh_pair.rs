@@ -4,7 +4,8 @@
 use super::{checked_frame, patch, Aabb, CollisionMesh, Contact, Frame, Vec3};
 use crate::geometry::{
     scalar::{Transform, V},
-    CachedContact, ChildHistory, ContactManifold, ManifoldPoint, RigidXyzHistory,
+    CachedContact, ChildHistory, ContactManifold, ManifoldPoint, RigidTriangleHistory,
+    RigidXyzHistory,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -866,6 +867,79 @@ impl CollisionMesh {
         Some((hits, next))
     }
 
+    /// Mobile single-triangle bodies against this world-space XYZ skin.
+    /// Rigid proxies precede the skin and exclude one another by family.
+    /// Skin pairs occupy dispatcher slots but emit no solver contacts here.
+    /// Witnesses retain both envelopes and use rigid-first orientation.
+    pub(crate) fn multiple_xyz_contacts(
+        &self,
+        rigid: &[(CollisionMesh, Frame)],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        history: &RigidTriangleHistory,
+    ) -> Option<(IndexedHits, RigidTriangleHistory)> {
+        let split = rigid.len();
+        if split > Self::MAX_ELEMENTS
+            || radii
+                .into_iter()
+                .chain(envelopes)
+                .any(|x| x < 0. || !(x as f32).is_finite())
+        {
+            return None;
+        }
+        let mut bounds = Vec::with_capacity(split + self.faces().len());
+        for (mesh, frame) in rigid {
+            if mesh.faces().len() != 1 {
+                return None;
+            }
+            bounds.push(mesh.scalar_proxy_bounds(*frame, envelopes[0] as f32, radii[0] as f32)?);
+        }
+        xyz_order::append_xyz(&mut bounds, self, [envelopes[1] as f32, radii[1] as f32])?;
+        let mut next = history.clone();
+        let mut active = vec![false; split];
+        let mut ranks = BTreeMap::new();
+        for (rank, &(a, b)) in next
+            .proxies
+            .advance_except_prefix(&bounds, split)?
+            .iter()
+            .enumerate()
+        {
+            if a < split && b >= split {
+                active[a] = true;
+                ranks.insert([a, b - split], rank);
+            }
+        }
+
+        let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
+        let margin = f64::from(radii[0] as f32) + f64::from(radii[1] as f32);
+        let mut remaining = 1 << 24;
+        let mut hits = Vec::new();
+        for (id, (mesh, frame)) in rigid.iter().enumerate() {
+            if !active[id] {
+                continue;
+            }
+            let local = self.indexed_with_margin(
+                Some(mesh),
+                Some(*frame),
+                [radii[1] + eb, radii[0] + ea],
+                Some(margin),
+                &mut remaining,
+            )?;
+            for ([_, face], hit) in local {
+                let key = [id, face];
+                if ranks.contains_key(&key) {
+                    if hits.len() == Self::MAX_ELEMENTS {
+                        return None;
+                    }
+                    hits.push((key, hit));
+                }
+            }
+        }
+        // Preserve each manifold's own witness order.
+        hits.sort_by_key(|(key, _)| ranks[key]);
+        Some((hits, next))
+    }
+
     /// XYZ contacts use a positive safe margin. A strictly penetrating
     /// candidate can refresh to coincident scalar witnesses and still
     /// support a load. Shell queries retain their strict zero margin.
@@ -1226,6 +1300,49 @@ mod tests {
             (Vec3::X + Vec3::Z) * 0.5,
             (Vec3::Y + Vec3::Z) * 0.5,
         ])
+    }
+
+    #[test]
+    fn multiple_xyz_uses_body_then_face_ids_in_shared_dispatcher_order() {
+        let floor = triangle([
+            Vec3::new(-2., -2., 0.),
+            Vec3::new(2., -2., 0.),
+            Vec3::Y * 2.,
+        ]);
+        let skin = CollisionMesh::from_nodes(
+            vec![
+                Vec3::ZERO,
+                Vec3::X + Vec3::Z,
+                Vec3::Y + Vec3::Z,
+                Vec3::X * 0.25,
+                Vec3::X + Vec3::Z,
+                Vec3::Y + Vec3::Z,
+            ],
+            vec![[0, 1, 2], [3, 4, 5]],
+        )
+        .unwrap();
+        let frame = Frame::new(-Vec3::Z * D, Quat::IDENTITY);
+        let mut bodies = [(floor.clone(), frame), (floor, frame)];
+        let query = |rigid: &[(CollisionMesh, Frame)], past: &RigidTriangleHistory| {
+            skin.multiple_xyz_contacts(rigid, [D / 2.; 2], [D / 4., D / 8.], past)
+        };
+        let (hits, history) = query(&bodies, &RigidTriangleHistory::default()).unwrap();
+        // At equal proximity the second registered floor is visited first.
+        assert_eq!(hits.len(), 4);
+        for ((ids, hit), expected) in hits.iter().zip([[1, 0], [0, 0], [1, 1], [0, 1]]) {
+            assert_eq!(*ids, expected);
+            let p = skin.vertices()[skin.faces()[ids[1]][0]];
+            assert_eq!(hit.normal, Vec3::Z);
+            assert_eq!(hit.point_a, p - Vec3::Z * (D / 4.));
+            assert_eq!(hit.point_b, p - Vec3::Z * (5. * D / 8.));
+            assert_eq!(hit.depth, -3. * D / 8.);
+        }
+        bodies[0].1.position = -Vec3::Z * 4.;
+        let (remaining, _) = query(&bodies, &history).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|(ids, _)| ids[0] == 1));
+        bodies[0].0 = skin.clone();
+        assert!(query(&bodies, &history).is_none());
     }
 
     #[test]

@@ -3003,6 +3003,22 @@ limited to one rigid body and one material per surface. Different
 materials per face, multiple moving bodies and implicit coupling
 remain unverified in this combined solve.
 
+### Independent moving triangles against a shared XYZ face
+
+Run `bash src/tests/rust/fea-bullet-multiple.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-bullet-multiple.csv`. Two independently
+moving supports of 8 and 12 kg share a diagonal initially. Both are in
+collision family 1, which excludes itself and admits the deformable face
+in family 0. The solver packs six velocities per body in registration
+order before the active node velocities.
+
+The native and Wasm replays cover friction 0 and 0.5 over 128 steps.
+Chrono reports contacts on supports 1, 1, 0 in that order through
+step 44 of each run. Of 264 contacts, 192 carry load. Each body has
+its own force, torque, position, rotation, velocity and spin in the
+trace. This comparison excludes rigid-to-rigid collisions, deformable
+self-contact and multiple compound supports.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

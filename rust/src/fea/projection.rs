@@ -5,7 +5,8 @@ mod mobile;
 pub(crate) use bullet::sum_triangle_reactions;
 pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImpact};
 pub use mobile::{
-    CoupledContacts, RigidContact, RigidHistory, RigidMesh, RigidTriangle, SurfaceMaterial,
+    CoupledContacts, RigidContact, RigidHistory, RigidMesh, RigidTriangle, RigidTriangleHistory,
+    SurfaceMaterial,
 };
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
@@ -377,6 +378,7 @@ impl EdgePair {
 
 enum Participants {
     Rigid {
+        body_index: usize,
         witnesses: [Vec3; 2],
         face: [(usize, f64); 3],
         arm: Vec3,
@@ -746,7 +748,7 @@ impl Mesh {
         edges: &[E],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project_coupled(dt, method, links, (targets, edges), settings, None)
+        self.project_coupled(dt, method, links, (targets, edges), settings, &mut [])
     }
 
     fn project_coupled<P: Target, E: Target>(
@@ -756,7 +758,7 @@ impl Mesh {
         links: &[[usize; 2]],
         (targets, edges): (&[P], &[E]),
         settings: Projection,
-        rigid: Option<&mut mobile::Motion>,
+        rigid: &mut [mobile::Motion],
     ) -> Result<Vec<Vec3>, Error> {
         let limit = settings.max_recovery_speed;
         if !limit.is_finite()
@@ -801,7 +803,7 @@ impl Mesh {
         let mut offsets = vec![None; self.next.len()];
         let mut mass = Vec::new();
         let mut rhs = Vec::new();
-        if let Some(body) = rigid.as_deref() {
+        for body in rigid.iter() {
             body.pack(&mut mass, &mut rhs);
         }
         let node_start = mass.len();
@@ -851,6 +853,7 @@ impl Mesh {
                 match surface.participants {
                     Participants::Node(id) => add(id, v),
                     Participants::Rigid {
+                        body_index,
                         face,
                         arm,
                         rotation,
@@ -859,14 +862,15 @@ impl Mesh {
                         for (id, weight) in face {
                             add(id, v * weight);
                         }
+                        let base = 6 * body_index;
                         let torque = arm.cross(rotation.conjugate().rotate(-v));
                         row.extend([
-                            (0, -v.x),
-                            (1, -v.y),
-                            (2, -v.z),
-                            (3, torque.x),
-                            (4, torque.y),
-                            (5, torque.z),
+                            (base, -v.x),
+                            (base + 1, -v.y),
+                            (base + 2, -v.z),
+                            (base + 3, torque.x),
+                            (base + 4, torque.y),
+                            (base + 5, torque.z),
                         ]);
                     }
                     Participants::Triangles { nodes, .. } => {
@@ -896,11 +900,12 @@ impl Mesh {
             } else {
                 let relative = match surface.participants {
                     Participants::Rigid {
+                        body_index,
                         face,
                         witnesses: [p, q],
                         ..
                     } => {
-                        let body = rigid.as_deref().ok_or(Error::InvalidProjection)?;
+                        let body = rigid.get(body_index).ok_or(Error::InvalidProjection)?;
                         let local = body.rotation.conjugate().rotate(p - body.position);
                         let speed = body.velocity
                             + body.rotation.rotate(body.angular_velocity.cross(local));
@@ -960,8 +965,11 @@ impl Mesh {
                 SolveError::InvalidSettings => Error::InvalidProjection,
                 _ => Error::NonFinite,
             })?;
-        if let Some(body) = rigid {
-            body.correct(dt, &solved.velocity[..node_start])?;
+        for (body, values) in rigid
+            .iter_mut()
+            .zip(solved.velocity[..node_start].as_chunks::<6>().0)
+        {
+            body.correct(dt, values)?;
         }
         for (node, v) in self
             .next

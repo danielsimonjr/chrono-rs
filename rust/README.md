@@ -2406,6 +2406,42 @@ The solver includes the body's rotation when evaluating point velocity.
 This step accepts no additional body loads or links. WebAssembly accepts up to 8,333
 deformable faces subject to the solver iteration limit.
 
+### Several independently moving triangles
+
+Use `Mesh::step_rigid_triangles` with a mutable slice of
+`fea::RigidTriangle` and one `fea::RigidTriangleHistory::default()`
+per simulation. JavaScript accepts the same triangle objects as
+`stepRigidTriangle`. For a mesh with a face on nodes 0, 1 and 2, try
+two separate supports with different masses and moments of inertia.
+
+```js
+let supports = [
+    { vertices: [[-1, -1, 0], [1.125, -1, 0], [-1, 1.125, 0]],
+      mass: 8, inertia: [2, 2, 2] },
+    { vertices: [[1.125, -1, 0], [1.125, 1.125, 0], [-1, 1.125, 0]],
+      mass: 12, inertia: [4, 4, 4] },
+];
+const step = mesh.stepRigidTriangles(
+    1 / 128, supports, [[0, 1, 2]], [3 / 32, 1 / 32], 0.5,
+    { envelopes: [1 / 64, 1 / 128], stabilization: 0.75,
+      maxRecoverySpeed: 1 / 256, maxIterations: 4 },
+);
+supports = step.bodies;
+```
+
+The solver advances all bodies and nodes once. Rust returns
+`(body_index, contact)` pairs. JavaScript includes `bodyIndex` on each
+entry in `step.contacts`. Indices are zero-based. Keep body order stable
+and reset history with `history.clear()` or `mesh.clearRigidHistory()`
+when reassigning indices. A failed step preserves all participants and
+the last successful contact history.
+
+Use 1–256 bodies with one triangle each and shared contact settings.
+Only contacts between the supports and the deformable mesh are solved.
+The Wasm limit is 8,333 body and face combinations, subject to the
+iteration budget. For several faces on a single body, use the connected
+mesh API below.
+
 ### Coupling a connected rigid mesh
 
 Use `Mesh::step_rigid_mesh` with `fea::RigidMesh` or JavaScript

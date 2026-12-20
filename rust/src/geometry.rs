@@ -30,6 +30,13 @@ pub(crate) fn triangle_uv([a, b, c]: [Vec3; 3], p: Vec3) -> [f64; 2] {
     [u, v]
 }
 
+/// One proxy per mobile triangle, then one per deformable XYZ triangle.
+/// Direct triangle pairs clear their witnesses on every collision pass.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RigidTriangleHistory {
+    proxies: crate::broadphase::TriangleProxies,
+}
+
 /// Rigid child manifolds per world-space XYZ triangle, in registration
 /// order. Each proxy can keep its own skipped children between steps.
 #[derive(Clone, Debug, Default)]

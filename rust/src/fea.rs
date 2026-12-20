@@ -11,8 +11,8 @@ pub(crate) use projection::sum_triangle_reactions;
 pub use projection::{
     triangle_reactions, BulletHistory, ContactSettings, CoupledContacts, EdgeContact, EdgePair,
     FaceContact, MixedContacts, NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection,
-    RigidContact, RigidHistory, RigidMesh, RigidTriangle, SurfaceMaterial, SweptEdgeContact,
-    SweptMixedContacts, TriangleContact, TriangleImpact,
+    RigidContact, RigidHistory, RigidMesh, RigidTriangle, RigidTriangleHistory, SurfaceMaterial,
+    SweptEdgeContact, SweptMixedContacts, TriangleContact, TriangleImpact,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

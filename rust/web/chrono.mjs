@@ -1577,33 +1577,53 @@ function meshApi(wasm, gravity) {
         check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
         return [friction, restitution];
     }
+    function rigidBodyInput(body, indexed) {
+        check(Object.prototype.toString.call(body) === "[object Object]");
+        const { vertices, faces: rigidFaces, mass, inertia, position = [0, 0, 0], rotation = [1, 0, 0, 0],
+            velocity = [0, 0, 0], angularVelocity = [0, 0, 0], ...extra } = body;
+        check(Object.keys(extra).length === 0 && Array.isArray(vertices));
+        const vertexCount = vertices.length;
+        if (indexed) {
+            check(vertexCount >= 3 && vertexCount <= 65536 && Array.isArray(rigidFaces));
+            check(rigidFaces.length >= 1 && rigidFaces.length <= 65536);
+        } else check(vertexCount === 3 && !Object.hasOwn(body, "faces"));
+        const rigidCount = indexed ? rigidFaces.length : 1;
+        check(Number.isFinite(mass) && mass > 0);
+        const moments = vector(inertia);
+        check(moments.every(x => x > 0));
+        const geometryLength = 3 * (vertexCount + (indexed ? rigidCount : 0));
+        const record = new Float64Array(geometryLength + 17);
+        for (let i = 0; i < vertexCount; i++) record.set(vector(vertices[i]), 3 * i);
+        if (indexed) {
+            for (let i = 0; i < rigidCount; i++) record.set(faceIds(rigidFaces[i], vertexCount), 3 * (vertexCount + i));
+        }
+        record.set([mass, ...moments, ...vector(position), ...vehicleRotation(rotation),
+            ...vector(velocity), ...vector(angularVelocity)], geometryLength);
+        return { record, vertexCount, rigidCount };
+    }
     function stepRigid(dt, body, faces, radii, material, options, kind) {
-        const indexed = kind !== "triangle", separate = kind === "materials";
+        const multiple = kind === "triangles", separate = kind === "materials";
+        const indexed = kind !== "triangle" && !multiple;
         const combined = kind === "combined" || separate;
         check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
         const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
         const pair = nonnegativePair(envelopes);
-        const impact = indexed || restitution !== undefined || bounceThreshold !== undefined;
+        const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (separate) step = wasm.mesh_step_rigid_mesh_with_materials;
+        if (multiple) step = wasm.mesh_step_rigid_triangles;
+        else if (separate) step = wasm.mesh_step_rigid_mesh_with_materials;
         else if (combined) step = wasm.mesh_step_rigid_mesh_with_self_contact;
         else if (kind === "tracked") step = wasm.mesh_step_rigid_mesh_tracked;
         else if (indexed) step = wasm.mesh_step_rigid_mesh;
         else if (impact) step = wasm.mesh_step_rigid_triangle_impact;
         else step = extended ? wasm.mesh_step_rigid_triangle_with_envelopes : wasm.mesh_step_rigid_triangle;
         check(typeof step === "function");
-        check(Object.prototype.toString.call(body) === "[object Object]");
-        const { vertices, faces: rigidFaces, mass, inertia, position = [0, 0, 0], rotation = [1, 0, 0, 0],
-            velocity = [0, 0, 0], angularVelocity = [0, 0, 0], ...extra } = body;
-        check(Object.keys(extra).length === 0 && Array.isArray(vertices));
-        const vertexCount = vertices.length, faceCount = faces.length;
-        if (indexed) {
-            check(vertexCount >= 3 && vertexCount <= 65536 && Array.isArray(rigidFaces));
-            check(rigidFaces.length >= 1 && rigidFaces.length <= 65536);
-        } else check(vertexCount === 3 && !Object.hasOwn(body, "faces"));
-        const rigidCount = indexed ? rigidFaces.length : 1;
-        const maxHits = 4 * rigidCount * faceCount;
+        if (multiple) check(Array.isArray(body) && body.length >= 1 && body.length <= 256);
+        const bodyCount = multiple ? body.length : 1, faceCount = faces.length;
+        const first = rigidBodyInput(multiple ? body[0] : body, indexed);
+        const { vertexCount, rigidCount } = first;
+        const maxHits = 4 * rigidCount * bodyCount * faceCount;
         const maxSelfHits = combined ? 2 * faceCount * (faceCount - 1) : 0;
         const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits, projection);
         check(explicitMethods[code] === "explicit");
@@ -1619,22 +1639,15 @@ function meshApi(wasm, gravity) {
             contact.push(material);
             if (impact) writeBounce(contact, contact.length, restitution, bounceThreshold);
         }
-        check(Number.isFinite(mass) && mass > 0);
-        const moments = vector(inertia);
-        check(moments.every(x => x > 0));
-        const geometryLength = 3 * (vertexCount + (indexed ? rigidCount : 0));
-        const geometry = new Float64Array(geometryLength);
-        for (let i = 0; i < vertexCount; i++) geometry.set(vector(vertices[i]), 3 * i);
-        if (indexed) {
-            for (let i = 0; i < rigidCount; i++) geometry.set(faceIds(rigidFaces[i], vertexCount), 3 * (vertexCount + i));
-        }
         const ids = new Float64Array(3 * faceCount);
         for (let i = 0; i < faceCount; i++) ids.set(faceIds(faces[i]), 3 * i);
-        writeVectors(wasm, wasm.mesh_values, geometry, [mass], moments, vector(position),
-            vehicleRotation(rotation), vector(velocity), vector(angularVelocity), ids);
-        const counts = indexed ? [vertexCount, rigidCount, faceCount] : [faceCount];
+        const records = [first.record];
+        for (let i = 1; i < bodyCount; i++) records.push(rigidBodyInput(body[i], false).record);
+        writeVectors(wasm, wasm.mesh_values, ...records, ids);
+        const counts = indexed ? [vertexCount, rigidCount, faceCount] : multiple ? [bodyCount, faceCount] : [faceCount];
         const size = step(dt, ...counts, rigidRadius, meshRadius, ...contact, ...settings);
-        const bodyWidth = geometryLength + 17, stride = indexed ? 17 : 16;
+        const recordWidth = records[0].length, bodyWidth = recordWidth * bodyCount;
+        const stride = indexed || multiple ? 17 : 16;
         const start = bodyWidth + (combined ? 2 : 0), selfStride = meshContactWidth + 3;
         check(size >= start && size <= start + stride * maxHits + selfStride * maxSelfHits);
         const data = geometryResult(wasm, size);
@@ -1645,26 +1658,32 @@ function meshApi(wasm, gravity) {
         const selfStart = start + stride * count;
         check(size === selfStart + selfStride * selfCount);
         const triple = i => [data[i], data[i + 1], data[i + 2]];
-        const updated = {
-            vertices: Array.from({ length: vertexCount }, (_, i) => triple(3 * i)),
-            mass: data[geometryLength], inertia: triple(geometryLength + 1),
-            position: triple(geometryLength + 4), rotation: Array.from(data.subarray(geometryLength + 7, geometryLength + 11)),
-            velocity: triple(geometryLength + 11), angularVelocity: triple(geometryLength + 14),
-        };
-        if (indexed) updated.faces = Array.from({ length: rigidCount }, (_, i) => triple(3 * (vertexCount + i)));
+        const updated = Array.from({ length: bodyCount }, (_, i) => {
+            const base = i * recordWidth, state = base + recordWidth - 17;
+            const result = {
+                vertices: Array.from({ length: vertexCount }, (_, j) => triple(base + 3 * j)),
+                mass: data[state], inertia: triple(state + 1),
+                position: triple(state + 4), rotation: Array.from(data.subarray(state + 7, state + 11)),
+                velocity: triple(state + 11), angularVelocity: triple(state + 14),
+            };
+            if (indexed) result.faces = Array.from({ length: rigidCount }, (_, j) => triple(base + 3 * (vertexCount + j)));
+            return result;
+        });
         const contacts = Array.from({ length: count }, (_, i) => {
-            const j = start + stride * i + Number(indexed);
+            const j = start + stride * i + Number(indexed || multiple);
             const hit = { face: triple(j), pointA: triple(j + 3), pointB: triple(j + 6), normal: triple(j + 9),
                 distance: data[j + 12], force: triple(j + 13) };
-            if (indexed) hit.rigidFace = data[j - 1];
+            if (multiple) hit.bodyIndex = index(data[j - 1], bodyCount);
+            else if (indexed) hit.rigidFace = data[j - 1];
             return hit;
         });
-        if (!combined) return { body: updated, contacts };
+        if (multiple) return { bodies: updated, contacts };
+        if (!combined) return { body: updated[0], contacts };
         const selfContacts = Array.from({ length: selfCount }, (_, i) => {
             const j = selfStart + i * selfStride;
             return { ...meshContact(data, j, triple), force: triple(j + meshContactWidth) };
         });
-        return { body: updated, contacts, selfContacts };
+        return { body: updated[0], contacts, selfContacts };
     }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.mesh_reset(...vector(g)));
@@ -1795,6 +1814,10 @@ function meshApi(wasm, gravity) {
         // act on the deformable mesh. Indexed contacts identify both faces.
         stepRigidTriangle(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "triangle");
+        },
+        // Each triangle moves independently. Contacts identify its input index.
+        stepRigidTriangles(dt, bodies, faces, radii, friction, options = {}) {
+            return stepRigid(dt, bodies, faces, radii, friction, options, "triangles");
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");

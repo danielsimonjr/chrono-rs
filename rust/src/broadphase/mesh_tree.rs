@@ -590,13 +590,24 @@ pub(crate) struct TriangleProxies {
     tree: Option<MeshTree>,
     order: Vec<(usize, usize)>,
     manifolds: Vec<(usize, usize)>,
+    excluded_prefix: usize,
 }
 
 impl TriangleProxies {
     /// Supply tight scalar bounds in stable face order. Append new faces
     /// at the end. A smaller list starts a fresh registration.
     pub(crate) fn advance(&mut self, bounds: &[Aabb]) -> Option<&[(usize, usize)]> {
-        self.advance_dispatch(bounds, |_| {})?;
+        self.advance_except_prefix(bounds, 0)
+    }
+
+    /// Exclude pairs within a prefix of mutually masked rigid triangles.
+    /// Keep their leaves in the tree so traversal order stays unchanged.
+    pub(crate) fn advance_except_prefix(
+        &mut self,
+        bounds: &[Aabb],
+        prefix: usize,
+    ) -> Option<&[(usize, usize)]> {
+        self.update(bounds, prefix, |_| {})?;
         Some(&self.manifolds)
     }
 
@@ -606,10 +617,21 @@ impl TriangleProxies {
     pub(crate) fn advance_dispatch(
         &mut self,
         bounds: &[Aabb],
-        mut on_release: impl FnMut((usize, usize)),
+        on_release: impl FnMut((usize, usize)),
     ) -> Option<&[(usize, usize)]> {
+        self.update(bounds, 0, on_release)?;
+        Some(&self.order)
+    }
+
+    fn update(
+        &mut self,
+        bounds: &[Aabb],
+        prefix: usize,
+        mut on_release: impl FnMut((usize, usize)),
+    ) -> Option<()> {
         let n = bounds.len();
-        if n > 2 * crate::geometry::CollisionMesh::MAX_ELEMENTS
+        if prefix > n
+            || n > 2 * crate::geometry::CollisionMesh::MAX_ELEMENTS
             || bounds
                 .iter()
                 .any(|b| !b.min.is_finite() || !b.max.is_finite() || b.is_inverted())
@@ -618,12 +640,15 @@ impl TriangleProxies {
         }
         if n < 2 {
             *self = Self::default();
-            return Some(&[]);
+            return Some(());
         }
         // On failure leave no partially updated topology for a later call.
         let mut order = std::mem::take(&mut self.order);
         let mut manifolds = std::mem::take(&mut self.manifolds);
-        let tree = self.tree.take().filter(|t| t.leaf_count() <= n);
+        let tree = self
+            .tree
+            .take()
+            .filter(|t| t.leaf_count() <= n && self.excluded_prefix == prefix);
         let old = tree.as_ref().map_or(0, MeshTree::leaf_count);
         let mut tree = tree.unwrap_or_else(|| {
             order.clear();
@@ -647,7 +672,9 @@ impl TriangleProxies {
             tree.query(id, &mut stack, &mut budget, |i| {
                 callbacks += 1;
                 let pair = (id.min(i), id.max(i));
-                if cached.insert(pair) {
+                // Bullet counts overlap callbacks even when filtering
+                // prevents the corresponding pair from entering the cache.
+                if pair.1 >= prefix && cached.insert(pair) {
                     if order.len() >= crate::geometry::CollisionMesh::MAX_ELEMENTS {
                         return None;
                     }
@@ -685,7 +712,8 @@ impl TriangleProxies {
         self.order = order;
         self.manifolds = manifolds;
         self.tree = Some(tree);
-        Some(&self.order)
+        self.excluded_prefix = prefix;
+        Some(())
     }
 }
 
@@ -817,6 +845,35 @@ mod tests {
         assert_eq!(proxies.order[1], (2, 3));
         assert_eq!(contacts[1..], [proxies.order[0], proxies.order[2]]);
         assert_eq!(proxies.advance(&bounds).unwrap(), contacts);
+    }
+
+    #[test]
+    fn triangle_prefix_excludes_rigid_pairs_but_keeps_skin_pairs_in_order() {
+        let mut proxies = TriangleProxies::default();
+        let bounds = [interval(0.); 4];
+        let all = proxies.advance(&bounds).unwrap().to_vec();
+        assert_eq!(all.len(), 6);
+        assert_eq!(all[0], (0, 1));
+        for _ in 0..2 {
+            assert_eq!(
+                proxies.advance_except_prefix(&bounds, 2).unwrap(),
+                &all[1..]
+            );
+        }
+        assert!(proxies.advance_except_prefix(&bounds, 5).is_none());
+        assert_eq!(proxies.order, &all[1..]);
+        assert!(proxies
+            .advance_except_prefix(&bounds, 4)
+            .unwrap()
+            .is_empty());
+        assert_eq!(proxies.advance(&bounds).unwrap(), all);
+        // Unfiltered, 363 coincident proxies would exhaust the 65536-slot cache.
+        let mut dense = TriangleProxies::default();
+        let pairs = dense
+            .advance_except_prefix(&[interval(0.); 363], 362)
+            .unwrap();
+        assert_eq!(pairs.len(), 362);
+        assert!(pairs.iter().all(|&(_, b)| b == 362));
     }
 
     #[test]
