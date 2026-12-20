@@ -384,6 +384,31 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         const data = Array.from(geometryResult(wasm, 6));
         return { force: data.slice(0, 3), torque: data.slice(3) };
     }
+    const solverSelectors = new Map([
+        ["bb-contact", wasm.set_bb_contact_solver],
+        ["pjacobi", wasm.set_pjacobi_solver],
+        ["chrono-psor", wasm.set_chrono_psor_solver],
+        ["apgd", wasm.set_apgd_solver],
+    ]);
+    function setSweepSettings(write, options, defaultOmega) {
+        check(Object.prototype.toString.call(options) === "[object Object]");
+        const { maxIterations = 50, omega = defaultOmega, sharpness = 1, tolerance = 0, ...unknown } = options;
+        check(Object.keys(unknown).length === 0);
+        checkSweepSettings(maxIterations, omega, sharpness, tolerance);
+        check(write?.(maxIterations, omega, sharpness, tolerance));
+    }
+    function sweepSettings(read) {
+        check(read?.() === 4);
+        const [maxIterations, omega, sharpness, tolerance] = geometryResult(wasm, 4);
+        return { maxIterations, omega, sharpness, tolerance };
+    }
+    function sweepStats(read) {
+        const count = read?.();
+        if (count === 0) return null;
+        check(count === 3);
+        const [iterations, maxViolation, maxDelta] = geometryResult(wasm, count);
+        return { iterations, maxViolation, maxDelta };
+    }
     const set = (i, kind, v) => check(wasm.set_vector(id(i), kind, ...vector(v)));
     function installSteering(chassis, json, location, rotation, kind) {
         id(chassis);
@@ -546,15 +571,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             };
         },
         setJointSolver(name) {
-            if (["bb-contact", "pjacobi", "apgd"].includes(name)) {
-                const select = name === "bb-contact" ? wasm.set_bb_contact_solver :
-                    name === "pjacobi" ? wasm.set_pjacobi_solver : wasm.set_apgd_solver;
-                check(typeof select === "function");
-                select();
+            if (name === "psor" || name === "bb") {
+                wasm.set_solver(name === "bb");
                 return;
             }
-            check(["psor", "bb"].includes(name));
-            wasm.set_solver(name === "bb");
+            const select = solverSelectors.get(name);
+            check(typeof select === "function");
+            select();
         },
         // Configure projected solvers without switching the active solver.
         setApgdSettings(options = {}) {
@@ -570,17 +593,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { maxIterations, tolerance };
         },
         setJacobiSettings(options = {}) {
-            check(Object.prototype.toString.call(options) === "[object Object]");
-            const { maxIterations = 50, omega = 0.2, sharpness = 1, tolerance = 0, ...unknown } = options;
-            check(Object.keys(unknown).length === 0);
-            checkSweepSettings(maxIterations, omega, sharpness, tolerance);
-            check(wasm.set_jacobi_settings?.(maxIterations, omega, sharpness, tolerance));
+            setSweepSettings(wasm.set_jacobi_settings, options, 0.2);
         },
-        jacobiSettings() {
-            check(wasm.jacobi_settings?.() === 4);
-            const [maxIterations, omega, sharpness, tolerance] = geometryResult(wasm, 4);
-            return { maxIterations, omega, sharpness, tolerance };
+        jacobiSettings: () => sweepSettings(wasm.jacobi_settings),
+        setChronoPsorSettings(options = {}) {
+            setSweepSettings(wasm.set_chrono_psor_settings, options, 1);
         },
+        chronoPsorSettings: () => sweepSettings(wasm.chrono_psor_settings),
         setMeshContactMode(name) {
             const mode = meshContactModes.indexOf(name);
             check(mode >= 0 && wasm.set_mesh_contact_mode?.(mode));
@@ -818,13 +837,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [iterations, residual, converged] = geometryResult(wasm, count);
             return { iterations, residual, converged: Boolean(converged) };
         },
-        jacobiSolveStats() {
-            const count = wasm.jacobi_solve_stats?.();
-            if (count === 0) return null;
-            check(count === 3);
-            const [iterations, maxViolation, maxDelta] = geometryResult(wasm, count);
-            return { iterations, maxViolation, maxDelta };
-        },
+        jacobiSolveStats: () => sweepStats(wasm.jacobi_solve_stats),
+        chronoPsorSolveStats: () => sweepStats(wasm.chrono_psor_solve_stats),
         contactSolveStats() {
             const count = wasm.contact_solve_stats?.();
             if (count === 0) return null;

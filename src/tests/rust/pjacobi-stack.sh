@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: bash pjacobi-stack.sh BUILD OUT [--apgd|--apgd-custom]
+# Usage: bash pjacobi-stack.sh BUILD OUT [--apgd|--apgd-custom|--psor|--psor-custom]
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --apgd && $3 != --apgd-custom ]]; then
-    echo "Usage: $0 BUILD OUT [--apgd|--apgd-custom]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --apgd && $3 != --apgd-custom && $3 != --psor && $3 != --psor-custom ]]; then
+    echo "Usage: $0 BUILD OUT [--apgd|--apgd-custom|--psor|--psor-custom]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -15,6 +15,7 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/pjacobi.cpp" <<'CPP'
 #include "chrono/solver/ChSolverPJacobi.h"
 #include "chrono/solver/ChSolverAPGD.h"
+#include "chrono/solver/ChSolverPSOR.h"
 #include <string>
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
@@ -93,11 +94,12 @@ struct RecordedAPGD : ChSolverAPGD {
 };
 
 int main(int argc, char** argv) {
-    const bool custom = argc == 2 && std::string(argv[1]) == "--apgd-custom";
-    const bool apgd = custom || (argc == 2 && std::string(argv[1]) == "--apgd");
+    const std::string mode = argc == 2 ? argv[1] : "";
+    const bool apgd = mode == "--apgd" || mode == "--apgd-custom";
+    const bool psor = mode == "--psor" || mode == "--psor-custom";
+    const bool custom = mode == "--apgd-custom" || mode == "--psor-custom";
     const int budget = custom ? 20 : 50;
-    // Exercise both first-iteration and later early exits during impact.
-    const double tolerance = custom ? 1.5 : 0.;
+    const double tolerance = custom ? (apgd ? 1.5 : .01) : 0.;
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -106,9 +108,15 @@ int main(int argc, char** argv) {
     auto accelerated = std::make_shared<RecordedAPGD>();
     std::shared_ptr<ChIterativeSolverVI> solver = accelerated;
     if (!apgd) {
-        solver = std::make_shared<ChSolverPJacobi>();
-        solver->SetOmega(.2);
-        solver->SetSharpnessLambda(1.);
+        if (psor) {
+            solver = std::make_shared<ChSolverPSOR>();
+            solver->SetOmega(custom ? .875 : 1.);
+            solver->SetSharpnessLambda(custom ? .75 : 1.);
+        } else {
+            solver = std::make_shared<ChSolverPJacobi>();
+            solver->SetOmega(.2);
+            solver->SetSharpnessLambda(1.);
+        }
         solver->SetRecordViolation(true);
     }
     sys.SetSolver(solver);
@@ -169,8 +177,11 @@ int main(int argc, char** argv) {
         const bool empty = apgd && report->count == 0;
         const int iterations = empty ? 0 : solver->GetIterations();
         const double error = apgd ? accelerated->error : solver->GetError();
-        const bool valid = empty ? error == 0. : (iterations >= 0 && iterations <= budget &&
-            (iterations < budget) == (error < tolerance) && error == solver->GetError());
+        // APGD reports a zero-based index on early exit. PSOR and Jacobi
+        // count completed sweeps, including a possible exit on the last one.
+        const bool valid = empty ? error == 0. :
+            (iterations >= (apgd ? 0 : 1) && iterations <= budget && error == solver->GetError() &&
+             (iterations < budget ? error < tolerance : (!apgd || error >= tolerance)));
         if (sys.GetNumContacts() != report->count || !std::isfinite(error) || !valid)
             throw std::runtime_error("unexpected contact or iteration count");
         early |= report->count && iterations < budget;
@@ -183,7 +194,7 @@ int main(int argc, char** argv) {
         }
         std::cout << step << ',' << report->count << ',' << iterations << ',' << error;
         if (!apgd)
-            std::cout << ',' << solver->GetDeltalambdaHistory().back();
+            std::cout << ',' << solver->GetDeltalambdaHistory().at(iterations - 1);
         state(*layers[1]);
         state(*layers[2]);
         for (size_t j = 0; j < layers.size(); ++j) {

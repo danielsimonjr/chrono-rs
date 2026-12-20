@@ -550,3 +550,54 @@ fn apgd_projects_joint_rows_then_reports_empty_nsc_flight() {
     assert!(world.contact_solve_stats().is_none());
     assert!(world.jacobi_solve_stats().is_none());
 }
+
+#[test]
+fn chrono_psor_propagates_a_rod_impulse_through_two_joints_in_one_sweep() {
+    use chrono_rs::{
+        joints::{Mode, Solver},
+        solver::ChronoPsor,
+    };
+    let mut world = system(Vec3::ZERO, 0., 0.);
+    let settings = ChronoPsor {
+        max_iterations: 1,
+        ..ChronoPsor::default()
+    };
+    assert!(world.set_chrono_psor_settings(settings));
+    assert_eq!(world.joint_solver, Solver::Psor);
+    assert!(!world.set_chrono_psor_settings(ChronoPsor {
+        warm_start: true,
+        ..settings
+    }));
+    assert_eq!(world.chrono_psor_settings(), settings);
+    world.joint_solver = Solver::ChronoPsor;
+    for i in 0..3 {
+        let mut body = sphere(1., Vec3::X * (2. * i as f64));
+        if i == 0 {
+            body.velocity = 2. * Vec3::X;
+        }
+        world.add_body(body);
+    }
+    for a in 0..2 {
+        world.joints.push(Joint::Distance {
+            a,
+            b: a + 1,
+            length: 2.,
+            mode: Mode::Rod,
+        });
+    }
+    world.step(1. / 256.).unwrap();
+    for (i, speed) in [1., 0.5, 0.5].into_iter().enumerate() {
+        assert_eq!(world.body(i).unwrap().velocity, speed * Vec3::X);
+    }
+    let stats = world.chrono_psor_solve_stats().unwrap();
+    assert_eq!(
+        (stats.iterations, stats.max_violation, stats.max_delta),
+        (1, 2., 1.)
+    );
+    assert!(world.jacobi_solve_stats().is_none());
+    assert!(world.step(0.).is_err());
+    assert_eq!(world.chrono_psor_solve_stats(), Some(stats));
+    world.joint_solver = Solver::Psor;
+    world.step(1. / 256.).unwrap();
+    assert!(world.chrono_psor_solve_stats().is_none());
+}
