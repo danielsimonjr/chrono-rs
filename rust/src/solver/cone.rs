@@ -5,7 +5,7 @@ use super::{finite, SolveError};
 
 const ORIGIN: f64 = 1e-14;
 
-fn slide([n, u, v]: &mut [f64; 3], mu: f64, cohesion: f64) -> Result<(), SolveError> {
+pub(super) fn slide([n, u, v]: &mut [f64; 3], mu: f64, cohesion: f64) -> Result<(), SolveError> {
     // ChConstraintContactNormal tests the shifted normal, but stores the
     // physical impulse. The polar branch drops the bond, resetting N to
     // zero rather than saturating at the tensile limit.

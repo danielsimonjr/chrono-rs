@@ -64,7 +64,31 @@ impl PJacobi {
         free_velocity: &[f64],
         constraints: &mut [Constraint],
     ) -> Result<JacobiSolution, SolveError> {
+        self.solve_contacts(
+            inverse_mass,
+            free_velocity,
+            constraints,
+            constraints.len(),
+            &[],
+        )
+    }
+
+    /// Solve scalar rows followed by sliding contact triples. Each friction
+    /// coefficient corresponds to a normal and two bilateral tangent rows.
+    /// Use a unilateral normal or a lower bound of minus the cohesive impulse.
+    /// Chrono measures contact violation only along the closing normal.
+    pub fn solve_contacts(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[f64],
+    ) -> Result<JacobiSolution, SolveError> {
         if self.max_iterations == 0
+            || joint_rows > constraints.len()
+            || constraints.len() - joint_rows != 3 * friction.len()
+            || friction.iter().any(|mu| !mu.is_finite() || *mu < 0.)
             || !self.tolerance.is_finite()
             || self.tolerance < 0.
             || !(0. < self.omega && self.omega < 2.)
@@ -75,7 +99,35 @@ impl PJacobi {
         let InitialState {
             mut velocity,
             mut rows,
-        } = prepare_rows(inverse_mass, free_velocity, constraints, self.warm_start)?;
+        } = prepare_rows(
+            inverse_mass,
+            free_velocity,
+            constraints,
+            self.warm_start,
+            joint_rows,
+        )?;
+        // Chrono averages the three Schur entries including compliance before
+        // the first sweep. An individual tangent may have zero inverse mass.
+        for (group, block) in rows[joint_rows..].chunks_exact_mut(3).enumerate() {
+            let start = joint_rows + 3 * group;
+            for (i, row) in constraints[start..start + 3].iter().enumerate() {
+                let valid_lower = if i == 0 {
+                    row.lower.is_finite() && row.lower <= 0.
+                } else {
+                    row.lower == f64::NEG_INFINITY
+                };
+                if !valid_lower || row.upper != f64::INFINITY {
+                    return Err(SolveError::InvalidConstraint(start + i));
+                }
+            }
+            let average = finite((block[0].0 + block[1].0 + block[2].0) * (1. / 3.))?;
+            if average == 0. {
+                return Err(SolveError::SingularConstraint(start));
+            }
+            for (diagonal, _) in block {
+                *diagonal = average;
+            }
+        }
         let mut deltas = vec![0.; rows.len()];
         let mut iterations = 0;
         let mut max_violation = 0.0_f64;
@@ -83,19 +135,32 @@ impl PJacobi {
         while !rows.is_empty() && iterations < self.max_iterations {
             max_violation = 0.;
             max_delta = 0.;
-            for ((row, (diagonal, lambda)), delta) in
-                constraints.iter().zip(&mut rows).zip(&mut deltas)
-            {
-                let residual = row.residual(&velocity, *lambda)?;
-                max_violation = max_violation.max(violation(row, *lambda, residual));
-                let trial = finite(*lambda - (self.omega / *diagonal) * residual)?;
-                let next =
-                    finite(self.sharpness * row.project(trial) + (1. - self.sharpness) * *lambda)?;
-                *delta = finite(next - *lambda)?;
+            // Reuse the delta buffer for the trial multipliers until all
+            // projections are complete. Smoothing follows cone projection.
+            for (i, row) in constraints.iter().enumerate() {
+                let (diagonal, lambda) = rows[i];
+                let residual = row.residual(&velocity, lambda)?;
+                let trial = finite(lambda - (self.omega / diagonal) * residual)?;
+                deltas[i] = if i < joint_rows {
+                    max_violation = max_violation.max(violation(row, lambda, residual));
+                    row.project(trial)
+                } else {
+                    if (i - joint_rows).is_multiple_of(3) {
+                        max_violation = max_violation.max(-residual);
+                    }
+                    trial
+                };
+            }
+            for (group, &mu) in friction.iter().enumerate() {
+                let start = joint_rows + 3 * group;
+                let triple = deltas[start..].first_chunk_mut().unwrap();
+                super::cone::slide(triple, mu, -constraints[start].lower)?;
+            }
+            for ((row, (_, lambda)), &projected) in constraints.iter().zip(&mut rows).zip(&deltas) {
+                let next = finite(self.sharpness * projected + (1. - self.sharpness) * *lambda)?;
+                let delta = finite(next - *lambda)?;
                 max_delta = max_delta.max(delta.abs());
                 *lambda = next;
-            }
-            for (row, &delta) in constraints.iter().zip(&deltas) {
                 row.increment(&mut velocity, inverse_mass, delta)?;
             }
             iterations += 1;

@@ -1551,14 +1551,15 @@ function sparseCount(count) {
     return count;
 }
 
-// Scalar projected Jacobi with a diagonal inverse mass matrix. Sparse
+// Projected Jacobi with a diagonal inverse mass matrix. Sparse
 // Jacobians contain [degree of freedom, coefficient] pairs. Supply
 // unilateral: true or finite lower/upper bounds to project the impulse.
-// Zero tolerance requests fixed sweeps. Input rows are unchanged.
+// Each friction coefficient groups three trailing rows (normal and
+// two bilateral tangents). Zero tolerance requests fixed sweeps.
 export async function solvePJacobi(source, inverseMass, freeVelocity, rows, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, tolerance = 0, omega = 0.2, sharpness = 1,
-        warmStart = false, ...unknown } = options;
+        warmStart = false, friction = [], ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
     check([tolerance, omega, sharpness].every(Number.isFinite) &&
@@ -1566,6 +1567,9 @@ export async function solvePJacobi(source, inverseMass, freeVelocity, rows, opti
     const n = inverseMass?.length;
     check(Number.isInteger(n) && n > 0 && n <= 100000 && freeVelocity?.length === n);
     check(Array.isArray(rows) && rows.length <= 100000);
+    check(Array.isArray(friction) && 3 * friction.length <= rows.length);
+    const contacts = friction.length;
+    for (const mu of friction) check(Number.isFinite(mu) && mu >= 0);
     let entries = 0;
     for (const row of rows) {
         check(Object.prototype.toString.call(row) === "[object Object]" && Array.isArray(row.jacobian));
@@ -1575,7 +1579,7 @@ export async function solvePJacobi(source, inverseMass, freeVelocity, rows, opti
     check((rows.length + entries) * maxIterations <= 100000000);
 
     const wasm = await instantiate(source);
-    const put = doubleWriter(wasm, 2 * n + 7 * rows.length + 2 * entries);
+    const put = doubleWriter(wasm, 2 * n + 7 * rows.length + 2 * entries + contacts);
     for (let i = 0; i < n; i++) put(inverseMass[i]);
     for (let i = 0; i < n; i++) put(freeVelocity[i]);
     for (const row of rows) {
@@ -1595,7 +1599,9 @@ export async function solvePJacobi(source, inverseMass, freeVelocity, rows, opti
             put(entry[1]);
         }
     }
-    const count = wasm.solve_pjacobi?.(n, rows.length, entries, maxIterations, tolerance, omega, sharpness, warmStart);
+    for (const mu of friction) put(mu);
+    const args = [n, rows.length, entries, maxIterations, tolerance, omega, sharpness, warmStart];
+    const count = contacts ? wasm.solve_pjacobi_contacts?.(...args, contacts) : wasm.solve_pjacobi?.(...args);
     if (count === -2) throw new RangeError("Singular projected Jacobi constraint");
     if (count === -3) throw new RangeError("Projected Jacobi numerical overflow");
     check(count === 4 + n + rows.length);
