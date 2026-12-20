@@ -274,7 +274,9 @@ pub(super) fn append(
     // single precision. Keep the rigid zero bound for one-sided settings.
     let cohesion = a.cohesion_impulse.min(b.cohesion_impulse) as f32;
     let target = if compliant {
-        (-contact.depth / damped_dt).min(material.max_recovery_speed)
+        // ChContactNSC multiplies the gap by the same rounded reciprocal
+        // on each step. Direct division shifts the settling impulse.
+        (-contact.depth * damped_dt.recip()).min(material.max_recovery_speed)
     } else if !coupled && c.normal == 0. && contact.depth < 0. {
         // Preserve the disk solver's penetration recovery and bounce rule.
         material
