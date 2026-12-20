@@ -121,6 +121,32 @@ pub struct RigidContact {
     pub force: Vec3,
 }
 
+/// Non-smooth contact coefficients for a rigid or deformable surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceMaterial {
+    /// Nonnegative Coulomb friction coefficient.
+    pub friction: f64,
+    /// Newton restitution coefficient in [0, 1].
+    pub restitution: f64,
+}
+
+impl SurfaceMaterial {
+    // ChContactMaterial stores coefficients as floats. Validate both inputs
+    // before composition so a smaller coefficient cannot mask invalid data.
+    fn chrono(self) -> Result<Self, Error> {
+        if self.friction < 0.
+            || !(self.friction as f32).is_finite()
+            || !(0.0..=1.0).contains(&self.restitution)
+        {
+            return Err(Error::InvalidProjection);
+        }
+        Ok(Self {
+            friction: f64::from(self.friction as f32),
+            restitution: f64::from(self.restitution as f32),
+        })
+    }
+}
+
 /// Reactions from a joint solve. Entries within each family retain callback order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CoupledContacts {
@@ -329,12 +355,14 @@ impl Mesh {
             faces,
             radii,
             envelopes,
-            friction,
-            restitution,
+            SurfaceMaterial {
+                friction,
+                restitution,
+            },
             bounce_threshold,
             settings,
             None,
-            false,
+            None,
         )
         .map(|result| result.rigid)
     }
@@ -362,12 +390,14 @@ impl Mesh {
             faces,
             radii,
             envelopes,
-            friction,
-            restitution,
+            SurfaceMaterial {
+                friction,
+                restitution,
+            },
             bounce_threshold,
             settings,
             Some(history),
-            false,
+            None,
         )
         .map(|result| result.rigid)
     }
@@ -389,18 +419,59 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidHistory,
     ) -> Result<CoupledContacts, Error> {
+        let material = SurfaceMaterial {
+            friction,
+            restitution,
+        };
         self.step_rigid_surface(
             dt,
             body,
             faces,
             radii,
             envelopes,
-            friction,
-            restitution,
+            material,
             bounce_threshold,
             settings,
             Some(history),
-            true,
+            Some(material),
+        )
+    }
+
+    /// Solve rigid contact and self-contact with separate surface materials.
+    /// Pass the rigid material first. Chrono takes the lesser coefficient
+    /// independently for friction and restitution at the rigid interface.
+    /// Internal contacts use the deformable material on both sides.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_mesh_with_materials(
+        &mut self,
+        dt: f64,
+        body: &mut RigidMesh,
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        materials: [SurfaceMaterial; 2],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidHistory,
+    ) -> Result<CoupledContacts, Error> {
+        let [rigid, skin] = materials;
+        let rigid = rigid.chrono()?;
+        let skin = skin.chrono()?;
+        let interface = SurfaceMaterial {
+            friction: rigid.friction.min(skin.friction),
+            restitution: rigid.restitution.min(skin.restitution),
+        };
+        self.step_rigid_surface(
+            dt,
+            body,
+            faces,
+            radii,
+            envelopes,
+            interface,
+            bounce_threshold,
+            settings,
+            Some(history),
+            Some(skin),
         )
     }
 
@@ -412,13 +483,16 @@ impl Mesh {
         faces: &[[usize; 3]],
         radii: [f64; 2],
         envelopes: [f64; 2],
-        friction: f64,
-        restitution: f64,
+        interface: SurfaceMaterial,
         bounce_threshold: f64,
         settings: Projection,
         history: Option<&mut RigidHistory>,
-        self_contact: bool,
+        skin_material: Option<SurfaceMaterial>,
     ) -> Result<CoupledContacts, Error> {
+        let SurfaceMaterial {
+            friction,
+            restitution,
+        } = interface;
         super::validate_impact(restitution, bounce_threshold)?;
         let mut next = Motion {
             mass: body.mass,
@@ -476,7 +550,7 @@ impl Mesh {
                 .ok_or(Error::InvalidProjection)?;
             (hits, RigidXyzHistory::default())
         };
-        let internal = if self_contact && radii[1] > 0. && faces.len() > 1 {
+        let internal = if skin_material.is_some() && radii[1] > 0. && faces.len() > 1 {
             skin.indexed_xyz_contacts(None, [eb; 2], [radii[1]; 2], None)
                 .ok_or(Error::InvalidProjection)?
         } else {
@@ -501,6 +575,10 @@ impl Mesh {
                     },
                 })),
                 SurfacePair::Internal(i, j) => {
+                    let SurfaceMaterial {
+                        friction,
+                        restitution,
+                    } = skin_material.ok_or(Error::InvalidProjection)?;
                     let contact = TriangleContact {
                         first: faces[i],
                         second: faces[j],

@@ -1,7 +1,7 @@
 //! Two separately suspended XYZ faces on a free two-triangle floor.
 //! Reference from src/tests/rust/fea-bullet-mobile-patches.sh.
 use chrono_rs::{
-    fea::{Mesh, Projection, RigidHistory, RigidMesh},
+    fea::{CoupledContacts, Error, Mesh, Projection, RigidHistory, RigidMesh, SurfaceMaterial},
     math::{Quat, Vec3},
     solver::ChronoPsor,
 };
@@ -11,6 +11,22 @@ const FACES: [[usize; 3]; 2] = [[0, 1, 2], [3, 4, 5]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
 const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
 const LOAD_TOLERANCE: f64 = 4e-12;
+const MATERIALS: [SurfaceMaterial; 2] = [
+    SurfaceMaterial {
+        friction: 0.05,
+        restitution: 0.1,
+    },
+    SurfaceMaterial {
+        friction: 0.35,
+        restitution: 0.4,
+    },
+];
+
+enum Case {
+    Separate,
+    Stacked,
+    Materials,
+}
 
 fn scene(self_contact: bool) -> (Mesh, RigidMesh) {
     let floor = RigidMesh {
@@ -66,12 +82,120 @@ fn settings() -> Projection {
 
 #[test]
 fn both_patches_match_chrono_callback_order_and_coupled_motion() {
-    replay(include_str!("fea-bullet-mobile-patches.csv"), false);
+    replay(
+        include_str!("fea-bullet-mobile-patches.csv"),
+        Case::Separate,
+    );
 }
 
 #[test]
 fn simultaneous_floor_and_self_contacts_match_chrono_motion_and_impulses() {
-    replay(include_str!("fea-bullet-mobile-self.csv"), true);
+    replay(include_str!("fea-bullet-mobile-self.csv"), Case::Stacked);
+}
+
+#[test]
+fn distinct_materials_match_chrono_at_floor_and_internal_contacts() {
+    replay(
+        include_str!("fea-bullet-mobile-materials.csv"),
+        Case::Materials,
+    );
+}
+
+fn material_step(
+    mesh: &mut Mesh,
+    floor: &mut RigidMesh,
+    materials: [SurfaceMaterial; 2],
+    history: &mut RigidHistory,
+) -> Result<CoupledContacts, Error> {
+    mesh.step_rigid_mesh_with_materials(
+        DT,
+        floor,
+        &FACES,
+        RADII,
+        ENVELOPES,
+        materials,
+        1. / 256.,
+        settings(),
+        history,
+    )
+}
+
+#[test]
+fn lower_skin_coefficients_control_both_interfaces() {
+    let (mut mesh, mut floor) = scene(true);
+    for id in 0..6 {
+        // Drive both contacts into sliding with enough approach speed
+        // for the smaller restitution to clear the bounce threshold.
+        let scale = if id < 3 { 1. } else { 2. };
+        mesh.set_load(id, Vec3::new(40., 0., -16.) * scale).unwrap();
+    }
+    let [skin, support] = MATERIALS;
+    let mut expected_mesh = mesh.clone();
+    let mut expected_floor = floor.clone();
+    let expected = expected_mesh
+        .step_rigid_mesh_with_self_contact(
+            DT,
+            &mut expected_floor,
+            &FACES,
+            RADII,
+            ENVELOPES,
+            f64::from(skin.friction as f32),
+            f64::from(skin.restitution as f32),
+            1. / 256.,
+            settings(),
+            &mut RigidHistory::default(),
+        )
+        .unwrap();
+    let actual = material_step(
+        &mut mesh,
+        &mut floor,
+        [support, skin],
+        &mut RigidHistory::default(),
+    )
+    .unwrap();
+    assert!(actual
+        .rigid
+        .iter()
+        .any(|h| h.force.x < 0. && h.force.z > 0.));
+    assert!(actual.internal.iter().any(|(_, f)| f.x < 0. && f.z > 0.));
+    assert_eq!(actual, expected);
+    assert_eq!(floor, expected_floor);
+    assert_mesh_state(&mesh, &expected_mesh);
+}
+
+fn assert_mesh_state(actual: &Mesh, expected: &Mesh) {
+    assert_eq!(actual.time(), expected.time());
+    for id in 0..12 {
+        let a = actual.node(id).unwrap();
+        let b = expected.node(id).unwrap();
+        assert_eq!(
+            (a.position, a.velocity, a.load),
+            (b.position, b.velocity, b.load)
+        );
+    }
+}
+
+fn reject_invalid_materials(mesh: &mut Mesh, floor: &mut RigidMesh, history: &mut RigidHistory) {
+    let original = mesh.clone();
+    let support = floor.clone();
+    for side in 0..2 {
+        for invalid in [-1., f64::NAN, f64::INFINITY, f64::MAX] {
+            let mut materials = MATERIALS;
+            materials[side].friction = invalid;
+            assert_eq!(
+                material_step(mesh, floor, materials, history),
+                Err(Error::InvalidProjection)
+            );
+            let mut materials = MATERIALS;
+            materials[side].restitution = invalid;
+            assert_eq!(
+                material_step(mesh, floor, materials, history),
+                Err(Error::InvalidProjection)
+            );
+            assert_mesh_state(mesh, &original);
+            assert_eq!(*floor, support);
+        }
+    }
 }
 
 #[test]
@@ -130,9 +254,20 @@ fn single_triangle_support_allows_self_contact_only_with_a_positive_skin_radius(
     }
 }
 
-fn replay(csv: &str, self_contact: bool) {
+fn replay(csv: &str, case: Case) {
+    let self_contact = !matches!(case, Case::Separate);
+    let coefficients: &[f64] = match case {
+        Case::Materials => &[MATERIALS[1].friction],
+        _ => &[0., 0.5],
+    };
     let mut rows = csv.lines();
-    for mu in [0., 0.5] {
+    for &mu in coefficients {
+        // ChContactMaterial stores floats. Skin self-contact uses the
+        // skin coefficient even when the support is more slippery.
+        let [floor_mu, skin_mu] = match case {
+            Case::Materials => MATERIALS.map(|m| f64::from(m.friction as f32)),
+            _ => [mu; 2],
+        };
         let (mut mesh, mut floor) = scene(self_contact);
         let mut history = RigidHistory::default();
         let mut contacts = [0; 3];
@@ -175,8 +310,17 @@ fn replay(csv: &str, self_contact: bool) {
             let incoming = floor.clone();
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let (rigid, internal) = if self_contact {
-                let coupled = mesh
+            if matches!(case, Case::Materials) && step == 43 {
+                // Chrono retains a floor witness outside the combined
+                // envelope here. A cleared history would lose that hit.
+                assert!(row[44] > ENVELOPES.iter().sum::<f64>());
+                reject_invalid_materials(&mut mesh, &mut floor, &mut history);
+            }
+            let CoupledContacts { rigid, internal } = match case {
+                Case::Materials => {
+                    material_step(&mut mesh, &mut floor, MATERIALS, &mut history).unwrap()
+                }
+                Case::Stacked => mesh
                     .step_rigid_mesh_with_self_contact(
                         DT,
                         &mut floor,
@@ -189,24 +333,24 @@ fn replay(csv: &str, self_contact: bool) {
                         settings(),
                         &mut history,
                     )
-                    .unwrap();
-                (coupled.rigid, coupled.internal)
-            } else {
-                let hits = mesh
-                    .step_rigid_mesh_tracked(
-                        DT,
-                        &mut floor,
-                        &FACES,
-                        RADII,
-                        ENVELOPES,
-                        mu,
-                        0.,
-                        0.1,
-                        settings(),
-                        &mut history,
-                    )
-                    .unwrap();
-                (hits, Vec::new())
+                    .unwrap(),
+                Case::Separate => CoupledContacts {
+                    rigid: mesh
+                        .step_rigid_mesh_tracked(
+                            DT,
+                            &mut floor,
+                            &FACES,
+                            RADII,
+                            ENVELOPES,
+                            mu,
+                            0.,
+                            0.1,
+                            settings(),
+                            &mut history,
+                        )
+                        .unwrap(),
+                    internal: Vec::new(),
+                },
             };
             assert_eq!(mesh.time(), row[2]);
             let count = rigid.len() + internal.len();
@@ -233,7 +377,8 @@ fn replay(csv: &str, self_contact: bool) {
                     normal > 0.,
                     row[base + 1..base + 4].iter().any(|&x| x != 0.)
                 );
-                assert!((force - axis * normal).norm() <= mu * normal + 1e-12);
+                let friction = if family == 2 { skin_mu } else { floor_mu };
+                assert!((force - axis * normal).norm() <= friction * normal + 1e-12);
                 usize::from(normal > 0.)
             };
             // In the stacked scene Bullet reports floor–lower, lower–upper,
@@ -277,7 +422,7 @@ fn replay(csv: &str, self_contact: bool) {
             // patches and contribute no net force or torque to the floor.
             for (i, (hit, force)) in internal.iter().enumerate() {
                 assert_eq!([hit.first, hit.second], FACES);
-                assert_eq!(hit.friction, mu);
+                assert_eq!(hit.friction, skin_mu);
                 contacts[2] += 1;
                 loaded[2] += check_hit(
                     lower_count + i,
@@ -316,7 +461,9 @@ fn replay(csv: &str, self_contact: bool) {
             assert!((dp - force * DT).norm() < 1e-13);
             assert!((dl - local * DT).norm() < 1e-13);
         }
-        if self_contact {
+        if matches!(case, Case::Materials) {
+            assert_eq!((contacts, loaded), ([119, 52, 92], [62, 22, 31]));
+        } else if self_contact {
             let expected = if mu == 0. {
                 ([119, 50, 64], [62, 22, 32])
             } else {
@@ -329,4 +476,43 @@ fn replay(csv: &str, self_contact: bool) {
         }
     }
     assert!(rows.next().is_none());
+}
+
+#[test]
+fn interface_can_take_friction_and_restitution_from_different_surfaces() {
+    let solve = |materials| {
+        let (mut mesh, mut floor) = scene(false);
+        for id in 0..3 {
+            mesh.set_load(id, Vec3::new(40., 0., -16.)).unwrap();
+        }
+        let contacts = material_step(
+            &mut mesh,
+            &mut floor,
+            materials,
+            &mut RigidHistory::default(),
+        )
+        .unwrap();
+        assert!(contacts.internal.is_empty());
+        assert!(contacts
+            .rigid
+            .iter()
+            .any(|hit| hit.force.x < 0. && hit.force.z > 0.));
+        contacts
+    };
+    let [low, high] = MATERIALS;
+    let crossed = [
+        SurfaceMaterial {
+            restitution: high.restitution,
+            ..low
+        },
+        SurfaceMaterial {
+            restitution: low.restitution,
+            ..high
+        },
+    ];
+    let expected = solve([low; 2]);
+    assert_eq!(solve(crossed), expected);
+    assert_eq!(solve([crossed[1], crossed[0]]), expected);
+    assert_ne!(solve([crossed[0]; 2]), expected);
+    assert_ne!(solve([crossed[1]; 2]), expected);
 }

@@ -4,7 +4,7 @@ use crate::{
     fea::{
         BulletHistory, ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh,
         NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, RigidHistory, RigidMesh,
-        SweptEdgeContact, TriangleContact, TriangleImpact,
+        SurfaceMaterial, SweptEdgeContact, TriangleContact, TriangleImpact,
     },
     geometry::CollisionMesh,
     math::{Quat, Vec3},
@@ -700,15 +700,16 @@ pub extern "C" fn mesh_step_rigid_triangle_impact(
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum RigidMode {
     Stateless,
     Tracked,
     WithSelfContact,
+    WithMaterials(SurfaceMaterial),
 }
 
 macro_rules! rigid_mesh_export {
-    ($name:ident, $mode:ident) => {
+    ($name:ident, $mode:ident $(, $mesh_friction:ident, $mesh_restitution:ident)?) => {
         /// Like mesh_step_rigid_triangle_impact, with rigid face triples after
         /// the local vertices and a zero-based rigid face index before each hit.
         #[no_mangle]
@@ -723,6 +724,7 @@ macro_rules! rigid_mesh_export {
             mesh_envelope: f64,
             friction: f64,
             restitution: f64,
+            $($mesh_friction: f64, $mesh_restitution: f64,)?
             bounce_threshold: f64,
             stabilization: f64,
             max_recovery_speed: f64,
@@ -731,9 +733,13 @@ macro_rules! rigid_mesh_export {
             sharpness: f64,
             tolerance: f64,
         ) -> i32 {
+            let mode = RigidMode::$mode $((SurfaceMaterial {
+                friction: $mesh_friction,
+                restitution: $mesh_restitution,
+            }))?;
             step_rigid(
                 dt,
-                Some((vertex_count, rigid_face_count, RigidMode::$mode)),
+                Some((vertex_count, rigid_face_count, mode)),
                 face_count,
                 [rigid_radius, mesh_radius],
                 [rigid_envelope, mesh_envelope],
@@ -756,6 +762,13 @@ rigid_mesh_export!(mesh_step_rigid_mesh_tracked, Tracked);
 // After the body, write the rigid and internal counts, then rigid records,
 // then triangle contact records with an extra xyz force on the second face.
 rigid_mesh_export!(mesh_step_rigid_mesh_with_self_contact, WithSelfContact);
+// Pass one friction/restitution pair per surface, rigid first.
+rigid_mesh_export!(
+    mesh_step_rigid_mesh_with_materials,
+    WithMaterials,
+    mesh_friction,
+    mesh_restitution
+);
 
 fn step_rigid(
     dt: f64,
@@ -767,7 +780,10 @@ fn step_rigid(
     settings: Projection,
 ) -> i32 {
     let (vertex_count, rigid_face_count, mode) = indexed.unwrap_or((3, 1, RigidMode::Stateless));
-    let combined = mode == RigidMode::WithSelfContact;
+    let combined = matches!(
+        mode,
+        RigidMode::WithSelfContact | RigidMode::WithMaterials(_)
+    );
     if !(3..=CollisionMesh::MAX_ELEMENTS).contains(&vertex_count)
         || !(1..=CollisionMesh::MAX_ELEMENTS).contains(&rigid_face_count)
     {
@@ -849,22 +865,40 @@ fn step_rigid(
         let Ok((rigid, internal)) = MESH.with_borrow_mut(|mesh| {
             if combined {
                 return RIGID_HISTORY.with_borrow_mut(|history| {
-                    mesh.step_rigid_mesh_with_self_contact(
-                        dt,
-                        &mut body,
-                        &faces,
-                        radii,
-                        envelopes,
-                        friction,
-                        restitution,
-                        bounce_threshold,
-                        settings,
-                        history,
-                    )
-                    .map(|hits| (hits.rigid, hits.internal))
+                    let hits = if let RigidMode::WithMaterials(deformable) = mode {
+                        let rigid = SurfaceMaterial {
+                            friction,
+                            restitution,
+                        };
+                        mesh.step_rigid_mesh_with_materials(
+                            dt,
+                            &mut body,
+                            &faces,
+                            radii,
+                            envelopes,
+                            [rigid, deformable],
+                            bounce_threshold,
+                            settings,
+                            history,
+                        )
+                    } else {
+                        mesh.step_rigid_mesh_with_self_contact(
+                            dt,
+                            &mut body,
+                            &faces,
+                            radii,
+                            envelopes,
+                            friction,
+                            restitution,
+                            bounce_threshold,
+                            settings,
+                            history,
+                        )
+                    };
+                    hits.map(|hits| (hits.rigid, hits.internal))
                 });
             }
-            let hits = if mode == RigidMode::Tracked {
+            let hits = if matches!(mode, RigidMode::Tracked) {
                 RIGID_HISTORY.with_borrow_mut(|history| {
                     mesh.step_rigid_mesh_tracked(
                         dt,

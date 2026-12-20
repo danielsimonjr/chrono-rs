@@ -2475,6 +2475,33 @@ only the rigid records to calculate the load on the rigid body.
 The Wasm pair budget includes each unordered pair of deformable faces
 as well as every rigid and deformable face combination.
 
+### Separate rigid and deformable materials
+
+Use `Mesh::step_rigid_mesh_with_materials` in Rust with two
+`fea::SurfaceMaterial` values, rigid first. In JavaScript, pass two
+material objects in place of the shared friction argument.
+
+```js
+const materials = [
+    { friction: 0.05, restitution: 0.1 },
+    { friction: 0.35, restitution: 0.4 },
+];
+const result = mesh.stepRigidMeshWithMaterials(
+    1 / 128, plate, [[0, 1, 2], [3, 4, 5]], [3 / 32, 1 / 32], materials,
+    { envelopes: [1 / 64, 1 / 128], bounceThreshold: 1 / 256 },
+);
+plate = result.body;
+```
+
+Both coefficients are required. Friction must be nonnegative and finite
+in single precision. Restitution must lie in [0, 1]. Following Chrono's
+default NSC material composition, the solver stores each coefficient
+in single precision and takes the minimum of each pair independently.
+Here the rigid interface uses 0.05 friction and 0.1 restitution, while
+self-contact uses the deformable values of 0.35 and 0.4. The bounce
+threshold applies to both. Return values and history handling are the
+same as for `stepRigidMeshWithSelfContact`.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one
