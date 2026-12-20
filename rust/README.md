@@ -2331,6 +2331,29 @@ the returned order so that contacts sharing nodes interact in each
 solver iteration. WebAssembly accepts up to 1,155 faces for self-contact
 and 33,333 returned contacts.
 
+### Measuring the reaction on a fixed support
+
+Use fixed mesh nodes for a stationary triangular support. In this example
+the floor is the first surface and the deforming patch is the second.
+The two results contain world forces in N and torques in N·m about the
+same world point.
+
+```js
+const hits = mesh.bulletSurfaceContacts(floor, patch, [3 / 32, 1 / 32], 0.5);
+const reactions = mesh.stepProjectedMeshContacts(dt, links, hits);
+const [support, moving] = mesh.triangleReactions(
+    hits, reactions.slice(links.length), [0, 0, 0],
+);
+```
+
+In Rust, `fea::triangle_reactions(&hits, &reactions[links.len()..], origin)`
+returns one `(force, torque)` tuple per side. Pass one force on the
+second triangle per contact, in the original order. The helper uses
+the original swept points even after the nodes have moved. Forces
+cancel across the pair. The moments can differ in magnitude when
+tangential forces act at separated points. The helper reports loads
+without advancing a rigid body.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

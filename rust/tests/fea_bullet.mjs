@@ -24,14 +24,15 @@ const patches = [...seam, [1 / 4, 1 / 4, 1 / 8]];
 const upperFaces = [...upper, [1, 7, 2]], lowerFaces = [...lower, [4, 6, 5]];
 const options = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4 };
 
-async function truss(points = crossing, top = upper) {
+async function truss(points = crossing, top = upper, fixedLower = false) {
     const mesh = await createMesh(module);
     const upward = new Set(top.flat());
-    points.forEach(p => mesh.addNode(p));
-    points.forEach(([x, y, z], i) => mesh.addNode([x, y, z + (upward.has(i) ? 1 : -1)], true));
-    points.forEach((_, i) => mesh.addBar(i, i + points.length, {
-        area: 0.25, density: 16, young: 400, damping: 1 / 64,
-    }));
+    points.forEach((p, i) => mesh.addNode(p, fixedLower && !upward.has(i)));
+    points.forEach(([x, y, z], i) => {
+        if (fixedLower && !upward.has(i)) return;
+        const anchor = mesh.addNode([x, y, z + (upward.has(i) ? 1 : -1)], true);
+        mesh.addBar(i, anchor, { area: 0.25, density: 16, young: 400, damping: 1 / 64 });
+    });
     return mesh;
 }
 
@@ -39,9 +40,12 @@ const free = [...upper[0], ...lower[0]];
 const nodes = (mesh, count = free.length) => Array.from({ length: count }, (_, i) => mesh.node(i));
 const snapshot = mesh => [mesh.time, ...nodes(mesh), ...free.map(i => mesh.bar(i))];
 
-// Bullet reports upper first. The reference normal and force are oriented
-// toward the upper surface, while the API targets the second surface.
-async function replay(file, points, radii, loaded, { top = upper, bottom = lower, envelopes, bounce } = {}) {
+// The CSV reports reactions on the upper surface. The API reports them
+// on the second surface. Chrono puts a rigid lower triangle first.
+async function replay(file, points, radii, loaded, settings = {}) {
+    const { top = upper, bottom = lower, envelopes, bounce, fixedLower = false } = settings;
+    const surfaces = fixedLower ? [bottom, top] : [top, bottom];
+    const towardUpper = v => fixedLower ? v : v.map(x => -x);
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
@@ -50,26 +54,28 @@ async function replay(file, points, radii, loaded, { top = upper, bottom = lower
         ? step => step <= (bounce ? 43 : 44)
         : step => bounce ? [2, 6, 11, 16, 21, 26, 31].includes(step) : step >= 2 && step <= 33;
     const indices = Number(top.length > 1) + Number(bottom.length > 1);
-    const header = 4 + 6 * points.length;
+    const nodeCount = fixedLower ? 3 : points.length;
+    const header = 4 + 6 * nodeCount;
     // Multi-face surfaces contribute a triangle index before each force, upper first.
     const width = 13 + indices;
     const forceColumn = i => header + width * i + indices;
     for (const [id, friction] of [0, 0.5].entries()) {
-        const mesh = await truss(points, top);
+        const mesh = await truss(points, top, fixedLower);
         const zeroGaps = [];
         for (let step = 1; step <= 64; step++) {
             const row = rows[id * 64 + step - 1];
             const label = `${file}, mu=${friction}, step ${step}`;
             assert.deepEqual(row.slice(0, 3), [friction, step, step * dt]);
             // The single-contact fixture reserves one record even when separated.
-            assert.equal(row.length, header + width * (single ? 1 : row[header - 1]));
+            const end = header + width * (single ? 1 : row[header - 1]);
+            assert.equal(row.length, end + (fixedLower ? 6 : 0));
             const compare = (column, values, tolerance) => values.forEach((x, j) => {
                 const expected = row[column + j];
                 assert.ok(Math.abs(x - expected) < tolerance,
                     `${label}, field ${column + j}: ${x} vs ${expected}`);
             });
             for (const i of loaded) mesh.setLoad(i, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
-            const contacts = mesh.bulletSurfaceContacts(top, bottom, radii, friction, envelopes);
+            const contacts = mesh.bulletSurfaceContacts(...surfaces, radii, friction, envelopes);
             if (single) {
                 // Compare like envelopes because Bullet rounds each expanded witness separately.
                 const envelope = envelopes && (envelopes[0] + envelopes[1]) / 2;
@@ -96,15 +102,18 @@ async function replay(file, points, radii, loaded, { top = upper, bottom = lower
             assert.equal(contacts.length, row[header - 1], label);
             assert.equal(contacts.length > 0, expectedHit(step));
             for (const [i, hit] of contacts.entries()) {
-                const first = top.length > 1 ? row[header + i * width] : 0;
-                const second = bottom.length > 1 ? row[forceColumn(i) - 1] : 0;
-                assert.deepEqual([hit.first, hit.second, hit.friction], [top[first], bottom[second], friction], label);
+                const first = surfaces[0].length > 1 ? row[header + i * width] : 0;
+                const second = surfaces[1].length > 1 ? row[forceColumn(i) - 1] : 0;
+                assert.deepEqual(hit.first, surfaces[0][first], label);
+                assert.deepEqual(hit.second, surfaces[1][second], label);
+                assert.equal(hit.friction, friction);
                 assert.ok(Math.abs(Math.hypot(...hit.normal) - 1) < 1e-13);
                 assert.equal(hit.distance > 0, !!envelopes && (!!bounce || step <= 8 || step >= 34));
                 // A strict penetration can round to coincident witnesses in Bullet.
-                if (hit.distance === 0) zeroGaps.push(step);
-                compare(forceColumn(i) + 3,
-                    [hit.distance, ...hit.normal.map(x => -x), ...hit.pointB, ...hit.pointA], 1e-13);
+                if (fixedLower) assert.equal(hit.distance === 0, step >= 16, label);
+                else if (hit.distance === 0) zeroGaps.push(step);
+                const [low, high] = fixedLower ? [hit.pointA, hit.pointB] : [hit.pointB, hit.pointA];
+                compare(forceColumn(i) + 3, [hit.distance, ...towardUpper(hit.normal), ...low, ...high], 1e-13);
             }
             const pairs = bounce ? contacts.map(hit => ({ ...hit, ...bounce })) : contacts;
             const reactions = mesh.stepProjectedMeshContacts(dt, [], pairs, options);
@@ -116,17 +125,27 @@ async function replay(file, points, radii, loaded, { top = upper, bottom = lower
                     ? [5, 13, 14, 19, 20, 25, 26, 31].includes(step) || (step === 30 && friction === 0)
                     : step <= 32 && (!envelopes || step >= 5);
                 assert.equal(Math.hypot(...force) > 0, active, label);
-                compare(forceColumn(i), force.map(x => -x), 2e-12);
+                compare(forceColumn(i), towardUpper(force), 2e-12);
             }
             if (single && !contacts.length) assert.deepEqual(row.slice(header), Array(13).fill(0));
-            compare(3, nodes(mesh, points.length).flatMap(n => [...n.position, ...n.velocity]), 1e-13);
+            if (fixedLower) {
+                const [floor, panel] = mesh.triangleReactions(contacts, reactions, [0, 0, 0]);
+                compare(end, [...floor.force, ...floor.torque], 2e-12);
+                floor.force.forEach((x, j) => assert.ok(Math.abs(x + panel.force[j]) < 1e-13));
+                for (const j of bottom[0]) {
+                    assert.deepEqual(mesh.node(j).position, points[j]);
+                    assert.deepEqual(mesh.node(j).velocity, [0, 0, 0]);
+                }
+            }
+            compare(3, nodes(mesh, nodeCount).flatMap(n => [...n.position, ...n.velocity]), 1e-13);
         }
-        assert.deepEqual(zeroGaps, points === patch && friction > 0 ? [16, 18, 20, 22, 25] : []);
+        assert.deepEqual(zeroGaps, !fixedLower && points === patch && friction > 0 ? [16, 18, 20, 22, 25] : []);
     }
 }
 
 await replay("fea-bullet.csv", crossing, radii, [0]);
 await replay("fea-manifold.csv", patch, [1 / 32, 3 / 32], upper[0]);
+await replay("fea-bullet-rigid.csv", patch, [3 / 32, 1 / 32], upper[0], { fixedLower: true });
 await replay("fea-bullet-seam.csv", seam, [1 / 32, 3 / 32], upper[0], { bottom: lowerFaces });
 await replay("fea-bullet-patches.csv", patches, [1 / 32, 3 / 32], [...upper[0], 7], {
     top: upperFaces, bottom: lowerFaces,

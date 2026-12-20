@@ -1692,6 +1692,26 @@ function meshApi(wasm, gravity) {
         stepProjectedMeshContacts(dt, links, contacts, options = {}) {
             return project(dt, links, contacts, options, "meshContacts");
         },
+        // Supply one force on the second triangle per contact, excluding link forces.
+        // The two torques use their respective world witnesses about a common origin.
+        triangleReactions(contacts, forces, origin = [0, 0, 0]) {
+            check(typeof wasm.mesh_triangle_reactions === "function");
+            check(Array.isArray(contacts) && Array.isArray(forces) && contacts.length === forces.length);
+            const count = contacts.length;
+            check(count <= 33333);
+            const point = vector(origin);
+            const records = new Float64Array(9 * count);
+            for (let i = 0; i < count; i++) {
+                const hit = contacts[i];
+                records.set(vector(hit?.pointA), 9 * i);
+                records.set(vector(hit?.pointB), 9 * i + 3);
+                records.set(vector(forces[i]), 9 * i + 6);
+            }
+            writeVectors(wasm, wasm.mesh_values, records);
+            check(wasm.mesh_triangle_reactions(count, ...point) === 12);
+            const data = Array.from(geometryResult(wasm, 12));
+            return [0, 6].map(i => ({ force: data.slice(i, i + 3), torque: data.slice(i + 3, i + 6) }));
+        },
         // Solve together and return link, face, then edge forces.
         stepProjectedMixed(dt, links, faces, edges, options = {}) {
             return project(dt, links, faces, options, "mixed", edges);
