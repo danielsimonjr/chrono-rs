@@ -80,6 +80,18 @@ export async function replay({ create, contacts }, file, unloaded, total,
         const row = line.split(",").map(Number);
         assert.equal(row.length, shellColumns + (impact ? 1 + 6 * unloadSteps.length : 0));
         assert.equal(row[0], step);
+        if (impact && step === 80) {
+            // The shell stays live while the rigid checkpoint restores
+            // both bodies and the active contact manifold.
+            const saved = world.checkpoint();
+            const contactsBefore = world.contacts();
+            assert.ok(contactsBefore.length > 1);
+            world.reset();
+            world.restore(saved);
+            assert.deepEqual(world.checkpoint(), saved);
+            assert.deepEqual(world.contacts(), contactsBefore);
+            assert.equal(world.time, shell.time);
+        }
         const p = momentum(shell, nodes);
         const records = unloadSteps.map((steps, id) => ({
             before: world.state(id), force: [0, 0, 0], torque: [0, 0, 0],

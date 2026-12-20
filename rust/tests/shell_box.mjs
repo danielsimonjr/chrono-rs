@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { filteredGroup, near, pairedPanel, replay, rollback, sweep } from "./common/shell_primitive.mjs";
 
-function addBox(world, x, z, margin) {
-    const id = world.addBody({ mass: 1, box: [0.25, 0.25, 0.25], position: [x, 0, z] });
+function addBox(world, x, z, margin, y = 0) {
+    const id = world.addBody({ mass: 1, box: [0.25, 0.25, 0.25], position: [x, y, z] });
     world.setMeshBoxMargin(id, margin);
     return id;
 }
@@ -41,7 +41,7 @@ function feature([a, b, c], [w, x, y, z]) {
 }
 
 const flat = {
-    create: (world, x, margin) => addBox(world, x, 0.125, margin),
+    create: (world, x, margin, y) => addBox(world, x, 0.125, margin, y),
     contacts: box.contacts,
 };
 
@@ -70,3 +70,10 @@ await replay(box, new URL("./shell-box-tilted-seam.csv", import.meta.url), [[95,
 for (let step = 0; step < 108; step++) {
     assert.deepEqual(tiltedFeatures[step], step < 103 ? ["+-0", "+--"] : ["+--"]);
 }
+
+// A four-point box manifold develops while all four shell contacts are
+// loaded. It persists after the boxes leave the panel.
+await replay(flat, new URL("./shell-box-impact.csv", import.meta.url), [[106, 105], [106, 106]], 455, {
+    pairedPanel, rigidHits: 350, gapTolerance: 2 ** -27, tolerance: 1e-11,
+    bodies: [-1, 1].map(s => ({ x: s * 17 / 128, y: s * 14 / 128, speed: [-s * 0.25, 0, -0.125] })),
+});
