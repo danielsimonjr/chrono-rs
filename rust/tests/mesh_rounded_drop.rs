@@ -74,11 +74,12 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
     let mut fields = fixture.split(',');
     let pair = fields.next().unwrap();
     let friction: f64 = fields.next().unwrap().parse().unwrap();
-    let reverse = match fields.next().unwrap() {
-        "0" => false,
-        "1" => true,
-        _ => panic!("invalid insertion order"),
-    };
+    let variant: usize = fields.next().unwrap().parse().unwrap();
+    let extended = mode == Mode::Filtered && pair == "sphere-capsule";
+    assert!(
+        variant < if extended { 12 } else { 2 },
+        "invalid variant {variant}"
+    );
     let mut schedule = fields.next().unwrap().split_whitespace();
     let mut final_state = fields.map(|v| v.parse::<f64>().unwrap());
     let gravity = Vec3::new(0., 0., -9.81);
@@ -140,15 +141,28 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
             };
         }
     }
-    if reverse {
-        bodies.reverse();
+    if variant >= 6 {
+        bodies[0].collision_envelope = 1. / 512.;
+        bodies[1].collision_envelope = 1. / 256.;
+        bodies[2].collision_envelope = 1. / 256.;
     }
-    let layer = |id: usize| if reverse { 2 - id } else { id };
-    for body in bodies {
-        world.add_body(body);
+    // The fixture identifies layers independently of Bullet insertion order.
+    // Keep both mappings since 120 and 201 are not self-inverse.
+    let layers = [
+        [0, 1, 2],
+        [2, 1, 0],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+    ][variant % 6];
+    let mut bodies = bodies.map(Some);
+    let mut by_layer = [0; 3];
+    for layer in layers {
+        by_layer[layer] = world.add_body(bodies[layer].take().unwrap());
     }
     // Trace the two probes first, then the floor if it is free to move.
-    let ids = [layer(1), layer(2), layer(0)];
+    let ids = [by_layer[1], by_layer[2], by_layer[0]];
     let moving = if mobile { &ids[..] } else { &ids[..2] };
     let mut replay = world.clone();
     for step in 0..128 {
@@ -159,14 +173,14 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
         let saved = world.checkpoint().unwrap();
         assert!(
             saved == replay.checkpoint().unwrap(),
-            "{pair} mu={friction} reverse={reverse} step={step}"
+            "{pair} mu={friction} variant={variant} step={step}"
         );
         if matches!(step + 1, 1 | 32 | 64 | 96) {
             replay = System::from_checkpoint(&saved).unwrap();
             assert!(replay.checkpoint().unwrap() == saved);
         }
 
-        write!(out, "{pair},{friction},{},{step}", u8::from(reverse))?;
+        write!(out, "{pair},{friction},{variant},{step}")?;
         let xyz = |v: Vec3| [v.x, v.y, v.z];
         for &id in moving {
             let body = world.body(id).unwrap();
@@ -202,7 +216,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
         let mut record = format!("{iterations}:");
         write!(out, ",{},{}", hits.len(), iterations)?;
         for hit in hits {
-            let (i, j) = (layer(hit.a), layer(hit.b));
+            let (i, j) = (layers[hit.a], layers[hit.b]);
             let pair_ids = (i.min(j), i.max(j));
             record.push(match pair_ids {
                 (0, 1) => '0',
@@ -226,7 +240,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
         assert_eq!(
             record,
             schedule.next().unwrap(),
-            "{pair} mu={friction} reverse={reverse} step={step}"
+            "{pair} mu={friction} variant={variant} step={step}"
         );
         writeln!(out)?;
     }
@@ -245,7 +259,7 @@ fn replay(fixtures: &str, mode: Mode, trace: &str) -> io::Result<()> {
         assert!(cases.insert(fixture.split(',').take(3).collect::<Vec<_>>()));
         run(&mut out, fixture, mode)?;
     }
-    assert_eq!(cases.len(), 28);
+    assert_eq!(cases.len(), if mode == Mode::Filtered { 48 } else { 28 });
     out.flush()
 }
 
