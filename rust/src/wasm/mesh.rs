@@ -2,8 +2,8 @@
 use super::geometry::{index, DATA};
 use crate::{
     fea::{
-        ExplicitMethod, FaceContact, Mesh, NodeFace, NodePlane, NodeTriangle, PlaneContact,
-        Projection,
+        EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace, NodePlane, NodeTriangle,
+        PlaneContact, Projection,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -168,6 +168,7 @@ enum ContactKind {
     Triangle,
     Face,
     FaceImpact,
+    Edge,
 }
 
 macro_rules! projection_export {
@@ -213,12 +214,14 @@ macro_rules! projection_export {
 // (node, vertex A xyz, vertex B xyz, vertex C xyz, radius, friction).
 // Face records replace the three xyz positions with three mesh node IDs.
 // Face impacts append (restitution, bounce threshold) to face records.
+// Edge records are (first A, first B, second A, second B, radius, friction).
 // Surfaces append (vx, vy, vz, restitution, bounce threshold) to plane records.
 projection_export!(mesh_step_projected_contacts, Plane);
 projection_export!(mesh_step_projected_surfaces, Surface);
 projection_export!(mesh_step_projected_triangles, Triangle);
 projection_export!(mesh_step_projected_faces, Face);
 projection_export!(mesh_step_projected_face_impacts, FaceImpact);
+projection_export!(mesh_step_projected_edges, Edge);
 
 fn face_contact(record: &[f64]) -> Option<FaceContact> {
     let pair = NodeFace {
@@ -287,7 +290,7 @@ fn project(
     DATA.with_borrow_mut(|data| {
         // Reserve the entire return buffer before the native step commits.
         let width = match kind {
-            ContactKind::Plane | ContactKind::Face => 6,
+            ContactKind::Plane | ContactKind::Face | ContactKind::Edge => 6,
             ContactKind::FaceImpact => 8,
             ContactKind::Surface => 11,
             ContactKind::Triangle => 12,
@@ -306,6 +309,25 @@ fn project(
             links.push([a, b]);
         }
         let result = match kind {
+            ContactKind::Edge => {
+                let mut edges = Vec::with_capacity(contact_count);
+                for &[a, b, c, d, radius, friction] in records.as_chunks::<6>().0 {
+                    let (Some(a), Some(b), Some(c), Some(d)) =
+                        (index(a), index(b), index(c), index(d))
+                    else {
+                        return -1;
+                    };
+                    edges.push(EdgePair {
+                        first: [a, b],
+                        second: [c, d],
+                        radius,
+                        friction,
+                    });
+                }
+                MESH.with_borrow_mut(|mesh| {
+                    mesh.step_projected_edges(dt, method, &links, &edges, settings)
+                })
+            }
             ContactKind::Face | ContactKind::FaceImpact => {
                 let Some(faces) = records
                     .chunks_exact(width)

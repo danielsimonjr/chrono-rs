@@ -1321,6 +1321,12 @@ function barState(data) {
 function meshApi(wasm, gravity) {
     let nodes, bars, solids;
     const explicitMethods = ["euler", "heun", "rk4", "explicit"];
+    function edgeIds(edge) {
+        check((Array.isArray(edge) || ArrayBuffer.isView(edge)) && edge.length === 2);
+        const a = index(edge[0], nodes), b = index(edge[1], nodes);
+        check(a !== b);
+        return [a, b];
+    }
     function faceIds(face) {
         check((Array.isArray(face) || ArrayBuffer.isView(face)) && face.length === 3);
         const a = index(face[0], nodes), b = index(face[1], nodes), c = index(face[2], nodes);
@@ -1355,6 +1361,9 @@ function meshApi(wasm, gravity) {
         if (kind === "faces") {
             operation = extended ? wasm.mesh_step_projected_face_impacts : wasm.mesh_step_projected_faces;
             stride = extended ? 8 : 6;
+        } else if (kind === "edges") {
+            operation = wasm.mesh_step_projected_edges;
+            stride = 6;
         } else if (kind === "triangles") {
             operation = wasm.mesh_step_projected_triangles;
             stride = 12;
@@ -1364,20 +1373,22 @@ function meshApi(wasm, gravity) {
         }
         check(typeof operation === "function");
         const records = new Float64Array(2 * linkCount + stride * contactCount);
-        for (let i = 0; i < linkCount; i++) {
-            const link = links[i];
-            check((Array.isArray(link) || ArrayBuffer.isView(link)) && link.length === 2);
-            const a = index(link[0], nodes), b = index(link[1], nodes);
-            check(a !== b);
-            records[2 * i] = a;
-            records[2 * i + 1] = b;
-        }
+        for (let i = 0; i < linkCount; i++) records.set(edgeIds(links[i]), 2 * i);
         for (let i = 0; i < contactCount; i++) {
             const contact = contacts[i];
             check(Object.prototype.toString.call(contact) === "[object Object]");
-            const { node, friction, ...geometry } = contact;
+            const { friction, ...pair } = contact;
             check(Number.isFinite(friction) && friction >= 0);
             const start = 2 * linkCount + stride * i;
+            if (kind === "edges") {
+                const { first, second, radius, ...extra } = pair;
+                check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
+                const [a, b] = edgeIds(first), [c, d] = edgeIds(second);
+                check(a !== c && a !== d && b !== c && b !== d);
+                records.set([a, b, c, d, radius, friction], start);
+                continue;
+            }
+            const { node, ...geometry } = pair;
             records[start] = index(node, nodes);
             if (kind === "faces") {
                 const { face, radius, restitution, bounceThreshold, ...extra } = geometry;
@@ -1494,6 +1505,10 @@ function meshApi(wasm, gravity) {
         },
         stepProjectedFaces(dt, links, faces, options = {}) {
             return project(dt, links, faces, options, "faces");
+        },
+        // Each pair reports the total force on its first edge.
+        stepProjectedEdges(dt, links, pairs, options = {}) {
+            return project(dt, links, pairs, options, "edges");
         },
     };
 }

@@ -2594,6 +2594,24 @@ contact on step 34 carries no force. Replay with explicit and automatically
 selected pairs. Check the threshold separately with a stationary tip
 and moving support.
 
+### Contact between deforming edges
+
+Run `bash src/tests/rust/fea-edge.sh BUILD OUT` with the FEA build at
+`e91b226`. Compare `OUT/cpp.csv` with `rust/tests/fea-edge.csv`.
+Four bars support two crossing segments with sweep radius 1/16 m each.
+The C++ callback uses `ClosestLinesPoints` for interior witnesses and
+`ChContactSegmentXYZ` for both sides. The columns are friction, step,
+time, four XYZ position and velocity pairs, contact count and XYZ force
+on the upper segment. The load on node 0 changes from (1, 0, −8) N to
+(0, 0, 8) N after 32 steps of 1/128 s.
+
+At friction 0 and 0.5, contact carries load on steps 1–32, unloads on
+step 33 and separates through step 64. The first force has Z component
+80/17 N and X component 0 or −10/17 N. The generator checks the friction
+cone and all four nodal impulses. Native and Wasm peak errors stayed below
+2.5 × 10⁻¹⁶ m, 1.9 × 10⁻¹⁵ m/s and 10⁻¹² N for these explicit pairs.
+Automatic mesh edge selection and mixed face and edge solves remain open.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

@@ -130,9 +130,85 @@ fn face_weights([a, b, c]: [Vec3; 3], witness: Vec3) -> Result<[f64; 3], Error> 
     Ok(weights)
 }
 
+/// Rounded segments on four distinct structural nodes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgePair {
+    pub first: [usize; 2],
+    pub second: [usize; 2],
+    /// Sum of the two sweep radii, in metres.
+    pub radius: f64,
+    pub friction: f64,
+}
+
+impl Target for EdgePair {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        let [i, j] = self.first;
+        let [k, l] = self.second;
+        if i == j
+            || k == l
+            || self.first.contains(&k)
+            || self.first.contains(&l)
+            || !self.radius.is_finite()
+            || self.radius <= 0.
+            || !self.friction.is_finite()
+            || self.friction < 0.
+        {
+            return Err(Error::InvalidProjection);
+        }
+        let ids = [i, j, k, l];
+        let [a, b, c, d] = ids.map(|id| mesh.node(id).ok_or(Error::InvalidNode));
+        let nodes = [a?, b?, c?, d?];
+        if nodes.iter().all(|node| node.fixed) {
+            return Err(Error::InvalidProjection);
+        }
+        let [a, b, c, d] = nodes.map(|node| node.position);
+        let [u, v] = super::edge::parameters([a, b], [c, d])?;
+        let delta = (a + (b - a) * u) - (c + (d - c) * v);
+        let distance = super::chrono_length(delta);
+        if !distance.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        if distance > self.radius {
+            return Ok(None);
+        }
+        // The two centre lines must define a normal and at least one
+        // participating endpoint must be able to respond to the impulse.
+        let weights = [1. - u, u, v - 1., -v];
+        if distance == 0.
+            || nodes
+                .iter()
+                .zip(weights)
+                .all(|(node, w)| node.fixed || w == 0.)
+        {
+            return Err(Error::InvalidProjection);
+        }
+        Ok(Some(Hit {
+            participants: Participants::Edges { ids, weights },
+            axes: crate::math::contact_axes(super::direction(delta, distance)),
+            gap: distance - self.radius,
+            friction: self.friction,
+            velocity: Vec3::ZERO,
+            restitution: 0.,
+            bounce_threshold: 0.,
+        }))
+    }
+}
+
+enum Participants {
+    Node(usize),
+    Face {
+        node: usize,
+        support: [(usize, f64); 3],
+        witness: Vec3,
+    },
+    Edges {
+        ids: [usize; 4],
+        weights: [f64; 4],
+    },
+}
+
 struct Hit {
-    support: Option<([(usize, f64); 3], Vec3)>,
-    node: usize,
+    participants: Participants,
     axes: [Vec3; 3],
     gap: f64,
     friction: f64,
@@ -175,8 +251,7 @@ impl Target for PlaneContact {
             return Err(Error::NonFinite);
         }
         Ok((gap <= 0.).then_some(Hit {
-            support: None,
-            node: plane.node,
+            participants: Participants::Node(plane.node),
             axes,
             gap,
             friction: plane.friction,
@@ -240,8 +315,7 @@ impl NodeTriangle {
         }
         Ok(Some(Witness {
             hit: Hit {
-                support: None,
-                node: self.node,
+                participants: Participants::Node(self.node),
                 axes: crate::math::contact_axes(normal),
                 gap: distance - self.radius,
                 friction: self.friction,
@@ -289,7 +363,11 @@ impl Target for NodeFace {
         // ChContactTriangleXYZ projects the collision witness onto the
         // incoming face before computing the three Jacobian weights.
         let [w, u, v] = face_weights(vertices, witness)?;
-        hit.support = Some(([(i, w), (j, u), (k, v)], witness));
+        hit.participants = Participants::Face {
+            node: self.node,
+            support: [(i, w), (j, u), (k, v)],
+            witness,
+        };
         Ok(Some(hit))
     }
 }
@@ -378,6 +456,20 @@ impl Mesh {
         self.project(dt, method, links, faces, settings)
     }
 
+    /// Resolve explicit edge pairs with friction and zero restitution.
+    /// Link forces precede the total world force on each first edge.
+    /// Coincident closest points have no unique normal and reject the step.
+    pub fn step_projected_edges(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        edges: &[EdgePair],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, edges, settings)
+    }
+
     fn project<P: Target>(
         &mut self,
         dt: f64,
@@ -452,36 +544,60 @@ impl Mesh {
         let joint_rows = rows.len();
         let mut friction = Vec::with_capacity(contacts.len());
         for (_, surface) in &contacts {
-            let base = offsets[surface.node].ok_or(Error::InvalidProjection)?;
             let gap = surface.gap;
             let jacobian = |v: Vec3| {
-                let mut row = Vec::with_capacity(if surface.support.is_some() { 12 } else { 3 });
-                row.extend([(base, v.x), (base + 1, v.y), (base + 2, v.z)]);
-                if let Some((support, _)) = surface.support {
-                    for (id, weight) in support {
-                        if let Some(index) = offsets[id] {
-                            let w = -v * weight;
-                            row.extend([(index, w.x), (index + 1, w.y), (index + 2, w.z)]);
+                let mut row = Vec::with_capacity(match surface.participants {
+                    Participants::Node(_) => 3,
+                    _ => 12,
+                });
+                let mut add = |id: usize, w: Vec3| {
+                    if let Some(index) = offsets[id] {
+                        row.extend([(index, w.x), (index + 1, w.y), (index + 2, w.z)]);
+                    }
+                };
+                match surface.participants {
+                    Participants::Node(id) => add(id, v),
+                    Participants::Face { node, support, .. } => {
+                        add(node, v);
+                        for (id, weight) in support {
+                            add(id, -v * weight);
+                        }
+                    }
+                    Participants::Edges { ids, weights } => {
+                        for (id, weight) in ids.into_iter().zip(weights) {
+                            add(id, v * weight);
                         }
                     }
                 }
                 row
             };
-            // ChContactNSC uses the velocity after prediction, but retains
-            // the gap from collision detection at the start of the step.
             let [n, u, v] = surface.axes;
-            // ChContactTriangleXYZ evaluates speed at the original witness
-            // on the predicted face. The Jacobian retains the incoming weights.
-            let speed = match surface.support {
-                Some((support, witness)) if surface.restitution > 0. => {
-                    let nodes = support.map(|(id, _)| &self.next[id]);
-                    let [a, b, c] = face_weights(nodes.map(|node| node.position), witness)?;
-                    nodes[0].velocity * a + nodes[1].velocity * b + nodes[2].velocity * c
-                }
-                _ => surface.velocity,
+            // Restitution uses predicted velocities at the incoming witness.
+            // The impulse Jacobian retains the incoming weights.
+            let rebound = if surface.restitution == 0. {
+                0.
+            } else {
+                let relative = match surface.participants {
+                    Participants::Node(id) => self.next[id].velocity - surface.velocity,
+                    Participants::Face {
+                        node,
+                        support,
+                        witness,
+                    } => {
+                        let nodes = support.map(|(id, _)| &self.next[id]);
+                        let [a, b, c] = face_weights(nodes.map(|node| node.position), witness)?;
+                        self.next[node].velocity
+                            - (nodes[0].velocity * a
+                                + nodes[1].velocity * b
+                                + nodes[2].velocity * c)
+                    }
+                    Participants::Edges { ids, weights } => ids
+                        .into_iter()
+                        .zip(weights)
+                        .fold(Vec3::ZERO, |sum, (id, w)| sum + self.next[id].velocity * w),
+                };
+                -relative.dot(n) * surface.restitution
             };
-            let relative = self.next[surface.node].velocity - speed;
-            let rebound = -relative.dot(n) * surface.restitution;
             if !rebound.is_finite() {
                 return Err(Error::NonFinite);
             }
