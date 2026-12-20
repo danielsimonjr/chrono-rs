@@ -4,7 +4,7 @@ use super::{
     NO_EDGES,
 };
 use crate::{
-    geometry::CollisionMesh,
+    geometry::{CollisionMesh, RigidXyzHistory},
     math::{Frame, Quat},
 };
 use std::collections::BTreeSet;
@@ -37,6 +37,48 @@ pub struct RigidMesh {
     pub velocity: Vec3,
     /// Body-local radians per second.
     pub angular_velocity: Vec3,
+}
+
+impl RigidMesh {
+    fn collision_mesh(&self) -> Result<CollisionMesh, Error> {
+        if self.faces.is_empty()
+            || self.faces.len() > CollisionMesh::MAX_ELEMENTS
+            || self.vertices.len() > CollisionMesh::MAX_ELEMENTS
+            || self.vertices.iter().any(|v| !v.is_finite())
+        {
+            return Err(Error::InvalidProjection);
+        }
+        let mut unique = BTreeSet::new();
+        for &face in &self.faces {
+            let mut key = face;
+            key.sort_unstable();
+            if !unique.insert(key) || face.iter().any(|&id| id >= self.vertices.len()) {
+                return Err(Error::InvalidProjection);
+            }
+            let vertices = face.map(|id| self.vertices[id]);
+            face_weights(vertices, vertices[0])?;
+        }
+        CollisionMesh::from_nodes(self.vertices.clone(), self.faces.clone())
+            .ok_or(Error::InvalidProjection)
+    }
+}
+
+/// Cached rigid geometry and child contacts for one rigid and deformable pair.
+/// Use a separate history for each pair, including during separation.
+#[derive(Clone, Debug, Default)]
+pub struct RigidHistory {
+    rigid: Option<CollisionMesh>,
+    faces: Vec<[usize; 3]>,
+    radii: [f64; 2],
+    envelopes: [f64; 2],
+    children: RigidXyzHistory,
+}
+
+impl RigidHistory {
+    /// Drop all cached geometry and contacts before restarting a trajectory.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
 }
 
 impl From<RigidTriangle> for RigidMesh {
@@ -258,6 +300,65 @@ impl Mesh {
         bounce_threshold: f64,
         settings: Projection,
     ) -> Result<Vec<RigidContact>, Error> {
+        self.step_rigid_surface(
+            dt,
+            body,
+            faces,
+            radii,
+            envelopes,
+            friction,
+            restitution,
+            bounce_threshold,
+            settings,
+            None,
+        )
+    }
+
+    /// Advance both participants while retaining Bullet compound child contacts.
+    /// Changes to rigid vertices, face lists, radii or envelopes start a fresh
+    /// query. Failed steps preserve the history and both participants.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_mesh_tracked(
+        &mut self,
+        dt: f64,
+        body: &mut RigidMesh,
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+        restitution: f64,
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidHistory,
+    ) -> Result<Vec<RigidContact>, Error> {
+        self.step_rigid_surface(
+            dt,
+            body,
+            faces,
+            radii,
+            envelopes,
+            friction,
+            restitution,
+            bounce_threshold,
+            settings,
+            Some(history),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_rigid_surface(
+        &mut self,
+        dt: f64,
+        body: &mut RigidMesh,
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+        restitution: f64,
+        bounce_threshold: f64,
+        settings: Projection,
+        history: Option<&mut RigidHistory>,
+    ) -> Result<Vec<RigidContact>, Error> {
         super::validate_impact(restitution, bounce_threshold)?;
         let mut next = Motion {
             mass: body.mass,
@@ -268,23 +369,6 @@ impl Mesh {
             angular_velocity: body.angular_velocity,
         };
         next.validate()?;
-        if body.faces.is_empty()
-            || body.faces.len() > CollisionMesh::MAX_ELEMENTS
-            || body.vertices.len() > CollisionMesh::MAX_ELEMENTS
-            || body.vertices.iter().any(|v| !v.is_finite())
-        {
-            return Err(Error::InvalidProjection);
-        }
-        let mut unique = BTreeSet::new();
-        for &face in &body.faces {
-            let mut key = face;
-            key.sort_unstable();
-            if !unique.insert(key) || face.iter().any(|&id| id >= body.vertices.len()) {
-                return Err(Error::InvalidProjection);
-            }
-            let vertices = face.map(|id| body.vertices[id]);
-            face_weights(vertices, vertices[0])?;
-        }
         if radii
             .iter()
             .chain(&envelopes)
@@ -295,8 +379,14 @@ impl Mesh {
         {
             return Err(Error::InvalidProjection);
         }
-        let rigid = CollisionMesh::from_nodes(body.vertices.clone(), body.faces.clone())
-            .ok_or(Error::InvalidProjection)?;
+        let cached = history
+            .as_deref()
+            .and_then(|h| h.rigid.as_ref())
+            .filter(|m| m.vertices() == body.vertices && m.faces() == body.faces);
+        let rigid = match cached {
+            Some(mesh) => mesh.clone(),
+            None => body.collision_mesh()?,
+        };
         let skin = bullet::surface(self, faces, &mut BTreeSet::new())?;
         let frame = Frame {
             position: body.position,
@@ -305,9 +395,27 @@ impl Mesh {
         // ChCollisionModel stores the search envelopes as single precision.
         // Remove them before computing the moment arm and face weights.
         let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
-        let hits = rigid
-            .rigid_xyz_contacts(&skin, frame, radii, [ea, eb])
-            .ok_or(Error::InvalidProjection)?;
+        // Stage child updates until projection accepts both states.
+        let (hits, children) = if let Some(h) = history.as_deref() {
+            let empty = RigidXyzHistory::default();
+            let previous = if cached.is_some()
+                && h.faces == faces
+                && h.radii == radii
+                && h.envelopes == envelopes
+            {
+                &h.children
+            } else {
+                &empty
+            };
+            rigid
+                .rigid_xyz_contacts_tracked(&skin, frame, radii, [ea, eb], previous)
+                .ok_or(Error::InvalidProjection)?
+        } else {
+            let hits = rigid
+                .rigid_xyz_contacts(&skin, frame, radii, [ea, eb])
+                .ok_or(Error::InvalidProjection)?;
+            (hits, RigidXyzHistory::default())
+        };
         let pairs: Vec<_> = hits
             .into_iter()
             .map(|([rigid_face, id], hit)| Pair {
@@ -335,6 +443,13 @@ impl Mesh {
             settings,
             Some(&mut next),
         )?;
+        if let Some(h) = history {
+            h.rigid = Some(rigid);
+            faces.clone_into(&mut h.faces);
+            h.radii = radii;
+            h.envelopes = envelopes;
+            h.children = children;
+        }
         body.position = next.position;
         body.rotation = next.rotation;
         body.velocity = next.velocity;

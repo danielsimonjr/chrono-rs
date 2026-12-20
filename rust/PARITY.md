@@ -2946,9 +2946,17 @@ components are shared across the two faces.
 The stateless query covers 258 fresh contacts, including all 192 loaded
 contacts. Chrono also refreshes 14 unloaded cached points after separation,
 three on step 44 and one on each of steps 45–48 per friction case.
-The stateless API omits these points. Both replays compare the motion
-and total reactions through step 64. Persistent compound contact history
-and implicit coupled dynamics are still outstanding.
+The stateless API omits these points. The tracked API keeps child slots
+per deformable face and refreshes a skipped child's local contact points
+while its world bounds overlap. Native Rust and Wasm compare all 272
+tracked points, including the retained normals, signed gaps and witnesses,
+and check motion and total reactions through step 64. Clearing history
+before step 44 removes the three cached points. A failed step preserves
+them for retry.
+
+The verified case uses one deformable face. With multiple deformable
+faces the solver visits them in input order. General dispatcher order
+across these faces and implicit coupled dynamics remain unverified.
 
 ### Crossing a deforming seam
 
