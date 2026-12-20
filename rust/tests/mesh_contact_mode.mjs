@@ -831,6 +831,45 @@ for (const fixedLast of [false, true]) {
     checkProxyOrder(world, "MP02", [[1, 0], [2, 0], [2, 1]]);
 }
 
+// A mesh and one primitive already have a persistent tree. Appending a
+// second mover preserves the first proxy and its two triangle slots.
+for (const shape of [{ box: [0.5, 0.25, 0.5] }, { cylinder: [0.1875, 0.5] }]) {
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction: 0, restitution: 0, recovery: 0, maxRecoverySpeed: 0 });
+    world.addBody({ fixed: true, mesh: { ...sheet, sweepRadius: 1 / 32 } });
+    function addMover(system, x) {
+        const position = [x, x, 0.25 + 1 / 32 - 1 / 512];
+        const id = system.addBody({ ...shape, mass: 2, position });
+        if (shape.box) system.setMeshBoxMargin(id, 1 / 128);
+        else system.setMeshCylinderMargin(id, 1 / 128);
+    }
+    addMover(world, 0);
+    world.step(1 / 256);
+    const first = world.checkpoint();
+    for (const tag of ["MT01", "PC01", "MD02"]) assert.ok(Buffer.from(first).includes(tag), tag);
+
+    const replay = await createSystem(module);
+    replay.restore(first);
+    checkProxyOrder(replay, "MP03", [[1, 0]]);
+    checkProxyOrder(replay, "MD01", [[1, 0]]);
+    assert.deepEqual(replay.checkpoint(), first);
+    for (const system of [world, replay]) addMover(system, 1);
+    const pending = replay.checkpoint();
+    assert.ok(Buffer.from(pending).includes("MT03"));
+    replay.restore(pending);
+    assert.deepEqual(replay.checkpoint(), world.checkpoint());
+    const hits = world.contacts();
+    assert.deepEqual(hits.map(hit => hit.b), [1, 1, 2, 2]);
+    assert.deepEqual(replay.contacts(), hits);
+    world.step(1 / 256);
+    replay.step(1 / 256);
+    assert.deepEqual(replay.checkpoint(), world.checkpoint());
+    checkProxyOrder(replay, "MP03", [[1, 0], [2, 0]]);
+    checkProxyOrder(replay, "MD01", [[1, 0], [2, 0]]);
+}
+
 // Chrono runs the broadphase even before the first moving mesh is added.
 // Its optimized tree determines which fixed leaf the mover encounters first.
 for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {

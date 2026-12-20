@@ -1539,9 +1539,21 @@ absolute tolerance 1e−14 for the scalar components. They repeat from
 checkpoints after each step. These checks prescribe the poses and rates.
 They do not measure long-term motion or primitive-to-primitive impacts.
 
-For scalar BB contact, the global tree accepts mixed scenes with at least
-three bodies when every body has a nonempty mesh, box or cylinder and at
-least one has a mesh. All three primitive pair types can collide.
+For scalar BB contact, the global tree accepts two or more bodies when
+each has a nonempty mesh, sphere, capsule, box or cylinder and a valid
+collision family. A mesh with one box or cylinder now retains its tree
+before a third body joins. Checkpoints written at this stage require
+a reader that supports these two-body tree records.
+
+The insertion probes in `mesh-mixed-repeat.sh` and `mesh_contact_mode.mjs`
+start with one mover on a two-triangle sheet and then add another
+mover of the same shape. C++ explicitly binds the new body after system
+initialization. For boxes and cylinders, the original mover keeps its
+first two contact slots and the new one occupies the next two. Native
+and Wasm tests restore checkpoints before insertion and again before
+the next step. The original six insertion orders still produce the same
+384 reference contacts.
+
 A cylinder uses the rotated bounds of its enclosing box in the tree.
 This preserves empty triangle slots that a tighter bound could discard.
 

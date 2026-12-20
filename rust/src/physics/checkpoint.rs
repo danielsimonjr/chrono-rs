@@ -4477,10 +4477,64 @@ mod tests {
         assert!(record(&world, (1, 2)).is_some());
         world.bodies[0] = Body::new(1., Vec3::ZERO).unwrap();
         assert!(record(&world, (1, 2)).is_none());
-        // A lone mesh with a cylinder still uses the fallback sweep.
+        // A single mesh and cylinder also retain their scalar tree.
         world.bodies[0] = mesh;
         world.bodies.truncate(2);
-        assert!(record(&world, (1, 0)).is_none());
+        assert!(record(&world, (1, 0)).is_some());
+    }
+
+    #[test]
+    fn scalar_mesh_primitive_tree_survives_restart_before_appending_a_collider() {
+        let dt = 1. / 256.;
+        let center = Vec3::new(0.25, 0.125, 0.125 + 1. / 32. - 1. / 1024.);
+        for probe in [
+            Body::cuboid(2., center, Vec3::new(0.25, 0.25, 0.25)).unwrap(),
+            Body::cylinder(2., center, 0.125, 0.25).unwrap(),
+        ] {
+            let mut world = System::new(Vec3::ZERO);
+            world.mesh_contact_mode = MeshContactMode::Scalar;
+            world.joint_solver = Solver::BarzilaiBorweinContact;
+            assert!(world.set_nsc(Some(Nsc {
+                recovery: 0.,
+                ..Nsc::default()
+            })));
+            let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+            floor.fixed = true;
+            floor.mesh = Some(fan_mesh(2));
+            floor.mesh_sweep_radius = 1. / 32.;
+            world.add_body(floor);
+            world.add_body(probe.clone());
+            world.step(dt).unwrap();
+            assert_eq!(world.sweep.mesh_order, [(1, 0)]);
+            assert_eq!(world.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 2);
+            assert!(world.child_pairs[&(0, 1)].primitive);
+
+            let saved = world.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), saved);
+            assert_eq!(replay.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 2);
+            assert_eq!(replay.child_pairs, world.child_pairs);
+
+            // The new body contacts the other triangle. The two old proxies
+            // must survive both the restart and the pending insertion.
+            for scene in [&mut world, &mut replay] {
+                let mut other = probe.clone();
+                other.position += Vec3::X;
+                scene.add_body(other);
+            }
+            let pending = replay.checkpoint().unwrap();
+            replay = System::from_checkpoint(&pending).unwrap();
+            assert_eq!(replay.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 2);
+            for scene in [&mut world, &mut replay] {
+                scene.step(dt).unwrap();
+                assert_eq!(scene.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 3);
+                assert!(scene.sweep.mesh_order.contains(&(1, 0)));
+                assert!(scene.sweep.mesh_order.contains(&(2, 0)));
+                assert!(scene.child_pairs[&(0, 1)].primitive);
+                assert!(scene.child_pairs[&(0, 2)].primitive);
+            }
+            assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
+        }
     }
 
     #[test]
