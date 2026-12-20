@@ -1320,6 +1320,7 @@ function barState(data) {
 
 function meshApi(wasm, gravity) {
     let nodes, bars, solids;
+    const explicitMethods = ["euler", "heun", "rk4", "explicit"];
     const reset = (g = [0, 0, 0]) => {
         check(wasm.mesh_reset(...vector(g)));
         nodes = bars = solids = 0;
@@ -1362,8 +1363,39 @@ function meshApi(wasm, gravity) {
                 check(wasm.mesh_step(dt, method === "implicit"));
                 return;
             }
-            const index = ["euler", "heun", "rk4"].indexOf(method);
+            const index = explicitMethods.indexOf(method);
             check(index >= 0 && wasm.mesh_step_explicit?.(dt, index));
+        },
+        // Project node pairs after the explicit step. Return the force on
+        // each link's first node in the original link order.
+        stepProjected(dt, links, options = {}) {
+            check(typeof wasm.mesh_step_projected === "function" && Number.isFinite(dt) && dt > 0);
+            check(Array.isArray(links) && Object.prototype.toString.call(options) === "[object Object]");
+            const { method = "explicit", stabilization = 0.8, maxRecoverySpeed = 0,
+                maxIterations = 50, omega = 1, sharpness = 1, tolerance = 0, ...unknown } = options;
+            const code = explicitMethods.indexOf(method);
+            check(code >= 0 && Object.keys(unknown).length === 0);
+            check(Number.isFinite(stabilization) && stabilization >= 0 && stabilization <= 1);
+            check(Number.isFinite(maxRecoverySpeed) && maxRecoverySpeed >= 0);
+            checkSweepSettings(maxIterations, omega, sharpness, tolerance);
+            const count = links.length;
+            check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
+            const pairs = new Float64Array(2 * count);
+            for (let i = 0; i < count; i++) {
+                const link = links[i];
+                check((Array.isArray(link) || ArrayBuffer.isView(link)) && link.length === 2);
+                const a = index(link[0], nodes), b = index(link[1], nodes);
+                check(a !== b);
+                pairs[2 * i] = a;
+                pairs[2 * i + 1] = b;
+            }
+            writeVectors(wasm, wasm.mesh_values, pairs);
+            const size = wasm.mesh_step_projected(dt, code, count, stabilization, maxRecoverySpeed,
+                maxIterations, omega, sharpness, tolerance);
+            check(size === 3 * count);
+            if (!size) return [];
+            const data = geometryResult(wasm, size);
+            return Array.from({ length: count }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
         },
     };
 }

@@ -1915,6 +1915,37 @@ stage, including the effects of changing bar directions and damping.
 Choose a time step that resolves the fastest vibration and damping time
 scales. Check the trajectory again with half the step size.
 
+### Joining structural nodes during an explicit step
+
+Use `mesh.stepProjected` to join coincident ends of independently
+meshed parts. Each ordered pair supplies three constraints. For example,
+to link nodes 1 and 2 and measure the force on node 1 in world axes, use the following call.
+
+```js
+const [force] = mesh.stepProjected(1 / 128, [[1, 2]], {
+    method: "heun", stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4,
+});
+```
+
+Pass the pairs every step. Node 2 receives the opposite force. Each pair
+needs distinct node IDs and at least one free endpoint. The result has
+one XYZ force in newtons per pair, in input order. An empty list gives
+the ordinary explicit step.
+
+The method defaults to `"explicit"` (semi-implicit Euler) and also accepts
+`"euler"`, `"heun"` and `"rk4"`. After prediction, lumped PSOR corrects
+velocities once, then adjusts each predicted position by the velocity
+change times the step size. The velocity target recovers a fraction
+`stabilization` of each predicted position difference (0 to 1, default
+0.8), limited per axis by `maxRecoverySpeed` in m/s. The default limit
+of zero enforces matching velocities without recovering position drift.
+Supply a positive limit to reduce gaps. The cold solver defaults to
+50 sweeps, `omega` and `sharpness` of 1, and `tolerance` of 0.
+
+In Rust use `fea::Mesh::step_projected(dt, method, &links, settings)`
+with `fea::ExplicitMethod` and `fea::Projection`. Invalid inputs or failed
+steps preserve the accepted mesh and time.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.

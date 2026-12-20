@@ -2505,7 +2505,25 @@ Each row gives method, step, time and the XYZ position and velocity of
 each free node. Native Rust and Wasm check 128 steps of 1/128 s per
 method with absolute tolerance 10⁻¹² on each state component. This
 comparison covers unconstrained bar dynamics with a fixed anchor.
-Projected constraints and tetrahedral trajectories need separate checks.
+Tetrahedral trajectories need separate C++ checks.
+
+### Projected structural step with a node link
+
+Run `bash src/tests/rust/fea-projected.sh BUILD OUT` with FEA enabled at
+`2efe995`. Compare `OUT/cpp.csv` with `rust/tests/fea-projected.csv`.
+The two bars above now have separate middle nodes tied by
+`ChLinkNodeNode`. The second bar has density 32 kg/m³ and carries the
+load at its middle joint end. The three moving nodes have masses 2, 4
+and 4 kg. Each of the four explicit methods runs inside
+`ChTimestepperExplicitProjected` with stabilization 0.75, recovery speed
+1/256 m/s and four cold sweeps of `ChSolverLumpedPSOR`.
+
+Each of 512 rows records method, step, time, three free nodes' positions
+and velocities, and the force on the first linked node. Both targets check all components
+with absolute tolerance 10⁻¹². All vectors use
+world XYZ coordinates. This checks the position correction, velocity
+projection and impulse-to-force conversion for a bilateral link.
+Projected unilateral contact and friction remain separate work.
 
 ### Sequential projected SOR in a spinning mesh stack
 
