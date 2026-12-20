@@ -2794,9 +2794,24 @@ node's position and velocity. The generator independently checks each
 node's impulse against the applied loads and the sum of its weighted
 contact forces.
 
-These fixtures use zero envelope and zero restitution. More general
-pair ordering on large meshes, nonzero envelopes and implicit coupled
-dynamics remain unverified here.
+### Predictive triangle contacts with unequal envelopes
+
+The crossing, manifold and seam fixtures use zero envelope. The same
+generator writes `OUT/envelope.csv` for `rust/tests/fea-envelope.csv`
+using the crossing layout. The upper triangle starts 1/512 m farther
+away. The upper and lower collision envelopes are 1/256 and 1/128 m.
+The query expands both sweeps, refreshes the scalar contact, then removes
+the envelope offsets from the reported geometry as ChCollisionSystemBullet
+does. The safe margins remain the original sweep radii.
+
+For both friction values the pair is reported on steps 1–44 and carries
+load on steps 5–32. The gap is positive through step 8 and again from
+step 34 until the pair leaves the envelope. The replays cover approach,
+predictive force, penetration and release. Self-contact with a common
+envelope is cross-checked against the paired Rust query.
+
+All four fixtures use zero restitution. More general pair ordering on
+large meshes and implicit coupled dynamics remain unverified here.
 
 ### Crossing a deforming seam
 

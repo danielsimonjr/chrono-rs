@@ -10,6 +10,7 @@ const crossing = [
     [-3 / 8, 0, 1 / 8], [5 / 8, 0, 1 / 8], [0, -1 / 2, 5 / 8],
     [0, -5 / 8, 0], [0, 3 / 8, 0], [-1 / 2, 0, -1 / 2],
 ];
+const separated = crossing.map(([x, y, z], i) => [x, y, z + (i < 3 ? 1 / 512 : 0)]);
 const patch = [
     [0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8],
     [-1, -1, 0], [2, -1, 0], [-1, 2, 0],
@@ -37,11 +38,11 @@ const snapshot = mesh => [mesh.time, ...nodes(mesh), ...free.map(i => mesh.bar(i
 
 // Bullet reports upper first. The reference normal and force are oriented
 // toward the upper surface, while the API targets the second surface.
-async function replay(file, points, radii, loaded, faces = lower) {
+async function replay(file, points, radii, loaded, { faces = lower, envelopes } = {}) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
-    const single = file === "fea-bullet.csv";
+    const single = file === "fea-bullet.csv" || file === "fea-envelope.csv";
     const indexed = faces.length > 1;
     const header = 4 + 6 * points.length;
     // At a seam each contact record starts with the lower triangle index.
@@ -62,16 +63,29 @@ async function replay(file, points, radii, loaded, faces = lower) {
                     `${label}, field ${column + j}: ${x} vs ${expected}`);
             });
             for (const i of loaded) mesh.setLoad(i, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
-            const contacts = mesh.bulletSurfaceContacts(upper, faces, radii, friction);
+            const contacts = mesh.bulletSurfaceContacts(upper, faces, radii, friction, envelopes);
             if (single) {
-                assert.deepEqual(mesh.bulletSelfContacts([...upper, ...lower], radii[0], friction), contacts, label);
+                // Compare like envelopes because Bullet rounds each expanded witness separately.
+                const envelope = envelopes && (envelopes[0] + envelopes[1]) / 2;
+                const self = mesh.bulletSelfContacts([...upper, ...lower], radii[0], friction, envelope);
+                const paired = envelopes
+                    ? mesh.bulletSurfaceContacts(upper, lower, radii, friction, [envelope, envelope])
+                    : contacts;
+                assert.deepEqual(self, paired, label);
+                assert.equal(self.length, contacts.length, label);
+                if (envelopes && step === 1) {
+                    assert.deepEqual(mesh.bulletSurfaceContacts(upper, lower, radii, friction), []);
+                    assert.deepEqual(mesh.bulletSelfContacts([...upper, ...lower], radii[0], friction), []);
+                    assert.equal(contacts[0].distance, 1 / 512);
+                }
             }
             assert.equal(contacts.length, row[header - 1], label);
-            assert.equal(contacts.length > 0, step >= 2 && step <= 33);
+            assert.equal(contacts.length > 0, envelopes ? step <= 44 : step >= 2 && step <= 33);
             for (const [i, hit] of contacts.entries()) {
                 const face = indexed ? row[forceColumn(i) - 1] : 0;
                 assert.deepEqual([hit.first, hit.second, hit.friction], [upper[0], faces[face], friction], label);
-                assert.ok(hit.distance <= 0 && Math.abs(Math.hypot(...hit.normal) - 1) < 1e-13);
+                assert.ok(Math.abs(Math.hypot(...hit.normal) - 1) < 1e-13);
+                assert.equal(hit.distance > 0, !!envelopes && (step <= 8 || step >= 34));
                 // A strict penetration can round to coincident witnesses in Bullet.
                 if (hit.distance === 0) zeroGaps.push(step);
                 compare(forceColumn(i) + 3,
@@ -82,7 +96,7 @@ async function replay(file, points, radii, loaded, faces = lower) {
             assert.equal(reactions.length, contacts.length);
             for (const [i, force] of reactions.entries()) {
                 assert.ok(Array.isArray(force) && force.length === 3);
-                assert.equal(Math.hypot(...force) > 0, step <= 32);
+                assert.equal(Math.hypot(...force) > 0, step <= 32 && (!envelopes || step >= 5));
                 compare(forceColumn(i), force.map(x => -x), 2e-12);
             }
             if (single && !contacts.length) assert.deepEqual(row.slice(header), Array(13).fill(0));
@@ -94,7 +108,8 @@ async function replay(file, points, radii, loaded, faces = lower) {
 
 await replay("fea-bullet.csv", crossing, radii, [0]);
 await replay("fea-manifold.csv", patch, [1 / 32, 3 / 32], upper[0]);
-await replay("fea-bullet-seam.csv", seam, [1 / 32, 3 / 32], upper[0], [...lower, [4, 6, 5]]);
+await replay("fea-bullet-seam.csv", seam, [1 / 32, 3 / 32], upper[0], { faces: [...lower, [4, 6, 5]] });
+await replay("fea-envelope.csv", separated, radii, [0], { envelopes: [1 / 256, 1 / 128] });
 
 // Start at exact tangency and advance to a penetrating configuration.
 const mesh = await truss();
@@ -113,11 +128,21 @@ for (const args of [
     assert.throws(() => mesh.bulletSurfaceContacts(...args), RangeError);
     assert.deepEqual(snapshot(mesh), before);
 }
+for (const envelopes of [
+    [], [0], [0, 0, 0], [-1, 2], [1, -1], [0, NaN], [Infinity, 1], [Number.MAX_VALUE, Number.MAX_VALUE],
+]) {
+    assert.throws(() => mesh.bulletSurfaceContacts(upper, lower, radii, 0, envelopes), RangeError);
+    assert.deepEqual(snapshot(mesh), before);
+}
+for (const envelope of [-1, NaN, Infinity, Number.MAX_VALUE]) {
+    assert.throws(() => mesh.bulletSelfContacts([...upper, ...lower], radii[0], 0, envelope), RangeError);
+    assert.deepEqual(snapshot(mesh), before);
+}
 for (const invalid of [
     { first: [0, 0, 1] }, { second: [3, 4, 0] }, { second: [3, 4, 12] },
     { normal: [0, 0, 0] }, { normal: [0, 0, 2] }, { normal: [NaN, 0, 1] },
     { pointA: [0, 1] }, { pointB: [0, 0, Infinity] }, { friction: -1 },
-    { distance: 1e-12 }, { distance: NaN },
+    { distance: Infinity }, { distance: NaN },
     ...Object.keys(contact).map(key => ({ [key]: undefined })),
 ]) {
     assert.throws(() => mesh.stepProjectedMeshContacts(dt, [], [contact, { ...contact, ...invalid }]), RangeError);

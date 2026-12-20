@@ -1,5 +1,5 @@
 //! Projected contacts between triangular bar meshes, compared with Bullet
-//! and ChSolverLumpedPSOR via src/tests/rust/fea-bullet{,-seam}.sh.
+//! and ChSolverLumpedPSOR via src/tests/rust/fea-bullet.sh.
 use chrono_rs::{
     fea::{Error, ExplicitMethod, Mesh, Projection, TriangleContact},
     math::Vec3,
@@ -8,6 +8,7 @@ use chrono_rs::{
 
 const DT: f64 = 1. / 128.;
 const RADII: [f64; 2] = [1. / 16.; 2];
+const ENVELOPES: [f64; 2] = [1. / 256., 1. / 128.];
 
 fn bars<const N: usize>(points: [Vec3; N], up: [bool; N]) -> Mesh {
     let mut mesh = Mesh::new(Vec3::ZERO);
@@ -36,16 +37,17 @@ fn project(mesh: &mut Mesh, hits: &[TriangleContact]) -> Result<Vec<Vec3>, Error
 
 enum Scene {
     Crossing,
+    Envelope,
     Manifold,
     Seam,
 }
 
 impl Scene {
     fn lower_faces_in_order(&self, step: usize, mu: f64) -> &'static [usize] {
-        if !(2..=33).contains(&step) {
-            return &[];
-        }
         match self {
+            Self::Envelope if step <= 44 => &[0],
+            Self::Envelope => &[],
+            _ if !(2..=33).contains(&step) => &[],
             Self::Crossing => &[0],
             Self::Manifold if mu == 0. && matches!(step, 14 | 24) => &[0],
             Self::Manifold if mu == 0. && step == 25 => &[0, 0],
@@ -56,25 +58,45 @@ impl Scene {
     }
 }
 
-// cbtPersistentManifold::refreshContactPoints computes the signed gap
-// in single precision, before Chrono widens and normalizes the normal.
-fn refreshed_gap(hit: &TriangleContact) -> f64 {
+// Undo the envelope offsets before reconstructing the single-precision
+// dot product from cbtPersistentManifold::refreshContactPoints.
+fn refreshed_gap(hit: &TriangleContact, envelopes: [f64; 2]) -> f64 {
     let component = |a: f64, b: f64, n: f64| (b as f32 - a as f32) * n as f32;
-    let (a, b, n) = (hit.point_a, hit.point_b, hit.normal);
+    let n = hit.normal;
+    let a = hit.point_a + n * envelopes[0];
+    let b = hit.point_b - n * envelopes[1];
     f64::from(component(a.x, b.x, n.x) + component(a.y, b.y, n.y) + component(a.z, b.z, n.z))
+        + envelopes[0]
+        + envelopes[1]
+}
+
+fn crossing(gap: f64) -> [Vec3; 6] {
+    [
+        Vec3::new(-0.375, 0., 0.125 + gap),
+        Vec3::new(0.625, 0., 0.125 + gap),
+        Vec3::new(0., -0.5, 0.625 + gap),
+        Vec3::new(0., -0.625, 0.),
+        Vec3::new(0., 0.375, 0.),
+        Vec3::new(-0.5, 0., -0.5),
+    ]
 }
 
 #[test]
 fn scalar_bullet_matches_chrono_witnesses_reactions_and_six_node_motion() {
-    let points = [
-        Vec3::new(-0.375, 0., 0.125),
-        Vec3::new(0.625, 0., 0.125),
-        Vec3::new(0., -0.5, 0.625),
-        Vec3::new(0., -0.625, 0.),
-        Vec3::new(0., 0.375, 0.),
-        Vec3::new(-0.5, 0., -0.5),
-    ];
-    replay(include_str!("fea-bullet.csv"), points, Scene::Crossing);
+    replay(
+        include_str!("fea-bullet.csv"),
+        crossing(0.),
+        Scene::Crossing,
+    );
+}
+
+#[test]
+fn unequal_envelopes_match_chrono_approach_and_release() {
+    replay(
+        include_str!("fea-envelope.csv"),
+        crossing(1. / 512.),
+        Scene::Envelope,
+    );
 }
 
 #[test]
@@ -111,8 +133,13 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
         _ => &[[3, 4, 5]],
     };
     let (driven, radii) = match scene {
-        Scene::Crossing => (&upper[..1], RADII),
+        Scene::Crossing | Scene::Envelope => (&upper[..1], RADII),
         _ => (&upper[..], [1. / 32., 3. / 32.]),
+    };
+    let envelopes = if matches!(scene, Scene::Envelope) {
+        ENVELOPES
+    } else {
+        [0.; 2]
     };
     let count = 3 + 6 * N;
     let fields = if matches!(scene, Scene::Seam) { 14 } else { 13 };
@@ -149,19 +176,24 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             };
             // The upper face is Bullet A. The CSV records the normal and
             // force on that face, while the solver reports them on B.
-            let hits = mesh
-                .bullet_surface_contacts(&[upper], lower, radii, mu)
-                .unwrap();
+            let hits = if matches!(scene, Scene::Envelope) {
+                mesh.bullet_surface_contacts_with_envelopes(&[upper], lower, radii, envelopes, mu)
+            } else {
+                mesh.bullet_surface_contacts(&[upper], lower, radii, mu)
+            }
+            .unwrap();
             assert_eq!(hits.len() as f64, row[count], "friction {mu}, step {index}");
             let face_order = scene.lower_faces_in_order(index, mu);
             assert_eq!(hits.len(), face_order.len());
             if matches!(scene, Scene::Crossing) {
-                assert_eq!(row.len(), 53);
                 assert_eq!(
                     mesh.bullet_self_contacts(&[upper, lower[0]], RADII[0], mu)
                         .unwrap(),
                     hits
                 );
+            }
+            if matches!(scene, Scene::Crossing | Scene::Envelope) {
+                assert_eq!(row.len(), 53);
                 if hits.is_empty() {
                     assert_eq!(row[40..], [0.; 13]);
                 }
@@ -173,6 +205,10 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             let forces = project(&mut mesh, &hits).unwrap();
             assert_eq!(forces.len(), hits.len());
             assert_eq!(mesh.time(), row[2]);
+            let loaded = match scene {
+                Scene::Envelope => (5..=32).contains(&index),
+                _ => (2..=32).contains(&index),
+            };
             let mut reaction = Vec3::ZERO;
             for (i, (hit, force)) in hits.iter().zip(forces).enumerate() {
                 let mut start = count + 1 + fields * i;
@@ -195,17 +231,19 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
                     && i == 2
                     && matches!(index, 16 | 18 | 20 | 22 | 25);
                 assert_eq!(hit.distance == 0., rounded);
-                assert!(hit.distance <= 0.);
-                assert_eq!(force != Vec3::ZERO, index <= 32);
+                let separated =
+                    matches!(scene, Scene::Envelope) && matches!(index, 1..=8 | 34..=44);
+                assert_eq!(hit.distance > 0., separated);
+                assert_eq!(force != Vec3::ZERO, loaded);
                 vector(start, -force, 2e-12);
                 compare(start + 3, hit.distance, 1e-13);
                 vector(start + 4, -hit.normal, 1e-13);
                 vector(start + 7, hit.point_b, 1e-13);
                 vector(start + 10, hit.point_a, 1e-13);
                 reaction += force;
-                assert_eq!(refreshed_gap(hit), hit.distance);
+                assert_eq!(refreshed_gap(hit, envelopes), hit.distance);
             }
-            assert_eq!(reaction != Vec3::ZERO, (2..=32).contains(&index));
+            assert_eq!(reaction != Vec3::ZERO, loaded);
             for (ids, sign) in [(0..3, -1.), (3..N, 1.)] {
                 let mut impulse = Vec3::ZERO;
                 for id in ids {
@@ -239,6 +277,58 @@ fn contact() -> TriangleContact {
         normal: Vec3::Z,
         distance: 0.,
         friction: 0.,
+    }
+}
+
+#[test]
+fn envelope_expands_the_search_without_moving_the_physical_witnesses() {
+    let gap = 1. / 512.;
+    let mesh = bars(crossing(gap), [true, true, true, false, false, false]);
+    let faces = [[0, 1, 2], [3, 4, 5]];
+    let pair = |envelopes| {
+        mesh.bullet_surface_contacts_with_envelopes(&faces[..1], &faces[1..], RADII, envelopes, 0.5)
+            .unwrap()
+    };
+    let same = |env| {
+        mesh.bullet_self_contacts_with_envelope(&faces, RADII[0], env, 0.5)
+            .unwrap()
+    };
+    // Strict cutoff, including a double precision increment lost when
+    // Chrono stores the envelope in a single precision field.
+    for env in [0., gap / 2., (gap / 2.).next_up()] {
+        assert!(pair([env; 2]).is_empty());
+        assert!(same(env).is_empty());
+    }
+    let expected = [TriangleContact {
+        first: faces[0],
+        second: faces[1],
+        point_a: Vec3::Z * (RADII[0] + gap),
+        point_b: Vec3::Z * RADII[1],
+        normal: -Vec3::Z,
+        distance: gap,
+        friction: 0.5,
+    }];
+    assert_eq!(same(gap), expected);
+    assert_eq!(pair([gap; 2]), expected);
+    assert_eq!(pair([0., 2. * gap]), expected);
+    assert_eq!(pair(ENVELOPES), expected);
+}
+
+#[test]
+fn a_positive_gap_allows_limited_approach() {
+    let mut mesh = parallel();
+    mesh.set_load(3, -Vec3::Z * 8.).unwrap();
+    // Unconstrained closing speed is 2*DT. Stabilization allows 3/4 of
+    // the gap to close this step. The penetration recovery cap does not
+    // clamp this approach speed. Combined inverse mass is 3/8 per kg.
+    for (distance, expected) in [(DT * DT, 10. / 3.), (4. * DT * DT, 0.)] {
+        let hit = TriangleContact {
+            distance,
+            point_b: contact().point_a + Vec3::Z * distance,
+            ..contact()
+        };
+        let force = project(&mut mesh.clone(), &[hit]).unwrap()[0];
+        assert!((force - Vec3::Z * expected).norm() < 1e-13);
     }
 }
 
@@ -344,7 +434,7 @@ fn invalid_second_contact_rejects_the_whole_step() {
     for normal in [Vec3::ZERO, Vec3::Z * 2., Vec3::new(0., 0., f64::NAN)] {
         reject(TriangleContact { normal, ..hit }, bad);
     }
-    for distance in [1e-15, f64::NEG_INFINITY, f64::NAN] {
+    for distance in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         reject(TriangleContact { distance, ..hit }, bad);
     }
     for friction in [-0.01, f64::INFINITY, f64::NAN] {
@@ -389,6 +479,18 @@ fn invalid_surfaces_and_parameters_reject_before_collision() {
     }
     for mu in [-1., f64::NAN, f64::INFINITY] {
         assert_eq!(mesh.bullet_surface_contacts(&a, &b, RADII, mu), invalid);
+    }
+    for bad in [-0.01, f64::NAN, f64::INFINITY, f64::MAX] {
+        for envelopes in [[bad, 0.1], [0.1, bad]] {
+            assert_eq!(
+                mesh.bullet_surface_contacts_with_envelopes(&a, &b, RADII, envelopes, 0.),
+                invalid
+            );
+        }
+        assert_eq!(
+            mesh.bullet_self_contacts_with_envelope(&[a[0], b[0]], RADII[0], bad, 0.),
+            invalid
+        );
     }
     unchanged(&mesh, &original);
 }

@@ -3,6 +3,7 @@
 # OUT/cpp.csv, no header: mu, step, time, six position/velocity pairs
 # in free node order, contact count, world force on upper triangle 012,
 # signed gap, lower-to-upper normal, lower witness, upper witness (zeros on miss).
+# OUT/envelope.csv uses the same columns for crossing edges with unequal envelopes.
 # OUT/manifold.csv keeps the same first 40 fields, then one 13-field
 # force/gap/normal/witness group per reported contact, in solver order.
 # OUT/seam.csv has seven free nodes (46 initial fields), then each group
@@ -53,6 +54,7 @@ struct Hit {
 struct Report : ChContactContainer::ReportContactCallback {
     ChContactTriangleXYZ *upper, *lower[2];
     std::vector<Hit> hits;
+    double max_gap = 0.;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int offset) override {
@@ -71,7 +73,7 @@ struct Report : ChContactContainer::ReportContactCallback {
         hit.force = -(plane * reaction);
         // Bullet refreshes the witnesses in single precision, so a tiny
         // penetration can have two identical points and a zero signed gap.
-        if (!(distance <= 0. && hit.normal.z() > 0. && (a - b - distance * hit.normal).Length() < 2e-8))
+        if (!(distance <= max_gap && hit.normal.z() > 0. && (a - b - distance * hit.normal).Length() < 2e-8))
             throw std::runtime_error("Unexpected contact witnesses");
         hits.push_back(hit);
         return true;
@@ -79,6 +81,7 @@ struct Report : ChContactContainer::ReportContactCallback {
 };
 
 void run(double mu, const std::string& mode) {
+    const bool envelope = mode == "--envelope";
     const bool seam = mode == "--seam";
     const bool manifold = mode == "--manifold" || seam;
     ChSystemNSC sys;
@@ -109,6 +112,8 @@ void run(double mu, const std::string& mode) {
     std::vector<std::shared_ptr<ChNodeFEAxyz>> nodes(2*n);
     for (int i = 0; i < 2*n; ++i) {
         auto position = initial[i % n];
+        if (envelope && i % n < 3)
+            position.z() += 1./512.;
         if (i >= n)
             position.z() += i < n + 3 ? 1. : -1.;
         nodes[i] = std::make_shared<ChNodeFEAxyz>(position);
@@ -127,9 +132,12 @@ void run(double mu, const std::string& mode) {
         mesh->AddElement(bar);
         bars[i] = bar;
     }
-    ChCollisionModel::SetDefaultSuggestedEnvelope(0.);
+    const double upper_envelope = envelope ? 1./256. : 0.;
+    const double lower_envelope = envelope ? 1./128. : 0.;
     std::array<std::shared_ptr<ChContactTriangleXYZ>, 3> triangles;
     auto attach = [&](int start, int count, double radius) {
+        const double margin = start == 0 ? upper_envelope : lower_envelope;
+        ChCollisionModel::SetDefaultSuggestedEnvelope(margin);
         auto material = std::make_shared<ChContactMaterialNSC>();
         material->SetFriction(mu);
         material->SetRestitution(0.);
@@ -149,7 +157,7 @@ void run(double mu, const std::string& mode) {
             throw std::runtime_error("Unexpected collision surface");
         for (int j = start; j < start + count; ++j) {
             auto triangle = skin->GetTrianglesXYZ().at(j - start);
-            if (triangle->GetCollisionModel()->GetEnvelope() != 0.)
+            if (triangle->GetCollisionModel()->GetEnvelope() != margin)
                 throw std::runtime_error("Unexpected envelope");
             for (int i = 0; i < 3; ++i)
                 if (triangle->GetNode(i) != nodes[faces[j][i]])
@@ -179,6 +187,7 @@ void run(double mu, const std::string& mode) {
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
+        report->max_gap = upper_envelope + lower_envelope;
         report->upper = triangles[0].get();
         report->lower[0] = triangles[1].get();
         report->lower[1] = triangles[2].get();
@@ -188,12 +197,16 @@ void run(double mu, const std::string& mode) {
             throw std::runtime_error("Unexpected contact or sweep count");
         // The crossing has a single witness. The nested face initially
         // has one per corner, and can partially separate under load.
-        if ((!hits.empty()) != (step >= 2 && step <= 33) || hits.size() > (manifold ? 3 : 1) ||
+        const bool active = envelope ? step <= 44 : (step >= 2 && step <= 33);
+        if ((!hits.empty()) != active || hits.size() > (manifold ? 3 : 1) ||
             (manifold && step == 2 && hits.size() != 3))
             throw std::runtime_error("Unexpected contact timing or count");
         std::vector<ChVector3d> loads(n, VNULL);
         for (const auto& hit : hits) {
-            if ((hit.fn > 0.) != (step <= 32))
+            // Predictive impulses begin while the surfaces are still apart.
+            if (envelope && ((hit.gap > 0.) != (step <= 8 || step >= 34) || (step == 1 && hit.gap != 1./512.)))
+                throw std::runtime_error("Unexpected envelope gap");
+            if ((hit.fn > 0.) != (step <= 32 && (!envelope || step >= 5)))
                 throw std::runtime_error("Unexpected contact unloading");
             tangential |= hit.ft > 1e-8;
             if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
@@ -248,6 +261,7 @@ CPP
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/bullet.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/bullet"
 "$out/bullet" > "$out/cpp.csv"
+"$out/bullet" --envelope > "$out/envelope.csv"
 "$out/bullet" --manifold > "$out/manifold.csv"
 "$out/bullet" --seam > "$out/seam.csv"
 # Grouping both crossing faces into one self-colliding surface must preserve the response.

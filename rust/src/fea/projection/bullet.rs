@@ -17,7 +17,7 @@ pub struct TriangleContact {
     pub point_b: Vec3,
     /// Unit vector from the first surface toward the second.
     pub normal: Vec3,
-    /// Signed gap in metres. Penetration is negative.
+    /// Signed gap in metres. Penetration is negative. An envelope may yield a positive gap.
     pub distance: f64,
     pub friction: f64,
 }
@@ -29,7 +29,6 @@ impl Target for TriangleContact {
             || !self.normal.is_finite()
             || (self.normal.norm_squared() - 1.).abs() > 1e-10
             || !self.distance.is_finite()
-            || self.distance > 0.
             || !self.friction.is_finite()
             || self.friction < 0.
             || self.first.iter().any(|i| self.second.contains(i))
@@ -117,7 +116,20 @@ impl Mesh {
         radii: [f64; 2],
         friction: f64,
     ) -> Result<Vec<TriangleContact>, Error> {
-        self.triangle_contacts(first, Some(second), radii, friction)
+        self.bullet_surface_contacts_with_envelopes(first, second, radii, [0.; 2], friction)
+    }
+
+    /// Expand the search by each surface's nonnegative envelope in metres.
+    /// Returned points and signed distances refer to the physical sweeps.
+    pub fn bullet_surface_contacts_with_envelopes(
+        &self,
+        first: &[[usize; 3]],
+        second: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+    ) -> Result<Vec<TriangleContact>, Error> {
+        self.triangle_contacts(first, Some(second), radii, envelopes, friction)
     }
 
     /// Query one deforming surface using the same scalar geometry as
@@ -129,7 +141,18 @@ impl Mesh {
         radius: f64,
         friction: f64,
     ) -> Result<Vec<TriangleContact>, Error> {
-        self.triangle_contacts(faces, None, [radius; 2], friction)
+        self.bullet_self_contacts_with_envelope(faces, radius, 0., friction)
+    }
+
+    /// Use one common envelope on both sides of each self-contact pair.
+    pub fn bullet_self_contacts_with_envelope(
+        &self,
+        faces: &[[usize; 3]],
+        radius: f64,
+        envelope: f64,
+        friction: f64,
+    ) -> Result<Vec<TriangleContact>, Error> {
+        self.triangle_contacts(faces, None, [radius; 2], [envelope; 2], friction)
     }
 
     fn triangle_contacts(
@@ -137,10 +160,14 @@ impl Mesh {
         first: &[[usize; 3]],
         other: Option<&[[usize; 3]]>,
         radii: [f64; 2],
+        envelopes: [f64; 2],
         friction: f64,
     ) -> Result<Vec<TriangleContact>, Error> {
         let sum = radii[0] + radii[1];
-        if radii.iter().any(|&r| r < 0.)
+        if envelopes
+            .iter()
+            .chain(&radii)
+            .any(|&r| r < 0. || !(r as f32).is_finite())
             || !sum.is_finite()
             || sum <= 0.
             || !friction.is_finite()
@@ -148,6 +175,10 @@ impl Mesh {
         {
             return Err(Error::InvalidProjection);
         }
+        // ChCollisionModel stores envelopes as floats. Bullet expands the
+        // sweeps before narrowing and refreshing each pair of witnesses.
+        let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
+        let offsets = [radii[0] + ea, radii[1] + eb];
         let mut used = BTreeSet::new();
         let a = surface(self, first, &mut used)?;
         let b = other
@@ -158,17 +189,17 @@ impl Mesh {
             return Ok(Vec::new());
         }
         let hits = a
-            .indexed_xyz_contacts(b.as_ref(), radii)
+            .indexed_xyz_contacts(b.as_ref(), offsets, radii)
             .ok_or(Error::InvalidProjection)?;
         let mut result = Vec::with_capacity(hits.len());
         for ([i, j], hit) in hits {
             let pair = TriangleContact {
                 first: first[i],
                 second: second[j],
-                point_a: hit.point_a,
-                point_b: hit.point_b,
+                point_a: hit.point_a - hit.normal * ea,
+                point_b: hit.point_b + hit.normal * eb,
                 normal: hit.normal,
-                distance: hit.depth,
+                distance: hit.depth + ea + eb,
                 friction,
             };
             if pair.contact(self)?.is_some() {
