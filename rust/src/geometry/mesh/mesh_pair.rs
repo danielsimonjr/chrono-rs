@@ -4,7 +4,7 @@
 use super::{checked_frame, patch, Aabb, CollisionMesh, Contact, Frame, Vec3};
 use crate::geometry::{
     scalar::{Transform, V},
-    CachedContact, ChildHistory, ContactManifold, ManifoldPoint,
+    CachedContact, ChildHistory, ContactManifold, ManifoldPoint, RigidXyzHistory,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -15,6 +15,8 @@ mod dispatcher;
 mod local;
 
 const EDGE_TOL: f64 = 1e-3;
+
+type IndexedHits = Vec<([usize; 2], Contact)>;
 
 fn edge(a: usize, b: usize) -> [usize; 2] {
     [a.min(b), a.max(b)]
@@ -728,9 +730,34 @@ impl CollisionMesh {
         &self,
         deformable: &Self,
         frame: Frame,
-        [rigid, xyz]: [f64; 2],
+        radii: [f64; 2],
         envelopes: [f64; 2],
     ) -> Option<Vec<([usize; 2], Contact)>> {
+        self.rigid_xyz_query(deformable, frame, radii, envelopes, None)
+            .map(|(hits, _)| hits)
+    }
+
+    /// Preserve each XYZ proxy's compound child slots even on steps when
+    /// local bounds skip dispatch but world-space bounds still overlap.
+    pub(crate) fn rigid_xyz_contacts_tracked(
+        &self,
+        deformable: &Self,
+        frame: Frame,
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        history: &RigidXyzHistory,
+    ) -> Option<(IndexedHits, RigidXyzHistory)> {
+        self.rigid_xyz_query(deformable, frame, radii, envelopes, Some(history))
+    }
+
+    fn rigid_xyz_query(
+        &self,
+        deformable: &Self,
+        frame: Frame,
+        [rigid, xyz]: [f64; 2],
+        envelopes: [f64; 2],
+        history: Option<&RigidXyzHistory>,
+    ) -> Option<(IndexedHits, RigidXyzHistory)> {
         if self.faces().is_empty()
             || [rigid, xyz]
                 .into_iter()
@@ -745,13 +772,14 @@ impl CollisionMesh {
         let mut remaining = 1 << 24;
         let margin = f64::from(rigid as f32) + f64::from(xyz as f32);
         if self.faces().len() == 1 {
-            return deformable.indexed_with_margin(
+            let hits = deformable.indexed_with_margin(
                 Some(self),
                 Some(frame),
                 [xyz + eb, rigid + ea],
                 Some(margin),
                 &mut remaining,
-            );
+            )?;
+            return Some((hits, RigidXyzHistory::default()));
         }
 
         charge(
@@ -771,14 +799,34 @@ impl CollisionMesh {
         )?);
         let mut hits = Vec::new();
         let mut local = Vec::with_capacity(4);
+        let mut next = RigidXyzHistory::default();
+        if history.is_some() {
+            next.slots.resize_with(second.len(), Vec::new);
+        }
+        let mut allocated = 0;
         compound::visit_xyz(
             self,
             deformable,
             frame,
             [[ea as f32, rigid as f32], [eb as f32, xyz as f32]],
+            history,
             &mut remaining,
-            |i, j, budget| {
-                pair.process(&first[i], &second[j], frame, budget, &mut local)?;
+            |i, j, old, budget| {
+                if let Some(previous) = old {
+                    let scalar = pair.scalar.as_mut()?;
+                    scalar.manifold = previous.clone();
+                    scalar.report(&mut local)?;
+                } else {
+                    pair.process(&first[i], &second[j], frame, budget, &mut local)?;
+                }
+                if history.is_some() {
+                    allocated += 1;
+                    if allocated > Self::MAX_ELEMENTS {
+                        return None;
+                    }
+                    let manifold = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
+                    next.slots[j].push((i, manifold));
+                }
                 if hits.len() + local.len() > Self::MAX_ELEMENTS {
                     *budget = 0;
                     return None;
@@ -787,7 +835,7 @@ impl CollisionMesh {
                 Some(())
             },
         )?;
-        Some(hits)
+        Some((hits, next))
     }
 
     /// XYZ contacts use a positive safe margin. A strictly penetrating
@@ -1227,6 +1275,61 @@ mod tests {
             assert_eq!(hit.point_b, skin.vertices()[id] - Vec3::Z * D);
             assert_eq!(hit.depth, -D);
         }
+    }
+
+    #[test]
+    fn rigid_xyz_refreshes_skipped_children_independently_for_each_skin_face() {
+        let floor = CollisionMesh::from_nodes(
+            vec![
+                Vec3::new(-1., -1., 0.),
+                Vec3::new(1., -1., 0.),
+                Vec3::new(-1., 1., 0.),
+                Vec3::new(1., 1., 0.),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        let rotation = Quat::from_axis_angle(Vec3::Y, 0.5);
+        let pose = |z| Frame::new(rotation.rotate(Vec3::Z * z), rotation);
+        let p = Vec3::new(-0.5, -0.5, 2. * D - 0.001);
+        let q = Vec3::new(0.5, 0.5, D);
+        let vertices = [p, q]
+            .into_iter()
+            .flat_map(|tip| {
+                [
+                    tip,
+                    tip + (Vec3::X + Vec3::Z) * 0.125,
+                    tip + (Vec3::Y + Vec3::Z) * 0.125,
+                ]
+            })
+            .map(|v| rotation.rotate(v))
+            .collect();
+        let skin = CollisionMesh::from_nodes(vertices, vec![[0, 1, 2], [3, 4, 5]]).unwrap();
+        let query = |z, previous: &RigidXyzHistory| {
+            floor
+                .rigid_xyz_contacts_tracked(&skin, pose(z), [D; 2], [0.; 2], previous)
+                .unwrap()
+        };
+        let empty = RigidXyzHistory::default();
+        let (initial, history) = query(0., &empty);
+        assert_eq!(initial.len(), 2);
+        // Local separation skips the first face, but its world bounds
+        // overlap the tilted floor. Only a tracked pass keeps that point.
+        let (fresh, _) = query(-0.002, &empty);
+        assert_eq!(fresh.len(), 1);
+        let (retained, next) = query(-0.002, &history);
+        assert_eq!(retained.len(), 2);
+        assert_eq!(retained[0].0, [0, 0]);
+        assert_eq!(retained[0].1.point_b, initial[0].1.point_b);
+        assert!((retained[0].1.depth - 0.001).abs() < 1e-6);
+        assert_eq!(retained[1].0, [1, 1]);
+        assert_eq!(retained[1].1.point_a, fresh[0].1.point_a);
+        assert!(retained[1].1.depth < 0.);
+        // Crossing the breaking threshold discards the first witness.
+        let (released, _) = query(-0.02, &next);
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0].0, [1, 1]);
+        assert!(query(-3., &next).0.is_empty());
     }
 
     #[test]

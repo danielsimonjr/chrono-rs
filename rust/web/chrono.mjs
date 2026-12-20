@@ -1570,13 +1570,15 @@ function meshApi(wasm, gravity) {
         const data = geometryResult(wasm, size);
         return Array.from({ length: count }, (_, i) => Array.from(data.subarray(3 * i, 3 * i + 3)));
     }
-    function stepRigid(dt, body, faces, radii, friction, options, indexed) {
+    function stepRigid(dt, body, faces, radii, friction, options, kind) {
+        const indexed = kind !== "triangle";
         check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
         const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
         const pair = nonnegativePair(envelopes);
         const impact = indexed || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
-        const step = indexed ? wasm.mesh_step_rigid_mesh : impact ? wasm.mesh_step_rigid_triangle_impact
+        const step = kind === "tracked" ? wasm.mesh_step_rigid_mesh_tracked : indexed ? wasm.mesh_step_rigid_mesh
+            : impact ? wasm.mesh_step_rigid_triangle_impact
             : extended ? wasm.mesh_step_rigid_triangle_with_envelopes : wasm.mesh_step_rigid_triangle;
         check(typeof step === "function");
         check(Object.prototype.toString.call(body) === "[object Object]");
@@ -1759,10 +1761,18 @@ function meshApi(wasm, gravity) {
         // Semi-implicit step with caller-owned rigid geometry. Contact forces
         // act on the deformable mesh. Indexed contacts identify both faces.
         stepRigidTriangle(dt, body, faces, radii, friction, options = {}) {
-            return stepRigid(dt, body, faces, radii, friction, options, false);
+            return stepRigid(dt, body, faces, radii, friction, options, "triangle");
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
-            return stepRigid(dt, body, faces, radii, friction, options, true);
+            return stepRigid(dt, body, faces, radii, friction, options, "mesh");
+        },
+        // Keep the rigid pair's contact history separate from Bullet surface queries.
+        stepRigidMeshTracked(dt, body, faces, radii, friction, options = {}) {
+            return stepRigid(dt, body, faces, radii, friction, options, "tracked");
+        },
+        clearRigidHistory() {
+            check(typeof wasm.mesh_clear_rigid_history === "function");
+            wasm.mesh_clear_rigid_history();
         },
         // Supply one force on the second triangle per contact, excluding link forces.
         // The two torques use their respective world witnesses about a common origin.

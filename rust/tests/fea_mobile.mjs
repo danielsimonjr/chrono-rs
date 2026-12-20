@@ -35,15 +35,18 @@ function toLocal([w, ...axis], v) {
     return cross(axis, t).map((u, i) => v[i] + 2 * (u - w * t[i]));
 }
 
-async function replay(file, friction, rows, settings, expected, start) {
+async function replay(file, friction, rows, settings, expected, start, tracked = false) {
     const mesh = await truss();
     const indexed = !!start.faces;
-    const advance = indexed ? mesh.stepRigidMesh : mesh.stepRigidTriangle;
+    const advance = tracked ? mesh.stepRigidMeshTracked : indexed ? mesh.stepRigidMesh : mesh.stepRigidTriangle;
+    // Keep a second, independent tracker on the same trajectory. Clear it
+    // just before separation and check that the first tracker is unaffected.
+    const twin = tracked ? await truss() : null;
     let body = structuredClone(start);
     let count = 0, loaded = 0, separated = 0;
     for (let step = 1; step <= 64; step++) {
         const row = rows[step - 1];
-        const label = `${file}, mu=${friction}, step ${step}`;
+        const label = `${file}, tracked=${tracked}, mu=${friction}, step ${step}`;
         const end = 22 + 13 * row[21];
         assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 19, friction, step, step * dt]);
         const compare = (column, values, tolerance) => values.forEach((x, i) => {
@@ -52,16 +55,35 @@ async function replay(file, friction, rows, settings, expected, start) {
                 `${label}, field ${column + i}: ${x} vs ${expected}`);
         });
 
-        for (const i of faces[0]) mesh.setLoad(i, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
+        const load = step <= 32 ? [1, 0, -8] : [0, 0, 8];
+        for (const i of faces[0]) {
+            mesh.setLoad(i, load);
+            twin?.setLoad(i, load);
+        }
         const before = structuredClone(body);
+        if (tracked && step === 44) {
+            // An unsuccessful step must not discard the incoming manifold.
+            const snapshot = () => [mesh.time, ...faces[0].map(i => mesh.node(i))];
+            const saved = snapshot();
+            const away = { ...body, position: [0, 0, -10] };
+            assert.throws(() => advance(Number.MAX_VALUE, away, faces, radii, friction, settings), RangeError);
+            assert.deepEqual(snapshot(), saved);
+            twin.clearRigidHistory();
+        }
+        const cleared = twin?.stepRigidMeshTracked(dt, body, faces, radii, friction, settings);
         const { body: next, contacts } = advance(dt, body, faces, radii, friction, settings);
+        if (tracked) {
+            assert.deepEqual(cleared.contacts, step <= 43 ? contacts : [], label);
+            assert.deepEqual(cleared.body, next, label);
+            for (const i of faces[0]) assert.deepEqual(twin.node(i), mesh.node(i), label);
+        }
         assert.deepEqual(body, before);
         assert.equal(mesh.time, row[2]);
         // Bullet retains unloaded compound witnesses on steps 44–48 after
         // separation. The stateless Rust query reports no new hits there.
         // Still compare all body and node states and both resultant vectors.
         if (indexed && step > 43) {
-            assert.equal(contacts.length, 0, label);
+            assert.equal(contacts.length, tracked ? row[21] : 0, label);
             assert.equal(row[21], step === 44 ? 3 : step <= 48 ? 1 : 0, label);
             for (let offset = 22; offset < end; offset += 13) {
                 assert.equal(Math.hypot(...row.slice(offset, offset + 3)), 0, label);
@@ -71,7 +93,7 @@ async function replay(file, friction, rows, settings, expected, start) {
             assert.equal(contacts.length, row[21], label);
         }
         count += contacts.length;
-        if (settings.envelopes) assert.equal(contacts.length, step <= 43 ? 3 : 0, label);
+        if (settings.envelopes && !tracked) assert.equal(contacts.length, step <= 43 ? 3 : 0, label);
         for (const i of faces[0]) {
             const node = mesh.node(i);
             compare(3 + 6 * i, [...node.position, ...node.velocity], 1e-13);
@@ -147,6 +169,10 @@ for (const [file, settings, counts, start = initial] of [
     assert.equal(rows.length, 128);
     await replay(file, 0, rows.slice(0, 64), settings, counts[0], start);
     await replay(file, 0.5, rows.slice(64), settings, counts[1], start);
+    if (start === compound) {
+        await replay(file, 0, rows.slice(0, 64), settings, [136, 96, 121], start, true);
+        await replay(file, 0.5, rows.slice(64), settings, [136, 96, 91], start, true);
+    }
 }
 
 // Fail after the first free step, when the triangles already overlap.

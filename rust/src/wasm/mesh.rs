@@ -3,8 +3,8 @@ use super::geometry::{index, DATA};
 use crate::{
     fea::{
         BulletHistory, ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh,
-        NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, RigidMesh, SweptEdgeContact,
-        TriangleContact, TriangleImpact,
+        NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, RigidHistory, RigidMesh,
+        SweptEdgeContact, TriangleContact, TriangleImpact,
     },
     geometry::CollisionMesh,
     math::{Quat, Vec3},
@@ -14,6 +14,7 @@ use std::cell::RefCell;
 
 thread_local! {
     pub(super) static MESH: RefCell<Mesh> = RefCell::new(Mesh::new(Vec3::ZERO));
+    static RIGID_HISTORY: RefCell<RigidHistory> = RefCell::new(RigidHistory::default());
     static BULLET_HISTORY: RefCell<BulletHistory> = RefCell::new(BulletHistory::default());
 }
 
@@ -25,7 +26,13 @@ pub extern "C" fn mesh_reset(x: f64, y: f64, z: f64) -> bool {
     }
     MESH.with(|m| m.replace(Mesh::new(g)));
     mesh_clear_bullet_history();
+    mesh_clear_rigid_history();
     true
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_clear_rigid_history() {
+    RIGID_HISTORY.with_borrow_mut(RigidHistory::clear);
 }
 
 #[no_mangle]
@@ -689,56 +696,63 @@ pub extern "C" fn mesh_step_rigid_triangle_impact(
     )
 }
 
-/// Like mesh_step_rigid_triangle_impact, with rigid face triples after
-/// the local vertices and a zero-based rigid face index before each hit.
-#[no_mangle]
-pub extern "C" fn mesh_step_rigid_mesh(
-    dt: f64,
-    vertex_count: usize,
-    rigid_face_count: usize,
-    face_count: usize,
-    rigid_radius: f64,
-    mesh_radius: f64,
-    rigid_envelope: f64,
-    mesh_envelope: f64,
-    friction: f64,
-    restitution: f64,
-    bounce_threshold: f64,
-    stabilization: f64,
-    max_recovery_speed: f64,
-    max_iterations: usize,
-    omega: f64,
-    sharpness: f64,
-    tolerance: f64,
-) -> i32 {
-    step_rigid(
-        dt,
-        Some((vertex_count, rigid_face_count)),
-        face_count,
-        [rigid_radius, mesh_radius],
-        [rigid_envelope, mesh_envelope],
-        [friction, restitution, bounce_threshold],
-        projection_settings(
-            stabilization,
-            max_recovery_speed,
-            max_iterations,
-            omega,
-            sharpness,
-            tolerance,
-        ),
-    )
+macro_rules! rigid_mesh_export {
+    ($name:ident, $tracked:expr) => {
+        /// Like mesh_step_rigid_triangle_impact, with rigid face triples after
+        /// the local vertices and a zero-based rigid face index before each hit.
+        #[no_mangle]
+        pub extern "C" fn $name(
+            dt: f64,
+            vertex_count: usize,
+            rigid_face_count: usize,
+            face_count: usize,
+            rigid_radius: f64,
+            mesh_radius: f64,
+            rigid_envelope: f64,
+            mesh_envelope: f64,
+            friction: f64,
+            restitution: f64,
+            bounce_threshold: f64,
+            stabilization: f64,
+            max_recovery_speed: f64,
+            max_iterations: usize,
+            omega: f64,
+            sharpness: f64,
+            tolerance: f64,
+        ) -> i32 {
+            step_rigid(
+                dt,
+                Some((vertex_count, rigid_face_count, $tracked)),
+                face_count,
+                [rigid_radius, mesh_radius],
+                [rigid_envelope, mesh_envelope],
+                [friction, restitution, bounce_threshold],
+                projection_settings(
+                    stabilization,
+                    max_recovery_speed,
+                    max_iterations,
+                    omega,
+                    sharpness,
+                    tolerance,
+                ),
+            )
+        }
+    };
 }
+
+rigid_mesh_export!(mesh_step_rigid_mesh, false);
+rigid_mesh_export!(mesh_step_rigid_mesh_tracked, true);
 
 fn step_rigid(
     dt: f64,
-    indexed: Option<(usize, usize)>,
+    indexed: Option<(usize, usize, bool)>,
     face_count: usize,
     radii: [f64; 2],
     envelopes: [f64; 2],
     impact: [f64; 3],
     settings: Projection,
 ) -> i32 {
-    let (vertex_count, rigid_face_count) = indexed.unwrap_or((3, 1));
+    let (vertex_count, rigid_face_count, tracked) = indexed.unwrap_or((3, 1, false));
     if !(3..=CollisionMesh::MAX_ELEMENTS).contains(&vertex_count)
         || !(1..=CollisionMesh::MAX_ELEMENTS).contains(&rigid_face_count)
     {
@@ -804,6 +818,22 @@ fn step_rigid(
             return -1;
         };
         let Ok(hits) = MESH.with_borrow_mut(|mesh| {
+            if tracked {
+                return RIGID_HISTORY.with_borrow_mut(|history| {
+                    mesh.step_rigid_mesh_tracked(
+                        dt,
+                        &mut body,
+                        &faces,
+                        radii,
+                        envelopes,
+                        friction,
+                        restitution,
+                        bounce_threshold,
+                        settings,
+                        history,
+                    )
+                });
+            }
             mesh.step_rigid_mesh(
                 dt,
                 &mut body,

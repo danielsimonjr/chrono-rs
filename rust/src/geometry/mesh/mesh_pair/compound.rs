@@ -175,8 +175,9 @@ pub(super) fn visit_xyz(
     xyz: &CollisionMesh,
     frame: Frame,
     [ma, mb]: [[f32; 2]; 2],
+    history: Option<&super::RigidXyzHistory>,
     remaining: &mut usize,
-    mut visit: impl FnMut(usize, usize, &mut usize) -> Option<()>,
+    mut visit: impl FnMut(usize, usize, Option<&super::ContactManifold>, &mut usize) -> Option<()>,
 ) -> Option<()> {
     let tree = build(mesh, ma, remaining)?;
     let a = Transform::new(frame)?;
@@ -185,8 +186,19 @@ pub(super) fn visit_xyz(
     for j in 0..xyz.faces().len() {
         let local = face_bounds(xyz, j, &relative, mb)?;
         let world = face_bounds(xyz, j, &b, mb)?;
-        for i in query_tree(&tree, mesh, ma, &a, local, world, remaining)? {
-            visit(i, j, remaining)?;
+        let ids = query_tree(&tree, mesh, ma, &a, local, world, remaining)?;
+        let previous = history
+            .and_then(|h| h.slots.get(j))
+            .map_or(&[][..], Vec::as_slice);
+        if previous.is_empty() {
+            for i in ids {
+                visit(i, j, None, remaining)?;
+            }
+        } else {
+            let slots = slots_for_bounds(mesh, ma, &a, world, ids, previous, remaining)?;
+            for (i, old) in slots {
+                visit(i, j, old.map(|k| &previous[k].1), remaining)?;
+            }
         }
     }
     Some(())

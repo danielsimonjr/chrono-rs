@@ -2438,6 +2438,21 @@ contact points after separation, so reported contact counts may differ.
 WebAssembly allows up to 8,333 rigid and deformable face pairs per step,
 subject to the solver iteration limit.
 
+To keep compound contact points through separation, replace
+`stepRigidMesh` with `stepRigidMeshTracked` on every step, including steps
+with no contacts. JavaScript keeps one rigid history per mesh. Call
+`mesh.clearRigidHistory()` before switching bodies or restarting.
+`mesh.reset()` also clears it. In Rust, create a separate
+`fea::RigidHistory::default()` per pair and pass it by mutable reference
+as the last argument of `Mesh::step_rigid_mesh_tracked`. Use
+`history.clear()` to restart.
+
+Changing the rigid vertices, either face list, the radii or the envelopes
+starts a new history on the next successful tracked step. Failed steps
+leave both participants and the previous history intact. The stateless
+methods leave the stored history untouched. Retained contacts can have
+a positive gap beyond the combined envelopes and carry zero force.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

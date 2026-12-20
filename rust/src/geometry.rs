@@ -30,6 +30,13 @@ pub(crate) fn triangle_uv([a, b, c]: [Vec3; 3], p: Vec3) -> [f64; 2] {
     [u, v]
 }
 
+/// Rigid child manifolds per world-space XYZ triangle, in registration
+/// order. Each proxy can keep its own skipped children between steps.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RigidXyzHistory {
+    slots: Vec<Vec<(usize, ContactManifold)>>,
+}
+
 /// Persistent scalar slots for one ordered pair in the mesh dispatcher.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ChildHistory {
