@@ -4,9 +4,9 @@ import { filteredGroup, near, replay, rollback, sweep } from "./common/shell_pri
 
 function cylinderAt(orientation, coreSupport = 1, spin = 0) {
     return {
-        create(world, x, margin) {
+        create(world, x, margin, y) {
             const z = (0.125 - margin) * coreSupport + margin;
-            const id = world.addBody({ mass: 1, cylinder: [0.125, 0.25], position: [x, 0, z] });
+            const id = world.addBody({ mass: 1, cylinder: [0.125, 0.25], position: [x, y, z] });
             world.setMeshCylinderMargin(id, margin);
             world.setOrientation(id, orientation);
             if (spin) world.setAngularVelocity(id, [0, spin, 0]);
@@ -70,15 +70,23 @@ for (const [name, angle, spin, total] of [
     });
 }
 
+function pairedPanel(shell) {
+    shell.setBendingModel("chrono");
+    for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) shell.addNode([x, y, 0]);
+    for (const ids of [[0, 1, 2], [0, 2, 3]]) {
+        shell.addTriangle(ids, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
+    }
+}
+
 // The two faces unload on consecutive steps. Keep their force arms separate.
 const horizontal = cylinderAt([Math.cos(Math.PI / 4), 0, Math.sin(Math.PI / 4), 0]);
-await replay(horizontal, new URL("./shell-cylinder-pair.csv", import.meta.url), [109, 108], 233, {
-    gapTolerance: 2 ** -27,
-    pairedPanel(shell) {
-        shell.setBendingModel("chrono");
-        for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) shell.addNode([x, y, 0]);
-        for (const ids of [[0, 1, 2], [0, 2, 3]]) {
-            shell.addTriangle(ids, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
-        }
-    },
+await replay(horizontal, new URL("./shell-cylinder-pair.csv", import.meta.url), [[109, 108]], 233, {
+    gapTolerance: 2 ** -27, pairedPanel,
+});
+
+// Opposite velocities reverse which face unloads first on the second body.
+await replay(horizontal, new URL("./shell-cylinder-two.csv", import.meta.url), [[106, 105], [105, 106]], 454, {
+    gapTolerance: 2 ** -27, pairedPanel,
+    tolerance: 1e-13,
+    bodies: [-0.25, 0.25].map(x => ({ x, y: x, speed: [-x, 0, -0.125] })),
 });

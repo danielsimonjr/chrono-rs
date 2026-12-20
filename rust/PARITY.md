@@ -449,8 +449,23 @@ bit mask of faces in contact. Each face then has its own force and
 cylinder point in world coordinates. A set bit with zero force denotes
 an unloaded contact. Native and Wasm tests compare each face separately
 and sum the moments about the pre-step center to check angular impulse.
-These cases cover one cylinder and a direct Hooke law. Multiple rigid
-bodies sharing the same flexible seam still need a reference trajectory.
+
+### Two cylinders on one flexible seam
+
+Generate `rust/tests/shell-cylinder-two.csv` with
+`bash src/tests/rust/shell-cylinder-pair.sh BUILD OUT --two` using the
+FEA-enabled sources at `71fb3fb`. Compare `OUT/cpp.csv` with the fixture.
+The 78 fields retain the step, count and four nodes above and repeat the
+26 fields for each cylinder in body order. The centers start at
+(−0.25, −0.25, 0.125) m and (0.25, 0.25, 0.125) m. Their initial X
+velocities are +0.25 and −0.25 m/s respectively.
+
+Steps 0–112 have four contacts. At step 113 only face 0 touches body 0
+and only face 1 touches body 1. Neither touches the shell after that.
+The 454 contacts include 32 at zero force. Check the impulses on each
+cylinder separately and the combined momentum of both cylinders and the
+panel. This case uses a direct Hooke law. The cylinders stay clear of one
+another, so simultaneous cylinder–cylinder impact remains unverified.
 
 ### Shell collision families
 

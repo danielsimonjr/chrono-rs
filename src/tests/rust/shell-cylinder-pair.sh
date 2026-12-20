@@ -4,8 +4,13 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-# Usage: bash shell-cylinder-pair.sh BUILD OUT
-# Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv.
+# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two]
+# Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv (default) or
+# rust/tests/shell-cylinder-two.csv (--two, repeats the cylinder block).
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --two ]]; then
+    echo "Usage: $0 BUILD OUT [--two]" >&2
+    exit 2
+fi
 # Rows contain step, contact count, four node (position, velocity) pairs,
 # cylinder position, velocity, world spin, quaternion wxyz, face mask,
 # then (force, cylinder witness) for each of faces 012 and 023.
@@ -21,6 +26,8 @@ cat > "$out/pair.cpp" <<'CPP'
 #include <iomanip>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "chrono/collision/ChCollisionShapeCylinder.h"
 #include "chrono/core/ChRotation.h"
@@ -38,34 +45,42 @@ using namespace chrono::fea;
 // The two slots always identify faces 012 and 023, regardless of callback
 // order. A reported witness is on the cylinder, as is the signed world force.
 struct ContactReport : ChContactContainer::ReportContactCallback {
-    ChBody* body;
+    struct Sample {
+        std::shared_ptr<ChBody> body;
+        ChVector3d center, speed, omega;
+        std::array<ChVector3d, 2> force, point;
+        unsigned int mask = 0;
+    };
+    std::vector<Sample> samples;
     std::array<ChContactable*, 2> faces{};
-    std::array<ChVector3d, 2> force, point;
-    unsigned int mask = 0;
 
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double gap, double, const ChVector3d& local, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int) override {
-        for (size_t i = 0; i < faces.size(); ++i) {
-            const bool forward = first == faces[i] && second == body;
-            const bool reverse = second == faces[i] && first == body;
-            if (!forward && !reverse)
-                continue;
-            if (mask & (1u << i))
-                throw std::runtime_error("Duplicate contact on a shell face");
-            mask |= 1u << i;
-            point[i] = forward ? b : a;
-            const ChVector3d world = plane * local;
-            force[i] = forward ? world : -world;
-            return true;
+        for (auto& sample : samples) {
+            const auto body = sample.body.get();
+            for (size_t i = 0; i < faces.size(); ++i) {
+                const bool forward = first == faces[i] && second == body;
+                const bool reverse = second == faces[i] && first == body;
+                if (!forward && !reverse)
+                    continue;
+                if (sample.mask & (1u << i))
+                    throw std::runtime_error("Duplicate cylinder contact on a shell face");
+                sample.mask |= 1u << i;
+                sample.point[i] = forward ? b : a;
+                const ChVector3d world = plane * local;
+                sample.force[i] = forward ? world : -world;
+                return true;
+            }
         }
         throw std::runtime_error("Unexpected contact pair");
     }
 };
 
 int main(int argc, char** argv) {
-    if (argc != 2)
+    if (argc != 3)
         return 1;
+    const bool two = std::string(argv[2]) == "--two";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
@@ -133,17 +148,24 @@ int main(int argc, char** argv) {
     if (!report->faces[0] || !report->faces[1] || report->faces[0] == report->faces[1])
         throw std::runtime_error("Expected two distinct BST contact triangles");
 
-    auto body = std::make_shared<ChBody>();
-    body->SetMass(1.);
-    body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
-    body->SetPos({0., 0., 0.125});
-    body->SetRot(QuatFromAngleY(CH_PI_2));
-    body->SetPosDt(velocity);
-    body->AddCollisionShape(std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
-    body->GetCollisionModel()->SetSafeMargin(margin);
-    body->EnableCollision(true);
-    sys.AddBody(body);
-    report->body = body.get();
+    ChVector3d initial_momentum = VNULL;
+    auto add = [&](double offset, const ChVector3d& speed) {
+        auto body = std::make_shared<ChBody>();
+        body->SetMass(1.);
+        body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
+        body->SetPos({offset, offset, 0.125});
+        body->SetRot(QuatFromAngleY(CH_PI_2));
+        body->SetPosDt(speed);
+        body->AddCollisionShape(std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
+        body->GetCollisionModel()->SetSafeMargin(margin);
+        body->EnableCollision(true);
+        sys.AddBody(body);
+        report->samples.push_back({body});
+        initial_momentum += speed;
+    };
+    add(two ? -0.25 : 0., velocity);
+    if (two)
+        add(0.25, {-velocity.x(), 0., velocity.z()});
 
     auto write = [&](const ChVector3d& v) {
         if (!std::isfinite(v.Length()))
@@ -152,30 +174,35 @@ int main(int argc, char** argv) {
     };
     bool bent = false;
     for (int step = 0; step < 256; ++step) {
-        report->mask = 0;
-        report->force.fill(VNULL);
-        report->point.fill(VNULL);
-        const auto center = body->GetPos();
-        const auto speed = body->GetPosDt();
-        const auto omega = body->GetAngVelParent();
+        for (auto& sample : report->samples) {
+            sample.mask = 0;
+            sample.force.fill(VNULL);
+            sample.point.fill(VNULL);
+            sample.center = sample.body->GetPos();
+            sample.speed = sample.body->GetPosDt();
+            sample.omega = sample.body->GetAngVelParent();
+        }
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         sys.GetContactContainer()->ReportAllContacts(report);
-        if (step == 0 && report->mask != 3)
-            throw std::runtime_error("Both faces must load the barrel");
-
-        ChVector3d torque = VNULL;
-        for (size_t i = 0; i < 2; ++i)
-            torque += Vcross(report->point[i] - center, report->force[i]);
-        const auto force = report->force[0] + report->force[1];
-        if ((body->GetPosDt() - speed - dt * force).Length() > 1e-10 ||
-            (inertia * (body->GetAngVelParent() - omega) - dt * torque).Length() > 1e-10)
-            throw std::runtime_error("Unexpected cylinder impulse");
+        ChVector3d momentum = VNULL;
+        for (const auto& sample : report->samples) {
+            if (step == 0 && sample.mask != 3)
+                throw std::runtime_error("Both faces must load each barrel");
+            ChVector3d torque = VNULL;
+            for (size_t i = 0; i < 2; ++i)
+                torque += Vcross(sample.point[i] - sample.center, sample.force[i]);
+            const auto force = sample.force[0] + sample.force[1];
+            const auto dv = sample.body->GetPosDt() - sample.speed;
+            const auto dw = sample.body->GetAngVelParent() - sample.omega;
+            if ((dv - dt * force).Length() > 1e-10 || (inertia * dw - dt * torque).Length() > 1e-10)
+                throw std::runtime_error("Unexpected cylinder impulse");
+            momentum += sample.body->GetPosDt();
+        }
         // Each triangle contributes 4 kg to each of its three nodes.
-        auto momentum = body->GetPosDt();
         for (size_t i = 0; i < nodes.size(); ++i)
             momentum += (i % 2 ? 4. : 8.) * nodes[i]->GetPosDt();
-        if ((momentum - velocity).Length() > 1e-10)
+        if ((momentum - initial_momentum).Length() > 1e-10)
             throw std::runtime_error("Unexpected total linear momentum");
 
         const auto origin = nodes[0]->GetPos();
@@ -187,15 +214,18 @@ int main(int argc, char** argv) {
             write(node->GetPos());
             write(node->GetPosDt());
         }
-        write(body->GetPos());
-        write(body->GetPosDt());
-        write(body->GetAngVelParent());
-        const auto q = body->GetRot();
-        csv << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
-        csv << ',' << report->mask;
-        for (size_t i = 0; i < 2; ++i) {
-            write(report->force[i]);
-            write(report->point[i]);
+        for (const auto& sample : report->samples) {
+            const auto& body = sample.body;
+            write(body->GetPos());
+            write(body->GetPosDt());
+            write(body->GetAngVelParent());
+            const auto q = body->GetRot();
+            csv << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+            csv << ',' << sample.mask;
+            for (size_t i = 0; i < 2; ++i) {
+                write(sample.force[i]);
+                write(sample.point[i]);
+            }
         }
         csv << '\n';
     }
@@ -207,4 +237,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/pair.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/pair"
-"$out/pair" "$out/cpp.csv"
+"$out/pair" "$out/cpp.csv" "${3:-}"
