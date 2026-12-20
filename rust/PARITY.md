@@ -2736,6 +2736,27 @@ The query uses free vertex probes and exposed interior edge pairs.
 This comparison covers the projected dynamics for an isolated crossing.
 It does not verify Bullet manifold generation or continuous collision.
 
+### Bullet contact on deforming XYZ triangles
+
+Run `bash src/tests/rust/fea-bullet.sh BUILD OUT` with an FEA-enabled
+shared Chrono build to regenerate `rust/tests/fea-bullet.csv` as
+`OUT/cpp.csv`. The C++ reference uses ChContactSurfaceMesh boundary
+faces and Bullet collision detection. Six bars drive the nodal dynamics.
+The BST elements supply face topology only.
+
+Both `fea_bullet.rs` and `fea_bullet.mjs` replay 64 steps each at friction
+0 and 0.5. They compare both swept points, signed gap, normal, reaction
+and six node trajectories. Exact initial tangency is inactive. Steps
+2 through 33 report contact and steps 2 through 32 carry load.
+The CSV gives force on the upper triangle and a lower-to-upper normal.
+The Rust query takes the upper triangle first, so both signs reverse.
+Projection retains negative shape weights when a swept point projects
+outside its triangle.
+
+This checks one crossing pair with equal radii, zero envelope and zero
+restitution. Multiple simultaneous manifolds, nonzero envelopes and
+implicit coupled dynamics remain unverified here.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build
