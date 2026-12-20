@@ -457,6 +457,11 @@ pub extern "C" fn set_pjacobi_solver() {
 }
 
 #[no_mangle]
+pub extern "C" fn set_apgd_solver() {
+    WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::Apgd);
+}
+
+#[no_mangle]
 pub extern "C" fn set_bb_contact_solver() {
     WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::BarzilaiBorweinContact);
 }

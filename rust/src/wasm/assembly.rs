@@ -1035,6 +1035,29 @@ pub extern "C" fn jacobi_settings() -> usize {
     })
 }
 
+fn write_solver_stats(values: [f64; 3]) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(values);
+        out.len()
+    })
+}
+
+/// APGD diagnostics from the last successful step, or zero fields.
+#[no_mangle]
+pub extern "C" fn apgd_solve_stats() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(stats) = world.apgd_solve_stats() else {
+            return 0;
+        };
+        write_solver_stats([
+            stats.iterations as f64,
+            stats.residual,
+            f64::from(stats.converged),
+        ])
+    })
+}
+
 /// Projected Jacobi diagnostics from the last successful step, or zero fields.
 #[no_mangle]
 pub extern "C" fn jacobi_solve_stats() -> usize {
@@ -1042,15 +1065,11 @@ pub extern "C" fn jacobi_solve_stats() -> usize {
         let Some(stats) = world.jacobi_solve_stats() else {
             return 0;
         };
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            out.extend([
-                stats.iterations as f64,
-                stats.max_violation,
-                stats.max_delta,
-            ]);
-            out.len()
-        })
+        write_solver_stats([
+            stats.iterations as f64,
+            stats.max_violation,
+            stats.max_delta,
+        ])
     })
 }
 
@@ -1061,15 +1080,11 @@ pub extern "C" fn contact_solve_stats() -> usize {
         let Some(stats) = world.contact_solve_stats() else {
             return 0;
         };
-        DATA.with_borrow_mut(|out| {
-            out.clear();
-            out.extend([
-                stats.iterations as f64,
-                stats.relative_residual,
-                f64::from(stats.converged),
-            ]);
-            out.len()
-        })
+        write_solver_stats([
+            stats.iterations as f64,
+            stats.relative_residual,
+            f64::from(stats.converged),
+        ])
     })
 }
 

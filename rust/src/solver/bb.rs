@@ -1,7 +1,9 @@
 //! Adapted from ChSolverBB.cpp by Alessandro Tasora and Radu Serban
 //! (Project Chrono, BSD-3-Clause).
 
-use super::{dot, finite, initialize, Constraint, InitialState, Solution, SolveError};
+use super::{
+    dot, finite, initialize, rigid_product, Constraint, InitialState, Solution, SolveError,
+};
 
 /// Projected Barzilai-Borwein iteration with alternating BB1/BB2 spectral
 /// steps, nonmonotone Armijo search and best-iterate recovery.
@@ -25,18 +27,6 @@ impl Default for Bb {
             precondition: true,
         }
     }
-}
-
-// Each rigid body contributes a fixed-size six-component row. Eigen
-// reduces these in pairs with a different order from a dynamic vector.
-fn rigid_product(c: &Constraint, velocity: &[f64]) -> f64 {
-    let (blocks, tail) = c.jacobian.as_chunks::<6>();
-    let mut result = 0.;
-    for block in blocks {
-        let [a, b, c, d, e, f] = block.map(|(i, j)| velocity[i] * j);
-        result += (a + (c + e)) + (b + (d + f));
-    }
-    result + tail.iter().map(|&(i, j)| velocity[i] * j).sum::<f64>()
 }
 
 impl Bb {

@@ -171,6 +171,18 @@ fn dot(values: &[f64], other: &[f64]) -> f64 {
         .fold(even + odd, |sum, (x, y)| sum + x * y)
 }
 
+// Each rigid body contributes a fixed-size six-component row. Eigen
+// reduces these in pairs with a different order from a dynamic vector.
+fn rigid_product(c: &Constraint, velocity: &[f64]) -> f64 {
+    let (blocks, tail) = c.jacobian.as_chunks::<6>();
+    let mut result = 0.;
+    for block in blocks {
+        let [a, b, c, d, e, f] = block.map(|(i, j)| velocity[i] * j);
+        result += (a + (c + e)) + (b + (d + f));
+    }
+    result + tail.iter().map(|&(i, j)| velocity[i] * j).sum::<f64>()
+}
+
 fn finite(value: f64) -> Result<f64, SolveError> {
     if value.is_finite() {
         Ok(value)

@@ -522,3 +522,31 @@ fn jacobi_joint_stopping_uses_the_incoming_residual_and_strict_tolerance() {
     assert_eq!(stats.max_delta, 0.0625);
     assert_eq!(world.body(id).unwrap().velocity, Vec3::Y * 0.0625);
 }
+
+#[test]
+fn apgd_projects_joint_rows_then_reports_empty_nsc_flight() {
+    let mut world = system(Vec3::ZERO, 0., 0.);
+    world.joint_solver = chrono_rs::joints::Solver::Apgd;
+    let mut ball = sphere(1., Vec3::ZERO);
+    ball.velocity = Vec3::X + Vec3::Y;
+    let id = world.add_body(ball);
+    world.joints.push(Joint::Guide {
+        body: id,
+        origin: Vec3::ZERO,
+        axis: Vec3::X,
+    });
+    world.step(0.001).unwrap();
+    let stats = world.apgd_solve_stats().unwrap();
+    assert_eq!(stats.iterations, 50);
+    assert_eq!(stats.residual, 0.);
+    assert!(!stats.converged);
+    assert_eq!(world.body(id).unwrap().velocity, Vec3::X);
+    world.joints.clear();
+    world.step(0.001).unwrap();
+    let empty = world.apgd_solve_stats().unwrap();
+    assert_eq!((empty.iterations, empty.residual), (0, 0.));
+    assert!(empty.converged);
+    assert_eq!(world.body(id).unwrap().velocity, Vec3::X);
+    assert!(world.contact_solve_stats().is_none());
+    assert!(world.jacobi_solve_stats().is_none());
+}
