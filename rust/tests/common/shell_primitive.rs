@@ -6,10 +6,10 @@ use chrono_rs::{
     shell_material::Material,
 };
 
-const DT: f64 = 1. / 1024.;
+pub const DT: f64 = 1. / 1024.;
 pub const SWEEP: f64 = 1. / 32.;
 pub const MARGIN: f64 = 1. / 128.;
-const INERTIA: f64 = 0.025;
+pub const INERTIA: f64 = 0.025;
 
 fn panel(mesh: &mut Mesh, offset: Vec3) {
     let ids = [-Vec3::X - Vec3::Y, Vec3::X - Vec3::Y, Vec3::Y]
@@ -20,7 +20,7 @@ fn panel(mesh: &mut Mesh, offset: Vec3) {
 
 type Query = fn(&Mesh, &System, f64, SelfContact) -> Result<Vec<SphereContact>, Error>;
 
-fn scene(mut body: Body) -> (Mesh, System, SelfContact) {
+pub fn rigid_world(mut body: Body) -> (System, SelfContact) {
     let settings = SelfContact {
         sweep_radius: SWEEP,
         friction: 0.5,
@@ -38,8 +38,6 @@ fn scene(mut body: Body) -> (Mesh, System, SelfContact) {
         },
         ..SelfContact::default()
     };
-    let mut mesh = Mesh::default();
-    panel(&mut mesh, Vec3::ZERO);
     let mut world = System::new(Vec3::ZERO);
     assert!(world.set_smc(Some(settings.smc)));
     body.velocity = Vec3::new(0.25, 0., -0.125);
@@ -47,11 +45,18 @@ fn scene(mut body: Body) -> (Mesh, System, SelfContact) {
     body.material.friction = Some(settings.friction);
     body.smc_material = settings.coefficients;
     world.add_body(body);
+    (world, settings)
+}
+
+fn scene(body: Body) -> (Mesh, System, SelfContact) {
+    let (world, settings) = rigid_world(body);
+    let mut mesh = Mesh::default();
+    panel(&mut mesh, Vec3::ZERO);
     (mesh, world, settings)
 }
 
-fn momentum(mesh: &Mesh) -> Vec3 {
-    (0..3).fold(Vec3::ZERO, |p, i| {
+pub fn momentum(mesh: &Mesh) -> Vec3 {
+    (0..mesh.node_count()).fold(Vec3::ZERO, |p, i| {
         let n = mesh.node(i).unwrap();
         p + n.velocity * n.mass
     })

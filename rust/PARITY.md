@@ -421,8 +421,36 @@ switch occurs at step 12 and reverses at step 13. Comparing the world
 point at every step catches changes in torque even at similar depths.
 
 The sharp cylinder has a separate geometric test at 33 orientations
-from vertical to horizontal. A dynamic cap-to-rim transition and contact
-across several deforming faces still need C++ comparisons.
+from vertical to horizontal.
+
+### Tipping cylinder and two-face support
+
+Use the FEA-enabled sources at `94a282b` for both commands below. Compare
+each generated `OUT/cpp.csv` with the corresponding 256-step fixture.
+
+* `bash src/tests/rust/shell-rigid-mesh.sh BUILD OUT --cylinder-tip`
+  generates `rust/tests/shell-cylinder-tip.csv`. The upright cylinder
+  starts with angular velocity (0, 1, 0) rad/s. Its point of contact
+  reaches the rim at steps 4–133, crosses the cap and touches the
+  opposite rim at steps 156–159. Steps 154–161 have zero force. The
+  generator checks the initial Hooke load using the velocity at the
+  contact point, including rotation.
+* `bash src/tests/rust/shell-cylinder-pair.sh BUILD OUT` generates
+  `rust/tests/shell-cylinder-pair.csv`. The horizontal cylinder rests
+  across the diagonal of a square panel. The two BST triangles share
+  nodes 0 and 2 and use Chrono bending. Both faces touch at steps 0–115.
+  Face 1 unloads at step 108 and face 0 at step 109. Only face 0 still
+  touches at step 116. The cylinder separates at step 117.
+
+The 52 fields in each two-face row start with the step, contact count,
+four node positions and velocities, then cylinder position, velocity,
+world angular velocity and quaternion (w, x, y, z). The next field is a
+bit mask of faces in contact. Each face then has its own force and
+cylinder point in world coordinates. A set bit with zero force denotes
+an unloaded contact. Native and Wasm tests compare each face separately
+and sum the moments about the pre-step center to check angular impulse.
+These cases cover one cylinder and a direct Hooke law. Multiple rigid
+bodies sharing the same flexible seam still need a reference trajectory.
 
 ### Shell collision families
 

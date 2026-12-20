@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 import { filteredGroup, near, replay, rollback, sweep } from "./common/shell_primitive.mjs";
 
-function cylinderAt(orientation, coreSupport = 1) {
+function cylinderAt(orientation, coreSupport = 1, spin = 0) {
     return {
         create(world, x, margin) {
             const z = (0.125 - margin) * coreSupport + margin;
             const id = world.addBody({ mass: 1, cylinder: [0.125, 0.25], position: [x, 0, z] });
             world.setMeshCylinderMargin(id, margin);
             world.setOrientation(id, orientation);
+            if (spin) world.setAngularVelocity(id, [0, spin, 0]);
             return id;
         },
         contacts: (group, ...args) => group.cylinderContacts(...args),
@@ -30,18 +31,32 @@ near(sharp.pointB, [4 - 1 / 40, 0, 0], 1e-10);
 assert.ok(Math.abs(sharp.depth + sweep) < 1e-10);
 await rollback(cylinder);
 
-// In both alignments the final eight witnesses carry no load. Check
-// where the scalar solver puts each witness relative to the moving axis.
-for (const [name, angle] of [["cap", 0], ["side", Math.PI / 2]]) {
+// The final eight witnesses carry no load. Check each witness relative
+// to the moving cylinder axis before applying the contact impulse.
+for (const [name, angle, spin, total] of [
+    ["cap", 0, 0, 168],
+    ["side", Math.PI / 2, 0, 168],
+    ["tip", 0, 1, 162],
+]) {
     const orientation = [Math.cos(angle / 2), 0, Math.sin(angle / 2), 0];
-    await replay(cylinderAt(orientation), new URL(`./shell-cylinder-${name}.csv`, import.meta.url), 160, 168, {
+    const file = new URL(`./shell-cylinder-${name}.csv`, import.meta.url);
+    await replay(cylinderAt(orientation, 1, spin), file, total - 8, total, {
         gapTolerance: 6e-9,
-        tolerance: 1e-13,
+        tolerance: name === "tip" ? 2e-13 : 1e-13,
         inspect(step, arm, [w, x, y, z]) {
             const axis = [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
             const axial = arm.reduce((sum, v, i) => sum + v * axis[i], 0);
             const radial = Math.hypot(...arm.map((v, i) => v - axial * axis[i]));
-            if (name === "cap") {
+            if (name === "tip") {
+                // The initially upright cylinder tips onto its rounded rim,
+                // returns to the cap and briefly revisits the rim after unloading.
+                const onRim = (step >= 4 && step < 134) || (step >= 156 && step < 160);
+                assert.equal(radial > 15 / 128, onRim, `rim at step ${step}`);
+                assert.ok(axial < -15 / 128);
+                const localX = (1 - 2 * (y * y + z * z)) * arm[0] +
+                    2 * (x * y + w * z) * arm[1] + 2 * (x * z - w * y) * arm[2];
+                assert.equal(localX < 0, step >= 145, `cap side at step ${step}`);
+            } else if (name === "cap") {
                 assert.ok(Math.abs(axial + 0.125) < 1e-7 && radial < 15 / 128);
                 if (step === 8 || step === 11) assert.ok(radial < 0.03);
                 if (step === 9 || step === 10) assert.ok(radial > 0.1);
@@ -54,3 +69,16 @@ for (const [name, angle] of [["cap", 0], ["side", Math.PI / 2]]) {
         },
     });
 }
+
+// The two faces unload on consecutive steps. Keep their force arms separate.
+const horizontal = cylinderAt([Math.cos(Math.PI / 4), 0, Math.sin(Math.PI / 4), 0]);
+await replay(horizontal, new URL("./shell-cylinder-pair.csv", import.meta.url), [109, 108], 233, {
+    gapTolerance: 2 ** -27,
+    pairedPanel(shell) {
+        shell.setBendingModel("chrono");
+        for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) shell.addNode([x, y, 0]);
+        for (const ids of [[0, 1, 2], [0, 2, 3]]) {
+            shell.addTriangle(ids, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
+        }
+    },
+});
