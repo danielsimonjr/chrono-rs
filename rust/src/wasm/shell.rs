@@ -2,7 +2,7 @@ use super::geometry::{index, DATA};
 use crate::{
     math::Vec3,
     physics::{HertzMaterial, SmcMaterial},
-    shell::{BendingModel, Mesh, Ply, SelfContact},
+    shell::{BendingModel, Mesh, Ply, SelfContact, ShellContact},
     shell_material::Material,
 };
 use std::cell::RefCell;
@@ -386,6 +386,31 @@ pub extern "C" fn shell_group_step(
     impact_velocity: f64,
     effective_radius: f64,
 ) -> i32 {
+    shell_group_evaluate(
+        false,
+        dt,
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn shell_group_evaluate(
+    report: bool,
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> i32 {
     let Ok(Some(smc)) = super::assembly::decode_smc(
         model,
         use_material_properties,
@@ -398,7 +423,7 @@ pub extern "C" fn shell_group_step(
         return -1;
     };
     GROUP.with_borrow_mut(|meshes| {
-        DATA.with_borrow(|data| {
+        DATA.with_borrow_mut(|data| {
             if data.len() != meshes.len() * 12 {
                 return -1;
             }
@@ -413,7 +438,18 @@ pub extern "C" fn shell_group_step(
                     _ => return -1,
                 });
             }
-            Mesh::step_group(meshes, dt, &settings, &flags).map_or(-1, |n| n as i32)
+            if !report {
+                return Mesh::step_group(meshes, dt, &settings, &flags).map_or(-1, |n| n as i32);
+            }
+            let Ok(hits) = Mesh::group_contacts(meshes, dt, &settings, &flags) else {
+                return -1;
+            };
+            data.clear();
+            for hit in &hits {
+                data.extend(hit.meshes.map(|id| id as f64));
+                write_contact(data, &hit.contact);
+            }
+            hits.len() as i32
         })
     })
 }
@@ -425,6 +461,13 @@ fn pair_materials(smc: crate::physics::Smc) -> Option<(SelfContact, SelfContact)
         };
         Some((decode_surface(smc, a), decode_surface(smc, b)))
     })
+}
+
+fn write_contact(data: &mut Vec<f64>, c: &ShellContact) {
+    data.extend([c.faces[0] as f64, c.faces[1] as f64]);
+    for v in [c.point_a, c.point_b, c.force] {
+        data.extend([v.x, v.y, v.z]);
+    }
 }
 
 fn evaluate_contacts(
@@ -448,10 +491,7 @@ fn evaluate_contacts(
         return DATA.with_borrow_mut(|data| {
             data.clear();
             for c in &contacts {
-                data.extend([c.faces[0] as f64, c.faces[1] as f64]);
-                for v in [c.point_a, c.point_b, c.force] {
-                    data.extend([v.x, v.y, v.z]);
-                }
+                write_contact(data, c);
             }
             contacts.len() as i32
         });

@@ -70,10 +70,12 @@ fn momentum(mesh: &Mesh) -> Vec3 {
 
 fn same(mesh: &Mesh, old: &Mesh) {
     assert_eq!(mesh.time(), old.time());
+    assert_eq!(mesh.collision_filter(), old.collision_filter());
     assert_eq!(mesh.node_count(), old.node_count());
     for i in 0..mesh.node_count() {
         let (a, b) = (mesh.node(i).unwrap(), old.node(i).unwrap());
         assert_eq!(a.load, b.load);
+        assert_eq!(a.mass, b.mass);
         assert_eq!(a.velocity, b.velocity);
         assert_eq!(a.position, b.position);
     }
@@ -101,13 +103,44 @@ fn check_trajectory(csv: &str, filtered: bool) {
             let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
             assert_eq!(row.len(), 56);
             assert_eq!(row[0], step as f64);
+            let prior = meshes.clone();
+            let hits = Mesh::group_contacts(&meshes, DT, &surfaces, &[false; 3]).unwrap();
+            for (m, old) in meshes.iter().zip(&prior) {
+                same(m, old);
+            }
+            let mut impulses = [Vec3::ZERO; 3];
+            for hit in &hits {
+                let [a, b] = hit.meshes;
+                assert!(a < b && b < meshes.len());
+                let c = hit.contact;
+                assert_eq!(c.faces, [0, 0]);
+                assert!(order[a] == 0 || order[b] == 0);
+                let tip = order[a] + order[b];
+                if filtered {
+                    assert_eq!(tip, 2);
+                }
+                if step == 0 {
+                    let p = PANELS[tip][0];
+                    for (slot, witness) in [(a, c.point_a), (b, c.point_b)] {
+                        let z = if order[slot] == 0 { D } else { 0. };
+                        assert!((witness - Vec3::new(p.x, p.y, z)).norm() < 1e-12);
+                    }
+                }
+                impulses[a] -= c.force * DT;
+                impulses[b] += c.force * DT;
+            }
             let count = Mesh::step_group(&mut meshes, DT, &surfaces, &[false; 3]).unwrap();
+            assert_eq!(count, hits.len(), "step {step}");
             assert_eq!(count as f64, row[1], "step {step}");
             let mut sum = Vec3::ZERO;
             for (slot, m) in meshes.iter().enumerate() {
                 let panel = order[slot];
                 let p = momentum(m);
                 sum += p;
+                assert!(
+                    (p - momentum(&prior[slot]) - impulses[slot]).norm() < 1e-12,
+                    "step {step}, panel {panel}"
+                );
                 if step == 0 {
                     assert!((p - before[slot] - forces[panel] * DT).norm() < 1e-12);
                 }
@@ -178,9 +211,19 @@ fn one_mesh_respects_the_self_contact_flag_and_mask() {
         let mut expected = m.clone();
         if blocked {
             m.set_collision_filter(15, 0x7fff).unwrap();
+            expected.set_collision_filter(15, 0x7fff).unwrap();
             assert!(m.self_contacts(DT, settings(0)).unwrap().is_empty());
         }
+        let hits =
+            Mesh::group_contacts(std::slice::from_ref(&m), DT, &[settings(0)], &[enabled]).unwrap();
+        same(&m, &expected);
         if enabled && !blocked {
+            assert_eq!(hits[0].meshes, [0, 0]);
+            assert_eq!(hits[0].contact.faces, [0, 1]);
+            assert_eq!(
+                hits[0].contact,
+                expected.self_contacts(DT, settings(0)).unwrap()[0]
+            );
             assert_eq!(expected.step_with_self_contact(DT, settings(0)).unwrap(), 1);
         } else {
             expected.step(DT).unwrap();
@@ -188,6 +231,7 @@ fn one_mesh_respects_the_self_contact_flag_and_mask() {
         let count =
             Mesh::step_group(std::slice::from_mut(&mut m), DT, &[settings(0)], &[enabled]).unwrap();
         assert_eq!(count, usize::from(enabled && !blocked));
+        assert_eq!(count, hits.len());
         same(&m, &expected);
     }
 }
@@ -199,6 +243,11 @@ fn malformed_groups_and_unsynchronized_clocks_do_not_advance() {
     let mut mixed = s;
     mixed[2].smc.model = SmcModel::Hertz;
     let fresh = meshes.clone();
+    assert!(Mesh::group_contacts(&[], DT, &[], &[]).is_err());
+    assert!(Mesh::group_contacts(&meshes, DT, &s[..2], &[false; 3]).is_err());
+    assert!(Mesh::group_contacts(&meshes, DT, &s, &[false; 2]).is_err());
+    assert!(Mesh::group_contacts(&meshes, DT, &mixed, &[false; 3]).is_err());
+    assert!(Mesh::group_contacts(&meshes, 0., &s, &[false; 3]).is_err());
     assert!(Mesh::step_group(&mut [], DT, &[], &[]).is_err());
     assert!(Mesh::step_group(&mut meshes, DT, &s[..2], &[false; 3]).is_err());
     assert!(Mesh::step_group(&mut meshes, DT, &s, &[false; 2]).is_err());
@@ -209,6 +258,7 @@ fn malformed_groups_and_unsynchronized_clocks_do_not_advance() {
     }
     meshes[2].step(DT).unwrap();
     let before = meshes.clone();
+    assert!(Mesh::group_contacts(&meshes, DT, &s, &[false; 3]).is_err());
     assert!(Mesh::step_group(&mut meshes, DT, &s, &[false; 3]).is_err());
     for (m, old) in meshes.iter().zip(&before) {
         same(m, old);
@@ -221,6 +271,10 @@ fn group_size_limit_applies_to_the_whole_batch() {
     let mut meshes = vec![Mesh::default(); n + 1];
     let s = vec![settings(0); n + 1];
     let flags = vec![false; n + 1];
+    assert!(matches!(
+        Mesh::group_contacts(&meshes, DT, &s, &flags),
+        Err(Error::ContactLimit)
+    ));
     assert_eq!(
         Mesh::step_group(&mut meshes, DT, &s, &flags),
         Err(Error::ContactLimit)
@@ -247,4 +301,34 @@ fn massless_node_in_last_mesh_rolls_back_the_whole_group() {
     for (m, old) in meshes.iter().zip(&before) {
         same(m, old);
     }
+}
+
+#[test]
+fn group_report_matches_chrono_contact_callback() {
+    let mut meshes = [0, 1, 2].map(mesh);
+    let surfaces = [0, 1, 2].map(settings);
+    let mut rows = include_str!("shell-group-forces.csv").lines();
+    assert_eq!(rows.clone().count(), 126);
+    for step in 0..256 {
+        let hits = Mesh::group_contacts(&meshes, DT, &surfaces, &[false; 3]).unwrap();
+        for hit in hits {
+            let mut fields = rows.next().unwrap().split(',');
+            for index in [step, hit.meshes[0], hit.meshes[1]] {
+                assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), index);
+            }
+            let c = hit.contact;
+            for (v, tolerance) in [(c.point_a, 5e-8), (c.point_b, 5e-8), (c.force, 2e-6)] {
+                for actual in [v.x, v.y, v.z] {
+                    let expected = fields.next().unwrap().parse::<f64>().unwrap();
+                    assert!(
+                        (actual - expected).abs() <= tolerance,
+                        "step {step}, {actual} vs {expected}"
+                    );
+                }
+            }
+            assert!(fields.next().is_none());
+        }
+        Mesh::step_group(&mut meshes, DT, &surfaces, &[false; 3]).unwrap();
+    }
+    assert!(rows.next().is_none());
 }

@@ -13,7 +13,7 @@ root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/self.cpp" <<'CPP'
-#include <vector>
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -21,6 +21,8 @@ cat > "$out/self.cpp" <<'CPP'
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <vector>
 
 #include "chrono/fea/ChContactSurfaceMesh.h"
 #include "chrono/fea/ChElementShellBST.h"
@@ -32,8 +34,51 @@ cat > "$out/self.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
+// --group also records one row for each contact in forces.csv. The SMC
+// reaction in the contact frame acts on B. Emit the world force on the
+// higher numbered mesh, swapping witnesses when reversing the pair.
+struct Report : ChContactContainer::ReportContactCallback {
+    struct Hit {
+        int i, j;
+        ChVector3d a, b, force;
+    };
+    std::vector<ChMesh*> meshes;
+    std::vector<Hit> hits;
+
+    int index(ChContactable* obj) const {
+        for (size_t i = 0; i < meshes.size(); ++i)
+            if (obj && meshes[i] == obj->GetPhysicsItem())
+                return static_cast<int>(i);
+        throw std::runtime_error("Unknown shell in contact report");
+    }
+
+    bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
+                         double, double, const ChVector3d& force, const ChVector3d&,
+                         ChContactable* first, ChContactable* second, int) override {
+        int i = index(first), j = index(second);
+        ChVector3d f = plane * force;
+        if (i == j)
+            throw std::runtime_error("Unexpected self-contact on a single triangle");
+        hits.push_back(i < j ? Hit{i, j, a, b, f} : Hit{j, i, b, a, -f});
+        return true;
+    }
+
+    void write(std::ostream& out, int step) {
+        std::stable_sort(hits.begin(), hits.end(), [](const Hit& x, const Hit& y) {
+            return std::tie(x.i, x.j) < std::tie(y.i, y.j);
+        });
+        for (const auto& h : hits) {
+            out << step << ',' << h.i << ',' << h.j;
+            for (const auto& v : {h.a, h.b, h.force})
+                out << ',' << v.x() << ',' << v.y() << ',' << v.z();
+            out << '\n';
+        }
+        hits.clear();
+    }
+};
+
 int main(int argc, char** argv) {
-    if (argc != 3)
+    if (argc != 4)
         return 1;
     const bool filtered = std::string(argv[2]) == "--filtered";
     const bool group = filtered || std::string(argv[2]) == "--group";
@@ -167,9 +212,24 @@ int main(int argc, char** argv) {
         attach(base, 0, count, d);
     }
 
+    std::shared_ptr<Report> report;
+    std::ofstream forces;
+    if (group && !filtered) {
+        report = std::make_shared<Report>();
+        report->meshes = {base.get(), stationary.get(), top.get()};
+        forces.exceptions(std::ios::badbit | std::ios::failbit);
+        forces.open(argv[3]);
+        forces << std::setprecision(17);
+    }
     for (int step = 0; step < 256; ++step) {
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
+        if (report) {
+            sys.GetContactContainer()->ReportAllContacts(report);
+            if (report->hits.size() != sys.GetNumContacts())
+                throw std::runtime_error("Incomplete contact report");
+            report->write(forces, step);
+        }
         if (step == 0) {
             const unsigned int initial = multi ? 3 : (combined && !filtered ? 2 : 1);
             if (sys.GetNumContacts() != initial)
@@ -205,10 +265,12 @@ int main(int argc, char** argv) {
         csv << '\n';
     }
     csv.close();
+    if (report)
+        forces.close();
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" -c "$out/self.cpp" -o "$out/self.o"
 "${CXX:-$compiler}" "$out/self.o" -L"$build/lib" -Wl,-rpath,"$build/lib" \
     -lChrono_core -o "$out/self"
-"$out/self" "$out/cpp.csv" "${3:-}"
+"$out/self" "$out/cpp.csv" "${3:-}" "$out/forces.csv"

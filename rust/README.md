@@ -2780,6 +2780,16 @@ contact is enabled when both family masks allow it. In Rust call
 The step returns the total number of contacts. A failure preserves
 every shell's position, velocity, persistent loads and time.
 
+Inspect forces before stepping with `group.contacts(dt, options, flags)`
+or `Mesh::group_contacts(&meshes, dt, &settings, &flags)`. The query
+evaluates the same contact law and filters without advancing time.
+Each record identifies the two shells in `meshes`. Equal IDs indicate
+self-contact. Face IDs are local to their shells. The world force acts
+on the second shell at its witness point. Apply the negative force to
+the first shell at its own witness when replaying loads. JavaScript
+records expose `faces`, `pointA`, `pointB` and `force` directly.
+Rust stores those fields in `GroupContact::contact` as a `ShellContact`.
+
 The group shares a budget of 2²⁴ triangle search work units and limits
 of 65,536 nodes, faces and contacts each. Pairs with disjoint swept
 bounds skip triangle testing.
