@@ -114,6 +114,55 @@ pub extern "C" fn shell_step_with_self_contact(
     young: f64,
     poisson: f64,
 ) -> i32 {
+    shell_evaluate_self_contact(
+        false,
+        dt,
+        sweep_radius,
+        friction,
+        restitution,
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+        kn,
+        kt,
+        gn,
+        gt,
+        adhesion,
+        adhesion_dmt,
+        young,
+        poisson,
+    )
+}
+
+/// With report_only, return current contacts in DATA without stepping.
+/// Each record stores A and B IDs, both xyz witnesses and the force on B.
+#[no_mangle]
+pub extern "C" fn shell_evaluate_self_contact(
+    report_only: bool,
+    dt: f64,
+    sweep_radius: f64,
+    friction: f64,
+    restitution: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+    kn: f64,
+    kt: f64,
+    gn: f64,
+    gt: f64,
+    adhesion: f64,
+    adhesion_dmt: f64,
+    young: f64,
+    poisson: f64,
+) -> i32 {
     let Ok(Some(smc)) = super::assembly::decode_smc(
         model,
         use_material_properties,
@@ -140,6 +189,21 @@ pub extern "C" fn shell_step_with_self_contact(
         },
         elasticity: HertzMaterial { young, poisson },
     };
+    if report_only {
+        let Ok(contacts) = MESH.with_borrow(|mesh| mesh.self_contacts(dt, settings)) else {
+            return -1;
+        };
+        return DATA.with_borrow_mut(|data| {
+            data.clear();
+            for c in &contacts {
+                data.extend([c.faces[0] as f64, c.faces[1] as f64]);
+                for v in [c.point_a, c.point_b, c.force] {
+                    data.extend([v.x, v.y, v.z]);
+                }
+            }
+            contacts.len() as i32
+        });
+    }
     MESH.with_borrow_mut(|mesh| {
         mesh.step_with_self_contact(dt, settings)
             .map_or(-1, |count| count as i32)
