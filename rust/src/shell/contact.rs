@@ -1,4 +1,4 @@
-//! Frictional smooth contact between nonadjacent shell triangles.
+//! Frictional smooth contact within a shell or between two shells.
 use super::{Error, Mesh};
 use crate::{
     geometry::CollisionMesh,
@@ -101,30 +101,92 @@ impl Mesh {
         dt: f64,
         settings: SelfContact,
     ) -> Result<Vec<ShellContact>, Error> {
+        self.evaluate_contacts(None, dt, settings)
+    }
+
+    /// Query only contacts between two synchronized shells. Face IDs are
+    /// local to each mesh. Both surfaces use the same contact material.
+    pub fn contacts_with(
+        &self,
+        other: &Self,
+        dt: f64,
+        settings: SelfContact,
+        other_radius: f64,
+    ) -> Result<Vec<ShellContact>, Error> {
+        if self.time != other.time {
+            return Err(Error::InvalidStep);
+        }
+        if other_radius <= 0. || !(settings.sweep_radius + other_radius).is_finite() {
+            return Err(Error::InvalidMaterial);
+        }
+        self.evaluate_contacts(Some((other, other_radius)), dt, settings)
+    }
+
+    /// Apply cross-mesh forces and advance both shells atomically. This
+    /// excludes self-contact within each shell. Returns the contact count.
+    pub fn step_with_mesh(
+        &mut self,
+        other: &mut Self,
+        dt: f64,
+        settings: SelfContact,
+        other_radius: f64,
+    ) -> Result<usize, Error> {
+        let hits = self.contacts_with(other, dt, settings, other_radius)?;
+        let mut loads = Vec::with_capacity(hits.len());
+        loads.extend(hits.iter().map(|c| (c.faces[0], c.point_a, -c.force)));
+        let time = self.prepare_step(dt, &[], &loads)?;
+        loads.clear();
+        loads.extend(hits.iter().map(|c| (c.faces[1], c.point_b, c.force)));
+        let other_time = other.prepare_step(dt, &[], &loads)?;
+        self.commit_step(time);
+        other.commit_step(other_time);
+        Ok(hits.len())
+    }
+
+    fn collision_surface(&self) -> Result<CollisionMesh, Error> {
+        CollisionMesh::from_nodes(
+            self.nodes.iter().map(|node| node.position).collect(),
+            self.triangles.iter().map(|face| face.ids).collect(),
+        )
+        .ok_or(Error::InvalidFace)
+    }
+
+    fn evaluate_contacts(
+        &self,
+        pair: Option<(&Self, f64)>,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<Vec<ShellContact>, Error> {
         let surface = settings.surface()?;
         if !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidStep);
         }
-        if self.nodes.len() > CollisionMesh::MAX_ELEMENTS
-            || self.triangles.len() > CollisionMesh::MAX_ELEMENTS
-        {
-            return Err(Error::ContactLimit);
+        let other = pair.map_or(self, |(mesh, _)| mesh);
+        for mesh in [self, other] {
+            if mesh.nodes.len() > CollisionMesh::MAX_ELEMENTS
+                || mesh.triangles.len() > CollisionMesh::MAX_ELEMENTS
+            {
+                return Err(Error::ContactLimit);
+            }
         }
-        if self.triangles.len() < 2 {
+        if self.triangles.is_empty()
+            || other.triangles.is_empty()
+            || (pair.is_none() && self.triangles.len() < 2)
+        {
             return Ok(Vec::new());
         }
-        let mesh = CollisionMesh::from_nodes(
-            self.nodes.iter().map(|node| node.position).collect(),
-            self.triangles.iter().map(|face| face.ids).collect(),
-        )
-        .ok_or(Error::InvalidFace)?;
-        let hits = mesh
-            .self_contacts(settings.sweep_radius)
-            .ok_or(Error::ContactLimit)?;
+        let mesh = self.collision_surface()?;
+        let hits = match pair {
+            Some((second, radius)) => {
+                mesh.indexed_contacts(&second.collision_surface()?, settings.sweep_radius, radius)
+            }
+            None => mesh.self_contacts(settings.sweep_radius),
+        }
+        .ok_or(Error::ContactLimit)?;
         let mut contacts = Vec::with_capacity(hits.len());
         for ([a, b], hit) in hits {
             let va = self.contact_velocity(a, hit.point_a)?;
-            let vb = self.contact_velocity(b, hit.point_b)?;
+            let vb = other.contact_velocity(b, hit.point_b)?;
             let force = smc::surface_force(settings.smc, &surface, &surface, hit, vb - va, dt)
                 .ok_or(Error::NonFinite)?;
             contacts.push(ShellContact {

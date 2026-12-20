@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Generate a swept shell self-contact trace with an FEA-enabled Chrono_core.
+# Generate a swept shell contact trace with an FEA-enabled Chrono_core.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi ]]; then
-    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi && $3 != --pair ]]; then
+    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -35,7 +35,8 @@ using namespace chrono::fea;
 int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
-    const bool multi = std::string(argv[2]) == "--multi";
+    const bool pair = std::string(argv[2]) == "--pair";
+    const bool multi = pair || std::string(argv[2]) == "--multi";
     const bool slide = multi || std::string(argv[2]) == "--slide";
     const bool fold = std::string(argv[2]) == "--fold";
     std::ofstream csv(argv[1]);
@@ -54,8 +55,8 @@ int main(int argc, char** argv) {
     sys.SetTimestepper(std::make_shared<ChTimestepperEulerSemiImplicit>(&sys));
     sys.SetSolver(std::make_shared<ChSolverLumped>());
 
-    auto mesh = std::make_shared<ChMesh>();
-    mesh->SetAutomaticGravity(false);
+    auto base = std::make_shared<ChMesh>();
+    auto top = pair ? std::make_shared<ChMesh>() : base;
     auto elastic = std::make_shared<ChElasticityKirchhoffIsothropic>(1000., 0.);
     auto material = std::make_shared<ChMaterialShellKirchhoff>(elastic);
     material->SetDensity(60.);
@@ -78,7 +79,7 @@ int main(int argc, char** argv) {
         nodes[i]->SetMass(0.);  // Only the shell contributes mass.
         if (slide && i >= 3)
             nodes[i]->SetPosDt(ChVector3d(0.25, 0., -0.125));
-        mesh->AddNode(nodes[i]);
+        (i < 3 ? base : top)->AddNode(nodes[i]);
     }
     // Three CCW corners followed by the node opposite each shared
     // edge in the adjacent face. A negative index denotes a free edge.
@@ -96,7 +97,7 @@ int main(int argc, char** argv) {
         auto face = std::make_shared<ChElementShellBST>();
         face->SetNodes(node(0), node(1), node(2), node(3), node(4), node(5));
         face->AddLayer(0.1, 0., material);
-        mesh->AddElement(face);
+        (i == 0 ? base : top)->AddElement(face);
     }
 
     auto contact = std::make_shared<ChContactMaterialSMC>();
@@ -106,16 +107,27 @@ int main(int argc, char** argv) {
     contact->SetGt(multi ? 1 : 0);
     contact->SetFriction(0.5f);
     contact->SetRestitution(0.4f);
-    auto skin = std::make_shared<ChContactSurfaceMesh>(contact);
-    skin->AddFacesFromBoundary(*mesh, d, true);
-    mesh->AddContactSurface(skin);
-    sys.Add(mesh);
-    if (skin->GetTrianglesXYZ().size() != count)
-        throw std::runtime_error("Unexpected number of contact triangles");
-    for (size_t i = 0; i < count; ++i)
-        for (int j = 0; j < 3; ++j)
-            if (skin->GetTrianglesXYZ()[i]->GetNode(j) != nodes[ids[i][j]])
-                throw std::runtime_error("Unexpected contact triangle order");
+    auto attach = [&](const std::shared_ptr<ChMesh>& mesh, size_t first, size_t faces, double radius) {
+        mesh->SetAutomaticGravity(false);
+        auto skin = std::make_shared<ChContactSurfaceMesh>(contact);
+        if (pair)
+            skin->DisableSelfCollisions(1 + static_cast<int>(first));
+        skin->AddFacesFromBoundary(*mesh, radius, true);
+        mesh->AddContactSurface(skin);
+        sys.Add(mesh);
+        if (skin->GetTrianglesXYZ().size() != faces)
+            throw std::runtime_error("Unexpected number of contact triangles");
+        for (size_t i = 0; i < faces; ++i)
+            for (int j = 0; j < 3; ++j)
+                if (skin->GetTrianglesXYZ()[i]->GetNode(j) != nodes[ids[first + i][j]])
+                    throw std::runtime_error("Unexpected contact triangle order");
+    };
+    if (pair) {
+        attach(base, 0, 1, 1. / 64.);
+        attach(top, 1, 1, 3. / 64.);
+    } else {
+        attach(base, 0, count, d);
+    }
 
     for (int step = 0; step < 256; ++step) {
         if (!sys.DoStepDynamics(dt))

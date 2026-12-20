@@ -454,6 +454,24 @@ impl Mesh {
         loads: &[Vec3],
         contacts: &[(usize, Vec3, Vec3)],
     ) -> Result<(), Error> {
+        let time = self.prepare_step(dt, loads, contacts)?;
+        self.commit_step(time);
+        Ok(())
+    }
+
+    fn commit_step(&mut self, time: f64) {
+        std::mem::swap(&mut self.nodes, &mut self.next);
+        self.time = time;
+    }
+
+    // Populate scratch space only. Paired stepping validates both proposals
+    // before publishing either one.
+    fn prepare_step(
+        &mut self,
+        dt: f64,
+        loads: &[Vec3],
+        contacts: &[(usize, Vec3, Vec3)],
+    ) -> Result<f64, Error> {
         if !loads.is_empty() && loads.len() != self.nodes.len() {
             return Err(Error::InvalidNode);
         }
@@ -500,9 +518,7 @@ impl Mesh {
         for face in &self.triangles {
             face.evaluate(self.bending, &self.next, None)?;
         }
-        std::mem::swap(&mut self.nodes, &mut self.next);
-        self.time = time;
-        Ok(())
+        Ok(time)
     }
 }
 

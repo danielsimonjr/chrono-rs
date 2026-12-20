@@ -2695,7 +2695,30 @@ exclude a pair. Distinct nodes at the same position retain their identities.
 The limits are 65,536 nodes, faces and output contacts each and the same
 work budget as the mesh query. Use a step small enough to resolve the
 elastic and contact response. Discrete detection can miss fast crossings.
-This API does not handle contact between separate shell instances.
+
+#### Contact between two shells
+
+Use `createShellPair` for two separately indexed deformable meshes in
+one Wasm instance. Each side has the standalone shell API, its own
+gravity (default zero), plies, loads and bending model. Build both
+meshes before stepping. For example, after creating the triangles on
+each side, inspect the current contacts and advance both shells once.
+
+```js
+const pair = await createShellPair(source);
+// Populate pair.a and pair.b with addNode and addTriangle.
+const options = { sweepRadius: 1 / 64, friction: 0.5 };
+const hits = pair.contacts(1 / 1024, options, 3 / 64);
+const count = pair.step(1 / 1024, options, 3 / 64);
+```
+
+In Rust call `a.contacts_with(&b, dt, settings, other_radius)` or
+`a.step_with_mesh(&mut b, dt, settings, other_radius)`. The settings
+provide A's sweep radius and the shared contact material. The final
+argument gives B's sweep radius. Both radii must be positive. Face IDs
+are local to A and B, and the reported force acts on B. Pair queries
+and steps require equal simulation times and exclude contacts within
+either mesh. A rejected step leaves both shells unchanged.
 
 ### Flexible boundaries
 

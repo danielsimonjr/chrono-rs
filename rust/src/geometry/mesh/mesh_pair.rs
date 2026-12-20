@@ -660,24 +660,56 @@ impl CollisionMesh {
     /// This is a geometric query only. It does not apply forces. The
     /// work and output limits are the same as for [Self::mesh_contacts].
     pub fn self_contacts(&self, radius: f64) -> Option<Vec<([usize; 2], Contact)>> {
-        let reach = radius + radius;
-        if radius < 0. || !reach.is_finite() {
+        self.indexed_query(None, radius, radius)
+    }
+
+    /// Contacts of two world-space meshes. Each face ID indexes its own
+    /// mesh, so equal vertex IDs across the two meshes are unrelated.
+    pub(crate) fn indexed_contacts(
+        &self,
+        other: &Self,
+        radius: f64,
+        other_radius: f64,
+    ) -> Option<Vec<([usize; 2], Contact)>> {
+        self.indexed_query(Some(other), radius, other_radius)
+    }
+
+    fn indexed_query(
+        &self,
+        other: Option<&Self>,
+        radius: f64,
+        other_radius: f64,
+    ) -> Option<Vec<([usize; 2], Contact)>> {
+        let reach = radius + other_radius;
+        if radius < 0. || other_radius < 0. || !reach.is_finite() {
             return None;
         }
-        if radius == 0. || self.faces().len() < 2 {
+        if reach == 0. || (other.is_none() && self.faces().len() < 2) {
             return Some(Vec::new());
         }
         let mut remaining = 1 << 24;
-        charge(&mut remaining, self.vertices().len() + self.faces().len())?;
-        let faces = prepare(self, self.vertices())?;
-        let mut pair = Contacts::new(radius, radius);
+        let mut prepare_world = |mesh: &Self| {
+            charge(&mut remaining, mesh.vertices().len() + mesh.faces().len())?;
+            prepare(mesh, mesh.vertices())
+        };
+        let first = prepare_world(self)?;
+        let prepared;
+        let second = if let Some(mesh) = other {
+            prepared = prepare_world(mesh)?;
+            &prepared
+        } else {
+            &first
+        };
+        let mut pair = Contacts::new(radius, other_radius);
         let mut hits = Vec::new();
         let mut local = Vec::with_capacity(4);
-        visit_candidates(&faces, &faces, reach, &mut remaining, |i, j, budget| {
-            if i >= j || self.faces()[i].iter().any(|v| self.faces()[j].contains(v)) {
+        visit_candidates(&first, second, reach, &mut remaining, |i, j, budget| {
+            if other.is_none()
+                && (i >= j || self.faces()[i].iter().any(|v| self.faces()[j].contains(v)))
+            {
                 return Some(());
             }
-            pair.process(&faces[i], &faces[j], Frame::IDENTITY, budget, &mut local)?;
+            pair.process(&first[i], &second[j], Frame::IDENTITY, budget, &mut local)?;
             if hits.len() + local.len() > Self::MAX_ELEMENTS {
                 return None;
             }
@@ -1082,6 +1114,34 @@ mod tests {
             faces.push([n, n + 1, n + 2]);
         }
         CollisionMesh::new(TriangleMesh::new(points, faces).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn indexed_contacts_preserve_mesh_local_ids_and_witnesses() {
+        let floor = copies(
+            &[
+                Vec3::new(-2., -2., 0.),
+                Vec3::new(2., -2., 0.),
+                Vec3::Y * 2.,
+            ],
+            [0., 8., 16.].into_iter().map(|x| Vec3::X * x),
+        );
+        let probes = copies(
+            point().vertices(),
+            [0., 16., 8.].into_iter().map(|x| Vec3::X * x + Vec3::Z * D),
+        );
+        let hits = floor.indexed_contacts(&probes, D, D / 2.).unwrap();
+        assert_eq!(
+            hits.iter().map(|h| h.0).collect::<Vec<_>>(),
+            [[0, 0], [1, 2], [2, 1]]
+        );
+        assert_eq!(
+            hits.into_iter().map(|h| h.1).collect::<Vec<_>>(),
+            floor.mesh_contacts(I, &probes, I, D, D / 2.).unwrap(),
+        );
+        assert!(floor.indexed_contacts(&probes, 0., 0.).unwrap().is_empty());
+        assert!(floor.indexed_contacts(&probes, D, -D).is_none());
+        assert!(floor.indexed_contacts(&probes, f64::NAN, D).is_none());
     }
 
     #[test]
