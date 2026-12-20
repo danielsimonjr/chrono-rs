@@ -9,6 +9,7 @@ use std::cell::RefCell;
 
 thread_local! {
     static PLIES:RefCell<Vec<Ply>>=const { RefCell::new(Vec::new()) };
+    static GROUP: RefCell<Vec<Mesh>> = const { RefCell::new(Vec::new()) };
     static OTHER: RefCell<Mesh> = RefCell::new(Mesh::new(Vec3::ZERO));
     static MESH: RefCell<Mesh> = RefCell::new(Mesh::new(Vec3::ZERO));
 }
@@ -319,17 +320,96 @@ pub extern "C" fn shell_step_combined(
     })
 }
 
-fn pair_materials(smc: crate::physics::Smc) -> Option<(SelfContact, SelfContact)> {
-    let decode = |&[sweep_radius, friction, restitution, kn, kt, gn, gt, adhesion, adhesion_dmt, young, poisson]: &[f64; 11]| SelfContact {
-        sweep_radius, friction, restitution, smc,
-        coefficients: SmcMaterial { kn, kt, gn, gt, adhesion, adhesion_dmt },
+fn decode_surface(smc: crate::physics::Smc, row: &[f64; 11]) -> SelfContact {
+    let &[sweep_radius, friction, restitution, kn, kt, gn, gt, adhesion, adhesion_dmt, young, poisson] =
+        row;
+    SelfContact {
+        sweep_radius,
+        friction,
+        restitution,
+        smc,
+        coefficients: SmcMaterial {
+            kn,
+            kt,
+            gn,
+            gt,
+            adhesion,
+            adhesion_dmt,
+        },
         elasticity: HertzMaterial { young, poisson },
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn shell_group_init(count: usize) -> bool {
+    if !(1..=Mesh::MAX_GROUP_SIZE).contains(&count) {
+        return false;
+    }
+    GROUP.with_borrow_mut(|group| *group = vec![Mesh::default(); count]);
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn shell_group_swap(id: usize) -> bool {
+    GROUP.with_borrow_mut(|group| {
+        let Some(slot) = group.get_mut(id) else {
+            return false;
+        };
+        MESH.with_borrow_mut(|mesh| std::mem::swap(slot, mesh));
+        true
+    })
+}
+
+/// Each DATA record contains 11 surface properties and a self-contact flag.
+#[no_mangle]
+pub extern "C" fn shell_group_step(
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
     };
+    GROUP.with_borrow_mut(|meshes| {
+        DATA.with_borrow(|data| {
+            if data.len() != meshes.len() * 12 {
+                return -1;
+            }
+            let mut settings = Vec::with_capacity(meshes.len());
+            let mut flags = Vec::with_capacity(meshes.len());
+            for row in data.as_chunks::<12>().0 {
+                let (surface, tail) = row.split_first_chunk::<11>().unwrap();
+                settings.push(decode_surface(smc, surface));
+                flags.push(match tail[0] {
+                    0. => false,
+                    1. => true,
+                    _ => return -1,
+                });
+            }
+            Mesh::step_group(meshes, dt, &settings, &flags).map_or(-1, |n| n as i32)
+        })
+    })
+}
+
+fn pair_materials(smc: crate::physics::Smc) -> Option<(SelfContact, SelfContact)> {
     DATA.with_borrow(|data| {
         let ([a, b], []) = data.as_chunks::<11>() else {
             return None;
         };
-        Some((decode(a), decode(b)))
+        Some((decode_surface(smc, a), decode_surface(smc, b)))
     })
 }
 

@@ -1,8 +1,8 @@
 //! Frictional smooth contact within a shell or between two shells.
 use super::{Error, Mesh};
 use crate::{
-    geometry::CollisionMesh,
-    math::Vec3,
+    geometry::{CollisionMesh, Contact},
+    math::{Frame, Vec3},
     physics::{smc, HertzMaterial, Material, Smc, SmcMaterial},
 };
 
@@ -258,19 +258,113 @@ impl Mesh {
             None => mesh.self_contacts(settings.sweep_radius),
         }
         .ok_or(Error::ContactLimit)?;
-        let mut contacts = Vec::with_capacity(hits.len());
-        for ([a, b], hit) in hits {
-            let va = self.contact_velocity(a, hit.point_a)?;
-            let vb = other.contact_velocity(b, hit.point_b)?;
-            let force = smc::surface_force(settings.smc, &surface, partner, hit, vb - va, dt)
-                .ok_or(Error::NonFinite)?;
-            contacts.push(ShellContact {
-                faces: [a, b],
-                point_a: hit.point_a,
-                point_b: hit.point_b,
-                force,
-            });
-        }
-        Ok(contacts)
+        hits.into_iter()
+            .map(|hit| contact_force([self, other], [&surface, partner], settings.smc, dt, hit))
+            .collect()
     }
+
+    /// Maximum number of shells in one synchronized group.
+    pub const MAX_GROUP_SIZE: usize = 256;
+
+    /// Advance all shells once, including every cross-mesh pair and selected
+    /// self-contacts. Settings and flags follow mesh order. All meshes must
+    /// share a time and SMC law. Returns the total number of contact points.
+    /// Limits apply across the group (65,536 nodes, faces and contacts each).
+    pub fn step_group(
+        meshes: &mut [Self],
+        dt: f64,
+        settings: &[SelfContact],
+        self_contact: &[bool],
+    ) -> Result<usize, Error> {
+        let n = meshes.len();
+        if n == 0 || settings.len() != n || self_contact.len() != n {
+            return Err(Error::InvalidTopology);
+        }
+        if n > Self::MAX_GROUP_SIZE
+            || meshes.iter().map(|m| m.nodes.len()).sum::<usize>() > CollisionMesh::MAX_ELEMENTS
+            || meshes.iter().map(|m| m.triangles.len()).sum::<usize>() > CollisionMesh::MAX_ELEMENTS
+        {
+            return Err(Error::ContactLimit);
+        }
+        let time = meshes[0].time;
+        if !dt.is_finite() || dt <= 0. || meshes.iter().any(|m| m.time != time) {
+            return Err(Error::InvalidStep);
+        }
+        let law = settings[0].smc;
+        let mut prepared = Vec::with_capacity(n);
+        for (mesh, &material) in meshes.iter().zip(settings) {
+            if material.smc != law {
+                return Err(Error::InvalidMaterial);
+            }
+            let surface = material.surface()?;
+            let geometry = mesh.collision_surface()?;
+            let radius = material.sweep_radius;
+            let bounds = geometry
+                .bounds(Frame::IDENTITY)
+                .ok_or(Error::NonFinite)?
+                .inflate(Vec3::new(radius, radius, radius));
+            prepared.push((geometry, bounds, surface));
+        }
+        let mut loads = vec![Vec::new(); n];
+        let mut remaining = 1 << 24;
+        let mut count = 0;
+        for i in 0..n {
+            let (first, bounds, a) = &prepared[i];
+            if first.faces().is_empty() {
+                continue;
+            }
+            for j in i..n {
+                let (second, other_bounds, b) = &prepared[j];
+                if (i == j && !self_contact[i])
+                    || second.faces().is_empty()
+                    || !bounds.overlaps(*other_bounds)
+                {
+                    continue;
+                }
+                let hits = first
+                    .indexed_query(
+                        (i != j).then_some(second),
+                        settings[i].sweep_radius,
+                        settings[j].sweep_radius,
+                        &mut remaining,
+                    )
+                    .ok_or(Error::ContactLimit)?;
+                count += hits.len();
+                if count > CollisionMesh::MAX_ELEMENTS {
+                    return Err(Error::ContactLimit);
+                }
+                for hit in hits {
+                    let c = contact_force([&meshes[i], &meshes[j]], [a, b], law, dt, hit)?;
+                    loads[i].push((c.faces[0], c.point_a, -c.force));
+                    loads[j].push((c.faces[1], c.point_b, c.force));
+                }
+            }
+        }
+        for (mesh, contacts) in meshes.iter_mut().zip(&loads) {
+            mesh.prepare_step(dt, &[], contacts)?;
+        }
+        for mesh in meshes {
+            mesh.commit_step(time + dt);
+        }
+        Ok(count)
+    }
+}
+
+fn contact_force(
+    meshes: [&Mesh; 2],
+    surfaces: [&smc::Surface; 2],
+    law: Smc,
+    dt: f64,
+    (faces, hit): ([usize; 2], Contact),
+) -> Result<ShellContact, Error> {
+    let va = meshes[0].contact_velocity(faces[0], hit.point_a)?;
+    let vb = meshes[1].contact_velocity(faces[1], hit.point_b)?;
+    let force = smc::surface_force(law, surfaces[0], surfaces[1], hit, vb - va, dt)
+        .ok_or(Error::NonFinite)?;
+    Ok(ShellContact {
+        faces,
+        point_a: hit.point_a,
+        point_b: hit.point_b,
+        force,
+    })
 }

@@ -31,7 +31,7 @@ impl std::fmt::Display for Error {
             Self::InvalidFace => "unknown or degenerate shell triangle",
             Self::InvalidMaterial => "invalid shell thickness, density or material",
             Self::InvalidTopology => "duplicate face, nonmanifold edge or inconsistent winding",
-            Self::ContactLimit => "shell self-contact geometry or work limit exceeded",
+            Self::ContactLimit => "shell contact geometry or work limit exceeded",
             Self::MasslessNode => "free shell node has no attached triangle",
             Self::InvalidStep => "time must advance by a finite positive amount",
             Self::NonFinite => "non-finite shell state or load",

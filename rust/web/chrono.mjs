@@ -2315,20 +2315,56 @@ function shellContactRecords(wasm, count) {
     });
 }
 
+// Select a mesh only for the synchronous Wasm call, after converting
+// JavaScript inputs. All shells in an instance share the output buffer.
+function shellSlot(wasm, swap) {
+    const slot = Object.create(wasm);
+    for (const [name, operation] of Object.entries(wasm)) {
+        if (!name.startsWith("shell_") || typeof operation !== "function") continue;
+        Object.defineProperty(slot, name, { value: (...args) => {
+            swap();
+            try { return operation(...args); }
+            finally { swap(); }
+        } });
+    }
+    return slot;
+}
+
+export async function createShellGroup(source, count, gravities) {
+    const wasm = await instantiate(source);
+    check(Number.isSafeInteger(count) && count > 0 && count <= 256 && wasm.shell_group_init?.(count));
+    if (gravities !== undefined) check(Array.isArray(gravities) && gravities.length === count);
+    const shells = Array.from({ length: count }, (_, i) => {
+        const slot = shellSlot(wasm, () => check(wasm.shell_group_swap(i)));
+        return shellApi(slot, gravities === undefined ? [0, 0, 0] : gravities[i]);
+    });
+    return {
+        shells: Object.freeze(shells),
+        step(dt, options, selfContact) {
+            check(Number.isFinite(dt) && dt > 0 && Array.isArray(options) && options.length === count);
+            check(Array.isArray(selfContact) && selfContact.length === count);
+            const records = new Float64Array(count * 12);
+            let law;
+            for (let i = 0; i < count; i++) {
+                const flag = selfContact[i];
+                check(typeof flag === "boolean");
+                const settings = shellSurface(options[i], i !== 0);
+                if (i === 0) law = settings.law;
+                records.set(settings.surface, 12 * i);
+                records[12 * i + 11] = Number(flag);
+            }
+            writeVectors(wasm, wasm.mesh_values, records);
+            const hits = wasm.shell_group_step(dt, ...law);
+            check(hits >= 0);
+            return hits;
+        },
+    };
+}
+
 export async function createShellPair(source, gravityA = [0, 0, 0], gravityB = [0, 0, 0]) {
     const wasm = await instantiate(source);
     check(typeof wasm.shell_swap === "function" && typeof wasm.shell_evaluate_contacts === "function");
-    // Both meshes live in one instance. Select B only for the synchronous
-    // Wasm call, after JavaScript has validated and converted its arguments.
-    const second = { ...wasm };
-    for (const [name, operation] of Object.entries(wasm)) {
-        if (!name.startsWith("shell_") || typeof operation !== "function") continue;
-        second[name] = (...args) => {
-            wasm.shell_swap();
-            try { return operation(...args); }
-            finally { wasm.shell_swap(); }
-        };
-    }
+    const second = shellSlot(wasm, wasm.shell_swap);
     const evaluate = (report, dt, options, other) => {
         if (typeof other === "number") {
             check(Number.isFinite(other) && other > 0);

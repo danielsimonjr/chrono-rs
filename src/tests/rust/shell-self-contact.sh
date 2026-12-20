@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi && $3 != --pair && $3 != --materials && $3 != --combined ]]; then
-    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair|--materials|--combined]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi && $3 != --pair && $3 != --materials && $3 != --combined && $3 != --group ]]; then
+    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair|--materials|--combined|--group]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -35,7 +35,8 @@ using namespace chrono::fea;
 int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
-    const bool combined = std::string(argv[2]) == "--combined";
+    const bool group = std::string(argv[2]) == "--group";
+    const bool combined = group || std::string(argv[2]) == "--combined";
     const bool materials = std::string(argv[2]) == "--materials";
     const bool pair = materials || std::string(argv[2]) == "--pair";
     const bool multi = pair || std::string(argv[2]) == "--multi";
@@ -59,6 +60,7 @@ int main(int argc, char** argv) {
 
     auto base = std::make_shared<ChMesh>();
     auto top = (combined || pair) ? std::make_shared<ChMesh>() : base;
+    auto stationary = group ? std::make_shared<ChMesh>() : base;
     auto elastic = std::make_shared<ChElasticityKirchhoffIsothropic>(1000., 0.);
     auto material = std::make_shared<ChMaterialShellKirchhoff>(elastic);
     material->SetDensity(60.);
@@ -67,7 +69,7 @@ int main(int argc, char** argv) {
         {0, 0, d}, {0.5, 0, 0.5 + d}, {0, 0.5, 0.5 + d}
     };
     if (combined) {
-        // The first shell contains both the base and the stationary tip.
+        // Only --group puts the stationary tip on a separate shell.
         positions[3] = {-0.375, -0.25, d};
         positions[4] = {-0.625, -0.25, 0.5 + d};
         positions[5] = {-0.375, -0.5, 0.5 + d};
@@ -85,12 +87,15 @@ int main(int argc, char** argv) {
     }
     std::vector<std::shared_ptr<ChNodeFEAxyz>> nodes(positions.size());
     const size_t first_top = combined ? 6 : 3;
+    auto owner = [&](size_t vertex) {
+        return vertex < 3 ? base : (vertex < first_top ? stationary : top);
+    };
     for (size_t i = 0; i < nodes.size(); ++i) {
         nodes[i] = std::make_shared<ChNodeFEAxyz>(positions[i]);
         nodes[i]->SetMass(0.);  // Only the shell contributes mass.
         if (slide && i >= first_top)
             nodes[i]->SetPosDt(ChVector3d(0.25, 0., -0.125));
-        (i < first_top ? base : top)->AddNode(nodes[i]);
+        owner(i)->AddNode(nodes[i]);
     }
     // Three CCW corners followed by the node opposite each shared
     // edge in the adjacent face. A negative index denotes a free edge.
@@ -112,12 +117,12 @@ int main(int argc, char** argv) {
         auto face = std::make_shared<ChElementShellBST>();
         face->SetNodes(node(0), node(1), node(2), node(3), node(4), node(5));
         face->AddLayer(0.1, 0., material);
-        (i < first_top / 3 ? base : top)->AddElement(face);
+        owner(ids[i][0])->AddElement(face);
     }
 
     const bool damped = multi || combined;
     auto attach = [&](const std::shared_ptr<ChMesh>& mesh, size_t first, size_t faces, double radius) {
-        const bool alternate = materials && mesh == top;
+        const bool alternate = (materials || group) && mesh == top;
         auto contact = std::make_shared<ChContactMaterialSMC>();
         contact->SetKn(alternate ? 256 : 128);
         contact->SetKt(alternate ? 2048 : 4096);
@@ -139,7 +144,11 @@ int main(int argc, char** argv) {
                 if (skin->GetTrianglesXYZ()[i]->GetNode(j) != nodes[ids[first + i][j]])
                     throw std::runtime_error("Unexpected contact triangle order");
     };
-    if (combined) {
+    if (group) {
+        attach(base, 0, 1, d);
+        attach(stationary, 1, 1, d);
+        attach(top, 2, 1, d);
+    } else if (combined) {
         attach(base, 0, 2, d);
         attach(top, 2, 1, d);
     } else if (pair) {

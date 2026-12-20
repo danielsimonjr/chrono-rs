@@ -228,7 +228,17 @@ the same base triangle on A. The initial normal loads are 4 N and
 steps, then the meshes separate. The trace records all nine nodes for
 256 steps. The tests require exact counts and component errors within
 3e−9 m and 1.5e−8 m/s. The self-contact flags control each surface independently.
-The paired solver still supports only two interacting shells.
+### Groups of deformable meshes
+
+The group fixture at `e66efb3` assigns the three triangles above to
+separate ChMesh instances. The moving tip uses the alternate material
+from the distinct-material case. The base initially receives a combined
+force of (0.78125, 0, −10.25) N. Two contacts persist for 60 steps,
+then one for six more. Tests compare all nine nodes over 256 steps in
+both mesh orders with tolerances of 3e−9 m and 1.5e−8 m/s. They also
+check momentum conservation and rollback on a massless node in the
+final mesh. The implementation allows 256 shells. The C++ trajectory
+comparison covers three.
 
 To regenerate, set `BUILD` to a shared Chrono_core build with FEA.
 
@@ -240,6 +250,8 @@ bash src/tests/rust/shell-self-contact.sh "$BUILD" out/multi --multi
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/pair --pair
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/materials --materials
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/combined --combined
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/group --group
+cp out/group/cpp.csv rust/tests/shell-group.csv
 cp out/combined/cpp.csv rust/tests/shell-combined.csv
 cp out/materials/cpp.csv rust/tests/shell-contact-materials.csv
 cp out/pair/cpp.csv rust/tests/shell-contact-pair.csv
@@ -249,7 +261,8 @@ cp out/rest/cpp.csv rust/tests/shell-self-contact.csv
 cp out/slide/cpp.csv rust/tests/shell-self-contact-slide.csv
 bash src/tests/rust/smc.sh --shell-fixture > shell-smc.csv
 cmp rust/tests/shell-smc.csv shell-smc.csv
-cargo test --locked --test shell_self_contact --test shell_pair --test shell_combined
+cargo test --locked --test shell_self_contact --test shell_pair --test shell_combined --test shell_group
+node rust/tests/shell_group.mjs dist-runtime/chrono_rs.wasm
 node rust/tests/shell_combined.mjs dist-runtime/chrono_rs.wasm
 node rust/tests/shell_pair.mjs dist-runtime/chrono_rs.wasm
 node rust/tests/shell_self_contact.mjs dist-runtime/chrono_rs.wasm

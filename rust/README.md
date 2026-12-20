@@ -2758,6 +2758,32 @@ and all enabled self-contacts. Each search has its own work and output
 limits. Use this operation in place of separate steps to avoid advancing
 either mesh twice.
 
+#### Groups of deformable shells
+
+Use `createShellGroup(source, count, gravities)` for 1 to 256 shells.
+The optional third argument supplies one world gravity vector per shell.
+All gravities default to zero. Build each mesh through its entry in
+`group.shells`. The example uses the materials defined above.
+
+```js
+const group = await createShellGroup(source, 3);
+// Populate each entry in group.shells with nodes and triangles.
+const { smc, ...middle } = lower;
+const contacts = group.step(1 / 1024, [lower, middle, upper], [true, false, true]);
+```
+
+Only the first options object specifies the system-wide `smc` law.
+Each flag enables self-contact on the corresponding shell. Cross-mesh
+contact is always enabled. In Rust call
+`Mesh::step_group(&mut meshes, dt, &settings, &flags)` with one
+`SelfContact` per mesh and matching `smc` fields. All clocks must agree.
+The step returns the total number of contacts. A failure preserves
+every shell's position, velocity, persistent loads and time.
+
+The group shares a budget of 2²⁴ triangle search work units and limits
+of 65,536 nodes, faces and contacts each. Pairs with disjoint swept
+bounds skip triangle testing.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.

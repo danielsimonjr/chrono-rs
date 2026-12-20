@@ -660,7 +660,8 @@ impl CollisionMesh {
     /// This is a geometric query only. It does not apply forces. The
     /// work and output limits are the same as for [Self::mesh_contacts].
     pub fn self_contacts(&self, radius: f64) -> Option<Vec<([usize; 2], Contact)>> {
-        self.indexed_query(None, radius, radius)
+        let mut remaining = 1 << 24;
+        self.indexed_query(None, radius, radius, &mut remaining)
     }
 
     /// Contacts of two world-space meshes. Each face ID indexes its own
@@ -671,14 +672,17 @@ impl CollisionMesh {
         radius: f64,
         other_radius: f64,
     ) -> Option<Vec<([usize; 2], Contact)>> {
-        self.indexed_query(Some(other), radius, other_radius)
+        let mut remaining = 1 << 24;
+        self.indexed_query(Some(other), radius, other_radius, &mut remaining)
     }
 
-    fn indexed_query(
+    /// Self or pair contacts charged to the caller's shared work budget.
+    pub(crate) fn indexed_query(
         &self,
         other: Option<&Self>,
         radius: f64,
         other_radius: f64,
+        remaining: &mut usize,
     ) -> Option<Vec<([usize; 2], Contact)>> {
         let reach = radius + other_radius;
         if radius < 0. || other_radius < 0. || !reach.is_finite() {
@@ -687,9 +691,8 @@ impl CollisionMesh {
         if reach == 0. || (other.is_none() && self.faces().len() < 2) {
             return Some(Vec::new());
         }
-        let mut remaining = 1 << 24;
         let mut prepare_world = |mesh: &Self| {
-            charge(&mut remaining, mesh.vertices().len() + mesh.faces().len())?;
+            charge(remaining, mesh.vertices().len() + mesh.faces().len())?;
             prepare(mesh, mesh.vertices())
         };
         let first = prepare_world(self)?;
@@ -703,7 +706,7 @@ impl CollisionMesh {
         let mut pair = Contacts::new(radius, other_radius);
         let mut hits = Vec::new();
         let mut local = Vec::with_capacity(4);
-        visit_candidates(&first, second, reach, &mut remaining, |i, j, budget| {
+        visit_candidates(&first, second, reach, remaining, |i, j, budget| {
             if other.is_none()
                 && (i >= j || self.faces()[i].iter().any(|v| self.faces()[j].contains(v)))
             {
@@ -711,6 +714,7 @@ impl CollisionMesh {
             }
             pair.process(&first[i], &second[j], Frame::IDENTITY, budget, &mut local)?;
             if hits.len() + local.len() > Self::MAX_ELEMENTS {
+                *budget = 0;
                 return None;
             }
             hits.extend(local.drain(..).map(|hit| ([i, j], hit)));
@@ -1142,6 +1146,20 @@ mod tests {
         assert!(floor.indexed_contacts(&probes, 0., 0.).unwrap().is_empty());
         assert!(floor.indexed_contacts(&probes, D, -D).is_none());
         assert!(floor.indexed_contacts(&probes, f64::NAN, D).is_none());
+    }
+
+    #[test]
+    fn indexed_queries_share_the_callers_budget() {
+        let a = point();
+        let b = copies(a.vertices(), [Vec3::ZERO, Vec3::X * 4.].into_iter());
+        // Two faces and six vertices, plus a 2x2 scan for self-contact.
+        let mut remaining = 12 + 13;
+        assert!(b.indexed_query(None, D, D, &mut remaining).is_some());
+        assert_eq!(remaining, 13);
+        // Pair preparation costs 4 + 8, leaving one unit for two tests.
+        assert!(a.indexed_query(Some(&b), D, D, &mut remaining).is_none());
+        assert_eq!(remaining, 0);
+        assert!(b.indexed_query(None, D, D, &mut remaining).is_none());
     }
 
     #[test]

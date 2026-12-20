@@ -1,0 +1,204 @@
+//! Simultaneous contact between three independently indexed shell meshes.
+use chrono_rs::{
+    math::Vec3,
+    physics::{Smc, SmcMaterial, SmcModel},
+    shell::{Error, Mesh, SelfContact},
+    shell_material::Material,
+};
+
+const DT: f64 = 1. / 1024.;
+const D: f64 = 1. / 32.;
+const PANELS: [[Vec3; 3]; 3] = [
+    [Vec3::new(-1., -1., 0.), Vec3::new(1., -1., 0.), Vec3::Y],
+    [
+        Vec3::new(-0.375, -0.25, D),
+        Vec3::new(-0.625, -0.25, D + 0.5),
+        Vec3::new(-0.375, -0.5, D + 0.5),
+    ],
+    [
+        Vec3::new(0.375, -0.25, D),
+        Vec3::new(0.625, -0.25, D + 0.5),
+        Vec3::new(0.375, 0., D + 0.5),
+    ],
+];
+
+fn settings(panel: usize) -> SelfContact {
+    let moving = panel == 2;
+    SelfContact {
+        sweep_radius: D,
+        friction: if moving { 0.125 } else { 0.5 },
+        restitution: if moving { 0.25 } else { 0.4 },
+        smc: Smc {
+            model: SmcModel::Hooke,
+            use_material_properties: false,
+            ..Smc::default()
+        },
+        coefficients: SmcMaterial {
+            kn: if moving { 256. } else { 128. },
+            kt: if moving { 2048. } else { 4096. },
+            gn: if moving { 6. } else { 2. },
+            gt: if moving { 3. } else { 1. },
+            ..SmcMaterial::default()
+        },
+        ..SelfContact::default()
+    }
+}
+
+fn add_panel(mesh: &mut Mesh, panel: usize) {
+    let ids = PANELS[panel].map(|p| mesh.add_node(p, false).unwrap());
+    mesh.add_triangle(ids, Material::isotropic(1000., 0.).unwrap(), 60., 0.1)
+        .unwrap();
+    if panel == 2 {
+        for i in ids {
+            mesh.set_velocity(i, Vec3::new(0.25, 0., -0.125)).unwrap();
+        }
+    }
+}
+
+fn mesh(panel: usize) -> Mesh {
+    let mut m = Mesh::default();
+    add_panel(&mut m, panel);
+    m
+}
+
+fn momentum(mesh: &Mesh) -> Vec3 {
+    (0..mesh.node_count()).fold(Vec3::ZERO, |p, i| {
+        let n = mesh.node(i).unwrap();
+        p + n.velocity * n.mass
+    })
+}
+
+fn same(mesh: &Mesh, old: &Mesh) {
+    assert_eq!(mesh.time(), old.time());
+    assert_eq!(mesh.node_count(), old.node_count());
+    for i in 0..mesh.node_count() {
+        let (a, b) = (mesh.node(i).unwrap(), old.node(i).unwrap());
+        assert_eq!(a.load, b.load);
+        assert_eq!(a.velocity, b.velocity);
+        assert_eq!(a.position, b.position);
+    }
+}
+
+#[test]
+fn three_meshes_match_chrono_in_both_orders() {
+    let csv = include_str!("shell-group.csv");
+    assert_eq!(csv.lines().count(), 256);
+    // The left tip has a purely elastic force. The right tip uses the
+    // mixed normal coefficients and its lower friction caps the slip.
+    let left = Vec3::Z * 4.;
+    let right = Vec3::new(-0.78125, 0., 6.25);
+    let forces = [-left - right, left, right];
+    for order in [[0, 1, 2], [2, 1, 0]] {
+        let mut meshes = order.map(mesh);
+        let surfaces = order.map(settings);
+        let before = meshes.each_ref().map(momentum);
+        let total = before[0] + before[1] + before[2];
+        for (step, line) in csv.lines().enumerate() {
+            let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+            assert_eq!(row.len(), 56);
+            assert_eq!(row[0], step as f64);
+            let count = Mesh::step_group(&mut meshes, DT, &surfaces, &[false; 3]).unwrap();
+            assert_eq!(count as f64, row[1], "step {step}");
+            let mut sum = Vec3::ZERO;
+            for (slot, m) in meshes.iter().enumerate() {
+                let panel = order[slot];
+                let p = momentum(m);
+                sum += p;
+                if step == 0 {
+                    assert!((p - before[slot] - forces[panel] * DT).norm() < 1e-12);
+                }
+                assert_eq!(m.time(), (step + 1) as f64 * DT);
+                let mut column = 2 + panel * 18;
+                for id in 0..3 {
+                    let n = m.node(id).unwrap();
+                    for (v, tol) in [(n.position, 3e-9), (n.velocity, 1.5e-8)] {
+                        for value in [v.x, v.y, v.z] {
+                            let expected = row[column];
+                            assert!(
+                                (value - expected).abs() <= tol,
+                                "step {step}, panel {panel}, node {id}, {value} vs {expected}"
+                            );
+                            column += 1;
+                        }
+                    }
+                }
+            }
+            assert!((sum - total).norm() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn one_mesh_respects_the_self_contact_flag() {
+    for enabled in [false, true] {
+        let mut m = mesh(0);
+        add_panel(&mut m, 1);
+        let mut expected = m.clone();
+        if enabled {
+            assert_eq!(expected.step_with_self_contact(DT, settings(0)).unwrap(), 1);
+        } else {
+            expected.step(DT).unwrap();
+        }
+        let count =
+            Mesh::step_group(std::slice::from_mut(&mut m), DT, &[settings(0)], &[enabled]).unwrap();
+        assert_eq!(count, usize::from(enabled));
+        same(&m, &expected);
+    }
+}
+
+#[test]
+fn malformed_groups_and_unsynchronized_clocks_do_not_advance() {
+    let mut meshes = [0, 1, 2].map(mesh);
+    let s = [0, 1, 2].map(settings);
+    let mut mixed = s;
+    mixed[2].smc.model = SmcModel::Hertz;
+    let fresh = meshes.clone();
+    assert!(Mesh::step_group(&mut [], DT, &[], &[]).is_err());
+    assert!(Mesh::step_group(&mut meshes, DT, &s[..2], &[false; 3]).is_err());
+    assert!(Mesh::step_group(&mut meshes, DT, &s, &[false; 2]).is_err());
+    assert!(Mesh::step_group(&mut meshes, DT, &mixed, &[false; 3]).is_err());
+    assert!(Mesh::step_group(&mut meshes, 0., &s, &[false; 3]).is_err());
+    for (m, old) in meshes.iter().zip(&fresh) {
+        same(m, old);
+    }
+    meshes[2].step(DT).unwrap();
+    let before = meshes.clone();
+    assert!(Mesh::step_group(&mut meshes, DT, &s, &[false; 3]).is_err());
+    for (m, old) in meshes.iter().zip(&before) {
+        same(m, old);
+    }
+}
+
+#[test]
+fn group_size_limit_applies_to_the_whole_batch() {
+    let n = Mesh::MAX_GROUP_SIZE;
+    let mut meshes = vec![Mesh::default(); n + 1];
+    let s = vec![settings(0); n + 1];
+    let flags = vec![false; n + 1];
+    assert_eq!(
+        Mesh::step_group(&mut meshes, DT, &s, &flags),
+        Err(Error::ContactLimit)
+    );
+    assert!(meshes.iter().all(|m| m.time() == 0.));
+    assert_eq!(
+        Mesh::step_group(&mut meshes[..n], DT, &s[..n], &flags[..n]).unwrap(),
+        0
+    );
+    assert!(meshes[..n].iter().all(|m| m.time() == DT));
+}
+
+#[test]
+fn massless_node_in_last_mesh_rolls_back_the_whole_group() {
+    let mut meshes = [0, 1, 2].map(mesh);
+    meshes[0].set_load(0, Vec3::X).unwrap();
+    meshes[2].add_node(Vec3::Z, false).unwrap();
+    let before = meshes.clone();
+    let s = [0, 1, 2].map(settings);
+    assert_eq!(
+        Mesh::step_group(&mut meshes, DT, &s, &[true; 3]),
+        Err(Error::MasslessNode)
+    );
+    for (m, old) in meshes.iter().zip(&before) {
+        same(m, old);
+    }
+}
