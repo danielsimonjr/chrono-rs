@@ -4,7 +4,7 @@ mod selection;
 use super::{Error, ExplicitMethod, Mesh, Vec3};
 use crate::geometry::{triangle_projection, TriangleProjection};
 use crate::solver::{ChronoPsor, Constraint, SolveError};
-pub use selection::MixedContacts;
+pub use selection::{ContactSettings, MixedContacts};
 
 /// Velocity projection after an unconstrained explicit structural step.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,7 +174,9 @@ impl EdgePair {
         }
         let [a, b, c, d] = nodes.map(|node| node.position);
         let [u, v] = super::edge::parameters([a, b], [c, d])?;
-        let delta = (a + (b - a) * u) - (c + (d - c) * v);
+        let p = a + (b - a) * u;
+        let q = c + (d - c) * v;
+        let delta = p - q;
         let distance = super::chrono_length(delta);
         if !distance.is_finite() {
             return Err(Error::NonFinite);
@@ -182,6 +184,31 @@ impl EdgePair {
         if distance > self.radius {
             return Ok(None);
         }
+        if distance == 0. {
+            return Err(Error::InvalidProjection);
+        }
+        let normal = super::direction(delta, distance);
+        // ChContactSegmentXYZ::ComputeUfromP projects the surface witness
+        // back onto each segment. For interior pairs the normal is orthogonal
+        // to both axes. Split the combined sweep equally as in the reference.
+        let (u, v) = if u > 0. && u < 1. && v > 0. && v < 1. {
+            let parameter = |axis: Vec3, offset: Vec3, original: f64| {
+                let length = super::chrono_length(axis);
+                let t = offset.dot(super::direction(axis, length)) / length;
+                if t > 0. && t < 1. && (t - original).abs() <= 32. * f64::EPSILON {
+                    t
+                } else {
+                    original
+                }
+            };
+            let shift = normal * (self.radius * 0.5);
+            (
+                parameter(b - a, p - shift - a, u),
+                parameter(d - c, q + shift - c, v),
+            )
+        } else {
+            (u, v)
+        };
         // The two centre lines must define a normal and at least one
         // participating endpoint must be able to respond to the impulse.
         let weights = [1. - u, u, v - 1., -v];
@@ -195,12 +222,9 @@ impl EdgePair {
             }
             return Err(Error::InvalidProjection);
         }
-        if distance == 0. {
-            return Err(Error::InvalidProjection);
-        }
         Ok(Some(Hit {
             participants: Participants::Edges { ids, weights },
-            axes: crate::math::contact_axes(super::direction(delta, distance)),
+            axes: crate::math::contact_axes(normal),
             gap: distance - self.radius,
             friction: self.friction,
             velocity: Vec3::ZERO,

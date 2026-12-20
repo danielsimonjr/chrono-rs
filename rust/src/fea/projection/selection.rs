@@ -17,6 +17,15 @@ pub(super) fn feature_pair([a, b]: [usize; 2], [c, d]: [usize; 2]) -> [[usize; 2
     [x.min(y), x.max(y)]
 }
 
+/// Contact distance and friction shared by one family of candidate pairs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactSettings {
+    /// Positive node radius or sum of the two edge sweep radii, in metres.
+    pub radius: f64,
+    /// Nonnegative Coulomb friction coefficient.
+    pub friction: f64,
+}
+
 /// Distinct contact pairs selected on one incoming configuration.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MixedContacts {
@@ -71,7 +80,29 @@ impl Mesh {
         radius: f64,
         friction: f64,
     ) -> Result<MixedContacts, Error> {
-        self.mixed_contacts_limited(nodes, faces, edges, radius, friction, usize::MAX)
+        let settings = ContactSettings { radius, friction };
+        self.mixed_contacts_with(nodes, faces, edges, settings, settings)
+    }
+
+    /// Select contacts using separate settings for node-face and edge-edge
+    /// pairs. At a repeated boundary witness the larger radius wins, with
+    /// ties going to the face. The winning pair supplies its own friction.
+    pub fn mixed_contacts_with(
+        &self,
+        nodes: &[usize],
+        faces: &[[usize; 3]],
+        edges: &[[usize; 2]],
+        face_settings: ContactSettings,
+        edge_settings: ContactSettings,
+    ) -> Result<MixedContacts, Error> {
+        self.mixed_contacts_limited(
+            nodes,
+            faces,
+            edges,
+            face_settings,
+            edge_settings,
+            usize::MAX,
+        )
     }
 
     pub(crate) fn mixed_contacts_limited(
@@ -79,13 +110,42 @@ impl Mesh {
         nodes: &[usize],
         faces: &[[usize; 3]],
         edges: &[[usize; 2]],
-        radius: f64,
-        friction: f64,
+        face_settings: ContactSettings,
+        edge_settings: ContactSettings,
         limit: usize,
     ) -> Result<MixedContacts, Error> {
         let mut owned = Features::new();
-        let faces = self.select_faces(nodes, faces, radius, friction, limit, Some(&mut owned))?;
-        let edges = self.select_edges(edges, radius, friction, limit - faces.len(), &owned)?;
+        let find_faces = |budget, owned: &mut Features| {
+            self.select_faces(
+                nodes,
+                faces,
+                face_settings.radius,
+                face_settings.friction,
+                budget,
+                Some(owned),
+            )
+        };
+        let find_edges = |budget, ownership| {
+            self.select_edges(
+                edges,
+                edge_settings.radius,
+                edge_settings.friction,
+                budget,
+                ownership,
+            )
+        };
+        // At identical witnesses the larger radius gives the deeper gap.
+        // Let that family claim features first, without changing solver order.
+        use super::edge_selection::Ownership;
+        let (faces, edges) = if edge_settings.radius > face_settings.radius {
+            let edges = find_edges(limit, Ownership::Claim(&mut owned))?;
+            let faces = find_faces(limit - edges.len(), &mut owned)?;
+            (faces, edges)
+        } else {
+            let faces = find_faces(limit, &mut owned)?;
+            let edges = find_edges(limit - faces.len(), Ownership::Exclude(&owned))?;
+            (faces, edges)
+        };
         Ok(MixedContacts { faces, edges })
     }
 
@@ -219,6 +279,12 @@ impl Mesh {
                 };
                 if let Some([i, j]) = witness.feature {
                     let feature = key(face[i], face[j]);
+                    if owned
+                        .as_ref()
+                        .is_some_and(|set| set.contains(&feature_pair([node; 2], feature)))
+                    {
+                        continue;
+                    }
                     let (first, count) = votes.entry(feature).or_insert((index, 0));
                     *count += 1;
                     if *count == incidence.required(node, feature) {

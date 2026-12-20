@@ -6,6 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Edge = [usize; 2];
 
+pub(super) enum Ownership<'a> {
+    Independent,
+    Exclude(&'a Features),
+    Claim(&'a mut Features),
+}
+
 fn incident(a: Edge, b: Edge) -> bool {
     a.contains(&b[0]) || a.contains(&b[1])
 }
@@ -30,7 +36,7 @@ impl Mesh {
         friction: f64,
         limit: usize,
     ) -> Result<Vec<EdgePair>, Error> {
-        self.select_edges(edges, radius, friction, limit, &Features::new())
+        self.select_edges(edges, radius, friction, limit, Ownership::Independent)
     }
 
     pub(super) fn select_edges(
@@ -39,7 +45,7 @@ impl Mesh {
         radius: f64,
         friction: f64,
         limit: usize,
-        owned: &Features,
+        ownership: Ownership<'_>,
     ) -> Result<Vec<EdgePair>, Error> {
         if !radius.is_finite() || radius <= 0. || !friction.is_finite() || friction < 0. {
             return Err(Error::InvalidProjection);
@@ -131,7 +137,7 @@ impl Mesh {
                     (feature(a, b, weights[1], n), feature(b, a, -weights[3], -n))
                 {
                     let key = feature_pair(x, y);
-                    if owned.contains(&key) {
+                    if matches!(&ownership, Ownership::Exclude(owned) if owned.contains(&key)) {
                         continue;
                     }
                     let owner = owners.entry(key).or_insert(indices);
@@ -141,6 +147,15 @@ impl Mesh {
                     }
                 }
             }
+        }
+        if let Ownership::Claim(owned) = ownership {
+            // A face can only duplicate a segment contact at an endpoint.
+            owned.extend(
+                owners
+                    .keys()
+                    .filter(|pair| pair.iter().any(|[i, j]| i == j))
+                    .copied(),
+            );
         }
         let mut selected: Vec<_> = owners.into_values().collect();
         selected.sort_unstable();

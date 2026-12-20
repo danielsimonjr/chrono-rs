@@ -2638,7 +2638,7 @@ Wasm reproduce all contact masks, with maximum component errors below
 distinct witnesses and zero restitution. Replay with both explicit pairs
 and `mixed_contacts` in Rust and `mixedContacts` in JavaScript.
 
-The combined query gives node-face contacts priority over edge contacts
+With equal radii the query gives node-face contacts priority over edge contacts
 at the same vertex-edge or vertex-vertex feature. Analytical tests cover
 reversed endpoint order, reciprocal probes and nearby interior witnesses.
 The C++ callback above does not exercise duplicate ownership.
@@ -2651,6 +2651,27 @@ steps. The combined query retains one face reaction and matches the
 single-contact C++ trace. At friction 0.25 on step 32 the projection is
 still inside the triangle. A separate query with both segments retains
 two distinct witnesses. Only the face enters the reference solve there.
+
+### Separate face and edge settings
+
+Run `bash src/tests/rust/fea-mixed.sh BUILD OUT --materials` with the
+FEA build at `5f916e5`. Compare `OUT/cpp.csv` with
+`rust/tests/fea-materials.csv` using the mixed columns above. The first
+column is face friction. Edge friction is 0.5 minus face friction.
+The spherical radius stays at 1/8 m. The total edge radius increases
+to 129/1024 m. With face friction 0 and 0.5, both contacts are present
+for 26 and 28 steps respectively. Both carry force for 21 and 22 steps.
+Both native Rust and Wasm matched all 12,288 position, velocity and
+force components across the two mixed fixtures in local replays.
+
+Use `mixed_contacts_with` or `mixedContactsWith` to select these pairs.
+For repeated boundary features the larger radius wins in the Rust query.
+This rule is checked analytically. The reference uses distinct points.
+For well-conditioned interior crossings, match the computation order of
+`ClosestLinesPoints` and project the two surface points back onto the
+segments as in `ChContactSegmentXYZ::ComputeUfromP`. Each segment gets
+half the total radius for this projection. Nearly parallel edges retain
+the scaled cross-product calculation.
 
 ### Crossing a deforming seam
 

@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Usage: bash fea-mixed.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# Usage: bash fea-mixed.sh BUILD OUT [--materials] (FEA-enabled shared Chrono_core)
 # OUT/cpp.csv, no header: mu, step, time, seven position/velocity
 # pairs in free node order, mask (node-face=1, edge-edge=2), world
 # force on node 0 from face 123, world force on edge 04 from edge 56.
+# --materials uses edge friction .5 - mu and increases the total edge radius by 1/1024.
 set -euo pipefail
+if (( $# > 3 )) || [[ $# == 3 && $3 != --materials ]]; then
+    echo "Expected BUILD OUT [--materials]" >&2
+    exit 2
+fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -35,7 +40,6 @@ cat > "$out/mixed.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
-constexpr double radius = 1./16.;
 constexpr double dt = 1./128.;
 using Nodes = std::array<std::shared_ptr<ChNodeFEAxyz>, 14>;
 
@@ -95,9 +99,11 @@ struct Edges : ChSystem::CustomCollisionCallback {
     std::array<double, 7> weights;
     bool active = false;
 
-    Edges(ChMesh* mesh, const Nodes& nodes, double mu)
+    const double radius;
+
+    Edges(ChMesh* mesh, const Nodes& nodes, double mu, double radius)
         : material(std::make_shared<ChContactMaterialNSC>()), skin(material, mesh),
-          upper(nodes[0], nodes[4], &skin), lower(nodes[5], nodes[6], &skin) {
+          upper(nodes[0], nodes[4], &skin), lower(nodes[5], nodes[6], &skin), radius(radius) {
         material->SetFriction(mu);
         material->SetRestitution(0.);
         bottom.SetContactable(&lower);
@@ -132,7 +138,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     const Edges& edges;
     int mask = 0;
     int count = 0;
-    bool tangential = false;
+    int tangential = 0;
     ChVector3d node_force = VNULL, edge_force = VNULL;
 
     Report(const NodeFace& face, const Edges& edges) : face(face), edges(edges) {}
@@ -141,8 +147,11 @@ struct Report : ChContactContainer::ReportContactCallback {
                          double, double, const ChVector3d& reaction, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int offset) override {
         const auto ft = std::hypot(reaction.y(), reaction.z());
-        tangential |= ft > 1e-8;
-        if (!(reaction.x() >= 0. && ft <= face.material->GetStaticFriction() * reaction.x() + 1e-12))
+        const bool on_node = second == &face.node;
+        const auto& material = on_node ? face.material : edges.material;
+        if (ft > 1e-8)
+            tangential |= on_node ? 1 : 2;
+        if (!(reaction.x() >= 0. && ft <= material->GetStaticFriction() * reaction.x() + 1e-12))
             throw std::runtime_error("Invalid contact cone");
         // The NSC container inserts sliding triplets in callback order.
         if (offset != 3 * count++)
@@ -160,7 +169,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu) {
+void run(double mu, bool materials) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -205,11 +214,14 @@ void run(double mu) {
     }
     sys.Add(mesh);
     auto face = std::make_shared<NodeFace>(mesh.get(), nodes, mu);
-    auto edges = std::make_shared<Edges>(mesh.get(), nodes, mu);
+    const double edge_mu = materials ? .5 - mu : mu;
+    const double edge_radius = 1./16. + (materials ? 1./2048. : 0.);
+    auto edges = std::make_shared<Edges>(mesh.get(), nodes, edge_mu, edge_radius);
     sys.RegisterCustomCollisionCallback(face);
     sys.RegisterCustomCollisionCallback(edges);
 
-    bool tangential = false, separated = false;
+    int tangential = 0;
+    bool separated = false;
     for (int step = 1; step <= 64; ++step) {
         nodes[0]->SetForce(step <= 32 ? ChVector3d(1., 0., -8.) : ChVector3d(0., 0., 8.));
         std::array<ChVector3d, 7> velocity, applied;
@@ -243,17 +255,17 @@ void run(double mu) {
             std::cout << ',' << f.x() << ',' << f.y() << ',' << f.z();
         std::cout << '\n';
     }
-    if (!separated || tangential != (mu > 0.))
+    if (!separated || tangential != ((mu > 0. ? 1 : 0) | (edge_mu > 0. ? 2 : 0)))
         throw std::runtime_error("Unexpected friction or release");
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu);
+        run(mu, argc == 2);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/mixed.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/mixed"
-"$out/mixed" > "$out/cpp.csv"
+"$out/mixed" "${@:3}" > "$out/cpp.csv"
