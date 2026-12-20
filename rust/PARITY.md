@@ -240,6 +240,14 @@ check momentum conservation and rollback on a massless node in the
 final mesh. The implementation allows 256 shells. The C++ trajectory
 comparison covers three.
 
+The C++ group probe at `411bc21` also calls `ReportAllContacts`.
+It writes one row per contact with the zero-based step, ordered mesh
+IDs, both world witness points and the world force on the higher
+numbered mesh. The 126 records compare against pre-step Rust and Wasm
+queries with component tolerances of 5e−8 m and 2e−6 N. The simulation
+tests check the impulse on each mesh independently for both mesh orders
+and with a one-sided collision mask.
+
 ### Shell collision families
 
 The filtered group at `d018d8e` uses families 1, 2 and 3. Only the
@@ -264,6 +272,7 @@ bash src/tests/rust/shell-self-contact.sh "$BUILD" out/combined --combined
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/group --group
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/filtered --filtered
 cp out/filtered/cpp.csv rust/tests/shell-filtered.csv
+cp out/group/forces.csv rust/tests/shell-group-forces.csv
 cp out/group/cpp.csv rust/tests/shell-group.csv
 cp out/combined/cpp.csv rust/tests/shell-combined.csv
 cp out/materials/cpp.csv rust/tests/shell-contact-materials.csv

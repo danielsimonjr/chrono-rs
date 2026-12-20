@@ -72,6 +72,15 @@ pub struct ShellContact {
     pub force: Vec3,
 }
 
+/// A group contact with mesh IDs in A, B order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroupContact {
+    /// Equal IDs denote self-contact.
+    pub meshes: [usize; 2],
+    /// Face IDs are local to their respective meshes. Force acts on B.
+    pub contact: ShellContact,
+}
+
 fn append_self_loads(loads: &mut Vec<(usize, Vec3, Vec3)>, contacts: &[ShellContact]) {
     loads.reserve(contacts.len() * 2);
     for hit in contacts {
@@ -314,6 +323,44 @@ impl Mesh {
         settings: &[SelfContact],
         self_contact: &[bool],
     ) -> Result<usize, Error> {
+        let mut loads = vec![Vec::new(); meshes.len().min(Self::MAX_GROUP_SIZE)];
+        let count = Self::visit_group(meshes, dt, settings, self_contact, |hit| {
+            let [i, j] = hit.meshes;
+            let c = hit.contact;
+            loads[i].push((c.faces[0], c.point_a, -c.force));
+            loads[j].push((c.faces[1], c.point_b, c.force));
+        })?;
+        let time = meshes[0].time;
+        for (mesh, contacts) in meshes.iter_mut().zip(&loads) {
+            mesh.prepare_step(dt, &[], contacts)?;
+        }
+        for mesh in meshes {
+            mesh.commit_step(time + dt);
+        }
+        Ok(count)
+    }
+
+    /// Report contacts for [Self::step_group] without advancing any shell.
+    /// The timestep is used for one-step friction. Records are ordered by
+    /// mesh pair, with self-contact and collision filters applied.
+    pub fn group_contacts(
+        meshes: &[Self],
+        dt: f64,
+        settings: &[SelfContact],
+        self_contact: &[bool],
+    ) -> Result<Vec<GroupContact>, Error> {
+        let mut contacts = Vec::new();
+        Self::visit_group(meshes, dt, settings, self_contact, |hit| contacts.push(hit))?;
+        Ok(contacts)
+    }
+
+    fn visit_group(
+        meshes: &[Self],
+        dt: f64,
+        settings: &[SelfContact],
+        self_contact: &[bool],
+        mut visit: impl FnMut(GroupContact),
+    ) -> Result<usize, Error> {
         let n = meshes.len();
         if n == 0 || settings.len() != n || self_contact.len() != n {
             return Err(Error::InvalidTopology);
@@ -343,7 +390,6 @@ impl Mesh {
                 .inflate(Vec3::new(radius, radius, radius));
             prepared.push((geometry, bounds, surface));
         }
-        let mut loads = vec![Vec::new(); n];
         let mut remaining = 1 << 24;
         let mut count = 0;
         for i in 0..n {
@@ -374,16 +420,12 @@ impl Mesh {
                 }
                 for hit in hits {
                     let c = contact_force([&meshes[i], &meshes[j]], [a, b], law, dt, hit)?;
-                    loads[i].push((c.faces[0], c.point_a, -c.force));
-                    loads[j].push((c.faces[1], c.point_b, c.force));
+                    visit(GroupContact {
+                        meshes: [i, j],
+                        contact: c,
+                    });
                 }
             }
-        }
-        for (mesh, contacts) in meshes.iter_mut().zip(&loads) {
-            mesh.prepare_step(dt, &[], contacts)?;
-        }
-        for mesh in meshes {
-            mesh.commit_step(time + dt);
         }
         Ok(count)
     }

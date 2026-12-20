@@ -62,17 +62,45 @@ async function replay(file, filtered) {
                 panel + 1, panel === 1 ? 0xfffd : 0xffff));
         }
         const initial = group.shells.map(m => momentum(state(m).nodes));
+        const flags = [false, false, false];
+        const snapshot = () => group.shells.map(m => state(m));
         for (const [step, line] of rows.entries()) {
             const row = line.split(",").map(Number);
             assert.equal(row.length, 56);
             assert.equal(row[0], step);
-            assert.equal(group.step(dt, options, [false, false, false]), row[1]);
+            const before = snapshot();
+            const hits = group.contacts(dt, options, flags);
+            assert.deepEqual(snapshot(), before);
+            const impulses = group.shells.map(() => [0, 0, 0]);
+            for (const { meshes: [a, b], faces, pointA, pointB, force } of hits) {
+                assert.ok(a >= 0 && a < b && b < group.shells.length);
+                assert.deepEqual(faces, [0, 0]);
+                assert.ok(order[a] === 0 || order[b] === 0);
+                const tip = order[a] + order[b];
+                if (filtered) assert.equal(tip, 2);
+                if (step === 0) {
+                    const [x, y] = panels[tip][0];
+                    for (const [slot, [px, py, pz]] of [[a, pointA], [b, pointB]]) {
+                        const z = order[slot] === 0 ? d : 0;
+                        assert.ok(Math.hypot(px - x, py - y, pz - z) < 1e-12);
+                    }
+                }
+                force.forEach((value, j) => {
+                    impulses[a][j] -= dt * value;
+                    impulses[b][j] += dt * value;
+                });
+            }
+            assert.equal(hits.length, row[1]);
+            assert.equal(group.step(dt, options, flags), hits.length);
             const change = [0, 0, 0];
             for (const [i, mesh] of group.shells.entries()) {
                 const panel = order[i];
                 const { nodes, time } = state(mesh);
                 assert.equal(time, (step + 1) * dt);
+                const previous = momentum(before[i].nodes);
                 momentum(nodes).forEach((p, j) => {
+                    assert.ok(Math.abs(p - previous[j] - impulses[i][j]) < 1e-12,
+                        `step ${step}, panel ${panel}, axis ${j}`);
                     const delta = p - initial[i][j];
                     change[j] += delta;
                     if (step === 0) assert.ok(Math.abs(delta - dt * forces[panel][j]) < 1e-12);
@@ -135,9 +163,17 @@ for (const [enabled, blocked] of [[false, false], [true, false], [true, true]]) 
         group.shells[0].setCollisionFilter(15, 0x7fff);
         assert.deepEqual(group.shells[0].selfContacts(dt, options), []);
     }
-    if (enabled && !blocked) assert.equal(expected.stepWithSelfContact(dt, options), 1);
+    const before = state(group.shells[0], 6);
+    const hits = group.contacts(dt, [options], [enabled]);
+    assert.deepEqual(state(group.shells[0], 6), before);
+    if (enabled && !blocked) {
+        assert.deepEqual(hits[0].faces, [0, 1]);
+        assert.deepEqual(hits, [{ meshes: [0, 0], ...expected.selfContacts(dt, options)[0] }]);
+        assert.equal(expected.stepWithSelfContact(dt, options), 1);
+    }
     else expected.step(dt);
-    assert.equal(group.step(dt, [options], [enabled]), Number(enabled && !blocked));
+    assert.equal(hits.length, Number(enabled && !blocked));
+    assert.equal(group.step(dt, [options], [enabled]), hits.length);
     assert.deepEqual(state(group.shells[0], 6), state(expected, 6));
 }
 
@@ -150,6 +186,7 @@ await assert.rejects(createShellGroup(module, 1, [[0, Infinity, 0]]), RangeError
     const group = await createShellGroup(module, 256);
     const options = Array(256).fill(material);
     options[0] = { ...material, smc };
+    assert.deepEqual(group.contacts(dt, options, Array(256).fill(false)), []);
     assert.equal(group.step(dt, options, Array(256).fill(false)), 0);
     assert.ok(group.shells.every(m => m.time === dt));
 }
@@ -160,16 +197,20 @@ await assert.rejects(createShellGroup(module, 1, [[0, Infinity, 0]]), RangeError
     const snapshot = () => group.shells.map(m => state(m));
     const before = snapshot();
     for (const bad of [undefined, [], flags.slice(1), [1, false, false], [false, , true]]) {
+        assert.throws(() => group.contacts(dt, options, bad), RangeError);
         assert.throws(() => group.step(dt, options, bad), RangeError);
     }
     for (const bad of [[], options.slice(0, 2), [...options, moving],
         [options[0], { ...material, smc }, moving], [options[0], material, { ...moving, friction: -1 }]]) {
+        assert.throws(() => group.contacts(dt, bad, flags), RangeError);
         assert.throws(() => group.step(dt, bad, flags), RangeError);
     }
+    assert.throws(() => group.contacts(0, options, flags), RangeError);
     assert.throws(() => group.step(0, options, flags), RangeError);
     assert.deepEqual(snapshot(), before);
     group.shells[2].step(dt);
     const advanced = snapshot();
+    assert.throws(() => group.contacts(dt, options, flags), RangeError);
     assert.throws(() => group.step(dt, options, flags), RangeError);
     assert.deepEqual(snapshot(), advanced);
 }
@@ -182,4 +223,28 @@ await assert.rejects(createShellGroup(module, 1, [[0, Infinity, 0]]), RangeError
     const before = snapshot();
     assert.throws(() => group.step(dt, options, [true, true, true]), RangeError);
     assert.deepEqual(snapshot(), before);
+}
+
+{
+    const csv = await readFile(new URL("shell-group-forces.csv", import.meta.url), "utf8");
+    const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 126);
+    const { group, options } = await scene();
+    const flags = [false, false, false];
+    let cursor = 0;
+    for (let step = 0; step < 256; step++) {
+        for (const hit of group.contacts(dt, options, flags)) {
+            const row = rows[cursor++];
+            assert.equal(row.length, 12);
+            assert.deepEqual([step, ...hit.meshes], row.slice(0, 3));
+            const values = [...hit.pointA, ...hit.pointB, ...hit.force];
+            values.forEach((value, i) => {
+                const tolerance = i < 6 ? 5e-8 : 2e-6;
+                assert.ok(Math.abs(value - row[i + 3]) <= tolerance,
+                    `step ${step}, ${value} vs ${row[i + 3]}`);
+            });
+        }
+        group.step(dt, options, flags);
+    }
+    assert.equal(cursor, rows.length);
 }

@@ -2301,12 +2301,14 @@ function evaluateShellContacts(operation, dt, options) {
     return count;
 }
 
-function shellContactRecords(wasm, count) {
+function shellContactRecords(wasm, count, grouped = false) {
     if (!count) return [];
-    const data = geometryResult(wasm, count * 11);
+    const stride = grouped ? 13 : 11;
+    const data = geometryResult(wasm, count * stride);
     return Array.from({ length: count }, (_, i) => {
-        const j = i * 11;
+        const j = i * stride + (grouped ? 2 : 0);
         return {
+            ...(grouped ? { meshes: [data[j - 2], data[j - 1]] } : {}),
             faces: [data[j], data[j + 1]],
             pointA: Array.from(data.subarray(j + 2, j + 5)),
             pointB: Array.from(data.subarray(j + 5, j + 8)),
@@ -2338,25 +2340,33 @@ export async function createShellGroup(source, count, gravities) {
         const slot = shellSlot(wasm, () => check(wasm.shell_group_swap(i)));
         return shellApi(slot, gravities === undefined ? [0, 0, 0] : gravities[i]);
     });
+    function evaluate(operation, dt, options, selfContact) {
+        check(typeof operation === "function");
+        check(Number.isFinite(dt) && dt > 0 && Array.isArray(options) && options.length === count);
+        check(Array.isArray(selfContact) && selfContact.length === count);
+        const records = new Float64Array(count * 12);
+        let law;
+        for (let i = 0; i < count; i++) {
+            const flag = selfContact[i];
+            check(typeof flag === "boolean");
+            const settings = shellSurface(options[i], i !== 0);
+            if (i === 0) law = settings.law;
+            records.set(settings.surface, 12 * i);
+            records[12 * i + 11] = Number(flag);
+        }
+        writeVectors(wasm, wasm.mesh_values, records);
+        const hits = operation(dt, ...law);
+        check(hits >= 0);
+        return hits;
+    }
     return {
         shells: Object.freeze(shells),
+        contacts(dt, options, selfContact) {
+            const report = wasm.shell_group_evaluate?.bind(null, true);
+            return shellContactRecords(wasm, evaluate(report, dt, options, selfContact), true);
+        },
         step(dt, options, selfContact) {
-            check(Number.isFinite(dt) && dt > 0 && Array.isArray(options) && options.length === count);
-            check(Array.isArray(selfContact) && selfContact.length === count);
-            const records = new Float64Array(count * 12);
-            let law;
-            for (let i = 0; i < count; i++) {
-                const flag = selfContact[i];
-                check(typeof flag === "boolean");
-                const settings = shellSurface(options[i], i !== 0);
-                if (i === 0) law = settings.law;
-                records.set(settings.surface, 12 * i);
-                records[12 * i + 11] = Number(flag);
-            }
-            writeVectors(wasm, wasm.mesh_values, records);
-            const hits = wasm.shell_group_step(dt, ...law);
-            check(hits >= 0);
-            return hits;
+            return evaluate(wasm.shell_group_step, dt, options, selfContact);
         },
     };
 }
