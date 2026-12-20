@@ -1089,9 +1089,8 @@ two capsules exceed their combined reporting margin. The 256 calls
 include 84 empty passes and 222 contacts, 20 with positive gaps. Native
 Rust and Wasm match C++ contact order, witnesses, normals and gaps within
 1e−14. Both targets also produced byte-identical checkpoints for all 400
-calls across the two fixtures. These tests prescribe the motion. Free
-motion with simultaneous mesh and primitive contacts remains unverified
-for these pairs.
+calls across the two fixtures. These tests prescribe the motion. The
+[stack drops](#rounded-stacks-on-a-four-face-floor) exercise the same pairs in free motion.
 
 ```sh
 bash src/tests/rust/mesh-direct-rounded.sh build out/direct-rounded
@@ -1101,6 +1100,42 @@ cmp rust/tests/mesh-direct-special.csv out/direct-special/special.csv
 cargo test --locked --test mesh_direct_rounded
 node rust/tests/mesh_direct_rounded.mjs dist-runtime/chrono_rs.wasm
 ```
+
+### Rounded stacks on a four-face floor
+
+Two moving bodies start in contact with each other above a fixed triangle
+fan. The lower sphere or capsule also touches the floor. Both interfaces
+start with 1/1024 m of overlap. The lower body moves sideways at 0.125 m/s
+and down at 0.375 m/s. The upper body falls at 0.75 m/s. Each weighs 2 kg.
+The seven pairs above run in both insertion orders, with friction 0 and
+0.5, for 128 steps of 1/256 s under gravity. There are no envelopes.
+
+Native Rust and Wasm match the C++ positions, velocities, spins, contact
+impulses and ordered witnesses exactly across 3,584 steps and 12,333
+contacts. The normalized quaternion error is below 1e−15. Both interfaces
+report contacts on 2,170 steps and transfer vertical impulses above
+1e−9 N·s on 1,969 steps. The 127,388 BB iterations include one iteration
+on each of 428 empty steps. All three implementations reach the 300
+iteration limit on the same 55 steps. Matching the limit does not
+establish convergence.
+
+The compact CSV used by the native and Wasm suites records each step as
+the iteration count followed by the ordered lower body IDs (0 for floor,
+1 for the lower mover). It also stores the final state of both movers.
+Both tests check checkpoint replay. For a full comparison, generate
+the three traces and rebuild the compact reference in a scratch directory.
+
+```sh
+out="$PWD/out/rounded-drop"
+bash src/tests/rust/mesh-rounded-drop.sh build "$out"
+CHRONO_ROUNDED_TRACE="$out/native.csv" cargo test --locked --test mesh_rounded_drop
+CHRONO_ROUNDED_TRACE="$out/wasm.csv" node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
+python3 src/tests/rust/mesh-rounded-drop.py "$out" --fixture "$out/summary.csv"
+cmp rust/tests/mesh-rounded-drop.csv "$out/summary.csv"
+```
+
+These runs cover sliding friction. They do not exercise rolling resistance,
+cohesion, joints or a moving floor.
 
 ### Connected triangles against boxes
 
