@@ -2947,6 +2947,43 @@ sides. Only triangle mesh bodies interact with the shell in this system.
 Rigid-only interactions still run in the world and are excluded from the
 returned count. Use `system.step(dt, options, true)` for self-contact.
 
+#### Rigid spheres and triangle meshes in the same step
+
+Use `shell.step_with_rigid_bodies(&mut world, dt, settings, false)` for
+one shell or `Mesh::step_group_with_rigid_bodies` for a group. Both paths
+include spheres and triangle meshes. A group also resolves shell pairs
+and optional self-contact on each shell. All contact loads use the same
+starting state and each clock advances once.
+
+The JavaScript example reuses `panel`, `vertices`, `inertia`, `d`, `dt` and
+`options` from the rigid triangle example. Use a group of one for one shell.
+
+```js
+import { createShellRigidGroup } from "./chrono.mjs";
+
+const mixed = await createShellRigidGroup(module, 1);
+panel(mixed.shells[0], [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]);
+mixed.world.setSmc(options.smc);
+for (const shape of [
+    { position: [-0.5, -0.375, 0.25 + d], mesh: { vertices, triangles: [[0, 1, 2]], sweepRadius: d } },
+    { position: [0.375, -0.25, 0.25], radius: 0.25 },
+]) {
+    const body = mixed.world.addBody({ mass: 1, inertia: [inertia, inertia, inertia], ...shape });
+    mixed.world.setVelocity(body, [0.25, 0, -0.125]);
+    mixed.world.setMaterial(body, { friction: options.friction });
+    mixed.world.setSmcMaterial(body, options.coefficients);
+}
+const triangles = mixed.rigidMeshContacts(0, dt, options);
+const spheres = mixed.sphereContacts(0, dt, options);
+const totalHits = mixed.step(dt, [options], [false]);
+```
+
+Each rigid query takes a shell index and its full material including the
+SMC law. For the group step and `mixed.contacts`, specify the law only on
+the first material. The latter query reports shell pairs and enabled
+self-contact. The step counts all contacts involving a shell. Other shapes
+still participate in rigid-only collisions.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
