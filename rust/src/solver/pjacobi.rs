@@ -108,7 +108,12 @@ impl PJacobi {
         )?;
         // Chrono averages the three Schur entries including compliance before
         // the first sweep. An individual tangent may have zero inverse mass.
-        for (group, block) in rows[joint_rows..].chunks_exact_mut(3).enumerate() {
+        for (group, block) in rows[joint_rows..]
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             let start = joint_rows + 3 * group;
             for (i, row) in constraints[start..start + 3].iter().enumerate() {
                 let valid_lower = if i == 0 {
@@ -151,10 +156,9 @@ impl PJacobi {
                     trial
                 };
             }
-            for (group, &mu) in friction.iter().enumerate() {
-                let start = joint_rows + 3 * group;
-                let triple = deltas[start..].first_chunk_mut().unwrap();
-                super::cone::slide(triple, mu, -constraints[start].lower)?;
+            let triples = deltas[joint_rows..].as_chunks_mut::<3>().0;
+            for (group, (triple, &mu)) in triples.iter_mut().zip(friction).enumerate() {
+                super::cone::slide(triple, mu, -constraints[joint_rows + 3 * group].lower)?;
             }
             for ((row, (_, lambda)), &projected) in constraints.iter().zip(&mut rows).zip(&deltas) {
                 let next = finite(self.sharpness * projected + (1. - self.sharpness) * *lambda)?;
