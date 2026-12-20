@@ -4,6 +4,7 @@ use crate::{
     fea::{
         ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace,
         NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact, TriangleContact,
+        TriangleImpact,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -484,6 +485,7 @@ enum ContactKind {
     Surface,
     Triangle,
     MeshContact,
+    MeshImpact,
     Face,
     FaceImpact,
     Edge,
@@ -536,6 +538,7 @@ macro_rules! projection_export {
 // (node, vertex A xyz, vertex B xyz, vertex C xyz, radius, friction).
 // Face records replace the three xyz positions with three mesh node IDs.
 // Face impacts append (restitution, bounce threshold) to face records.
+// Mesh impacts append the same pair to mesh_bullet_surface_contacts records.
 // Edge records are (first A, first B, second A, second B, radius, friction).
 // Mixed input counts face impacts and edge pairs separately, in that order.
 // Mixed impacts also append (restitution, bounce threshold) to each edge.
@@ -545,6 +548,7 @@ projection_export!(mesh_step_projected_contacts, Plane);
 projection_export!(mesh_step_projected_surfaces, Surface);
 projection_export!(mesh_step_projected_triangles, Triangle);
 projection_export!(mesh_step_projected_mesh_contacts, MeshContact);
+projection_export!(mesh_step_projected_mesh_impacts, MeshImpact);
 projection_export!(mesh_step_projected_faces, Face);
 projection_export!(mesh_step_projected_face_impacts, FaceImpact);
 projection_export!(mesh_step_projected_edges, Edge);
@@ -552,8 +556,8 @@ projection_export!(mesh_step_projected_mixed, Mixed, edge_count);
 projection_export!(mesh_step_projected_mixed_impacts, MixedImpacts, edge_count);
 projection_export!(mesh_step_projected_swept_mixed, SweptMixed, edge_count);
 
-fn triangle_contact(record: &[f64]) -> Option<TriangleContact> {
-    Some(TriangleContact {
+fn triangle_impact(record: &[f64]) -> Option<TriangleImpact> {
+    let contact = TriangleContact {
         first: [index(record[0])?, index(record[1])?, index(record[2])?],
         second: [index(record[3])?, index(record[4])?, index(record[5])?],
         point_a: Vec3::new(record[6], record[7], record[8]),
@@ -561,7 +565,16 @@ fn triangle_contact(record: &[f64]) -> Option<TriangleContact> {
         normal: Vec3::new(record[12], record[13], record[14]),
         distance: record[15],
         friction: record[16],
-    })
+    };
+    match &record[TRIANGLE_CONTACT_WIDTH..] {
+        [] => Some(TriangleImpact::from(contact)),
+        &[restitution, bounce_threshold] => Some(TriangleImpact {
+            contact,
+            restitution,
+            bounce_threshold,
+        }),
+        _ => None,
+    }
 }
 
 fn edge_contact(record: &[f64]) -> Option<SweptEdgeContact> {
@@ -676,6 +689,7 @@ fn project(
             ContactKind::Surface => 11,
             ContactKind::Triangle => 12,
             ContactKind::MeshContact => TRIANGLE_CONTACT_WIDTH,
+            ContactKind::MeshImpact => TRIANGLE_CONTACT_WIDTH + 2,
         };
         let input_len = 2 * link_count + width * contact_count + edge_width * extra_edges;
         let extra = (3 * count).saturating_sub(input_len);
@@ -721,16 +735,16 @@ fn project(
                     mesh.step_projected_swept_mixed(dt, method, &links, &faces, &edges, settings)
                 })
             }
-            ContactKind::MeshContact => {
+            ContactKind::MeshContact | ContactKind::MeshImpact => {
                 let Some(contacts) = records
                     .chunks_exact(width)
-                    .map(triangle_contact)
+                    .map(triangle_impact)
                     .collect::<Option<Vec<_>>>()
                 else {
                     return -1;
                 };
                 MESH.with_borrow_mut(|mesh| {
-                    mesh.step_projected_mesh_contacts(dt, method, &links, &contacts, settings)
+                    mesh.step_projected_mesh_impacts(dt, method, &links, &contacts, settings)
                 })
             }
             ContactKind::Triangle => {

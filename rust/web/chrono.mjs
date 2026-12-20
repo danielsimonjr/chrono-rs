@@ -1469,7 +1469,7 @@ function meshApi(wasm, gravity) {
         const edgeImpacts = swept || (withEdges && edges.some(hasBounce));
         const edgeStride = swept ? 9 : edgeImpacts ? 8 : 6;
         const mixed = kind === "mixed" || edgeImpacts;
-        const extended = mixed || (kind === "planes" || kind === "faces") && contacts.some(p =>
+        const extended = mixed || ["planes", "faces", "meshContacts"].includes(kind) && contacts.some(p =>
             hasBounce(p) || (kind === "planes" && p?.velocity !== undefined));
         let operation = wasm.mesh_step_projected, stride = 0;
         if (mixed) {
@@ -1485,8 +1485,8 @@ function meshApi(wasm, gravity) {
             operation = wasm.mesh_step_projected_triangles;
             stride = 12;
         } else if (kind === "meshContacts") {
-            operation = wasm.mesh_step_projected_mesh_contacts;
-            stride = meshContactWidth;
+            operation = extended ? wasm.mesh_step_projected_mesh_impacts : wasm.mesh_step_projected_mesh_contacts;
+            stride = extended ? meshContactWidth + 2 : meshContactWidth;
         } else if (kind === "planes") {
             operation = extended ? wasm.mesh_step_projected_surfaces : wasm.mesh_step_projected_contacts;
             stride = extended ? 11 : 6;
@@ -1500,13 +1500,15 @@ function meshApi(wasm, gravity) {
             check(Object.prototype.toString.call(contact) === "[object Object]");
             const start = 2 * linkCount + stride * i;
             if (kind === "meshContacts") {
-                const { first, second, pointA, pointB, normal, distance, friction, ...extra } = contact;
+                const { first, second, pointA, pointB, normal, distance, friction,
+                    restitution, bounceThreshold, ...extra } = contact;
                 check(Object.keys(extra).length === 0 && Number.isFinite(distance));
                 check(Number.isFinite(friction) && friction >= 0);
                 const a = faceIds(first), b = faceIds(second);
                 check(!a.some(id => b.includes(id)));
                 records.set([...a, ...b, ...vector(pointA), ...vector(pointB), ...vector(normal),
                     distance, friction], start);
+                if (extended) writeBounce(records, start + meshContactWidth, restitution, bounceThreshold);
                 continue;
             }
             const { node, friction, ...geometry } = contact;

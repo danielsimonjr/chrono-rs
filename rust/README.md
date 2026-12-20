@@ -2269,7 +2269,22 @@ points (`pointA`, `pointB`), a unit `normal` directed from first to second,
 signed `distance` and `friction`. The solver projects each point onto its
 own triangle and distributes the impulse using all six barycentric weights.
 Link reactions come first, followed by the force on each second triangle.
-Restitution is zero.
+Restitution defaults to zero. To enable rebound, set the coefficient
+and minimum rebound speed on each contact before stepping.
+
+```js
+const impacts = mesh.bulletSurfaceContacts(upper, lower, [1 / 16, 1 / 16], 0.5)
+    .map(hit => ({ ...hit, restitution: 0.75, bounceThreshold: 1 / 128 }));
+mesh.stepProjectedMeshContacts(1 / 128, [], impacts);
+```
+
+In Rust, wrap each record in `fea::TriangleImpact` and call
+`Mesh::step_projected_mesh_impacts`. Converting with
+`TriangleImpact::from(contact)` sets restitution to zero and
+`bounce_threshold` to 0.1 m/s. The coefficient must be in [0, 1].
+The rebound speed must exceed the nonnegative threshold and cover
+more than the signed gap over one time step. Otherwise the solver
+uses the usual gap stabilization.
 
 To detect approaching surfaces before they touch, pass two nonnegative
 envelopes in metres after friction. Omitted envelopes default to zero.

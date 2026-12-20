@@ -9,6 +9,7 @@ mod projection;
 pub use projection::{
     ContactSettings, EdgeContact, EdgePair, FaceContact, MixedContacts, NodeFace, NodePlane,
     NodeTriangle, PlaneContact, Projection, SweptEdgeContact, SweptMixedContacts, TriangleContact,
+    TriangleImpact,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
