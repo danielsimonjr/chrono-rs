@@ -35,6 +35,12 @@ fn scene(order: &str, direct: bool, probes: [Probe; 2], labels: [char; 2]) -> Sy
     floor.mask = 0x7fff;
 
     for kind in order.chars() {
+        if kind == '-' {
+            let mut anchor = Body::new(1., Vec3::ZERO).unwrap();
+            anchor.fixed = true;
+            world.add_body(anchor);
+            continue;
+        }
         if kind == 'm' {
             world.add_body(floor.clone());
             continue;
@@ -76,6 +82,14 @@ fn place(world: &mut System, id: usize, x: f64, y: f64, half_height: f64, rotati
 // Same-shape fixtures add a rotation flag after the insertion order. The
 // filtered fixture omits the second Y coordinate and keeps it at 0.5.
 pub fn replay(csv: &str, passes: usize, probes: [Probe; 2]) -> usize {
+    let rows = replay_layout(csv, passes, probes, false);
+    if csv.lines().next().unwrap().contains(",pair,") {
+        assert_eq!(replay_layout(csv, passes, probes, true), rows);
+    }
+    rows
+}
+
+fn replay_layout(csv: &str, passes: usize, probes: [Probe; 2], anchors: bool) -> usize {
     let mut lines = csv.lines();
     let direct = lines.next().unwrap().contains(",pair,");
     let same = probes[0] == probes[1];
@@ -90,6 +104,10 @@ pub fn replay(csv: &str, passes: usize, probes: [Probe; 2]) -> usize {
         let order = sequence[0][0];
         let rotated = same && sequence[0][1] == "1";
         assert!(orders.insert((order, rotated)));
+        // Match the four fixed bodies inserted by mesh-mixed-direct.sh.
+        // The character offsets in this layout are the public body IDs.
+        let layout = anchors.then(|| order.replace("", "-"));
+        let order = layout.as_deref().unwrap_or(order);
         let floor = order.find('m').unwrap();
         let [first, second] = labels.map(|k| order.find(k).unwrap());
         let rotation = if rotated {

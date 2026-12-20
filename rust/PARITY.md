@@ -1548,7 +1548,13 @@ a reader that supports these two-body tree records.
 Adding fixed bodies without shapes before, between and after the three
 colliders leaves all 3,204 C++ reference rows byte-identical. Run
 `bash src/tests/rust/mesh-mixed-direct.sh BUILD OUT` to compare the four
-traces with and without these anchors. The independent Rust and Wasm
+traces with and without these anchors. Native Rust and Wasm replay both
+layouts in `mesh_mixed_direct.rs` and `mesh_mixed_repeat.mjs`. For each
+layout they match 3,204 ordered contacts over 360 prescribed passes.
+The tests check body IDs, gap, both witnesses and normal, restoring
+checkpoints between passes. They do not compare free trajectories.
+
+The independent Rust and Wasm
 tests in `sparse_collision.rs` and `sparse_collision.mjs` compare each
 runtime with its own dense control during insertion, filter changes and
 checkpoint replay. Sparse trees use the `MT04` checkpoint record. Leaves
