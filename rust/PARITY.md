@@ -2581,7 +2581,27 @@ The C++ generator checks all four nodal impulses. Rust and Wasm replay
 both traces with explicit pairs and automatic selection. Analytical
 checks cover shared edge and vertex ownership, face order and duplicate
 rejection. The selection policy follows the connected Rust sphere query.
-Independent C++ trajectories across deforming seams remain open.
+
+### Crossing a deforming seam
+
+Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build
+at `5efde9d`. Compare `OUT/cpp.csv` with `rust/tests/fea-seam.csv`.
+Five vertical bars support the tip and the four corners of two triangles
+sharing an edge. The 1/8 m tip starts 1/32 m to the left of the seam.
+Its load changes from (4, 0, −8) N to (0, 0, 8) N after step 64.
+
+Each trace spans 96 steps of 1/128 s. Each row contains friction, step,
+time, five XYZ position and velocity pairs, a face mask (1 for left,
+2 for right, 3 for both), and each face's XYZ force on the tip in
+left-to-right order. The C++ callback tests the two face interiors.
+Rust and Wasm select contacts from the connected surface.
+
+With zero friction, both interiors support the tip at step 23 as the
+seam bends under load. The two distinct contact points must survive
+shared-edge filtering. At friction 0.125 the last left contact occurs
+at step 25 and the first right contact at step 29. This comparison
+covers interior transitions. The C++ callback does not generate
+independent radial edge or vertex contacts.
 
 ### Sequential projected SOR in a spinning mesh stack
 
