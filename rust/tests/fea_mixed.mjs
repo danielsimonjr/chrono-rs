@@ -24,7 +24,7 @@ async function truss() {
 const nodes = mesh => initial.map((_, i) => mesh.node(i));
 const snapshot = mesh => [mesh.time, ...nodes(mesh), ...initial.map((_, i) => mesh.bar(i))];
 
-async function replay(file, select, edgeSettings) {
+async function replay(file, select, { edgeSettings, impact = {} } = {}) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
@@ -51,7 +51,8 @@ async function replay(file, select, edgeSettings) {
                     : mesh.mixedContacts(...inputs, radius, friction);
                 assert.deepEqual(active, expected, label);
             }
-            const reactions = mesh.stepProjectedMixed(dt, [], active.faces, active.edges, options);
+            const pairs = active.edges.map(edge => ({ ...edge, ...impact }));
+            const reactions = mesh.stepProjectedMixed(dt, [], active.faces, pairs, options);
             assert.equal(mesh.time, time);
             assert.equal(reactions.length, active.faces.length + active.edges.length);
             const tip = active.faces.length ? reactions[0] : [0, 0, 0];
@@ -71,9 +72,14 @@ async function replay(file, select, edgeSettings) {
     }
 }
 
-await replay("fea-mixed.csv", false);
-await replay("fea-mixed.csv", true);
-await replay("fea-materials.csv", true, mu => ({ radius: radius + 1 / 1024, friction: 0.5 - mu }));
+const impact = { restitution: 0.5, bounceThreshold: 1 / 256 };
+for (const select of [false, true]) {
+    await replay("fea-mixed.csv", select);
+    await replay("fea-mixed-rebound.csv", select, { impact });
+}
+await replay("fea-materials.csv", true, {
+    edgeSettings: mu => ({ radius: radius + 1 / 1024, friction: 0.5 - mu }),
+});
 
 // A vertical segment ends just above the boundary of a horizontal face.
 // The same witness is found by both queries. Shifting it slightly into
@@ -130,6 +136,7 @@ for (const x of [0, -(2 ** -12), 2 ** -20]) {
 const bounce = { ...face, restitution: 0.5, bounceThreshold: 1 / 256, friction: 0.5 };
 for (const [links, faces, edges] of [
     [[], [], []], [[[0, 7]], [], []], [[], [bounce], []], [[], [], [{ ...edge, friction: 0.5 }]],
+    [[], [], [{ ...edge, ...impact }]],
 ]) {
     const mesh = await truss(), reference = await truss();
     for (let i = 0; i < 4; i++) {
@@ -139,6 +146,18 @@ for (const [links, faces, edges] of [
         assert.deepEqual(mesh.stepProjectedMixed(dt, links, faces, edges, options), expected);
         assert.deepEqual(snapshot(mesh), snapshot(reference));
     }
+}
+
+// In a single sweep the resting face is visited before the approaching
+// lower edge. Only the edge has restitution, with a predicted rebound of dt.
+for (const [bounceThreshold, rebound] of [[dt / 2, dt], [dt, 0]]) {
+    const moving = await truss();
+    moving.setLoad(0, [0, 0, 0]);
+    for (const i of edge.second) moving.setLoad(i, [0, 0, 4]);
+    const pair = { ...edge, restitution: 0.5, bounceThreshold };
+    const [resting, hit] = moving.stepProjectedMixed(dt, [], [face], [pair], { maxIterations: 1 });
+    assert.equal(Math.hypot(...resting), 0);
+    assert.ok(Math.abs(hit[2] * dt * (17 / 32) - (2 * dt + rebound)) < 1e-13);
 }
 
 // Pin endpoint 4 at its initial location. Even a bad final edge must leave
@@ -181,6 +200,8 @@ for (const args of [
     [[[4, 4]], [face], [edge]], [links, [{ ...face, bounceThreshold: -1 }], [edge]],
     [links, [{ ...face, node: 7 }], [edge]], [links, [face], [{ ...edge, first: [0, 5] }]],
     [links, [face], [edge, { ...edge, first: [7, 8], second: [9, 10] }]],
+    [links, [face], [{ ...edge, restitution: 1.1 }]], [links, [face], [{ ...edge, restitution: NaN }]],
+    [links, [face], [{ ...edge, bounceThreshold: -1 }]], [links, [face], [{ ...edge, bounceThreshold: Infinity }]],
     [links, [face], [edge], { maxIterations: 0 }],
 ]) {
     assert.throws(() => mesh.stepProjectedMixed(dt, ...args), RangeError);

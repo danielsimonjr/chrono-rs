@@ -1,6 +1,6 @@
-//! Projected edge contact against src/tests/rust/fea-edge.sh.
+//! Projected edge contact against src/tests/rust/fea-edge.sh with and without --rebound.
 use chrono_rs::{
-    fea::{EdgePair, Error, ExplicitMethod, Mesh, Projection},
+    fea::{EdgeContact, EdgePair, Error, ExplicitMethod, Mesh, Projection},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -36,30 +36,54 @@ fn bars(points: [Vec3; 4], fixed: [bool; 4]) -> Mesh {
     mesh
 }
 
-fn step(mesh: &mut Mesh, edges: &[EdgePair]) -> Result<Vec<Vec3>, Error> {
-    let settings = Projection {
+fn settings() -> Projection {
+    Projection {
         stabilization: 0.75,
         max_recovery_speed: 1. / 256.,
         solver: ChronoPsor {
             max_iterations: 4,
             ..ChronoPsor::default()
         },
-    };
-    mesh.step_projected_edges(DT, ExplicitMethod::SemiImplicit, &[], edges, settings)
+    }
+}
+
+fn step(mesh: &mut Mesh, edges: &[EdgePair]) -> Result<Vec<Vec3>, Error> {
+    mesh.step_projected_edges(DT, ExplicitMethod::SemiImplicit, &[], edges, settings())
+}
+
+fn impact(mesh: &mut Mesh, edges: &[EdgeContact]) -> Result<Vec<Vec3>, Error> {
+    mesh.step_projected_edge_impacts(DT, ExplicitMethod::SemiImplicit, &[], edges, settings())
+}
+
+enum Replay {
+    Explicit,
+    Selected,
+    Rebound,
 }
 
 #[test]
 fn crossing_segments_match_chrono_forces_and_nodal_impulses() {
-    replay_chrono(false);
+    replay_chrono(Replay::Explicit);
 }
 
 #[test]
 fn automatic_edge_contacts_match_chrono_activation_and_trajectory() {
-    replay_chrono(true);
+    replay_chrono(Replay::Selected);
 }
 
-fn replay_chrono(select: bool) {
-    let mut rows = include_str!("fea-edge.csv").lines();
+#[test]
+fn selected_impacts_match_chrono_rebound_and_release() {
+    replay_chrono(Replay::Rebound);
+}
+
+fn replay_chrono(mode: Replay) {
+    let rebound = matches!(mode, Replay::Rebound);
+    let csv = if rebound {
+        include_str!("fea-edge-rebound.csv")
+    } else {
+        include_str!("fea-edge.csv")
+    };
+    let mut rows = csv.lines();
     for mu in [0., 0.5] {
         let mut mesh = bars(CROSSED, [false; 4]);
         mesh.set_load(0, Vec3::new(1., 0., -8.)).unwrap();
@@ -87,16 +111,33 @@ fn replay_chrono(select: bool) {
             let gap = (a - c).dot(normal) - RADIUS;
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let touching = index <= 33;
+            let touching = if rebound {
+                matches!(index, 1 | 34) || (index <= 33 && index % 3 == 0)
+            } else {
+                index <= 33
+            };
             assert_eq!(row[27], f64::from(touching));
-            let pairs = if select {
+            let pairs = if matches!(mode, Replay::Explicit) {
+                vec![pair(mu)]
+            } else {
                 let hits = mesh.edge_contacts(&[[0, 1], [2, 3]], RADIUS, mu).unwrap();
                 assert_eq!(hits.as_slice(), touching.then_some(pair(mu)).as_slice());
                 hits
-            } else {
-                vec![pair(mu)]
             };
-            let forces = step(&mut mesh, &pairs).unwrap();
+            let forces = if rebound {
+                let impacts: Vec<_> = pairs
+                    .iter()
+                    .map(|&pair| EdgeContact {
+                        pair,
+                        restitution: 0.5,
+                        bounce_threshold: 1. / 256.,
+                    })
+                    .collect();
+                impact(&mut mesh, &impacts)
+            } else {
+                step(&mut mesh, &pairs)
+            }
+            .unwrap();
             assert_eq!(forces.len(), pairs.len());
             assert_eq!(mesh.time(), row[2]);
             let force = forces.first().copied().unwrap_or(Vec3::ZERO);
@@ -111,7 +152,8 @@ fn replay_chrono(select: bool) {
                 }
             };
             compare(28, force, 1e-12);
-            assert_eq!(force != Vec3::ZERO, index <= 32);
+            let release = if rebound { 34 } else { 33 };
+            assert_eq!(force != Vec3::ZERO, touching && index < release);
             if touching {
                 assert!(gap <= 1e-14);
                 let load = force.dot(normal);
@@ -136,6 +178,84 @@ fn replay_chrono(select: bool) {
         }
     }
     assert!(rows.next().is_none());
+}
+
+#[test]
+fn rebound_uses_the_predicted_relative_speed_and_a_strict_threshold() {
+    let mut mesh = bars(CROSSED, [false; 4]);
+    for id in [2, 3] {
+        mesh.set_load(id, Vec3::Z * 2.).unwrap();
+    }
+    // The lower edge rises at DT after prediction. The upper edge starts
+    // at rest. At restitution 1/2 the candidate rebound speed is DT/2.
+    let threshold = DT / 2.;
+    for (bounce_threshold, target) in [(threshold, 0.), (threshold.next_down(), threshold)] {
+        let mut trial = mesh.clone();
+        let surface = EdgeContact {
+            pair: pair(0.),
+            restitution: 0.5,
+            bounce_threshold,
+        };
+        let force = impact(&mut trial, &[surface]).unwrap()[0];
+        let speed = |id| trial.node(id).unwrap().velocity.z;
+        let relative = 0.625 * (speed(0) - speed(3)) + 0.375 * (speed(1) - speed(2));
+        assert!((relative - target).abs() < 1e-14);
+        let inverse_mass = 0.625 * 0.625 + 0.375 * 0.375;
+        assert!((force * (DT * inverse_mass) - Vec3::Z * (DT + target)).norm() < 1e-14);
+    }
+    let mut converted = mesh.clone();
+    let forces = impact(&mut converted, &[pair(0.).into()]).unwrap();
+    assert_eq!(forces, step(&mut mesh, &[pair(0.)]).unwrap());
+    unchanged(&converted, &mesh);
+}
+
+#[test]
+fn collapse_of_the_predicted_edge_rejects_an_active_impact() {
+    let mut mesh = bars(CROSSED, [false; 4]);
+    // Move node 0 onto node 1 in the unconstrained prediction.
+    mesh.set_load(0, Vec3::X * (2. / (DT * DT))).unwrap();
+    let before = mesh.clone();
+    let mut free = mesh.clone();
+    free.step(DT).unwrap();
+    assert_eq!(
+        free.node(0).unwrap().position,
+        free.node(1).unwrap().position
+    );
+    let active = EdgeContact {
+        pair: pair(0.),
+        restitution: 1.,
+        bounce_threshold: 0.,
+    };
+    assert_eq!(impact(&mut mesh, &[active]), Err(Error::InvalidProjection));
+    unchanged(&mesh, &before);
+}
+
+#[test]
+fn invalid_impact_settings_reject_even_separated_pairs() {
+    let mut mesh = bars(CROSSED, [false; 4]);
+    mesh.set_load(0, -Vec3::Z * 8.).unwrap();
+    let before = mesh.clone();
+    let far: EdgeContact = EdgePair {
+        second: [6, 7],
+        ..pair(0.)
+    }
+    .into();
+    let mut reject = |bad| {
+        assert_eq!(
+            impact(&mut mesh, &[pair(0.).into(), bad]),
+            Err(Error::InvalidProjection)
+        );
+        unchanged(&mesh, &before);
+    };
+    for restitution in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+        reject(EdgeContact { restitution, ..far });
+    }
+    for bounce_threshold in [-1., f64::NAN, f64::INFINITY] {
+        reject(EdgeContact {
+            bounce_threshold,
+            ..far
+        });
+    }
 }
 
 // Independent minimization on the parameter square. Compare all four

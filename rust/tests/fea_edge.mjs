@@ -5,14 +5,11 @@ import { createMesh } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const csv = await readFile(new URL("fea-edge.csv", import.meta.url), "utf8");
-const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 const dt = 1 / 128, radius = 1 / 8;
 const initial = [[-3 / 8, 0, radius], [5 / 8, 0, radius], [0, -5 / 8, 0], [0, 3 / 8, 0]];
 const material = { area: 0.25, density: 16, young: 400, damping: 1 / 64 };
 const pair = { first: [0, 1], second: [2, 3], radius, friction: 0 };
 const options = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4 };
-assert.equal(rows.length, 128);
 
 async function truss(points, fixedLower = false) {
     const mesh = await createMesh(module);
@@ -38,7 +35,10 @@ function witnesses([a, b, c, d]) {
     return { distance, weights: [1 - s, s, t - 1, -t] };
 }
 
-async function replay(select) {
+async function replay(file, select, impact = {}) {
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 128);
     for (const [id, friction] of [0, 0.5].entries()) {
         const mesh = await truss(initial);
         const fixed = initial.map((_, i) => mesh.node(i + 4));
@@ -52,11 +52,12 @@ async function replay(select) {
             const before = nodes();
             const bars = initial.map((_, i) => mesh.bar(i));
             const { distance, weights } = witnesses(before.map(n => n.position));
-            const label = `${select ? "detected" : "explicit"} mu=${mu}, step ${step}`;
+            const label = `${file}, ${select ? "detected" : "explicit"} mu=${mu}, step ${step}`;
             assert.equal(Number(distance <= radius), data[24], label);
             const active = select ? mesh.edgeContacts([pair.first, pair.second], radius, friction) : edges;
             assert.deepEqual(active, select && !data[24] ? [] : edges, label);
-            const reactions = mesh.stepProjectedEdges(dt, [], active, options);
+            const pairs = active.map(edge => ({ ...edge, ...impact }));
+            const reactions = mesh.stepProjectedEdges(dt, [], pairs, options);
             assert.equal(mesh.time, time);
             assert.ok(Array.isArray(reactions) && reactions.length === active.length);
             const [force = [0, 0, 0]] = reactions;
@@ -82,8 +83,24 @@ async function replay(select) {
     }
 }
 
-await replay(false);
-await replay(true);
+for (const select of [false, true]) {
+    await replay("fea-edge.csv", select);
+    await replay("fea-edge-rebound.csv", select, { restitution: 0.5, bounceThreshold: 1 / 256 });
+}
+
+// The lower edge translates without tilting, so every point approaches
+// at 2 dt. With restitution 1/2, equality at dt must not rebound.
+for (const [threshold, rebound] of [[dt / 2, dt], [dt, 0], [2 * dt, 0], [undefined, 0]]) {
+    const mesh = await truss(initial);
+    for (const i of pair.second) mesh.setLoad(i, [0, 0, 4]);
+    const edge = { ...pair, restitution: 0.5 };
+    if (threshold !== undefined) edge.bounceThreshold = threshold;
+    const [force] = mesh.stepProjectedEdges(dt, [], [edge], options);
+    const vz = i => mesh.node(i).velocity[2];
+    const relative = (5 * vz(0) + 3 * vz(1) - 3 * vz(2) - 5 * vz(3)) / 8;
+    assert.ok(Math.abs(relative - rebound) < 1e-13);
+    assert.ok(Math.abs(dt * force[2] * (17 / 32) - (2 * dt + rebound)) < 1e-13);
+}
 
 // The fixed lower edge touches the upper edge one quarter of the way along.
 // Inverse effective mass is ((3/4)^2 + (1/4)^2) / 2 = 5/16. Reversing the
@@ -115,6 +132,8 @@ for (const invalid of [
     { first: [0] }, { second: [2, 3, 4] }, { first: [-1, 1] }, { second: [2, 11] },
     { first: [0, 1.5] }, { radius: 0 }, { radius: -1 }, { radius: Infinity },
     { friction: NaN }, { friction: -1 }, { unknown: true },
+    { restitution: -1 }, { restitution: 1.01 }, { restitution: Infinity },
+    { bounceThreshold: -1 }, { bounceThreshold: NaN }, { bounceThreshold: null },
     ...Object.keys(pair).map(key => ({ [key]: undefined })),
 ]) {
     assert.throws(() => mesh.stepProjectedEdges(dt, [], [pair, { ...pair, ...invalid }]), RangeError);

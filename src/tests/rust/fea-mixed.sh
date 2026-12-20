@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Usage: bash fea-mixed.sh BUILD OUT [--materials] (FEA-enabled shared Chrono_core)
+# Usage: bash fea-mixed.sh BUILD OUT [--materials|--rebound] (FEA-enabled shared Chrono_core)
 # OUT/cpp.csv, no header: mu, step, time, seven position/velocity
 # pairs in free node order, mask (node-face=1, edge-edge=2), world
 # force on node 0 from face 123, world force on edge 04 from edge 56.
 # --materials uses edge friction .5 - mu and increases the total edge radius by 1/1024.
+# --rebound gives only the edge contact restitution .5 at minimum bounce speed 1/256.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && $3 != --materials ]]; then
-    echo "Expected BUILD OUT [--materials]" >&2
+if (( $# > 3 )) || [[ $# == 3 && $3 != --materials && $3 != --rebound ]]; then
+    echo "Expected BUILD OUT [--materials|--rebound]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -23,6 +24,7 @@ cat > "$out/mixed.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 #include "chrono/collision/ChCollisionInfo.h"
 #include "chrono/fea/ChContactSurfaceSegmentSet.h"
@@ -101,11 +103,11 @@ struct Edges : ChSystem::CustomCollisionCallback {
 
     const double radius;
 
-    Edges(ChMesh* mesh, const Nodes& nodes, double mu, double radius)
+    Edges(ChMesh* mesh, const Nodes& nodes, double mu, double radius, bool rebound)
         : material(std::make_shared<ChContactMaterialNSC>()), skin(material, mesh),
           upper(nodes[0], nodes[4], &skin), lower(nodes[5], nodes[6], &skin), radius(radius) {
         material->SetFriction(mu);
-        material->SetRestitution(0.);
+        material->SetRestitution(rebound ? .5f : 0.f);
         bottom.SetContactable(&lower);
         top.SetContactable(&upper);
     }
@@ -169,8 +171,10 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu, bool materials) {
+void run(double mu, bool materials, bool rebound) {
     ChSystemNSC sys;
+    if (rebound)
+        sys.SetMinBounceSpeed(1./256.);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
     sys.SetGravitationalAcceleration(VNULL);
@@ -216,7 +220,7 @@ void run(double mu, bool materials) {
     auto face = std::make_shared<NodeFace>(mesh.get(), nodes, mu);
     const double edge_mu = materials ? .5 - mu : mu;
     const double edge_radius = 1./16. + (materials ? 1./2048. : 0.);
-    auto edges = std::make_shared<Edges>(mesh.get(), nodes, edge_mu, edge_radius);
+    auto edges = std::make_shared<Edges>(mesh.get(), nodes, edge_mu, edge_radius, rebound);
     sys.RegisterCustomCollisionCallback(face);
     sys.RegisterCustomCollisionCallback(edges);
 
@@ -259,10 +263,11 @@ void run(double mu, bool materials) {
         throw std::runtime_error("Unexpected friction or release");
 }
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
+    const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu, argc == 2);
+        run(mu, mode == "--materials", mode == "--rebound");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

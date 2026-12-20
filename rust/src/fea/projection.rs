@@ -100,20 +100,65 @@ impl From<NodeFace> for FaceContact {
     }
 }
 
+/// Two rounded structural edges with Newton restitution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeContact {
+    pub pair: EdgePair,
+    /// Restitution coefficient in [0, 1].
+    pub restitution: f64,
+    /// Minimum outgoing normal speed required to trigger bounce.
+    pub bounce_threshold: f64,
+}
+
+impl From<EdgePair> for EdgeContact {
+    fn from(pair: EdgePair) -> Self {
+        Self {
+            pair,
+            restitution: 0.,
+            bounce_threshold: 0.1,
+        }
+    }
+}
+
+fn impact(
+    pair: &impl Target,
+    mesh: &Mesh,
+    restitution: f64,
+    bounce_threshold: f64,
+) -> Result<Option<Hit>, Error> {
+    if !(0.0..=1.0).contains(&restitution) || !bounce_threshold.is_finite() || bounce_threshold < 0.
+    {
+        return Err(Error::InvalidProjection);
+    }
+    Ok(pair.contact(mesh)?.map(|mut hit| {
+        hit.restitution = restitution;
+        hit.bounce_threshold = bounce_threshold;
+        hit
+    }))
+}
+
 impl Target for FaceContact {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
-        if !(0.0..=1.0).contains(&self.restitution)
-            || !self.bounce_threshold.is_finite()
-            || self.bounce_threshold < 0.
-        {
-            return Err(Error::InvalidProjection);
-        }
-        Ok(self.pair.contact(mesh)?.map(|mut hit| {
-            hit.restitution = self.restitution;
-            hit.bounce_threshold = self.bounce_threshold;
-            hit
-        }))
+        impact(&self.pair, mesh, self.restitution, self.bounce_threshold)
     }
+}
+
+impl Target for EdgeContact {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        impact(&self.pair, mesh, self.restitution, self.bounce_threshold)
+    }
+}
+
+// ChContactSegmentXYZ::GetContactPointSpeed measures the original surface
+// point against the predicted line. Its parameter can lie beyond an endpoint.
+fn edge_speed(a: &super::Node, b: &super::Node, witness: Vec3) -> Result<Vec3, Error> {
+    let axis = b.position - a.position;
+    let length = super::chrono_length(axis);
+    if !length.is_finite() || length == 0. {
+        return Err(Error::InvalidProjection);
+    }
+    let t = (witness - a.position).dot(super::direction(axis, length)) / length;
+    Ok(a.velocity * (1. - t) + b.velocity * t)
 }
 
 fn face_weights([a, b, c]: [Vec3; 3], witness: Vec3) -> Result<[f64; 3], Error> {
@@ -191,6 +236,8 @@ impl EdgePair {
         // ChContactSegmentXYZ::ComputeUfromP projects the surface witness
         // back onto each segment. For interior pairs the normal is orthogonal
         // to both axes. Split the combined sweep equally as in the reference.
+        let shift = normal * (self.radius * 0.5);
+        let witnesses = [p - shift, q + shift];
         let (u, v) = if u > 0. && u < 1. && v > 0. && v < 1. {
             let parameter = |axis: Vec3, offset: Vec3, original: f64| {
                 let length = super::chrono_length(axis);
@@ -201,10 +248,9 @@ impl EdgePair {
                     original
                 }
             };
-            let shift = normal * (self.radius * 0.5);
             (
-                parameter(b - a, p - shift - a, u),
-                parameter(d - c, q + shift - c, v),
+                parameter(b - a, witnesses[0] - a, u),
+                parameter(d - c, witnesses[1] - c, v),
             )
         } else {
             (u, v)
@@ -223,7 +269,11 @@ impl EdgePair {
             return Err(Error::InvalidProjection);
         }
         Ok(Some(Hit {
-            participants: Participants::Edges { ids, weights },
+            participants: Participants::Edges {
+                ids,
+                weights,
+                witnesses,
+            },
             axes: crate::math::contact_axes(normal),
             gap: distance - self.radius,
             friction: self.friction,
@@ -244,6 +294,7 @@ enum Participants {
     Edges {
         ids: [usize; 4],
         weights: [f64; 4],
+        witnesses: [Vec3; 2],
     },
 }
 
@@ -412,6 +463,8 @@ impl Target for NodeFace {
     }
 }
 
+const NO_EDGES: &[EdgePair] = &[];
+
 impl Mesh {
     /// Advance with coincidence links supplied as ordered node pairs.
     /// Returns the reaction force on the first node of each pair, in world axes.
@@ -440,7 +493,7 @@ impl Mesh {
         planes: &[NodePlane],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, planes, &[], settings)
+        self.project(dt, method, links, planes, NO_EDGES, settings)
     }
 
     /// As [Self::step_projected_contacts] with prescribed plane velocities
@@ -453,7 +506,7 @@ impl Mesh {
         surfaces: &[PlaneContact],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, surfaces, &[], settings)
+        self.project(dt, method, links, surfaces, NO_EDGES, settings)
     }
 
     /// Solve links followed by fixed triangle contacts, in input order.
@@ -467,7 +520,7 @@ impl Mesh {
         triangles: &[NodeTriangle],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, triangles, &[], settings)
+        self.project(dt, method, links, triangles, NO_EDGES, settings)
     }
 
     /// Project spherical contacts against deforming mesh faces. Supply the
@@ -481,7 +534,7 @@ impl Mesh {
         faces: &[NodeFace],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, faces, &[], settings)
+        self.project(dt, method, links, faces, NO_EDGES, settings)
     }
 
     /// Like [Self::step_projected_faces] with per-pair rebound settings.
@@ -493,7 +546,7 @@ impl Mesh {
         faces: &[FaceContact],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
-        self.project(dt, method, links, faces, &[], settings)
+        self.project(dt, method, links, faces, NO_EDGES, settings)
     }
 
     /// Resolve explicit edge pairs with friction and zero restitution.
@@ -529,13 +582,40 @@ impl Mesh {
         self.project(dt, method, links, faces, edges, settings)
     }
 
-    fn project<P: Target>(
+    /// Like [Self::step_projected_edges] with per-pair rebound settings.
+    pub fn step_projected_edge_impacts(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        edges: &[EdgeContact],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.step_projected_mixed_impacts(dt, method, links, &[], edges, settings)
+    }
+
+    /// Like [Self::step_projected_mixed] with restitution on both contact types.
+    /// Edge speed uses the incoming surface points with half the combined
+    /// radius assigned to each segment.
+    pub fn step_projected_mixed_impacts(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        faces: &[FaceContact],
+        edges: &[EdgeContact],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, faces, edges, settings)
+    }
+
+    fn project<P: Target, E: Target>(
         &mut self,
         dt: f64,
         method: ExplicitMethod,
         links: &[[usize; 2]],
         targets: &[P],
-        edges: &[EdgePair],
+        edges: &[E],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
         let limit = settings.max_recovery_speed;
@@ -630,7 +710,7 @@ impl Mesh {
                             add(id, -v * weight);
                         }
                     }
-                    Participants::Edges { ids, weights } => {
+                    Participants::Edges { ids, weights, .. } => {
                         for (id, weight) in ids.into_iter().zip(weights) {
                             add(id, v * weight);
                         }
@@ -658,10 +738,14 @@ impl Mesh {
                                 + nodes[1].velocity * b
                                 + nodes[2].velocity * c)
                     }
-                    Participants::Edges { ids, weights } => ids
-                        .into_iter()
-                        .zip(weights)
-                        .fold(Vec3::ZERO, |sum, (id, w)| sum + self.next[id].velocity * w),
+                    Participants::Edges {
+                        ids: [a, b, c, d],
+                        witnesses: [p, q],
+                        ..
+                    } => {
+                        edge_speed(&self.next[a], &self.next[b], p)?
+                            - edge_speed(&self.next[c], &self.next[d], q)?
+                    }
                 };
                 -relative.dot(n) * surface.restitution
             };
