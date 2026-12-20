@@ -51,7 +51,7 @@ fn repeated_separation_and_return_match_chrono_callback_order() {
         assert_eq!(hits.len(), if height == 1. { 0 } else { 4 });
         assert_eq!(row[..2], [height, hits.len() as f64]);
         assert_eq!(row.len(), 2 + 12 * hits.len());
-        for (i, (hit, expected)) in hits.iter().zip(row[2..].chunks_exact(12)).enumerate() {
+        for (i, (hit, &expected)) in hits.iter().zip(row[2..].as_chunks::<12>().0).enumerate() {
             let first = UPPER.iter().position(|&f| f == hit.first).unwrap();
             let second = LOWER.iter().position(|&f| f == hit.second).unwrap();
             let (n, a, b) = (hit.normal, hit.point_a, hit.point_b);
