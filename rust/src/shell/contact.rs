@@ -345,12 +345,37 @@ impl Mesh {
         settings: &[SelfContact],
         self_contact: &[bool],
     ) -> Result<usize, Error> {
-        Self::advance_group(meshes, Some(world), dt, settings, self_contact)
+        Self::advance_group(
+            meshes,
+            Some((world, rigid::Shapes::Spheres)),
+            dt,
+            settings,
+            self_contact,
+        )
+    }
+
+    /// Advance every shell and the rigid world once, including both rigid
+    /// spheres and triangle meshes. Cross-shell, self and rigid contacts
+    /// share the group limits. Rigid-only contacts do not enter the count.
+    pub fn step_group_with_rigid_bodies(
+        meshes: &mut [Self],
+        world: &mut System,
+        dt: f64,
+        settings: &[SelfContact],
+        self_contact: &[bool],
+    ) -> Result<usize, Error> {
+        Self::advance_group(
+            meshes,
+            Some((world, rigid::Shapes::SpheresAndMeshes)),
+            dt,
+            settings,
+            self_contact,
+        )
     }
 
     fn advance_group(
         meshes: &mut [Self],
-        world: Option<&mut System>,
+        world: Option<(&mut System, rigid::Shapes)>,
         dt: f64,
         settings: &[SelfContact],
         self_contact: &[bool],
@@ -364,29 +389,30 @@ impl Mesh {
                 loads[i].push((c.faces[0], c.point_a, -c.force));
                 loads[j].push((c.faces[1], c.point_b, c.force));
             })?;
-        let mut sphere_hits = Vec::new();
-        if let Some(system) = world.as_deref() {
+        let mut rigid_loads = Vec::new();
+        if let Some((system, shapes)) = &world {
             for (i, mesh) in meshes.iter().enumerate() {
                 let hits =
-                    mesh.sphere_contacts_with_budget(system, dt, settings[i], &mut remaining)?;
+                    mesh.rigid_contacts(system, dt, settings[i], &mut remaining, *shapes, |hit| {
+                        hit
+                    })?;
                 count += hits.len();
                 if count > CollisionMesh::MAX_ELEMENTS {
                     return Err(Error::ContactLimit);
                 }
-                loads[i].extend(hits.iter().map(|h| (h.face, h.point_a, -h.force)));
-                sphere_hits.extend(hits);
+                for hit in hits {
+                    let c = hit.contact;
+                    loads[i].push((c.faces[0], c.point_a, -c.force));
+                    rigid_loads.push((hit.body, c.force, c.point_b));
+                }
             }
         }
         let time = meshes[0].time;
         for (mesh, contacts) in meshes.iter_mut().zip(&loads) {
             mesh.prepare_step(dt, &[], contacts)?;
         }
-        if let Some(system) = world {
-            rigid::advance_world(
-                system,
-                dt,
-                sphere_hits.iter().map(|h| (h.body, h.force, h.point_b)),
-            )?;
+        if let Some((system, _)) = world {
+            rigid::advance_world(system, dt, rigid_loads.into_iter())?;
         }
         for mesh in meshes {
             mesh.commit_step(time + dt);

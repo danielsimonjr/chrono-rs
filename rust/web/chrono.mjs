@@ -2401,8 +2401,18 @@ export async function createShellSphereGroup(source, count, gravity = [0, 0, 0])
     return shellGroupApi(wasm, count, gravity, world);
 }
 
-function shellGroupApi(wasm, count, gravity, world) {
+export async function createShellRigidGroup(source, count, gravity = [0, 0, 0]) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.shell_group_step_with_rigid_bodies === "function" &&
+        typeof wasm.shell_spheres === "function" && typeof wasm.shell_rigid_meshes === "function");
+    const world = rigidApi(wasm, gravity, { standalone: true });
+    return shellGroupApi(wasm, count, gravity, world, true);
+}
+
+function shellGroupApi(wasm, count, gravity, world, rigidMeshes = false) {
     check(Number.isSafeInteger(count) && count > 0 && count <= 256 && wasm.shell_group_init?.(count));
+    const advance = rigidMeshes ? wasm.shell_group_step_with_rigid_bodies
+        : world ? wasm.shell_group_step_with_spheres : wasm.shell_group_step;
     const gravities = world ? Array(count).fill(gravity) : gravity;
     if (gravities !== undefined) check(Array.isArray(gravities) && gravities.length === count);
     const slots = Array.from({ length: count }, (_, i) => shellSlot(wasm, () => check(wasm.shell_group_swap(i))));
@@ -2434,12 +2444,17 @@ function shellGroupApi(wasm, count, gravity, world) {
                 return shellRigidApi(slots[index(i, count)]).contacts(dt, options);
             },
         }),
+        ...(rigidMeshes && {
+            rigidMeshContacts(i, dt, options) {
+                return shellRigidApi(slots[index(i, count)], true).contacts(dt, options);
+            },
+        }),
         contacts(dt, options, selfContact) {
             const report = wasm.shell_group_evaluate?.bind(null, true);
             return shellContactRecords(wasm, evaluate(report, dt, options, selfContact), true);
         },
         step(dt, options, selfContact) {
-            return evaluate(world ? wasm.shell_group_step_with_spheres : wasm.shell_group_step, dt, options, selfContact);
+            return evaluate(advance, dt, options, selfContact);
         },
     };
 }

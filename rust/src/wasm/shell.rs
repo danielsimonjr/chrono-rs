@@ -455,10 +455,36 @@ pub extern "C" fn shell_group_step_with_spheres(
     evaluate_group(GroupAction::StepWithSpheres, dt, smc)
 }
 
+#[no_mangle]
+pub extern "C" fn shell_group_step_with_rigid_bodies(
+    dt: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    evaluate_group(GroupAction::StepWithRigidBodies, dt, smc)
+}
+
 enum GroupAction {
     Report,
     Step,
     StepWithSpheres,
+    StepWithRigidBodies,
 }
 
 fn evaluate_group(action: GroupAction, dt: f64, smc: crate::physics::Smc) -> i32 {
@@ -482,11 +508,15 @@ fn evaluate_group(action: GroupAction, dt: f64, smc: crate::physics::Smc) -> i32
                 GroupAction::Step => {
                     return Mesh::step_group(meshes, dt, &settings, &flags).map_or(-1, |n| n as i32)
                 }
-                GroupAction::StepWithSpheres => {
+                GroupAction::StepWithSpheres | GroupAction::StepWithRigidBodies => {
+                    let step = if matches!(action, GroupAction::StepWithRigidBodies) {
+                        Mesh::step_group_with_rigid_bodies
+                    } else {
+                        Mesh::step_group_with_spheres
+                    };
                     return super::WORLD.with_borrow_mut(|world| {
-                        Mesh::step_group_with_spheres(meshes, world, dt, &settings, &flags)
-                            .map_or(-1, |n| n as i32)
-                    })
+                        step(meshes, world, dt, &settings, &flags).map_or(-1, |n| n as i32)
+                    });
                 }
                 GroupAction::Report => {}
             }

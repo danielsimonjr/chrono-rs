@@ -4,6 +4,10 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere ]]; then
+    echo "Usage: $0 BUILD OUT [--sphere]" >&2
+    exit 2
+fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -15,7 +19,10 @@ cat > "$out/rigid.cpp" <<'CPP'
 #include <iomanip>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
+#include "chrono/collision/ChCollisionShapeSphere.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/fea/ChContactSurfaceMesh.h"
@@ -29,27 +36,42 @@ cat > "$out/rigid.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
-// Normalize the SMC report to the world force and witness on the rigid mesh.
+// Normalize the SMC report to the world force and witness on each rigid body.
 struct ContactReport : ChContactContainer::ReportContactCallback {
-    ChBody* rigid;
-    ChVector3d point;
-    ChVector3d force;
+    ChContactable* shell;
+    struct Sample {
+        std::shared_ptr<ChBody> body;
+        ChVector3d center, speed, omega;
+        ChVector3d point, force;
+    };
+    std::vector<Sample> samples;
+    unsigned int mask = 0;
 
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double, double, const ChVector3d& local, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int) override {
-        if (first != rigid && second != rigid)
-            throw std::runtime_error("Unexpected contact pair");
-        point = first == rigid ? a : b;
-        const ChVector3d world = plane * local;
-        force = first == rigid ? -world : world;
-        return true;
+        for (size_t i = 0; i < samples.size(); ++i) {
+            auto& sample = samples[i];
+            const bool forward = first == shell && second == sample.body.get();
+            const bool reverse = second == shell && first == sample.body.get();
+            if (!forward && !reverse)
+                continue;
+            if (mask & (1u << i))
+                throw std::runtime_error("Duplicate contact on the same body");
+            mask |= 1u << i;
+            sample.point = forward ? b : a;
+            const ChVector3d world = plane * local;
+            sample.force = forward ? world : -world;
+            return true;
+        }
+        throw std::runtime_error("Unexpected contact pair");
     }
 };
 
 int main(int argc, char** argv) {
-    if (argc != 2)
+    if (argc != 3)
         return 1;
+    const bool with_sphere = std::string(argv[2]) == "--sphere";
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -101,59 +123,77 @@ int main(int argc, char** argv) {
     // Off-centre tip at (-0.375, -0.25, sweep) starts above the plate.
     auto triangle = std::make_shared<ChTriangleMeshConnected>();
     triangle->AddTriangle({0.125, 0.125, -0.25}, {-0.125, 0.125, 0.25}, {0.125, -0.125, 0.25});
-    auto rigid = std::make_shared<ChBody>();
-    rigid->SetMass(1.);
-    rigid->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
-    rigid->SetPos(ChVector3d(-0.5, -0.375, 0.25 + sweep));
-    rigid->SetPosDt(velocity);
-    rigid->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(
-        contact, triangle, false, false, sweep));
-    rigid->EnableCollision(true);
-    sys.AddBody(rigid);
-
     auto report = std::make_shared<ContactReport>();
-    report->rigid = rigid.get();
+    report->shell = skin->GetTrianglesXYZ().at(0).get();
+    auto add = [&](const ChVector3d& center, std::shared_ptr<ChCollisionShape> shape) {
+        auto body = std::make_shared<ChBody>();
+        body->SetMass(1.);
+        body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
+        body->SetPos(center);
+        body->SetPosDt(velocity);
+        body->AddCollisionShape(shape);
+        body->EnableCollision(true);
+        sys.AddBody(body);
+        report->samples.push_back({body});
+    };
+    add({-0.5, -0.375, 0.25 + sweep},
+        std::make_shared<ChCollisionShapeTriangleMesh>(contact, triangle, false, false, sweep));
+    if (with_sphere)
+        add({0.375, -0.25, 0.25}, std::make_shared<ChCollisionShapeSphere>(contact, 0.25));
+
     auto write = [&](const ChVector3d& v) {
         if (!std::isfinite(v.Length()))
             throw std::runtime_error("Non-finite state");
         csv << ',' << v.x() << ',' << v.y() << ',' << v.z();
     };
     for (int step = 0; step < 256; ++step) {
-        const auto center = rigid->GetPos();
-        const auto speed = rigid->GetPosDt();
-        const auto omega = rigid->GetAngVelParent();
+        report->mask = 0;
+        for (auto& sample : report->samples) {
+            sample.center = sample.body->GetPos();
+            sample.speed = sample.body->GetPosDt();
+            sample.omega = sample.body->GetAngVelParent();
+            sample.point = sample.center;
+            sample.force = VNULL;
+        }
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
-        if (sys.GetNumContacts() > 1)
-            throw std::runtime_error("Expected at most one tip contact");
-
-        report->point = center;
-        report->force = VNULL;
         sys.GetContactContainer()->ReportAllContacts(report);
-        const auto torque = Vcross(report->point - center, report->force);
-        if (step == 0 && (report->force - ChVector3d(-1.125, 0., 4.125)).Length() > 1e-10)
-            throw std::runtime_error("Unexpected initial force");
-        // The rigid mesh has unit mass and isotropic inertia. Each shell
+
+        // Both bodies have unit mass and isotropic inertia. Each shell
         // node has one third of the 12 kg reference mass.
-        auto momentum = rigid->GetPosDt();
+        ChVector3d momentum = VNULL;
         for (const auto& node : nodes)
             momentum += 4. * node->GetPosDt();
-        if ((momentum - velocity).Length() > 1e-10 ||
-            (rigid->GetPosDt() - speed - report->force * dt).Length() > 1e-10 ||
-            ((rigid->GetAngVelParent() - omega) * inertia - torque * dt).Length() > 1e-10)
-            throw std::runtime_error("Unexpected contact impulse");
+        for (const auto& sample : report->samples) {
+            const auto torque = Vcross(sample.point - sample.center, sample.force);
+            const auto dv = sample.body->GetPosDt() - sample.speed;
+            const auto dw = sample.body->GetAngVelParent() - sample.omega;
+            if (step == 0 && (sample.force - ChVector3d(-1.125, 0., 4.125)).Length() > 1e-10)
+                throw std::runtime_error("Unexpected initial force");
+            if ((dv - sample.force * dt).Length() > 1e-10 ||
+                (dw * inertia - torque * dt).Length() > 1e-10)
+                throw std::runtime_error("Unexpected contact impulse");
+            momentum += sample.body->GetPosDt();
+        }
+        if ((momentum - velocity * report->samples.size()).Length() > 1e-10)
+            throw std::runtime_error("Unexpected momentum change");
 
         csv << step << ',' << sys.GetNumContacts();
         for (const auto& node : nodes) {
             write(node->GetPos());
             write(node->GetPosDt());
         }
-        write(rigid->GetPos());
-        write(rigid->GetPosDt());
-        write(rigid->GetAngVelParent());
-        const auto q = rigid->GetRot();
-        csv << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
-        write(report->force);
+        for (const auto& sample : report->samples) {
+            write(sample.body->GetPos());
+            write(sample.body->GetPosDt());
+            write(sample.body->GetAngVelParent());
+            const auto q = sample.body->GetRot();
+            csv << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+            write(sample.force);
+        }
+        // Geometric contacts can remain after the force is clipped to zero.
+        if (with_sphere)
+            csv << ',' << report->mask;  // bit 0 rigid mesh, bit 1 sphere
         csv << '\n';
     }
     csv.close();
@@ -162,4 +202,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/rigid.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/rigid"
-"$out/rigid" "$out/cpp.csv"
+"$out/rigid" "$out/cpp.csv" "${3:-}"

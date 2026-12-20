@@ -304,7 +304,7 @@ differences of 1.18e-5 and 1.36e-5 N.
 
 The group tests also split the disconnected tip in `shell-mixed.csv` into a
 second mesh and check all 232 contacts against the original trajectory.
-Group coupling currently supports rigid spheres.
+The sphere-only group API ignores rigid meshes for shell contact.
 
 ### Rigid triangle mesh against a deformable shell
 
@@ -320,8 +320,24 @@ Native and Wasm tests check all three nodes and the moving body at
 1/1024 s intervals. Component tolerances are 1e-8 m for position, 1e-7 m/s
 for velocity, 2e-7 rad/s for spin, 1e-8 for quaternion components and
 1e-5 N for force. The comparison covers smooth Hooke contact on one shell.
-Simultaneous rigid sphere and rigid mesh coupling to a shell and
-non-smooth shell contact remain open.
+
+### Combined sphere and rigid mesh contact
+
+Run `bash src/tests/rust/shell-rigid-mesh.sh BUILD OUT --sphere` against
+the FEA-enabled C++ tree at `6a6852e`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-rigid-combined.csv`. The first 36 fields follow the
+rigid mesh fixture. The next 16 record sphere position, velocity, world
+spin, quaternion and force. The last field marks the rigid triangle in
+bit 0 and sphere in bit 1. Steps 0–126 have both contacts, 127–162 only
+the sphere, and 163–255 neither. Each initial load on the rigid bodies
+is (−1.125, 0, 4.125) N.
+
+The single-shell and group tests replay the same 290 contacts. They use
+the rigid triangle tolerances above with a quaternion component tolerance
+of 2e-8 for this scene. A separate Rust test checks the impulse on every
+triangle when self-contact, a second shell and both rigid shapes load the
+same base. The two rigid bodies stay apart in the C++ fixture. Coupling
+shells to other rigid shapes and non-smooth contact remains open.
 
 ### Shell collision families
 

@@ -26,12 +26,32 @@ pub struct RigidMeshContact {
 }
 
 #[derive(Clone, Copy)]
-enum Shape {
-    Sphere,
-    Mesh,
+pub(super) enum Shapes {
+    Spheres,
+    Meshes,
+    SpheresAndMeshes,
 }
 
 impl Mesh {
+    /// Couple this shell to spheres and triangle meshes in one world step.
+    /// Both shape types use the same initial state and SMC law. The returned
+    /// count includes enabled self-contact and excludes rigid-only contacts.
+    pub fn step_with_rigid_bodies(
+        &mut self,
+        world: &mut System,
+        dt: f64,
+        settings: SelfContact,
+        self_contact: bool,
+    ) -> Result<usize, Error> {
+        Self::step_group_with_rigid_bodies(
+            std::slice::from_mut(self),
+            world,
+            dt,
+            &[settings],
+            &[self_contact],
+        )
+    }
+
     /// Evaluate only rigid triangle meshes without advancing either clock.
     pub fn rigid_mesh_contacts(
         &self,
@@ -40,7 +60,9 @@ impl Mesh {
         settings: SelfContact,
     ) -> Result<Vec<RigidMeshContact>, Error> {
         let mut remaining = 1 << 24;
-        self.rigid_contacts(world, dt, settings, &mut remaining, Shape::Mesh, |hit| hit)
+        self.rigid_contacts(world, dt, settings, &mut remaining, Shapes::Meshes, |hit| {
+            hit
+        })
     }
 
     /// Step the shell and rigid world together, coupling only rigid triangle
@@ -52,7 +74,7 @@ impl Mesh {
         settings: SelfContact,
         self_contact: bool,
     ) -> Result<usize, Error> {
-        self.step_rigid_contacts(world, dt, settings, self_contact, Shape::Mesh)
+        self.step_rigid_contacts(world, dt, settings, self_contact, Shapes::Meshes)
     }
 
     /// Evaluate sphere contacts without stepping. Only spherical rigid shapes
@@ -64,38 +86,35 @@ impl Mesh {
         settings: SelfContact,
     ) -> Result<Vec<SphereContact>, Error> {
         let mut remaining = 1 << 24;
-        self.sphere_contacts_with_budget(world, dt, settings, &mut remaining)
+        self.rigid_contacts(
+            world,
+            dt,
+            settings,
+            &mut remaining,
+            Shapes::Spheres,
+            |hit| {
+                let c = hit.contact;
+                SphereContact {
+                    face: c.faces[0],
+                    body: hit.body,
+                    point_a: c.point_a,
+                    point_b: c.point_b,
+                    normal: c.normal,
+                    depth: c.depth,
+                    effective_radius: c.effective_radius,
+                    force: c.force,
+                }
+            },
+        )
     }
 
-    pub(super) fn sphere_contacts_with_budget(
+    pub(super) fn rigid_contacts<T>(
         &self,
         world: &System,
         dt: f64,
         settings: SelfContact,
         budget: &mut usize,
-    ) -> Result<Vec<SphereContact>, Error> {
-        self.rigid_contacts(world, dt, settings, budget, Shape::Sphere, |hit| {
-            let c = hit.contact;
-            SphereContact {
-                face: c.faces[0],
-                body: hit.body,
-                point_a: c.point_a,
-                point_b: c.point_b,
-                normal: c.normal,
-                depth: c.depth,
-                effective_radius: c.effective_radius,
-                force: c.force,
-            }
-        })
-    }
-
-    fn rigid_contacts<T>(
-        &self,
-        world: &System,
-        dt: f64,
-        settings: SelfContact,
-        budget: &mut usize,
-        shape: Shape,
+        shape: Shapes,
         record: impl Fn(RigidMeshContact) -> T,
     ) -> Result<Vec<T>, Error> {
         if self.time != world.time() || !dt.is_finite() || dt <= 0. {
@@ -124,7 +143,7 @@ impl Mesh {
                 continue;
             }
             let hits = match shape {
-                Shape::Sphere if body.radius > 0. => {
+                Shapes::Spheres | Shapes::SpheresAndMeshes if body.radius > 0. => {
                     *budget = budget
                         .checked_sub(self.triangles.len())
                         .ok_or(Error::ContactLimit)?;
@@ -138,8 +157,8 @@ impl Mesh {
                     .map(|(face, hit)| ([face, 0], hit))
                     .collect()
                 }
-                Shape::Sphere => continue,
-                Shape::Mesh => {
+                Shapes::Spheres => continue,
+                Shapes::Meshes | Shapes::SpheresAndMeshes => {
                     let Some(other) = body.mesh.as_ref() else {
                         continue;
                     };
@@ -192,7 +211,7 @@ impl Mesh {
         dt: f64,
         settings: SelfContact,
     ) -> Result<usize, Error> {
-        self.step_rigid_contacts(world, dt, settings, false, Shape::Sphere)
+        self.step_rigid_contacts(world, dt, settings, false, Shapes::Spheres)
     }
 
     /// Evaluate shell self-contact and sphere contact from the same initial
@@ -204,7 +223,7 @@ impl Mesh {
         dt: f64,
         settings: SelfContact,
     ) -> Result<usize, Error> {
-        self.step_rigid_contacts(world, dt, settings, true, Shape::Sphere)
+        self.step_rigid_contacts(world, dt, settings, true, Shapes::Spheres)
     }
 
     fn step_rigid_contacts(
@@ -213,7 +232,7 @@ impl Mesh {
         dt: f64,
         settings: SelfContact,
         self_contact: bool,
-        shape: Shape,
+        shape: Shapes,
     ) -> Result<usize, Error> {
         let mut remaining = 1 << 24;
         let hits = self.rigid_contacts(world, dt, settings, &mut remaining, shape, |hit| hit)?;
