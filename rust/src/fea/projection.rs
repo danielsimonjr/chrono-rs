@@ -78,8 +78,60 @@ pub struct NodeFace {
     pub friction: f64,
 }
 
+/// A node and deformable face with Newton restitution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceContact {
+    pub pair: NodeFace,
+    /// Restitution coefficient in [0, 1].
+    pub restitution: f64,
+    /// Minimum outgoing normal speed required to trigger bounce.
+    pub bounce_threshold: f64,
+}
+
+impl From<NodeFace> for FaceContact {
+    fn from(pair: NodeFace) -> Self {
+        Self {
+            pair,
+            restitution: 0.,
+            bounce_threshold: 0.1,
+        }
+    }
+}
+
+impl Target for FaceContact {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        if !(0.0..=1.0).contains(&self.restitution)
+            || !self.bounce_threshold.is_finite()
+            || self.bounce_threshold < 0.
+        {
+            return Err(Error::InvalidProjection);
+        }
+        Ok(self.pair.contact(mesh)?.map(|mut hit| {
+            hit.restitution = self.restitution;
+            hit.bounce_threshold = self.bounce_threshold;
+            hit
+        }))
+    }
+}
+
+fn face_weights([a, b, c]: [Vec3; 3], witness: Vec3) -> Result<[f64; 3], Error> {
+    let cross = (b - a).cross(c - a);
+    let length = super::chrono_length(cross);
+    if length < 1e-10 {
+        return Err(Error::InvalidProjection);
+    }
+    let normal = super::direction(cross, length);
+    let point = witness - normal * (witness - a).dot(normal);
+    let [u, v] = crate::geometry::triangle_uv([a, b, c], point);
+    let weights = [1. - u - v, u, v];
+    if weights.iter().any(|w| !w.is_finite()) {
+        return Err(Error::InvalidProjection);
+    }
+    Ok(weights)
+}
+
 struct Hit {
-    support: Option<[(usize, f64); 3]>,
+    support: Option<([(usize, f64); 3], Vec3)>,
     node: usize,
     axes: [Vec3; 3],
     gap: f64,
@@ -236,14 +288,8 @@ impl Target for NodeFace {
         };
         // ChContactTriangleXYZ projects the collision witness onto the
         // incoming face before computing the three Jacobian weights.
-        let normal = super::direction(cross, length);
-        let point = witness - normal * (witness - a).dot(normal);
-        let [u, v] = crate::geometry::triangle_uv(vertices, point);
-        let weights = [1. - u - v, u, v];
-        if weights.iter().any(|w| !w.is_finite()) {
-            return Err(Error::InvalidProjection);
-        }
-        hit.support = Some([(i, weights[0]), (j, u), (k, v)]);
+        let [w, u, v] = face_weights(vertices, witness)?;
+        hit.support = Some(([(i, w), (j, u), (k, v)], witness));
         Ok(Some(hit))
     }
 }
@@ -315,6 +361,18 @@ impl Mesh {
         method: ExplicitMethod,
         links: &[[usize; 2]],
         faces: &[NodeFace],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, faces, settings)
+    }
+
+    /// Like [Self::step_projected_faces] with per-pair rebound settings.
+    pub fn step_projected_face_impacts(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        faces: &[FaceContact],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
         self.project(dt, method, links, faces, settings)
@@ -399,7 +457,7 @@ impl Mesh {
             let jacobian = |v: Vec3| {
                 let mut row = Vec::with_capacity(if surface.support.is_some() { 12 } else { 3 });
                 row.extend([(base, v.x), (base + 1, v.y), (base + 2, v.z)]);
-                if let Some(support) = surface.support {
+                if let Some((support, _)) = surface.support {
                     for (id, weight) in support {
                         if let Some(index) = offsets[id] {
                             let w = -v * weight;
@@ -412,7 +470,17 @@ impl Mesh {
             // ChContactNSC uses the velocity after prediction, but retains
             // the gap from collision detection at the start of the step.
             let [n, u, v] = surface.axes;
-            let relative = self.next[surface.node].velocity - surface.velocity;
+            // ChContactTriangleXYZ evaluates speed at the original witness
+            // on the predicted face. The Jacobian retains the incoming weights.
+            let speed = match surface.support {
+                Some((support, witness)) if surface.restitution > 0. => {
+                    let nodes = support.map(|(id, _)| &self.next[id]);
+                    let [a, b, c] = face_weights(nodes.map(|node| node.position), witness)?;
+                    nodes[0].velocity * a + nodes[1].velocity * b + nodes[2].velocity * c
+                }
+                _ => surface.velocity,
+            };
+            let relative = self.next[surface.node].velocity - speed;
             let rebound = -relative.dot(n) * surface.restitution;
             if !rebound.is_finite() {
                 return Err(Error::NonFinite);

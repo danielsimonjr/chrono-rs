@@ -2040,8 +2040,16 @@ contribute to relative velocity and effective mass. The returned array
 lists link reactions followed by forces on the spherical nodes.
 
 Use a positive radius and a nondegenerate triangle. Faces with twice
-their area below 10⁻¹⁰ m² are rejected. Contacts are two-sided, with
-zero restitution. Explicit pairs are evaluated independently.
+their area below 10⁻¹⁰ m² are rejected. Contacts are two-sided.
+Explicit pairs are evaluated independently.
+
+For rebound, pass `{ ...pair, restitution: 0.5, bounceThreshold: 1 / 256 }`
+to `stepProjectedFaces` in the pairs array. In Rust, wrap each pair in
+`fea::FaceContact` and use `Mesh::step_projected_face_impacts`. Restitution
+ranges from 0 (default) to 1. Bounce requires an outgoing relative normal
+speed strictly above the nonnegative threshold (default 0.1 m/s).
+The solver evaluates the face velocity at the original contact point
+using the predicted corner positions and velocities.
 
 To select contacts automatically, supply the probing node IDs and the
 triangle connectivity. Repeat the query before each step as the mesh

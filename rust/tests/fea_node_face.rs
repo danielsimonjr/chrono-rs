@@ -1,7 +1,7 @@
 //! Spherical bar tip against a triangular face supported by three other bars
-//! (src/tests/rust/fea-node-face.sh).
+//! (src/tests/rust/fea-node-face.sh with and without --rebound).
 use chrono_rs::{
-    fea::{Error, ExplicitMethod, Mesh, NodeFace, Projection},
+    fea::{Error, ExplicitMethod, FaceContact, Mesh, NodeFace, Projection},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -38,30 +38,54 @@ fn bars(tip: Vec3, fixed: [bool; 3]) -> Mesh {
     mesh
 }
 
-fn step(mesh: &mut Mesh, faces: &[NodeFace]) -> Result<Vec<Vec3>, Error> {
-    let projection = Projection {
+fn settings() -> Projection {
+    Projection {
         stabilization: 0.75,
         max_recovery_speed: 1. / 256.,
         solver: ChronoPsor {
             max_iterations: 4,
             ..ChronoPsor::default()
         },
-    };
-    mesh.step_projected_faces(DT, ExplicitMethod::SemiImplicit, &[], faces, projection)
+    }
+}
+
+fn step(mesh: &mut Mesh, faces: &[NodeFace]) -> Result<Vec<Vec3>, Error> {
+    mesh.step_projected_faces(DT, ExplicitMethod::SemiImplicit, &[], faces, settings())
+}
+
+fn impact(mesh: &mut Mesh, faces: &[FaceContact]) -> Result<Vec<Vec3>, Error> {
+    mesh.step_projected_face_impacts(DT, ExplicitMethod::SemiImplicit, &[], faces, settings())
+}
+
+enum Replay {
+    Explicit,
+    Selected,
+    Rebound,
 }
 
 #[test]
 fn moving_face_and_nodal_impulses_match_chrono() {
-    replay_chrono(false);
+    replay_chrono(Replay::Explicit);
 }
 
 #[test]
 fn selected_contacts_reproduce_chrono_activation_and_trajectory() {
-    replay_chrono(true);
+    replay_chrono(Replay::Selected);
 }
 
-fn replay_chrono(select: bool) {
-    let mut rows = include_str!("fea-node-face.csv").lines();
+#[test]
+fn selected_impacts_match_chrono_rebound_and_release() {
+    replay_chrono(Replay::Rebound);
+}
+
+fn replay_chrono(mode: Replay) {
+    let rebound = matches!(mode, Replay::Rebound);
+    let csv = if rebound {
+        include_str!("fea-node-rebound.csv")
+    } else {
+        include_str!("fea-node-face.csv")
+    };
+    let mut rows = csv.lines();
     for mu in [0., 0.5] {
         let mut mesh = bars(Vec3::Z * RADIUS, [false; 3]);
         mesh.set_load(0, Vec3::new(1., 0., -8.)).unwrap();
@@ -92,18 +116,35 @@ fn replay_chrono(select: bool) {
             let gap = (p - a).dot(normal) - RADIUS;
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let touching = index <= 33 && !(mu == 0. && index == 26);
+            let touching = if rebound {
+                matches!(index, 1 | 34) || (index <= 33 && index % 3 == 0)
+            } else {
+                index <= 33 && !(mu == 0. && index == 26)
+            };
             assert_eq!(row[27], f64::from(touching));
-            let faces = if select {
+            let faces = if matches!(mode, Replay::Explicit) {
+                vec![contact(mu)]
+            } else {
                 let hits = mesh
                     .node_face_contacts(&[0], &[[1, 2, 3]], RADIUS, mu)
                     .unwrap();
                 assert_eq!(hits.as_slice(), touching.then_some(contact(mu)).as_slice());
                 hits
-            } else {
-                vec![contact(mu)]
             };
-            let forces = step(&mut mesh, &faces).unwrap();
+            let forces = if rebound {
+                let impacts: Vec<_> = faces
+                    .iter()
+                    .map(|&pair| FaceContact {
+                        pair,
+                        restitution: 0.5,
+                        bounce_threshold: 1. / 256.,
+                    })
+                    .collect();
+                impact(&mut mesh, &impacts)
+            } else {
+                step(&mut mesh, &faces)
+            }
+            .unwrap();
             assert_eq!(forces.len(), faces.len());
             assert_eq!(mesh.time(), row[2]);
             let force = forces.first().copied().unwrap_or(Vec3::ZERO);
@@ -118,7 +159,8 @@ fn replay_chrono(select: bool) {
                 }
             };
             compare(28, force, 1e-12);
-            assert_eq!(force != Vec3::ZERO, touching && index < 33);
+            let release = if rebound { 34 } else { 33 };
+            assert_eq!(force != Vec3::ZERO, touching && index < release);
             if touching {
                 assert!(gap <= 1e-14);
                 let load = force.dot(normal);
@@ -148,6 +190,82 @@ fn replay_chrono(select: bool) {
         }
     }
     assert!(rows.next().is_none());
+}
+
+#[test]
+fn rebound_threshold_is_strict_and_relative_to_the_predicted_face_speed() {
+    let mut mesh = bars(Vec3::Z * RADIUS, [false; 3]);
+    // Every support rises at DT after prediction, while the tip is at rest.
+    // Restitution 1/2 therefore gives a candidate rebound speed of DT/2.
+    for id in 1..=3 {
+        mesh.set_load(id, Vec3::Z * 2.).unwrap();
+    }
+    let threshold = DT / 2.;
+    for (bounce_threshold, expected) in [(threshold, 0.), (threshold.next_down(), threshold)] {
+        let mut trial = mesh.clone();
+        let surface = FaceContact {
+            pair: contact(0.),
+            restitution: 0.5,
+            bounce_threshold,
+        };
+        let force = impact(&mut trial, &[surface]).unwrap()[0];
+        let velocity = |id| trial.node(id).unwrap().velocity.z;
+        let relative = velocity(0) - (velocity(1) + velocity(2) + 2. * velocity(3)) / 4.;
+        assert!((relative - expected).abs() < 1e-14);
+        let inverse_mass = (1. + 0.25 * 0.25 + 0.25 * 0.25 + 0.5 * 0.5) / 2.;
+        assert!((force * (DT * inverse_mass) - Vec3::Z * (DT + expected)).norm() < 1e-14);
+    }
+    let mut converted = mesh.clone();
+    let from_pair = impact(&mut converted, &[contact(0.).into()]).unwrap();
+    assert_eq!(from_pair, step(&mut mesh, &[contact(0.)]).unwrap());
+    unchanged(&converted, &mesh);
+}
+
+#[test]
+fn rebound_rejects_a_face_that_collapses_during_prediction() {
+    let mut mesh = bars(Vec3::Z * RADIUS, [false; 3]);
+    // Move vertex 3 onto the midpoint of edge 1-2 in the free prediction.
+    // The incoming face is valid, but its rebound speed is now undefined.
+    mesh.set_load(3, -Vec3::Y * (4. / (DT * DT))).unwrap();
+    let before = mesh.clone();
+    let mut free = mesh.clone();
+    free.step(DT).unwrap();
+    assert_eq!(free.node(3).unwrap().position, -Vec3::Y);
+    let active = FaceContact {
+        restitution: 1.,
+        bounce_threshold: 0.,
+        pair: contact(0.),
+    };
+    assert_eq!(impact(&mut mesh, &[active]), Err(Error::InvalidProjection));
+    unchanged(&mesh, &before);
+}
+
+#[test]
+fn invalid_impact_settings_on_separated_faces_reject_the_entire_step() {
+    let mut mesh = bars(Vec3::Z * RADIUS, [false; 3]);
+    mesh.set_load(0, -Vec3::Z * 8.).unwrap();
+    let before = mesh.clone();
+    let far: FaceContact = NodeFace {
+        face: [5, 6, 7],
+        ..contact(0.)
+    }
+    .into();
+    let mut reject = |bad| {
+        assert_eq!(
+            impact(&mut mesh, &[contact(0.).into(), bad]),
+            Err(Error::InvalidProjection)
+        );
+        unchanged(&mesh, &before);
+    };
+    for restitution in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+        reject(FaceContact { restitution, ..far });
+    }
+    for bounce_threshold in [-1., f64::NAN, f64::INFINITY] {
+        reject(FaceContact {
+            bounce_threshold,
+            ..far
+        });
+    }
 }
 
 #[test]
