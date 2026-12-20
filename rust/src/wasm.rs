@@ -237,6 +237,7 @@ mod mesh_io;
 mod models;
 mod nonlinear;
 mod peridynamics;
+mod pjacobi;
 mod plasticity;
 mod points;
 mod powertrain;

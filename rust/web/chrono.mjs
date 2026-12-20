@@ -1551,6 +1551,61 @@ function sparseCount(count) {
     return count;
 }
 
+// Scalar projected Jacobi with a diagonal inverse mass matrix. Sparse
+// Jacobians contain [degree of freedom, coefficient] pairs. Supply
+// unilateral: true or finite lower/upper bounds to project the impulse.
+// Zero tolerance requests fixed sweeps. Input rows are unchanged.
+export async function solvePJacobi(source, inverseMass, freeVelocity, rows, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { maxIterations = 50, tolerance = 0, omega = 0.2, sharpness = 1,
+        warmStart = false, ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
+    check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
+    check([tolerance, omega, sharpness].every(Number.isFinite) &&
+        tolerance >= 0 && omega > 0 && omega < 2 && sharpness > 0 && sharpness <= 1);
+    const n = inverseMass?.length;
+    check(Number.isInteger(n) && n > 0 && n <= 100000 && freeVelocity?.length === n);
+    check(Array.isArray(rows) && rows.length <= 100000);
+    let entries = 0;
+    for (const row of rows) {
+        check(Object.prototype.toString.call(row) === "[object Object]" && Array.isArray(row.jacobian));
+        entries += row.jacobian.length;
+        check(entries <= 1000000);
+    }
+    check((rows.length + entries) * maxIterations <= 100000000);
+
+    const wasm = await instantiate(source);
+    const put = doubleWriter(wasm, 2 * n + 7 * rows.length + 2 * entries);
+    for (let i = 0; i < n; i++) put(inverseMass[i]);
+    for (let i = 0; i < n; i++) put(freeVelocity[i]);
+    for (const row of rows) {
+        const { jacobian, unilateral = false, lower, upper, bias = 0, compliance = 0, lambda = 0, ...extra } = row;
+        check(Object.keys(extra).length === 0 && typeof unilateral === "boolean");
+        check(!unilateral || (lower === undefined && upper === undefined));
+        put(Number(unilateral) | (lower === undefined ? 0 : 2) | (upper === undefined ? 0 : 4));
+        put(lower === undefined ? 0 : lower);
+        put(upper === undefined ? 0 : upper);
+        put(bias);
+        put(compliance);
+        put(lambda);
+        put(jacobian.length);
+        for (const entry of jacobian) {
+            check(entry?.length === 2);
+            put(index(entry[0], n));
+            put(entry[1]);
+        }
+    }
+    const count = wasm.solve_pjacobi?.(n, rows.length, entries, maxIterations, tolerance, omega, sharpness, warmStart);
+    if (count === -2) throw new RangeError("Singular projected Jacobi constraint");
+    if (count === -3) throw new RangeError("Projected Jacobi numerical overflow");
+    check(count === 4 + n + rows.length);
+    const data = geometryResult(wasm, count);
+    return {
+        iterations: data[0], maxViolation: data[1], maxDelta: data[2], converged: Boolean(data[3]),
+        velocity: data.subarray(4, 4 + n), lambda: data.subarray(4 + n),
+    };
+}
+
 // Solve a square sparse system from zero-based [row, column, value] entries.
 export async function solveSparse(source, { entries, rhs, initial, method = "gmres", tolerance = 1e-10,
     maxIterations = 1000, restart = 30, precondition = true } = {}) {

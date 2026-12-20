@@ -1,4 +1,4 @@
-//! Projected successive over-relaxation and Barzilai-Borwein for scalar constraints.
+//! Projected Jacobi, successive over-relaxation and Barzilai-Borwein for scalar constraints.
 //!
 //! Based on the bilateral and unilateral updates in `src/chrono/solver/ChSolverPSOR.cpp`
 //! (Alessandro Tasora and Radu Serban, Project Chrono, BSD-3-Clause).
@@ -7,7 +7,9 @@
 
 mod bb;
 mod cone;
+mod pjacobi;
 mod refine;
+pub use pjacobi::{JacobiSolution, PJacobi};
 pub(crate) use refine::refine;
 pub mod coulomb;
 pub use bb::Bb;
@@ -16,6 +18,9 @@ pub use bb::Bb;
 #[derive(Clone, Debug)]
 pub struct Constraint {
     jacobian: Vec<(usize, f64)>,
+    // A boxed lower bound of zero projects like a unilateral row, but
+    // Chrono measures violations differently for the two row types.
+    unilateral: bool,
     lower: f64,
     upper: f64,
     pub bias: f64,
@@ -37,6 +42,7 @@ impl Constraint {
     pub fn bilateral(jacobian: Vec<(usize, f64)>, bias: f64) -> Self {
         Self {
             jacobian,
+            unilateral: false,
             lower: f64::NEG_INFINITY,
             upper: f64::INFINITY,
             bias,
@@ -48,6 +54,7 @@ impl Constraint {
     /// Enforce nonnegative residual and impulse, with at least one equal to zero.
     pub fn unilateral(jacobian: Vec<(usize, f64)>, bias: f64) -> Self {
         Self {
+            unilateral: true,
             lower: 0.0,
             ..Self::bilateral(jacobian, bias)
         }
@@ -145,11 +152,26 @@ fn finite(value: f64) -> Result<f64, SolveError> {
 
 struct InitialState {
     velocity: Vec<f64>,
-    // Schur diagonal and initial projected impulse for each row.
+    // Schur diagonal and initial impulse for each row.
     rows: Vec<(f64, f64)>,
 }
 
 fn initialize(
+    inverse_mass: &[f64],
+    free_velocity: &[f64],
+    constraints: &[Constraint],
+    warm_start: bool,
+) -> Result<InitialState, SolveError> {
+    let mut state = prepare_rows(inverse_mass, free_velocity, constraints, warm_start)?;
+    for (c, (_, lambda)) in constraints.iter().zip(&mut state.rows) {
+        *lambda = c.project(*lambda);
+        c.increment(&mut state.velocity, inverse_mass, *lambda)?;
+    }
+    Ok(state)
+}
+
+// ChSolverPJacobi starts from the free velocity even with seeded multipliers.
+fn prepare_rows(
     inverse_mass: &[f64],
     free_velocity: &[f64],
     constraints: &[Constraint],
@@ -162,7 +184,7 @@ fn initialize(
         return Err(SolveError::InvalidState);
     }
 
-    let mut velocity = free_velocity.to_vec();
+    let velocity = free_velocity.to_vec();
     let mut rows = Vec::with_capacity(constraints.len());
     let mut seen = vec![usize::MAX; inverse_mass.len()];
     for (k, c) in constraints.iter().enumerate() {
@@ -188,8 +210,7 @@ fn initialize(
         if diagonal == 0.0 {
             return Err(SolveError::SingularConstraint(k));
         }
-        let lambda = c.project(if warm_start { c.lambda } else { 0.0 });
-        c.increment(&mut velocity, inverse_mass, lambda)?;
+        let lambda = if warm_start { c.lambda } else { 0.0 };
         rows.push((diagonal, lambda));
     }
 
