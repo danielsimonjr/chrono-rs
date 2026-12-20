@@ -4,26 +4,26 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--impact|--box-impact|--capsule|--box|--box-tilted|--mesh]
+# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--impact|--box-impact|--mesh-impact|--capsule|--box|--box-tilted|--mesh]
 # Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv (default),
 # rust/tests/shell-cylinder-two.csv (--two, repeats the body block),
-# rust/tests/shell-{cylinder,box}-impact.csv (--impact, --box-impact),
+# rust/tests/shell-{cylinder,box,mesh}-impact.csv (--impact, --box-impact, --mesh-impact),
 # rust/tests/shell-capsule-seam.csv (--capsule, upright capsule),
 # rust/tests/shell-box-{flat,tilted}-seam.csv (--box, --box-tilted), or
 # rust/tests/shell-mesh-seam.csv (--mesh, two disconnected triangles).
 usage() {
-    echo "Usage: $0 BUILD OUT [--two|--impact|--box-impact|--capsule|--box|--box-tilted|--mesh]" >&2
+    echo "Usage: $0 BUILD OUT [--two|--impact|--box-impact|--mesh-impact|--capsule|--box|--box-tilted|--mesh]" >&2
     exit 2
 }
 (( $# <= 3 )) || usage
 case ${3:-} in
-    ""|--two|--impact|--box-impact|--capsule|--box|--box-tilted|--mesh) ;;
+    ""|--two|--impact|--box-impact|--mesh-impact|--capsule|--box|--box-tilted|--mesh) ;;
     *) usage ;;
 esac
 # Rows contain step, shell contact count, four node (position, velocity) pairs,
 # body position, velocity, world spin, quaternion wxyz, face mask,
 # then (force, rigid witness) for each of faces 012 and 023.
-# Both impact modes append the rigid contact count, then each rigid-only world
+# Impact modes append the rigid contact count, then each rigid-only world
 # force and torque about the pre-step center (body 0 followed by body 1).
 # State is post-step. Contacts are pre-step and zero-filled when absent.
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -117,7 +117,8 @@ int main(int argc, char** argv) {
     const bool tilted = mode == "--box-tilted";
     const bool box = tilted || mode == "--box" || mode == "--box-impact";
     const bool capsule = mode == "--capsule";
-    const bool impact = mode == "--impact" || mode == "--box-impact";
+    const bool mesh_impact = mode == "--mesh-impact";
+    const bool impact = mode == "--impact" || mode == "--box-impact" || mesh_impact;
     const bool two = impact || mode == "--two";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
@@ -192,7 +193,19 @@ int main(int argc, char** argv) {
         body->SetMass(1.);
         body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
         const ChVector3d start(side * (impact ? 17./128. : .25), side * (impact ? 14./128. : .25), .125);
-        if (mode == "--mesh") {
+        if (mesh_impact) {
+            // Each tip loads a different panel face. The vertical triangles
+            // face each other above the panel as the bodies approach.
+            auto shape = std::make_shared<ChTriangleMeshConnected>();
+            shape->AddTriangle({side*.25, -side*.25, -.25}, {side*.125, -side*.25, .25},
+                               {side*.25, -side*.5, .25});
+            if (side < 0.)
+                shape->AddTriangle({0., -.25, 0.}, {0., .25, 0.}, {0., 0., .375});
+            else
+                shape->AddTriangle({0., -.0625, .0625}, {0., 0., .1875}, {0., .0625, .0625});
+            body->SetPos({side*5./128., 0., 9./32.});
+            body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(contact, shape, false, false, sweep));
+        } else if (mode == "--mesh") {
             // The two tips straddle the diagonal, one above each panel face.
             auto tips = std::make_shared<ChTriangleMeshConnected>();
             tips->AddTriangle({.25, -.25, -.25}, {0., -.25, .25}, {.25, -.5, .25});
@@ -251,8 +264,11 @@ int main(int argc, char** argv) {
         sys.GetContactContainer()->ReportAllContacts(report);
         ChVector3d momentum = VNULL;
         for (const auto& sample : report->samples) {
-            if (step == 0 && sample.mask != 3)
-                throw std::runtime_error("Both faces must initially load each body");
+            if (step == 0) {
+                const unsigned expected = mesh_impact ? (sample.center.x() < 0. ? 2u : 1u) : 3u;
+                if (sample.mask != expected)
+                    throw std::runtime_error("Unexpected initial shell contact faces");
+            }
             ChVector3d torque = sample.rigid_torque;
             for (size_t i = 0; i < 2; ++i)
                 torque += Vcross(sample.point[i] - sample.center, sample.force[i]);

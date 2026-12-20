@@ -244,3 +244,30 @@ for (const mode of ["auto", "scalar"]) {
     await replaySeam(mode, false);
     await replaySeam(mode, true);
 }
+
+// The low tip of each body contacts one shell face. The upright second
+// triangles collide with each other above the seam, including at restart.
+const impact = {
+    create(world, x) {
+        const s = Math.sign(x);
+        const upright = s < 0
+            ? [[0, -0.25, 0], [0, 0.25, 0], [0, 0, 0.375]]
+            : [[0, -0.0625, 0.0625], [0, 0, 0.1875], [0, 0.0625, 0.0625]];
+        const vertices = [
+            [s * 0.25, -s * 0.25, -0.25], [s * 0.125, -s * 0.25, 0.25], [s * 0.25, -s * 0.5, 0.25],
+            ...upright,
+        ];
+        return world.addBody({ mass: 1, position: [x, 0, 0.25 + d],
+            mesh: { vertices, triangles: [[0, 1, 2], [3, 4, 5]], sweepRadius: d } });
+    },
+    contacts(group, ...args) {
+        return group.rigidMeshContacts(...args).map(hit => {
+            assert.deepEqual(hit.faces, [1 - hit.body, 0]);
+            return { ...hit, face: hit.faces[0] };
+        });
+    },
+};
+await replay(impact, new URL("./shell-mesh-impact.csv", import.meta.url), [[0, 135], [153, 0]], 304, {
+    pairedPanel, rigidHits: 290, gapTolerance: gapLimit("scalar"), tolerance: 1e-11,
+    bodies: [-1, 1].map(s => ({ x: s * 5 / 128, speed: [-s * 0.25, 0, -0.125] })),
+});

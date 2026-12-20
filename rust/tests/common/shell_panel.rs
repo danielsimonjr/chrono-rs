@@ -2,8 +2,8 @@
 use super::shell_primitive::{momentum, rigid_world, DT, INERTIA, SWEEP};
 use chrono_rs::{
     math::Vec3,
-    physics::{Body, MeshContactMode},
-    shell::{BendingModel, Mesh},
+    physics::{Body, MeshContactMode, System},
+    shell::{BendingModel, Error, Mesh, SelfContact, SphereContact},
     shell_material::Material,
 };
 
@@ -29,9 +29,6 @@ pub fn replay_panel<const N: usize>(
     impact: bool,
 ) -> (usize, usize) {
     let (mut world, settings) = rigid_world(body);
-    if impact {
-        world.mesh_contact_mode = MeshContactMode::Scalar;
-    }
     let primitive = world.body(0).unwrap();
     let query = if primitive.capsule.is_some() {
         // Use Bullet's per-face witnesses for the cap near the shared edge.
@@ -51,6 +48,24 @@ pub fn replay_panel<const N: usize>(
         body.position.x = x;
         body.position.y = y;
         body.velocity.x = speed;
+    }
+    replay_world(csv, world, settings, unloaded, impact, query)
+}
+
+type Query = fn(&Mesh, &System, f64, SelfContact) -> Result<Vec<SphereContact>, Error>;
+
+/// Replay a configured world with one witness per body on each shell face.
+pub fn replay_world<const N: usize>(
+    csv: &str,
+    mut world: System,
+    settings: SelfContact,
+    unloaded: [[usize; 2]; N],
+    impact: bool,
+    query: Query,
+) -> (usize, usize) {
+    assert_eq!(world.bodies().len(), N);
+    if impact {
+        world.mesh_contact_mode = MeshContactMode::Scalar;
     }
     let initial_momentum = world
         .bodies()
@@ -79,6 +94,7 @@ pub fn replay_panel<const N: usize>(
         assert_eq!(row[0], step as f64);
         if impact && step == 80 {
             // Resume with the same panel and an active multi-point manifold.
+            assert!(row[rigid_start] > 1.);
             let saved = world.checkpoint().unwrap();
             world = chrono_rs::physics::System::from_checkpoint(&saved).unwrap();
             assert_eq!(world.checkpoint().unwrap(), saved);
