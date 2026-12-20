@@ -2472,6 +2472,25 @@ applies their changes. The angular resistance triple sees the velocity
 after the force impulse. Its projection can revise the stored normal
 without revising the preceding velocity increment.
 
+### Lumped mass solvers
+
+Run `bash src/tests/rust/lumped.sh BUILD OUT` against a shared Chrono_core
+build from `688cd2d`. Compare the three output files with the same names
+under `rust/tests`. The C++ variables have identity mass blocks so the
+tests distinguish the supplied diagonal from the variable masses.
+
+- `lumped.csv` records six masses, six applied forces and six accelerations
+  for four load cases from `ChSolverLumped`.
+- `lumped-scalar.csv` covers 18 scalar solves with `ChSolverLumpedPSOR`.
+- `lumped-psor.csv` covers 40 joint and sliding contact solves, including
+  cohesive contacts, warm starts and early termination.
+
+The constrained traces follow the scalar and contact PSOR layouts above.
+Compare velocities, multipliers, iteration counts, maximum violations
+and multiplier changes. These references cover supplied rows. Integration
+with a lumped finite-element timestepper and independent comparisons for
+rolling and spinning resistance remain open.
+
 ### Sequential projected SOR in a spinning mesh stack
 
 Run `bash src/tests/rust/pjacobi-stack.sh BUILD OUT --psor` against

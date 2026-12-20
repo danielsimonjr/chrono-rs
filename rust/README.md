@@ -259,6 +259,34 @@ The solver stops after a sweep if the maximum incoming violation over
 its rows is strictly below tolerance. This standalone API leaves the
 existing rigid world `"psor"` mode and Rust `Psor` settings unchanged.
 
+### Lumped mass and constrained motion
+
+Use `solveLumped` to compute acceleration from a diagonal mass matrix
+and applied forces. Include penalty forces in the force vector. For a
+constrained velocity solve, pass the mass diagonal and the assembled
+momentum right-hand side to `solveLumpedPsor`. For example, two masses
+with initial speeds of 3 and 0 m/s acquire the same velocity under a
+bilateral constraint.
+
+```js
+import { solveLumped, solveLumpedPsor } from "./chrono.mjs";
+
+const mass = [2, 4];
+const acceleration = await solveLumped(module, mass, [6, -4]); // [3, -1]
+const result = await solveLumpedPsor(module, mass, [6, 0], [
+    { jacobian: [[0, 1], [1, -1]] },
+], { maxIterations: 1 });
+// result.velocity is [1, 1] and result.lambda is [-4].
+```
+
+Both calls require finite, strictly positive masses for active degrees
+of freedom. The constrained solver also needs finite reciprocals. Its
+row layout, friction groups, warm starts and diagnostics follow
+`solveChronoPsor`. Rust exposes `solver::lumped_acceleration` and the
+`ChronoPsor` methods `solve_lumped`, `solve_lumped_contacts` and
+`solve_lumped_resistance`. These calls use the diagonal you supply and
+leave the rigid world's mass model unchanged.
+
 ### Projected Jacobi for scalar constraints
 
 Use `solver::PJacobi::solve` in Rust or `solvePJacobi` in JavaScript to

@@ -1617,14 +1617,39 @@ function checkSweepSettings(maxIterations, omega, sharpness, tolerance) {
         Number.isFinite(sharpness) && sharpness > 0 && sharpness <= 1);
 }
 
-// The projected solvers use a diagonal inverse mass matrix. Sparse
+function diagonalSize(diagonal, vector) {
+    const n = diagonal?.length;
+    check(Number.isInteger(n) && n > 0 && n <= 100000 && vector?.length === n);
+    return n;
+}
+
+function writeDiagonal(wasm, diagonal, vector, n, extra = 0) {
+    const put = doubleWriter(wasm, 2 * n + extra);
+    for (let i = 0; i < n; i++) put(diagonal[i]);
+    for (let i = 0; i < n; i++) put(vector[i]);
+    return put;
+}
+
+// Unconstrained acceleration for a lumped mass diagonal and a force RHS.
+export async function solveLumped(source, mass, rhs) {
+    const n = diagonalSize(mass, rhs);
+    const wasm = await instantiate(source);
+    check(typeof wasm.solve_lumped === "function");
+    writeDiagonal(wasm, mass, rhs, n);
+    const count = wasm.solve_lumped(n);
+    if (count === -3) throw new RangeError("Lumped acceleration numerical overflow");
+    check(count === n);
+    return geometryResult(wasm, count);
+}
+
+// The projected solvers take either inverse masses and free velocities
+// or a lumped mass diagonal and RHS. Sparse
 // Jacobians contain [degree of freedom, coefficient] pairs. Supply
 // unilateral: true or finite lower/upper bounds to project the impulse.
 // Friction groups trailing rows as N,U,V for a scalar or [slide,roll,spin].
 // Nonzero roll or spin adds spin, roll-U, roll-V to that contact.
-async function projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, method) {
-    const n = inverseMass?.length;
-    check(Number.isInteger(n) && n > 0 && n <= 100000 && freeVelocity?.length === n);
+async function projectedInput(source, diagonal, vector, rows, friction, maxIterations, method) {
+    const n = diagonalSize(diagonal, vector);
     check(Array.isArray(rows) && rows.length <= 100000);
     const size = rows.length;
     check(Array.isArray(friction) && 3 * friction.length <= size);
@@ -1652,11 +1677,10 @@ async function projectedInput(source, inverseMass, freeVelocity, rows, friction,
     const wasm = await instantiate(source);
     if (method === "apgd") check(typeof wasm.solve_apgd === "function");
     if (method === "chrono-psor") check(typeof wasm.solve_chrono_psor === "function");
+    if (method === "lumped-psor") check(typeof wasm.solve_lumped_psor === "function");
     // Preserve the original Jacobi scalar and sliding-only entry points.
     const width = method === "pjacobi" && !resistance ? 1 : 3;
-    const put = doubleWriter(wasm, 2 * n + 7 * size + 2 * entries + width * contacts);
-    for (let i = 0; i < n; i++) put(inverseMass[i]);
-    for (let i = 0; i < n; i++) put(freeVelocity[i]);
+    const put = writeDiagonal(wasm, diagonal, vector, n, 7 * size + 2 * entries + width * contacts);
     for (const row of rows) {
         const { jacobian, unilateral = false, lower, upper, bias = 0, compliance = 0, lambda = 0, ...extra } = row;
         check(Object.keys(extra).length === 0 && typeof unilateral === "boolean");
@@ -1689,19 +1713,25 @@ export async function solveChronoPsor(source, inverseMass, freeVelocity, rows, o
     return solveSweeps("chrono-psor", source, inverseMass, freeVelocity, rows, options);
 }
 
-async function solveSweeps(method, source, inverseMass, freeVelocity, rows, options) {
-    const psor = method === "chrono-psor";
+// Build free velocities and inverse masses in the native lumped solver.
+export async function solveLumpedPsor(source, mass, rhs, rows, options = {}) {
+    return solveSweeps("lumped-psor", source, mass, rhs, rows, options);
+}
+
+async function solveSweeps(method, source, diagonal, vector, rows, options) {
+    const psor = method !== "pjacobi";
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { maxIterations = 50, tolerance = 0, omega = psor ? 1 : 0.2, sharpness = 1,
         warmStart = false, friction = [], ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     checkSweepSettings(maxIterations, omega, sharpness, tolerance);
     const { wasm, n, size, entries, contacts, resistance } =
-        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, method);
+        await projectedInput(source, diagonal, vector, rows, friction, maxIterations, method);
     const args = [n, size, entries, maxIterations, tolerance, omega, sharpness, warmStart];
     let count;
     if (psor) {
-        count = wasm.solve_chrono_psor(...args, contacts);
+        const operation = method === "lumped-psor" ? wasm.solve_lumped_psor : wasm.solve_chrono_psor;
+        count = operation(...args, contacts);
     } else {
         const operation = resistance ? wasm.solve_pjacobi_resistance : wasm.solve_pjacobi_contacts;
         count = contacts ? operation?.(...args, contacts) : wasm.solve_pjacobi?.(...args);

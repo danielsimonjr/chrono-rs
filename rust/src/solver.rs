@@ -9,6 +9,8 @@
 mod apgd;
 mod bb;
 mod cone;
+mod lumped;
+pub use lumped::lumped_acceleration;
 mod pjacobi;
 mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
@@ -232,7 +234,22 @@ fn prepare_rows(
         return Err(SolveError::InvalidState);
     }
 
-    let velocity = free_velocity.to_vec();
+    assemble_rows::<false>(
+        inverse_mass,
+        free_velocity.to_vec(),
+        constraints,
+        warm_start,
+        scalar_rows,
+    )
+}
+
+fn assemble_rows<const LUMPED: bool>(
+    inverse_mass: &[f64],
+    velocity: Vec<f64>,
+    constraints: &[Constraint],
+    warm_start: bool,
+    scalar_rows: usize,
+) -> Result<InitialState, SolveError> {
     let mut rows = Vec::with_capacity(constraints.len());
     let mut seen = vec![usize::MAX; inverse_mass.len()];
     for (k, c) in constraints.iter().enumerate() {
@@ -253,7 +270,13 @@ fn prepare_rows(
                 return Err(SolveError::InvalidConstraint(k));
             }
             seen[i] = k;
-            diagonal = finite(diagonal + j * inverse_mass[i] * j)?;
+            // ChSolverLumpedPSOR squares each sparse entry before scaling.
+            let term = if LUMPED {
+                j * j * inverse_mass[i]
+            } else {
+                j * inverse_mass[i] * j
+            };
+            diagonal = finite(diagonal + term)?;
         }
         // Grouped Jacobi contacts check the averaged diagonal instead.
         if k < scalar_rows && diagonal == 0.0 {
