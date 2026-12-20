@@ -46,28 +46,48 @@ fn scene() -> (Mesh, System, SelfContact) {
     (mesh, world, settings)
 }
 
-fn momentum(mesh: &Mesh) -> Vec3 {
-    (0..mesh.node_count()).fold(Vec3::ZERO, |p, i| {
+fn add_tip(mesh: &mut Mesh) {
+    let ids = [
+        Vec3::new(-0.375, -0.25, SWEEP),
+        Vec3::new(-0.625, -0.25, SWEEP + 0.5),
+        Vec3::new(-0.375, -0.5, SWEEP + 0.5),
+    ]
+    .map(|p| mesh.add_node(p, false).unwrap());
+    mesh.add_triangle(ids, Material::isotropic(1000., 0.).unwrap(), 60., 0.1)
+        .unwrap();
+}
+
+fn momentum(mesh: &Mesh, first: usize) -> Vec3 {
+    (first..mesh.node_count()).fold(Vec3::ZERO, |p, i| {
         let node = mesh.node(i).unwrap();
         p + node.velocity * node.mass
     })
 }
 
-#[test]
-fn sliding_sphere_matches_chrono_and_transfers_contact_impulses() {
+fn check_trajectory(csv: &str, mixed: bool) -> usize {
     let (mut mesh, mut world, settings) = scene();
-    let csv = include_str!("shell-sphere.csv");
+    if mixed {
+        add_tip(&mut mesh);
+    }
     assert_eq!(csv.lines().count(), 256);
     let mut active = 0;
     for (step, line) in csv.lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(row.len(), 29);
+        assert_eq!(row.len(), if mixed { 54 } else { 29 });
         assert_eq!(row[0], step as f64);
-        let before = momentum(&mesh);
+        let before = momentum(&mesh, 0);
+        let tip_before = momentum(&mesh, 3);
         let body = world.body(0).unwrap();
         let (velocity, spin) = (body.velocity, body.angular_velocity);
         let hits = mesh.sphere_contacts(&world, DT, settings).unwrap();
-        assert_eq!(hits.len() as f64, row[1], "step {step}");
+        let internal = mesh.self_contacts(DT, settings).unwrap();
+        let total = hits.len() + internal.len();
+        assert_eq!(total as f64, row[1], "step {step}");
+        let mut tip_force = Vec3::ZERO;
+        for hit in &internal {
+            assert_eq!(hit.faces, [0, 1]);
+            tip_force += hit.force;
+        }
         let mut force = Vec3::ZERO;
         let mut torque = Vec3::ZERO;
         for hit in &hits {
@@ -88,14 +108,23 @@ fn sliding_sphere_matches_chrono_and_transfers_contact_impulses() {
             // Reduced mass 1/2, tangential trial below the friction cap.
             assert_eq!(force, Vec3::new(-1.125, 0., 4.125));
             assert_eq!(torque, Vec3::Y * 0.28125);
+            if mixed {
+                assert_eq!(tip_force, Vec3::Z * 4.);
+            }
         }
-        let count = mesh.step_with_spheres(&mut world, DT, settings).unwrap();
-        assert_eq!(count, hits.len());
+        let count = if mixed {
+            mesh.step_with_spheres_and_self_contact(&mut world, DT, settings)
+        } else {
+            mesh.step_with_spheres(&mut world, DT, settings)
+        }
+        .unwrap();
+        assert_eq!(count, total);
         active += count;
         assert_eq!(mesh.time(), (step + 1) as f64 * DT);
         assert_eq!(world.time(), mesh.time());
         let sphere = world.body(0).unwrap();
-        assert!((momentum(&mesh) - before + force * DT).norm() < 1e-12);
+        assert!((momentum(&mesh, 0) - before + force * DT).norm() < 1e-12);
+        assert!((momentum(&mesh, 3) - tip_before - tip_force * DT).norm() < 1e-12);
         assert!(((sphere.velocity - velocity) * sphere.mass() - force * DT).norm() < 1e-12);
         assert!(((sphere.angular_velocity - spin) * INERTIA - torque * DT).norm() < 1e-12);
 
@@ -110,7 +139,7 @@ fn sliding_sphere_matches_chrono_and_transfers_contact_impulses() {
                 column += 1;
             }
         };
-        for id in 0..3 {
+        for id in 0..mesh.node_count() {
             let node = mesh.node(id).unwrap();
             compare(node.position, 1e-8);
             compare(node.velocity, 1e-7);
@@ -118,8 +147,37 @@ fn sliding_sphere_matches_chrono_and_transfers_contact_impulses() {
         compare(sphere.position, 1e-8);
         compare(sphere.velocity, 1e-7);
         compare(sphere.angular_velocity, 1e-7);
+        if mixed {
+            compare(force, 1e-5);
+            compare(tip_force, 1e-5);
+            let mask = u8::from(!hits.is_empty()) | (u8::from(!internal.is_empty()) << 1);
+            assert_eq!(mask as f64, row[53], "step {step}");
+        }
     }
-    assert_eq!(active, 168);
+    active
+}
+
+#[test]
+fn sliding_sphere_matches_chrono_and_transfers_contact_impulses() {
+    assert_eq!(
+        check_trajectory(include_str!("shell-sphere.csv"), false),
+        168
+    );
+}
+
+#[test]
+fn simultaneous_sphere_and_self_contact_match_chrono() {
+    assert_eq!(check_trajectory(include_str!("shell-mixed.csv"), true), 232);
+}
+
+#[test]
+fn sphere_step_excludes_the_disconnected_tip_by_default() {
+    let (mut mesh, mut world, settings) = scene();
+    add_tip(&mut mesh);
+    assert_eq!(mesh.self_contacts(DT, settings).unwrap().len(), 1);
+    assert_eq!(mesh.step_with_spheres(&mut world, DT, settings).unwrap(), 1);
+    assert!(momentum(&mesh, 3).norm() < 1e-12);
+    assert!(momentum(&mesh, 0).norm() > 0.);
 }
 
 #[test]
@@ -137,7 +195,7 @@ fn both_masks_must_permit_the_pair() {
             .is_empty());
         assert_eq!(mesh.step_with_spheres(&mut world, DT, settings).unwrap(), 0);
         assert_eq!(world.body(0).unwrap().velocity, velocity);
-        assert_eq!(momentum(&mesh), Vec3::ZERO);
+        assert_eq!(momentum(&mesh, 0), Vec3::ZERO);
         mesh.set_collision_filter(1, 1 << 15).unwrap();
         world.body_mut(0).unwrap().mask = 1 << 1;
         assert_eq!(mesh.sphere_contacts(&world, DT, settings).unwrap().len(), 1);
@@ -165,15 +223,22 @@ fn unchanged(mesh: &Mesh, prior: &Mesh, world: &System, checkpoint: &[u8]) {
 #[test]
 fn massless_shell_node_rolls_back_both_participants() {
     let (mut mesh, mut world, settings) = scene();
+    add_tip(&mut mesh);
     mesh.add_node(Vec3::Z, false).unwrap();
     mesh.set_load(1, Vec3::X).unwrap();
     world.body_mut(0).unwrap().apply_force(Vec3::Y);
     let prior = mesh.clone();
     let checkpoint = world.checkpoint().unwrap();
     assert_eq!(mesh.sphere_contacts(&world, DT, settings).unwrap().len(), 1);
+    assert_eq!(mesh.self_contacts(DT, settings).unwrap().len(), 1);
     unchanged(&mesh, &prior, &world, &checkpoint);
     assert_eq!(
         mesh.step_with_spheres(&mut world, DT, settings),
+        Err(Error::MasslessNode)
+    );
+    unchanged(&mesh, &prior, &world, &checkpoint);
+    assert_eq!(
+        mesh.step_with_spheres_and_self_contact(&mut world, DT, settings),
         Err(Error::MasslessNode)
     );
     unchanged(&mesh, &prior, &world, &checkpoint);
@@ -261,4 +326,27 @@ fn sliding_over_a_shared_edge_preserves_both_face_contacts() {
         }
     }
     assert_eq!((total, unloaded), (231, 16));
+}
+
+#[test]
+fn failed_rigid_step_discards_prepared_shell_loads() {
+    let (mut mesh, mut world, settings) = scene();
+    add_tip(&mut mesh);
+    mesh.set_load(1, Vec3::X).unwrap();
+    world.body_mut(0).unwrap().apply_force(Vec3::Y);
+    let prior = mesh.clone();
+    let checkpoint = world.checkpoint().unwrap();
+    world.gravity.x = f64::NAN;
+    assert_eq!(
+        mesh.step_with_spheres_and_self_contact(&mut world, DT, settings),
+        Err(Error::Rigid(chrono_rs::physics::Error::InvalidEnvironment))
+    );
+    world.gravity = Vec3::ZERO;
+    unchanged(&mesh, &prior, &world, &checkpoint);
+    assert_eq!(
+        mesh.step_with_spheres_and_self_contact(&mut world, DT, settings)
+            .unwrap(),
+        2
+    );
+    assert!((momentum(&mesh, 0) - Vec3::new(2.125, 0., -4.125) * DT).norm() < 1e-12);
 }

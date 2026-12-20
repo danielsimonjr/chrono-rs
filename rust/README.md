@@ -2846,8 +2846,18 @@ Each hit reports the force on the sphere at `pointB`. The opposite load
 acts on the triangle at `pointA`. The query leaves both clocks unchanged.
 Advance through the pair to keep their clocks synchronized and use the
 same SMC law on both sides. Family masks apply. Other rigid shapes still
-interact within the rigid world. Shell self-contact is excluded from this
-step. A rigid checkpoint saves only the rigid world.
+interact within the rigid world. A rigid checkpoint saves only the rigid world.
+
+By default the shell interacts only with spheres. To also resolve contact
+between disconnected faces of the same shell, call
+`Mesh::step_with_spheres_and_self_contact` or `pair.step(dt, options, true)`.
+Use this in place of the standard step. Both sets of forces use the same
+starting state and the shell and rigid clocks advance once. The returned
+count includes sphere–shell and shell self-contacts, including zero-force
+contacts, and excludes rigid-only contacts. Before stepping, inspect each
+set separately with `pair.contacts(dt, options)` and
+`pair.shell.selfContacts(dt, options)`. The shell's family mask must permit
+its own family for self-contact.
 
 ### Flexible boundaries
 

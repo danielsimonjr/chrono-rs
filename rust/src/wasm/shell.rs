@@ -700,6 +700,7 @@ pub extern "C" fn shell_spheres(
     slip_threshold: f64,
     impact_velocity: f64,
     effective_radius: f64,
+    self_contact: bool,
 ) -> i32 {
     let Ok(Some(smc)) = super::assembly::decode_smc(
         model,
@@ -720,8 +721,12 @@ pub extern "C" fn shell_spheres(
     if !report {
         return MESH.with_borrow_mut(|mesh| {
             super::WORLD.with_borrow_mut(|world| {
-                mesh.step_with_spheres(world, dt, settings)
-                    .map_or(-1, |count| count as i32)
+                if self_contact {
+                    mesh.step_with_spheres_and_self_contact(world, dt, settings)
+                } else {
+                    mesh.step_with_spheres(world, dt, settings)
+                }
+                .map_or(-1, |count| count as i32)
             })
         });
     }

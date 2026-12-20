@@ -2344,11 +2344,14 @@ export async function createShellSphereSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
     const world = rigidApi(wasm, gravity, { standalone: true });
     const shell = shellApi(wasm, gravity);
-    function evaluate(report, dt, options) {
+    function evaluate(report, dt, options, selfContact = false) {
         check(typeof wasm.shell_spheres === "function" && Number.isFinite(dt) && dt > 0);
         const { surface, law } = shellSurface(options);
         writeVectors(wasm, wasm.mesh_values, surface);
-        const count = wasm.shell_spheres(report, dt, ...law);
+        check(typeof selfContact === "boolean");
+        // Older modules ignore extra arguments. Reject unsupported self-contact.
+        check(!selfContact || wasm.shell_spheres.length === law.length + 3);
+        const count = wasm.shell_spheres(report, dt, ...law, selfContact);
         check(count >= 0);
         return count;
     }
@@ -2368,7 +2371,7 @@ export async function createShellSphereSystem(source, gravity = [0, 0, 0]) {
                 };
             });
         },
-        step(dt, options) { return evaluate(false, dt, options); },
+        step(dt, options, selfContact) { return evaluate(false, dt, options, selfContact); },
     };
 }
 
