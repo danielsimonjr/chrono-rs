@@ -1357,8 +1357,13 @@ function meshApi(wasm, gravity) {
         },
         solveStatic() { check(wasm.mesh_static()); },
         step(dt, method = "explicit") {
-            check(Number.isFinite(dt) && ["explicit", "implicit"].includes(method));
-            check(wasm.mesh_step(dt, method === "implicit"));
+            check(Number.isFinite(dt));
+            if (method === "explicit" || method === "implicit") {
+                check(wasm.mesh_step(dt, method === "implicit"));
+                return;
+            }
+            const index = ["euler", "heun", "rk4"].indexOf(method);
+            check(index >= 0 && wasm.mesh_step_explicit?.(dt, index));
         },
     };
 }
