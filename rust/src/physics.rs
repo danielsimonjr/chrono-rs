@@ -546,11 +546,25 @@ pub struct ContactSolveStats {
     pub converged: bool,
 }
 
+/// Final sweep diagnostics for the fixed-budget projected Jacobi solver.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JacobiSolveStats {
+    pub iterations: usize,
+    pub max_violation: f64,
+    pub max_delta: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SolveStats {
+    Bb(ContactSolveStats),
+    Jacobi(JacobiSolveStats),
+}
+
 #[derive(Clone, Debug)]
 pub struct System {
     // Only accepted steps advance Bullet's compound child allocation order.
     child_pairs: contact::ChildPairs,
-    contact_stats: Option<ContactSolveStats>,
+    contact_stats: Option<SolveStats>,
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
@@ -983,7 +997,19 @@ impl System {
     /// Coupled BB diagnostics for the last successful step, absent on
     /// other steps and after restoring a checkpoint.
     pub fn contact_solve_stats(&self) -> Option<ContactSolveStats> {
-        self.contact_stats
+        match self.contact_stats {
+            Some(SolveStats::Bb(stats)) => Some(stats),
+            _ => None,
+        }
+    }
+
+    /// Jacobi diagnostics for the last successful constraint solve.
+    /// Free flight and checkpoint restore clear these diagnostics.
+    pub fn jacobi_solve_stats(&self) -> Option<JacobiSolveStats> {
+        match self.contact_stats {
+            Some(SolveStats::Jacobi(stats)) => Some(stats),
+            _ => None,
+        }
     }
 
     /// Net rigid contact force and torque on a body, including fixed supports,
@@ -1196,7 +1222,7 @@ impl System {
         let mut local_spins = Vec::new();
         if material.is_some()
             && self.mesh_contact_mode == MeshContactMode::Scalar
-            && self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact
+            && self.joint_solver.coupled_contacts()
         {
             local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
@@ -1229,8 +1255,7 @@ impl System {
             } else {
                 // A separating body can spend many unconstrained steps in
                 // flight before the next impact. Preserve qdot on that path.
-                let coupled = self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact
-                    && self.nsc.is_some();
+                let coupled = self.joint_solver.coupled_contacts() && self.nsc.is_some();
                 if coupled {
                     for (body, old) in self.next.iter_mut().zip(&self.bodies) {
                         if !old.fixed
@@ -1245,11 +1270,13 @@ impl System {
                 // The empty projected gradient is exactly zero. ChSolverBB
                 // checks it after one iteration. Keep the free-flight fast
                 // path without allocating rows or round-tripping velocities.
-                let stats = coupled.then_some(ContactSolveStats {
-                    iterations: 1,
-                    relative_residual: 0.,
-                    converged: true,
-                });
+                let stats = (coupled
+                    && self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact)
+                    .then_some(SolveStats::Bb(ContactSolveStats {
+                        iterations: 1,
+                        relative_residual: 0.,
+                        converged: true,
+                    }));
                 (Vec::new(), stats)
             };
         // ChBody::IntStateScatter updates the pose before ClampSpeed.

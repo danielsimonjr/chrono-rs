@@ -434,6 +434,11 @@ pub extern "C" fn mesh_contact_mode() -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn set_pjacobi_solver() {
+    WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::PJacobi);
+}
+
+#[no_mangle]
 pub extern "C" fn set_bb_contact_solver() {
     WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::BarzilaiBorweinContact);
 }
