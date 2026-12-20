@@ -1116,7 +1116,9 @@ it to contact. Native Rust and Wasm match the C++ order, gap, witnesses
 and normal to 1e−14 across 360 sphere and 432 capsule contacts. There
 are 18 empty passes and 108 reported contacts with positive gaps. The
 tests restore after each step, then reset all three poses and velocities.
-Free trajectories remain unverified for this scene.
+[Filtered free motion](#filtered-probes-on-a-moving-mesh) covers two
+insertion orders at zero envelope. The padded case and the other four
+orders still have prescribed poses only.
 
 ```sh
 bash src/tests/rust/mesh-rounded-repeat.sh build out/rounded
@@ -1319,6 +1321,32 @@ CHRONO_MOBILE_TRACE="$out/native.csv" cargo test --locked --test mesh_rounded_dr
 CHRONO_MOBILE_TRACE="$out/wasm.csv" node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
 python3 src/tests/rust/mesh-rounded-drop.py "$out" --mobile --fixture "$out/summary.csv"
 cmp rust/tests/mesh-rounded-drop-mobile.csv "$out/summary.csv"
+```
+
+### Filtered probes on a moving mesh
+
+The same seven shape combinations as the mobile stacks start side by
+side, 0.25 m apart. Both probes belong to family 1 and exclude their own
+family. Their shapes can overlap while each contacts the free four-face
+mesh independently. All three bodies have zero collision envelopes and
+rolling and spinning resistance. Two friction settings and forward and
+reverse insertion give 28 trajectories of 128 steps at 1/256 s.
+
+Native Rust and Wasm match the C++ positions, velocities, spins, impulses,
+ordered contact geometry and iteration counts over 3,584 steps. The
+orientation tolerance is 1e−15 after normalizing the C++ quaternion.
+There are 494 contacts across 270 steps. Both probes contact the mesh
+on 96 steps and both receive vertical impulses above 1e−9 N·s on 28.
+The solver uses 9,252 iterations. Eighteen solves reach the 300-iteration
+cap, so matching results do not establish convergence for those solves.
+
+```sh
+out="$PWD/out/filtered"
+bash src/tests/rust/mesh-rounded-drop.sh build "$out" --filtered
+CHRONO_FILTERED_TRACE="$out/native.csv" cargo test --locked --test mesh_rounded_drop filtered
+CHRONO_FILTERED_TRACE="$out/wasm.csv" node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
+python3 src/tests/rust/mesh-rounded-drop.py "$out" --filtered --fixture "$out/summary.csv"
+cmp rust/tests/mesh-rounded-drop-filtered.csv "$out/summary.csv"
 ```
 
 ### Connected triangles against boxes

@@ -67,6 +67,7 @@ enum Mode {
     CompliantBoth,
     Cohesive,
     Mobile,
+    Filtered,
 }
 
 fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
@@ -97,7 +98,22 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
     a.velocity = Vec3::new(0.125, 0., -0.375);
     b.position = a.position + Vec3::Z * (ha + hb - OVERLAP);
     b.velocity = Vec3::new(0., 0., -0.75);
-    let mut bodies = [floor(mode == Mode::Mobile), a, b];
+    let mobile = matches!(mode, Mode::Mobile | Mode::Filtered);
+    let mut ground = floor(mobile);
+    ground.family = 0;
+    ground.mask = 0x7fff;
+    if mode == Mode::Filtered {
+        a.position.x = 0.375;
+        b.position = Vec3::new(0.625, 0.5, hb + SWEEP - OVERLAP);
+        for probe in [&mut a, &mut b] {
+            probe.family = 1;
+            probe.mask = 0x7ffd;
+        }
+    } else {
+        a.mask = 0x7fff;
+        b.mask = 0x7fff;
+    }
+    let mut bodies = [ground, a, b];
     let resistance = ContactResistance {
         rolling: 1. / 128.,
         spinning: 1. / 256.,
@@ -109,7 +125,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
     } else if mode != Mode::None {
         bodies[0].resistance = resistance;
         bodies[1].resistance = resistance;
-        if matches!(mode, Mode::Both | Mode::CompliantBoth | Mode::Mobile) {
+        if mobile || matches!(mode, Mode::Both | Mode::CompliantBoth) {
             bodies[2].resistance = resistance;
         }
     }
@@ -128,17 +144,12 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
         bodies.reverse();
     }
     let layer = |id: usize| if reverse { 2 - id } else { id };
-    for mut body in bodies {
-        body.mask = 0x7fff;
+    for body in bodies {
         world.add_body(body);
     }
     // Trace the two probes first, then the floor if it is free to move.
     let ids = [layer(1), layer(2), layer(0)];
-    let moving = if mode == Mode::Mobile {
-        &ids[..]
-    } else {
-        &ids[..2]
-    };
+    let moving = if mobile { &ids[..] } else { &ids[..2] };
     let mut replay = world.clone();
     for step in 0..128 {
         let before = ids.map(|id| world.body(id).unwrap().velocity);
@@ -192,8 +203,13 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
         write!(out, ",{},{}", hits.len(), iterations)?;
         for hit in hits {
             let (i, j) = (layer(hit.a), layer(hit.b));
-            assert_eq!(i.abs_diff(j), 1);
-            record.push(if i.min(j) == 0 { '0' } else { '1' });
+            let pair_ids = (i.min(j), i.max(j));
+            record.push(match pair_ids {
+                (0, 1) => '0',
+                (0, 2) if mode == Mode::Filtered => '1',
+                (1, 2) if mode != Mode::Filtered => '1',
+                _ => panic!("{pair} unexpected contact {pair_ids:?} at step {step}"),
+            });
             let c = hit.contact;
             // Chrono's reported contact plane normalizes the collision normal.
             let normal = c.normal * c.normal.norm_squared().sqrt().recip();
@@ -284,5 +300,14 @@ fn rounded_stacks_on_mobile_mesh() -> io::Result<()> {
         include_str!("mesh-rounded-drop-mobile.csv"),
         Mode::Mobile,
         "CHRONO_MOBILE_TRACE",
+    )
+}
+
+#[test]
+fn filtered_probes_on_mobile_mesh() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop-filtered.csv"),
+        Mode::Filtered,
+        "CHRONO_FILTERED_TRACE",
     )
 }

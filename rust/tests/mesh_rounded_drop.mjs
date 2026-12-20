@@ -27,6 +27,8 @@ function halfHeight(shape) {
     return (shape.box?.[2] ?? shape.cylinder[1]) / 2;
 }
 
+const mobile = mode => mode === "mobile" || mode === "filtered";
+
 function setup(pair, friction, reverse, mode) {
     world.reset(gravity);
     world.setJointSolver("bb-contact");
@@ -34,19 +36,22 @@ function setup(pair, friction, reverse, mode) {
     world.setMeshContactMode("scalar");
     const [first, second] = pair.split("-");
     const a = lower[first], b = upper[second];
+    const filtered = mode === "filtered";
     const za = halfHeight(a) + floor.mesh.sweepRadius - 1 / 1024;
-    const zb = za + halfHeight(a) + halfHeight(b) - 1 / 1024;
-    const base = mode === "mobile" ? { mesh: floor.mesh, mass: 2 } : floor;
-    const layers = [base, { ...a, mass: 2, position: [0.5, 0.5, za] },
-        { ...b, mass: 2, position: [0.5, 0.5, zb] }];
+    const zb = filtered ? halfHeight(b) + floor.mesh.sweepRadius - 1 / 1024
+        : za + halfHeight(a) + halfHeight(b) - 1 / 1024;
+    const base = mobile(mode) ? { mesh: floor.mesh, mass: 2 } : floor;
+    const layers = [base, { ...a, mass: 2, position: [filtered ? 0.375 : 0.5, 0.5, za] },
+        { ...b, mass: 2, position: [filtered ? 0.625 : 0.5, 0.5, zb] }];
     const ids = [];
     for (const layer of reverse ? [2, 1, 0] : [0, 1, 2]) {
         const shape = layers[layer];
         const id = world.addBody(shape);
         ids[layer] = id;
-        world.setCollisionFilter(id, 0, 0x7fff);
+        if (filtered && layer) world.setCollisionFilter(id, 1, 0x7ffd);
+        else world.setCollisionFilter(id, 0, 0x7fff);
         if (mode === "cohesive") world.setCohesionImpulse(id, 1 / 256);
-        if (["both", "compliant", "mobile"].includes(mode) || (mode === "floor" && layer < 2)) {
+        if (mobile(mode) || mode === "both" || mode === "compliant" || (mode === "floor" && layer < 2)) {
             world.setContactResistance(id, { rolling: 1 / 128, spinning: 1 / 256 });
         }
         if (mode === "compliant") {
@@ -89,7 +94,7 @@ async function compare(mode, suffix, trace) {
                 assert.equal(expected.length, 128);
                 const ids = setup(pair, friction, reverse, mode);
                 const movers = ids.slice(1);
-                if (mode === "mobile") movers.push(ids[0]);
+                if (mobile(mode)) movers.push(ids[0]);
                 assert.equal(state.length, 13 * movers.length);
                 for (let step = 0; step < 128; step++) {
                     const row = [pair, friction, reverse, step];
@@ -119,6 +124,10 @@ async function compare(mode, suffix, trace) {
                     assert.ok(row.slice(1).every(Number.isFinite), key);
                     const sequence = hits.map(hit => {
                         const a = ids.indexOf(hit.a), b = ids.indexOf(hit.b);
+                        if (mode === "filtered") {
+                            assert.equal(Math.min(a, b), 0, key);
+                            return Math.max(a, b) - 1;
+                        }
                         assert.equal(Math.abs(a - b), 1, key);
                         return Math.min(a, b);
                     }).join("");
@@ -146,3 +155,4 @@ await compare("floor", "-mixed-resistance", process.env.CHRONO_MIXED_TRACE);
 await compare("compliant", "-compliant", process.env.CHRONO_COMPLIANT_TRACE);
 await compare("cohesive", "-cohesive", process.env.CHRONO_COHESIVE_TRACE);
 await compare("mobile", "-mobile", process.env.CHRONO_MOBILE_TRACE);
+await compare("filtered", "-filtered", process.env.CHRONO_FILTERED_TRACE);
