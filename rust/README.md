@@ -2672,6 +2672,24 @@ and `elasticity` options follow the rigid system's `setSmc`,
 `setSmcMaterial` and `setHertzMaterial` settings. These properties apply
 uniformly to the shell, independently of its elastic plies.
 
+To inspect forces before advancing, call `shell.selfContacts(dt, options)`
+or `mesh.self_contacts(dt, settings)` in Rust. The query uses the proposed
+timestep for friction and leaves the shell unchanged. Each record contains
+`faces` in A, B order, world points `pointA` and `pointB` in metres
+(`point_a` and `point_b` in Rust), and the world `force` on B in newtons.
+A receives the opposite force. A pair can have multiple contact points,
+including points with zero force. Use the automatic step or replay the
+forces once through `stepWithContacts`.
+
+```js
+const loads = shell.selfContacts(dt, options).flatMap(({ faces, pointA, pointB, force }) => [
+    { face: faces[0], point: pointA, force: force.map(x => -x) },
+    { face: faces[1], point: pointB, force },
+]);
+shell.stepWithContacts(dt, loads);
+```
+
+JavaScript replay supports up to 65,536 loads (32,768 contacts).
 The search rebuilds from the current nodes each step. Shared node IDs
 exclude a pair. Distinct nodes at the same position retain their identities.
 The limits are 65,536 nodes, faces and output contacts each and the same

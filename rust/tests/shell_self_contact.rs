@@ -2,7 +2,7 @@
 use chrono_rs::{
     math::Vec3,
     physics::{Smc, SmcMaterial, SmcModel},
-    shell::{BendingModel, Mesh, SelfContact},
+    shell::{BendingModel, Mesh, SelfContact, ShellContact},
     shell_material::Material,
 };
 
@@ -29,6 +29,13 @@ fn hooke() -> SelfContact {
     }
 }
 
+fn damped_hooke() -> SelfContact {
+    let mut settings = hooke();
+    settings.coefficients.gn = 2.;
+    settings.coefficients.gt = 1.;
+    settings
+}
+
 fn panels(adjacent: bool) -> Mesh {
     let mut m = Mesh::new(Vec3::ZERO);
     let tip = Vec3::Z * D;
@@ -49,6 +56,32 @@ fn panels(adjacent: bool) -> Mesh {
     let mat = Material::isotropic(1000., 0.).unwrap();
     for ids in [[0, 1, 2], [3, 4, last]] {
         m.add_triangle(ids, mat, 60., 0.1).unwrap();
+    }
+    m
+}
+
+fn parallel_panels() -> Mesh {
+    let mut m = Mesh::new(Vec3::ZERO);
+    for p in [
+        -Vec3::X - Vec3::Y,
+        Vec3::X - Vec3::Y,
+        Vec3::Y,
+        Vec3::new(-0.25, -0.25, D),
+        Vec3::new(0.25, -0.25, D),
+        Vec3::new(0., 0.25, D),
+    ] {
+        m.add_node(p, false).unwrap();
+    }
+    let mat = Material::isotropic(1000., 0.).unwrap();
+    for ids in [[0, 1, 2], [3, 4, 5]] {
+        m.add_triangle(ids, mat, 60., 0.1).unwrap();
+    }
+    m
+}
+
+fn sliding(mut m: Mesh) -> Mesh {
+    for i in 3..6 {
+        m.set_velocity(i, Vec3::new(0.25, 0., -0.125)).unwrap();
     }
     m
 }
@@ -142,6 +175,34 @@ fn slipping_tip_is_limited_by_coulomb_friction() {
 }
 
 #[test]
+fn queried_witnesses_and_damped_forces_reproduce_the_first_step() {
+    let mut mesh = sliding(parallel_panels());
+    let mut manual = mesh.clone();
+    let hits: Vec<ShellContact> = mesh.self_contacts(DT, damped_hooke()).unwrap();
+    assert_eq!(hits.len(), 3);
+    // Each swept witness on the lower face coincides with a vertex of
+    // the upper face. The opposing witness lies on the z = 0 plane.
+    for i in 3..6 {
+        let p = manual.node(i).unwrap().position;
+        let hit = hits.iter().find(|hit| hit.point_a == p).unwrap();
+        assert_eq!(hit.faces, [0, 1]);
+        assert_eq!(hit.point_b, p - Vec3::Z * D);
+        // Effective mass 1/2 gives Fn = 128 D + 2/2 * 0.125 and
+        // Ft = -(4096 DT + 1/2) * 0.25, below the Coulomb cap.
+        assert_eq!(hit.force, Vec3::new(-1.125, 0., 4.125));
+    }
+    same(&mesh, &manual);
+    let mut loads = Vec::new();
+    for hit in hits {
+        loads.push((hit.faces[0], hit.point_a, -hit.force));
+        loads.push((hit.faces[1], hit.point_b, hit.force));
+    }
+    manual.step_with_contacts(DT, &loads).unwrap();
+    assert_eq!(mesh.step_with_self_contact(DT, damped_hooke()).unwrap(), 3);
+    same(&mesh, &manual);
+}
+
+#[test]
 fn incident_faces_and_exact_tangency_skip_the_response() {
     for (adjacent, radius) in [(true, D), (false, D / 2.)] {
         let mut m = panels(adjacent);
@@ -149,6 +210,7 @@ fn incident_faces_and_exact_tangency_skip_the_response() {
         free.step(DT).unwrap();
         let mut settings = hooke();
         settings.sweep_radius = radius;
+        assert!(m.self_contacts(DT, settings).unwrap().is_empty());
         assert_eq!(m.step_with_self_contact(DT, settings).unwrap(), 0);
         same(&m, &free);
     }
@@ -161,10 +223,15 @@ fn failed_contact_step_leaves_time_loads_and_state_unchanged() {
     let mut clean = m.clone();
     let mut bad = hooke();
     bad.sweep_radius = -D;
+    assert!(m.self_contacts(DT, bad).is_err());
     assert!(m.step_with_self_contact(DT, bad).is_err());
     let mut bad = hooke();
     bad.coefficients.kn = f64::NAN;
+    assert!(m.self_contacts(DT, bad).is_err());
     assert!(m.step_with_self_contact(DT, bad).is_err());
+    for dt in [0., f64::NAN] {
+        assert!(m.self_contacts(dt, hooke()).is_err());
+    }
     for dt in [0., f64::MAX] {
         assert!(m.step_with_self_contact(dt, hooke()).is_err());
         same(&m, &clean);
@@ -269,18 +336,33 @@ fn restoring_exact_bending_matches_the_default() {
 
 #[test]
 fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
-    let mut sliding = panels(false);
-    for i in 3..6 {
-        sliding
-            .set_velocity(i, Vec3::new(0.25, 0., -0.125))
-            .unwrap();
-    }
     let mut folded = folded_strip();
     folded.set_bending_model(BendingModel::Chrono);
-    for (fixture, mut mesh) in [
-        (include_str!("shell-self-contact.csv"), panels(false)),
-        (include_str!("shell-self-contact-slide.csv"), sliding),
-        (include_str!("shell-self-contact-fold.csv"), folded),
+    for (fixture, mut mesh, settings, position_tolerance) in [
+        (
+            include_str!("shell-self-contact.csv"),
+            panels(false),
+            hooke(),
+            1e-9,
+        ),
+        (
+            include_str!("shell-self-contact-slide.csv"),
+            sliding(panels(false)),
+            hooke(),
+            1e-9,
+        ),
+        (
+            include_str!("shell-self-contact-fold.csv"),
+            folded,
+            hooke(),
+            1e-9,
+        ),
+        (
+            include_str!("shell-self-contact-multi.csv"),
+            sliding(parallel_panels()),
+            damped_hooke(),
+            2e-9,
+        ),
     ] {
         let before = momentum(&mesh);
         let mut active = 0;
@@ -288,7 +370,9 @@ fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
         for (step, row) in fixture.lines().enumerate() {
             let mut fields = row.split(',');
             assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), step);
-            let count = mesh.step_with_self_contact(DT, hooke()).unwrap();
+            let hits = mesh.self_contacts(DT, settings).unwrap();
+            let count = mesh.step_with_self_contact(DT, settings).unwrap();
+            assert_eq!(hits.len(), count, "step {step}");
             assert_eq!(
                 count,
                 fields.next().unwrap().parse::<usize>().unwrap(),
@@ -297,7 +381,7 @@ fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
             active += usize::from(count > 0);
             for i in 0..6 {
                 let node = mesh.node(i).unwrap();
-                for (v, tolerance) in [(node.position, 1e-9), (node.velocity, 1e-8)] {
+                for (v, tolerance) in [(node.position, position_tolerance), (node.velocity, 1e-8)] {
                     for actual in [v.x, v.y, v.z] {
                         let expected = fields.next().unwrap().parse::<f64>().unwrap();
                         assert!(
@@ -311,6 +395,6 @@ fn free_panel_and_folded_strip_trajectories_match_chrono_smc() {
             assert!((momentum(&mesh) - before).norm() < 1e-12);
         }
         assert!(active > 1 && active < 256);
-        assert_eq!(mesh.step_with_self_contact(DT, hooke()).unwrap(), 0);
+        assert_eq!(mesh.step_with_self_contact(DT, settings).unwrap(), 0);
     }
 }

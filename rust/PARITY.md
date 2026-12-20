@@ -187,12 +187,23 @@ maximum position component difference from C++ falls from 1.44e−5 m
 to below 1.81e−10 m with Chrono bending. The fixtures do not exercise
 persistent friction history or implicit contact Jacobians.
 
+The parallel sliding panels at `a105cfb` exercise three simultaneous
+contacts between the same two faces with direct Hooke coefficients
+kn=128, kt=4096, gn=2 and gt=1. Each initial force on the upper panel
+is (−1.125, 0, 4.125) N. The read-only contact report can be replayed
+as opposing loads at both witnesses. ChSystemSMC reports three contacts
+for steps 0–79 and zero for steps 80–255. The largest observed component
+differences were below 1.534e−9 m and 9.76e−9 m/s. This fixture allows
+2e−9 m and 1e−8 m/s, with exact counts at every step.
+
 To regenerate, set `BUILD` to a shared Chrono_core build with FEA.
 
 ```sh
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/rest
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/slide --slide
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/fold --fold
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/multi --multi
+cp out/multi/cpp.csv rust/tests/shell-self-contact-multi.csv
 cp out/fold/cpp.csv rust/tests/shell-self-contact-fold.csv
 cp out/rest/cpp.csv rust/tests/shell-self-contact.csv
 cp out/slide/cpp.csv rust/tests/shell-self-contact-slide.csv

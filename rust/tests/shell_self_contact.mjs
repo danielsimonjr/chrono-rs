@@ -13,6 +13,7 @@ const settings = {
     smc: { model: "hooke", useMaterialProperties: false },
     coefficients: { kn: 128, kt: 4096, gn: 0, gt: 0 },
 };
+const damped = { ...settings, coefficients: { ...settings.coefficients, gn: 2, gt: 1 } };
 
 async function panels(adjacent = false) {
     const m = await createShell(module);
@@ -20,6 +21,21 @@ async function panels(adjacent = false) {
     if (!adjacent) m.addNode([0, 0.5, 0.5 + d]);
     m.addTriangle([0, 1, 2], ply);
     m.addTriangle([3, 4, adjacent ? 0 : 5], ply);
+    return m;
+}
+
+async function parallelPanels() {
+    const m = await createShell(module);
+    for (const p of [[-1, -1, 0], [1, -1, 0], [0, 1, 0], [-0.25, -0.25, d], [0.25, -0.25, d], [0, 0.25, d]]) {
+        m.addNode(p);
+    }
+    m.addTriangle([0, 1, 2], ply);
+    m.addTriangle([3, 4, 5], ply);
+    return m;
+}
+
+function sliding(m) {
+    for (let i = 3; i < 6; i++) m.setVelocity(i, [0.25, 0, -0.125]);
     return m;
 }
 
@@ -86,10 +102,35 @@ function momentum(m) {
     near(momentum(m), before);
 }
 
+{
+    const shell = sliding(await parallelPanels()), manual = sliding(await parallelPanels());
+    const hits = shell.selfContacts(dt, damped);
+    assert.equal(hits.length, 3);
+    for (let i = 3; i < 6; i++) {
+        const [x, y] = manual.node(i).position;
+        const hit = hits.find(({ pointA }) => pointA[0] === x && pointA[1] === y);
+        assert.ok(hit);
+        assert.deepEqual(hit.faces, [0, 1]);
+        near(hit.pointA, [x, y, d]);
+        near(hit.pointB, [x, y, 0]);
+        // Effective mass 1/2. Tangential force stays below the Coulomb cap.
+        near(hit.force, [-(4096 * dt + 0.5) * 0.25, 0, 128 * d + 0.125]);
+    }
+    same(shell, manual);
+    manual.stepWithContacts(dt, hits.flatMap(({ faces, pointA, pointB, force }) => [
+        { face: faces[0], point: pointA, force: force.map(v => -v) },
+        { face: faces[1], point: pointB, force },
+    ]));
+    assert.equal(shell.stepWithSelfContact(dt, damped), 3);
+    same(shell, manual);
+}
+
 for (const adjacent of [true, false]) {
     const m = await panels(adjacent), free = await panels(adjacent);
     free.step(dt);
-    assert.equal(m.stepWithSelfContact(dt, { sweepRadius: adjacent ? d : d / 2 }), 0);
+    const options = { sweepRadius: adjacent ? d : d / 2 };
+    assert.deepEqual(m.selfContacts(dt, options), []);
+    assert.equal(m.stepWithSelfContact(dt, options), 0);
     same(m, free, adjacent ? 5 : 6);
 }
 
@@ -98,8 +139,10 @@ for (const adjacent of [true, false]) {
     for (const shell of [m, clean]) shell.setLoad(4, [0, 1, 0]);
     for (const bad of [{ sweepRadius: 0 }, { friction: -1 }, { restitution: 2 },
         { smc: { model: "bad" } }, { coefficients: { kn: NaN } }, { elasticity: { young: -1 } }]) {
+        assert.throws(() => m.selfContacts(dt, { ...settings, ...bad }), RangeError);
         assert.throws(() => m.stepWithSelfContact(dt, { ...settings, ...bad }), RangeError);
     }
+    for (const step of [0, NaN]) assert.throws(() => m.selfContacts(step, settings), RangeError);
     for (const step of [0, Number.MAX_VALUE]) {
         assert.throws(() => m.stepWithSelfContact(step, settings), RangeError);
         same(m, clean);
@@ -158,22 +201,27 @@ for (const row of cases) {
     same(initial, reset);
 }
 
-const sliding = await panels();
-for (let i = 3; i < 6; i++) sliding.setVelocity(i, [0.25, 0, -0.125]);
 const folded = await foldedStrip();
 folded.setBendingModel("chrono");
 // Rejection must leave the selected bending model in effect for the replay.
 for (const invalid of ["unknown", 1, null]) {
     assert.throws(() => folded.setBendingModel(invalid), RangeError);
 }
-for (const [suffix, shell] of [["", await panels()], ["-slide", sliding], ["-fold", folded]]) {
+for (const [suffix, shell, options, positionTolerance] of [
+    ["", await panels(), settings, 1e-9],
+    ["-slide", sliding(await panels()), settings, 1e-9],
+    ["-fold", folded, settings, 1e-9],
+    ["-multi", sliding(await parallelPanels()), damped, 2e-9],
+]) {
     const before = momentum(shell);
     const csv = await readFile(new URL(`shell-self-contact${suffix}.csv`, import.meta.url), "utf8");
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
     let active = 0;
     for (let i = 0; i < 256; i++) {
-        const count = shell.stepWithSelfContact(dt, settings);
+        const hits = shell.selfContacts(dt, options);
+        const count = shell.stepWithSelfContact(dt, options);
+        assert.equal(hits.length, count);
         if (count) active++;
         const row = [i, count];
         for (let id = 0; id < 6; id++) {
@@ -185,12 +233,12 @@ for (const [suffix, shell] of [["", await panels()], ["-slide", sliding], ["-fol
         assert.equal(expected[0], i);
         assert.equal(expected[1], count);
         for (let j = 2; j < row.length; j++) {
-            const tolerance = (j - 2) % 6 < 3 ? 1e-9 : 1e-8;
+            const tolerance = (j - 2) % 6 < 3 ? positionTolerance : 1e-8;
             assert.ok(Math.abs(row[j] - expected[j]) <= tolerance,
                 `step ${i}, field ${j}, ${row[j]} vs ${expected[j]}`);
         }
         near(momentum(shell), before);
     }
     assert.ok(active > 1 && active < 256);
-    assert.equal(shell.stepWithSelfContact(dt, settings), 0);
+    assert.equal(shell.stepWithSelfContact(dt, options), 0);
 }

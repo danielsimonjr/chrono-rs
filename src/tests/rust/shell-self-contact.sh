@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold ]]; then
-    echo "Usage: $0 BUILD OUT [--slide|--fold]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi ]]; then
+    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -35,7 +35,8 @@ using namespace chrono::fea;
 int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
-    const bool slide = std::string(argv[2]) == "--slide";
+    const bool multi = std::string(argv[2]) == "--multi";
+    const bool slide = multi || std::string(argv[2]) == "--slide";
     const bool fold = std::string(argv[2]) == "--fold";
     std::ofstream csv(argv[1]);
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -66,6 +67,10 @@ int main(int argc, char** argv) {
         positions[3] = {1, -1, 0.5};
         positions[4] = {0, 1, 0.5};
         positions[5] = {0, 0, d};
+    } else if (multi) {
+        positions[3] = {-0.25, -0.25, d};
+        positions[4] = {0.25, -0.25, d};
+        positions[5] = {0, 0.25, d};
     }
     std::array<std::shared_ptr<ChNodeFEAxyz>, 6> nodes;
     for (int i = 0; i < 6; ++i) {
@@ -97,8 +102,8 @@ int main(int argc, char** argv) {
     auto contact = std::make_shared<ChContactMaterialSMC>();
     contact->SetKn(128);
     contact->SetKt(4096);
-    contact->SetGn(0);
-    contact->SetGt(0);
+    contact->SetGn(multi ? 2 : 0);
+    contact->SetGt(multi ? 1 : 0);
     contact->SetFriction(0.5f);
     contact->SetRestitution(0.4f);
     auto skin = std::make_shared<ChContactSurfaceMesh>(contact);
@@ -116,8 +121,8 @@ int main(int argc, char** argv) {
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         if (step == 0) {
-            if (sys.GetNumContacts() != 1)
-                throw std::runtime_error("Expected one initial swept tip contact");
+            if (sys.GetNumContacts() != (multi ? 3u : 1u))
+                throw std::runtime_error("Unexpected initial swept contact count");
             ChVectorDynamic<> mass = ChVectorDynamic<>::Zero(18);
             double error = 0.;
             sys.LoadLumpedMass_Md(mass, error, 1.);
@@ -127,8 +132,9 @@ int main(int argc, char** argv) {
             const double dz = 0.5 - d;
             const double tip = std::sqrt(1. + 5. * dz * dz);
             const double folded[] = {4., 4. + wall, 4. + 2.*wall, 2.*wall + tip, wall + tip, tip};
+            const double upper = multi ? 0.25 : std::sqrt(3.) / 4.;
             for (int i = 0; i < 18; ++i) {
-                double expected = fold ? folded[i / 3] : (i < 9 ? 4. : std::sqrt(3.) / 4.);
+                double expected = fold ? folded[i / 3] : (i < 9 ? 4. : upper);
                 if (!(std::abs(mass(i) - expected) < 1e-12))
                     throw std::runtime_error("Unexpected shell mass");
             }
