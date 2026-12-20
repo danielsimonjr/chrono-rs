@@ -419,7 +419,7 @@ fn projected_jacobi_applies_exactly_fifty_joint_sweeps_and_clears_stats_in_fligh
 }
 
 #[test]
-fn projected_jacobi_rejects_angular_contact_rows_atomically() {
+fn projected_jacobi_transfers_rolling_and_spinning_couples_to_the_support() {
     for (rolling, spinning) in [(0.01, 0.), (0., 0.01)] {
         let mut world = system(Vec3::ZERO, 0.5, 0.);
         world.joint_solver = chrono_rs::joints::Solver::PJacobi;
@@ -429,13 +429,28 @@ fn projected_jacobi_rejects_angular_contact_rows_atomically() {
         let mut ball = sphere(2., 0.499 * Vec3::Z);
         ball.resistance = resistance;
         ball.velocity = -Vec3::Z;
-        world.add_body(ball);
-        let before = world.checkpoint().unwrap();
-        assert_eq!(
-            world.step(0.001),
-            Err(chrono_rs::physics::Error::ConstraintFailure)
-        );
-        assert_eq!(world.checkpoint().unwrap(), before);
-        assert!(world.jacobi_solve_stats().is_none());
+        ball.inertia = Vec3::new(0.2, 0.2, 0.2);
+        let initial = if rolling > 0. { Vec3::Y } else { Vec3::Z };
+        ball.angular_velocity = initial;
+        let id = world.add_body(ball);
+        let dt = 0.001;
+        let center = world.body(id).unwrap().position;
+        let floor = world.body(0).unwrap().position;
+        world.step(dt).unwrap();
+        let load = world.contact_load(id).unwrap();
+        let support = world.contact_load(0).unwrap();
+        let ball = world.body(id).unwrap();
+        assert!(ball.angular_velocity.dot(initial) < 1.);
+        assert!(load.torque.dot(initial) < 0.);
+        near(load.force, -support.force);
+        near((ball.angular_velocity - initial) * 0.2, load.torque * dt);
+        // Sliding forces act at separate witnesses. Compare the direct
+        // couples after removing the arm of the force on each body.
+        let couple = load.torque - (-0.5 * Vec3::Z).cross(load.force);
+        let other =
+            support.torque - (Vec3::new(center.x, center.y, 0.) - floor).cross(support.force);
+        near(couple, -other);
+        assert!(couple.dot(initial) < 0.);
+        assert_eq!(world.jacobi_solve_stats().unwrap().iterations, 50);
     }
 }

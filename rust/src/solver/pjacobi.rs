@@ -85,10 +85,37 @@ impl PJacobi {
         joint_rows: usize,
         friction: &[f64],
     ) -> Result<JacobiSolution, SolveError> {
-        if self.max_iterations == 0
-            || joint_rows > constraints.len()
-            || constraints.len() - joint_rows != 3 * friction.len()
+        // Check the scalar API's row count before allocating triples or
+        // inspecting contact bounds, preserving its layout error ordering.
+        if constraints.len().checked_sub(joint_rows) != Some(3 * friction.len())
             || friction.iter().any(|mu| !mu.is_finite() || *mu < 0.)
+        {
+            return Err(SolveError::InvalidSettings);
+        }
+        let coefficients: Vec<_> = friction.iter().map(|&mu| [mu, 0., 0.]).collect();
+        self.solve_resistance(
+            inverse_mass,
+            free_velocity,
+            constraints,
+            joint_rows,
+            &coefficients,
+        )
+    }
+
+    /// Solve contacts with [sliding, rolling, spinning] coefficients.
+    /// Append spin, roll U and roll V after the force triple whenever either
+    /// resistance is positive. As in Chrono, projecting these angular rows can
+    /// change the stored normal after its velocity increment has been recorded.
+    pub fn solve_resistance(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+    ) -> Result<JacobiSolution, SolveError> {
+        super::cone::validate_layout(constraints, joint_rows, friction)?;
+        if self.max_iterations == 0
             || !self.tolerance.is_finite()
             || self.tolerance < 0.
             || !(0. < self.omega && self.omega < 2.)
@@ -115,16 +142,6 @@ impl PJacobi {
             .enumerate()
         {
             let start = joint_rows + 3 * group;
-            for (i, row) in constraints[start..start + 3].iter().enumerate() {
-                let valid_lower = if i == 0 {
-                    row.lower.is_finite() && row.lower <= 0.
-                } else {
-                    row.lower == f64::NEG_INFINITY
-                };
-                if !valid_lower || row.upper != f64::INFINITY {
-                    return Err(SolveError::InvalidConstraint(start + i));
-                }
-            }
             let average = finite((block[0].0 + block[1].0 + block[2].0) * (1. / 3.))?;
             if average == 0. {
                 return Err(SolveError::SingularConstraint(start));
@@ -133,20 +150,19 @@ impl PJacobi {
                 *diagonal = average;
             }
         }
-        let mut deltas = vec![0.; rows.len()];
+        let mut trials = vec![0.; rows.len()];
         let mut iterations = 0;
         let mut max_violation = 0.0_f64;
         let mut max_delta = 0.0_f64;
         while !rows.is_empty() && iterations < self.max_iterations {
             max_violation = 0.;
             max_delta = 0.;
-            // Reuse the delta buffer for the trial multipliers until all
-            // projections are complete. Smoothing follows cone projection.
+            // Evaluate all trials before updating any velocities.
             for (i, row) in constraints.iter().enumerate() {
                 let (diagonal, lambda) = rows[i];
                 let residual = row.residual(&velocity, lambda)?;
                 let trial = finite(lambda - (self.omega / diagonal) * residual)?;
-                deltas[i] = if i < joint_rows {
+                trials[i] = if i < joint_rows {
                     max_violation = max_violation.max(violation(row, lambda, residual));
                     row.project(trial)
                 } else {
@@ -156,16 +172,37 @@ impl PJacobi {
                     trial
                 };
             }
-            let triples = deltas[joint_rows..].as_chunks_mut::<3>().0;
-            for (group, (triple, &mu)) in triples.iter_mut().zip(friction).enumerate() {
-                super::cone::slide(triple, mu, -constraints[joint_rows + 3 * group].lower)?;
+            let mut record =
+                |i: usize, projected: f64, lambda: &mut f64| -> Result<(), SolveError> {
+                    let next =
+                        finite(self.sharpness * projected + (1. - self.sharpness) * *lambda)?;
+                    let delta = finite(next - *lambda)?;
+                    max_delta = max_delta.max(delta.abs());
+                    *lambda = next;
+                    constraints[i].increment(&mut velocity, inverse_mass, delta)?;
+                    Ok(())
+                };
+            for i in 0..joint_rows {
+                record(i, trials[i], &mut rows[i].1)?;
             }
-            for ((row, (_, lambda)), &projected) in constraints.iter().zip(&mut rows).zip(&deltas) {
-                let next = finite(self.sharpness * projected + (1. - self.sharpness) * *lambda)?;
-                let delta = finite(next - *lambda)?;
-                max_delta = max_delta.max(delta.abs());
-                *lambda = next;
-                row.increment(&mut velocity, inverse_mass, delta)?;
+            let mut start = joint_rows;
+            for &[slide, roll, spin] in friction {
+                let block = trials[start..].first_chunk_mut().unwrap();
+                super::cone::slide(block, slide, -constraints[start].lower)?;
+                for (j, &trial) in block.iter().enumerate() {
+                    record(start + j, trial, &mut rows[start + j].1)?;
+                }
+                if roll > 0. || spin > 0. {
+                    // The force increment is already fixed. The adjusted normal
+                    // survives into the next sweep and the reported load only.
+                    let torque = trials[start + 3..].first_chunk_mut().unwrap();
+                    super::cone::resistance(&mut rows[start].1, torque, roll, spin)?;
+                    start += 3;
+                    for (j, &trial) in torque.iter().enumerate() {
+                        record(start + j, trial, &mut rows[start + j].1)?;
+                    }
+                }
+                start += 3;
             }
             iterations += 1;
             if max_violation < self.tolerance {

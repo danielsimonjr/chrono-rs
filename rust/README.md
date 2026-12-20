@@ -163,7 +163,7 @@ world.setNsc({
 - Set rolling and spinning resistance on **both** bodies with `world.setContactResistance(id, { rolling: 0.01, spinning: 0.002 })` or Rust's `body.resistance = ContactResistance { rolling: 0.01, spinning: 0.002 };`. Read back the values with `world.contactResistance(id)`. Each setting is a length in metres. An omitted field resets to zero, and the smaller value on the two bodies applies independently to each mode. Checkpoints store nonzero settings even while NSC is disabled.
 - Rolling resistance limits the magnitude of the torque in the tangent plane. Spinning resistance limits the absolute torque around the contact normal. Each limit equals its length times the normal force. Contact loads include the direct torque and the moment of the contact force. The default solver holds the normal impulse fixed during each torque projection. Chrono's coupled projection can increase that impulse when a torque reaches its limit, so saturated impacts can give different velocities.
 - To use Chrono's coupled projection, select `world.setJointSolver("bb-contact")` or `world.joint_solver = chrono_rs::joints::Solver::BarzilaiBorweinContact;`. This runs unpreconditioned Barzilai–Borwein on active NSC contacts and joint rows together. In a [mixed stack](PARITY.md#rolling-and-spinning-on-a-four-face-floor), this mode reports and solves the sliding-only contacts before those with rolling or spinning resistance. Sliding, spinning and rolling projections can change the normal impulse. This can cause separation even with zero restitution. The mode also reproduces Chrono's special case when rolling resistance is positive and spinning resistance is zero. The spin impulse is then unrestricted and can stop spin entirely. Use the default solver to keep spin free in that situation. Older checkpoints keep their solver selection. Older readers reject the new solver identifier.
-- Select `world.setJointSolver("pjacobi")` or `world.joint_solver = chrono_rs::joints::Solver::PJacobi;` to solve joint and sliding NSC rows together with 50 projected Jacobi sweeps. Each step starts with zero impulses and uses relaxation 0.2 and sharpness 1. The solver accepts the final iterate even if residuals remain. A contact with rolling or spinning resistance fails the step and preserves the previous state.
+- Select `world.setJointSolver("pjacobi")` or `world.joint_solver = chrono_rs::joints::Solver::PJacobi;` to solve joint and NSC contact rows together with 50 projected Jacobi sweeps. Each step starts with zero impulses and uses relaxation 0.2 and sharpness 1. The solver accepts the final iterate even if residuals remain. For contacts with rolling or spinning resistance, see the [load reporting convention](#projected-jacobi-with-angular-resistance).
 - Inspect `world.jacobiSolveStats()` in JavaScript or `world.jacobi_solve_stats()` in Rust. The fields are the iteration count, the maximum violation entering the final sweep and the largest impulse change in that sweep. Only closing normal motion contributes to the contact violation, so check impulse changes too. Free flight and restoring a checkpoint clear the diagnostics. Checkpoints preserve the solver selection with tag 3. Older readers reject this tag.
 - In `"bb-contact"` and `"pjacobi"` the threshold applies to rebound speed (approach speed times restitution). A qualifying rebound replaces penetration recovery. Otherwise recovery uses the full overlap, with the configured fraction and speed limit. Set `recovery: 1` for Chrono's full correction or `recovery: 0` to disable correction.
 - **Check convergence after each coupled step.** As in Chrono, `"bb-contact"` retains the best iterate even if all 300 iterations run without reaching the relative tolerance of 1e-11. Simultaneous rolling and spinning near their friction limits can leave a large residual. Inspect `world.contactSolveStats()` for `iterations`, `relativeResidual` and `converged`. Native Rust exposes `System::contact_solve_stats()` with `relative_residual`. In NSC free flight without joints or shaft rows, `bb-contact` reports one converged iteration with zero residual. The result is absent before stepping, after restoring a checkpoint or when the last successful step did not use coupled contact. A failed step preserves previous diagnostics.
@@ -249,6 +249,29 @@ compliance. The solver projects the normal and tangents together before
 smoothing. Only a closing normal contributes to the contact violation.
 A positive tolerance can end the solve while friction is still changing.
 Use a fixed sweep count to study tangential convergence.
+
+#### Projected Jacobi with angular resistance
+
+In JavaScript, `friction: [0.4, [0.5, 0.02, 0.01]]` describes a sliding
+contact followed by a contact with sliding, rolling and spinning resistance.
+Use `PJacobi::solve_resistance` in Rust with one `[slide, roll, spin]`
+array per contact. A positive rolling or spinning length adds three
+bilateral rows immediately after that contact's force rows. Supply
+spin about the normal first, then rolling about U and V. The example
+uses nine contact rows in total.
+
+**Reported and applied normal impulses can differ.** Chrono's Jacobi
+solver records the velocity increment for the force rows before the
+torque projection can revise their normal multiplier. The revised value
+feeds the next sweep and the reported load. Rust and Wasm follow this
+order. For momentum checks, use the body's change in momentum after
+subtracting known external impulses. Multiplying the reported normal
+force by the time step can overestimate the applied impulse.
+
+Each three-row group uses its own average diagonal. The stopping test
+includes negative residuals for the normal and spin rows. With positive
+rolling resistance and zero spinning resistance, Chrono retains the
+trial spin impulse without projecting it.
 
 ### Solve contact rows independently
 

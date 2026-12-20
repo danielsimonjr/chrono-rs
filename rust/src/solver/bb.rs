@@ -116,34 +116,7 @@ impl Bb {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<Solution, SolveError> {
-        let mut offset = joint_rows;
-        if offset > constraints.len() {
-            return Err(SolveError::InvalidSettings);
-        }
-        for &[slide, roll, spin] in friction {
-            let size = if roll > 0. || spin > 0. { 6 } else { 3 };
-            if [slide, roll, spin]
-                .iter()
-                .any(|v| !v.is_finite() || *v < 0.)
-                || constraints.len() - offset < size
-            {
-                return Err(SolveError::InvalidSettings);
-            }
-            for (i, c) in constraints[offset..offset + size].iter().enumerate() {
-                let valid_lower = if i == 0 {
-                    c.lower.is_finite() && c.lower <= 0.
-                } else {
-                    c.lower == f64::NEG_INFINITY
-                };
-                if !valid_lower || c.upper != f64::INFINITY {
-                    return Err(SolveError::InvalidConstraint(offset + i));
-                }
-            }
-            offset += size;
-        }
-        if offset != constraints.len() {
-            return Err(SolveError::InvalidSettings);
-        }
+        super::cone::validate_layout(constraints, joint_rows, friction)?;
         let solver = Self {
             precondition: false,
             ..*self

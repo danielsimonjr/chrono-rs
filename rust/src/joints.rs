@@ -273,7 +273,7 @@ pub enum Solver {
     BarzilaiBorwein,
     /// Also solve non-smooth contacts with Chrono's coupled cone projection.
     BarzilaiBorweinContact,
-    /// 50 simultaneous sweeps with relaxation 0.2 for scalar and sliding rows.
+    /// 50 simultaneous sweeps with relaxation 0.2 for scalar and NSC contact rows.
     PJacobi,
 }
 
@@ -615,17 +615,8 @@ pub(crate) fn project(
         return Ok((reactions, None));
     }
     let (velocity, stats) = if solver == Solver::PJacobi {
-        // A six-row block requires rolling and spin projection. Reject the
-        // step rather than discarding the angular rows.
-        if friction
-            .iter()
-            .any(|&[_, roll, spin]| roll > 0. || spin > 0.)
-        {
-            return Err(());
-        }
-        let slide: Vec<_> = friction.iter().map(|f| f[0]).collect();
         let result = crate::solver::PJacobi::default()
-            .solve_contacts(&inv, &free, &mut constraints, contact_start, &slide)
+            .solve_resistance(&inv, &free, &mut constraints, contact_start, &friction)
             .map_err(|_| ())?;
         let stats = JacobiSolveStats {
             iterations: result.iterations,

@@ -1,7 +1,7 @@
 //! NSC impulse projections from ChConstraintContactNormal::Project and
 //! ChConstraintRollingNormal::Project. Unlike the disk
 //! solver, these projections can change the normal impulse.
-use super::{finite, SolveError};
+use super::{finite, Constraint, SolveError};
 
 const ORIGIN: f64 = 1e-14;
 
@@ -80,6 +80,57 @@ fn angular(
     Ok(())
 }
 
+pub(super) fn validate_layout(
+    constraints: &[Constraint],
+    joint_rows: usize,
+    friction: &[[f64; 3]],
+) -> Result<(), SolveError> {
+    let mut offset = joint_rows;
+    if offset > constraints.len() {
+        return Err(SolveError::InvalidSettings);
+    }
+    for &[slide, roll, spin] in friction {
+        let size = if roll > 0. || spin > 0. { 6 } else { 3 };
+        if [slide, roll, spin]
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.)
+            || !(roll as f32).is_finite()
+            || !(spin as f32).is_finite()
+            || constraints.len() - offset < size
+        {
+            return Err(SolveError::InvalidSettings);
+        }
+        for (i, c) in constraints[offset..offset + size].iter().enumerate() {
+            let valid_lower = if i == 0 {
+                c.lower.is_finite() && c.lower <= 0.
+            } else {
+                c.lower == f64::NEG_INFINITY
+            };
+            if !valid_lower || c.upper != f64::INFINITY {
+                return Err(SolveError::InvalidConstraint(offset + i));
+            }
+        }
+        offset += size;
+    }
+    if offset != constraints.len() {
+        return Err(SolveError::InvalidSettings);
+    }
+    Ok(())
+}
+
+pub(super) fn resistance(
+    n: &mut f64,
+    torque: &mut [f64; 3],
+    roll: f64,
+    spin: f64,
+) -> Result<(), SolveError> {
+    // Both projections use the same incoming normal. Rolling may
+    // overwrite the normal set by spin, as in ChConstraintRollingNormal.
+    let original = *n;
+    angular(n, original, &mut torque[..1], spin as f32)?;
+    angular(n, original, &mut torque[1..], roll as f32)
+}
+
 /// Project contact rows only, ordered N,U,V then optional spin,roll-U,roll-V.
 /// Coefficients are sliding, rolling and spinning in that order.
 /// The callback returns the cohesion impulse at a normal row offset.
@@ -119,12 +170,10 @@ pub(super) fn project(
         slide(force, mu, shift)?;
         impulses = rest;
         if roll > 0. || spin > 0. {
-            let (torque, rest) = impulses.split_at_mut(3);
-            // Both projections use the same normal after sliding. Rolling
-            // may overwrite the normal set by spin, just as in Chrono.
-            let original = force[0];
-            angular(&mut force[0], original, &mut torque[..1], spin as f32)?;
-            angular(&mut force[0], original, &mut torque[1..], roll as f32)?;
+            let (torque, rest) = impulses
+                .split_first_chunk_mut()
+                .ok_or(SolveError::InvalidSettings)?;
+            resistance(&mut force[0], torque, roll, spin)?;
             impulses = rest;
         }
     }
