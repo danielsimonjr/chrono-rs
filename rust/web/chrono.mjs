@@ -2446,6 +2446,16 @@ function shellApi(wasm, gravity, coupled = false) {
     };
     // A coupled shell must advance through the fluid integrator.
     if (!coupled) {
+        shell.setCollisionFilter = (family = 0, mask = 0xffff) => {
+            check(Number.isInteger(family) && family >= 0 && family < 16);
+            check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);
+            check(wasm.shell_set_collision_filter?.(family, mask));
+        };
+        shell.collisionFilter = () => {
+            check(typeof wasm.shell_collision_filter === "function");
+            const bits = wasm.shell_collision_filter();
+            return { family: bits >>> 16, mask: bits & 0xffff };
+        };
         shell.setBendingModel = model => {
             check(model === "exact" || model === "chrono");
             check(wasm.shell_set_bending_model?.(model === "chrono" ? 1 : 0));

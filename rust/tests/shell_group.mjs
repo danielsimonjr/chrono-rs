@@ -47,47 +47,82 @@ function momentum(nodes) {
     return p;
 }
 
-const csv = await readFile(new URL("./shell-group.csv", import.meta.url), "utf8");
-const rows = csv.trim().split("\n");
-assert.equal(rows.length, 256);
-// The moving tip's lower friction coefficient caps its slip force at
-// 0.125 times the 6.25 N normal force. The stationary tip receives 4 N.
-const forces = [[0.78125, 0, -10.25], [0, 0, 4], [-0.78125, 0, 6.25]];
-for (const order of [[0, 1, 2], [2, 1, 0]]) {
-    const { group, options } = await scene(order);
-    const initial = group.shells.map(m => momentum(state(m).nodes));
-    for (const [step, line] of rows.entries()) {
-        const row = line.split(",").map(Number);
-        assert.equal(row.length, 56);
-        assert.equal(row[0], step);
-        assert.equal(group.step(dt, options, [false, false, false]), row[1]);
-        const change = [0, 0, 0];
-        for (const [i, mesh] of group.shells.entries()) {
-            const panel = order[i];
-            const { nodes, time } = state(mesh);
-            assert.equal(time, (step + 1) * dt);
-            momentum(nodes).forEach((p, j) => {
-                const delta = p - initial[i][j];
-                change[j] += delta;
-                if (step === 0) assert.ok(Math.abs(delta - dt * forces[panel][j]) < 1e-12);
-            });
-            let column = 2 + 18 * panel;
-            for (const { position, velocity } of nodes) {
-                for (const [v, tolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
-                    for (const value of v) {
-                        assert.ok(Math.abs(value - row[column]) <= tolerance,
-                            `step ${step}, field ${column}, ${value} vs ${row[column]}`);
-                        column++;
+async function replay(file, filtered) {
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const rows = csv.trim().split("\n");
+    assert.equal(rows.length, 256);
+    // The moving tip's lower friction coefficient caps its slip force at
+    // 0.125 times the 6.25 N normal force. The stationary tip receives 4 N unless masked.
+    const left = filtered ? 0 : 4;
+    const forces = [[0.78125, 0, -6.25 - left], [0, 0, left], [-0.78125, 0, 6.25]];
+    for (const order of [[0, 1, 2], [2, 1, 0]]) {
+        const { group, options } = await scene(order);
+        if (filtered) {
+            order.forEach((panel, i) => group.shells[i].setCollisionFilter(
+                panel + 1, panel === 1 ? 0xfffd : 0xffff));
+        }
+        const initial = group.shells.map(m => momentum(state(m).nodes));
+        for (const [step, line] of rows.entries()) {
+            const row = line.split(",").map(Number);
+            assert.equal(row.length, 56);
+            assert.equal(row[0], step);
+            assert.equal(group.step(dt, options, [false, false, false]), row[1]);
+            const change = [0, 0, 0];
+            for (const [i, mesh] of group.shells.entries()) {
+                const panel = order[i];
+                const { nodes, time } = state(mesh);
+                assert.equal(time, (step + 1) * dt);
+                momentum(nodes).forEach((p, j) => {
+                    const delta = p - initial[i][j];
+                    change[j] += delta;
+                    if (step === 0) assert.ok(Math.abs(delta - dt * forces[panel][j]) < 1e-12);
+                });
+                let column = 2 + 18 * panel;
+                for (const { position, velocity } of nodes) {
+                    for (const [v, tolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
+                        for (const value of v) {
+                            assert.ok(Math.abs(value - row[column]) <= tolerance,
+                                `step ${step}, field ${column}, ${value} vs ${row[column]}`);
+                            column++;
+                        }
                     }
                 }
             }
+            assert.ok(Math.hypot(...change) < 1e-12);
         }
-        assert.ok(Math.hypot(...change) < 1e-12);
     }
+}
+await replay("./shell-group.csv", false);
+await replay("./shell-filtered.csv", true);
+
+{
+    const group = await createShellGroup(module, 2);
+    const [base, tip] = group.shells;
+    addPanel(base, 0);
+    addPanel(tip, 1);
+    const options = [{ ...material, smc }, material];
+    const defaults = { family: 0, mask: 0xffff };
+    assert.deepEqual(base.collisionFilter(), defaults);
+    base.setCollisionFilter(15);
+    tip.setCollisionFilter(2, 0x7fff);
+    const before = state(tip);
+    for (const family of [-1, 16, 255, 1.5, NaN, "1"]) {
+        assert.throws(() => tip.setCollisionFilter(family), RangeError);
+    }
+    for (const mask of [-1, 65536, 1.5, NaN, "1"]) {
+        assert.throws(() => tip.setCollisionFilter(1, mask), RangeError);
+    }
+    assert.deepEqual(state(tip), before);
+    assert.deepEqual(tip.collisionFilter(), { family: 2, mask: 0x7fff });
+    assert.deepEqual(base.collisionFilter(), { family: 15, mask: 0xffff });
+    assert.equal(group.step(dt, options, [false, false]), 0);
+    tip.setCollisionFilter();
+    assert.deepEqual(tip.collisionFilter(), defaults);
+    assert.equal(group.step(dt, options, [false, false]), 1);
 }
 
 // A single shell can still contain both faces and use the self-contact flag.
-for (const enabled of [false, true]) {
+for (const [enabled, blocked] of [[false, false], [true, false], [true, true]]) {
     const gravity = [0, 0, -9.81];
     const group = await createShellGroup(module, 1, [gravity]);
     const expected = await createShell(module, gravity);
@@ -96,9 +131,13 @@ for (const enabled of [false, true]) {
         addPanel(mesh, 1);
     }
     const options = { ...material, smc };
-    if (enabled) assert.equal(expected.stepWithSelfContact(dt, options), 1);
+    if (blocked) {
+        group.shells[0].setCollisionFilter(15, 0x7fff);
+        assert.deepEqual(group.shells[0].selfContacts(dt, options), []);
+    }
+    if (enabled && !blocked) assert.equal(expected.stepWithSelfContact(dt, options), 1);
     else expected.step(dt);
-    assert.equal(group.step(dt, [options], [enabled]), Number(enabled));
+    assert.equal(group.step(dt, [options], [enabled]), Number(enabled && !blocked));
     assert.deepEqual(state(group.shells[0], 6), state(expected, 6));
 }
 

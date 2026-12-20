@@ -80,7 +80,44 @@ fn append_self_loads(loads: &mut Vec<(usize, Vec3, Vec3)>, contacts: &[ShellCont
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CollisionFilter {
+    family: u8,
+    mask: u16,
+}
+
+impl Default for CollisionFilter {
+    fn default() -> Self {
+        Self {
+            family: 0,
+            mask: u16::MAX,
+        }
+    }
+}
+
+impl CollisionFilter {
+    fn allows(self, other: Self) -> bool {
+        self.mask & (1 << other.family) != 0 && other.mask & (1 << self.family) != 0
+    }
+}
+
 impl Mesh {
+    /// Assign the family (0 through 15) and allowed partner bits for this
+    /// shell. Both masks must admit a pair. Self-contact requires the shell's
+    /// own bit. Explicitly supplied nodal and contact loads are unaffected.
+    pub fn set_collision_filter(&mut self, family: u8, mask: u16) -> Result<(), Error> {
+        if family >= 16 {
+            return Err(Error::InvalidFamily);
+        }
+        self.filter = CollisionFilter { family, mask };
+        Ok(())
+    }
+
+    /// Current family and allowed partner mask. Defaults to (0, 0xffff).
+    pub fn collision_filter(&self) -> (u8, u16) {
+        (self.filter.family, self.filter.mask)
+    }
+
     /// Detect self-contacts at the current configuration, apply opposing
     /// smooth forces for one step and return the geometric contact count.
     /// Shared node IDs exclude a face pair. The solver uses the current
@@ -242,7 +279,8 @@ impl Mesh {
                 return Err(Error::ContactLimit);
             }
         }
-        if self.triangles.is_empty()
+        if !self.filter.allows(other.filter)
+            || self.triangles.is_empty()
             || other.triangles.is_empty()
             || (pair.is_none() && self.triangles.len() < 2)
         {
@@ -316,6 +354,7 @@ impl Mesh {
             for j in i..n {
                 let (second, other_bounds, b) = &prepared[j];
                 if (i == j && !self_contact[i])
+                    || !meshes[i].filter.allows(meshes[j].filter)
                     || second.faces().is_empty()
                     || !bounds.overlaps(*other_bounds)
                 {

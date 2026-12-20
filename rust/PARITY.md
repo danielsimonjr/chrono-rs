@@ -240,6 +240,17 @@ check momentum conservation and rollback on a massless node in the
 final mesh. The implementation allows 256 shells. The C++ trajectory
 comparison covers three.
 
+### Shell collision families
+
+The filtered group at `d018d8e` uses families 1, 2 and 3. Only the
+stationary tip in family 2 excludes family 1. Its mask of 0xfffd
+removes the stationary contact while the moving tip presses on the
+base for 61 steps. The remaining 195 steps have no contacts. Compare
+both mesh orders with the group tolerances. A separate combined-step
+test changes family 15's mask between steps and checks the individual
+panel impulses as self-contact gives way to cross-mesh contact.
+Filters apply uniformly to the whole shell.
+
 To regenerate, set `BUILD` to a shared Chrono_core build with FEA.
 
 ```sh
@@ -251,6 +262,8 @@ bash src/tests/rust/shell-self-contact.sh "$BUILD" out/pair --pair
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/materials --materials
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/combined --combined
 bash src/tests/rust/shell-self-contact.sh "$BUILD" out/group --group
+bash src/tests/rust/shell-self-contact.sh "$BUILD" out/filtered --filtered
+cp out/filtered/cpp.csv rust/tests/shell-filtered.csv
 cp out/group/cpp.csv rust/tests/shell-group.csv
 cp out/combined/cpp.csv rust/tests/shell-combined.csv
 cp out/materials/cpp.csv rust/tests/shell-contact-materials.csv

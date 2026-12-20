@@ -162,3 +162,34 @@ fn second_mesh_failure_does_not_commit_any_contact_loads() {
         }
     }
 }
+
+#[test]
+fn changing_masks_between_steps_selects_self_or_cross_contact() {
+    let (mut a, mut b) = pair();
+    assert_eq!(a.collision_filter(), (0, u16::MAX));
+    a.set_collision_filter(15, 1 << 15).unwrap();
+    b.set_collision_filter(1, 1 << 15).unwrap();
+    assert!(a.contacts_with(&b, DT, settings(), D).unwrap().is_empty());
+    assert_eq!(a.self_contacts(DT, settings()).unwrap().len(), 1);
+    let before = momenta(&a, &b);
+    assert_eq!(
+        a.step_with_combined_contacts(&mut b, DT, settings(), settings(), [true; 2])
+            .unwrap(),
+        1
+    );
+    check_impulses(before, momenta(&a, &b), Vec3::Z * 4., Vec3::ZERO);
+
+    a.set_collision_filter(15, 1 << 1).unwrap();
+    assert_eq!(a.set_collision_filter(16, 0), Err(Error::InvalidFamily));
+    assert_eq!(a.collision_filter(), (15, 2));
+    assert!(a.self_contacts(DT, settings()).unwrap().is_empty());
+    let hits = a.contacts_with(&b, DT, settings(), D).unwrap();
+    assert_eq!(hits.len(), 1);
+    let before = momenta(&a, &b);
+    assert_eq!(
+        a.step_with_combined_contacts(&mut b, DT, settings(), settings(), [true; 2])
+            .unwrap(),
+        1
+    );
+    check_impulses(before, momenta(&a, &b), Vec3::ZERO, hits[0].force);
+}

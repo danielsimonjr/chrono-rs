@@ -104,3 +104,25 @@ for (const reverse of [false, true]) {
     assert.throws(() => shells.stepCombined(dt, settings, surface, [true, true]), RangeError);
     assert.deepEqual(state(4), withMasslessNode);
 }
+
+{
+    const { shells, base, tip } = await pair();
+    assert.deepEqual(base.collisionFilter(), { family: 0, mask: 0xffff });
+    base.setCollisionFilter(15, 1 << 15);
+    tip.setCollisionFilter(1, 1 << 15);
+    assert.deepEqual(shells.contacts(dt, settings, d), []);
+    const before = momenta(base, tip);
+    assert.equal(shells.stepCombined(dt, settings, d, [true, true]), 1);
+    checkImpulses(before, momenta(base, tip), [0, 0, 4], [0, 0, 0]);
+
+    base.setCollisionFilter(15, 2);
+    assert.throws(() => base.setCollisionFilter(16, 0), RangeError);
+    assert.deepEqual(base.collisionFilter(), { family: 15, mask: 2 });
+    assert.deepEqual(tip.collisionFilter(), { family: 1, mask: 0x8000 });
+    assert.deepEqual(base.selfContacts(dt, settings), []);
+    const hits = shells.contacts(dt, settings, d);
+    assert.equal(hits.length, 1);
+    const after = momenta(base, tip);
+    assert.equal(shells.stepCombined(dt, settings, d, [true, true]), 1);
+    checkImpulses(after, momenta(base, tip), [0, 0, 0], hits[0].force);
+}

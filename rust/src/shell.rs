@@ -17,6 +17,7 @@ pub enum Error {
     InvalidNode,
     InvalidFace,
     InvalidMaterial,
+    InvalidFamily,
     InvalidTopology,
     ContactLimit,
     MasslessNode,
@@ -29,6 +30,7 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Self::InvalidNode => "unknown shell node or nonzero velocity on a fixed node",
             Self::InvalidFace => "unknown or degenerate shell triangle",
+            Self::InvalidFamily => "shell collision family must be in 0..=15",
             Self::InvalidMaterial => "invalid shell thickness, density or material",
             Self::InvalidTopology => "duplicate face, nonmanifold edge or inconsistent winding",
             Self::ContactLimit => "shell contact geometry or work limit exceeded",
@@ -220,6 +222,7 @@ pub enum BendingModel {
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
     bending: BendingModel,
+    filter: contact::CollisionFilter,
     pub gravity: Vec3,
     nodes: Vec<Node>,
     triangles: Vec<Triangle>,

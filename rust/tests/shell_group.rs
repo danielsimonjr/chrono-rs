@@ -79,17 +79,21 @@ fn same(mesh: &Mesh, old: &Mesh) {
     }
 }
 
-#[test]
-fn three_meshes_match_chrono_in_both_orders() {
-    let csv = include_str!("shell-group.csv");
+fn check_trajectory(csv: &str, filtered: bool) {
     assert_eq!(csv.lines().count(), 256);
-    // The left tip has a purely elastic force. The right tip uses the
+    // Unless masked, the left tip has a purely elastic force. The right tip uses the
     // mixed normal coefficients and its lower friction caps the slip.
-    let left = Vec3::Z * 4.;
+    let left = if filtered { Vec3::ZERO } else { Vec3::Z * 4. };
     let right = Vec3::new(-0.78125, 0., 6.25);
     let forces = [-left - right, left, right];
     for order in [[0, 1, 2], [2, 1, 0]] {
         let mut meshes = order.map(mesh);
+        if filtered {
+            for (m, panel) in meshes.iter_mut().zip(order) {
+                let mask = if panel == 1 { 0xfffd } else { u16::MAX };
+                m.set_collision_filter((panel + 1) as u8, mask).unwrap();
+            }
+        }
         let surfaces = order.map(settings);
         let before = meshes.each_ref().map(momentum);
         let total = before[0] + before[1] + before[2];
@@ -129,19 +133,61 @@ fn three_meshes_match_chrono_in_both_orders() {
 }
 
 #[test]
-fn one_mesh_respects_the_self_contact_flag() {
-    for enabled in [false, true] {
+fn three_meshes_match_chrono_in_both_orders() {
+    check_trajectory(include_str!("shell-group.csv"), false);
+}
+
+#[test]
+fn one_sided_mask_matches_chrono_in_both_orders() {
+    check_trajectory(include_str!("shell-filtered.csv"), true);
+}
+
+#[test]
+fn highest_family_bit_can_be_excluded_and_restored() {
+    let mut meshes = [mesh(0), mesh(1)];
+    let surfaces = [settings(0), settings(1)];
+    assert_eq!(meshes[0].collision_filter(), (0, u16::MAX));
+    meshes[0].set_collision_filter(15, u16::MAX).unwrap();
+    meshes[1].set_collision_filter(2, 0x7fff).unwrap();
+    let before = meshes.clone();
+    for family in [16, u8::MAX] {
+        assert!(meshes[1].set_collision_filter(family, u16::MAX).is_err());
+        assert_eq!(meshes[1].collision_filter(), (2, 0x7fff));
+        same(&meshes[1], &before[1]);
+    }
+    assert!(meshes[0]
+        .contacts_with(&meshes[1], DT, surfaces[0], D)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        Mesh::step_group(&mut meshes, DT, &surfaces, &[false; 2]).unwrap(),
+        0
+    );
+    meshes[1].set_collision_filter(0, u16::MAX).unwrap();
+    assert_eq!(
+        Mesh::step_group(&mut meshes, DT, &surfaces, &[false; 2]).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn one_mesh_respects_the_self_contact_flag_and_mask() {
+    for (enabled, blocked) in [(false, false), (true, false), (true, true)] {
         let mut m = mesh(0);
         add_panel(&mut m, 1);
         let mut expected = m.clone();
-        if enabled {
+        if blocked {
+            m.set_collision_filter(15, 0x7fff).unwrap();
+            assert!(m.self_contacts(DT, settings(0)).unwrap().is_empty());
+        }
+        if enabled && !blocked {
             assert_eq!(expected.step_with_self_contact(DT, settings(0)).unwrap(), 1);
         } else {
             expected.step(DT).unwrap();
         }
         let count =
             Mesh::step_group(std::slice::from_mut(&mut m), DT, &[settings(0)], &[enabled]).unwrap();
-        assert_eq!(count, usize::from(enabled));
+        assert_eq!(count, usize::from(enabled && !blocked));
         same(&m, &expected);
     }
 }
