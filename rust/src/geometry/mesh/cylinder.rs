@@ -264,6 +264,43 @@ impl CollisionMesh {
         cylinder: Cylinder,
         options: MeshContactOptions,
     ) -> Option<Vec<Contact>> {
+        self.cylinder_hits(frame, cylinder_frame, cylinder, options, None)
+    }
+
+    /// Sharp cylinder against a world-space shell. Keep one penetrating
+    /// witness per triangle, indexed by the shell's original face number.
+    pub(crate) fn indexed_cylinder_contacts(
+        &self,
+        cylinder_frame: Frame,
+        cylinder: Cylinder,
+        sweep: f64,
+    ) -> Option<Vec<(usize, Contact)>> {
+        if !sweep.is_finite() || sweep < 0. {
+            return None;
+        }
+        let mut indexed = Vec::new();
+        self.cylinder_hits(
+            Frame::IDENTITY,
+            cylinder_frame,
+            cylinder,
+            MeshContactOptions {
+                sweep,
+                mesh_first: Some(true),
+                ..MeshContactOptions::default()
+            },
+            Some(&mut indexed),
+        )?;
+        Some(indexed)
+    }
+
+    fn cylinder_hits(
+        &self,
+        frame: Frame,
+        cylinder_frame: Frame,
+        cylinder: Cylinder,
+        options: MeshContactOptions,
+        mut indexed: Option<&mut Vec<(usize, Contact)>>,
+    ) -> Option<Vec<Contact>> {
         let MeshContactOptions {
             sweep,
             rounding,
@@ -411,7 +448,14 @@ impl CollisionMesh {
                 },
             );
             if let Some(c) = chosen {
-                out.push(emit(c)?);
+                let contact = emit(c)?;
+                if let Some(indexed) = &mut indexed {
+                    if contact.depth < 0. {
+                        indexed.push((i, contact));
+                    }
+                } else {
+                    out.push(contact);
+                }
             }
         }
         if mesh_first.is_some() {
@@ -476,5 +520,78 @@ impl CollisionMesh {
             Some(())
         })?;
         Some(out)
+    }
+}
+
+#[cfg(test)]
+mod indexed_tests {
+    use super::*;
+    use crate::{math::Quat, surface::TriangleMesh};
+
+    fn shell() -> CollisionMesh {
+        CollisionMesh::new(
+            TriangleMesh::new(
+                vec![
+                    Vec3::ZERO,
+                    8. * Vec3::X,
+                    8. * Vec3::Y,
+                    Vec3::new(8., 8., 0.),
+                ],
+                vec![[0, 1, 2], [1, 3, 2]],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn swept_cap_retains_each_penetrating_triangle_once() {
+        let mesh = shell();
+        let cylinder = Cylinder::new(1., 1.).unwrap();
+        let pose = Frame::new(Vec3::new(4., 4., 0.625), Quat::IDENTITY);
+        let hits = mesh
+            .indexed_cylinder_contacts(pose, cylinder, 0.25)
+            .unwrap();
+        assert_eq!(hits.len(), 2);
+        for (expected, (id, c)) in hits.into_iter().enumerate() {
+            assert_eq!(id, expected);
+            assert_eq!(c.effective_radius, 0.1);
+            assert!((c.depth + 0.125).abs() < 1e-10);
+            assert!((c.point_a.z - 0.25).abs() < 1e-10);
+            assert!((c.point_b.z - 0.125).abs() < 1e-10);
+        }
+        for sweep in [0., 0.125] {
+            assert!(mesh
+                .indexed_cylinder_contacts(pose, cylinder, sweep)
+                .unwrap()
+                .is_empty());
+        }
+        for sweep in [-1., f64::NAN, f64::INFINITY] {
+            assert!(mesh
+                .indexed_cylinder_contacts(pose, cylinder, sweep)
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn tilted_rim_on_second_face_keeps_original_id() {
+        let angle = 0.46_f64;
+        let height = angle.sin() + 0.5 * angle.cos();
+        let pose = Frame::new(
+            Vec3::new(6., 6., height - 0.07),
+            Quat::from_axis_angle(Vec3::Y, angle),
+        );
+        let hits = shell()
+            .indexed_cylinder_contacts(pose, Cylinder::new(1., 1.).unwrap(), 0.)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        let (id, c) = hits[0];
+        assert_eq!(id, 1);
+        assert_eq!(c.effective_radius, 0.1);
+        let rim = Vec3::new(6. + angle.cos() - 0.5 * angle.sin(), 6., 0.);
+        assert!((c.point_a - rim).norm() < 1e-10);
+        assert!((c.point_b - (rim - 0.07 * Vec3::Z)).norm() < 1e-10);
+        assert!((c.normal - Vec3::Z).norm() < 1e-10);
+        assert!((c.depth + 0.07).abs() < 1e-10);
     }
 }

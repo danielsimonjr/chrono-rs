@@ -388,6 +388,24 @@ component tolerances of 1e-10. Separate tests exercise sharp corners,
 face IDs and collision masks. Flat support and transitions between
 corners still need C++ trajectory comparisons.
 
+### Tilted cylinder on a deformable shell
+
+Run `bash src/tests/rust/shell-rigid-mesh.sh BUILD OUT --cylinder` against
+the FEA-enabled sources at `7b5470d`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-cylinder.csv`. The cylinder has radius 0.125 m, full
+height 0.25 m, rim rounding 1/128 m and initial axis (0.8, 0, 0.6).
+The lower rim slides on the panel. Steps 0–153 transmit force, steps
+154–161 retain a contact at zero force and steps 162–255 are separated.
+
+The 39 fields use the same layout and 1e-10 component tolerance as the
+box replay. Bullet approximates the rim with a chord, so the initial
+contact point lies about 0.154 mm inside the analytical rounded surface.
+The generator checks the initial Hooke force using the reported gap and
+normal. Native and Wasm tests check the reported cylinder point, force,
+motion and impulse balance. The sharp rim has separate geometric tests.
+Flat cap support, side contact and transitions between features still
+need C++ trajectory comparisons.
+
 ### Shell collision families
 
 The filtered group at `d018d8e` uses families 1, 2 and 3. Only the
