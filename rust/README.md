@@ -224,7 +224,7 @@ world.step(dt);
 
 Use `world.cohesionImpulse(id)` to read the value or `Body::cohesion_impulse` in Rust. Both use N s, matching the quantity passed into Chrono's contact projection. Values must be finite, nonnegative and representable in single precision. The smaller surface value applies at each detected contact. Zero disables cohesion. A positive collision envelope can sustain attraction across a small gap. Checkpoints store the value even with NSC off.
 
-For normal impulse N and cohesion C, the sliding disk has radius μ(N + C). The default solver caps tensile impulses at −C and uses only positive normal impulses for rolling and spinning resistance. The optional `"bb-contact"` mode follows Chrono's coupled projection. Excessive tension can reset the normal impulse to zero and rolling or spinning rows can remove a tensile response. Check `contactSolveStats()` for convergence when a bond breaks.
+For normal impulse N and cohesion C, the sliding disk has radius μ(N + C). The default solver caps tensile impulses at −C and uses only positive normal impulses for rolling and spinning resistance. The optional `"bb-contact"` mode follows Chrono's coupled projection. Excessive tension can reset the normal impulse to zero and rolling or spinning rows can remove a tensile response. Check `contactSolveStats()` for convergence when a bond breaks. To reproduce [Bullet’s cohesion trials](PARITY.md#nsc-cohesion), use `world.setMeshContactMode("scalar")` with `"bb-contact"` and `world.setMeshBoxMargin(floor, 0.01)`. Small changes in contact points can affect convergence near the tensile limit.
 
 #### Non-smooth contact compliance
 

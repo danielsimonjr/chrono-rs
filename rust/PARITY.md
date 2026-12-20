@@ -1012,7 +1012,35 @@ With unmodified Bullet witnesses, peak settlement differences were below 1.23 ×
 
 Run `bash src/tests/rust/nsc-cohesion.sh build out/cohesion dist-runtime`. This probes 36 projected impulses directly in C++ and compares a sphere separating from a box at different timesteps. Chrono passes the material cohesion directly into the impulse projection. Both systems produce −0.125 N s for a 2 kg sphere separating at 0.0625 m/s with a 0.25 N s cohesion setting and no initial slip or angular resistance. At 1 ms that is −125 N, and at 20 ms it is −6.25 N.
 
-Of 158 shared trials, 115 converged in both implementations. The maximum normal impulse difference in those trials was below 1.15 × 10⁻⁸ N s. Both exhausted the iteration limit in 42 other trials. At the cone tip with tangential and separating speeds of 0.25 m/s, Bullet and Wasm differed by less than 1.47 × 10⁻¹³ N s but only Wasm met the relative tolerance. With exact contact points the C++ test also converged in 11 iterations. The coupled solver uses differences of successive gradients for cohesive systems and preserves the existing spectral calculation when cohesion is absent.
+The scalar tests replay all 166 C++ Bullet trials, including eight gap
+probes and checkpoint restores. For solves with only contact rows, BB
+forms the free velocity contribution separately from the impulse
+contribution before differencing successive gradients. Adding the
+velocities first changed three iteration counts near the cohesive cone
+tip, including a false convergence at 0.25 m/s slip and separation.
+
+With a 0.01 m single-precision box margin, Rust and Wasm reproduce
+the normal force, tangential impulse, velocity and spin exactly.
+The normal impulse reconstructed from force agrees within 1e−14 N s.
+Of 162 steps with contacts, 119 converge and the same 43 reach the
+iteration limit in all implementations. All 162 iteration counts match.
+For the four steps without contacts the C++ logger writes zero and the
+Rust and Wasm APIs report one empty gradient check.
+
+```sh
+cmp rust/tests/scalar-cohesion.csv out/cohesion/contacts.csv
+cargo test --locked --test scalar_cohesion
+node rust/tests/scalar_cohesion.mjs dist-runtime/chrono_rs.wasm
+bash src/tests/rust/nsc-cohesion.sh build out/cohesion-exact dist-runtime --exact
+```
+
+The script compares automatic Wasm contact detection with Bullet on
+158 overlapping cases. Both converge on 114 trials and exhaust the
+iteration budget on 42. The two differing convergence flags occur at
+(slip, separation) speeds of (0.1, 0.125) and (0.25, 0.25) m/s.
+The diagnostic `--exact` supplies analytical contact points to C++.
+With matching geometry, all 158 iteration counts, convergence flags,
+forces, tangential impulses and velocities agree.
 
 Eight additional C++ gap probes in the cohesion script isolate the effect of Bullet's collision envelope. The following tests exercise that behavior in Wasm.
 

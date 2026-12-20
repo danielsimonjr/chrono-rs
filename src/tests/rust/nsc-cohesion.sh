@@ -4,7 +4,7 @@
 #   cmake -S . -B build -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF \
 #       -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_ENABLE_MODULE_FEA=OFF
 #   cmake --build build --target Chrono_core
-#   bash nsc-cohesion.sh /path/to/chrono-build /path/to/output [/path/to/wasm-runtime]
+#   bash nsc-cohesion.sh /path/to/chrono-build /path/to/output [/path/to/wasm-runtime [--exact]]
 # ChSystemNSC/Bullet with the unpreconditioned BB solver. A 2 kg sphere
 # departs the box along +Z at a prescribed initial speed, with a 1 mm
 # overlap unless the envelope diagnostic is selected. No gravity,
@@ -15,7 +15,14 @@
 # comparison.csv compares only contacts where both solvers converged.
 # Exhausted iterations and C++ positive-gap probes are marked separately.
 # Omit the third argument to run C++ and its independent checks alone.
+# --exact replaces only the overlapping sphere and plane witnesses to
+# isolate the solver from Bullet rounding. Gap probes retain Bullet geometry.
 set -euo pipefail
+flags=()
+if (( $# > 3 )); then
+    [[ $# == 4 && $4 == --exact ]] || exit 2
+    flags+=(-DEXACT_WITNESSES)
+fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
 out=$(realpath "$2")
@@ -50,6 +57,21 @@ cat > "$out/cohesion.cpp" <<'CPP'
 #include "chrono/utils/ChUtilsCreators.h"
 using namespace chrono;
 using V=ChVector3d;
+
+#ifdef EXACT_WITNESSES
+struct Exact : ChCollisionSystem::NarrowphaseCallback {
+    ChBody* ball;
+    explicit Exact(ChBody* b):ball(b){}
+    bool OnNarrowphase(ChCollisionInfo& c) override {
+        const bool onB=c.modelB->GetContactable()==ball;
+        c.distance=ball->GetPos().z()-.5;
+        c.vpA=V(0,0,onB?0:c.distance);
+        c.vpB=V(0,0,onB?c.distance:0);
+        c.vN=V(0,0,onB?1:-1);
+        return c.distance<0;
+    }
+};
+#endif
 
 void simulate(const char* label, double dt, double mu, double c, double speed,
               double slip=0, double envelope=0, double depth=.001, bool skipFloor=false, double roll=0, double spin=0) {
@@ -86,6 +108,9 @@ void simulate(const char* label, double dt, double mu, double c, double speed,
     ball->EnableCollision(true);
     utils::AddSphereGeometry(ball.get(),material(c),.5,VNULL,QUNIT,false);
     sys.AddBody(ball);
+#ifdef EXACT_WITNESSES
+    if(depth>0) sys.GetCollisionSystem()->RegisterNarrowphaseCallback(std::make_shared<Exact>(ball.get()));
+#endif
     if (!sys.DoStepDynamics(dt)) throw std::runtime_error("integration failed");
     const auto& rows=sys.GetSystemDescriptor()->GetConstraints();
     double actual=0,jn=0,rel=0,rhs=0;
@@ -151,17 +176,17 @@ int main(int argc,char** argv) {
     }
 }
 CPP
-"${CXX:-$compiler}" -O1 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -std=c++17 \
+"${CXX:-$compiler}" "${flags[@]}" -O1 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -std=c++17 \
     -I"$build" -I"$root/src" -isystem "$root/src/chrono_thirdparty" -isystem "$eigen" \
     "$out/cohesion.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -pthread -o "$out/cohesion"
 "$out/cohesion" "$out/projection.csv" > "$out/contacts.csv"
 
-node --input-type=module - "$out" "${3:-}" <<'JS' | tee "$out/comparison.csv"
+node --input-type=module - "$out" "${3:-}" "${4:-}" <<'JS' | tee "$out/comparison.csv"
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const [out,dir]=process.argv.slice(2);
+const [out,dir,option]=process.argv.slice(2);
 const api=dir?await import(pathToFileURL(resolve(dir,'chrono.mjs'))):null;
 const world=api?await api.createSystem(readFileSync(resolve(dir,'chrono_rs.wasm'))):null;
 const table=name=>readFileSync(resolve(out,name+'.csv'),'utf8').trim().split('\n').slice(1);
@@ -267,6 +292,12 @@ for(const row of rows) {
     }
     if(name==='angular'||combined===0) near(wasm.Jz,0);
     const group=converged&&stats.converged?'converged':!converged&&!stats.converged?'bothExhausted':'differentStatus';
+    if(option==='--exact') {
+        assert.equal(stats.iterations,iterations,row);
+        assert.equal(stats.converged,Boolean(converged),row);
+        near(wasm.Jz,cpp.Jz,1e-14);
+        for(const key of fields.slice(1)) assert(wasm[key]===cpp[key],row);
+    }
     totals.compared++;
     totals[group]++;
     // Only compare converged results quantitatively. Keep the diagnostics

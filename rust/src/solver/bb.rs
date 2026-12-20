@@ -217,7 +217,7 @@ impl Bb {
         // Sliding and rolling contacts both use six DOFs per rigid body.
         // The extra torque rows have zero translational coefficients, but
         // still need the same per-body products and BB gradient differences.
-        let split = coupled && joint_rows == 0 && !cohesive;
+        let split = coupled && joint_rows == 0;
         let difference_gradients = cohesive || split;
         let mut change = vec![
             0.;
