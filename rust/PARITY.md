@@ -591,7 +591,27 @@ and only face 1 touches body 1. Neither touches the shell after that.
 The 454 contacts include 32 at zero force. Check the impulses on each
 cylinder separately and the combined momentum of both cylinders and the
 panel. This case uses a direct Hooke law. The cylinders stay clear of one
-another, so simultaneous cylinder–cylinder impact remains unverified.
+another in this case.
+
+### Cylinder impact while loading a flexible seam
+
+Run `bash src/tests/rust/shell-cylinder-pair.sh BUILD OUT --impact`
+against the FEA-enabled sources at `95eb51e`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-cylinder-impact.csv`. The horizontal cylinders start
+at (−17/128, −14/128, 1/8) and (17/128, 14/128, 1/8) m. Their velocities
+are (1/4, 0, −1/8) and (−1/4, 0, −1/8) m/s. Both rims have a 1/128 m
+rounding margin. The first 78 fields use the two-cylinder format above.
+The next field counts rigid contact points. Each cylinder then contributes
+three force and three torque components from the rigid collision alone.
+Torques use the pre-step centers of mass.
+
+Native Rust and Wasm use scalar mode and direct Hooke contact. The
+256 steps include 454 shell contacts and 268 rigid contacts. The rigid
+pair has one to four penetrating points on steps 38–139. The last eight
+steps of contact carry zero rigid load. The tests combine rigid and shell
+loads to check each cylinder's linear and angular impulse and compare
+the entire trajectory with C++. The native replay restores the rigid
+world at step 80 while retaining the current panel state.
 
 ### Shell collision families
 

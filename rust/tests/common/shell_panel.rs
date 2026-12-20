@@ -15,7 +15,23 @@ pub fn replay_bending_panel<const N: usize>(
     starts: [(f64, f64, f64); N],
     unloaded: [[usize; 2]; N],
 ) -> usize {
+    let (shell, rigid) = replay_panel(csv, body, starts, unloaded, false);
+    assert_eq!(rigid, 0);
+    shell
+}
+
+/// The impact fixture appends direct rigid contact counts and loads to each row.
+pub fn replay_panel<const N: usize>(
+    csv: &str,
+    body: Body,
+    starts: [(f64, f64, f64); N],
+    unloaded: [[usize; 2]; N],
+    impact: bool,
+) -> (usize, usize) {
     let (mut world, settings) = rigid_world(body);
+    if impact {
+        world.mesh_contact_mode = MeshContactMode::Scalar;
+    }
     let primitive = world.body(0).unwrap();
     let query = if primitive.capsule.is_some() {
         // Use Bullet's per-face witnesses for the cap near the shared edge.
@@ -55,12 +71,29 @@ pub fn replay_bending_panel<const N: usize>(
     }
     assert_eq!(csv.lines().count(), 256);
     let mut total = 0;
+    let mut rigid_total = 0;
+    let rigid_start = 26 + 26 * N;
     for (step, line) in csv.lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(row.len(), 26 + 26 * N);
+        assert_eq!(row.len(), rigid_start + if impact { 1 + 6 * N } else { 0 });
         assert_eq!(row[0], step as f64);
+        if impact && step == 80 {
+            // Resume with the same panel and an active multi-point manifold.
+            let saved = world.checkpoint().unwrap();
+            world = chrono_rs::physics::System::from_checkpoint(&saved).unwrap();
+            assert_eq!(world.checkpoint().unwrap(), saved);
+        }
         let hits = query(&mesh, &world, DT, settings).unwrap();
         assert_eq!(hits.len() as f64, row[1], "step {step}");
+        let rigid = world.contacts().unwrap();
+        let expected = if impact { row[rigid_start] } else { 0. };
+        assert_eq!(
+            rigid.len() as f64,
+            expected,
+            "rigid contacts at step {step}"
+        );
+        assert!(rigid.iter().all(|hit| hit.contact.depth < 0.));
+        rigid_total += rigid.len();
         let before: [_; N] = std::array::from_fn(|id| {
             let b = world.body(id).unwrap();
             (b.velocity, b.angular_velocity)
@@ -73,7 +106,11 @@ pub fn replay_bending_panel<const N: usize>(
         for hit in &hits {
             let (id, face) = (hit.body, hit.face);
             assert!(id < N && face < 2);
-            assert_eq!(hit.force == Vec3::ZERO, step >= unloaded[id][face]);
+            assert_eq!(
+                hit.force == Vec3::ZERO,
+                step >= unloaded[id][face],
+                "step {step}, body {id}, face {face}"
+            );
             let gap = (hit.point_b - hit.point_a).dot(hit.normal);
             // Two f32 spacings at the 1/32 m sweep radius.
             assert!(
@@ -94,11 +131,12 @@ pub fn replay_bending_panel<const N: usize>(
         let shell_momentum = momentum(&mesh);
         let net = force.iter().fold(Vec3::ZERO, |sum, f| sum + *f);
         assert!((shell_momentum - p + net * DT).norm() < 1e-12);
+        let tolerance = if impact { 1e-11 } else { 1e-10 };
         let compare = |column: usize, value: Vec3| {
             for (i, x) in [value.x, value.y, value.z].into_iter().enumerate() {
                 let expected = row[column + i];
                 assert!(
-                    (x - expected).abs() < 1e-10,
+                    (x - expected).abs() < tolerance,
                     "step {step}, field {}, {x} vs {expected}",
                     column + i
                 );
@@ -112,6 +150,20 @@ pub fn replay_bending_panel<const N: usize>(
         // After the four nodes, each body has a 26-column state and face block.
         let mut combined = shell_momentum;
         for (id, body) in world.bodies().iter().enumerate() {
+            if impact {
+                // The SMC load excludes the shell forces already applied at
+                // the two face witnesses. Both torques use the pre-step COM.
+                let load = world.contact_load(id).unwrap();
+                let base = rigid_start + 1 + 6 * id;
+                compare(base, load.force);
+                compare(base + 3, load.torque);
+                if row[base..base + 6].iter().all(|x| *x == 0.) {
+                    assert_eq!(load.force, Vec3::ZERO);
+                    assert_eq!(load.torque, Vec3::ZERO);
+                }
+                force[id] += load.force;
+                torque[id] += load.torque;
+            }
             let (v, w) = before[id];
             assert!((body.velocity - v - force[id] * DT).norm() < 1e-12);
             assert!(((body.angular_velocity - w) * INERTIA - torque[id] * DT).norm() < 1e-12);
@@ -126,7 +178,7 @@ pub fn replay_bending_panel<const N: usize>(
             compare(base + 6, body.angular_velocity);
             let q = body.orientation;
             for (i, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
-                assert!((x - row[base + 9 + i]).abs() < 1e-10);
+                assert!((x - row[base + 9 + i]).abs() < tolerance);
             }
             assert_eq!(
                 f64::from(mask[id]),
@@ -140,5 +192,5 @@ pub fn replay_bending_panel<const N: usize>(
         }
         assert!((combined - initial_momentum).norm() < 1e-12);
     }
-    total
+    (total, rigid_total)
 }

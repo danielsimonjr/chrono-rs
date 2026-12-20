@@ -101,7 +101,7 @@ impl Sweep {
                 // Bullet tests a cylinder's rotated enclosing box. A tighter
                 // analytic bound can discard empty child slots too early.
                 let bounds = if use_tree {
-                    MeshTree::bounds(body)?
+                    MeshTree::bounds(body, nsc)?
                 } else {
                     shape.expanded(envelope)?.bounds(frame)
                 };
@@ -264,6 +264,7 @@ impl Sweep {
                 &self.mesh_order,
                 &mut self.trial_order,
                 &mut self.trial_removed,
+                nsc,
             )?;
             self.pairs.extend(
                 tree.retained_pairs(bodies, &self.trial_order)

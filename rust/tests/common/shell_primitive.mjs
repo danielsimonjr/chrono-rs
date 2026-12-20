@@ -61,7 +61,7 @@ export function near(actual, expected, tolerance = 1e-12) {
 }
 
 export async function replay({ create, contacts }, file, unloaded, total,
-    { gapTolerance = 5e-9, tolerance = 1e-10, inspect, pairedPanel, bodies } = {}) {
+    { gapTolerance = 5e-9, tolerance = 1e-10, inspect, pairedPanel, bodies, rigidHits } = {}) {
     const group = await scene(create, 1, 0, pairedPanel, bodies);
     const nodes = pairedPanel ? 4 : 3;
     // Unload steps are indexed by rigid body, then by shell face.
@@ -72,10 +72,13 @@ export async function replay({ create, contacts }, file, unloaded, total,
     const csv = await readFile(file, "utf8");
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
-    let active = 0;
+    const impact = rigidHits !== undefined;
+    if (impact) world.setMeshContactMode("scalar");
+    const shellColumns = pairedPanel ? 26 + 26 * unloadSteps.length : 39;
+    let active = 0, rigidCount = 0;
     for (const [step, line] of rows.entries()) {
         const row = line.split(",").map(Number);
-        assert.equal(row.length, pairedPanel ? 26 + 26 * unloadSteps.length : 39);
+        assert.equal(row.length, shellColumns + (impact ? 1 + 6 * unloadSteps.length : 0));
         assert.equal(row[0], step);
         const p = momentum(shell, nodes);
         const records = unloadSteps.map((steps, id) => ({
@@ -108,11 +111,27 @@ export async function replay({ create, contacts }, file, unloaded, total,
             });
         }
         if (step === 0) first = hits[0];
+        if (impact) {
+            const rigid = world.contacts();
+            assert.equal(rigid.length, row[shellColumns], `rigid count at step ${step}`);
+            assert.ok(rigid.every(hit => hit.depth < 0));
+            rigidCount += rigid.length;
+        }
         assert.equal(group.step(dt, [settings], [false]), hits.length);
         active += hits.length;
         assert.equal(world.time, (step + 1) * dt);
         assert.equal(shell.time, world.time);
         near(momentum(shell, nodes), p.map((v, i) => v - dt * records.reduce((sum, r) => sum + r.force[i], 0)));
+        // The group reports shell contacts only. The world reports the
+        // additional rigid reactions about each pre-step center of mass.
+        const reactions = impact ? records.map((_, id) => world.contactLoad(id)) : [];
+        for (const [id, load] of reactions.entries()) {
+            const { force, torque } = records[id];
+            for (let i = 0; i < 3; i++) {
+                force[i] += load.force[i];
+                torque[i] += load.torque[i];
+            }
+        }
         let column = 2;
         function compare(vector, field = "state") {
             const limit = typeof tolerance === "number" ? tolerance : tolerance[field];
@@ -141,9 +160,21 @@ export async function replay({ create, contacts }, file, unloaded, total,
                 compare(hit?.pointB ?? [0, 0, 0], "witness");
             }
         }
+        if (impact) {
+            assert.equal(column, shellColumns);
+            column++; // Rigid count checked at the incoming pose.
+            const net = [0, 0, 0];
+            for (const { force, torque } of reactions) {
+                compare(force, "force");
+                compare(torque, "torque");
+                force.forEach((value, i) => net[i] += value);
+            }
+            near(net, [0, 0, 0]);
+        }
         assert.equal(column, row.length);
     }
     assert.equal(active, total);
+    if (impact) assert.equal(rigidCount, rigidHits);
     return first;
 }
 

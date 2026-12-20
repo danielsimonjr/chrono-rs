@@ -4,24 +4,27 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--capsule|--box|--box-tilted|--mesh]
+# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--impact|--capsule|--box|--box-tilted|--mesh]
 # Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv (default),
 # rust/tests/shell-cylinder-two.csv (--two, repeats the body block),
+# rust/tests/shell-cylinder-impact.csv (--impact, includes rigid collision loads),
 # rust/tests/shell-capsule-seam.csv (--capsule, upright capsule),
 # rust/tests/shell-box-{flat,tilted}-seam.csv (--box, --box-tilted), or
 # rust/tests/shell-mesh-seam.csv (--mesh, two disconnected triangles).
 usage() {
-    echo "Usage: $0 BUILD OUT [--two|--capsule|--box|--box-tilted|--mesh]" >&2
+    echo "Usage: $0 BUILD OUT [--two|--impact|--capsule|--box|--box-tilted|--mesh]" >&2
     exit 2
 }
 (( $# <= 3 )) || usage
 case ${3:-} in
-    ""|--two|--capsule|--box|--box-tilted|--mesh) ;;
+    ""|--two|--impact|--capsule|--box|--box-tilted|--mesh) ;;
     *) usage ;;
 esac
-# Rows contain step, contact count, four node (position, velocity) pairs,
+# Rows contain step, shell contact count, four node (position, velocity) pairs,
 # body position, velocity, world spin, quaternion wxyz, face mask,
 # then (force, rigid witness) for each of faces 012 and 023.
+# --impact appends the rigid contact count, then each rigid-only world
+# force and torque about the pre-step center (body 0 followed by body 1).
 # State is post-step. Contacts are pre-step and zero-filled when absent.
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
@@ -61,14 +64,32 @@ struct ContactReport : ChContactContainer::ReportContactCallback {
         std::shared_ptr<ChBody> body;
         ChVector3d center, speed, omega;
         std::array<ChVector3d, 2> force, point;
+        ChVector3d rigid_force, rigid_torque;
         unsigned int mask = 0;
     };
+    unsigned int rigid_count = 0;
     std::vector<Sample> samples;
     std::array<ChContactable*, 2> faces{};
 
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
-                         double gap, double, const ChVector3d& local, const ChVector3d&,
+                         double gap, double, const ChVector3d& local, const ChVector3d& moment,
                          ChContactable* first, ChContactable* second, int) override {
+        if (samples.size() == 2) {
+            const bool forward = first == samples[0].body.get() && second == samples[1].body.get();
+            const bool reverse = first == samples[1].body.get() && second == samples[0].body.get();
+            if (forward || reverse) {
+                auto& left = samples[forward ? 0 : 1];
+                auto& right = samples[forward ? 1 : 0];
+                const ChVector3d f = plane * local;
+                const ChVector3d t = plane * moment;
+                left.rigid_force -= f;
+                right.rigid_force += f;
+                left.rigid_torque -= Vcross(a - left.center, f) + t;
+                right.rigid_torque += Vcross(b - right.center, f) + t;
+                ++rigid_count;
+                return true;
+            }
+        }
         for (auto& sample : samples) {
             const auto body = sample.body.get();
             for (size_t i = 0; i < faces.size(); ++i) {
@@ -96,7 +117,8 @@ int main(int argc, char** argv) {
     const bool tilted = mode == "--box-tilted";
     const bool box = tilted || mode == "--box";
     const bool capsule = mode == "--capsule";
-    const bool two = mode == "--two";
+    const bool impact = mode == "--impact";
+    const bool two = impact || mode == "--two";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
@@ -165,7 +187,7 @@ int main(int argc, char** argv) {
         throw std::runtime_error("Expected two distinct BST contact triangles");
 
     ChVector3d initial_momentum = VNULL;
-    auto add = [&](double offset, const ChVector3d& speed) {
+    auto add = [&](double side, const ChVector3d& speed) {
         auto body = std::make_shared<ChBody>();
         body->SetMass(1.);
         body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
@@ -191,7 +213,9 @@ int main(int argc, char** argv) {
             body->SetPos({-1./64., 0., 0.25});
             body->AddCollisionShape(std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
         } else {
-            body->SetPos({offset, offset, 0.125});
+            const double x = impact ? 17./128. : .25;
+            const double y = impact ? 14./128. : .25;
+            body->SetPos({side*x, side*y, 0.125});
             body->SetRot(QuatFromAngleY(CH_PI_2));
             body->AddCollisionShape(std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
             body->GetCollisionModel()->SetSafeMargin(margin);
@@ -202,18 +226,20 @@ int main(int argc, char** argv) {
         report->samples.push_back({body});
         initial_momentum += speed;
     };
-    add(two ? -0.25 : 0., velocity);
+    add(two ? -1. : 0., velocity);
     if (two)
-        add(0.25, {-velocity.x(), 0., velocity.z()});
+        add(1., {-velocity.x(), 0., velocity.z()});
 
     auto write = [&](const ChVector3d& v) {
         if (!std::isfinite(v.Length()))
             throw std::runtime_error("Non-finite state");
         csv << ',' << v.x() << ',' << v.y() << ',' << v.z();
     };
-    bool bent = false;
+    bool bent = false, collided = false;
     for (int step = 0; step < 256; ++step) {
+        report->rigid_count = 0;
         for (auto& sample : report->samples) {
+            sample.rigid_force = sample.rigid_torque = VNULL;
             sample.mask = 0;
             sample.force.fill(VNULL);
             sample.point.fill(VNULL);
@@ -228,10 +254,10 @@ int main(int argc, char** argv) {
         for (const auto& sample : report->samples) {
             if (step == 0 && sample.mask != 3)
                 throw std::runtime_error("Both faces must initially load each body");
-            ChVector3d torque = VNULL;
+            ChVector3d torque = sample.rigid_torque;
             for (size_t i = 0; i < 2; ++i)
                 torque += Vcross(sample.point[i] - sample.center, sample.force[i]);
-            const auto force = sample.force[0] + sample.force[1];
+            const auto force = sample.force[0] + sample.force[1] + sample.rigid_force;
             const auto dv = sample.body->GetPosDt() - sample.speed;
             const auto dw = sample.body->GetAngVelParent() - sample.omega;
             if ((dv - dt * force).Length() > 1e-10 || (inertia * dw - dt * torque).Length() > 1e-10)
@@ -248,7 +274,7 @@ int main(int argc, char** argv) {
         const auto normal = Vcross(nodes[1]->GetPos() - origin, nodes[2]->GetPos() - origin);
         if (std::abs(Vdot(normal, nodes[3]->GetPos() - origin)) > 1e-4 * normal.Length())
             bent = true;
-        csv << step << ',' << sys.GetNumContacts();
+        csv << step << ',' << sys.GetNumContacts() - report->rigid_count;
         for (const auto& node : nodes) {
             write(node->GetPos());
             write(node->GetPosDt());
@@ -266,9 +292,21 @@ int main(int argc, char** argv) {
                 write(sample.point[i]);
             }
         }
+        if (impact) {
+            csv << ',' << report->rigid_count;
+            for (const auto& sample : report->samples) {
+                write(sample.rigid_force);
+                write(sample.rigid_torque);
+            }
+            collided |= report->samples[0].rigid_force.Length() > 0.;
+        } else if (report->rigid_count) {
+            throw std::runtime_error("Unexpected rigid contact");
+        }
         csv << '\n';
     }
     csv.close();
+    if (impact && !collided)
+        throw std::runtime_error("Expected cylinder collision");
     if (!bent)
         throw std::runtime_error("Expected bending across the diagonal");
 }

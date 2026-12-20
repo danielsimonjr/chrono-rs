@@ -170,8 +170,8 @@ impl MeshTree {
             .is_some_and(|&old| old != (body.family, body.mask))
     }
 
-    pub(super) fn bounds(b: &Body) -> Option<Aabb> {
-        let envelope = b.collision_envelope as f32;
+    pub(super) fn bounds(b: &Body, nsc: bool) -> Option<Aabb> {
+        let envelope = b.active_envelope(nsc) as f32;
         if let Some(mesh) = &b.mesh {
             return mesh.scalar_proxy_bounds(
                 b.collision_frame(),
@@ -349,6 +349,7 @@ impl MeshTree {
         previous: &[(usize, usize)],
         order: &mut Vec<(usize, usize)>,
         removed: &mut Vec<(usize, usize)>,
+        nsc: bool,
     ) -> Option<Self> {
         let n = Self::colliders(bodies).count();
         if n < 2 {
@@ -428,7 +429,7 @@ impl MeshTree {
                 tree.filters[id] = filter;
             }
             let added = id >= existing || rebind;
-            let new = Self::bounds(b)?;
+            let new = Self::bounds(b, nsc)?;
             // createProxy queries the tree immediately after insertion.
             // Later leaves can change traversal order even among older pairs.
             if rebind {
@@ -620,6 +621,16 @@ mod tests {
     use super::*;
     use crate::{geometry::CollisionMesh, surface::TriangleMesh};
 
+    fn advance_nsc(
+        prior: Option<&MeshTree>,
+        bodies: &[Body],
+        previous: &[(usize, usize)],
+        order: &mut Vec<(usize, usize)>,
+        removed: &mut Vec<(usize, usize)>,
+    ) -> Option<MeshTree> {
+        MeshTree::advance(prior, bodies, previous, order, removed, true)
+    }
+
     fn triangles(heights: [f64; 3]) -> [Body; 3] {
         let face = TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap();
         let mesh = CollisionMesh::new(face).unwrap();
@@ -661,7 +672,7 @@ mod tests {
         bodies[3].mask |= 1 << 15;
         assert!(MeshTree::supports(&bodies));
         let mut order = Vec::new();
-        MeshTree::advance(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
+        advance_nsc(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
         assert!(order.contains(&(3, 1)));
         let old = [(0, u16::MAX), (15, 1), (15, 1), (7, 1)];
         assert!(MeshTree::supports_filters(&bodies, &old));
@@ -710,7 +721,7 @@ mod tests {
                         assert!(MeshTree::supports(&bodies));
                         let mut updated = Vec::new();
                         tree = Some(
-                            MeshTree::advance(
+                            advance_nsc(
                                 tree.as_ref(),
                                 &bodies,
                                 &order,
@@ -736,7 +747,10 @@ mod tests {
                 crate::math::Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_4);
             body.collision_envelope = 0.125;
             let extent = 0.75_f32 * std::f32::consts::FRAC_1_SQRT_2;
-            let bounds = MeshTree::bounds(&body).unwrap();
+            let bounds = MeshTree::bounds(&body, true).unwrap();
+            // The stored NSC envelope must not enlarge a smooth-contact proxy.
+            let smooth = MeshTree::bounds(&body, false).unwrap();
+            assert_eq!((smooth.min.z, smooth.max.z), (-0.5, 0.5));
             assert_eq!(
                 bounds.min,
                 Vec3::new((1. - extent).into(), (-extent).into(), -0.625)
@@ -746,15 +760,14 @@ mod tests {
                 Vec3::new((1. + extent).into(), extent.into(), 0.625)
             );
             body.position = Vec3::X * f64::MAX;
-            assert!(MeshTree::bounds(&body).is_none());
+            assert!(MeshTree::bounds(&body, true).is_none());
         }
     }
 
     #[test]
     fn invalid_committed_family_prevents_tree_reuse() {
         let mut bodies = triangles([0.; 3]).to_vec();
-        let mut tree =
-            MeshTree::advance(None, &bodies, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+        let mut tree = advance_nsc(None, &bodies, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
         tree.filters[1].0 = 16;
         bodies[1] = primitive(false);
         bodies[2] = primitive(false);
@@ -768,33 +781,30 @@ mod tests {
     fn mixed_tree_rebinds_before_appending_and_drops_transient_pairs() {
         let mut bodies = triangles([0.; 3]);
         let mut order = Vec::new();
-        let mut tree =
-            MeshTree::advance(None, &bodies[..2], &[], &mut order, &mut Vec::new()).unwrap();
+        let mut tree = advance_nsc(None, &bodies[..2], &[], &mut order, &mut Vec::new()).unwrap();
         bodies[2] = primitive(true);
         assert!(tree.can_extend(&bodies));
         // An existing mesh and cylinder can also bind the third leaf.
         bodies.swap(1, 2);
-        let mixed =
-            MeshTree::advance(None, &bodies[..2], &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+        let mixed = advance_nsc(None, &bodies[..2], &[], &mut Vec::new(), &mut Vec::new()).unwrap();
         assert!(mixed.can_extend(&bodies));
         let mut invalid = bodies.clone();
         invalid[1] = Body::new(1., Vec3::ZERO).unwrap();
         assert!(!mixed.can_extend(&invalid));
         bodies.swap(1, 2);
         let mut next = Vec::new();
-        tree = MeshTree::advance(Some(&tree), &bodies, &order, &mut next, &mut Vec::new()).unwrap();
+        tree = advance_nsc(Some(&tree), &bodies, &order, &mut next, &mut Vec::new()).unwrap();
         assert_eq!(next.len(), 3);
         let mut bodies = bodies.to_vec();
         bodies.push(primitive(false));
         let mut previous = Vec::new();
-        tree =
-            MeshTree::advance(Some(&tree), &bodies, &next, &mut previous, &mut Vec::new()).unwrap();
+        tree = advance_nsc(Some(&tree), &bodies, &next, &mut previous, &mut Vec::new()).unwrap();
         assert_eq!(previous.len(), 5);
         bodies[3].mask = u16::MAX;
         tree.filter_edits = vec![(3, 15, u16::MAX), (2, 15, u16::MAX), (2, 15, 1)];
         let mut removed = Vec::new();
         let mut final_order = Vec::new();
-        let tree = MeshTree::advance(
+        let tree = advance_nsc(
             Some(&tree),
             &bodies,
             &previous,
@@ -816,8 +826,7 @@ mod tests {
             bodies.extend([collider, bare.clone()]);
         }
         let mut previous = Vec::new();
-        let mut tree =
-            MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        let mut tree = advance_nsc(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
         assert_eq!(tree.body_ids, [1, 3, 5]);
         assert_eq!(tree.leaf_index(2), None);
         assert_eq!(tree.leaf_index(5), Some(2));
@@ -826,7 +835,7 @@ mod tests {
         tree.filter_edits.push((3, 0, u16::MAX));
         bodies.push(bodies[1].clone());
         assert!(tree.can_extend(&bodies));
-        let next = MeshTree::advance(
+        let next = advance_nsc(
             Some(&tree),
             &bodies,
             &previous,
@@ -843,8 +852,7 @@ mod tests {
     fn last_rebinding_precedes_new_leaves_and_can_restore_id_order() {
         let mut bodies = triangles([0.; 3]).to_vec();
         let mut previous = Vec::new();
-        let mut tree =
-            MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        let mut tree = advance_nsc(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
         bodies.push(bodies[0].clone());
         for (edits, expected) in [
             (&[0, 1, 0][..], &[2, 1, 0, 3][..]),
@@ -854,8 +862,8 @@ mod tests {
             tree.filter_edits
                 .extend(edits.iter().map(|&id| (id, 0, u16::MAX)));
             let mut order = Vec::new();
-            tree = MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new())
-                .unwrap();
+            tree =
+                advance_nsc(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new()).unwrap();
             assert_eq!(tree.binding_ranks, expected);
             previous = order;
         }
@@ -867,8 +875,7 @@ mod tests {
         bodies[1].fixed = true;
         bodies[2].fixed = true;
         let mut previous = Vec::new();
-        let mut tree =
-            MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        let mut tree = advance_nsc(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
         bodies.push(bodies[0].clone());
         // mesh-proxies.sh appends the fourth triangle after the first
         // optimization pass. A fresh tree would visit leaf 2 before 0.
@@ -879,8 +886,8 @@ mod tests {
         ] {
             bodies[0].position = Vec3::Z * z;
             let mut order = Vec::new();
-            tree = MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new())
-                .unwrap();
+            tree =
+                advance_nsc(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new()).unwrap();
             assert_eq!(order, expected);
             assert_eq!(tree.fixed_slots, [(1, 1, 2)]);
             previous = order;
@@ -902,7 +909,7 @@ mod tests {
         ] {
             bodies[0].position = Vec3::Z * z;
             let mut order = Vec::new();
-            let tree = MeshTree::advance(
+            let tree = advance_nsc(
                 prior.as_ref(),
                 &bodies,
                 &previous,
@@ -922,7 +929,7 @@ mod tests {
         let mut bodies = triangles([0., 3. / 32., 2.]);
         bodies[2].fixed = true;
         let mut previous = Vec::new();
-        let tree = MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        let tree = advance_nsc(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
         assert!(previous.is_empty());
 
         // Both movers are queried before the last leaf changes position.
@@ -931,7 +938,7 @@ mod tests {
         // visits 0 first. Both keys keep the moving body first.
         bodies[2].position = Vec3::Z * (3. / 64.);
         let mut order = Vec::new();
-        MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new()).unwrap();
+        advance_nsc(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new()).unwrap();
         assert_eq!(order, [(0, 2), (1, 2)]);
     }
 
@@ -944,13 +951,13 @@ mod tests {
         // LIFO traversal visits 2 (self), 1, 0. Sorting by the larger ID
         // after querying all movers would put (2, 0) before (2, 1).
         let mut order = Vec::new();
-        MeshTree::advance(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
+        advance_nsc(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
         assert_eq!(order, [(1, 0), (2, 1), (2, 0)]);
 
         // A newly inserted fixed proxy also queries earlier movers.
         bodies[2].fixed = true;
         order.clear();
-        MeshTree::advance(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
+        advance_nsc(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
         assert_eq!(order, [(1, 0), (1, 2), (0, 2)]);
     }
 }

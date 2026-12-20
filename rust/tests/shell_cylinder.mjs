@@ -83,6 +83,13 @@ await replay(horizontal, new URL("./shell-cylinder-two.csv", import.meta.url), [
     bodies: [-0.25, 0.25].map(x => ({ x, y: x, speed: [-x, 0, -0.125] })),
 });
 
+// The cylinders strike one another while both are still loading the panel.
+// Their rigid-only reactions continue after the shell witnesses separate.
+await replay(horizontal, new URL("./shell-cylinder-impact.csv", import.meta.url), [[106, 105], [105, 106]], 454, {
+    gapTolerance: 2 ** -27, pairedPanel, rigidHits: 268, tolerance: 1e-11,
+    bodies: [-1, 1].map(s => ({ x: s * 17 / 128, y: s * 14 / 128, speed: [-s * 0.25, 0, -0.125] })),
+});
+
 // The upright capsule starts over face 1, close enough to also load the
 // diagonal edge of face 0. Both contacts persist for eight unloaded steps.
 const capsule = {
