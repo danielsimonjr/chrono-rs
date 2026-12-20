@@ -1,4 +1,4 @@
-//! Replay the tilted box and cylinder fixtures from shell-rigid-mesh.sh.
+//! Replay the box and cylinder fixtures from shell-rigid-mesh.sh.
 use chrono_rs::{
     math::Vec3,
     physics::{Body, Smc, SmcMaterial, SmcModel, System},
@@ -63,6 +63,17 @@ pub fn replay(
     csv: &str,
     unloaded: std::ops::Range<usize>,
 ) -> SphereContact {
+    replay_with_witnesses(body, query, csv, unloaded, 5e-9, |_, _| {})
+}
+
+pub fn replay_with_witnesses(
+    body: Body,
+    query: Query,
+    csv: &str,
+    unloaded: std::ops::Range<usize>,
+    gap_tolerance: f64,
+    mut check_local: impl FnMut(usize, Vec3),
+) -> SphereContact {
     let (mut mesh, mut world, settings) = scene(body);
     let mut first = None;
     let mut active = 0;
@@ -82,7 +93,13 @@ pub fn replay(
             assert!((hit.normal.norm() - 1.).abs() < 1e-12);
             // The scalar solver rounds each witness independently to f32.
             let gap = (hit.point_b - hit.point_a).dot(hit.normal);
-            assert!(hit.depth < 0. && (gap - hit.depth).abs() < 5e-9);
+            assert!(hit.depth < 0. && (gap - hit.depth).abs() < gap_tolerance);
+            // The witness belongs to the pose before the step, unlike the CSV state.
+            let local = body
+                .orientation
+                .conjugate()
+                .rotate(hit.point_b - body.position);
+            check_local(step, local);
             assert_eq!(hit.force == Vec3::ZERO, unloaded.contains(&step));
             if step == 0 {
                 first = Some(*hit);

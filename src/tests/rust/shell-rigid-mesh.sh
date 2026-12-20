@@ -4,16 +4,22 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere && $3 != --capsule && $3 != --horizontal && $3 != --box && $3 != --cylinder ]]; then
-    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal|--box|--cylinder]" >&2
+usage() {
+    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal|--box|--cylinder|--cylinder-cap|--cylinder-side]" >&2
     exit 2
-fi
+}
+if (( $# > 3 )); then usage; fi
+case ${3:-} in
+    ""|--sphere|--capsule|--horizontal|--box|--cylinder|--cylinder-cap|--cylinder-side) ;;
+    *) usage ;;
+esac
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/rigid.cpp" <<'CPP'
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -82,7 +88,9 @@ int main(int argc, char** argv) {
     const bool horizontal = std::string(argv[2]) == "--horizontal";
     const bool capsule = horizontal || std::string(argv[2]) == "--capsule";
     const bool box = std::string(argv[2]) == "--box";
-    const bool cylinder = std::string(argv[2]) == "--cylinder";
+    const bool rim = std::string(argv[2]) == "--cylinder";
+    const bool side = std::string(argv[2]) == "--cylinder-side";
+    const bool cylinder = rim || side || std::string(argv[2]) == "--cylinder-cap";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
@@ -143,7 +151,9 @@ int main(int argc, char** argv) {
             body->SetRot(QuatFromAngleX(-CH_PI_2));
         if (box)
             body->SetRot(ChQuaternion<>(2., 1., 1., 0.).GetNormalized());
-        if (cylinder)
+        if (side)
+            body->SetRot(QuatFromAngleY(CH_PI_2));
+        if (rim)
             body->SetRot(ChQuaternion<>(2., 0., 1., 0.).GetNormalized());
         body->SetPosDt(velocity);
         body->AddCollisionShape(shape);
@@ -160,7 +170,8 @@ int main(int argc, char** argv) {
     } else if (cylinder) {
         // With axis (4/5,0,3/5), the rounded lower rim reaches
         // (7/5)*(1/8 - margin) + margin = 11/64 m below the centre.
-        add({0., 0., 11. / 64.}, std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
+        // The upright cap and horizontal barrel reach exactly 1/8 m.
+        add({0., 0., rim ? 11. / 64. : 0.125}, std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
     } else if (capsule) {
         // Orient the segment along Y or Z with the lowest point at z=0.
         add({0., 0., horizontal ? 0.125 : 0.25}, std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
@@ -213,14 +224,21 @@ int main(int argc, char** argv) {
             if (cylinder && report->mask) {
                 const auto local = rotation.RotateBack(sample.point - sample.center);
                 const double radial = std::hypot(local.x(), local.y()) - (0.125 - margin);
-                const double axial = -local.z() - (0.125 - margin);
-                // GJK can interpolate between supports, placing the witness
-                // inside the rounding. It must still be past both core faces.
-                if (radial <= 0 || axial <= 0 || std::hypot(radial, axial) > margin + 1e-6)
+                const double axial = std::abs(local.z()) - (0.125 - margin);
+                // GJK can interpolate between supports. Check the distance
+                // outside the core even when the witness moves onto a rim.
+                const double distance = std::hypot(std::max(0., radial), std::max(0., axial));
+                if (distance <= 0 || distance > margin + 1e-6)
+                    throw std::runtime_error("Unexpected cylinder surface witness");
+                if (rim && (radial <= 0 || axial <= 0 || local.z() >= 0))
                     throw std::runtime_error("Unexpected cylinder rim witness");
+                if (side && (radial <= 0 || (step == 0 && axial > 0)))
+                    throw std::runtime_error("Unexpected cylinder side witness");
+                if (!side && !rim && (radial > 0 || axial <= 0 || local.z() >= 0))
+                    throw std::runtime_error("Unexpected cylinder cap witness");
             }
             if (step == 0) {
-                // Use the reported depth for the curved rim. The effective
+                // Use the reported depth for cylinder contacts. The effective
                 // mass is 1/2 kg and the initial slip is below the friction cap.
                 ChVector3d expected(-1.125, 0., 4.125);
                 if (cylinder) {

@@ -574,6 +574,39 @@ mod indexed_tests {
     }
 
     #[test]
+    fn sharp_support_tracks_cap_rim_and_side_across_a_quarter_turn() {
+        let mesh = shell();
+        let cylinder = Cylinder::new(1., 1.).unwrap();
+        for step in 0..=32 {
+            let angle = std::f64::consts::FRAC_PI_2 * f64::from(step) / 32.;
+            let height = angle.sin() + 0.5 * angle.cos();
+            let pose = Frame::new(
+                Vec3::new(2., 2., height + 0.125),
+                Quat::from_axis_angle(Vec3::Y, angle),
+            );
+            let hits = mesh
+                .indexed_cylinder_contacts(pose, cylinder, 0.25)
+                .unwrap();
+            assert_eq!(hits.len(), 1, "step {step}");
+            let (id, c) = hits[0];
+            assert_eq!(id, 0);
+            assert!((c.normal - Vec3::Z).norm() < 1e-10);
+            assert!((c.depth + 0.125).abs() < 1e-10);
+            assert!((c.point_b.z - 0.125).abs() < 1e-10);
+            // The support is unique only between the two flat orientations.
+            let local = pose.inverse_transform_point(c.point_b);
+            let radial = local.x.hypot(local.y);
+            assert!(radial <= 1. + 1e-10 && local.z.abs() <= 0.5 + 1e-10);
+            if step > 0 {
+                assert!((local.x - 1.).abs() < 1e-10);
+            }
+            if step < 32 {
+                assert!((local.z + 0.5).abs() < 1e-10);
+            }
+        }
+    }
+
+    #[test]
     fn tilted_rim_on_second_face_keeps_original_id() {
         let angle = 0.46_f64;
         let height = angle.sin() + 0.5 * angle.cos();

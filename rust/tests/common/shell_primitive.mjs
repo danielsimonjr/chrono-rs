@@ -1,4 +1,4 @@
-// Replay the tilted box and cylinder fixtures from shell-rigid-mesh.sh.
+// Replay the box and cylinder fixtures from shell-rigid-mesh.sh.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShellRigidGroup } from "../../web/chrono.mjs";
@@ -52,7 +52,8 @@ export function near(actual, expected, tolerance = 1e-12) {
     actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < tolerance, actual + " vs " + expected));
 }
 
-export async function replay({ create, contacts }, file, unloaded, total) {
+export async function replay({ create, contacts }, file, unloaded, total,
+    { gapTolerance = 5e-9, tolerance = 1e-10, inspect } = {}) {
     const group = await scene(create);
     let first;
     const { world, shells: [shell] } = group;
@@ -76,9 +77,10 @@ export async function replay({ create, contacts }, file, unloaded, total) {
             assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12);
             // The scalar solver rounds each witness independently to f32.
             const gap = normal.reduce((s, n, i) => s + n * (pointB[i] - pointA[i]), 0);
-            assert.ok(depth < 0 && Math.abs(depth - gap) < 5e-9);
+            assert.ok(depth < 0 && Math.abs(depth - gap) < gapTolerance);
             assert.equal(hit.force.every(v => v === 0), step >= unloaded && step < total);
             const arm = pointB.map((v, i) => v - before.position[i]);
+            inspect?.(step, arm, before.orientation);
             hit.force.forEach((f, i) => {
                 const j = (i + 1) % 3, k = (i + 2) % 3;
                 force[i] += f;
@@ -97,7 +99,7 @@ export async function replay({ create, contacts }, file, unloaded, total) {
         let column = 2;
         function compare(vector) {
             for (const value of vector) {
-                assert.ok(Math.abs(value - row[column]) <= 1e-10,
+                assert.ok(Math.abs(value - row[column]) <= tolerance,
                     `step ${step}, column ${column}, ${value} vs ${row[column]}`);
                 column++;
             }
