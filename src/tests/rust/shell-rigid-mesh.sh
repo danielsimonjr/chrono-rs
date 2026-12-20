@@ -4,8 +4,8 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere && $3 != --capsule ]]; then
-    echo "Usage: $0 BUILD OUT [--sphere|--capsule]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --sphere && $3 != --capsule && $3 != --horizontal ]]; then
+    echo "Usage: $0 BUILD OUT [--sphere|--capsule|--horizontal]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -25,6 +25,7 @@ cat > "$out/rigid.cpp" <<'CPP'
 #include "chrono/collision/ChCollisionShapeCapsule.h"
 #include "chrono/collision/ChCollisionShapeSphere.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
+#include "chrono/core/ChRotation.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/fea/ChContactSurfaceMesh.h"
 #include "chrono/fea/ChElementShellBST.h"
@@ -73,7 +74,8 @@ int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
     const bool with_sphere = std::string(argv[2]) == "--sphere";
-    const bool capsule = std::string(argv[2]) == "--capsule";
+    const bool horizontal = std::string(argv[2]) == "--horizontal";
+    const bool capsule = horizontal || std::string(argv[2]) == "--capsule";
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
     csv.exceptions(std::ios::badbit | std::ios::failbit);
@@ -129,6 +131,8 @@ int main(int argc, char** argv) {
         body->SetMass(1.);
         body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
         body->SetPos(center);
+        if (horizontal)
+            body->SetRot(QuatFromAngleX(-CH_PI_2));
         body->SetPosDt(velocity);
         body->AddCollisionShape(shape);
         body->EnableCollision(true);
@@ -136,8 +140,8 @@ int main(int argc, char** argv) {
         report->samples.push_back({body});
     };
     if (capsule) {
-        // Upright capsule with a 0.25 m centre segment and 0.125 m end radii.
-        add({0., 0., 0.25}, std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
+        // Orient the segment along Y or Z with the lowest point at z=0.
+        add({0., 0., horizontal ? 0.125 : 0.25}, std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
     } else {
         // Off-centre tip at (-0.375, -0.25, sweep) starts above the plate.
         auto triangle = std::make_shared<ChTriangleMeshConnected>();
@@ -198,6 +202,10 @@ int main(int argc, char** argv) {
             csv << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
             write(sample.force);
         }
+        // A horizontal capsule can move its witness between the centre
+        // and either end. Use the pre-step rigid witness for torque checks.
+        if (horizontal)
+            write(report->mask ? report->samples.front().point : VNULL);
         // Geometric contacts can remain after the force is clipped to zero.
         if (with_sphere)
             csv << ',' << report->mask;  // bit 0 rigid mesh, bit 1 sphere

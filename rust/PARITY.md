@@ -352,9 +352,25 @@ capsule is (−1.125, 0, 4.125) N and the torque is (0, 0.28125, 0) N·m.
 Rust and Wasm check each component within 1e-8 m for position, 1e-7 m/s
 for velocity, 2e-7 rad/s for spin, 2e-8 for quaternion components and
 1e-5 N for force. The largest measured force difference was 5.46e-6 N.
-The tilted and horizontal tests check geometry separately. A horizontal
-sliding trajectory and persistent contact across shell edges still need
-C++ comparisons.
+The tilted test checks geometry separately. Persistent contact across
+shell edges still needs C++ comparisons.
+
+### Horizontal capsule sliding on a shell
+
+Run `bash src/tests/rust/shell-rigid-mesh.sh BUILD OUT --horizontal`
+against the FEA-enabled C++ tree at `382772e`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-horizontal.csv`. The capsule starts along world Y with
+its centre at z = 0.125 m. The last three fields record the pre-step
+contact point on the capsule, or zeros when separated.
+
+The default analytical path matches the count but picks an endpoint
+on step 1 when Chrono still uses the middle. With scalar mode, the
+contact moves toward negative Y at step 40, back near the middle at
+41 and toward positive Y at 56. Of 168 contact steps, the final eight
+carry zero force. Steps 168–255 have no contact. Native and Wasm tests
+use the upright tolerances with 1.5e-8 m for position, 3e-7 m for the
+capsule contact point and 5e-9 m for agreement between reported depth
+and the projected gap. Only shell-first collision order is covered.
 
 ### Shell collision families
 

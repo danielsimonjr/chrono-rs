@@ -3015,6 +3015,21 @@ opposite load at `pointA`. Queries leave both clocks unchanged. Use the
 mixed group step even for a single capsule. The sphere-only and triangle
 mesh-only steps exclude capsules from shell contact.
 
+For a capsule sliding on its side, several points along its axis may
+be almost equally close to the same face. Their different moment arms
+affect spin. To reproduce Chrono's choice, set
+`world.mesh_contact_mode = MeshContactMode::Scalar` in Rust or
+`caps.world.setMeshContactMode("scalar")` in JavaScript before querying
+or stepping. This is a world setting and also affects rigid contacts.
+For the horizontal example, start the capsule at `[0, 0, 0.125]` and set
+`caps.world.setOrientation(cap, [Math.cos(Math.PI / 4), -Math.sin(Math.PI / 4), 0, 0])`.
+
+Scalar mode uses single-precision Bullet contact geometry for each
+deforming face independently. The shell is the first object in the pair.
+No contact anchors carry over to the next step. A triangle that collapses
+at single precision can cause the query to fail. The default analytical
+path remains available for higher precision geometry.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.
