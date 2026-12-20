@@ -9,7 +9,7 @@ use crate::{
     math::Vec3,
     shell_material::{Layer, Material},
 };
-pub use contact::{GroupContact, SelfContact, ShellContact, SphereContact};
+pub use contact::{GroupContact, RigidMeshContact, SelfContact, ShellContact, SphereContact};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

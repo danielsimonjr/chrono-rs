@@ -2900,6 +2900,53 @@ both kinds of shell contact plus sphere contacts, excluding rigid-only
 contacts. The group shares a limit of 65,536 contacts and a budget of
 2²⁴ candidate tests. Use the group step to keep all clocks synchronized.
 
+#### Rigid triangle meshes on a deformable shell
+
+Use `Mesh::rigid_mesh_contacts` to inspect the current contacts and
+`Mesh::step_with_rigid_meshes(&mut world, dt, settings, false)` to advance.
+Pass `true` to include shell self-contact in the same step. In JavaScript,
+start with a compiled Wasm module and a fresh system.
+
+```js
+import { createShellRigidMeshSystem } from "./chrono.mjs";
+
+const dt = 1 / 1024, d = 1 / 32, inertia = 0.025;
+const options = {
+    sweepRadius: d, friction: 0.5,
+    smc: { model: "hooke", useMaterialProperties: false },
+    coefficients: { kn: 128, kt: 4096, gn: 2, gt: 1 },
+};
+
+function panel(mesh, vertices) {
+    mesh.addTriangle(vertices.map(p => mesh.addNode(p)),
+        { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
+}
+
+const system = await createShellRigidMeshSystem(module);
+const { shell, world } = system;
+panel(shell, [[-1, -1, 0], [1, -1, 0], [0, 1, 0]]);
+world.setSmc(options.smc);
+const vertices = [[0.125, 0.125, -0.25], [-0.125, 0.125, 0.25], [0.125, -0.125, 0.25]];
+const id = world.addBody({
+    mass: 1, position: [-0.5, -0.375, 0.25 + d], inertia: [inertia, inertia, inertia],
+    mesh: { vertices, triangles: [[0, 1, 2]], sweepRadius: d },
+});
+world.setVelocity(id, [0.25, 0, -0.125]);
+world.setMaterial(id, { friction: options.friction });
+world.setSmcMaterial(id, options.coefficients);
+const hits = system.contacts(dt, options);
+const count = system.step(dt, options);
+```
+
+Each hit gives a rigid body ID, `faces` in shell and rigid mesh order,
+two world-space witness points, a normal from shell to body, signed depth,
+effective radius and the force on the body at `pointB`. The shell receives
+the opposite force at `pointA`. The step uses the body's collision frame
+and computes torque about its centre of mass. Family masks apply on both
+sides. Only triangle mesh bodies interact with the shell in this system.
+Rigid-only interactions still run in the world and are excluded from the
+returned count. Use `system.step(dt, options, true)` for self-contact.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.

@@ -684,6 +684,19 @@ impl CollisionMesh {
         other_radius: f64,
         remaining: &mut usize,
     ) -> Option<Vec<([usize; 2], Contact)>> {
+        self.indexed_query_at(other, Frame::IDENTITY, radius, other_radius, remaining)
+    }
+
+    /// Keep the shell in world coordinates and transform the rigid vertices
+    /// without welding or reordering the original face indices.
+    pub(crate) fn indexed_query_at(
+        &self,
+        other: Option<&Self>,
+        other_frame: Frame,
+        radius: f64,
+        other_radius: f64,
+        remaining: &mut usize,
+    ) -> Option<Vec<([usize; 2], Contact)>> {
         let reach = radius + other_radius;
         if radius < 0. || other_radius < 0. || !reach.is_finite() {
             return None;
@@ -691,14 +704,19 @@ impl CollisionMesh {
         if reach == 0. || (other.is_none() && self.faces().len() < 2) {
             return Some(Vec::new());
         }
-        let mut prepare_world = |mesh: &Self| {
+        let mut prepare_world = |mesh: &Self, frame: Frame| {
             charge(remaining, mesh.vertices().len() + mesh.faces().len())?;
-            prepare(mesh, mesh.vertices())
+            if frame == Frame::IDENTITY {
+                prepare(mesh, mesh.vertices())
+            } else {
+                let vertices = patch::local_vertices(mesh, checked_frame(frame)?, Frame::IDENTITY)?;
+                prepare(mesh, &vertices)
+            }
         };
-        let first = prepare_world(self)?;
+        let first = prepare_world(self, Frame::IDENTITY)?;
         let prepared;
         let second = if let Some(mesh) = other {
-            prepared = prepare_world(mesh)?;
+            prepared = prepare_world(mesh, other_frame)?;
             &prepared
         } else {
             &first

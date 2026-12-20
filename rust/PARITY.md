@@ -304,8 +304,24 @@ differences of 1.18e-5 and 1.36e-5 N.
 
 The group tests also split the disconnected tip in `shell-mixed.csv` into a
 second mesh and check all 232 contacts against the original trajectory.
-Other rigid shapes and non-smooth contact with
-deformable shells remain open.
+Group coupling currently supports rigid spheres.
+
+### Rigid triangle mesh against a deformable shell
+
+Run `bash src/tests/rust/shell-rigid-mesh.sh BUILD OUT` with an FEA-enabled
+build of the C++ sources at `84eddc7`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-rigid-mesh.csv`. A rigid triangle slides and rotates
+against a free BST triangle. Each has a sweep radius of 1/32 m. The
+first 130 steps have one contact each and the final 126 have none.
+The initial force on the body is (−1.125, 0, 4.125) N. Its offset from
+the centre of mass generates torque (0.515625, −0.19921875, 0.140625) N·m.
+
+Native and Wasm tests check all three nodes and the moving body at
+1/1024 s intervals. Component tolerances are 1e-8 m for position, 1e-7 m/s
+for velocity, 2e-7 rad/s for spin, 1e-8 for quaternion components and
+1e-5 N for force. The comparison covers smooth Hooke contact on one shell.
+Simultaneous rigid sphere and rigid mesh coupling to a shell and
+non-smooth shell contact remain open.
 
 ### Shell collision families
 
