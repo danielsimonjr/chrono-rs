@@ -3049,7 +3049,24 @@ Across 64 steps at each of friction 0 and 0.5, the C++ reference records
 901 contacts, including 438 carrying load. The native and Wasm tests
 compare node and body motion, contacts and reactions. The supports
 exclude one another and share one contact law with the deformable faces.
-Per-body material composition and rigid-to-rigid coupling remain open.
+The next test varies the materials. Rigid-to-rigid coupling in this
+projection remains open.
+
+### Different contact materials on moving supports
+
+Compare `OUT/materials.csv` from the same generator with
+`rust/tests/fea-bullet-multiple-materials.csv`. The two supports use
+(friction, restitution) pairs (0.05, 0.6) and (0.5, 0.25). The deformable
+surface uses (0.35, 0.4). After conversion to single precision, the
+first interface takes its friction from the support and its restitution
+from the deformable surface. The second takes its coefficients from
+the opposite sources. Internal contacts keep both deformable values.
+
+At a bounce threshold of 1/256 m/s, Chrono reports 449 contacts over
+64 steps. Of the 147 carrying load, 31 involve support 0, 88 involve
+support 1 and 28 are internal. Steps 33 and 34 have only internal loads.
+The Rust and Wasm replays check the same motion, witnesses and reactions.
+Each body still has one material across all its faces.
 
 ### Crossing a deforming seam
 

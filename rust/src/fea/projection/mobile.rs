@@ -134,6 +134,13 @@ pub struct SurfaceMaterial {
 }
 
 impl SurfaceMaterial {
+    fn compose(self, other: Self) -> Self {
+        Self {
+            friction: self.friction.min(other.friction),
+            restitution: self.restitution.min(other.restitution),
+        }
+    }
+
     // ChContactMaterial stores coefficients as floats. Validate both inputs
     // before composition so a smaller coefficient cannot mask invalid data.
     fn chrono(self) -> Result<Self, Error> {
@@ -476,10 +483,7 @@ impl Mesh {
         let [rigid, skin] = materials;
         let rigid = rigid.chrono()?;
         let skin = skin.chrono()?;
-        let interface = SurfaceMaterial {
-            friction: rigid.friction.min(skin.friction),
-            restitution: rigid.restitution.min(skin.restitution),
-        };
+        let interface = rigid.compose(skin);
         self.step_rigid_surface(
             dt,
             body,
@@ -569,7 +573,7 @@ impl Mesh {
             faces,
             radii[1],
             [ea, eb],
-            interface,
+            |_| interface,
             skin_material,
             bounce_threshold,
             &children,
@@ -618,10 +622,7 @@ impl Mesh {
         faces: &[[usize; 3]],
         radius: f64,
         [ea, eb]: [f64; 2],
-        SurfaceMaterial {
-            friction,
-            restitution,
-        }: SurfaceMaterial,
+        interface: impl Fn(usize) -> SurfaceMaterial,
         skin_material: Option<SurfaceMaterial>,
         bounce_threshold: f64,
         children: &RigidXyzHistory,
@@ -639,6 +640,10 @@ impl Mesh {
         for (pair, hit) in children.ordered_contacts(hits, internal, split) {
             match pair {
                 SurfacePair::Rigid(body_index, rigid_face, id) => {
+                    let SurfaceMaterial {
+                        friction,
+                        restitution,
+                    } = interface(body_index);
                     pairs.push(ConstraintPair::Rigid(Pair {
                         body_index,
                         frame: frame(body_index),

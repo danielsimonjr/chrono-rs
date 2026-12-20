@@ -8,6 +8,8 @@
 # torque about updated center, position, rotation wxyz, speed and local spin.
 # OUT/self.csv adds a second deformable triangle above the first, and
 # a patch ID after each support ID. Support 2 denotes patch 0 acting on 1.
+# OUT/materials.csv uses the stacked layout with nominal skin friction
+# in column 0. The two supports have opposite friction/restitution rankings.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -17,6 +19,7 @@ root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/multiple.cpp" <<'CPP'
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -85,11 +88,13 @@ struct Report : ChContactContainer::ReportContactCallback {
 };
 
 template<int n>
-void run(double mu, bool compound) {
+void run(double mu, bool compound, bool materials = false) {
     constexpr bool self = n == 6;
     constexpr double rigid_envelope = 1./64.;
     constexpr double node_envelope = 1./128.;
     ChSystemNSC sys;
+    if (materials)
+        sys.SetMinBounceSpeed(1./256.);
     ChCollisionModel::SetDefaultSuggestedEnvelope(rigid_envelope);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -105,9 +110,15 @@ void run(double mu, bool compound) {
     solver->EnableWarmStart(false);
     sys.SetSolver(solver);
 
-    auto material = std::make_shared<ChContactMaterialNSC>();
-    material->SetFriction(mu);
-    material->SetRestitution(0.f);
+    // Support 0 limits friction and support 1 limits restitution.
+    const float friction[] = {.05f, .5f, .35f};
+    const float restitution[] = {.6f, .25f, .4f};
+    std::array<std::shared_ptr<ChContactMaterialNSC>, 3> material;
+    for (int i = 0; i < 3; ++i) {
+        material[i] = std::make_shared<ChContactMaterialNSC>();
+        material[i]->SetFriction(materials ? friction[i] : mu);
+        material[i]->SetRestitution(materials ? restitution[i] : 0.f);
+    }
     constexpr double mass[2] = {8., 12.};
     constexpr double inertia[2] = {2., 4.};
     std::array<std::shared_ptr<ChBody>, 2> supports;
@@ -126,7 +137,7 @@ void run(double mu, bool compound) {
         auto body = std::make_shared<ChBody>();
         body->SetMass(mass[j]);
         body->SetInertiaXX({inertia[j], inertia[j], inertia[j]});
-        body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, false, false, 3./32.));
+        body->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material[j], ground, false, false, 3./32.));
         // Both supports touch the deformable mesh but never each other.
         body->GetCollisionModel()->SetFamily(1);
         body->GetCollisionModel()->DisallowCollisionsWith(1);
@@ -168,7 +179,7 @@ void run(double mu, bool compound) {
         face->SetNodes(nodes[i], nodes[i+1], nodes[i+2], nullptr, nullptr, nullptr);
         boundary.AddElement(face);
     }
-    auto skin = std::make_shared<ChContactSurfaceMesh>(material);
+    auto skin = std::make_shared<ChContactSurfaceMesh>(material[2]);
     skin->AddFacesFromBoundary(boundary, 1./32., true);
     mesh->AddContactSurface(skin);
     const auto& triangles = skin->GetTrianglesXYZ();
@@ -237,10 +248,15 @@ void run(double mu, bool compound) {
                 if (hit.fn > 0.)
                     loaded |= 1 << hit.support;
             }
-            if (step <= 42 && order != (step < 16 ? "1110002" : "11100021100"))
+            if (step <= (materials ? 38 : 42) && order != (step < 16 ? "1110002" : "11100021100"))
                 throw std::runtime_error("Unexpected self contact order");
-            if ((step <= 18 && loaded != 7) || (step == 64 && loaded != 4))
+            if (materials) {
+                if ((step == 1 && loaded != 7) || (step == 6 && loaded != 2) ||
+                    (step >= 33 && loaded != (step <= 34 ? 4 : 0)))
+                    throw std::runtime_error("Unexpected mixed-material load transfer");
+            } else if ((step <= 18 && loaded != 7) || (step == 64 && loaded != 4)) {
                 throw std::runtime_error("Unexpected simultaneous loading or recontact");
+            }
         } else {
             // The last support registered is reported first. Each compound
             // visits child 1 before child 0. Past step 44 only cached contacts
@@ -279,7 +295,8 @@ void run(double mu, bool compound) {
                 incoming[j] -= Vcross(hit.low - center[j], hit.force);
             }
             tangential |= hit.ft > 1e-8;
-            if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
+            const double limit = materials ? std::min(friction[j], friction[2]) : mu;
+            if (!(hit.fn >= 0. && hit.ft <= limit * hit.fn + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
         }
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
@@ -330,6 +347,10 @@ void run(double mu, bool compound) {
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     const std::string mode = argc == 2 ? argv[1] : "";
+    if (mode == "--materials") {
+        run<6>(.35, true, true);
+        return 0;
+    }
     for (double mu : {0., .5}) {
         if (mode == "--self")
             run<6>(mu, true);
@@ -344,3 +365,4 @@ CPP
 "$out/multiple" > "$out/cpp.csv"
 "$out/multiple" --compound > "$out/compound.csv"
 "$out/multiple" --self > "$out/self.csv"
+"$out/multiple" --materials > "$out/materials.csv"

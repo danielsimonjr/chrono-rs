@@ -97,6 +97,10 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<Vec<(usize, RigidContact)>, Error> {
+        let material = SurfaceMaterial {
+            friction,
+            restitution,
+        };
         Ok(self
             .step_rigid_batch(
                 dt,
@@ -104,8 +108,8 @@ impl Mesh {
                 faces,
                 radii,
                 envelopes,
-                friction,
-                restitution,
+                material,
+                |_| material,
                 bounce_threshold,
                 settings,
                 history,
@@ -130,14 +134,58 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<MultipleContacts, Error> {
+        let material = SurfaceMaterial {
+            friction,
+            restitution,
+        };
         self.step_rigid_batch(
             dt,
             bodies,
             faces,
             radii,
             envelopes,
-            friction,
-            restitution,
+            material,
+            |_| material,
+            bounce_threshold,
+            settings,
+            history,
+            true,
+        )
+    }
+
+    /// Supply one material per rigid mesh in body order, then the deformable material.
+    /// Each interface uses the smaller friction and restitution independently.
+    /// Self-contact uses the deformable material. Rigid bodies exclude one another.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_meshes_with_materials(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        materials: &[SurfaceMaterial],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<MultipleContacts, Error> {
+        let (skin, rigid) = materials.split_last().ok_or(Error::InvalidProjection)?;
+        if rigid.len() != bodies.len() || !(1..=256).contains(&bodies.len()) {
+            return Err(Error::InvalidProjection);
+        }
+        let skin = skin.chrono()?;
+        let interfaces = rigid
+            .iter()
+            .map(|m| Ok(m.chrono()?.compose(skin)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        self.step_rigid_batch(
+            dt,
+            bodies,
+            faces,
+            radii,
+            envelopes,
+            skin,
+            |i| interfaces[i],
             bounce_threshold,
             settings,
             history,
@@ -153,8 +201,8 @@ impl Mesh {
         faces: &[[usize; 3]],
         radii: [f64; 2],
         envelopes: [f64; 2],
-        friction: f64,
-        restitution: f64,
+        material: SurfaceMaterial,
+        interface: impl Fn(usize) -> SurfaceMaterial,
         bounce_threshold: f64,
         settings: Projection,
         history: &mut RigidTriangleHistory,
@@ -173,8 +221,8 @@ impl Mesh {
                 .checked_sub(body.faces.len())
                 .ok_or(Error::InvalidProjection)?;
         }
-        validate_surface(radii, envelopes, friction)?;
-        super::super::validate_impact(restitution, bounce_threshold)?;
+        validate_surface(radii, envelopes, material.friction)?;
+        super::super::validate_impact(material.restitution, bounce_threshold)?;
         let skin = bullet::surface(self, faces, &mut BTreeSet::new())?;
         let mut rigid = Vec::with_capacity(bodies.len());
         let mut next = Vec::with_capacity(bodies.len());
@@ -222,16 +270,12 @@ impl Mesh {
         let (hits, proxies) = skin
             .multiple_xyz_contacts(&rigid, radii, [ea, eb], prior)
             .ok_or(Error::InvalidProjection)?;
-        let material = SurfaceMaterial {
-            friction,
-            restitution,
-        };
         let pairs = self.surface_constraints(
             &skin,
             faces,
             radii[1],
             [ea, eb],
-            material,
+            interface,
             include_self.then_some(material),
             bounce_threshold,
             &proxies,

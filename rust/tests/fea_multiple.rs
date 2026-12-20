@@ -3,7 +3,7 @@
 use chrono_rs::{
     fea::{
         Error, Mesh, MultipleContacts, Projection, RigidContact, RigidHistory, RigidMesh,
-        RigidTriangle, RigidTriangleHistory,
+        RigidTriangle, RigidTriangleHistory, SurfaceMaterial,
     },
     math::{Quat, Vec3},
     solver::ChronoPsor,
@@ -14,6 +14,20 @@ const FACES: [[usize; 3]; 1] = [[0, 1, 2]];
 const STACK: [[usize; 3]; 2] = [FACES[0], [3, 4, 5]];
 const RADII: [f64; 2] = [3. / 32., 1. / 32.];
 const ENVELOPES: [f64; 2] = [1. / 64., 1. / 128.];
+const MATERIALS: [SurfaceMaterial; 3] = [
+    SurfaceMaterial {
+        friction: 0.05,
+        restitution: 0.6,
+    },
+    SurfaceMaterial {
+        friction: 0.5,
+        restitution: 0.25,
+    },
+    SurfaceMaterial {
+        friction: 0.35,
+        restitution: 0.4,
+    },
+];
 
 fn settings() -> Projection {
     Projection {
@@ -133,6 +147,25 @@ fn advance_stack(
     )
 }
 
+fn advance_materials(
+    mesh: &mut Mesh,
+    bodies: &mut [RigidMesh],
+    materials: &[SurfaceMaterial],
+    history: &mut RigidTriangleHistory,
+) -> Result<MultipleContacts, Error> {
+    mesh.step_rigid_meshes_with_materials(
+        DT,
+        bodies,
+        &STACK,
+        RADII,
+        ENVELOPES,
+        materials,
+        1. / 256.,
+        settings(),
+        history,
+    )
+}
+
 fn advance(
     mesh: &mut Mesh,
     bodies: &mut [RigidTriangle],
@@ -158,6 +191,7 @@ enum Case {
     Triangles,
     Compound,
     Stacked,
+    Materials,
 }
 
 #[test]
@@ -178,14 +212,79 @@ fn stacked_patches_match_chrono_support_and_internal_reactions() {
     replay(include_str!("fea-bullet-multiple-self.csv"), Case::Stacked);
 }
 
+#[test]
+fn separate_support_and_skin_materials_match_chrono() {
+    replay(
+        include_str!("fea-bullet-multiple-materials.csv"),
+        Case::Materials,
+    );
+}
+
+#[test]
+fn limiting_skin_matches_shared_coefficients_at_both_supports() {
+    let (mut mesh, triangles) = scene_with_stack(true);
+    let mut bodies = compound(triangles);
+    let mut reference = mesh.clone();
+    let mut expected_bodies = bodies.clone();
+    let expected = reference
+        .step_rigid_meshes_with_self_contact(
+            DT,
+            &mut expected_bodies,
+            &STACK,
+            RADII,
+            ENVELOPES,
+            f64::from(0.35f32),
+            f64::from(0.4f32),
+            1. / 256.,
+            settings(),
+            &mut RigidTriangleHistory::default(),
+        )
+        .unwrap();
+    let skin = MATERIALS[2];
+    let actual = advance_materials(
+        &mut mesh,
+        &mut bodies,
+        &[
+            SurfaceMaterial {
+                friction: 0.5,
+                restitution: 0.6,
+            },
+            SurfaceMaterial {
+                friction: 0.75,
+                restitution: 1.,
+            },
+            skin,
+        ],
+        &mut RigidTriangleHistory::default(),
+    )
+    .unwrap();
+    assert_eq!((actual.rigid.len(), actual.internal.len()), (6, 1));
+    assert_eq!(actual, expected);
+    assert_eq!(bodies, expected_bodies);
+    assert_same_mesh(&mesh, &reference);
+}
+
 fn replay(csv: &str, case: Case) {
     let connected = !matches!(case, Case::Triangles);
-    let stacked = matches!(case, Case::Stacked);
+    let materials = matches!(case, Case::Materials);
+    let stacked = matches!(case, Case::Stacked | Case::Materials);
     let nodes = if stacked { 6 } else { 3 };
     let start = 4 + nodes * 6;
     let stride = if stacked { 15 } else { 14 };
     let mut rows = csv.lines();
-    for mu in [0., 0.5] {
+    let runs: &[f64] = if materials {
+        &[MATERIALS[2].friction]
+    } else {
+        &[0., 0.5]
+    };
+    for &mu in runs {
+        // Chrono's float minima select support 0 and skin for friction,
+        // but skin and support 1 for restitution, respectively.
+        let friction = if materials {
+            [f64::from(0.05f32), f64::from(0.35f32), f64::from(0.35f32)]
+        } else {
+            [mu; 3]
+        };
         let (mut mesh, mut triangles) = scene_with_stack(stacked);
         let mut bodies = if connected {
             compound(triangles)
@@ -226,9 +325,22 @@ fn replay(csv: &str, case: Case) {
             if connected && step == 45 {
                 // Every remaining rigid contact is outside the envelope.
                 // Dropping the history on failure would lose all of them.
-                reject_after_separation(&mut history, stacked);
+                if materials {
+                    reject_materials(&mut mesh, &mut bodies, &mut history);
+                } else {
+                    reject_after_separation(&mut history, stacked);
+                }
                 let mut empty = RigidTriangleHistory::default();
-                let fresh = if stacked {
+                let fresh = if materials {
+                    advance_materials(
+                        &mut mesh.clone(),
+                        &mut bodies.clone(),
+                        &MATERIALS,
+                        &mut empty,
+                    )
+                    .unwrap()
+                    .rigid
+                } else if stacked {
                     advance_stack(&mut mesh.clone(), &mut bodies.clone(), mu, &mut empty)
                         .unwrap()
                         .rigid
@@ -238,6 +350,11 @@ fn replay(csv: &str, case: Case) {
                 assert!(fresh.is_empty());
             }
             let (rigid, internal) = match case {
+                Case::Materials => {
+                    let hits = advance_materials(&mut mesh, &mut bodies, &MATERIALS, &mut history)
+                        .unwrap();
+                    (hits.rigid, hits.internal)
+                }
                 Case::Stacked => {
                     let hits = advance_stack(&mut mesh, &mut bodies, mu, &mut history).unwrap();
                     (hits.rigid, hits.internal)
@@ -291,7 +408,7 @@ fn replay(csv: &str, case: Case) {
                 let (id, patch, load, gap, normal, a, b) = if row[record] == 2. {
                     let (hit, load) = internal.next().unwrap();
                     assert_eq!([hit.first, hit.second], STACK);
-                    assert_eq!(hit.friction, mu);
+                    assert_eq!(hit.friction, friction[2]);
                     patch_forces[0] -= load;
                     (
                         2,
@@ -357,7 +474,7 @@ fn replay(csv: &str, case: Case) {
                     assert_eq!(n > 0., step <= 32);
                 }
                 assert_eq!(n > 0., row[base + 1..base + 4].iter().any(|&v| v != 0.));
-                assert!((load - normal * n).norm() <= mu * n + 1e-12);
+                assert!((load - normal * n).norm() <= friction[id] * n + 1e-12);
                 contacts[id] += 1;
                 loaded[id] += usize::from(n > 0.);
                 patch_forces[patch] += load;
@@ -387,7 +504,10 @@ fn replay(csv: &str, case: Case) {
             }
             assert!(impulse.norm() < 1e-13);
         }
-        if stacked {
+        if materials {
+            assert_eq!(contacts, [172, 189, 88]);
+            assert_eq!(loaded, [31, 88, 28]);
+        } else if stacked {
             let expected = if mu == 0. {
                 ([187, 197, 67], [86, 98, 33])
             } else {
@@ -410,6 +530,34 @@ fn replay(csv: &str, case: Case) {
         }
     }
     assert!(rows.next().is_none());
+}
+
+fn reject_materials(mesh: &mut Mesh, bodies: &mut [RigidMesh], history: &mut RigidTriangleHistory) {
+    let before = mesh.clone();
+    let original = bodies.to_vec();
+    let mut reject = |materials: &[SurfaceMaterial]| {
+        assert_eq!(
+            advance_materials(mesh, bodies, materials, history),
+            Err(Error::InvalidProjection)
+        );
+        assert_same_mesh(mesh, &before);
+        assert_eq!(bodies, original);
+    };
+    reject(&[]);
+    reject(&MATERIALS[..2]);
+    reject(&[MATERIALS[0]; 4]);
+    for i in 0..3 {
+        for invalid in [-0.1, f64::NAN, f64::INFINITY, f64::MAX] {
+            let mut bad = MATERIALS;
+            bad[i].friction = invalid;
+            reject(&bad);
+        }
+        for invalid in [-0.1, f64::NAN, f64::INFINITY, 1.01] {
+            let mut bad = MATERIALS;
+            bad[i].restitution = invalid;
+            reject(&bad);
+        }
+    }
 }
 
 fn reject_after_separation(history: &mut RigidTriangleHistory, stacked: bool) {
@@ -452,17 +600,23 @@ fn assert_same_mesh(a: &Mesh, b: &Mesh) {
 
 #[test]
 fn one_compound_support_agrees_with_the_tracked_mesh_api_through_separation() {
-    compare_one_support(false);
+    compare_one_support(Case::Compound);
 }
 
 #[test]
 fn one_compound_support_agrees_with_the_self_contact_api_through_separation() {
-    compare_one_support(true);
+    compare_one_support(Case::Stacked);
 }
 
-fn compare_one_support(stacked: bool) {
+#[test]
+fn one_compound_support_agrees_with_the_two_material_api_through_separation() {
+    compare_one_support(Case::Materials);
+}
+
+fn compare_one_support(case: Case) {
+    let stacked = matches!(case, Case::Stacked | Case::Materials);
     let (scene, triangles) = scene_with_stack(stacked);
-    for mut body in compound(triangles) {
+    for (id, mut body) in compound(triangles).into_iter().enumerate() {
         let mut single = scene.clone();
         let mut multiple = scene.clone();
         let mut one = [body.clone()];
@@ -476,7 +630,26 @@ fn compare_one_support(stacked: bool) {
                     multiple.set_load(id, Vec3::Z * 8.).unwrap();
                 }
             }
-            let (expected, hits) = if stacked {
+            let (expected, hits) = if matches!(case, Case::Materials) {
+                let materials = [MATERIALS[id], MATERIALS[2]];
+                let expected = single
+                    .step_rigid_mesh_with_materials(
+                        DT,
+                        &mut body,
+                        &STACK,
+                        RADII,
+                        ENVELOPES,
+                        materials,
+                        1. / 256.,
+                        settings(),
+                        &mut prior,
+                    )
+                    .unwrap();
+                let hits =
+                    advance_materials(&mut multiple, &mut one, &materials, &mut history).unwrap();
+                assert_eq!(hits.internal, expected.internal, "step {step}");
+                (expected.rigid, hits.rigid)
+            } else if stacked {
                 let expected = single
                     .step_rigid_mesh_with_self_contact(
                         DT,

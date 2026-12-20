@@ -796,13 +796,14 @@ fn rigid_output_space(
 }
 
 enum RigidBatch {
-    Triangles,
-    Meshes,
-    WithSelfContact,
+    Triangles(f64, f64),
+    Meshes(f64, f64),
+    WithSelfContact(f64, f64),
+    WithMaterials,
 }
 
 macro_rules! rigid_batch_export {
-    ($name:ident, $mode:ident) => {
+    ($name:ident, $mode:ident $(, $friction:ident, $restitution:ident)?) => {
         #[no_mangle]
         pub extern "C" fn $name(
             dt: f64,
@@ -812,8 +813,7 @@ macro_rules! rigid_batch_export {
             mesh_radius: f64,
             rigid_envelope: f64,
             mesh_envelope: f64,
-            friction: f64,
-            restitution: f64,
+            $($friction: f64, $restitution: f64,)?
             bounce_threshold: f64,
             stabilization: f64,
             max_recovery_speed: f64,
@@ -825,10 +825,10 @@ macro_rules! rigid_batch_export {
             step_rigid_batch(
                 dt,
                 [body_count, face_count],
-                RigidBatch::$mode,
+                RigidBatch::$mode $(($friction, $restitution))?,
                 [rigid_radius, mesh_radius],
                 [rigid_envelope, mesh_envelope],
-                [friction, restitution, bounce_threshold],
+                bounce_threshold,
                 projection_settings(
                     stabilization,
                     max_recovery_speed,
@@ -845,10 +845,18 @@ macro_rules! rigid_batch_export {
 // Triangle bodies repeat the 26-double record. Indexed bodies instead prefix
 // each mesh record with local vertex and face counts. Deformable faces follow
 // all bodies. Contacts begin with the body index and, when indexed, face ID.
-rigid_batch_export!(mesh_step_rigid_triangles, Triangles);
-rigid_batch_export!(mesh_step_rigid_meshes, Meshes);
+rigid_batch_export!(mesh_step_rigid_triangles, Triangles, friction, restitution);
+rigid_batch_export!(mesh_step_rigid_meshes, Meshes, friction, restitution);
 // Combined output prefixes both arrays with their counts as in the single-body case.
-rigid_batch_export!(mesh_step_rigid_meshes_with_self_contact, WithSelfContact);
+rigid_batch_export!(
+    mesh_step_rigid_meshes_with_self_contact,
+    WithSelfContact,
+    friction,
+    restitution
+);
+// Materials follow the deformable face triples as friction/restitution pairs,
+// one per body in input order, then one for the deformable surface.
+rigid_batch_export!(mesh_step_rigid_meshes_with_materials, WithMaterials);
 
 fn step_rigid_batch(
     dt: f64,
@@ -856,11 +864,12 @@ fn step_rigid_batch(
     mode: RigidBatch,
     radii: [f64; 2],
     envelopes: [f64; 2],
-    [friction, restitution, bounce_threshold]: [f64; 3],
+    bounce_threshold: f64,
     settings: Projection,
 ) -> i32 {
-    let indexed = !matches!(mode, RigidBatch::Triangles);
-    let combined = matches!(mode, RigidBatch::WithSelfContact);
+    let indexed = !matches!(mode, RigidBatch::Triangles(..));
+    let separate = matches!(mode, RigidBatch::WithMaterials);
+    let combined = separate || matches!(mode, RigidBatch::WithSelfContact(..));
     if !(1..=256).contains(&body_count) {
         return -1;
     }
@@ -896,17 +905,40 @@ fn step_rigid_batch(
             combined,
             settings.solver.max_iterations,
         )?;
-        if input.len() != 3 * face_count {
+        let body_len = data.len() - input.len();
+        let (ids, coefficients) = input.split_at_checked(3 * face_count)?;
+        let material_len = if separate { 2 * (body_count + 1) } else { 0 };
+        if coefficients.len() != material_len {
             return None;
         }
-        let faces = read_faces(input)?;
-        let body_len = data.len() - input.len();
-        data.try_reserve_exact(extra).ok()?;
+        let faces = read_faces(ids)?;
+        let materials: Vec<_> = coefficients
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[friction, restitution]| SurfaceMaterial {
+                friction,
+                restitution,
+            })
+            .collect();
+        data.try_reserve_exact(extra.saturating_sub(material_len))
+            .ok()?;
         let (rigid, internal) = MESH
             .with_borrow_mut(|mesh| {
                 TRIANGLE_HISTORY.with_borrow_mut(|history| {
-                    if combined {
-                        return mesh
+                    let hits = match mode {
+                        RigidBatch::WithMaterials => mesh.step_rigid_meshes_with_materials(
+                            dt,
+                            &mut bodies,
+                            &faces,
+                            radii,
+                            envelopes,
+                            &materials,
+                            bounce_threshold,
+                            settings,
+                            history,
+                        ),
+                        RigidBatch::WithSelfContact(friction, restitution) => mesh
                             .step_rigid_meshes_with_self_contact(
                                 dt,
                                 &mut bodies,
@@ -918,22 +950,26 @@ fn step_rigid_batch(
                                 bounce_threshold,
                                 settings,
                                 history,
-                            )
-                            .map(|hits| (hits.rigid, hits.internal));
-                    }
-                    mesh.step_rigid_meshes(
-                        dt,
-                        &mut bodies,
-                        &faces,
-                        radii,
-                        envelopes,
-                        friction,
-                        restitution,
-                        bounce_threshold,
-                        settings,
-                        history,
-                    )
-                    .map(|rigid| (rigid, Vec::new()))
+                            ),
+                        RigidBatch::Triangles(friction, restitution)
+                        | RigidBatch::Meshes(friction, restitution) => {
+                            return mesh
+                                .step_rigid_meshes(
+                                    dt,
+                                    &mut bodies,
+                                    &faces,
+                                    radii,
+                                    envelopes,
+                                    friction,
+                                    restitution,
+                                    bounce_threshold,
+                                    settings,
+                                    history,
+                                )
+                                .map(|rigid| (rigid, Vec::new()));
+                        }
+                    };
+                    hits.map(|hits| (hits.rigid, hits.internal))
                 })
             })
             .ok()?;

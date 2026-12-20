@@ -9,6 +9,11 @@ const dt = 1 / 128, faces = [[0, 1, 2]], radii = [3 / 32, 1 / 32];
 const settings = {
     envelopes: [1 / 64, 1 / 128], stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4,
 };
+const materials = [
+    { friction: 0.05, restitution: 0.6 },
+    { friction: 0.5, restitution: 0.25 },
+    { friction: 0.35, restitution: 0.4 },
+];
 const a = [-1, -1, 0], b = [9 / 8, -1, 0], c = [-1, 9 / 8, 0], d = [9 / 8, 9 / 8, 0];
 const initial = [
     { vertices: [a, b, c], mass: 8, inertia: [2, 2, 2] },
@@ -41,7 +46,7 @@ async function truss(self = false) {
     return mesh;
 }
 
-function checkRollback(mesh, bodies, advance, faces) {
+function checkRollback(mesh, bodies, advance, faces, input, options) {
     const ids = faces.flat();
     const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
     const saved = structuredClone(snapshot());
@@ -57,25 +62,43 @@ function checkRollback(mesh, bodies, advance, faces) {
             [first, initial[1]],
         ] : [[first, { ...second, faces }]]),
     ]) {
-        assert.throws(() => advance(dt, invalid, faces, radii, 0, settings), RangeError);
+        assert.throws(() => advance(dt, invalid, faces, radii, input, options), RangeError);
         assert.deepEqual(snapshot(), saved);
     }
+    if (Array.isArray(input)) {
+        const [left, right, skin] = input;
+        for (const invalid of [
+            0.5, [left, right], [...input, skin], [left, null, skin],
+            [left, right, { friction: 0.35 }], [left, { restitution: 0.25 }, skin],
+            [left, { ...right, friction: -1 }, skin], [{ ...left, friction: Infinity }, right, skin],
+            [left, right, { ...skin, restitution: NaN }], [left, { ...right, restitution: 1.1 }, skin],
+            [{ ...left, restitution: -0.1 }, right, skin], [left, right, { ...skin, extra: true }],
+        ]) {
+            assert.throws(() => advance(dt, bodies, faces, radii, invalid, options), RangeError);
+            assert.deepEqual(snapshot(), saved);
+        }
+        for (const extra of [{ restitution: 0 }, { restitution: undefined }, { bounceThreshold: -1 }]) {
+            assert.throws(() => advance(dt, bodies, faces, radii, input, { ...options, ...extra }), RangeError);
+            assert.deepEqual(snapshot(), saved);
+        }
+    }
     for (const args of [
-        [dt, bodies, [[0, 1, 2 * ids.length]], radii, 0], [dt, bodies, faces, [0, 0], 0],
-        [dt, bodies, faces, radii, -1], [dt, bodies, faces, radii, 0, { maxIterations: 0 }],
-        [Number.MAX_VALUE, bodies, faces, radii, 0, settings],
+        [dt, bodies, [[0, 1, 2 * ids.length]], radii, input], [dt, bodies, faces, [0, 0], input],
+        [dt, bodies, faces, radii, -1], [dt, bodies, faces, radii, input, { maxIterations: 0 }],
+        [Number.MAX_VALUE, bodies, faces, radii, input, options],
     ]) {
         assert.throws(() => advance(...args), RangeError);
         assert.deepEqual(snapshot(), saved);
     }
 }
 
-async function replay(file, supports, trial, rows, self) {
-    const friction = trial / 2;
+async function replay({ file, supports, method, self, separate }, rows, trial) {
+    const friction = separate ? materials[2].friction : trial / 2;
+    const input = separate ? materials : friction;
+    const options = separate ? { ...settings, bounceThreshold: 1 / 256 } : settings;
     const indexed = supports[0].faces !== undefined;
     const mesh = await truss(self);
-    const advance = self ? mesh.stepRigidMeshesWithSelfContact
-        : indexed ? mesh.stepRigidMeshes : mesh.stepRigidTriangles;
+    const advance = mesh[method];
     const patches = self ? [...faces, [3, 4, 5]] : faces;
     const ids = patches.flat();
     const start = self ? 40 : 22, stride = self ? 15 : 14;
@@ -95,9 +118,9 @@ async function replay(file, supports, trial, rows, self) {
         }
 
         for (const i of ids) mesh.setLoad(i, step <= 32 ? [1, 0, i < 3 ? -8 : -16] : [0, 0, 8]);
-        if (step === 20) checkRollback(mesh, bodies, advance, patches);
+        if (step === 20) checkRollback(mesh, bodies, advance, patches, input, options);
         const before = structuredClone(bodies);
-        const { bodies: next, contacts, selfContacts = [] } = advance(dt, bodies, patches, radii, friction, settings);
+        const { bodies: next, contacts, selfContacts = [] } = advance(dt, bodies, patches, radii, input, options);
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, bodies.length);
@@ -121,7 +144,7 @@ async function replay(file, supports, trial, rows, self) {
             if (support === 2) {
                 assert.equal(patch, 1);
                 assert.deepEqual([hit.first, hit.second], patches, label);
-                assert.equal(hit.friction, friction);
+                assert.equal(hit.friction, separate ? Math.fround(friction) : friction);
             } else {
                 assert.equal(hit.bodyIndex, support, label);
                 assert.deepEqual(hit.face, patches[patch], label);
@@ -132,6 +155,13 @@ async function replay(file, supports, trial, rows, self) {
                     assert.ok(Math.abs(side) > 0.05, label);
                     assert.equal(hit.rigidFace, Number(side > 0), label);
                 }
+            }
+            if (separate) {
+                // Chrono takes the minimum of the two float coefficients.
+                const mu = Math.fround(Math.min(materials[support].friction, friction));
+                const normal = hit.force.reduce((sum, f, j) => sum + f * hit.normal[j], 0);
+                const tangent = Math.hypot(...hit.force.map((f, j) => f - normal * hit.normal[j]));
+                assert.ok(normal >= 0 && tangent <= normal * mu + 1e-12, label);
             }
             compare(offset, hit.force, 2e-12);
             compare(offset + 3, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB]);
@@ -156,6 +186,11 @@ async function replay(file, supports, trial, rows, self) {
         }
         bodies = next;
     }
+    if (separate) {
+        assert.deepEqual(counts, [172, 189, 88]);
+        assert.deepEqual(loaded, [31, 88, 28]);
+        return;
+    }
     if (self) {
         assert.deepEqual(counts, [[187, 197, 67], [189, 197, 64]][trial]);
         assert.deepEqual(loaded, [[86, 98, 33], [87, 101, 33]][trial]);
@@ -166,15 +201,16 @@ async function replay(file, supports, trial, rows, self) {
     assert.deepEqual(loaded, indexed ? [96, 96] : [32, 64]);
 }
 
-for (const [file, supports, self] of [
-    ["fea-bullet-multiple.csv", initial, false],
-    ["fea-bullet-multiple-compound.csv", compound, false],
-    ["fea-bullet-multiple-self.csv", compound, true],
+for (const scene of [
+    { file: "fea-bullet-multiple.csv", supports: initial, method: "stepRigidTriangles" },
+    { file: "fea-bullet-multiple-compound.csv", supports: compound, method: "stepRigidMeshes" },
+    { file: "fea-bullet-multiple-self.csv", supports: compound, method: "stepRigidMeshesWithSelfContact", self: true },
+    { file: "fea-bullet-multiple-materials.csv", supports: compound, method: "stepRigidMeshesWithMaterials", self: true, separate: true },
 ]) {
-    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const csv = await readFile(new URL(scene.file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 128);
-    for (const trial of [0, 1]) await replay(file, supports, trial, rows, self);
+    assert.equal(rows.length, scene.separate ? 64 : 128);
+    for (let trial = 0; trial < rows.length / 64; trial++) await replay(scene, rows, trial);
 }
 
 // At the one-body limit both methods should agree, including force sign.
