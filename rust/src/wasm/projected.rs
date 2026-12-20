@@ -1,5 +1,6 @@
 //! Projected Jacobi, Chrono PSOR and APGD. INPUT holds little-endian f64 values:
-//! inverse masses, free velocities, then each row's flags, lower, upper, bias,
+//! inverse masses and free velocities (masses and RHS for lumped solves),
+//! then each row's flags, lower, upper, bias,
 //! compliance, initial impulse, entry count and (index, coefficient) pairs.
 //! Contact solves append (slide, roll, spin) triples. The original Jacobi
 //! sliding entry point still takes one coefficient per contact.
@@ -10,7 +11,33 @@ use crate::solver::{Apgd, ChronoPsor, Constraint, JacobiSolution, PJacobi, Solve
 enum Method {
     PJacobi(PJacobi),
     ChronoPsor(ChronoPsor),
+    LumpedPsor(ChronoPsor),
     Apgd(Apgd),
+}
+
+fn values(input: &[u8]) -> impl Iterator<Item = f64> + '_ {
+    input
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|v| f64::from_le_bytes(*v))
+}
+
+/// Read mass and RHS from INPUT, returning n accelerations in DATA.
+#[no_mangle]
+pub extern "C" fn solve_lumped(n: usize) -> i32 {
+    INPUT.with_borrow(|input| {
+        if !(1..=100_000).contains(&n) || input.len() != 16 * n {
+            return -1;
+        }
+        let data: Vec<_> = values(input).collect();
+        let (mass, rhs) = data.split_at(n);
+        match crate::solver::lumped_acceleration(mass, rhs) {
+            Ok(acceleration) => output(&[], acceleration, &[]),
+            Err(SolveError::NumericalOverflow) => -3,
+            Err(_) => -1,
+        }
+    })
 }
 
 #[no_mangle]
@@ -38,7 +65,7 @@ pub extern "C" fn solve_pjacobi(
 }
 
 macro_rules! contact_export {
-    ($name:ident, $solver:ident, $width:literal) => {
+    ($name:ident, $solver:ident, $method:ident, $width:literal) => {
         #[no_mangle]
         pub extern "C" fn $name(
             n: usize,
@@ -65,15 +92,16 @@ macro_rules! contact_export {
                 contacts,
                 $width,
                 warm_start,
-                Method::$solver(solver),
+                Method::$method(solver),
             )
         }
     };
 }
 
-contact_export!(solve_pjacobi_contacts, PJacobi, 1);
-contact_export!(solve_pjacobi_resistance, PJacobi, 3);
-contact_export!(solve_chrono_psor, ChronoPsor, 3);
+contact_export!(solve_pjacobi_contacts, PJacobi, PJacobi, 1);
+contact_export!(solve_pjacobi_resistance, PJacobi, PJacobi, 3);
+contact_export!(solve_chrono_psor, ChronoPsor, ChronoPsor, 3);
+contact_export!(solve_lumped_psor, ChronoPsor, LumpedPsor, 3);
 
 /// Returns the number of output doubles: iteration index, residual, convergence
 /// flag, velocities and multipliers. Negative values signal a failed solve.
@@ -115,7 +143,7 @@ fn run(
     // APGD's matrix-free products also sweep the velocity vector each trial.
     let (iterations, extra) = match &method {
         Method::PJacobi(s) => (s.max_iterations, 0),
-        Method::ChronoPsor(s) => (s.max_iterations, 0),
+        Method::ChronoPsor(s) | Method::LumpedPsor(s) => (s.max_iterations, 0),
         Method::Apgd(s) => (s.max_iterations, n),
     };
     if !(1..=100_000).contains(&n)
@@ -145,13 +173,9 @@ fn solve(
     width: usize,
     method: Method,
 ) -> Option<i32> {
-    let mut values = input
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|v| f64::from_le_bytes(*v));
-    let inverse_mass: Vec<_> = values.by_ref().take(n).collect();
-    let free: Vec<_> = values.by_ref().take(n).collect();
+    let mut values = values(input);
+    let diagonal: Vec<_> = values.by_ref().take(n).collect();
+    let vector: Vec<_> = values.by_ref().take(n).collect();
     let mut constraints = Vec::with_capacity(rows);
     for _ in 0..rows {
         // Bit 0 selects unilateral. Bits 1 and 2 indicate finite bounds.
@@ -205,31 +229,16 @@ fn solve(
     }
     let result = match method {
         Method::PJacobi(solver) => solver
-            .solve_resistance(
-                &inverse_mass,
-                &free,
-                &mut constraints,
-                joint_rows,
-                &friction,
-            )
+            .solve_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
         Method::ChronoPsor(solver) => solver
-            .solve_resistance(
-                &inverse_mass,
-                &free,
-                &mut constraints,
-                joint_rows,
-                &friction,
-            )
+            .solve_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
+            .map(|s| sweep_output(s, &constraints)),
+        Method::LumpedPsor(solver) => solver
+            .solve_lumped_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| sweep_output(s, &constraints)),
         Method::Apgd(solver) => solver
-            .solve_resistance(
-                &inverse_mass,
-                &free,
-                &mut constraints,
-                joint_rows,
-                &friction,
-            )
+            .solve_resistance(&diagonal, &vector, &mut constraints, joint_rows, &friction)
             .map(|s| {
                 let header = [s.iterations as f64, s.residual, f64::from(s.converged)];
                 output(&header, s.velocity, &constraints)

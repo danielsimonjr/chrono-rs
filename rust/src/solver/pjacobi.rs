@@ -145,16 +145,28 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
         if !self.valid() {
             return Err(SolveError::InvalidSettings);
         }
-        let InitialState {
-            mut velocity,
-            mut rows,
-        } = prepare_rows(
+        let state = prepare_rows(
             inverse_mass,
             free_velocity,
             constraints,
             self.warm_start,
             joint_rows,
         )?;
+        self.sweep(inverse_mass, constraints, joint_rows, friction, state)
+    }
+
+    pub(super) fn sweep(
+        &self,
+        inverse_mass: &[f64],
+        constraints: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+        state: InitialState,
+    ) -> Result<JacobiSolution, SolveError> {
+        let InitialState {
+            mut velocity,
+            mut rows,
+        } = state;
         if rows.is_empty() {
             return Ok(JacobiSolution {
                 velocity,
