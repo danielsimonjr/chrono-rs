@@ -113,6 +113,48 @@ std::vector<int> Identify(const ChSystemNSC& sys, const Report& report, ChBody* 
     return children;
 }
 
+// Match mesh_contact_mode.mjs. Bind the second mover after Bullet has
+// created both child manifolds for the first mover.
+void CheckAppend(bool cylinder) {
+    ChSystemNSC sys;
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    auto material = std::make_shared<ChContactMaterialNSC>();
+    auto mesh = std::make_shared<ChTriangleMeshConnected>();
+    mesh->GetCoordsVertices() = {{-2, -2, 0}, {2, -2, 0}, {2, 2, 0}, {-2, 2, 0}};
+    mesh->GetIndicesVertices() = {{0, 1, 2}, {0, 2, 3}};
+    auto floor = std::make_shared<ChBody>();
+    floor->SetFixed(true);
+    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, true, false, 1. / 32.));
+    floor->GetCollisionModel()->SetEnvelope(0);
+    floor->EnableCollision(true);
+    sys.AddBody(floor);
+
+    std::array<std::shared_ptr<ChBody>, 2> movers;
+    for (size_t i = 0; i < movers.size(); ++i) {
+        auto& body = movers[i];
+        body = std::make_shared<ChBody>();
+        if (cylinder)
+            body->AddCollisionShape(std::make_shared<ChCollisionShapeCylinder>(material, 0.1875, 0.5));
+        else
+            body->AddCollisionShape(std::make_shared<ChCollisionShapeBox>(material, V(0.5, 0.25, 0.5)));
+        body->GetCollisionModel()->SetSafeMargin(1. / 128.);
+        body->GetCollisionModel()->SetEnvelope(0);
+        body->EnableCollision(true);
+        body->SetPos(V(i, i, 0.25 + 1. / 32. - 1. / 512.));
+        sys.AddBody(body);
+        if (i > 0)
+            sys.GetCollisionSystem()->BindItem(body);
+        sys.ComputeCollisions();
+        auto report = std::make_shared<Report>(floor.get());
+        sys.GetContactContainer()->ReportAllContacts(report);
+        if (report->hits.size() != 2 * (i + 1))
+            throw std::runtime_error("Expected two floor contacts per mover");
+        for (size_t j = 0; j < report->hits.size(); ++j)
+            if (report->hits[j].body != movers[j / 2].get())
+                throw std::runtime_error("Unexpected contact order after insertion");
+    }
+}
+
 void Run(const std::string& order) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
@@ -198,6 +240,8 @@ void Run(const std::string& order) {
 }
 
 int main() {
+    CheckAppend(false);
+    CheckAppend(true);
     std::cout << std::setprecision(17)
               << "order,call,boxX,cylinderX,count,ordinal,primitive,child,gap,"
               << "meshX,meshY,meshZ,primitiveX,primitiveY,primitiveZ,nx,ny,nz\n";

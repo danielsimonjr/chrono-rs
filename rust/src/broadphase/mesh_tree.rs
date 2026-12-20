@@ -116,14 +116,9 @@ impl MeshTree {
     // Every pair of supported shapes has a scalar dispatcher. Filters
     // affect which proxies overlap, but no longer restrict tree membership.
     fn supported_scene(bodies: &[Body]) -> bool {
-        let mut meshes = 0;
-        for body in bodies {
-            if Self::order_faces(body) == 0 {
-                return false;
-            }
-            meshes += usize::from(body.mesh.is_some());
-        }
-        bodies.len() >= 2 && (bodies.len() >= 3 || meshes != 1 || bodies.iter().any(Self::rounded))
+        // Even one mesh and one convex body need persistent proxy order
+        // when a third body is added after they have already collided.
+        bodies.len() >= 2 && bodies.iter().all(|body| Self::order_faces(body) > 0)
     }
 
     pub(super) fn binding_rank(&self, id: usize) -> usize {
@@ -625,7 +620,7 @@ mod tests {
         assert!(MeshTree::supports(&bodies[1..]));
         assert!(MeshTree::supports(&bodies[1..3]));
         assert!(!MeshTree::supports(&bodies[1..2]));
-        assert!(!MeshTree::supports(&bodies[..2]));
+        assert!(MeshTree::supports(&bodies[..2]));
         bodies[1].mask = u16::MAX;
         bodies[3].family = 7;
         assert!(MeshTree::supports(&bodies));
@@ -744,8 +739,14 @@ mod tests {
             MeshTree::advance(None, &bodies[..2], &[], &mut order, &mut Vec::new()).unwrap();
         bodies[2] = primitive(true);
         assert!(tree.can_extend(&bodies));
+        // An existing mesh and cylinder can also bind the third leaf.
         bodies.swap(1, 2);
-        assert!(!tree.can_extend(&bodies));
+        let mixed =
+            MeshTree::advance(None, &bodies[..2], &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+        assert!(mixed.can_extend(&bodies));
+        let mut invalid = bodies.clone();
+        invalid[1] = Body::new(1., Vec3::ZERO).unwrap();
+        assert!(!mixed.can_extend(&invalid));
         bodies.swap(1, 2);
         let mut next = Vec::new();
         tree = MeshTree::advance(Some(&tree), &bodies, &order, &mut next, &mut Vec::new()).unwrap();
