@@ -2,49 +2,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { solvePJacobi } from "../web/chrono.mjs";
+import { near, replayContact } from "./common/projected.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const solve = (...args) => solvePJacobi(module, ...args);
-const inverse = [1, 0.5, 0.25, 0.5, 0.25, 1];
-const free = [-2, 1, -0.5, 0.5, -1, 0.25];
-const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-13, actual + " vs " + expected);
-
-function coupledRows(bias, cohesion) {
-    const normal = cohesion === 0 ? { unilateral: true } : { lower: -cohesion };
-    return [
-        { jacobian: [[0, 1], [4, 1]], bias: 0.25, compliance: 0.125, lambda: -0.25 },
-        { jacobian: [[0, 1], [3, -1]], ...normal, bias, compliance: 0.125, lambda: 0.5 },
-        { jacobian: [[1, 1], [4, -1]], compliance: 0.25, lambda: -0.125 },
-        { jacobian: [[2, 1], [5, -1]], compliance: 0.0625, lambda: 0.0625 },
-    ];
-}
-
-const csv = await readFile(new URL("./pjacobi-contact.csv", import.meta.url), "utf8");
-const lines = csv.trim().split("\n");
-assert.equal(lines.length, 40);
-for (const [i, line] of lines.entries()) {
-    const row = line.split(",").map(Number);
-    assert.equal(row.length, 21);
-    const [maxIterations, omega, sharpness, warm, tolerance, mu, cohesion, bias] = row;
-    const rows = coupledRows(bias, cohesion);
-    const options = { maxIterations, omega, sharpness, warmStart: Boolean(warm), tolerance, friction: [mu] };
-    const saved = structuredClone([inverse, free, rows, options]);
-    const result = await solve(inverse, free, rows, options);
-    assert.deepEqual([inverse, free, rows, options], saved);
-    assert.equal(result.iterations, row[8]);
-    assert.equal(result.converged, row[9] < tolerance);
-    assert.equal(result.velocity.length, 6);
-    assert.equal(result.lambda.length, 4);
-    const actual = [result.maxViolation, result.maxDelta, ...result.velocity, ...result.lambda];
-    actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 9]) < 1e-13,
-        `case ${i} field ${j + 9}, ${value} vs ${row[j + 9]}`));
-
-    // Only changes from the warm seeds contribute to the velocity change.
-    const [joint, n, u, v] = result.lambda.map((value, k) => value - (warm ? rows[k].lambda : 0));
-    const impulse = [joint + n, u, v, -n, joint - u, -v];
-    result.velocity.forEach((x, k) => near(x, free[k] + inverse[k] * impulse[k]));
-}
+const { inverse, free, coupledRows } = await replayContact(solve, "pjacobi");
 
 const axis = i => ({ jacobian: [[i, 1]] });
 const normal = { ...axis(0), unilateral: true };

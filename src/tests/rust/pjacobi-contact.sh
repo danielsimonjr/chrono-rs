@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Usage: bash pjacobi-contact.sh BUILD OUT
-# Generate cpp.csv using the original Chrono_core projected Jacobi solver.
+# Usage: bash pjacobi-contact.sh BUILD OUT [--psor]
+# Generate cpp.csv using the original Chrono_core projected Jacobi or PSOR solver.
 # Columns: budget,omega,sharpness,warm,tolerance,mu,cohesion,biasN,
 # iterations,error,maxDelta,v0..v5,lambdaJoint,lambdaN,lambdaU,lambdaV.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --psor ]]; then
+    echo "Usage: $0 BUILD OUT [--psor]" >&2
+    exit 2
+fi
+psor=0
+if [[ ${3:-} == --psor ]]; then psor=1; fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -17,13 +23,16 @@ cat > "$out/pjacobi-contact.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 #include "chrono/solver/ChConstraintContactNormal.h"
 #include "chrono/solver/ChConstraintTwoGeneric.h"
 #include "chrono/solver/ChSolverPJacobi.h"
+#include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChSystemDescriptor.h"
 #include "chrono/solver/ChVariablesGeneric.h"
 
 using namespace chrono;
+using Solver = std::conditional_t<USE_PSOR, ChSolverPSOR, ChSolverPJacobi>;
 
 struct Case {
     double friction, cohesion, bias;
@@ -87,7 +96,7 @@ void run(Case test, int budget, double omega, double sharpness, bool warm, doubl
         u.GetSchurComplement() != 1. || v.GetSchurComplement() != 1.3125)
         throw std::runtime_error("Unexpected unaveraged diagonal");
 
-    ChSolverPJacobi solver;
+    Solver solver;
     solver.SetMaxIterations(budget);
     solver.SetTolerance(tolerance);
     solver.SetOmega(omega);
@@ -96,7 +105,7 @@ void run(Case test, int budget, double omega, double sharpness, bool warm, doubl
     solver.SetRecordViolation(true);
     const double error = solver.Solve(sys);
     const int n = solver.GetIterations();
-    // PJacobi averages the three friction diagonals including their CFM.
+    // Both solvers average the three friction diagonals including their CFM.
     if (joint.GetSchurComplement() != 1.375 || normal.GetSchurComplement() != 1.3125 ||
         u.GetSchurComplement() != 1.3125 || v.GetSchurComplement() != 1.3125)
         throw std::runtime_error("Unexpected grouped diagonal");
@@ -126,7 +135,7 @@ int main() {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DUSE_PSOR="$psor" \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/pjacobi-contact.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/pjacobi-contact"
 "$out/pjacobi-contact" > "$out/cpp.csv"

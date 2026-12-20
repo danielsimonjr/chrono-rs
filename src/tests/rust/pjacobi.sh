@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash pjacobi.sh BUILD OUT
+# Usage: bash pjacobi.sh BUILD OUT [--psor]
 # Requires an existing shared Chrono_core build, C++17 and Python 3.
 # cpp.csv: budget,omega,sharpness,warm,tolerance,iterations,error,maxDelta,
 #          velocityA,velocityB,velocityC,lambdaAB,lambdaAC,lambdaBC (no header)
@@ -9,6 +9,12 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --psor ]]; then
+    echo "Usage: $0 BUILD OUT [--psor]" >&2
+    exit 2
+fi
+psor=0
+if [[ ${3:-} == --psor ]]; then psor=1; fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -18,12 +24,15 @@ cat > "$out/pjacobi.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
 #include "chrono/solver/ChConstraintTwoGenericBoxed.h"
 #include "chrono/solver/ChSolverPJacobi.h"
+#include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChSystemDescriptor.h"
 #include "chrono/solver/ChVariablesGeneric.h"
 
 using namespace chrono;
+using Solver = std::conditional_t<USE_PSOR, ChSolverPSOR, ChSolverPJacobi>;
 
 void run(int budget, double omega, double sharp, bool warm, double tolerance,
          bool boxed = false, double biasAB = 0., double biasAC = 0., double seedAC = 0.) {
@@ -64,8 +73,8 @@ void run(int budget, double omega, double sharp, bool warm, double tolerance,
     }
     sys.EndInsertion();
 
-    ChSolverPJacobi solver;
-    if (solver.GetOmega() != 0.2 || solver.GetSharpnessLambda() != 1.)
+    Solver solver;
+    if (!USE_PSOR && (solver.GetOmega() != 0.2 || solver.GetSharpnessLambda() != 1.))
         throw std::runtime_error("Unexpected PJacobi defaults");
     solver.SetMaxIterations(budget);
     solver.EnableWarmStart(warm);
@@ -101,14 +110,14 @@ int main(int argc, char**) {
         v.Force()(0) = 6.;
         sys.InsertVariables(&v);
         sys.EndInsertion();
-        ChSolverPJacobi solver;
+        Solver solver;
         solver.SetMaxIterations(7);
         solver.SetTolerance(tolerance);
         solver.SetRecordViolation(true);
         const int expected = tolerance > 0. ? 1 : 7;
         if (solver.Solve(sys) != 0. || solver.GetIterations() != expected ||
             solver.GetDeltalambdaHistory().at(expected - 1) != 0. || v.State()(0) != 3.)
-            throw std::runtime_error("Unexpected empty PJacobi solve");
+            throw std::runtime_error("Unexpected empty solve");
     }
     std::cout << std::setprecision(17);
     if (argc == 2) {
@@ -136,12 +145,13 @@ int main(int argc, char**) {
     run(20, 1., 1., false, 0.01);
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DUSE_PSOR="$psor" \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/pjacobi.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/pjacobi"
 "$out/pjacobi" > "$out/cpp.csv"
 "$out/pjacobi" --boxed > "$out/boxed.csv"
-# Independent recurrence verifies simultaneous updates, release and smoothing.
+# The independent recurrence below assumes simultaneous Jacobi updates.
+if (( psor )); then exit 0; fi
 python3 - "$out/cpp.csv" "$out/boxed.csv" <<'PY'
 import csv
 import math

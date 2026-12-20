@@ -1,10 +1,18 @@
-//! Scalar projected Jacobi following ChSolverPJacobi.cpp (Project Chrono,
+//! Projected sweeps following ChSolverPJacobi.cpp and ChSolverPSOR.cpp (Project Chrono,
 //! Alessandro Tasora and Radu Serban, BSD-3-Clause).
 use super::{finite, prepare_rows, Constraint, InitialState, SolveError};
 
-/// Simultaneous projected updates for scalar constraints with diagonal inverse mass.
+/// Simultaneous projected Jacobi updates. Every row sees the same
+/// velocity throughout a sweep.
+pub type PJacobi = ProjectedSweep<false>;
+
+/// Sequential projected successive over-relaxation following ChSolverPSOR.
+/// Each scalar or contact triple updates velocity before the next block.
+pub type ChronoPsor = ProjectedSweep<true>;
+
+/// Shared settings for [PJacobi] and [ChronoPsor] with diagonal inverse mass.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PJacobi {
+pub struct ProjectedSweep<const SEQUENTIAL: bool> {
     pub max_iterations: usize,
     /// Stop after a sweep when its incoming violation is strictly below this
     /// threshold. Zero requests a fixed number of sweeps.
@@ -13,17 +21,17 @@ pub struct PJacobi {
     pub omega: f64,
     /// Weight of the projected multiplier in (0, 1].
     pub sharpness: f64,
-    /// Retain the incoming multipliers. Chrono applies only subsequent changes
-    /// to the supplied free velocity, including on the first sweep.
+    /// Retain the incoming multipliers. PSOR adds their impulses to the
+    /// free velocity before solving. Jacobi applies only subsequent changes.
     pub warm_start: bool,
 }
 
-impl Default for PJacobi {
+impl<const SEQUENTIAL: bool> Default for ProjectedSweep<SEQUENTIAL> {
     fn default() -> Self {
         Self {
             max_iterations: 50,
             tolerance: 0.,
-            omega: 0.2,
+            omega: if SEQUENTIAL { 1. } else { 0.2 },
             sharpness: 1.,
             warm_start: false,
         }
@@ -35,7 +43,7 @@ impl Default for PJacobi {
 pub struct JacobiSolution {
     pub velocity: Vec<f64>,
     pub iterations: usize,
-    /// Maximum violation measured before the final update.
+    /// Maximum incoming row violation during the final sweep.
     pub max_violation: f64,
     /// Largest absolute change in a multiplier during the final update.
     pub max_delta: f64,
@@ -55,7 +63,7 @@ fn violation(row: &Constraint, lambda: f64, residual: f64) -> f64 {
     }
 }
 
-impl PJacobi {
+impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
     // An empty sweep has zero violation. The stopping test is strict.
     pub(crate) fn empty_iterations(&self) -> usize {
         if self.tolerance > 0. {
@@ -75,8 +83,8 @@ impl PJacobi {
             && self.sharpness <= 1.
     }
 
-    /// Solve bilateral, unilateral and boxed scalar rows. Every row sees the
-    /// same velocity throughout a sweep. Failure leaves all multipliers intact.
+    /// Solve bilateral, unilateral and boxed scalar rows.
+    /// Failure leaves all multipliers intact.
     pub fn solve(
         &self,
         inverse_mass: &[f64],
@@ -173,59 +181,78 @@ impl PJacobi {
                 *diagonal = average;
             }
         }
-        let mut trials = vec![0.; rows.len()];
+        if SEQUENTIAL && self.warm_start {
+            // Chrono applies the original guesses before the first projection.
+            for (row, &(_, lambda)) in constraints.iter().zip(&rows) {
+                row.increment(&mut velocity, inverse_mass, lambda)?;
+            }
+        }
+        // Jacobi defers all velocity changes to the end of the sweep.
+        // PSOR needs only a single block of trial multipliers at a time.
+        let mut pending = if SEQUENTIAL {
+            Vec::new()
+        } else {
+            vec![0.; rows.len()]
+        };
         let mut iterations = 0;
         let mut max_violation = 0.0_f64;
         let mut max_delta = 0.0_f64;
         while iterations < self.max_iterations {
             max_violation = 0.;
             max_delta = 0.;
-            // Evaluate all trials before updating any velocities.
-            for (i, row) in constraints.iter().enumerate() {
-                let (diagonal, lambda) = rows[i];
-                let residual = row.residual(&velocity, lambda)?;
-                let trial = finite(lambda - (self.omega / diagonal) * residual)?;
-                trials[i] = if i < joint_rows {
+            let mut trial = |i: usize, (diagonal, lambda): (f64, f64), velocity: &[f64]| {
+                let row = &constraints[i];
+                let residual = row.residual(velocity, lambda)?;
+                if i < joint_rows {
                     max_violation = max_violation.max(violation(row, lambda, residual));
-                    row.project(trial)
+                } else if (i - joint_rows).is_multiple_of(3) {
+                    max_violation = max_violation.max(-residual);
+                }
+                finite(lambda - (self.omega / diagonal) * residual)
+            };
+            let mut record = |i: usize, projected: f64, lambda: &mut f64, velocity: &mut [f64]| {
+                let next = finite(self.sharpness * projected + (1. - self.sharpness) * *lambda)?;
+                let delta = finite(next - *lambda)?;
+                max_delta = max_delta.max(delta.abs());
+                *lambda = next;
+                if SEQUENTIAL {
+                    constraints[i].increment(velocity, inverse_mass, delta)
                 } else {
-                    if (i - joint_rows).is_multiple_of(3) {
-                        max_violation = max_violation.max(-residual);
-                    }
-                    trial
-                };
-            }
-            let mut record =
-                |i: usize, projected: f64, lambda: &mut f64| -> Result<(), SolveError> {
-                    let next =
-                        finite(self.sharpness * projected + (1. - self.sharpness) * *lambda)?;
-                    let delta = finite(next - *lambda)?;
-                    max_delta = max_delta.max(delta.abs());
-                    *lambda = next;
-                    constraints[i].increment(&mut velocity, inverse_mass, delta)?;
+                    pending[i] = delta;
                     Ok(())
-                };
+                }
+            };
             for i in 0..joint_rows {
-                record(i, trials[i], &mut rows[i].1)?;
+                let value = constraints[i].project(trial(i, rows[i], &velocity)?);
+                record(i, value, &mut rows[i].1, &mut velocity)?;
             }
             let mut start = joint_rows;
             for &[slide, roll, spin] in friction {
-                let block = trials[start..].first_chunk_mut().unwrap();
-                super::cone::slide(block, slide, -constraints[start].lower)?;
-                for (j, &trial) in block.iter().enumerate() {
-                    record(start + j, trial, &mut rows[start + j].1)?;
-                }
-                if roll > 0. || spin > 0. {
-                    // The force increment is already fixed. The adjusted normal
-                    // survives into the next sweep and the reported load only.
-                    let torque = trials[start + 3..].first_chunk_mut().unwrap();
-                    super::cone::resistance(&mut rows[start].1, torque, roll, spin)?;
-                    start += 3;
-                    for (j, &trial) in torque.iter().enumerate() {
-                        record(start + j, trial, &mut rows[start + j].1)?;
+                // The three components of a cone always see the same velocity.
+                // Project the angular block after applying the force block in
+                // PSOR. A revised normal cannot change a recorded increment.
+                let normal = start;
+                let blocks = if roll > 0. || spin > 0. { 2 } else { 1 };
+                for block in 0..blocks {
+                    let mut values = [0.; 3];
+                    for (j, value) in values.iter_mut().enumerate() {
+                        *value = trial(start + j, rows[start + j], &velocity)?;
                     }
+                    if block == 0 {
+                        super::cone::slide(&mut values, slide, -constraints[start].lower)?;
+                    } else {
+                        super::cone::resistance(&mut rows[normal].1, &mut values, roll, spin)?;
+                    }
+                    for (j, value) in values.into_iter().enumerate() {
+                        record(start + j, value, &mut rows[start + j].1, &mut velocity)?;
+                    }
+                    start += 3;
                 }
-                start += 3;
+            }
+            if !SEQUENTIAL {
+                for (row, &delta) in constraints.iter().zip(&pending) {
+                    row.increment(&mut velocity, inverse_mass, delta)?;
+                }
             }
             iterations += 1;
             if max_violation < self.tolerance {

@@ -1,5 +1,7 @@
-//! Projected Jacobi with scalar constraints followed by sliding contacts.
-use chrono_rs::solver::{Constraint, PJacobi, SolveError};
+//! Projected Jacobi and PSOR with scalar constraints followed by sliding contacts.
+#[path = "common/projected.rs"]
+mod projected;
+use chrono_rs::solver::{ChronoPsor, Constraint, PJacobi, SolveError};
 
 const INV: [f64; 6] = [1., 0.5, 0.25, 0.5, 0.25, 1.];
 const FREE: [f64; 6] = [-2., 1., -0.5, 0.5, -1., 0.25];
@@ -30,46 +32,61 @@ fn near(actual: f64, expected: f64) {
 
 #[test]
 fn replays_chrono_joint_contact_and_final_sweep_diagnostics() {
-    let csv = include_str!("pjacobi-contact.csv");
-    assert_eq!(csv.lines().count(), 40);
-    for (case, line) in csv.lines().enumerate() {
-        let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(row.len(), 21);
-        let solver = PJacobi {
-            max_iterations: row[0] as usize,
-            omega: row[1],
-            sharpness: row[2],
-            warm_start: row[3] == 1.,
-            tolerance: row[4],
-        };
+    replay::<false>(include_str!("pjacobi-contact.csv"));
+}
+
+#[test]
+fn psor_replays_chrono_contact_rows_and_diagnostics() {
+    replay::<true>(include_str!("psor-contact.csv"));
+}
+
+fn replay<const SEQUENTIAL: bool>(csv: &str) {
+    for (solver, row) in projected::cases::<SEQUENTIAL>(csv, 40, 21) {
         let mut constraints = coupled_rows(row[7], row[6]);
         let result = solver
             .solve_contacts(&INV, &FREE, &mut constraints, 1, &[row[5]])
             .unwrap();
-        assert_eq!(result.iterations as f64, row[8], "case {case}");
-        assert_eq!(result.converged, row[9] < solver.tolerance, "case {case}");
-        assert_eq!(result.velocity.len(), FREE.len());
+        projected::compare(&row, 8, &result, &constraints);
         let lambda = constraints.map(|c| c.lambda);
-        let actual = [result.max_violation, result.max_delta]
-            .into_iter()
-            .chain(result.velocity.iter().copied())
-            .chain(lambda);
-        for (i, value) in actual.enumerate() {
-            let expected = row[9 + i];
-            assert!(
-                (value - expected).abs() < 1e-13,
-                "case {case} field {}, {value} vs {expected}",
-                9 + i
-            );
-        }
-        // Chrono only applies the change from each seed to the free velocity.
-        let [joint, n, u, v] =
-            std::array::from_fn(|i| lambda[i] - if solver.warm_start { SEED[i] } else { 0. });
+        // PSOR applies the full impulse. Jacobi applies changes from each seed.
+        let [joint, n, u, v] = std::array::from_fn(|i| {
+            lambda[i]
+                - if solver.warm_start && !SEQUENTIAL {
+                    SEED[i]
+                } else {
+                    0.
+                }
+        });
         let impulse = [joint + n, u, v, -n, joint - u, -v];
         for i in 0..6 {
             near(result.velocity[i], FREE[i] + INV[i] * impulse[i]);
         }
     }
+}
+
+#[test]
+fn psor_updates_velocity_between_contacts_only_after_the_full_triple() {
+    let tangent = |i| Constraint::bilateral(vec![(i, 1.)], 0.);
+    let mut rows = [
+        Constraint::unilateral(vec![(0, 1.)], 0.),
+        tangent(0),
+        tangent(1),
+        Constraint::unilateral(vec![(0, -1.)], 0.),
+        tangent(1),
+        tangent(2),
+    ];
+    let solver = ChronoPsor {
+        max_iterations: 1,
+        ..ChronoPsor::default()
+    };
+    let result = solver
+        .solve_contacts(&[1.; 3], &[-2., 0., 0.], &mut rows, 0, &[1.5, 0.5])
+        .unwrap();
+    // The first normal and tangent share a coordinate. Both see -2.
+    // Applying the triple takes it to +2 before the opposite normal solves.
+    assert_eq!(rows.map(|r| r.lambda), [2., 2., 0., 2., 0., 0.]);
+    assert_eq!(result.velocity, [0.; 3]);
+    assert_eq!((result.max_violation, result.max_delta), (2., 2.));
 }
 
 #[test]

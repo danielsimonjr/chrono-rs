@@ -11,7 +11,7 @@ mod bb;
 mod cone;
 mod pjacobi;
 mod refine;
-pub use pjacobi::{JacobiSolution, PJacobi};
+pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep};
 pub(crate) use refine::refine;
 pub mod coulomb;
 pub use apgd::{Apgd, ApgdSolution};

@@ -1,14 +1,15 @@
-//! Standalone projected Jacobi and APGD. INPUT holds little-endian f64 values:
+//! Projected Jacobi, Chrono PSOR and APGD. INPUT holds little-endian f64 values:
 //! inverse masses, free velocities, then each row's flags, lower, upper, bias,
 //! compliance, initial impulse, entry count and (index, coefficient) pairs.
 //! Contact solves append (slide, roll, spin) triples. The original Jacobi
 //! sliding entry point still takes one coefficient per contact.
 
 use super::geometry::{index, DATA, INPUT};
-use crate::solver::{Apgd, Constraint, PJacobi, SolveError};
+use crate::solver::{Apgd, ChronoPsor, Constraint, JacobiSolution, PJacobi, SolveError};
 
 enum Method {
-    Jacobi(PJacobi),
+    PJacobi(PJacobi),
+    ChronoPsor(ChronoPsor),
     Apgd(Apgd),
 }
 
@@ -37,7 +38,7 @@ pub extern "C" fn solve_pjacobi(
 }
 
 macro_rules! contact_export {
-    ($name:ident, $width:literal) => {
+    ($name:ident, $solver:ident, $width:literal) => {
         #[no_mangle]
         pub extern "C" fn $name(
             n: usize,
@@ -50,7 +51,7 @@ macro_rules! contact_export {
             warm_start: u32,
             contacts: usize,
         ) -> i32 {
-            let solver = PJacobi {
+            let solver = $solver {
                 max_iterations,
                 tolerance,
                 omega,
@@ -64,14 +65,15 @@ macro_rules! contact_export {
                 contacts,
                 $width,
                 warm_start,
-                Method::Jacobi(solver),
+                Method::$solver(solver),
             )
         }
     };
 }
 
-contact_export!(solve_pjacobi_contacts, 1);
-contact_export!(solve_pjacobi_resistance, 3);
+contact_export!(solve_pjacobi_contacts, PJacobi, 1);
+contact_export!(solve_pjacobi_resistance, PJacobi, 3);
+contact_export!(solve_chrono_psor, ChronoPsor, 3);
 
 /// Returns the number of output doubles: iteration index, residual, convergence
 /// flag, velocities and multipliers. Negative values signal a failed solve.
@@ -112,7 +114,8 @@ fn run(
 ) -> i32 {
     // APGD's matrix-free products also sweep the velocity vector each trial.
     let (iterations, extra) = match &method {
-        Method::Jacobi(s) => (s.max_iterations, 0),
+        Method::PJacobi(s) => (s.max_iterations, 0),
+        Method::ChronoPsor(s) => (s.max_iterations, 0),
         Method::Apgd(s) => (s.max_iterations, n),
     };
     if !(1..=100_000).contains(&n)
@@ -201,7 +204,7 @@ fn solve(
         friction.push(mu);
     }
     let result = match method {
-        Method::Jacobi(solver) => solver
+        Method::PJacobi(solver) => solver
             .solve_resistance(
                 &inverse_mass,
                 &free,
@@ -209,15 +212,16 @@ fn solve(
                 joint_rows,
                 &friction,
             )
-            .map(|s| {
-                let header = [
-                    s.iterations as f64,
-                    s.max_violation,
-                    s.max_delta,
-                    f64::from(s.converged),
-                ];
-                output(&header, s.velocity, &constraints)
-            }),
+            .map(|s| sweep_output(s, &constraints)),
+        Method::ChronoPsor(solver) => solver
+            .solve_resistance(
+                &inverse_mass,
+                &free,
+                &mut constraints,
+                joint_rows,
+                &friction,
+            )
+            .map(|s| sweep_output(s, &constraints)),
         Method::Apgd(solver) => solver
             .solve_resistance(
                 &inverse_mass,
@@ -237,6 +241,16 @@ fn solve(
         Err(SolveError::NumericalOverflow) => Some(-3),
         Err(_) => None,
     }
+}
+
+fn sweep_output(solution: JacobiSolution, constraints: &[Constraint]) -> i32 {
+    let header = [
+        solution.iterations as f64,
+        solution.max_violation,
+        solution.max_delta,
+        f64::from(solution.converged),
+    ];
+    output(&header, solution.velocity, constraints)
 }
 
 fn output(header: &[f64], velocity: Vec<f64>, constraints: &[Constraint]) -> i32 {

@@ -223,6 +223,35 @@ A nonempty solve with zero tolerance always reports the full budget and
 `converged: true`. This API solves supplied rows independently of the
 world's joint solver.
 
+### Sequential projected SOR for supplied rows
+
+Use `chrono_rs::solver::ChronoPsor` in Rust or `solveChronoPsor` in
+JavaScript to run the sequential updates from Chrono's `ChSolverPSOR`.
+Each scalar row or group of three friction rows updates the velocity
+before the next group sees it. In this chain the first impulse slows
+the first mass and gives the second a speed of 1. The second impulse
+then shares that speed with the third mass in the same sweep.
+
+```js
+import { solveChronoPsor } from "./chrono.mjs";
+
+const result = await solveChronoPsor(module, [1, 1, 1], [2, 0, 0], [
+    { jacobian: [[0, 1], [1, -1]] },
+    { jacobian: [[1, 1], [2, -1]] },
+], { maxIterations: 1 });
+// result.velocity is [1, 0.5, 0.5] and result.lambda is [-1, -0.5].
+```
+
+The sparse rows, friction groups and result fields follow the projected
+Jacobi examples below. Rust offers `solve`, `solve_contacts` and
+`solve_resistance`. The defaults are 50 sweeps, relaxation 1, sharpness
+1, tolerance 0 and a cold start. With `warmStart: true`, PSOR applies
+the supplied multipliers to the free velocity before the first sweep.
+Pass the unconstrained velocity to avoid counting those impulses twice.
+The solver stops after a sweep if the maximum incoming violation over
+its rows is strictly below tolerance. This standalone API leaves the
+existing rigid world `"psor"` mode and Rust `Psor` settings unchanged.
+
 ### Projected Jacobi for scalar constraints
 
 Use `solver::PJacobi::solve` in Rust or `solvePJacobi` in JavaScript to

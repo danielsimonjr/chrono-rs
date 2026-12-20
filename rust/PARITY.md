@@ -2266,6 +2266,29 @@ loads, contact counts and residuals, then replay from step 64.
 The APGD impulses must account for the full linear and angular
 momentum changes without the projected Jacobi load correction.
 
+### Sequential projected SOR for scalar and contact rows
+
+Use the shared Chrono_core build at `ad48da2`. Run each script under
+`src/tests/rust` with arguments `BUILD OUT --psor` in its own output
+directory. Omitting the flag generates the projected Jacobi references.
+
+| Generator | Output | Reference under `rust/tests` | Cases |
+| --- | --- | --- | ---: |
+| `pjacobi.sh` | `cpp.csv` | `psor-scalar.csv` | 18 |
+| `pjacobi.sh` | `boxed.csv` | `psor-boxed.csv` | 32 |
+| `pjacobi-contact.sh` | `cpp.csv` | `psor-contact.csv` | 40 |
+| `pjacobi-resistance.sh` | `cpp.csv` | `psor-resistance.csv` | 30 |
+
+Compare the final velocities, multipliers, iteration counts, maximum
+violations and largest multiplier changes in native Rust and Wasm.
+Chrono applies warm impulses before the first sweep. During each sweep
+a scalar row updates the velocity immediately. A friction triple shares
+one incoming velocity, projects its three multipliers together and then
+applies their changes. The angular resistance triple sees the velocity
+after the force impulse. Its projection can revise the stored normal
+without revising the preceding velocity increment. A dedicated rigid
+world mode with these exact update rules still needs trajectory tests.
+
 ### Projected Jacobi for scalar rows
 
 Run `bash src/tests/rust/pjacobi.sh BUILD OUT` against a shared Chrono_core
