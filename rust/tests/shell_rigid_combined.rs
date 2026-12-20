@@ -86,8 +86,12 @@ fn same(a: &Mesh, b: &Mesh) {
     }
 }
 
-fn replay(grouped: bool) {
+fn replay(grouped: bool, scalar: bool) {
     let (mut world, settings) = scene(true);
+    if scalar {
+        world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Scalar;
+    }
+    let tolerance = |geometric| if scalar { 1e-11 } else { geometric };
     // Use a nonzero shell index for the panel receiving both reactions.
     let mut panels = [panel(Vec3::X * 4.), panel(Vec3::ZERO)];
     let csv = include_str!("shell-rigid-combined.csv");
@@ -144,11 +148,11 @@ fn replay(grouped: bool) {
             assert_eq!(panels[0].time(), world.time());
             assert!(momentum(&panels[0]).norm() < 1e-12);
         }
-        let compare = |column: usize, v: Vec3, tolerance: f64| {
+        let compare = |column: usize, v: Vec3, geometric: f64| {
             for (i, actual) in [v.x, v.y, v.z].into_iter().enumerate() {
                 let expected = row[column + i];
                 assert!(
-                    (actual - expected).abs() <= tolerance,
+                    (actual - expected).abs() <= tolerance(geometric),
                     "step {step}, field {}, {actual} vs {expected}",
                     column + i
                 );
@@ -171,7 +175,7 @@ fn replay(grouped: bool) {
             let q = b.orientation;
             for (j, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
                 assert!(
-                    (x - row[offset + 9 + j]).abs() <= 2e-8,
+                    (x - row[offset + 9 + j]).abs() <= tolerance(2e-8),
                     "step {step}, body {i}, quaternion {j}"
                 );
             }
@@ -182,8 +186,14 @@ fn replay(grouped: bool) {
 
 #[test]
 fn combined_reactions_match_chrono_for_single_and_group_steps() {
-    replay(false);
-    replay(true);
+    replay(false, false);
+    replay(true, false);
+}
+
+#[test]
+fn scalar_combined_reactions_match_chrono_for_single_and_group_steps() {
+    replay(false, true);
+    replay(true, true);
 }
 
 #[test]

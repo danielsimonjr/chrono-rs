@@ -92,6 +92,7 @@ impl Mesh {
 
     /// Evaluate sphere contacts without stepping. Only spherical rigid shapes
     /// participate in shell contact. Both systems must use the same SMC law.
+    /// Scalar mode retains sphere rotation when refreshing each witness.
     pub fn sphere_contacts(
         &self,
         world: &System,
@@ -224,7 +225,7 @@ impl Mesh {
                     .ok_or(Error::ContactLimit)?;
                 let sweep = settings.sweep_radius;
                 let hits = match primitive {
-                    Primitive::Sphere(s) => {
+                    Primitive::Sphere(s) if world.mesh_contact_mode != MeshContactMode::Scalar => {
                         mesh.indexed_sphere_contacts(frame.position, s.radius(), sweep)
                     }
                     Primitive::Capsule(c) if world.mesh_contact_mode != MeshContactMode::Scalar => {
@@ -239,8 +240,10 @@ impl Mesh {
                     Primitive::Cylinder(c) if body.mesh_cylinder_margin == 0. => {
                         mesh.indexed_cylinder_contacts(frame, c, sweep)
                     }
+                    // primitive() skips centered sphere rotation. Bullet needs it
+                    // to convert each contact point to local coordinates and back.
                     _ => mesh.scalar_shell_primitive(
-                        frame,
+                        body.collision_frame(),
                         primitive,
                         sweep,
                         body.scalar_margin(),

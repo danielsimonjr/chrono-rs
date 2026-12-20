@@ -3023,6 +3023,15 @@ const hits = pair.contacts(dt, options);
 const count = pair.step(dt, options);
 ```
 
+For Bullet-compatible contact points, call `world.setMeshContactMode("scalar")`
+before the query or set `world.mesh_contact_mode = MeshContactMode::Scalar`
+in Rust. The default uses the analytical closest point on each face.
+Scalar mode retains the sphere orientation when converting contact points
+between local and world coordinates. A spinning sphere can therefore
+produce slightly different rounded forces even at the same center.
+For simultaneous scalar shell self-contact, also call
+`shell.setScalarContacts(true)` or `mesh.set_scalar_contacts(true)`.
+
 Each hit reports the force on the sphere at `pointB`. The opposite load
 acts on the triangle at `pointA`. The query leaves both clocks unchanged.
 Advance through the pair to keep their clocks synchronized and use the

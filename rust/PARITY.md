@@ -299,7 +299,7 @@ across a free BST triangle and spins up under friction. The native and Wasm
 tests replay 256 steps of 1/1024 s, checking one contact for the first 168
 steps and none for the remaining 88. Absolute tolerances per component are
 1e-8 m for positions, 1e-7 m/s for velocities and 1e-7 rad/s for sphere spin.
-This covers a direct Hooke law and one face. Other rigid shapes still need reference trajectories.
+This covers a direct Hooke law and one face.
 
 For the two-face case, append `--seam` to the generator command and compare
 with `rust/tests/shell-seam.csv`. Both faces report a contact at the same
@@ -344,6 +344,23 @@ differences of 1.18e-5 and 1.36e-5 N.
 The group tests also split the disconnected tip in `shell-mixed.csv` into a
 second mesh and check all 232 contacts against the original trajectory.
 The sphere-only group API ignores rigid meshes for shell contact.
+
+### Scalar sphere contact on deforming triangles
+
+The single-face, shared-edge, mixed and opposing-panel trajectories
+above also run with scalar world geometry on native Rust and Wasm.
+The mixed case enables scalar contact on the shell itself or on both
+shells when the moving tip and base have separate meshes. The combined
+rigid mesh and sphere fixture below exercises both rigid shapes in
+the same step. Default analytical comparisons retain their tolerances.
+
+The scalar tests compare state and recorded force components to C++
+within 1e-11. Check the signed gap reconstructed from the rounded
+witnesses within 5e-9 m for the single-shell sphere trajectories.
+The sphere's orientation matters when Bullet transforms a contact
+point into local coordinates and back. Discarding the rotation of a
+centered sphere changed the mixed trajectory's normal force by up to
+1.08e-5 N. Keeping it reduced that difference below 6e-14 N.
 
 ### Rigid triangle mesh against a deformable shell
 
