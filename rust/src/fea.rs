@@ -110,6 +110,20 @@ impl Solid {
     }
 }
 
+/// Explicit force integration for a structural mesh with lumped nodal masses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExplicitMethod {
+    /// Update position using the new velocity (the default for [Mesh::step]).
+    #[default]
+    SemiImplicit,
+    /// Forward Euler using the incoming velocity.
+    Euler,
+    /// Two-stage explicit trapezoidal rule.
+    Heun,
+    /// Classical four-stage Runge–Kutta.
+    RungeKutta,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
     pub gravity: Vec3,
@@ -119,6 +133,7 @@ pub struct Mesh {
     pub(crate) time: f64,
     forces: Vec<Vec3>,
     next: Vec<Node>,
+    weighted: Vec<(Vec3, Vec3)>,
 }
 
 impl Mesh {
@@ -289,17 +304,15 @@ impl Mesh {
     /// axial period and damping time scale with small steps. No state is
     /// committed on failure.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        let time = self.time + dt;
-        if !time.is_finite() || time <= self.time {
-            return Err(Error::InvalidStep);
-        }
-        if !self.gravity.is_finite() {
-            return Err(Error::NonFinite);
-        }
+        self.step_with(dt, ExplicitMethod::SemiImplicit)
+    }
+
+    // Evaluate the current trial state. The accepted nodes remain untouched.
+    fn stage_forces(&mut self) -> Result<(), Error> {
         self.forces.clear();
-        self.forces.extend(self.nodes.iter().map(|n| n.load));
+        self.forces.extend(self.next.iter().map(|n| n.load));
         for bar in &self.bars {
-            let (axis, state) = bar.evaluate(&self.nodes)?;
+            let (axis, state) = bar.evaluate(&self.next)?;
             let internal = axis * state.force;
             self.forces[bar.a] += internal;
             self.forces[bar.b] -= internal;
@@ -307,23 +320,65 @@ impl Mesh {
         for solid in &self.solids {
             let forces = solid
                 .element
-                .internal_forces(solid.displacement(&self.nodes));
+                .internal_forces(solid.displacement(&self.next));
             for (id, force) in solid.ids.into_iter().zip(forces) {
                 self.forces[id] += force;
             }
         }
+        Ok(())
+    }
+
+    /// Advance all free nodes with a common step size. Recompute the bar
+    /// directions, damping and solid forces at every intermediate state.
+    /// Invalid stages leave the accepted positions, velocities and time intact.
+    pub fn step_with(&mut self, dt: f64, method: ExplicitMethod) -> Result<(), Error> {
+        let time = self.time + dt;
+        if !time.is_finite() || time <= self.time {
+            return Err(Error::InvalidStep);
+        }
+        if !self.gravity.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        // Each entry gives the weight of this derivative in the final sum
+        // and the time fraction for the next trial, relative to the start.
+        let stages: &[(f64, f64)] = match method {
+            ExplicitMethod::SemiImplicit | ExplicitMethod::Euler => &[(1., 1.)],
+            ExplicitMethod::Heun => &[(1., 1.), (1., 0.5)],
+            ExplicitMethod::RungeKutta => &[(1., 0.5), (2., 0.5), (2., 1.), (1., 1. / 6.)],
+        };
         self.next.clone_from(&self.nodes);
-        for (node, &force) in self.next.iter_mut().zip(&self.forces) {
-            if node.fixed {
-                continue;
-            }
-            if node.mass == 0.0 {
-                return Err(Error::MasslessNode);
-            }
-            node.velocity += (self.gravity + force / node.mass) * dt;
-            node.position += node.velocity * dt;
-            if !node.position.is_finite() || !node.velocity.is_finite() {
-                return Err(Error::NonFinite);
+        if stages.len() > 1 {
+            self.weighted.clear();
+            self.weighted
+                .resize(self.nodes.len(), (Vec3::ZERO, Vec3::ZERO));
+        }
+        for (stage, &(weight, fraction)) in stages.iter().enumerate() {
+            self.stage_forces()?;
+            for (i, (node, start)) in self.next.iter_mut().zip(&self.nodes).enumerate() {
+                if start.fixed {
+                    continue;
+                }
+                if start.mass == 0. {
+                    return Err(Error::MasslessNode);
+                }
+                let mut dx = node.velocity;
+                let mut dv = self.gravity + self.forces[i] / start.mass;
+                if stages.len() > 1 {
+                    let sum = &mut self.weighted[i];
+                    sum.0 += dx * weight;
+                    sum.1 += dv * weight;
+                    if stage + 1 == stages.len() {
+                        (dx, dv) = *sum;
+                    }
+                }
+                node.velocity = start.velocity + dv * fraction * dt;
+                if method == ExplicitMethod::SemiImplicit {
+                    dx = node.velocity;
+                }
+                node.position = start.position + dx * fraction * dt;
+                if !node.position.is_finite() || !node.velocity.is_finite() {
+                    return Err(Error::NonFinite);
+                }
             }
         }
         for bar in &self.bars {

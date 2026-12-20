@@ -2487,9 +2487,25 @@ tests distinguish the supplied diagonal from the variable masses.
 
 The constrained traces follow the scalar and contact PSOR layouts above.
 Compare velocities, multipliers, iteration counts, maximum violations
-and multiplier changes. These references cover supplied rows. Integration
-with a lumped finite-element timestepper and independent comparisons for
-rolling and spinning resistance remain open.
+and multiplier changes. These references cover supplied rows. Independent
+lumped PSOR comparisons for rolling and spinning resistance remain open.
+
+### Explicit structural mesh time integration
+
+Run `bash src/tests/rust/fea-explicit.sh BUILD OUT` with the FEA-enabled
+C++ sources at `25fb32f`. Two damped bars connect nodes at x = 0, 1 and
+2 m. The first node is fixed. The other two have lumped masses of 4 and
+2 kg. The end node carries a constant (1, 2, −0.5) N load without gravity.
+Each bar has area 0.25 m², density 16 kg/m³, Young's modulus 400 Pa and
+stiffness-proportional damping of 1/64 s.
+
+Compare `rust/tests/fea-explicit.csv` with `OUT/cpp.csv` from ChSolverLumped.
+Methods 0–3 are semi-implicit Euler, forward Euler, Heun and classical RK4.
+Each row gives method, step, time and the XYZ position and velocity of
+each free node. Native Rust and Wasm check 128 steps of 1/128 s per
+method with absolute tolerance 10⁻¹² on each state component. This
+comparison covers unconstrained bar dynamics with a fixed anchor.
+Projected constraints and tetrahedral trajectories need separate checks.
 
 ### Sequential projected SOR in a spinning mesh stack
 

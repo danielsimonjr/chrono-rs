@@ -61,6 +61,18 @@ pub extern "C" fn mesh_step(dt: f64, implicit: bool) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_step_explicit(dt: f64, method: u32) -> bool {
+    use crate::fea::ExplicitMethod;
+    let method = match method {
+        0 => ExplicitMethod::Euler,
+        1 => ExplicitMethod::Heun,
+        2 => ExplicitMethod::RungeKutta,
+        _ => return false,
+    };
+    MESH.with_borrow_mut(|m| m.step_with(dt, method).is_ok())
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_static() -> bool {
     MESH.with_borrow_mut(|m| m.solve_static().is_ok())
 }

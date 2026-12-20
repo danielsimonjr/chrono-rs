@@ -1899,7 +1899,21 @@ console.log(mesh.node(joint).position); // [0.0001, 0.0002, 0.0003] m
 
 Use SI units. Optional bar `damping` is the stiffness-proportional coefficient in seconds. Loads persist until replaced. `bar(i)` reports length, restLength, force, strain, stress and mass. Force includes damping and is positive in tension. Stress is elastic.
 
-`solveStatic()` computes linear displacements from the reference shape and zeros velocities. Restrain all mechanisms before solving. For dynamics, use `step(dt)` for explicit internal forces or `step(dt, "implicit")` for a single linearized implicit Euler step. The sparse solver requires a symmetric positive definite matrix. Buckling or insufficient supports can cause failure. Failed solves preserve the mesh state. Each mesh has its own clock and gravity, with no automatic rigid-body coupling.
+`solveStatic()` computes linear displacements from the reference shape and zeros velocities. Restrain all mechanisms before solving. For dynamics, choose a method from the table below. The sparse solver requires a symmetric positive definite matrix. Buckling or insufficient supports can cause failure. Failed solves preserve the mesh state. Each mesh has its own clock and gravity, with no automatic rigid-body coupling.
+
+| JavaScript | Rust method on `fea::Mesh` | Position update |
+| --- | --- | --- |
+| `step(dt)` or `step(dt, "explicit")` | `step(dt)` | Semi-implicit Euler uses the updated velocity |
+| `step(dt, "euler")` | `step_with(dt, ExplicitMethod::Euler)` | Forward Euler uses the incoming velocity |
+| `step(dt, "heun")` | `step_with(dt, ExplicitMethod::Heun)` | Heun averages the incoming and predicted velocities |
+| `step(dt, "rk4")` | `step_with(dt, ExplicitMethod::RungeKutta)` | Classical Runge–Kutta combines four stages |
+| `step(dt, "implicit")` | `step_implicit(dt)` | One linearized implicit Euler step |
+
+Import `ExplicitMethod` from `chrono_rs::fea`. The first four methods
+use lumped nodal masses. Heun and RK4 recompute the forces at every
+stage, including the effects of changing bar directions and damping.
+Choose a time step that resolves the fastest vibration and damping time
+scales. Check the trajectory again with half the step size.
 
 ### Solids, heat transfer and beams
 
