@@ -528,7 +528,13 @@ mod indexed_tests {
         let capsule = Capsule::new(0.125, 0.5).unwrap();
         let mut remaining = 1 << 24;
         let hits = mesh
-            .scalar_shell_capsule(pose, capsule, 0.125, &mut remaining)
+            .scalar_shell_primitive(
+                pose,
+                crate::geometry::Primitive::Capsule(capsule),
+                0.125,
+                0.,
+                &mut remaining,
+            )
             .unwrap();
         assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), [1, 2]);
         for (_, hit) in hits {
@@ -536,7 +542,13 @@ mod indexed_tests {
             assert!((hit.normal - Vec3::Z).norm() < 1e-6);
         }
         assert!(mesh
-            .scalar_shell_capsule(pose, capsule, 0.05, &mut remaining)
+            .scalar_shell_primitive(
+                pose,
+                crate::geometry::Primitive::Capsule(capsule),
+                0.05,
+                0.,
+                &mut remaining
+            )
             .unwrap()
             .is_empty());
     }

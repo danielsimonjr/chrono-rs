@@ -368,9 +368,25 @@ on step 1 when Chrono still uses the middle. With scalar mode, the
 contact moves toward negative Y at step 40, back near the middle at
 41 and toward positive Y at 56. Of 168 contact steps, the final eight
 carry zero force. Steps 168–255 have no contact. Native and Wasm tests
-use the upright tolerances with 1.5e-8 m for position, 3e-7 m for the
-capsule contact point and 5e-9 m for agreement between reported depth
-and the projected gap. Only shell-first collision order is covered.
+use a 1e-10 absolute tolerance for each replayed component. Independently
+rounded scalar witnesses and reported depth agree on the projected gap
+within 7e-9 m. Processing the rigid primitive first reproduces Chrono's
+contact points more closely than the original shell-first implementation.
+
+### Tilted box on a deformable shell
+
+Run `bash src/tests/rust/shell-rigid-mesh.sh BUILD OUT --box` against the
+FEA-enabled sources at `f0b99b0`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-box.csv`. The 39 fields follow the horizontal capsule
+layout. A 0.25 m cube slides on one corner with a 1/128 m rounding margin.
+The first 153 steps have one contact each. The final eight contacts are
+unloaded. Steps 153–255 have no contact.
+
+Bullet processes the rigid box first in this fixture. Tests check the
+pre-step box contact point, forces and post-step motion with absolute
+component tolerances of 1e-10. Separate tests exercise sharp corners,
+face IDs and collision masks. Flat support and transitions between
+corners still need C++ trajectory comparisons.
 
 ### Shell collision families
 

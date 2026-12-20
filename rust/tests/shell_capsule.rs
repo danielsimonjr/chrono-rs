@@ -63,9 +63,9 @@ fn replay(csv: &str, horizontal: bool) {
         body.position.z = 0.125;
         body.orientation = Quat::from_axis_angle(Vec3::X, -std::f64::consts::FRAC_PI_2);
     }
-    let position_tolerance = if horizontal { 1.5e-8 } else { 1e-8 };
+    let replay_tolerance = |upright| if horizontal { 1e-10 } else { upright };
     // The scalar algorithm rounds the two witnesses independently to f32.
-    let gap_tolerance = if horizontal { 5e-9 } else { 1e-12 };
+    let gap_tolerance = if horizontal { 7e-9 } else { 1e-12 };
     assert_eq!(csv.lines().count(), 256);
     let mut active = 0;
     for (step, line) in csv.lines().enumerate() {
@@ -111,7 +111,8 @@ fn replay(csv: &str, horizontal: bool) {
         assert!((momentum(&mesh, 0) - p + force * DT).norm() < 1e-12);
         assert!((body.velocity - velocity - force * DT).norm() < 1e-12);
         assert!(((body.angular_velocity - spin) * INERTIA - torque * DT).norm() < 1e-12);
-        let compare = |column: usize, v: Vec3, tolerance: f64| {
+        let compare = |column: usize, v: Vec3, upright: f64| {
+            let tolerance = replay_tolerance(upright);
             for (j, x) in [v.x, v.y, v.z].into_iter().enumerate() {
                 let expected = row[column + j];
                 assert!(
@@ -123,22 +124,26 @@ fn replay(csv: &str, horizontal: bool) {
         };
         for id in 0..3 {
             let n = mesh.node(id).unwrap();
-            compare(2 + 6 * id, n.position, position_tolerance);
+            compare(2 + 6 * id, n.position, 1e-8);
             compare(5 + 6 * id, n.velocity, 1e-7);
         }
-        compare(20, body.position, position_tolerance);
+        compare(20, body.position, 1e-8);
         compare(23, body.velocity, 1e-7);
         compare(26, body.angular_velocity, 2e-7);
         let q = body.orientation;
         for (j, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
             assert!(
-                (x - row[29 + j]).abs() <= 2e-8,
+                (x - row[29 + j]).abs() <= replay_tolerance(2e-8),
                 "step {step}, quaternion {j}"
             );
         }
         compare(33, force, 1e-5);
         if horizontal {
-            compare(36, hits.first().map_or(Vec3::ZERO, |hit| hit.point_b), 3e-7);
+            compare(
+                36,
+                hits.first().map_or(Vec3::ZERO, |hit| hit.point_b),
+                1e-10,
+            );
         }
     }
     assert_eq!(active, if horizontal { 168 } else { 167 });

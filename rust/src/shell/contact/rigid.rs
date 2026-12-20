@@ -1,8 +1,9 @@
 //! Two-way smooth contact between deformable triangles and rigid primitives or triangle meshes.
 use super::{smc, CollisionFilter, CollisionMesh, Error, Mesh, SelfContact, ShellContact, Vec3};
+use crate::geometry::Primitive;
 use crate::physics::{MeshContactMode, System};
 
-/// A contact between shell face A and rigid sphere or capsule B, in world coordinates.
+/// A contact between shell face A and rigid primitive B, in world coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SphereContact {
     pub face: usize,
@@ -20,6 +21,9 @@ pub struct SphereContact {
 /// Capsule contacts have the same world-space fields as sphere contacts.
 pub type CapsuleContact = SphereContact;
 
+/// Box contacts report the same world-space fields as sphere contacts.
+pub type BoxContact = SphereContact;
+
 /// One shell–rigid mesh contact. Face IDs are local to the shell and
 /// rigid collision mesh respectively. The force acts on the rigid body.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,11 +37,12 @@ pub(super) enum Shapes {
     Spheres,
     Meshes,
     Capsules,
+    Boxes,
     AllSupported,
 }
 
 impl Mesh {
-    /// Couple this shell to spheres, capsules and triangle meshes in one world step.
+    /// Couple this shell to spheres, capsules, boxes and triangle meshes in one world step.
     /// All shapes use the same initial state and SMC law. The returned
     /// count includes enabled self-contact and excludes rigid-only contacts.
     pub fn step_with_rigid_bodies(
@@ -103,6 +108,18 @@ impl Mesh {
         settings: SelfContact,
     ) -> Result<Vec<CapsuleContact>, Error> {
         self.primitive_contacts(world, dt, settings, Shapes::Capsules)
+    }
+
+    /// Report penetrating shell–box contacts without stepping. A positive
+    /// mesh box margin selects Bullet's rounded core and scalar witnesses.
+    /// Sharp boxes use a per-face geometric query.
+    pub fn box_contacts(
+        &self,
+        world: &System,
+        dt: f64,
+        settings: SelfContact,
+    ) -> Result<Vec<BoxContact>, Error> {
+        self.primitive_contacts(world, dt, settings, Shapes::Boxes)
     }
 
     fn primitive_contacts(
@@ -175,24 +192,38 @@ impl Mesh {
                 )
                 .ok_or(Error::ContactLimit)?
             } else {
-                let capsule = match (shape, body.capsule) {
-                    (Shapes::Capsules | Shapes::AllSupported, Some(c)) => Some(c),
-                    (Shapes::Spheres | Shapes::AllSupported, _) if body.radius > 0. => None,
-                    _ => continue,
+                let Some((primitive, frame)) = body.primitive() else {
+                    continue;
                 };
+                match (shape, primitive) {
+                    (Shapes::Capsules | Shapes::AllSupported, Primitive::Capsule(_))
+                    | (Shapes::Spheres | Shapes::AllSupported, Primitive::Sphere(_))
+                    | (Shapes::Boxes | Shapes::AllSupported, Primitive::Cuboid(_)) => {}
+                    _ => continue,
+                }
                 *budget = budget
                     .checked_sub(self.triangles.len())
                     .ok_or(Error::ContactLimit)?;
-                let frame = body.collision_frame();
-                let hits = match capsule {
-                    Some(c) if world.mesh_contact_mode == MeshContactMode::Scalar => {
-                        mesh.scalar_shell_capsule(frame, c, settings.sweep_radius, budget)
+                let sweep = settings.sweep_radius;
+                let hits = match primitive {
+                    Primitive::Sphere(s) => {
+                        mesh.indexed_sphere_contacts(frame.position, s.radius(), sweep)
                     }
-                    Some(c) => mesh.indexed_capsule_contacts(frame, c, settings.sweep_radius),
-                    None => mesh.indexed_sphere_contacts(
-                        frame.position,
-                        body.radius,
-                        settings.sweep_radius,
+                    Primitive::Capsule(c) if world.mesh_contact_mode != MeshContactMode::Scalar => {
+                        mesh.indexed_capsule_contacts(frame, c, sweep)
+                    }
+                    // Zero rounding gives Bullet a zero breaking threshold.
+                    // Use geometric witnesses so tiny round-trip errors cannot
+                    // discard a penetrating sharp corner.
+                    Primitive::Cuboid(c) if body.mesh_box_margin == 0. => {
+                        mesh.indexed_box_contacts(frame, c, sweep)
+                    }
+                    _ => mesh.scalar_shell_primitive(
+                        frame,
+                        primitive,
+                        sweep,
+                        body.mesh_box_margin,
+                        budget,
                     ),
                 }
                 .ok_or(Error::NonFinite)?;

@@ -765,97 +765,50 @@ pub extern "C" fn flex_load(id: usize, marker: bool, i: usize) -> f64 {
     })
 }
 
-/// The input buffer holds one shell surface. The rigid materials live on
-/// their respective bodies. Output records are face, body, both witnesses,
-/// normal, signed depth, geometric radius and force on the sphere.
-#[no_mangle]
-pub extern "C" fn shell_spheres(
-    report: bool,
-    dt: f64,
-    model: u32,
-    use_material_properties: u32,
-    one_step: u32,
-    adhesion_law: u32,
-    slip_threshold: f64,
-    impact_velocity: f64,
-    effective_radius: f64,
-    self_contact: bool,
-) -> i32 {
-    let Ok(Some(smc)) = super::assembly::decode_smc(
-        model,
-        use_material_properties,
-        one_step,
-        adhesion_law,
-        slip_threshold,
-        impact_velocity,
-        effective_radius,
-    ) else {
-        return -1;
+// DATA holds one shell surface. Reports begin with face and body for
+// primitives, or body and both face IDs for meshes. Both formats then
+// carry the witnesses, normal, depth, effective radius and force on B.
+macro_rules! rigid_contact_export {
+    ($name:ident, $shape:ident) => {
+        #[no_mangle]
+        pub extern "C" fn $name(
+            report: bool,
+            dt: f64,
+            model: u32,
+            use_material_properties: u32,
+            one_step: u32,
+            adhesion_law: u32,
+            slip_threshold: f64,
+            impact_velocity: f64,
+            effective_radius: f64,
+            self_contact: bool,
+        ) -> i32 {
+            let Ok(Some(smc)) = super::assembly::decode_smc(
+                model,
+                use_material_properties,
+                one_step,
+                adhesion_law,
+                slip_threshold,
+                impact_velocity,
+                effective_radius,
+            ) else {
+                return -1;
+            };
+            evaluate_rigid(report, dt, smc, self_contact, RigidShape::$shape)
+        }
     };
-    evaluate_rigid(report, dt, smc, self_contact, RigidShape::Sphere)
 }
 
-/// Report-only variant of shell_spheres for capsules. The group step
-/// advances the world and all its shells together.
-#[no_mangle]
-pub extern "C" fn shell_capsules(
-    report: bool,
-    dt: f64,
-    model: u32,
-    use_material_properties: u32,
-    one_step: u32,
-    adhesion_law: u32,
-    slip_threshold: f64,
-    impact_velocity: f64,
-    effective_radius: f64,
-    self_contact: bool,
-) -> i32 {
-    let Ok(Some(smc)) = super::assembly::decode_smc(
-        model,
-        use_material_properties,
-        one_step,
-        adhesion_law,
-        slip_threshold,
-        impact_velocity,
-        effective_radius,
-    ) else {
-        return -1;
-    };
-    evaluate_rigid(report, dt, smc, self_contact, RigidShape::Capsule)
-}
-
-/// As in shell_spheres, with body, shell face, rigid face before the
-/// witness points. The force is applied to the rigid body.
-#[no_mangle]
-pub extern "C" fn shell_rigid_meshes(
-    report: bool,
-    dt: f64,
-    model: u32,
-    use_material_properties: u32,
-    one_step: u32,
-    adhesion_law: u32,
-    slip_threshold: f64,
-    impact_velocity: f64,
-    effective_radius: f64,
-    self_contact: bool,
-) -> i32 {
-    let Ok(Some(smc)) = super::assembly::decode_smc(
-        model,
-        use_material_properties,
-        one_step,
-        adhesion_law,
-        slip_threshold,
-        impact_velocity,
-        effective_radius,
-    ) else {
-        return -1;
-    };
-    evaluate_rigid(report, dt, smc, self_contact, RigidShape::Mesh)
-}
+rigid_contact_export!(shell_spheres, Sphere);
+rigid_contact_export!(shell_rigid_meshes, Mesh);
+// Report only. The group step advances these shapes with all shells.
+rigid_contact_export!(shell_capsules, Capsule);
+rigid_contact_export!(shell_boxes, Box);
 
 enum RigidShape {
     Sphere,
     Capsule,
+    Box,
     Mesh,
 }
 
@@ -882,7 +835,7 @@ fn evaluate_rigid(
                         mesh.step_with_spheres_and_self_contact(world, dt, settings)
                     }
                     RigidShape::Sphere => mesh.step_with_spheres(world, dt, settings),
-                    RigidShape::Capsule => return -1,
+                    RigidShape::Capsule | RigidShape::Box => return -1,
                 }
                 .map_or(-1, |count| count as i32)
             })
@@ -892,48 +845,47 @@ fn evaluate_rigid(
         super::WORLD.with_borrow(|world| {
             DATA.with_borrow_mut(|data| {
                 data.clear();
-                if matches!(shape, RigidShape::Mesh) {
-                    let Ok(hits) = mesh.rigid_mesh_contacts(world, dt, settings) else {
-                        return -1;
-                    };
-                    for hit in &hits {
-                        let c = &hit.contact;
-                        data.push(hit.body as f64);
-                        data.extend(c.faces.map(|id| id as f64));
-                        write_rigid_contact(
-                            data,
-                            c.point_a,
-                            c.point_b,
-                            c.normal,
-                            c.depth,
-                            c.effective_radius,
-                            c.force,
-                        );
+                let query = match shape {
+                    RigidShape::Sphere => mesh.sphere_contacts(world, dt, settings),
+                    RigidShape::Capsule => mesh.capsule_contacts(world, dt, settings),
+                    RigidShape::Box => mesh.box_contacts(world, dt, settings),
+                    RigidShape::Mesh => {
+                        let Ok(hits) = mesh.rigid_mesh_contacts(world, dt, settings) else {
+                            return -1;
+                        };
+                        for hit in &hits {
+                            let c = &hit.contact;
+                            data.push(hit.body as f64);
+                            data.extend(c.faces.map(|id| id as f64));
+                            write_rigid_contact(
+                                data,
+                                c.point_a,
+                                c.point_b,
+                                c.normal,
+                                c.depth,
+                                c.effective_radius,
+                                c.force,
+                            );
+                        }
+                        return hits.len() as i32;
                     }
-                    hits.len() as i32
-                } else {
-                    let query = if matches!(shape, RigidShape::Capsule) {
-                        Mesh::capsule_contacts
-                    } else {
-                        Mesh::sphere_contacts
-                    };
-                    let Ok(hits) = query(mesh, world, dt, settings) else {
-                        return -1;
-                    };
-                    for h in &hits {
-                        data.extend([h.face as f64, h.body as f64]);
-                        write_rigid_contact(
-                            data,
-                            h.point_a,
-                            h.point_b,
-                            h.normal,
-                            h.depth,
-                            h.effective_radius,
-                            h.force,
-                        );
-                    }
-                    hits.len() as i32
+                };
+                let Ok(hits) = query else {
+                    return -1;
+                };
+                for h in &hits {
+                    data.extend([h.face as f64, h.body as f64]);
+                    write_rigid_contact(
+                        data,
+                        h.point_a,
+                        h.point_b,
+                        h.normal,
+                        h.depth,
+                        h.effective_radius,
+                        h.force,
+                    );
                 }
+                hits.len() as i32
             })
         })
     })
