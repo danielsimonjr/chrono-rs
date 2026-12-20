@@ -44,9 +44,10 @@ def traces(path, layout):
             raise ValueError((path, "extra rows"))
 
 
-def validate(rows, layout, cohesive):
-    # Only the upper interface can accelerate B beyond gravity. The
-    # summed momentum change cancels both sides of its contact impulse.
+def validate(rows, layout, cohesive, filtered):
+    # In a stack the probe impulses sum to the floor impulse. With
+    # mutual contact disabled each probe receives only its floor impulse.
+    pairs = ((0, 1), (0, 2) if filtered else (1, 2))
     velocities = [(0.125, 0, -0.375), (0, 0, -0.75)]
     if layout.mobile:
         velocities.append((0, 0, 0))
@@ -57,7 +58,7 @@ def validate(rows, layout, cohesive):
         interfaces = {}
         for k in range(layout.hits, len(row), 12):
             ids = tuple(row[k:k + 2])
-            if ids not in ((0, 1), (1, 2)) or abs(math.hypot(*row[k + 9:k + 12]) - 1) > 1e-14:
+            if ids not in pairs or abs(math.hypot(*row[k + 9:k + 12]) - 1) > 1e-14:
                 raise ValueError((key, "invalid interface or normal", ids))
             # When the shifted cone points upward, its lowest vertical
             # impulse is the projection of its tensile tip onto Z.
@@ -76,8 +77,8 @@ def validate(rows, layout, cohesive):
             if math.hypot(*total) > 1e-9:
                 raise ValueError((key, "unbalanced contact impulses", total))
         top = row[first + 5]
-        floor = row[first + 2] + top
-        for ids, impulse in [((0, 1), floor), ((1, 2), top)]:
+        floor = row[first + 2] if filtered else row[first + 2] + top
+        for ids, impulse in zip(pairs, (floor, top)):
             capacity = interfaces.get(ids, 0) / 256 if cohesive else 0.
             if impulse < -capacity - 1e-9 or (ids not in interfaces and abs(impulse) > 1e-9):
                 raise ValueError((key, ids, "unsupported impulse", impulse))
@@ -111,24 +112,24 @@ def compare(ref, native, wasm, layout):
 
 
 def fixture(rows, layout):
-    # Each step stores the BB iteration count followed by the lower ID
-    # of each contact (0 floor, 1 direct). Store the final states in full.
+    # Each step stores the BB iteration count followed by the upper probe
+    # index of each contact (0 for A, 1 for B). Store the final states in full.
     schedule = []
     for row in rows:
-        sequence = "".join(str(int(i)) for i in row[layout.hits::12])
+        sequence = "".join(str(int(i) - 1) for i in row[layout.hits + 1::12])
         schedule.append(f"{int(row[layout.count + 1])}:{sequence}")
     pair, mu, reverse = rows[0][:3]
     return [pair, f"{mu:g}", int(reverse), " ".join(schedule), *rows[-1][4:layout.impulse]]
 
 
-def main(folder, output, cohesive, mobile):
-    layout = Layout(mobile)
+def main(folder, output, cohesive, mobile, filtered):
+    layout = Layout(mobile or filtered)
     sources = [traces(folder / filename, layout) for filename in ("cpp.csv", "native.csv", "wasm.csv")]
     totals = []
     fixtures = []
     tension = at_limit = 0
     for ref, native, wasm in zip(*sources, strict=True):
-        stats = validate(ref, layout, cohesive)
+        stats = validate(ref, layout, cohesive, filtered)
         compare(ref, native, wasm, layout)
         if cohesive:
             z = layout.impulse + 2
@@ -153,7 +154,8 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--fixture", type=Path, help="write the compact CI reference from cpp.csv")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--filtered", action="store_true", help="both probes contact only the free floor")
     mode.add_argument("--mobile", action="store_true", help="include the free floor as a third mover")
     mode.add_argument("--cohesive", action="store_true", help="allow 1/256 N s of tension per contact")
     args = parser.parse_args()
-    main(args.folder, args.fixture, args.cohesive, args.mobile)
+    main(args.folder, args.fixture, args.cohesive, args.mobile, args.filtered)
