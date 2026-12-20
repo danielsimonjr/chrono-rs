@@ -93,18 +93,7 @@ impl Face {
     // barycentric coordinates without a tolerance. A projected vertex
     // one ulp past an edge can otherwise add a second manifold point.
     fn scalar_contains(&self, p: Vec3) -> bool {
-        let [a, b, c] = self.points;
-        let dx = b - a;
-        let dy = c - a;
-        let wp = p - a;
-        let d00 = dx.dot(dx);
-        let d01 = dx.dot(dy);
-        let d11 = dy.dot(dy);
-        let d20 = wp.dot(dx);
-        let d21 = wp.dot(dy);
-        let denom = d00 * d11 - d01 * d01;
-        let u = (d11 * d20 - d01 * d21) / denom;
-        let v = (d00 * d21 - d01 * d20) / denom;
+        let [u, v] = crate::geometry::triangle_uv(self.points, p);
         u >= 0. && v >= 0. && u + v <= 1.
     }
 

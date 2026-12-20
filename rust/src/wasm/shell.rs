@@ -1,3 +1,4 @@
+use super::geometry::{index, DATA};
 use crate::{
     math::Vec3,
     shell::{Mesh, Ply},
@@ -72,6 +73,54 @@ pub extern "C" fn shell_load(i: usize, x: f64, y: f64, z: f64) -> bool {
 pub extern "C" fn shell_step(dt: f64) -> bool {
     MESH.with_borrow_mut(|m| m.step(dt).is_ok())
 }
+
+#[no_mangle]
+pub extern "C" fn shell_contact_velocity(face: usize, x: f64, y: f64, z: f64) -> usize {
+    let point = Vec3::new(x, y, z);
+    if !point.is_finite() {
+        return 0;
+    }
+    let Ok(v) = MESH.with_borrow(|mesh| mesh.contact_velocity(face, point)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([v.x, v.y, v.z]);
+        data.len()
+    })
+}
+
+/// DATA contains one face ID, world point and world force per contact.
+/// Decode the entire batch before applying transient forces.
+#[no_mangle]
+pub extern "C" fn shell_step_with_contacts(dt: f64) -> bool {
+    if !dt.is_finite() || dt <= 0. {
+        return false;
+    }
+    MESH.with_borrow_mut(|mesh| {
+        let contacts = DATA.with_borrow(|data| {
+            let (rows, tail) = data.as_chunks::<7>();
+            if !tail.is_empty() || rows.len() > 65_536 {
+                return None;
+            }
+            let mut contacts = Vec::new();
+            contacts.try_reserve_exact(rows.len()).ok()?;
+            for &[id, x, y, z, fx, fy, fz] in rows {
+                let face = index(id)?;
+                mesh.triangle_nodes(face)?;
+                let point = Vec3::new(x, y, z);
+                let force = Vec3::new(fx, fy, fz);
+                if !point.is_finite() || !force.is_finite() {
+                    return None;
+                }
+                contacts.push((face, point, force));
+            }
+            Some(contacts)
+        });
+        contacts.is_some_and(|rows| mesh.step_with_contacts(dt, &rows).is_ok())
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn shell_time() -> f64 {
     MESH.with_borrow(Mesh::time)

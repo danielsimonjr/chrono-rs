@@ -13,6 +13,23 @@ mod cylinder;
 mod intersection;
 mod manifold;
 
+// ChUtilsGeometry::PointTrianglePlaneDistance, after projection onto
+// the face plane. Keep the operation order for contacts on shared edges.
+pub(crate) fn triangle_uv([a, b, c]: [Vec3; 3], p: Vec3) -> [f64; 2] {
+    let dx = b - a;
+    let dy = c - a;
+    let wp = p - a;
+    let d00 = dx.dot(dx);
+    let d01 = dx.dot(dy);
+    let d11 = dy.dot(dy);
+    let d20 = wp.dot(dx);
+    let d21 = wp.dot(dy);
+    let denom = d00 * d11 - d01 * d01;
+    let u = (d11 * d20 - d01 * d21) / denom;
+    let v = (d00 * d21 - d01 * d20) / denom;
+    [u, v]
+}
+
 /// Persistent scalar slots for one ordered pair in the mesh dispatcher.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ChildHistory {

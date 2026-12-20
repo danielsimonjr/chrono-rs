@@ -40,7 +40,7 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | input_output, serialization | Partial P0 | `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` | Rust snapshots cover selected systems. General C++ archive interchange is missing. Round-trip a C++ archive with shared body references, a motor and a time function, then compare the next step and reject unknown versions. |
 | physics, shafts and hydraulics | Partial P1 | `shaft`, `coupled`, `hydraulic`, `gearbox.rs`, `hydraulic.rs` test | Compare `utest_CH_gears.cpp` ratios, compliant deflection and reactions through reversal. Compare actuator pressure, stroke and work at both end stops under a reversed valve command. |
 | geometry | Partial P1 | `geometry`, `curve`, `mesh_inertia.rs` | Extend primitive, mesh and Bézier support to rational curves. Verify a circular NURBS arc at endpoints and interior knots, including tangent direction and arc length. |
-| fea, structures | Partial P1 | `beam`, `shell`, `tetra`, `tetra10`, `truss`, `solids.rs` | Compare reactions and tip deflection with `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Start with `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`, checking mesh refinement and rigid-motion invariance. |
+| fea, structures | Partial P1 | `beam`, `shell`, `tetra`, `tetra10`, `truss`, `solids.rs`, [triangle contact loads](#triangle-contact-loads) | Compare reactions and tip deflection with `utest_FEA_beams_static.cpp`. ANCF and IGA elements remain missing. Start with `utest_FEA_ANCFCable.cpp` and `utest_FEA_IGABeam.cpp`, checking mesh refinement and rigid-motion invariance. |
 | fea, materials and fields | Partial P1 | `plasticity`, `thermal`, `field`, `mesh_io`, `plastic_mesh.rs`, `fields.rs` | Compare a load-unload cycle including residual strain and dissipated work. For the electrostatic demo compare electrode charges, potential extrema and energy on identical connectivity. Test quadratic boundary orientation. |
 | particlefactory | Partial P1 | `particle`, `emission.mjs` | Extend fixed-pose emission to moving sources. Verify inherited point velocity, mass budget and detector counts across a step spanning the detector. Compare distributions across seeds. |
 | utils | Partial P1 | `controller`, `driver`, `sampling`, `driving.rs` | Check controller saturation, reset and path projection against a sampled maneuver. Utility sockets, profiling and OpenMP helpers require separate host decisions. |
@@ -125,6 +125,30 @@ The native and Wasm tests in `mesh_self_contact.rs` and
 `mesh_self_contact.mjs` check the welded convention, seam ownership and
 3,000 contacts on 6,000 faces. This is a local geometric query. Deformable
 self-contact forces and time integration remain outside this comparison.
+
+### Triangle contact loads
+
+The standalone shell accepts prescribed forces and interpolates contact
+velocity using the current triangle. Rust and Wasm check 36 projections
+on a tilted face against the original `ChContactTriangleXYZ` methods
+`ComputeUVfromP`, `ContactForceLoadResidual_F` and `GetContactPointSpeed`.
+The reference extracts those methods from `ChContactSurfaceMesh.cpp`
+and links Chrono_core for the plane projection. Simple node storage
+and a unit-mass Euler update isolate the transfer from FEA integration.
+The tests compare nodal forces within 1e−12 N and updated velocities
+within 1e−12 m/s. Rust rejects triangles with cross-product length
+below 1e−10 instead of using the projection routine's sentinel weights.
+
+```sh
+bash src/tests/rust/shell-contact.sh build out/shell-contact
+cmp rust/tests/shell-contact.csv out/shell-contact/shell-contact.csv
+cargo test --locked --test shell_contact
+node rust/tests/shell_contact.mjs dist-runtime/chrono_rs.wasm
+```
+
+The Wasm test also feeds equal and opposite forces from a self-contact
+pair to two free triangles and checks linear momentum. Automatic force
+generation, friction and full FEA trajectories remain unverified.
 
 ### Continuous mesh-pair impacts
 
