@@ -1,6 +1,6 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
 mod bullet;
-pub use bullet::{TriangleContact, TriangleImpact};
+pub use bullet::{BulletHistory, TriangleContact, TriangleImpact};
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
 mod selection;

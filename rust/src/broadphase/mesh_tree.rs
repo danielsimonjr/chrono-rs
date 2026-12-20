@@ -82,6 +82,20 @@ fn expand(bounds: Aabb) -> Aabb {
 }
 
 impl MeshTree {
+    fn empty(n: usize) -> Self {
+        Self {
+            body_ids: Vec::with_capacity(n),
+            nodes: vec![Node::leaf(Aabb::default()); 2 * n - 1],
+            root: 0,
+            path: 0,
+            cleanup: 0,
+            binding_ranks: Vec::new(),
+            filters: Vec::new(),
+            filter_edits: Vec::new(),
+            fixed_slots: Vec::new(),
+        }
+    }
+
     pub(crate) fn order_faces(body: &Body) -> usize {
         body.mesh.as_ref().map_or_else(
             || {
@@ -292,6 +306,52 @@ impl MeshTree {
         self.reinsert(i, budget)
     }
 
+    fn add_leaf(&mut self, id: usize, bounds: Aabb, budget: &mut usize) -> Option<()> {
+        self.nodes[id].bounds = bounds;
+        if id > 0 {
+            self.insert(id, self.leaf_count() + id - 1, budget)?;
+        }
+        Some(())
+    }
+
+    fn move_leaf(&mut self, id: usize, bounds: Aabb, budget: &mut usize) -> Option<bool> {
+        let old = self.nodes[id].bounds;
+        if contains(old, bounds) {
+            return Some(false);
+        }
+        self.nodes[id].bounds = if intersects(old, bounds) {
+            expand(bounds)
+        } else {
+            bounds
+        };
+        self.reinsert(id, budget)?;
+        Some(true)
+    }
+
+    fn query(
+        &self,
+        id: usize,
+        stack: &mut Vec<usize>,
+        budget: &mut usize,
+        mut visit: impl FnMut(usize) -> Option<()>,
+    ) -> Option<()> {
+        let region = self.nodes[id].bounds;
+        stack.push(self.root);
+        while let Some(i) = stack.pop() {
+            *budget = budget.checked_sub(1)?;
+            let node = self.nodes[i];
+            if !intersects(region, node.bounds) {
+                continue;
+            }
+            if self.branch(i) {
+                stack.extend(node.children);
+            } else if i != id {
+                visit(i)?;
+            }
+        }
+        Some(())
+    }
+
     fn allowed(&self, a: usize, b: usize) -> bool {
         let (fa, ma) = self.filters[a];
         let (fb, mb) = self.filters[b];
@@ -362,17 +422,7 @@ impl MeshTree {
         }
         let prior = prior.filter(|tree| tree.compatible(bodies) || tree.can_extend(bodies));
         let existing = prior.map_or(0, Self::leaf_count);
-        let mut tree = prior.cloned().unwrap_or_else(|| Self {
-            body_ids: Vec::with_capacity(n),
-            nodes: vec![Node::leaf(Aabb::default()); 2 * n - 1],
-            root: 0,
-            path: 0,
-            cleanup: 0,
-            binding_ranks: Vec::new(),
-            filters: Vec::new(),
-            filter_edits: Vec::new(),
-            fixed_slots: Vec::new(),
-        });
+        let mut tree = prior.cloned().unwrap_or_else(|| Self::empty(n));
         tree.grow(n)?;
         tree.body_ids.extend(Self::colliders(bodies).skip(existing));
         order.extend(tree.retained_pairs(bodies, previous));
@@ -450,22 +500,10 @@ impl MeshTree {
                 tree.nodes[id].bounds = new;
                 tree.reinsert(id, &mut budget)?;
             } else if added {
-                tree.nodes[id].bounds = new;
-                if id > 0 {
-                    tree.insert(id, n + id - 1, &mut budget)?;
-                }
+                tree.add_leaf(id, new, &mut budget)?;
             }
-            let old = tree.nodes[id].bounds;
-            let moved = !contains(old, new);
-            if moved {
-                changed = true;
-                tree.nodes[id].bounds = if intersects(old, new) {
-                    expand(new)
-                } else {
-                    new
-                };
-                tree.reinsert(id, &mut budget)?;
-            }
+            let moved = !added && tree.move_leaf(id, new, &mut budget)?;
+            changed |= moved;
             // A fixed body may be repositioned between steps. Query its
             // updated proxy even if earlier movers have already run.
             if b.fixed && !moved && !added {
@@ -473,32 +511,22 @@ impl MeshTree {
             }
             // Query before updating the next mover. Its reinsertion
             // can change the order in which this mover sees the floor.
-            let region = tree.nodes[id].bounds;
-            stack.push(tree.root);
-            while let Some(i) = stack.pop() {
-                budget = budget.checked_sub(1)?;
-                let node = tree.nodes[i];
-                if !intersects(region, node.bounds) {
-                    continue;
-                }
-                if tree.branch(i) {
-                    stack.extend(node.children);
-                } else if i != id {
-                    callbacks += usize::from(moved || added);
-                    if tree.allowed(id, i) {
-                        let pair = Self::pair_key(bodies, body_id, tree.body_ids[i]);
-                        if cached.insert(pair) {
-                            if bodies[pair.0].fixed {
-                                fixed_count += 1;
-                                if fixed_count > Self::MAX_FIXED_SLOTS {
-                                    return None;
-                                }
+            tree.query(id, &mut stack, &mut budget, |i| {
+                callbacks += usize::from(moved || added);
+                if tree.allowed(id, i) {
+                    let pair = Self::pair_key(bodies, body_id, tree.body_ids[i]);
+                    if cached.insert(pair) {
+                        if bodies[pair.0].fixed {
+                            fixed_count += 1;
+                            if fixed_count > Self::MAX_FIXED_SLOTS {
+                                return None;
                             }
-                            order.push(pair);
                         }
+                        order.push(pair);
                     }
                 }
-            }
+                Some(())
+            })?;
         }
         let present = |(m, f): (usize, usize)| {
             let (Some(m), Some(f)) = (tree.leaf_index(m), tree.leaf_index(f)) else {
@@ -507,28 +535,7 @@ impl MeshTree {
             intersects(tree.nodes[m].bounds, tree.nodes[f].bounds) && tree.allowed(m, f)
         };
         if changed {
-            // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
-            // cache on updates. A separated pair retains its slot until the
-            // cursor reaches it. The last slot fills each vacancy, even
-            // when one of those slots belongs to a fixed pair.
-            let mut size = order.len();
-            let mut count = size.min(callbacks.max(size / 10));
-            let mut i = 0;
-            while i < count {
-                let slot = (tree.cleanup % size + i) % size;
-                if present(order[slot]) {
-                    i += 1;
-                } else {
-                    order.swap_remove(slot);
-                    size -= 1;
-                    count -= 1;
-                }
-            }
-            tree.cleanup = if size == 0 {
-                0
-            } else {
-                (tree.cleanup % size + count) % size
-            };
+            tree.cleanup = cleanup_pairs(order, tree.cleanup, callbacks, present);
         }
         tree.fixed_slots.clear();
         let mut index = 0;
@@ -543,6 +550,106 @@ impl MeshTree {
         tree.update_ranks(existing, &rebound, changes);
         tree.optimize(&mut budget)?;
         Some(tree)
+    }
+}
+
+fn cleanup_pairs(
+    order: &mut Vec<(usize, usize)>,
+    cursor: usize,
+    callbacks: usize,
+    present: impl Fn((usize, usize)) -> bool,
+) -> usize {
+    // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
+    // cache on updates. A separated pair retains its slot until the
+    // cursor reaches it. The last slot fills each vacancy, even
+    // when one of those slots belongs to a fixed pair.
+    let mut size = order.len();
+    let mut count = size.min(callbacks.max(size / 10));
+    let mut i = 0;
+    while i < count {
+        let slot = (cursor % size + i) % size;
+        if present(order[slot]) {
+            i += 1;
+        } else {
+            order.swap_remove(slot);
+            size -= 1;
+            count -= 1;
+        }
+    }
+    if size == 0 {
+        0
+    } else {
+        (cursor % size + count) % size
+    }
+}
+
+/// Each deforming triangle has its own moving proxy. Slots for pairs on
+/// the same surface affect cleanup order even if ignored by the solver.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TriangleProxies {
+    tree: Option<MeshTree>,
+    order: Vec<(usize, usize)>,
+}
+
+impl TriangleProxies {
+    /// Supply tight scalar bounds in stable face order. Append new faces
+    /// at the end. A smaller list starts a fresh registration.
+    pub(crate) fn advance(&mut self, bounds: &[Aabb]) -> Option<&[(usize, usize)]> {
+        let n = bounds.len();
+        if n > 2 * crate::geometry::CollisionMesh::MAX_ELEMENTS
+            || bounds
+                .iter()
+                .any(|b| !b.min.is_finite() || !b.max.is_finite() || b.is_inverted())
+        {
+            return None;
+        }
+        if n < 2 {
+            *self = Self::default();
+            return Some(&[]);
+        }
+        // On failure leave no partially updated topology for a later call.
+        let mut order = std::mem::take(&mut self.order);
+        let tree = self.tree.take().filter(|t| t.leaf_count() <= n);
+        let old = tree.as_ref().map_or(0, MeshTree::leaf_count);
+        let mut tree = tree.unwrap_or_else(|| {
+            order.clear();
+            MeshTree::empty(n)
+        });
+        tree.grow(n)?;
+        let mut budget = 1usize << 24;
+        let mut stack = Vec::new();
+        let mut cached: std::collections::BTreeSet<_> = order.iter().copied().collect();
+        let mut callbacks = 1;
+        let mut moved = false;
+        for id in (old..n).chain(0..old) {
+            if id >= old {
+                tree.add_leaf(id, bounds[id], &mut budget)?;
+            } else if tree.move_leaf(id, bounds[id], &mut budget)? {
+                moved = true;
+            } else {
+                continue;
+            }
+            tree.query(id, &mut stack, &mut budget, |i| {
+                callbacks += 1;
+                let pair = (id.min(i), id.max(i));
+                if cached.insert(pair) {
+                    if order.len() >= crate::geometry::CollisionMesh::MAX_ELEMENTS {
+                        return None;
+                    }
+                    order.push(pair);
+                }
+                Some(())
+            })?;
+        }
+        if moved {
+            tree.cleanup = cleanup_pairs(&mut order, tree.cleanup, callbacks, |(a, b)| {
+                intersects(tree.nodes[a].bounds, tree.nodes[b].bounds)
+            });
+        }
+        tree.optimize(&mut budget)?;
+        self.order = order;
+        self.tree = Some(tree);
+        Some(&self.order)
     }
 }
 
@@ -620,6 +727,64 @@ impl MeshTree {
 mod tests {
     use super::*;
     use crate::{geometry::CollisionMesh, surface::TriangleMesh};
+
+    fn interval(x: f64) -> Aabb {
+        Aabb {
+            min: Vec3::X * x,
+            max: Vec3::X * (x + 1.),
+        }
+    }
+
+    #[test]
+    fn triangle_proxies_retain_all_slots_and_cleanup_in_cache_order() {
+        let mut proxies = TriangleProxies::default();
+        let mut bounds = [interval(0.), interval(0.25), interval(0.5)];
+        // Appending after the first optimize pass visits 0 before 1.
+        let mut appended = TriangleProxies::default();
+        assert_eq!(appended.advance(&bounds[..2]).unwrap(), [(0, 1)]);
+        assert_eq!(appended.advance(&bounds).unwrap(), [(0, 1), (0, 2), (1, 2)]);
+        let initial = [(0, 1), (1, 2), (0, 2)];
+        assert_eq!(proxies.advance(&bounds).unwrap(), initial);
+        let saved = proxies.clone();
+
+        // No new overlaps. The cleanup budget of one moves the last slot
+        // to the front and postpones checking that replacement.
+        bounds[0] = interval(4.);
+        assert_eq!(proxies.advance(&bounds).unwrap(), [(0, 2), (1, 2)]);
+        assert_eq!(proxies.advance(&bounds).unwrap(), [(0, 2), (1, 2)]);
+        bounds[0] = interval(8.);
+        assert_eq!(proxies.advance(&bounds).unwrap(), [(1, 2)]);
+        assert_eq!(saved.order, initial);
+        assert!(proxies.advance(&bounds[..1]).unwrap().is_empty());
+        assert!(proxies.advance(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn moving_triangle_bounds_expand_only_on_incremental_updates() {
+        let mut proxies = TriangleProxies::default();
+        let other = interval(1.046875);
+        assert!(proxies.advance(&[interval(0.), other]).unwrap().is_empty());
+        // The moving proxy acquires 0.05 padding and keeps it on reversal.
+        for x in [0.015625, 0.] {
+            assert_eq!(proxies.advance(&[interval(x), other]).unwrap(), [(0, 1)]);
+        }
+        assert!(proxies.advance(&[interval(-4.), other]).unwrap().is_empty());
+        // Teleports use tight bounds again.
+        assert!(proxies.advance(&[interval(0.), other]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn triangle_proxies_reject_invalid_bounds_and_excessive_pair_counts() {
+        let mut proxies = TriangleProxies::default();
+        assert!(proxies.advance(&[Aabb::default(), interval(0.)]).is_none());
+        assert!(proxies.advance(&[interval(f64::NAN)]).is_none());
+        // 363 coincident leaves exceed the pair cap, independent of filters.
+        assert!(proxies.advance(&vec![interval(0.); 363]).is_none());
+        assert_eq!(
+            proxies.advance(&[interval(0.), interval(1.)]).unwrap(),
+            [(0, 1)]
+        );
+    }
 
     fn advance_nsc(
         prior: Option<&MeshTree>,

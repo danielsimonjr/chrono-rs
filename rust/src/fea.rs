@@ -7,9 +7,9 @@ use crate::math::Vec3;
 mod edge;
 mod projection;
 pub use projection::{
-    ContactSettings, EdgeContact, EdgePair, FaceContact, MixedContacts, NodeFace, NodePlane,
-    NodeTriangle, PlaneContact, Projection, SweptEdgeContact, SweptMixedContacts, TriangleContact,
-    TriangleImpact,
+    BulletHistory, ContactSettings, EdgeContact, EdgePair, FaceContact, MixedContacts, NodeFace,
+    NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact, SweptMixedContacts,
+    TriangleContact, TriangleImpact,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
