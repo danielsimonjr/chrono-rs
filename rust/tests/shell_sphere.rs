@@ -1,8 +1,8 @@
 //! Coupled sliding sphere and swept BST triangle from shell-sphere.sh.
 use chrono_rs::{
     math::Vec3,
-    physics::{Body, Smc, SmcMaterial, SmcModel, System},
-    shell::{Error, Mesh, SelfContact},
+    physics::{Body, MeshContactMode, Smc, SmcMaterial, SmcModel, System},
+    shell::{Error, Mesh, SelfContact, SphereContact},
     shell_material::Material,
 };
 
@@ -64,11 +64,48 @@ fn momentum(mesh: &Mesh, first: usize) -> Vec3 {
     })
 }
 
-fn check_trajectory(csv: &str, mixed: bool) -> usize {
-    let (mut mesh, mut world, settings) = scene();
-    if mixed {
-        add_tip(&mut mesh);
+fn check_hit(hit: &SphereContact, mode: MeshContactMode) {
+    assert_eq!(hit.effective_radius, 0.1);
+    assert!((hit.normal.norm() - 1.).abs() < 1e-12);
+    let gap = (hit.point_b - hit.point_a).dot(hit.normal);
+    // Bullet rounds the scalar depth and the two witnesses separately.
+    let tolerance = if mode == MeshContactMode::Scalar {
+        5e-9
+    } else {
+        1e-12
+    };
+    assert!(hit.depth < 0. && (gap - hit.depth).abs() < tolerance);
+}
+
+fn compare_row(row: &[f64], step: usize, mode: MeshContactMode) -> impl FnMut(Vec3, f64) + '_ {
+    let mut column = 2;
+    move |v, geometric| {
+        let tolerance = if mode == MeshContactMode::Scalar {
+            1e-11
+        } else {
+            geometric
+        };
+        for actual in [v.x, v.y, v.z] {
+            let expected = row[column];
+            assert!(
+                (actual - expected).abs() <= tolerance,
+                "step {step}, field {column}, {actual} vs {expected}"
+            );
+            column += 1;
+        }
     }
+}
+
+fn check_trajectory(mixed: bool, mode: MeshContactMode) -> usize {
+    let (mut mesh, mut world, settings) = scene();
+    world.mesh_contact_mode = mode;
+    let csv = if mixed {
+        add_tip(&mut mesh);
+        mesh.set_scalar_contacts(mode == MeshContactMode::Scalar);
+        include_str!("shell-mixed.csv")
+    } else {
+        include_str!("shell-sphere.csv")
+    };
     assert_eq!(csv.lines().count(), 256);
     let mut active = 0;
     for (step, line) in csv.lines().enumerate() {
@@ -92,10 +129,7 @@ fn check_trajectory(csv: &str, mixed: bool) -> usize {
         let mut torque = Vec3::ZERO;
         for hit in &hits {
             assert_eq!((hit.face, hit.body), (0, 0));
-            assert_eq!(hit.effective_radius, 0.1);
-            assert!((hit.normal.norm() - 1.).abs() < 1e-12);
-            let gap = (hit.point_b - hit.point_a).dot(hit.normal);
-            assert!(hit.depth < 0. && (gap - hit.depth).abs() < 1e-12);
+            check_hit(hit, mode);
             force += hit.force;
             torque += (hit.point_b - body.position).cross(hit.force);
         }
@@ -128,17 +162,7 @@ fn check_trajectory(csv: &str, mixed: bool) -> usize {
         assert!(((sphere.velocity - velocity) * sphere.mass() - force * DT).norm() < 1e-12);
         assert!(((sphere.angular_velocity - spin) * INERTIA - torque * DT).norm() < 1e-12);
 
-        let mut column = 2;
-        let mut compare = |v: Vec3, tolerance| {
-            for actual in [v.x, v.y, v.z] {
-                let expected = row[column];
-                assert!(
-                    (actual - expected).abs() <= tolerance,
-                    "step {step}, field {column}, {actual} vs {expected}"
-                );
-                column += 1;
-            }
-        };
+        let mut compare = compare_row(&row, step, mode);
         for id in 0..mesh.node_count() {
             let node = mesh.node(id).unwrap();
             compare(node.position, 1e-8);
@@ -159,15 +183,22 @@ fn check_trajectory(csv: &str, mixed: bool) -> usize {
 
 #[test]
 fn sliding_sphere_matches_chrono_and_transfers_contact_impulses() {
-    assert_eq!(
-        check_trajectory(include_str!("shell-sphere.csv"), false),
-        168
-    );
+    assert_eq!(check_trajectory(false, MeshContactMode::Auto), 168);
+}
+
+#[test]
+fn scalar_sliding_sphere_matches_chrono() {
+    assert_eq!(check_trajectory(false, MeshContactMode::Scalar), 168);
 }
 
 #[test]
 fn simultaneous_sphere_and_self_contact_match_chrono() {
-    assert_eq!(check_trajectory(include_str!("shell-mixed.csv"), true), 232);
+    assert_eq!(check_trajectory(true, MeshContactMode::Auto), 232);
+}
+
+#[test]
+fn scalar_sphere_and_self_contact_match_chrono() {
+    assert_eq!(check_trajectory(true, MeshContactMode::Scalar), 232);
 }
 
 #[test]
@@ -262,7 +293,17 @@ fn inconsistent_contact_laws_and_clocks_do_not_advance() {
 
 #[test]
 fn sliding_over_a_shared_edge_preserves_both_face_contacts() {
+    check_seam(MeshContactMode::Auto);
+}
+
+#[test]
+fn scalar_shared_edge_preserves_both_face_contacts() {
+    check_seam(MeshContactMode::Scalar);
+}
+
+fn check_seam(mode: MeshContactMode) {
     let (_, mut world, settings) = scene();
+    world.mesh_contact_mode = mode;
     let mut mesh = Mesh::default();
     mesh.set_bending_model(chrono_rs::shell::BendingModel::Chrono);
     let [a, b, c, d] = [
@@ -290,6 +331,7 @@ fn sliding_over_a_shared_edge_preserves_both_face_contacts() {
         let mut mask = 0u8;
         for hit in &hits {
             assert_eq!(hit.body, 0);
+            check_hit(hit, mode);
             assert_eq!(mask & (1 << hit.face), 0);
             mask |= 1 << hit.face;
             forces[hit.face] = hit.force;
@@ -301,17 +343,7 @@ fn sliding_over_a_shared_edge_preserves_both_face_contacts() {
             hits.len()
         );
         total += hits.len();
-        let mut column = 2;
-        let mut compare = |v: Vec3, tol: f64| {
-            for x in [v.x, v.y, v.z] {
-                assert!(
-                    (x - row[column]).abs() <= tol,
-                    "step {step}, column {column}, {x} vs {}",
-                    row[column]
-                );
-                column += 1;
-            }
-        };
+        let mut compare = compare_row(&row, step, mode);
         for i in 0..4 {
             let node = mesh.node(i).unwrap();
             compare(node.position, 1e-8);

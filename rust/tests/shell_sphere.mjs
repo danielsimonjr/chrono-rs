@@ -62,12 +62,14 @@ function near(actual, expected) {
     actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-12, actual + " vs " + expected));
 }
 
-for (const [mode, count, columns, total] of [
-    ["sphere", 3, 29, 168], ["seam", 4, 42, 231], ["mixed", 6, 54, 232],
-]) {
+async function replay(mode, count, columns, total, unloaded, scalar) {
     const seam = mode === "seam", mixed = mode === "mixed";
     const system = await scene(mode);
     const { world, shell } = system;
+    if (scalar) {
+        world.setMeshContactMode("scalar");
+        if (mixed) shell.setScalarContacts(true);
+    }
     const csv = await readFile(new URL(`./shell-${mode}.csv`, import.meta.url), "utf8");
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
@@ -100,7 +102,8 @@ for (const [mode, count, columns, total] of [
             assert.equal(effectiveRadius, 0.1);
             assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12);
             const gap = normal.reduce((s, n, i) => s + n * (pointB[i] - pointA[i]), 0);
-            assert.ok(depth < 0 && Math.abs(gap - depth) < 1e-12);
+            // Bullet rounds the scalar witnesses independently to f32.
+            assert.ok(depth < 0 && Math.abs(gap - depth) < (scalar ? 5e-9 : 1e-12));
             const arm = pointB.map((v, i) => v - before.position[i]);
             hit.force.forEach((f, i) => {
                 const j = (i + 1) % 3, k = (i + 2) % 3;
@@ -108,6 +111,8 @@ for (const [mode, count, columns, total] of [
                 torque[i] += arm[j] * hit.force[k] - arm[k] * hit.force[j];
             });
         }
+        // The last geometric witnesses no longer transmit force.
+        unloaded.forEach((end, i) => assert.equal(forces[i].some(x => x !== 0), step < end));
         if (step === 0) {
             near(hits[0].normal, [0, 0, 1]);
             assert.equal(hits[0].depth, -sweepRadius);
@@ -128,10 +133,11 @@ for (const [mode, count, columns, total] of [
         near(sphere.velocity, before.velocity.map((v, i) => v + dt * force[i]));
         near(sphere.angularVelocity, before.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
         let column = 2;
-        function compare(vector, tolerance) {
+        function compare(vector, geometricTolerance) {
+            const tolerance = scalar ? 1e-11 : geometricTolerance;
             for (const value of vector) {
                 assert.ok(Math.abs(value - row[column]) <= tolerance,
-                    `step ${step}, field ${column}, ${value} vs ${row[column]}`);
+                    `${mode} scalar=${scalar} step ${step}, field ${column}, ${value} vs ${row[column]}`);
                 column++;
             }
         }
@@ -149,6 +155,12 @@ for (const [mode, count, columns, total] of [
         }
     }
     assert.equal(active, total);
+}
+
+for (const scalar of [false, true]) {
+    await replay("sphere", 3, 29, 168, [160], scalar);
+    await replay("seam", 4, 42, 231, [107, 108], scalar);
+    await replay("mixed", 6, 54, 232, [158, 57], scalar);
 }
 
 {

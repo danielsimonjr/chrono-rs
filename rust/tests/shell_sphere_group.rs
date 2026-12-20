@@ -1,7 +1,7 @@
 //! Two independent shell meshes coupled to one rigid sphere.
 use chrono_rs::{
     math::Vec3,
-    physics::{Body, Smc, SmcMaterial, SmcModel, System},
+    physics::{Body, MeshContactMode, Smc, SmcMaterial, SmcModel, System},
     shell::{Error, Mesh, SelfContact},
     shell_material::Material,
 };
@@ -69,8 +69,13 @@ fn momentum(mesh: &Mesh) -> Vec3 {
     })
 }
 
-fn replay(csv: &str, mixed: bool) {
+fn replay(csv: &str, mixed: bool, mode: MeshContactMode) {
     let (mut meshes, mut world, settings) = scene(if mixed { TIP } else { UPPER });
+    world.mesh_contact_mode = mode;
+    let scalar = mode == MeshContactMode::Scalar;
+    for mesh in &mut meshes {
+        mesh.set_scalar_contacts(scalar);
+    }
     let flags = [false; 2];
     assert_eq!(csv.lines().count(), 256);
     for (step, line) in csv.lines().enumerate() {
@@ -123,7 +128,8 @@ fn replay(csv: &str, mixed: bool) {
         assert!((ball.velocity - velocity - force * DT).norm() < 1e-12);
         assert!(((ball.angular_velocity - spin) * INERTIA - torque * DT).norm() < 1e-12);
         let mut column = 2;
-        let mut compare = |v: Vec3, tol: f64| {
+        let mut compare = |v: Vec3, geometric: f64| {
+            let tol = if scalar { 1e-11 } else { geometric };
             for x in [v.x, v.y, v.z] {
                 assert!(
                     (x - row[column]).abs() <= tol,
@@ -157,12 +163,34 @@ fn replay(csv: &str, mixed: bool) {
 
 #[test]
 fn opposing_shells_act_on_the_same_sphere_in_one_step() {
-    replay(include_str!("shell-sphere-group.csv"), false);
+    replay(
+        include_str!("shell-sphere-group.csv"),
+        false,
+        MeshContactMode::Auto,
+    );
 }
 
 #[test]
 fn splitting_the_tip_into_a_separate_mesh_preserves_the_mixed_trajectory() {
-    replay(include_str!("shell-mixed.csv"), true);
+    replay(include_str!("shell-mixed.csv"), true, MeshContactMode::Auto);
+}
+
+#[test]
+fn scalar_opposing_shells_match_chrono() {
+    replay(
+        include_str!("shell-sphere-group.csv"),
+        false,
+        MeshContactMode::Scalar,
+    );
+}
+
+#[test]
+fn scalar_split_tip_and_sphere_match_chrono() {
+    replay(
+        include_str!("shell-mixed.csv"),
+        true,
+        MeshContactMode::Scalar,
+    );
 }
 
 #[test]

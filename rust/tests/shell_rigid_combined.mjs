@@ -66,9 +66,10 @@ function near(actual, expected) {
 const csv = await readFile(new URL("./shell-rigid-combined.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, 256);
-for (const count of [1, 2]) {
+async function replay(count, scalar) {
     const group = await scene(count);
     const { shells, world } = group;
+    if (scalar) world.setMeshContactMode("scalar");
     const active = count - 1, shell = shells[active];
     const options = [settings, surface].slice(0, count), flags = Array(count).fill(false);
     for (const [step, row] of rows.entries()) {
@@ -110,7 +111,8 @@ for (const count of [1, 2]) {
         if (count === 2) near(momentum(shells[0]), [0, 0, 0]);
         near(momentum(shell), p.map((v, i) => v - dt * (forces[0][i] + forces[1][i])));
         let column = 2;
-        function compare(vector, tolerance) {
+        function compare(vector, geometric) {
+            const tolerance = scalar ? 1e-11 : geometric;
             for (const value of vector) {
                 assert.ok(Math.abs(value - row[column]) <= tolerance,
                     `step ${step}, column ${column}, ${value} vs ${row[column]}`);
@@ -134,6 +136,11 @@ for (const count of [1, 2]) {
         }
         assert.equal(column, 52);
     }
+}
+
+for (const count of [1, 2]) {
+    await replay(count, false);
+    await replay(count, true);
 }
 
 {

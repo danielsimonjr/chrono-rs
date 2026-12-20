@@ -60,9 +60,13 @@ function near(actual, expected) {
 
 // In the mixed fixture the tip belongs to the same mesh in C++. Splitting it
 // into a separate mesh must preserve its reaction against the base.
-for (const mixed of [false, true]) {
+async function replay(mixed, scalar) {
     const group = await scene(mixed ? tip : upper);
     const { world, shells } = group;
+    if (scalar) {
+        world.setMeshContactMode("scalar");
+        for (const shell of shells) shell.setScalarContacts(true);
+    }
     const file = mixed ? "./shell-mixed.csv" : "./shell-sphere-group.csv";
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n");
@@ -116,10 +120,11 @@ for (const mixed of [false, true]) {
         near(ball.velocity, body.velocity.map((v, i) => v + dt * (reactions[0][i] + reactions[1][i])));
         near(ball.angularVelocity, body.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
         let column = 2;
-        function compare(vector, tolerance) {
+        function compare(vector, geometricTolerance) {
+            const tolerance = scalar ? 1e-11 : geometricTolerance;
             for (const value of vector) {
                 assert.ok(Math.abs(value - row[column]) <= tolerance,
-                    `${file} step ${step}, column ${column}, ${value} vs ${row[column]}`);
+                    `${file} scalar=${scalar}, step ${step}, column ${column}, ${value} vs ${row[column]}`);
                 column++;
             }
         }
@@ -141,6 +146,10 @@ for (const mixed of [false, true]) {
         else compare(reactions[1], 1.5e-5);
     }
     assert.equal(total, mixed ? 232 : 512);
+}
+for (const mixed of [false, true]) {
+    await replay(mixed, false);
+    await replay(mixed, true);
 }
 
 for (const blockTip of [true, false]) {
