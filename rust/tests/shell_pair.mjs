@@ -13,17 +13,22 @@ const settings = {
     smc: { model: "hooke", useMaterialProperties: false },
     coefficients: { kn: 128, kt: 4096, gn: 2, gt: 1 },
 };
+const upperMaterial = {
+    sweepRadius: radiusB, friction: 0.125, restitution: 0.25,
+    coefficients: { kn: 256, kt: 2048, gn: 6, gt: 3 },
+};
 
 function panel(mesh, positions) {
     return mesh.addTriangle(positions.map(p => mesh.addNode(p)),
         { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
 }
 
-async function pair() {
+async function pair(reverse = false) {
     const shells = await createShellPair(module);
-    assert.equal(panel(shells.a, lower), 0);
-    assert.equal(panel(shells.b, upper), 0);
-    for (let i = 0; i < 3; i++) shells.b.setVelocity(i, [0.25, 0, -0.125]);
+    const [base, top] = reverse ? [shells.b, shells.a] : [shells.a, shells.b];
+    assert.equal(panel(base, lower), 0);
+    assert.equal(panel(top, upper), 0);
+    for (let i = 0; i < 3; i++) top.setVelocity(i, [0.25, 0, -0.125]);
     return shells;
 }
 
@@ -64,8 +69,37 @@ function momentum(nodes) {
 }
 
 {
+    const shells = await pair(), reversed = await pair(true);
+    // Only A selects the force law, even after swapping the two surfaces.
+    const { smc, ...lowerMaterial } = settings;
+    const swapped = { ...upperMaterial, smc };
+    const hits = shells.contacts(dt, settings, upperMaterial);
+    const back = reversed.contacts(dt, swapped, lowerMaterial);
+    assert.equal(hits.length, 3);
+    assert.equal(back.length, 3);
+    // Mean coefficients and a reduced mass of 1/2 give a 6.25 N normal
+    // force and a 1 N trial. The smaller friction caps the latter.
+    const normal = 192 * (radiusA + radiusB - gap) + 4 * 0.5 * 0.125;
+    const trial = (3072 * dt + 2 * 0.5) * 0.25;
+    for (const hit of hits) {
+        assert.deepEqual(hit.force, [-Math.min(trial, 0.125 * normal), 0, normal]);
+        const other = back.find(h => h.pointA.every((v, i) => v === hit.pointB[i]));
+        assert.ok(other);
+        assert.deepEqual(other.pointB, hit.pointA);
+        assert.ok(hit.force.every((v, i) => other.force[i] === -v));
+    }
+    assert.equal(shells.step(dt, settings, upperMaterial), 3);
+    assert.equal(reversed.step(dt, swapped, lowerMaterial), 3);
+    assert.deepEqual(state(shells.a), state(reversed.b));
+    assert.deepEqual(state(shells.b), state(reversed.a));
+}
+
+for (const [file, other] of [
+    ["shell-contact-pair.csv", radiusB],
+    ["shell-contact-materials.csv", upperMaterial],
+]) {
     const shells = await pair();
-    const csv = await readFile(new URL("./shell-contact-pair.csv", import.meta.url), "utf8");
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
     const meshes = [shells.a, shells.b];
@@ -74,9 +108,9 @@ function momentum(nodes) {
         assert.equal(expected.length, 38);
         assert.equal(expected[0], step);
         const before = meshes.map(mesh => momentum(state(mesh).nodes));
-        const hits = shells.contacts(dt, settings, radiusB);
+        const hits = shells.contacts(dt, settings, other);
         assert.equal(hits.length, expected[1]);
-        assert.equal(shells.step(dt, settings, radiusB), hits.length);
+        assert.equal(shells.step(dt, settings, other), hits.length);
         let column = 2;
         for (const [side, mesh] of meshes.entries()) {
             const { time, nodes } = state(mesh);
@@ -89,7 +123,7 @@ function momentum(nodes) {
                 for (const [v, tolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
                     for (const value of v) {
                         assert.ok(Math.abs(value - expected[column]) <= tolerance,
-                            `step ${step}, field ${column}, ${value} vs ${expected[column]}`);
+                            `${file} step ${step}, field ${column}, ${value} vs ${expected[column]}`);
                         column++;
                     }
                 }
@@ -101,16 +135,21 @@ function momentum(nodes) {
 {
     const shells = await pair();
     const { a, b } = shells;
-    function rejects(options, radius) {
+    function rejects(options, other) {
         const before = [state(a), state(b)];
-        assert.throws(() => shells.contacts(dt, options, radius), RangeError);
-        assert.throws(() => shells.step(dt, options, radius), RangeError);
+        assert.throws(() => shells.contacts(dt, options, other), RangeError);
+        assert.throws(() => shells.step(dt, options, other), RangeError);
         assert.deepEqual([state(a), state(b)], before);
     }
     for (const bad of [0, -radiusB, NaN, Infinity, "0.1"]) {
         rejects(settings, bad);
         rejects({ ...settings, sweepRadius: bad }, radiusB);
     }
+    for (const invalid of [
+        { smc: settings.smc }, { smc: { model: "hertz" } }, { sweepRadius: 0 },
+        { friction: -1 }, { restitution: 2 }, { coefficients: { gn: NaN } },
+        { elasticity: { young: -1 } }, { unknown: 1 },
+    ]) rejects(settings, { ...upperMaterial, ...invalid });
     a.step(dt);
     assert.equal(b.time, 0);
     rejects(settings, radiusB);

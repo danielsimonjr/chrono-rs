@@ -2720,6 +2720,31 @@ are local to A and B, and the reported force acts on B. Pair queries
 and steps require equal simulation times and exclude contacts within
 either mesh. A rejected step leaves both shells unchanged.
 
+To give each shell its own material, pass a second options object
+instead of the numeric radius. Only A specifies the system-wide
+`smc` settings. B supplies its own radius and uses the usual defaults
+for omitted surface properties.
+
+```js
+const lower = {
+    sweepRadius: 1 / 64, friction: 0.5,
+    smc: { model: "hooke", useMaterialProperties: false },
+    coefficients: { kn: 128, kt: 4096, gn: 2, gt: 1 },
+};
+const upper = {
+    sweepRadius: 3 / 64, friction: 0.125, restitution: 0.25,
+    coefficients: { kn: 256, kt: 2048, gn: 6, gt: 3 },
+};
+const contacts = pair.contacts(1 / 1024, lower, upper);
+pair.step(1 / 1024, lower, upper);
+```
+
+Rust exposes `a.contacts_with_materials(&b, dt, lower, upper)` and
+`a.step_with_materials(&mut b, dt, lower, upper)`. Pass two `SelfContact`
+values with identical `smc` settings. With direct coefficients, Chrono
+averages each stiffness and damping coefficient and uses the lower
+friction coefficient.
+
 ### Flexible boundaries
 
 `await createFlexibleSystem(source, options)` combines the shell and fluid APIs in one instance, with the same options as `createFluid`. After adding nodes and triangles, call `attachMarker(triangleId, [a,b,c])` to place a fluid boundary marker on the shell midsurface. Barycentric weights are nonnegative and sum to one. Place shared-edge markers only once. Each `step(dt)` advances both systems or rolls both back. Read the latest world forces in newtons with `markerForce(markerId)` and `fluidLoad(nodeId)`. The same weights interpolate motion and distribute reactions. This explicit model assumes zero thickness for marker placement. The rigid and flexible coupling factories operate independently.

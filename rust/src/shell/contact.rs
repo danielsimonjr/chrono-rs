@@ -6,7 +6,7 @@ use crate::{
     physics::{smc, HertzMaterial, Material, Smc, SmcMaterial},
 };
 
-/// Uniform contact properties for both sides of the shell. Set a positive
+/// Contact properties of one shell surface. Set a positive
 /// sweep radius in metres before stepping. The default law is Hertz.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SelfContact {
@@ -113,13 +113,33 @@ impl Mesh {
         settings: SelfContact,
         other_radius: f64,
     ) -> Result<Vec<ShellContact>, Error> {
+        self.contacts_with_materials(
+            other,
+            dt,
+            settings,
+            SelfContact {
+                sweep_radius: other_radius,
+                ..settings
+            },
+        )
+    }
+
+    /// Query two synchronized shells with independent surface properties.
+    /// Both surfaces must specify the same system-wide SMC force law.
+    pub fn contacts_with_materials(
+        &self,
+        other: &Self,
+        dt: f64,
+        settings: SelfContact,
+        second: SelfContact,
+    ) -> Result<Vec<ShellContact>, Error> {
         if self.time != other.time {
             return Err(Error::InvalidStep);
         }
-        if other_radius <= 0. || !(settings.sweep_radius + other_radius).is_finite() {
+        if settings.smc != second.smc {
             return Err(Error::InvalidMaterial);
         }
-        self.evaluate_contacts(Some((other, other_radius)), dt, settings)
+        self.evaluate_contacts(Some((other, second)), dt, settings)
     }
 
     /// Apply cross-mesh forces and advance both shells atomically. This
@@ -131,7 +151,27 @@ impl Mesh {
         settings: SelfContact,
         other_radius: f64,
     ) -> Result<usize, Error> {
-        let hits = self.contacts_with(other, dt, settings, other_radius)?;
+        self.step_with_materials(
+            other,
+            dt,
+            settings,
+            SelfContact {
+                sweep_radius: other_radius,
+                ..settings
+            },
+        )
+    }
+
+    /// Advance both shells atomically with the same material composition
+    /// as [Self::contacts_with_materials]. Excludes self-contact.
+    pub fn step_with_materials(
+        &mut self,
+        other: &mut Self,
+        dt: f64,
+        settings: SelfContact,
+        second: SelfContact,
+    ) -> Result<usize, Error> {
+        let hits = self.contacts_with_materials(other, dt, settings, second)?;
         let mut loads = Vec::with_capacity(hits.len());
         loads.extend(hits.iter().map(|c| (c.faces[0], c.point_a, -c.force)));
         let time = self.prepare_step(dt, &[], &loads)?;
@@ -153,7 +193,7 @@ impl Mesh {
 
     fn evaluate_contacts(
         &self,
-        pair: Option<(&Self, f64)>,
+        pair: Option<(&Self, SelfContact)>,
         dt: f64,
         settings: SelfContact,
     ) -> Result<Vec<ShellContact>, Error> {
@@ -162,6 +202,8 @@ impl Mesh {
             return Err(Error::InvalidStep);
         }
         let other = pair.map_or(self, |(mesh, _)| mesh);
+        let second_surface = pair.map(|(_, second)| second.surface()).transpose()?;
+        let partner = second_surface.as_ref().unwrap_or(&surface);
         for mesh in [self, other] {
             if mesh.nodes.len() > CollisionMesh::MAX_ELEMENTS
                 || mesh.triangles.len() > CollisionMesh::MAX_ELEMENTS
@@ -177,9 +219,11 @@ impl Mesh {
         }
         let mesh = self.collision_surface()?;
         let hits = match pair {
-            Some((second, radius)) => {
-                mesh.indexed_contacts(&second.collision_surface()?, settings.sweep_radius, radius)
-            }
+            Some((second, material)) => mesh.indexed_contacts(
+                &second.collision_surface()?,
+                settings.sweep_radius,
+                material.sweep_radius,
+            ),
             None => mesh.self_contacts(settings.sweep_radius),
         }
         .ok_or(Error::ContactLimit)?;
@@ -187,7 +231,7 @@ impl Mesh {
         for ([a, b], hit) in hits {
             let va = self.contact_velocity(a, hit.point_a)?;
             let vb = other.contact_velocity(b, hit.point_b)?;
-            let force = smc::surface_force(settings.smc, &surface, &surface, hit, vb - va, dt)
+            let force = smc::surface_force(settings.smc, &surface, partner, hit, vb - va, dt)
                 .ok_or(Error::NonFinite)?;
             contacts.push(ShellContact {
                 faces: [a, b],

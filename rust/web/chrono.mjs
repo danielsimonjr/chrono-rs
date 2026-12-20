@@ -2276,19 +2276,27 @@ export async function createShell(source, gravity = [0, 0, 0]) {
     return shellApi(await instantiate(source), gravity);
 }
 
-function evaluateShellContacts(operation, dt, options) {
-    check(typeof operation === "function" && Number.isFinite(dt) && dt > 0);
+function shellSurface(options, second = false) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const { sweepRadius, friction = 0.6, restitution = 0.4, smc = {}, coefficients = {},
         elasticity = {}, ...unknown } = options;
     check(Object.keys(unknown).length === 0 && smc !== null);
+    if (second) check(!("smc" in options));
     check([sweepRadius, friction, restitution].every(Number.isFinite) &&
         sweepRadius > 0 && friction >= 0 && restitution >= 0 && restitution <= 1);
     check(Object.prototype.toString.call(elasticity) === "[object Object]");
     const { young = 2e5, poisson = 0.3, ...extra } = elasticity;
     check(Object.keys(extra).length === 0 && Number.isFinite(young) && Number.isFinite(poisson));
-    const count = operation(dt, sweepRadius, friction, restitution,
-        ...smcParameters(smc), ...smcCoefficients(coefficients), young, poisson);
+    return {
+        surface: [sweepRadius, friction, restitution, ...smcCoefficients(coefficients), young, poisson],
+        law: second ? null : smcParameters(smc),
+    };
+}
+
+function evaluateShellContacts(operation, dt, options) {
+    check(typeof operation === "function" && Number.isFinite(dt) && dt > 0);
+    const { surface: [radius, friction, restitution, ...properties], law } = shellSurface(options);
+    const count = operation(dt, radius, friction, restitution, ...law, ...properties);
     check(count >= 0);
     return count;
 }
@@ -2321,19 +2329,28 @@ export async function createShellPair(source, gravityA = [0, 0, 0], gravityB = [
             finally { wasm.shell_swap(); }
         };
     }
-    const evaluate = (report, dt, options, otherRadius) => {
-        check(Number.isFinite(otherRadius) && otherRadius > 0);
-        const operation = wasm.shell_evaluate_contacts.bind(null, true, otherRadius, report);
-        return evaluateShellContacts(operation, dt, options);
+    const evaluate = (report, dt, options, other) => {
+        if (typeof other === "number") {
+            check(Number.isFinite(other) && other > 0);
+            const operation = wasm.shell_evaluate_contacts.bind(null, true, other, report);
+            return evaluateShellContacts(operation, dt, options);
+        }
+        check(typeof wasm.shell_pair_materials === "function" && Number.isFinite(dt) && dt > 0);
+        const { surface, law } = shellSurface(options);
+        const partner = shellSurface(other, true);
+        writeVectors(wasm, wasm.mesh_values, surface, partner.surface);
+        const count = wasm.shell_pair_materials(report, dt, ...law);
+        check(count >= 0);
+        return count;
     };
     return {
         a: shellApi(wasm, gravityA),
         b: shellApi(second, gravityB),
-        contacts(dt, options, otherRadius) {
-            return shellContactRecords(wasm, evaluate(true, dt, options, otherRadius));
+        contacts(dt, options, other) {
+            return shellContactRecords(wasm, evaluate(true, dt, options, other));
         },
-        step(dt, options, otherRadius) {
-            return evaluate(false, dt, options, otherRadius);
+        step(dt, options, other) {
+            return evaluate(false, dt, options, other);
         },
     };
 }
