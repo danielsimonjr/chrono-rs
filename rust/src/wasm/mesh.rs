@@ -520,6 +520,39 @@ fn write_triangle_contacts(hits: Vec<TriangleContact>) -> i32 {
     })
 }
 
+/// Read (point A, point B, force on B) triples of xyz vectors. Write
+/// the total world force and torque for each side, first then second.
+#[no_mangle]
+pub extern "C" fn mesh_triangle_reactions(count: usize, x: f64, y: f64, z: f64) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if count > MAX_PROJECTED_CONTACTS || data.len() != 9 * count {
+            return -1;
+        }
+        let records = data
+            .as_chunks::<9>()
+            .0
+            .iter()
+            .map(|&[ax, ay, az, bx, by, bz, fx, fy, fz]| {
+                (
+                    Vec3::new(ax, ay, az),
+                    Vec3::new(bx, by, bz),
+                    Vec3::new(fx, fy, fz),
+                )
+            });
+        let Ok(loads) = crate::fea::sum_triangle_reactions(records, Vec3::new(x, y, z)) else {
+            return -1;
+        };
+        data.clear();
+        if data.try_reserve_exact(12).is_err() {
+            return -1;
+        }
+        for (force, torque) in loads {
+            data.extend([force.x, force.y, force.z, torque.x, torque.y, torque.z]);
+        }
+        data.len() as i32
+    })
+}
+
 enum ContactKind {
     Plane,
     Surface,

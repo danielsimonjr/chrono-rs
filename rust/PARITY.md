@@ -2887,6 +2887,24 @@ This checks two skins with prescribed motion. Ordering with unrelated
 rigid colliders in the same world and implicit coupled dynamics remain
 unverified.
 
+### Deforming triangle on a fixed rigid mesh
+
+Run `bash src/tests/rust/fea-bullet-rigid.sh BUILD OUT` to reproduce
+`rust/tests/fea-bullet-rigid.csv` as `OUT/cpp.csv`. Chrono registers
+a fixed ChBody with one connected triangle before the three-bar
+ChContactSurfaceMesh. Rust represents the stationary triangle with
+three fixed nodes and queries the support first. The sweep radii are
+3/32 m on the floor and 1/32 m on the deformable triangle.
+
+For friction 0 and 0.5 the solver reports three contacts on steps
+2–33, loaded through step 32. The native and Wasm replays check 128
+steps and 192 contacts, including node motion, ordered witnesses and
+individual reactions. The last six columns give the fixed body's
+world force and torque about the world origin from GetContactForce
+and GetContactTorque. Each torque contribution uses the floor witness.
+This case covers a fixed support at identity pose. It does not verify
+a freely moving rigid body coupled to the projected XYZ solver.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

@@ -6,10 +6,12 @@ use crate::math::Vec3;
 
 mod edge;
 mod projection;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use projection::sum_triangle_reactions;
 pub use projection::{
-    BulletHistory, ContactSettings, EdgeContact, EdgePair, FaceContact, MixedContacts, NodeFace,
-    NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact, SweptMixedContacts,
-    TriangleContact, TriangleImpact,
+    triangle_reactions, BulletHistory, ContactSettings, EdgeContact, EdgePair, FaceContact,
+    MixedContacts, NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact,
+    SweptMixedContacts, TriangleContact, TriangleImpact,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

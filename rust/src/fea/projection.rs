@@ -1,6 +1,8 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
 mod bullet;
-pub use bullet::{BulletHistory, TriangleContact, TriangleImpact};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use bullet::sum_triangle_reactions;
+pub use bullet::{triangle_reactions, BulletHistory, TriangleContact, TriangleImpact};
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
 mod selection;

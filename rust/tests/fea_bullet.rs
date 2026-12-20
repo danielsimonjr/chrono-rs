@@ -1,7 +1,10 @@
 //! Projected contacts between triangular bar meshes, compared with Bullet
-//! and ChSolverLumpedPSOR via src/tests/rust/fea-bullet.sh.
+//! and ChSolverLumpedPSOR via src/tests/rust/fea-bullet{,-rigid}.sh.
 use chrono_rs::{
-    fea::{Error, ExplicitMethod, Mesh, Projection, TriangleContact, TriangleImpact},
+    fea::{
+        triangle_reactions, Error, ExplicitMethod, Mesh, Projection, TriangleContact,
+        TriangleImpact,
+    },
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -11,11 +14,15 @@ const RADII: [f64; 2] = [1. / 16.; 2];
 const ENVELOPES: [f64; 2] = [1. / 256., 1. / 128.];
 
 fn bars<const N: usize>(points: [Vec3; N], up: [bool; N]) -> Mesh {
+    supported_nodes(points, up, N)
+}
+
+fn supported_nodes<const N: usize>(points: [Vec3; N], up: [bool; N], free: usize) -> Mesh {
     let mut mesh = Mesh::new(Vec3::ZERO);
-    for point in points {
-        mesh.add_node(point, false).unwrap();
-    }
     for (i, point) in points.into_iter().enumerate() {
+        mesh.add_node(point, i >= free).unwrap();
+    }
+    for (i, point) in points.into_iter().take(free).enumerate() {
         let anchor = point + if up[i] { Vec3::Z } else { -Vec3::Z };
         let fixed = mesh.add_node(anchor, true).unwrap();
         mesh.add_bar(i, fixed, 0.25, 16., 400., 1. / 64.).unwrap();
@@ -48,6 +55,7 @@ enum Scene {
     Envelope,
     Rebound,
     Manifold,
+    Rigid,
     Seam,
     Patches,
 }
@@ -74,7 +82,7 @@ impl Scene {
             Self::Crossing => &[[0, 0]],
             Self::Manifold if mu == 0. && matches!(step, 14 | 24) => &[[0, 0]],
             Self::Manifold if mu == 0. && step == 25 => &[[0, 0]; 2],
-            Self::Manifold => &[[0, 0]; 3],
+            Self::Manifold | Self::Rigid => &[[0, 0]; 3],
             Self::Seam if mu == 0. && matches!(step, 19 | 27) => &[[0, 1]; 2],
             Self::Seam => &[[0, 0], [0, 1], [0, 1]],
             Self::Patches if mu == 0. && step == 29 => &[[1, 1], [0, 1], [0, 1]],
@@ -145,17 +153,33 @@ fn zero_envelope_impacts_match_chrono_bounces() {
     );
 }
 
-#[test]
-fn three_vertex_manifold_matches_chrono_in_report_order() {
-    let points = [
+fn nested_triangles() -> [Vec3; 6] {
+    [
         Vec3::new(0., 0., 0.125),
         Vec3::new(0.25, 0., 0.125),
         Vec3::new(0., 0.25, 0.125),
         Vec3::new(-1., -1., 0.),
         Vec3::new(2., -1., 0.),
         Vec3::new(-1., 2., 0.),
-    ];
-    replay(include_str!("fea-manifold.csv"), points, Scene::Manifold);
+    ]
+}
+
+#[test]
+fn three_vertex_manifold_matches_chrono_in_report_order() {
+    replay(
+        include_str!("fea-manifold.csv"),
+        nested_triangles(),
+        Scene::Manifold,
+    );
+}
+
+#[test]
+fn fixed_lower_nodes_match_chrono_rigid_triangle_support() {
+    replay(
+        include_str!("fea-bullet-rigid.csv"),
+        nested_triangles(),
+        Scene::Rigid,
+    );
 }
 
 #[test]
@@ -212,7 +236,9 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
     } else {
         [0.; 2]
     };
-    let count = 3 + 6 * N;
+    let rigid = matches!(scene, Scene::Rigid);
+    let free_nodes = if rigid { 3 } else { N };
+    let count = 3 + 6 * free_nodes;
     let fields = match scene {
         Scene::Patches => 15,
         Scene::Seam => 14,
@@ -220,7 +246,7 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
     };
     let mut rows = csv.lines();
     for mu in [0., 0.5] {
-        let mut mesh = bars(points, on_upper);
+        let mut mesh = supported_nodes(points, on_upper, free_nodes);
         for &id in driven {
             mesh.set_load(id, Vec3::new(1., 0., -8.)).unwrap();
         }
@@ -249,9 +275,10 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
                     compare(column + i, x, tolerance);
                 }
             };
-            // The upper face is Bullet A. The CSV records the normal and
-            // force on that face, while the solver reports them on B.
-            let hits = if scene.uses_envelopes() {
+            // Bullet registers the fixed rigid body before the FEA surface.
+            let hits = if rigid {
+                mesh.bullet_surface_contacts(lower, upper, [radii[1], radii[0]], mu)
+            } else if scene.uses_envelopes() {
                 mesh.bullet_surface_contacts_with_envelopes(upper, lower, radii, envelopes, mu)
             } else {
                 mesh.bullet_surface_contacts(upper, lower, radii, mu)
@@ -267,13 +294,14 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
                     hits
                 );
             }
+            let end = count + 1 + hits.len() * fields;
             if scene.single_contact() {
                 assert_eq!(row.len(), 53);
                 if hits.is_empty() {
                     assert_eq!(row[40..], [0.; 13]);
                 }
             } else {
-                assert_eq!(row.len(), count + 1 + hits.len() * fields);
+                assert_eq!(row.len(), end + if rigid { 6 } else { 0 });
             }
             let mut free = mesh.clone();
             free.step(DT).unwrap();
@@ -293,6 +321,12 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             .unwrap();
             assert_eq!(forces.len(), hits.len());
             assert_eq!(mesh.time(), row[2]);
+            if rigid {
+                let [floor, upper] = triangle_reactions(&hits, &forces, Vec3::ZERO).unwrap();
+                vector(end, floor.0, 2e-12);
+                vector(end + 3, floor.1, 2e-12);
+                assert_eq!(floor.0, -upper.0);
+            }
             let loaded = match scene {
                 Scene::Bounce => !hits.is_empty(),
                 Scene::Rebound => {
@@ -306,8 +340,15 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             for (i, (hit, force)) in hits.iter().zip(forces).enumerate() {
                 let mut start = count + 1 + fields * i;
                 let [a, b] = face_order[i];
+                // The CSV always reports the force and normal on the upper
+                // face. The solver reports them on the second surface.
+                let (top, bottom, force, normal) = if rigid {
+                    (hit.second, hit.first, force, hit.normal)
+                } else {
+                    (hit.first, hit.second, -force, -hit.normal)
+                };
                 assert_eq!(
-                    (hit.first, hit.second, hit.friction),
+                    (top, bottom, hit.friction),
                     (upper[a], lower[b], mu),
                     "friction {mu}, step {index}, contact {i}"
                 );
@@ -327,10 +368,13 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
                 }
                 // A small penetration can round to coincident witnesses
                 // when Bullet refreshes the manifold in single precision.
-                let rounded = matches!(scene, Scene::Manifold)
-                    && mu == 0.5
-                    && i == 2
-                    && matches!(index, 16 | 18 | 20 | 22 | 25);
+                let rounded = match scene {
+                    Scene::Rigid => index >= 16,
+                    Scene::Manifold => {
+                        mu == 0.5 && i == 2 && matches!(index, 16 | 18 | 20 | 22 | 25)
+                    }
+                    _ => false,
+                };
                 assert_eq!(hit.distance == 0., rounded);
                 let separated = match scene {
                     Scene::Rebound => true,
@@ -339,11 +383,19 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
                 };
                 assert_eq!(hit.distance > 0., separated);
                 assert_eq!(force != Vec3::ZERO, loaded);
-                vector(start, -force, 2e-12);
+                vector(start, force, 2e-12);
                 compare(start + 3, hit.distance, 1e-13);
-                vector(start + 4, -hit.normal, 1e-13);
-                vector(start + 7, hit.point_b, 1e-13);
-                vector(start + 10, hit.point_a, 1e-13);
+                vector(start + 4, normal, 1e-13);
+                vector(
+                    start + 7,
+                    if rigid { hit.point_a } else { hit.point_b },
+                    1e-13,
+                );
+                vector(
+                    start + 10,
+                    if rigid { hit.point_b } else { hit.point_a },
+                    1e-13,
+                );
                 reaction += force;
                 assert_eq!(refreshed_gap(hit, envelopes), hit.distance);
             }
@@ -351,13 +403,19 @@ fn replay<const N: usize>(csv: &str, points: [Vec3; N], scene: Scene) {
             let mut impulses = [Vec3::ZERO; 2];
             for (id, top) in on_upper.iter().copied().enumerate() {
                 let node = mesh.node(id).unwrap();
+                if id >= free_nodes {
+                    assert_eq!((node.position, node.velocity), (points[id], Vec3::ZERO));
+                    continue;
+                }
                 vector(3 + 6 * id, node.position, 1e-13);
                 vector(6 + 6 * id, node.velocity, 1e-13);
                 impulses[usize::from(top)] +=
                     (node.velocity - free.node(id).unwrap().velocity) * node.mass;
             }
-            assert!((impulses[0] - reaction * DT).norm() < 1e-13);
-            assert!((impulses[1] + reaction * DT).norm() < 1e-13);
+            if !rigid {
+                assert!((impulses[0] + reaction * DT).norm() < 1e-13);
+            }
+            assert!((impulses[1] - reaction * DT).norm() < 1e-13);
         }
     }
     assert!(rows.next().is_none());

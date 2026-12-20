@@ -23,6 +23,49 @@ pub struct TriangleContact {
     pub friction: f64,
 }
 
+/// Sum world forces (N) and torques (N·m) about a common world origin
+/// in first, second surface order. Supply one reaction on the second
+/// triangle per contact, omitting any link forces from the projected step.
+/// Each side uses its own swept witness. The torques need not cancel
+/// when tangential forces act at separated points.
+pub fn triangle_reactions(
+    contacts: &[TriangleContact],
+    forces: &[Vec3],
+    origin: Vec3,
+) -> Result<[(Vec3, Vec3); 2], Error> {
+    if contacts.len() != forces.len() {
+        return Err(Error::InvalidProjection);
+    }
+    let records = contacts
+        .iter()
+        .zip(forces)
+        .map(|(hit, &force)| (hit.point_a, hit.point_b, force));
+    sum_triangle_reactions(records, origin)
+}
+
+pub(crate) fn sum_triangle_reactions(
+    records: impl Iterator<Item = (Vec3, Vec3, Vec3)>,
+    origin: Vec3,
+) -> Result<[(Vec3, Vec3); 2], Error> {
+    if !origin.is_finite() {
+        return Err(Error::NonFinite);
+    }
+    let mut totals = [(Vec3::ZERO, Vec3::ZERO); 2];
+    for (point_a, point_b, force) in records {
+        if !force.is_finite() || !point_a.is_finite() || !point_b.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        totals[0].0 -= force;
+        totals[0].1 += (point_a - origin).cross(-force);
+        totals[1].0 += force;
+        totals[1].1 += (point_b - origin).cross(force);
+    }
+    if totals.iter().any(|(f, t)| !f.is_finite() || !t.is_finite()) {
+        return Err(Error::NonFinite);
+    }
+    Ok(totals)
+}
+
 /// A swept triangle contact with Newton restitution.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TriangleImpact {
@@ -323,5 +366,42 @@ impl Mesh {
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
         self.project(dt, method, links, contacts, NO_EDGES, settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tangential_reactions_use_separate_application_points() {
+        let contact = TriangleContact {
+            first: [0, 1, 2],
+            second: [3, 4, 5],
+            point_a: Vec3::Z,
+            point_b: Vec3::Z * 2.,
+            normal: Vec3::Z,
+            distance: 1.,
+            friction: 1.,
+        };
+        let force = Vec3::X + Vec3::Z;
+        let about = |origin| triangle_reactions(&[contact], &[force], origin).unwrap();
+        assert_eq!(
+            about(Vec3::ZERO),
+            [(-force, -Vec3::Y), (force, Vec3::Y * 2.)]
+        );
+        assert_eq!(about(Vec3::Z), [(-force, Vec3::ZERO), (force, Vec3::Y)]);
+        assert_eq!(
+            triangle_reactions(&[contact], &[], Vec3::ZERO),
+            Err(Error::InvalidProjection)
+        );
+        assert_eq!(
+            triangle_reactions(&[], &[], Vec3::X * f64::NAN),
+            Err(Error::NonFinite)
+        );
+        assert_eq!(
+            triangle_reactions(&[contact], &[Vec3::X * f64::MAX], Vec3::ZERO),
+            Err(Error::NonFinite)
+        );
     }
 }
