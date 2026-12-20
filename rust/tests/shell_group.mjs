@@ -21,8 +21,8 @@ const moving = {
     coefficients: { kn: 256, kt: 2048, gn: 6, gt: 3 },
 };
 
-function addPanel(mesh, panel) {
-    const ids = panels[panel].map(p => mesh.addNode(p));
+function addPanel(mesh, panel, lift = 0) {
+    const ids = panels[panel].map(([x, y, z]) => mesh.addNode([x, y, z + lift]));
     mesh.addTriangle(ids, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
     if (panel === 2) for (const id of ids) mesh.setVelocity(id, [0.25, 0, -0.125]);
 }
@@ -122,6 +122,44 @@ async function replay(file, filtered) {
 }
 await replay("./shell-group.csv", false);
 await replay("./shell-filtered.csv", true);
+
+{
+    // A lift below one float32 ulp disappears only when both shells opt in.
+    const lift = 2 ** -31;
+    const group = await createShellGroup(module, 3);
+    const [base, left, right] = group.shells;
+    addPanel(base, 0);
+    addPanel(left, 1, lift);
+    addPanel(right, 2, lift);
+    const options = [{ ...material, smc }, material, moving];
+    const flags = [false, false, false];
+    const contacts = () => group.contacts(dt, options, flags);
+    const depths = () => contacts().map(hit => hit.depth);
+    const precise = lift - d;
+    assert.deepEqual(depths(), [precise, precise]);
+    left.setScalarContacts(true);
+    assert.deepEqual(depths(), [precise, precise]);
+    base.setScalarContacts(true);
+    assert.deepEqual(depths(), [-d, precise]);
+    for (const bad of [undefined, null, 0, 1, "true", {}, [false]]) {
+        assert.throws(() => left.setScalarContacts(bad), RangeError);
+        assert.deepEqual(depths(), [-d, precise]);
+    }
+    right.setScalarContacts(true);
+    assert.deepEqual(depths(), [-d, -d]);
+    left.setScalarContacts(false);
+    assert.deepEqual(depths(), [precise, -d]);
+    left.setScalarContacts(true);
+    base.setCollisionFilter(1);
+    right.setCollisionFilter(3, 0xfffd);
+    const hits = contacts();
+    assert.equal(hits.length, 1);
+    assert.deepEqual(hits[0].meshes, [0, 1]);
+    assert.equal(hits[0].pointB[2], 0);
+    assert.equal(hits[0].force[2], 4);
+    assert.equal(group.step(dt, options, flags), 1);
+    assert.ok(Math.abs(momentum(state(left).nodes)[2] - 4 * dt) < 1e-12);
+}
 
 {
     const group = await createShellGroup(module, 2);

@@ -100,15 +100,31 @@ function momentum(nodes) {
     assert.deepEqual(state(shells.b), state(reversed.a));
 }
 
-for (const [file, other] of [
-    ["shell-contact-pair.csv", radiusB],
-    ["shell-contact-materials.csv", upperMaterial],
-]) {
+// One enabled shell still uses geometric pair contacts. Take a step first
+// so the witnesses are no longer exactly representable in single precision.
+for (const side of ["a", "b"]) {
+    const mixed = await pair(), geometric = await pair();
+    mixed[side].setScalarContacts(true);
+    for (let i = 0; i < 2; i++) {
+        assert.equal(mixed.step(dt, settings, radiusB), geometric.step(dt, settings, radiusB));
+        assert.deepEqual(mixed.contacts(dt, settings, radiusB), geometric.contacts(dt, settings, radiusB));
+        assert.deepEqual(state(mixed.a), state(geometric.a));
+        assert.deepEqual(state(mixed.b), state(geometric.b));
+    }
+}
+
+async function replay(file, other, scalar) {
     const shells = await pair();
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
     const meshes = [shells.a, shells.b];
+    if (scalar) {
+        for (const mesh of meshes) {
+            mesh.setScalarContacts(true);
+            assert.throws(() => mesh.setScalarContacts(0), RangeError);
+        }
+    }
     for (const [step, row] of rows.entries()) {
         const expected = row.split(",").map(Number);
         assert.equal(expected.length, 38);
@@ -119,7 +135,7 @@ for (const [file, other] of [
         for (const { pointA, pointB, normal, depth, effectiveRadius } of hits) {
             const projected = normal.reduce((sum, n, i) => sum + n * (pointB[i] - pointA[i]), 0);
             assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12, `step ${step}`);
-            assert.ok(depth < 0 && Math.abs(projected - depth) < 1e-12, `step ${step}`);
+            assert.ok(depth < 0 && Math.abs(projected - depth) < (scalar ? 3e-9 : 1e-12), `step ${step}`);
             assert.equal(effectiveRadius, 0.1);
         }
         assert.equal(shells.step(dt, settings, other), hits.length);
@@ -132,7 +148,8 @@ for (const [file, other] of [
                 assert.ok(Math.abs(p - before[side][j] - (side ? impulse : -impulse)) < 1e-12);
             });
             for (const { position, velocity } of nodes) {
-                for (const [v, tolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
+                for (const [v, geometricTolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
+                    const tolerance = scalar ? 1e-13 : geometricTolerance;
                     for (const value of v) {
                         assert.ok(Math.abs(value - expected[column]) <= tolerance,
                             `${file} step ${step}, field ${column}, ${value} vs ${expected[column]}`);
@@ -142,6 +159,14 @@ for (const [file, other] of [
             }
         }
     }
+}
+
+for (const [file, other] of [
+    ["shell-contact-pair.csv", radiusB],
+    ["shell-contact-materials.csv", upperMaterial],
+]) {
+    await replay(file, other, false);
+    await replay(file, other, true);
 }
 
 {

@@ -145,8 +145,12 @@ fn distinct_materials_mix_symmetrically_and_limit_sliding() {
     same(&b, &other_b);
 }
 
-fn check_trajectory(rows: &str, other: Option<SelfContact>) {
+fn check_trajectory(rows: &str, other: Option<SelfContact>, scalar: bool) {
     let (mut a, mut b) = pair();
+    a.set_scalar_contacts(scalar);
+    b.set_scalar_contacts(scalar);
+    // Bullet rounds the depth and both world-space witnesses independently.
+    let gap_tolerance = if scalar { 3e-9 } else { 1e-12 };
     assert_eq!(rows.lines().count(), 256);
     for (step, row) in rows.lines().enumerate() {
         let (pa, pb) = (momentum(&a), momentum(&b));
@@ -159,7 +163,7 @@ fn check_trajectory(rows: &str, other: Option<SelfContact>) {
             let projected = (hit.point_b - hit.point_a).dot(hit.normal);
             assert!((hit.normal.norm() - 1.).abs() < 1e-12, "step {step}");
             assert!(
-                hit.depth < 0. && (projected - hit.depth).abs() < 1e-12,
+                hit.depth < 0. && (projected - hit.depth).abs() < gap_tolerance,
                 "step {step}"
             );
             assert_eq!(hit.effective_radius, 0.1);
@@ -180,7 +184,8 @@ fn check_trajectory(rows: &str, other: Option<SelfContact>) {
             assert_eq!(mesh.time(), (step + 1) as f64 * DT);
             for i in 0..3 {
                 let n = mesh.node(i).unwrap();
-                for (v, tolerance) in [(n.position, 3e-9), (n.velocity, 1.5e-8)] {
+                for (v, geometric) in [(n.position, 3e-9), (n.velocity, 1.5e-8)] {
+                    let tolerance = if scalar { 1e-11 } else { geometric };
                     for value in [v.x, v.y, v.z] {
                         let expected = fields.next().unwrap().parse::<f64>().unwrap();
                         assert!(
@@ -197,7 +202,29 @@ fn check_trajectory(rows: &str, other: Option<SelfContact>) {
 
 #[test]
 fn sliding_pair_matches_chrono_and_transfers_the_queried_impulse() {
-    check_trajectory(include_str!("shell-contact-pair.csv"), None);
+    check_trajectory(include_str!("shell-contact-pair.csv"), None, false);
+}
+
+#[test]
+fn scalar_sliding_pair_matches_chrono() {
+    check_trajectory(include_str!("shell-contact-pair.csv"), None, true);
+}
+
+#[test]
+fn scalar_witnesses_require_both_shells_to_opt_in() {
+    let (mut a, mut b) = pair();
+    // After one step the witnesses no longer fall on exactly representable coordinates.
+    a.step_with_mesh(&mut b, DT, settings(A), B).unwrap();
+    let query = |a: &Mesh, b: &Mesh| a.contacts_with(b, DT, settings(A), B).unwrap();
+    let geometric = query(&a, &b);
+    a.set_scalar_contacts(true);
+    assert_eq!(query(&a, &b), geometric);
+    b.set_scalar_contacts(true);
+    let scalar = query(&a, &b);
+    assert_eq!(scalar.len(), geometric.len());
+    assert_ne!(scalar, geometric);
+    a.set_scalar_contacts(false);
+    assert_eq!(query(&a, &b), geometric);
 }
 
 #[test]
@@ -205,6 +232,16 @@ fn distinct_materials_match_chrono_and_transfer_the_queried_impulse() {
     check_trajectory(
         include_str!("shell-contact-materials.csv"),
         Some(upper_material()),
+        false,
+    );
+}
+
+#[test]
+fn scalar_distinct_materials_match_chrono() {
+    check_trajectory(
+        include_str!("shell-contact-materials.csv"),
+        Some(upper_material()),
+        true,
     );
 }
 

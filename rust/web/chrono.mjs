@@ -2753,6 +2753,10 @@ function shellApi(wasm, gravity, coupled = false) {
             check(model === "exact" || model === "chrono");
             check(wasm.shell_set_bending_model?.(model === "chrono" ? 1 : 0));
         };
+        shell.setScalarContacts = enabled => {
+            check(typeof enabled === "boolean" && typeof wasm.shell_set_scalar_contacts === "function");
+            wasm.shell_set_scalar_contacts(enabled);
+        };
         shell.setVelocity = (i, v) => {
             check(wasm.shell_set_velocity?.(index(i, nodes), ...vector(v)));
         };

@@ -63,6 +63,11 @@ pub extern "C" fn shell_set_bending_model(model: u32) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn shell_set_scalar_contacts(enabled: bool) {
+    MESH.with_borrow_mut(|mesh| mesh.set_scalar_contacts(enabled));
+}
+
+#[no_mangle]
 pub extern "C" fn shell_set_velocity(i: usize, x: f64, y: f64, z: f64) -> bool {
     MESH.with_borrow_mut(|m| m.set_velocity(i, Vec3::new(x, y, z)).is_ok())
 }

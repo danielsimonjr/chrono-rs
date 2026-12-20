@@ -208,6 +208,8 @@ for (const row of cases) {
 
 {
     const initial = await foldedStrip(), reset = await foldedStrip();
+    reset.setScalarContacts(true);
+    reset.setScalarContacts(false);
     reset.setBendingModel("chrono");
     reset.setBendingModel("exact");
     for (let i = 0; i < 32; i++) {
@@ -217,18 +219,14 @@ for (const row of cases) {
     same(initial, reset);
 }
 
-const folded = await foldedStrip();
-folded.setBendingModel("chrono");
-// Rejection must leave the selected bending model in effect for the replay.
-for (const invalid of ["unknown", 1, null]) {
-    assert.throws(() => folded.setBendingModel(invalid), RangeError);
-}
-for (const [suffix, shell, options, positionTolerance] of [
-    ["", await panels(), settings, 1e-9],
-    ["-slide", sliding(await panels()), settings, 1e-9],
-    ["-fold", folded, settings, 1e-9],
-    ["-multi", sliding(await parallelPanels()), damped, 2e-9],
-]) {
+async function replay(suffix, shell, options, positionTolerance, scalar) {
+    if (scalar) {
+        shell.setScalarContacts(true);
+        // Rejected inputs must leave the selected contact mode in effect.
+        for (const invalid of [0, 1, null, undefined, "false", {}, []]) {
+            assert.throws(() => shell.setScalarContacts(invalid), RangeError);
+        }
+    }
     const before = momentum(shell);
     const csv = await readFile(new URL(`shell-self-contact${suffix}.csv`, import.meta.url), "utf8");
     const rows = csv.trim().split("\n");
@@ -239,7 +237,7 @@ for (const [suffix, shell, options, positionTolerance] of [
         for (const { pointA, pointB, normal, depth, effectiveRadius } of hits) {
             const projected = normal.reduce((sum, n, j) => sum + n * (pointB[j] - pointA[j]), 0);
             assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12, `step ${i}`);
-            assert.ok(depth < 0 && Math.abs(projected - depth) < 1e-12, `step ${i}`);
+            assert.ok(depth < 0 && Math.abs(projected - depth) < (scalar ? 3e-9 : 1e-12), `step ${i}`);
             assert.equal(effectiveRadius, 0.1);
         }
         const count = shell.stepWithSelfContact(dt, options);
@@ -255,7 +253,7 @@ for (const [suffix, shell, options, positionTolerance] of [
         assert.equal(expected[0], i);
         assert.equal(expected[1], count);
         for (let j = 2; j < row.length; j++) {
-            const tolerance = (j - 2) % 6 < 3 ? positionTolerance : 1e-8;
+            const tolerance = scalar ? 1e-13 : (j - 2) % 6 < 3 ? positionTolerance : 1e-8;
             assert.ok(Math.abs(row[j] - expected[j]) <= tolerance,
                 `step ${i}, field ${j}, ${row[j]} vs ${expected[j]}`);
         }
@@ -263,4 +261,21 @@ for (const [suffix, shell, options, positionTolerance] of [
     }
     assert.ok(active > 1 && active < 256);
     assert.equal(shell.stepWithSelfContact(dt, options), 0);
+}
+
+for (const scalar of [false, true]) {
+    const folded = await foldedStrip();
+    folded.setBendingModel("chrono");
+    // Rejection must leave the selected bending model in effect for the replay.
+    for (const invalid of ["unknown", 1, null]) {
+        assert.throws(() => folded.setBendingModel(invalid), RangeError);
+    }
+    for (const [suffix, shell, options, positionTolerance] of [
+        ["", await panels(), settings, 1e-9],
+        ["-slide", sliding(await panels()), settings, 1e-9],
+        ["-fold", folded, settings, 1e-9],
+        ["-multi", sliding(await parallelPanels()), damped, 2e-9],
+    ]) {
+        await replay(suffix, shell, options, positionTolerance, scalar);
+    }
 }
