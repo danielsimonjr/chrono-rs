@@ -2538,8 +2538,15 @@ Each 128-step trace records friction, step, time, XYZ tip position and
 velocity, contact count and XYZ tip reaction. Without friction the tip
 contacts the plane on steps 1–61. At friction 0.5 it contacts on steps
 1, 3, 6, 11, 19, 32 and 52. At friction 2 the tip sticks through step 64
-and unloads on step 65. Moving surfaces, restitution and projected
-node-to-triangle collision remain open.
+and unloads on step 65. For restitution, run the same generator with
+`--rebound` against the sources at `28c0af9` and compare with
+`rust/tests/fea-rebound.csv`. The coefficient is 0.5 and the minimum
+rebound speed is 1/256 m/s. The three traces contain 22, 6 and 22
+contacts. The first vertical reactions are 6, 6.8 and 6 N.
+
+Native and Wasm tests also check a moving belt and a lifting plane
+against analytical impulses. A C++ moving-surface trajectory and
+projected node-to-triangle collision remain open.
 
 ### Sequential projected SOR in a spinning mesh stack
 

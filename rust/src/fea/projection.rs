@@ -33,6 +33,29 @@ pub struct NodePlane {
     pub friction: f64,
 }
 
+/// A plane with prescribed world velocity and Newton restitution.
+/// Supply the current offset at the beginning of every step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaneContact {
+    pub plane: NodePlane,
+    pub velocity: Vec3,
+    /// Coefficient of restitution in [0, 1].
+    pub restitution: f64,
+    /// Minimum rebound speed in m/s. Equality selects settling.
+    pub bounce_threshold: f64,
+}
+
+impl From<NodePlane> for PlaneContact {
+    fn from(plane: NodePlane) -> Self {
+        Self {
+            plane,
+            velocity: Vec3::ZERO,
+            restitution: 0.,
+            bounce_threshold: 0.1,
+        }
+    }
+}
+
 impl NodePlane {
     fn contact(&self, mesh: &Mesh) -> Result<Option<([Vec3; 3], f64)>, Error> {
         let node = mesh.node(self.node).ok_or(Error::InvalidNode)?;
@@ -83,6 +106,30 @@ impl Mesh {
         planes: &[NodePlane],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, planes, settings)
+    }
+
+    /// As [Self::step_projected_contacts] with prescribed plane velocities
+    /// and optional restitution. The reported forces act on the nodes.
+    pub fn step_projected_surfaces(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        surfaces: &[PlaneContact],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, surfaces, settings)
+    }
+
+    fn project<P: Copy + Into<PlaneContact>>(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        planes: &[P],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
         let limit = settings.max_recovery_speed;
         if !limit.is_finite()
             || limit < 0.
@@ -100,8 +147,16 @@ impl Mesh {
             }
         }
         let mut contacts = Vec::new();
-        for (index, plane) in planes.iter().enumerate() {
-            if let Some((axes, gap)) = plane.contact(self)? {
+        for (index, &entry) in planes.iter().enumerate() {
+            let surface = entry.into();
+            if !surface.velocity.is_finite()
+                || !(0.0..=1.0).contains(&surface.restitution)
+                || !surface.bounce_threshold.is_finite()
+                || surface.bounce_threshold < 0.
+            {
+                return Err(Error::InvalidProjection);
+            }
+            if let Some((axes, gap)) = surface.plane.contact(self)? {
                 contacts.push((index, axes, gap));
             }
         }
@@ -149,15 +204,33 @@ impl Mesh {
         let joint_rows = rows.len();
         let mut friction = Vec::with_capacity(contacts.len());
         for &(index, axes, gap) in &contacts {
-            let plane = planes[index];
+            let surface = planes[index].into();
+            let plane = surface.plane;
             let base = offsets[plane.node].ok_or(Error::InvalidProjection)?;
             let jacobian = |v: Vec3| vec![(base, v.x), (base + 1, v.y), (base + 2, v.z)];
+            // ChContactNSC uses the velocity after prediction, but retains
+            // the gap from collision detection at the start of the step.
+            let [n, u, v] = axes;
+            let relative = self.next[plane.node].velocity - surface.velocity;
+            let rebound = -relative.dot(n) * surface.restitution;
+            if !rebound.is_finite() {
+                return Err(Error::NonFinite);
+            }
+            let target = if rebound > surface.bounce_threshold && gap < rebound * dt {
+                rebound
+            } else {
+                (-gap * scale).min(limit)
+            };
             rows.push(Constraint::unilateral(
-                jacobian(axes[0]),
-                (gap * scale).max(-limit),
+                jacobian(n),
+                -target - n.dot(surface.velocity),
             ));
-            rows.push(Constraint::bilateral(jacobian(axes[1]), 0.));
-            rows.push(Constraint::bilateral(jacobian(axes[2]), 0.));
+            for tangent in [u, v] {
+                rows.push(Constraint::bilateral(
+                    jacobian(tangent),
+                    -tangent.dot(surface.velocity),
+                ));
+            }
             friction.push(plane.friction);
         }
         let solved = settings

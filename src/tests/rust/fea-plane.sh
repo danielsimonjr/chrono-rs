@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Usage: bash fea-plane.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# Usage: bash fea-plane.sh BUILD OUT [--rebound] (FEA-enabled shared Chrono_core)
 # OUT/cpp.csv: mu, step, time, position[3], velocity[3], count, plane force on node[3].
+# --rebound sets restitution 0.5 and minimum bounce speed 1/256.
 # Contact selection uses the incoming position. Output positions and velocities
 # include the projection at the end of the step. No header.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
+if (( $# > 3 )) || [[ $# == 3 && $3 != --rebound ]]; then
+    echo "Usage: $0 BUILD OUT [--rebound]" >&2
+    exit 2
+fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -46,7 +51,7 @@ struct Plane : ChSystem::CustomCollisionCallback {
     Plane(ChBody* ground, ChMesh* mesh, ChNodeFEAxyz* free, double mu)
         : material(std::make_shared<ChContactMaterialNSC>()), cloud(material, mesh), node(free, &cloud) {
         material->SetFriction(mu);
-        material->SetRestitution(0);
+        material->SetRestitution(0.);
         surface.SetContactable(ground);
         tip.SetContactable(&node);
     }
@@ -80,11 +85,13 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu) {
+void run(double mu, bool rebound) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
     sys.SetGravitationalAcceleration(VNULL);
+    if (rebound)
+        sys.SetMinBounceSpeed(1./256.);
     auto integrator = std::make_shared<ChTimestepperEulerSemiImplicit>(&sys);
     auto projected = std::make_shared<ChTimestepperExplicitProjected>(&sys, integrator);
     projected->SetStabilizationFactor(.75);
@@ -117,6 +124,8 @@ void run(double mu) {
     ground->SetFixed(true);
     sys.AddBody(ground);
     auto plane = std::make_shared<Plane>(ground.get(), mesh.get(), tip.get(), mu);
+    if (rebound)
+        plane->material->SetRestitution(.5f);
     sys.RegisterCustomCollisionCallback(plane);
 
     bool tangential = false, separated = false;
@@ -135,6 +144,10 @@ void run(double mu) {
         if (report->count != active || sys.GetNumContacts() != report->count || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
         const auto& f = report->force;
+        // With zero friction the free speed after the first force update is
+        // -1/64, so restitution 0.5 gives +1/128 and a normal reaction of 6 N.
+        if (rebound && step == 1 && mu == 0. && (tip->GetPosDt().z() != 1./128. || f.z() != 6.))
+            throw std::runtime_error("Unexpected first rebound");
         const auto ft = std::hypot(f.x(), f.y());
         tangential |= ft > 1e-8;
         separated |= step > 64 && !active;
@@ -153,13 +166,13 @@ void run(double mu) {
         throw std::runtime_error("Expected sliding friction and release");
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
     for (double mu : {0., .5, 2.})
-        run(mu);
+        run(mu, argc == 2);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/plane.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/plane"
-"$out/plane" > "$out/cpp.csv"
+"$out/plane" "${@:3}" > "$out/cpp.csv"
