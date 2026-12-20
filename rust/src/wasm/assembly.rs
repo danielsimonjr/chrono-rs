@@ -575,22 +575,46 @@ pub extern "C" fn set_smc(
     impact_velocity: f64,
     effective_radius: f64,
 ) -> bool {
-    if use_material_properties > 1 || one_step > 1 {
+    let Ok(settings) = decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
         return false;
+    };
+    WORLD.with_borrow_mut(|system| system.set_smc(settings))
+}
+
+/// Model zero disables SMC for rigid bodies. Shell self-contact requires an active model.
+pub(super) fn decode_smc(
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+) -> Result<Option<Smc>, ()> {
+    if use_material_properties > 1 || one_step > 1 {
+        return Err(());
     }
     let adhesion = match adhesion {
         0 => SmcAdhesion::Constant,
         1 => SmcAdhesion::Dmt,
         2 => SmcAdhesion::Perko,
-        _ => return false,
+        _ => return Err(()),
     };
     let model = match model {
-        0 => return WORLD.with_borrow_mut(|system| system.set_smc(None)),
+        0 => return Ok(None),
         1 => SmcModel::Hooke,
         2 => SmcModel::Hertz,
         3 => SmcModel::PlainCoulomb,
         4 => SmcModel::Flores,
-        _ => return false,
+        _ => return Err(()),
     };
     let settings = Smc {
         model,
@@ -601,7 +625,7 @@ pub extern "C" fn set_smc(
         impact_velocity,
         effective_radius: (effective_radius != 0.).then_some(effective_radius),
     };
-    WORLD.with_borrow_mut(|system| system.set_smc(Some(settings)))
+    Ok(Some(settings))
 }
 
 /// Return the seven set_smc arguments in order, or zero values when disabled.

@@ -1,7 +1,8 @@
 use super::geometry::{index, DATA};
 use crate::{
     math::Vec3,
-    shell::{Mesh, Ply},
+    physics::{HertzMaterial, SmcMaterial},
+    shell::{Mesh, Ply, SelfContact},
     shell_material::Material,
 };
 use std::cell::RefCell;
@@ -72,6 +73,61 @@ pub extern "C" fn shell_load(i: usize, x: f64, y: f64, z: f64) -> bool {
 #[no_mangle]
 pub extern "C" fn shell_step(dt: f64) -> bool {
     MESH.with_borrow_mut(|m| m.step(dt).is_ok())
+}
+
+/// Return the number of self-contacts, or -1 if the step was rejected.
+#[no_mangle]
+pub extern "C" fn shell_step_with_self_contact(
+    dt: f64,
+    sweep_radius: f64,
+    friction: f64,
+    restitution: f64,
+    model: u32,
+    use_material_properties: u32,
+    one_step: u32,
+    adhesion_law: u32,
+    slip_threshold: f64,
+    impact_velocity: f64,
+    effective_radius: f64,
+    kn: f64,
+    kt: f64,
+    gn: f64,
+    gt: f64,
+    adhesion: f64,
+    adhesion_dmt: f64,
+    young: f64,
+    poisson: f64,
+) -> i32 {
+    let Ok(Some(smc)) = super::assembly::decode_smc(
+        model,
+        use_material_properties,
+        one_step,
+        adhesion_law,
+        slip_threshold,
+        impact_velocity,
+        effective_radius,
+    ) else {
+        return -1;
+    };
+    let settings = SelfContact {
+        sweep_radius,
+        friction,
+        restitution,
+        smc,
+        coefficients: SmcMaterial {
+            kn,
+            kt,
+            gn,
+            gt,
+            adhesion,
+            adhesion_dmt,
+        },
+        elasticity: HertzMaterial { young, poisson },
+    };
+    MESH.with_borrow_mut(|mesh| {
+        mesh.step_with_self_contact(dt, settings)
+            .map_or(-1, |count| count as i32)
+    })
 }
 
 #[no_mangle]

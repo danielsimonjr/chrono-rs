@@ -155,16 +155,36 @@ struct Coefficients {
     gt: f64,
 }
 
+/// Only contact properties enter the constitutive law. Deformable
+/// triangle proxies have their own contact mass, independent of node mass.
+pub(crate) struct Surface {
+    pub mass: f64,
+    pub material: super::Material,
+    pub smc_material: SmcMaterial,
+    pub hertz_material: HertzMaterial,
+}
+
+impl From<&Body> for Surface {
+    fn from(body: &Body) -> Self {
+        Self {
+            mass: body.mass(),
+            material: body.material,
+            smc_material: body.smc_material,
+            hertz_material: body.hertz_material,
+        }
+    }
+}
+
 fn coefficients(
     settings: Smc,
-    a: &Body,
-    b: &Body,
+    a: &Surface,
+    b: &Surface,
     radius: f64,
     overlap: f64,
 ) -> Option<Coefficients> {
     // GetContactableMass uses the physical mass even on a fixed body.
-    let small = a.mass().min(b.mass());
-    let mass = small / (1. + small / a.mass().max(b.mass()));
+    let small = a.mass.min(b.mass);
+    let mass = small / (1. + small / a.mass.max(b.mass));
     if !settings.use_material_properties {
         let (x, y) = (a.smc_material, b.smc_material);
         let mean = |u: f64, v: f64| f64::from((u as f32 + v as f32) / 2.);
@@ -248,6 +268,17 @@ pub(super) fn force(
     settings: Smc,
     a: &Body,
     b: &Body,
+    contact: Contact,
+    relative: Vec3,
+    dt: f64,
+) -> Option<Vec3> {
+    surface_force(settings, &a.into(), &b.into(), contact, relative, dt)
+}
+
+pub(crate) fn surface_force(
+    settings: Smc,
+    a: &Surface,
+    b: &Surface,
     contact: Contact,
     relative: Vec3,
     dt: f64,

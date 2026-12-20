@@ -114,6 +114,14 @@ function smcParameters(options) {
     return [code, useMaterialProperties, oneStep, law, slipThreshold, impactVelocity, effectiveRadius ?? 0];
 }
 
+function smcCoefficients(material) {
+    check(Object.prototype.toString.call(material) === "[object Object]");
+    const { kn = 2e5, kt = 2e5, gn = 40, gt = 20, adhesion = 0, adhesionDmt = 0, ...unknown } = material;
+    const values = [kn, kt, gn, gt, adhesion, adhesionDmt];
+    check(Object.keys(unknown).length === 0 && values.every(Number.isFinite));
+    return values;
+}
+
 function lidarFrame(wasm, data, geometry, returnsPerBeam) {
     const [width, height] = geometry;
     return {
@@ -692,11 +700,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Direct SMC stiffness and damping coefficients, plus adhesion for either mode.
         setSmcMaterial(body, material = {}) {
-            check(Object.prototype.toString.call(material) === "[object Object]");
-            const { kn = 2e5, kt = 2e5, gn = 40, gt = 20, adhesion = 0, adhesionDmt = 0, ...unknown } = material;
-            const values = [kn, kt, gn, gt, adhesion, adhesionDmt];
-            check(Object.keys(unknown).length === 0 && values.every(Number.isFinite));
-            check(wasm.set_smc_material?.(id(body), ...values));
+            check(wasm.set_smc_material?.(id(body), ...smcCoefficients(material)));
         },
         smcMaterial(body) {
             check(wasm.smc_material?.(id(body)) === 6);
@@ -2315,6 +2319,22 @@ function shellApi(wasm, gravity, coupled = false) {
     };
     // A coupled shell must advance through the fluid integrator.
     if (!coupled) {
+        shell.stepWithSelfContact = (dt, options) => {
+            check(typeof wasm.shell_step_with_self_contact === "function" && Number.isFinite(dt) && dt > 0);
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { sweepRadius, friction = 0.6, restitution = 0.4, smc = {}, coefficients = {},
+                elasticity = {}, ...unknown } = options;
+            check(Object.keys(unknown).length === 0 && smc !== null);
+            check([sweepRadius, friction, restitution].every(Number.isFinite) &&
+                sweepRadius > 0 && friction >= 0 && restitution >= 0 && restitution <= 1);
+            check(Object.prototype.toString.call(elasticity) === "[object Object]");
+            const { young = 2e5, poisson = 0.3, ...extra } = elasticity;
+            check(Object.keys(extra).length === 0 && Number.isFinite(young) && Number.isFinite(poisson));
+            const count = wasm.shell_step_with_self_contact(dt, sweepRadius, friction, restitution,
+                ...smcParameters(smc), ...smcCoefficients(coefficients), young, poisson);
+            check(count >= 0);
+            return count;
+        };
         shell.stepWithContacts = (dt, contacts) => {
             check(typeof wasm.shell_step_with_contacts === "function" && Number.isFinite(dt) && dt > 0);
             check(Array.isArray(contacts) && contacts.length <= 65536);

@@ -2,6 +2,7 @@
 # Run from a full Chrono checkout with Bash, Python 3, C++17 and Node >=20:
 #   bash src/tests/rust/smc.sh /path/to/unpacked-wasm
 #   bash src/tests/rust/smc.sh --checkout   # rust/web and an existing release Wasm build
+#   bash src/tests/rust/smc.sh --shell-fixture > shell-smc.csv
 #   bash src/tests/rust/smc.sh --host       # just the C++ and analytic checks
 #
 # The original mixed-precision material and contact algorithms run on the
@@ -218,7 +219,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const [exe,dir]=process.argv.slice(2);
-const api=dir==='--host'?null:await import(pathToFileURL(resolve(dir==='--checkout'?'rust/web':dir,'chrono.mjs')));
+const api=['--host','--shell-fixture'].includes(dir)?null:await import(pathToFileURL(resolve(dir==='--checkout'?'rust/web':dir,'chrono.mjs')));
 const world=api?await api.createSystem(readFileSync(resolve(dir==='--checkout'?'target/wasm32-unknown-unknown/release':dir,'chrono_rs.wasm'))):null;
 const zero=[0,0,0],normal=[0,0,1];
 const sub=(a,b)=>a.map((x,i)=>x-b[i]);
@@ -256,6 +257,30 @@ const materials=[
     [[580000,.32,.52,.72,2e4,3e4,12.1,6.9,5,90],[2.7e6,.21,.65,.96,4e4,8e4,15.5,3,10,50]],
 ];
 const models=['hooke','hertz','plainCoulomb','flores'];
+// One unit of contactable mass on each side, as returned by
+// ChContactTriangleXYZ. Use the contact geometry of shell_self_contact.
+if(dir==='--shell-fixture'){
+    const dt=1/1024, radius=1/32;
+    const body=v=>[1,...zero,...v,...zero,...defaults];
+    const inputs=[],keys=[];
+    for(const [code,model] of models.entries())
+    for(const properties of [0,1])
+    for(const [slide,speed] of [[0,0],[1,-.25],[4,.5]]){
+        const delta=radius-dt*speed;
+        inputs.push([dt,code,properties,1,0,1e-4,1,delta,.1,...normal,
+            slide*dt,0,radius,slide*dt,0,radius-delta,
+            ...body(zero),...body([slide,0,speed])].join(' '));
+        keys.push([model,properties,slide,speed]);
+    }
+    const output=execFileSync(exe,{input:inputs.join('\n')+'\n',encoding:'utf8'}).trim().split('\n');
+    assert.equal(output.length,keys.length);
+    for(const [i,row] of output.entries()){
+        const force=row.split(' ').map(Number).slice(6,9);
+        assert(force.length===3 && force.every(Number.isFinite));
+        console.log([...keys[i],...force].join(','));
+    }
+    process.exit(0);
+}
 const fallbacks={flores:0,perko:0,multiStep:0};
 const maxima={},branches={clipped:0,threshold:0,atThreshold:0,capped:0,uncapped:0,frictionless:0,
     tension:0,tensionFriction:0,dampingOnly:0,coulomb:0};

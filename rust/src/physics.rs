@@ -5,7 +5,7 @@
 mod accumulator;
 pub use accumulator::BodyAccumulator;
 mod contact;
-mod smc;
+pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 mod material;
 pub use material::{ContactCompliance, ContactResistance, Material};
