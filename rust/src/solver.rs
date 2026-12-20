@@ -162,7 +162,13 @@ fn initialize(
     constraints: &[Constraint],
     warm_start: bool,
 ) -> Result<InitialState, SolveError> {
-    let mut state = prepare_rows(inverse_mass, free_velocity, constraints, warm_start)?;
+    let mut state = prepare_rows(
+        inverse_mass,
+        free_velocity,
+        constraints,
+        warm_start,
+        constraints.len(),
+    )?;
     for (c, (_, lambda)) in constraints.iter().zip(&mut state.rows) {
         *lambda = c.project(*lambda);
         c.increment(&mut state.velocity, inverse_mass, *lambda)?;
@@ -176,6 +182,7 @@ fn prepare_rows(
     free_velocity: &[f64],
     constraints: &[Constraint],
     warm_start: bool,
+    scalar_rows: usize,
 ) -> Result<InitialState, SolveError> {
     if inverse_mass.len() != free_velocity.len()
         || inverse_mass.iter().any(|&m| !m.is_finite() || m < 0.0)
@@ -207,7 +214,8 @@ fn prepare_rows(
             seen[i] = k;
             diagonal = finite(diagonal + j * inverse_mass[i] * j)?;
         }
-        if diagonal == 0.0 {
+        // Grouped Jacobi contacts check the averaged diagonal instead.
+        if k < scalar_rows && diagonal == 0.0 {
             return Err(SolveError::SingularConstraint(k));
         }
         let lambda = if warm_start { c.lambda } else { 0.0 };

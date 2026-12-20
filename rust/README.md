@@ -224,6 +224,30 @@ the value is strictly below tolerance. Zero tolerance runs the full
 budget and leaves `converged` false. This standalone API leaves the
 world's joint and friction solvers unchanged.
 
+#### Projected Jacobi with sliding friction
+
+Pass one nonnegative coefficient per contact in `options.friction`.
+For each coefficient, append three rows in normal, tangent U, tangent V
+order after any scalar rows. Use `unilateral: true` on the normal or
+`lower: -cohesion` for a cohesive impulse limit. Leave both tangents
+unbounded. In Rust, call `PJacobi::solve_contacts` with the scalar row
+count and a slice of sliding coefficients after the three solve arguments.
+
+```js
+const impact = await solvePJacobi(module, [1, 1, 1], [-1, 2, 0], [
+    { jacobian: [[0, 1]], unilateral: true },
+    { jacobian: [[1, 1]] },
+    { jacobian: [[2, 1]] },
+], { friction: [0.5], omega: 1, maxIterations: 1 });
+// Projection changes the trial impulse [1, -2, 0] to [1.6, -0.8, 0].
+```
+
+The three rows share their average effective inverse mass including
+compliance. The solver projects the normal and tangents together before
+smoothing. Only a closing normal contributes to the contact violation.
+A positive tolerance can end the solve while friction is still changing.
+Use a fixed sweep count to study tangential convergence.
+
 ### Solve contact rows independently
 
 Use `world.solveContactRows(inverseMass, freeVelocity, rows, friction, options)` to test a coupled Barzilai–Borwein solve without advancing the world or replacing its diagnostics. For example, this unit mass approaches a surface at 1 m/s and slides tangentially at 3 m/s.

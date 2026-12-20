@@ -2195,9 +2195,21 @@ it. These rules can give different stopping decisions for a unilateral
 row and a boxed row with the same projection. Warm starts retain the
 supplied multipliers without adding their impulses to the free velocity.
 
-The standalone solver accepts diagonal inverse mass and scalar rows.
-Grouped friction projection and use inside the rigid time step remain
-open for projected Jacobi.
+### Projected Jacobi with sliding contacts
+
+Run `bash src/tests/rust/pjacobi-contact.sh BUILD OUT` against Chrono_core
+at `5d94283` and compare `OUT/cpp.csv` with `rust/tests/pjacobi-contact.csv`.
+These 40 cases couple a bilateral row to a contact with unequal diagonal
+entries. Chrono averages 1.625, 1 and 1.3125 for the three contact rows,
+leaving the bilateral diagonal at 1.375. Each sweep computes all trial
+impulses from the incoming velocity, projects the contact cone and then
+smooths the result. The normal can change during projection. Only its
+negative residual contributes to the contact stopping test.
+
+The Rust and Wasm replays check the final six velocities, four impulses,
+iteration count, violation and largest change in impulse. Additional tests
+exercise multiple contacts. Rolling and spinning resistance and use inside
+the rigid time step remain open for projected Jacobi.
 
 ### Replaying the coupled solver
 

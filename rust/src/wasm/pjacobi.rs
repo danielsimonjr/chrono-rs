@@ -1,6 +1,7 @@
-//! Standalone scalar projected Jacobi. INPUT holds little-endian f64 values:
+//! Standalone projected Jacobi. INPUT holds little-endian f64 values:
 //! inverse masses, free velocities, then each row's flags, lower, upper, bias,
 //! compliance, initial impulse, entry count and (index, coefficient) pairs.
+//! Contact solves append one sliding friction coefficient per trailing N,U,V triple.
 
 use super::geometry::{index, DATA, INPUT};
 use crate::solver::{Constraint, PJacobi, SolveError};
@@ -16,8 +17,34 @@ pub extern "C" fn solve_pjacobi(
     sharpness: f64,
     warm_start: u32,
 ) -> i32 {
+    solve_pjacobi_contacts(
+        n,
+        rows,
+        entries,
+        max_iterations,
+        tolerance,
+        omega,
+        sharpness,
+        warm_start,
+        0,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn solve_pjacobi_contacts(
+    n: usize,
+    rows: usize,
+    entries: usize,
+    max_iterations: usize,
+    tolerance: f64,
+    omega: f64,
+    sharpness: f64,
+    warm_start: u32,
+    contacts: usize,
+) -> i32 {
     if !(1..=100_000).contains(&n)
         || rows > 100_000
+        || contacts > rows / 3
         || entries > 1_000_000
         || !(1..=100_000).contains(&max_iterations)
         || rows + entries > 100_000_000 / max_iterations
@@ -33,14 +60,21 @@ pub extern "C" fn solve_pjacobi(
         warm_start: warm_start != 0,
     };
     INPUT.with_borrow(|input| {
-        if input.len() != 8 * (2 * n + 7 * rows + 2 * entries) {
+        if input.len() != 8 * (2 * n + 7 * rows + 2 * entries + contacts) {
             return -1;
         }
-        solve(input, n, rows, entries, solver).unwrap_or(-1)
+        solve(input, n, rows, entries, contacts, solver).unwrap_or(-1)
     })
 }
 
-fn solve(input: &[u8], n: usize, rows: usize, mut entries: usize, solver: PJacobi) -> Option<i32> {
+fn solve(
+    input: &[u8],
+    n: usize,
+    rows: usize,
+    mut entries: usize,
+    contacts: usize,
+    solver: PJacobi,
+) -> Option<i32> {
     let mut values = input
         .as_chunks::<8>()
         .0
@@ -88,7 +122,19 @@ fn solve(input: &[u8], n: usize, rows: usize, mut entries: usize, solver: PJacob
     if entries != 0 {
         return None;
     }
-    let result = match solver.solve(&inverse_mass, &free, &mut constraints) {
+    let solution = if contacts == 0 {
+        solver.solve(&inverse_mass, &free, &mut constraints)
+    } else {
+        let friction: Vec<_> = values.collect();
+        solver.solve_contacts(
+            &inverse_mass,
+            &free,
+            &mut constraints,
+            rows - 3 * contacts,
+            &friction,
+        )
+    };
+    let result = match solution {
         Ok(result) => result,
         Err(SolveError::SingularConstraint(_)) => return Some(-2),
         Err(SolveError::NumericalOverflow) => return Some(-3),
