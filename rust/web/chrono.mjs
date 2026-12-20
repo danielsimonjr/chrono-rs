@@ -2319,6 +2319,9 @@ function shellApi(wasm, gravity, coupled = false) {
     };
     // A coupled shell must advance through the fluid integrator.
     if (!coupled) {
+        shell.setVelocity = (i, v) => {
+            check(wasm.shell_set_velocity?.(index(i, nodes), ...vector(v)));
+        };
         shell.stepWithSelfContact = (dt, options) => {
             check(typeof wasm.shell_step_with_self_contact === "function" && Number.isFinite(dt) && dt > 0);
             check(Object.prototype.toString.call(options) === "[object Object]");

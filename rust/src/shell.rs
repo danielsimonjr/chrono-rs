@@ -27,7 +27,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::InvalidNode => "unknown shell node",
+            Self::InvalidNode => "unknown shell node or nonzero velocity on a fixed node",
             Self::InvalidFace => "unknown or degenerate shell triangle",
             Self::InvalidMaterial => "invalid shell thickness, density or material",
             Self::InvalidTopology => "duplicate face, nonmanifold edge or inconsistent winding",
@@ -239,6 +239,19 @@ impl Mesh {
             mass: 0.0,
         });
         Ok(id)
+    }
+
+    /// Set world-space nodal velocity in m/s. Fixed nodes must remain at rest.
+    pub fn set_velocity(&mut self, id: usize, velocity: Vec3) -> Result<(), Error> {
+        if !velocity.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let node = self.nodes.get_mut(id).ok_or(Error::InvalidNode)?;
+        if node.fixed && velocity != Vec3::ZERO {
+            return Err(Error::InvalidNode);
+        }
+        node.velocity = velocity;
+        Ok(())
     }
 
     /// Set a persistent world-space nodal load in newtons.
