@@ -76,7 +76,15 @@ async function replay(file, points, radii, loaded, { faces = lower, envelopes } 
                 if (envelopes && step === 1) {
                     assert.deepEqual(mesh.bulletSurfaceContacts(upper, lower, radii, friction), []);
                     assert.deepEqual(mesh.bulletSelfContacts([...upper, ...lower], radii[0], friction), []);
-                    assert.equal(contacts[0].distance, 1 / 512);
+                    const gap = 1 / 512;
+                    assert.equal(contacts[0].distance, gap);
+                    // Scalar rounding keeps both queries at the strict boundary.
+                    for (const e of [gap / 2, gap / 2 + Number.EPSILON]) {
+                        assert.deepEqual(mesh.bulletSurfaceContacts(upper, lower, radii, friction, [e, e]), []);
+                        assert.deepEqual(mesh.bulletSelfContacts([...upper, ...lower], radii[0], friction, e), []);
+                    }
+                    const oneSided = new Float64Array([0, 2 * gap]);
+                    assert.deepEqual(mesh.bulletSurfaceContacts(upper, lower, radii, friction, oneSided), contacts);
                 }
             }
             assert.equal(contacts.length, row[header - 1], label);
