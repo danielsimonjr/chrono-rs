@@ -2208,8 +2208,23 @@ negative residual contributes to the contact stopping test.
 
 The Rust and Wasm replays check the final six velocities, four impulses,
 iteration count, violation and largest change in impulse. Additional tests
-exercise multiple contacts. Rolling and spinning resistance and use inside
-the rigid time step remain open for projected Jacobi.
+exercise multiple contacts.
+
+### Rigid projected Jacobi trajectory
+
+Run `bash src/tests/rust/pjacobi-rigid.sh BUILD OUT` with the shared C++
+build at `5d94283` and compare `OUT/cpp.csv` with
+`rust/tests/pjacobi-rigid.csv`. A 2 kg sphere slides on a fixed swept
+triangle under gravity for 128 steps of 1/512 s. The initial overlap is
+1/128 m. Recovery and restitution are zero. The friction coefficient is
+0.5. Chrono applies 50 cold-start sweeps with relaxation 0.2 per step.
+
+Compare pre-step witnesses, normals and signed gaps, post-step motion,
+contact loads and incoming violation on the last sweep. Verify the
+checkpoint at step 64 preserves the selected solver and subsequent
+motion. The solver also accepts joint-only steps. Rolling and spinning
+resistance remain unsupported in projected Jacobi. A step that requires
+either returns a constraint failure before committing the new state.
 
 ### Replaying the coupled solver
 

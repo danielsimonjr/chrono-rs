@@ -128,7 +128,7 @@ pub(super) fn detect(
     let mut child_hits = Vec::new();
     let mut counts = Vec::new();
     let nsc = solver.is_some();
-    let bullet = solver == Some(crate::joints::Solver::BarzilaiBorweinContact);
+    let bullet = solver.is_some_and(crate::joints::Solver::coupled_contacts);
     let per_triangle = match mesh_mode {
         MeshContactMode::Auto => bullet,
         MeshContactMode::Patch => false,

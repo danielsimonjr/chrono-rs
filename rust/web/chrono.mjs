@@ -546,9 +546,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             };
         },
         setJointSolver(name) {
-            if (name === "bb-contact") {
-                check(typeof wasm.set_bb_contact_solver === "function");
-                wasm.set_bb_contact_solver();
+            if (name === "bb-contact" || name === "pjacobi") {
+                const select = name === "pjacobi" ? wasm.set_pjacobi_solver : wasm.set_bb_contact_solver;
+                check(typeof select === "function");
+                select();
                 return;
             }
             check(["psor", "bb"].includes(name));
@@ -784,6 +785,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
         solveContactRows: (inverseMass, freeVelocity, rows, friction, options = {}) =>
             solveContactRows(wasm, inverseMass, freeVelocity, rows, friction, options),
+        jacobiSolveStats() {
+            const count = wasm.jacobi_solve_stats?.();
+            if (count === 0) return null;
+            check(count === 3);
+            const [iterations, maxViolation, maxDelta] = geometryResult(wasm, count);
+            return { iterations, maxViolation, maxDelta };
+        },
         contactSolveStats() {
             const count = wasm.contact_solve_stats?.();
             if (count === 0) return null;

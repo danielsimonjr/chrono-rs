@@ -390,3 +390,52 @@ fn coupled_rebound_threshold_and_recovery_are_mutually_exclusive() {
         near(world.body(id).unwrap().velocity, target * Vec3::Z);
     }
 }
+
+#[test]
+fn projected_jacobi_applies_exactly_fifty_joint_sweeps_and_clears_stats_in_flight() {
+    let mut world = system(Vec3::ZERO, 0., 0.);
+    world.joint_solver = chrono_rs::joints::Solver::PJacobi;
+    let mut body = sphere(1., Vec3::ZERO);
+    body.velocity = Vec3::Y + Vec3::X;
+    let id = world.add_body(body);
+    world.joints.push(Joint::Guide {
+        body: id,
+        origin: Vec3::ZERO,
+        axis: Vec3::X,
+    });
+    world.step(0.001).unwrap();
+    let stats = world.jacobi_solve_stats().unwrap();
+    assert_eq!(stats.iterations, 50);
+    let incoming = 0.8_f64.powi(49);
+    assert!((stats.max_violation - incoming).abs() < 1e-14);
+    assert!((stats.max_delta - 0.2 * incoming).abs() < 1e-14);
+    let velocity = world.body(id).unwrap().velocity;
+    assert_eq!(velocity.x, 1.);
+    assert!((velocity.y - 0.8 * incoming).abs() < 1e-14);
+    world.joints.clear();
+    world.step(0.001).unwrap();
+    assert!(world.jacobi_solve_stats().is_none());
+    assert!(world.contact_solve_stats().is_none());
+}
+
+#[test]
+fn projected_jacobi_rejects_angular_contact_rows_atomically() {
+    for (rolling, spinning) in [(0.01, 0.), (0., 0.01)] {
+        let mut world = system(Vec3::ZERO, 0.5, 0.);
+        world.joint_solver = chrono_rs::joints::Solver::PJacobi;
+        incline(&mut world, 0.);
+        let resistance = ContactResistance { rolling, spinning };
+        world.body_mut(0).unwrap().resistance = resistance;
+        let mut ball = sphere(2., 0.499 * Vec3::Z);
+        ball.resistance = resistance;
+        ball.velocity = -Vec3::Z;
+        world.add_body(ball);
+        let before = world.checkpoint().unwrap();
+        assert_eq!(
+            world.step(0.001),
+            Err(chrono_rs::physics::Error::ConstraintFailure)
+        );
+        assert_eq!(world.checkpoint().unwrap(), before);
+        assert!(world.jacobi_solve_stats().is_none());
+    }
+}

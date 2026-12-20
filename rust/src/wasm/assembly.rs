@@ -1019,6 +1019,25 @@ pub extern "C" fn body_contact_load(id: usize) -> usize {
     })
 }
 
+/// Projected Jacobi diagnostics from the last successful step, or zero fields.
+#[no_mangle]
+pub extern "C" fn jacobi_solve_stats() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(stats) = world.jacobi_solve_stats() else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                stats.iterations as f64,
+                stats.max_violation,
+                stats.max_delta,
+            ]);
+            out.len()
+        })
+    })
+}
+
 /// Return the iteration count, relative residual and convergence flag, or zero fields.
 #[no_mangle]
 pub extern "C" fn contact_solve_stats() -> usize {

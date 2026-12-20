@@ -1528,6 +1528,7 @@ impl System {
             Solver::Psor => 0,
             Solver::BarzilaiBorwein => 1,
             Solver::BarzilaiBorweinContact => 2,
+            Solver::PJacobi => 3,
         })?;
         w.usize(self.bodies.len())?;
         for body in &self.bodies {
@@ -1859,6 +1860,7 @@ impl System {
             0 => Solver::Psor,
             1 => Solver::BarzilaiBorwein,
             2 => Solver::BarzilaiBorweinContact,
+            3 => Solver::PJacobi,
             _ => return None,
         };
 
@@ -2349,6 +2351,39 @@ mod tests {
         w.u8(0).unwrap();
         w.usize(u32::MAX as usize).unwrap();
         assert!(System::from_checkpoint(&w.finish()).is_none());
+    }
+
+    #[test]
+    fn pjacobi_and_legacy_solver_tags_round_trip() {
+        // Construct the version-one payload independently of the current
+        // solver encoder, including a valid checksum for unknown tags.
+        let archive = |tag| {
+            let mut w = Writer::new(TAG);
+            w.f64(0.).unwrap();
+            w.vec3(Vec3::ZERO).unwrap();
+            for value in [1e4, 10., 0., 0.2] {
+                w.f64(value).unwrap();
+            }
+            w.u8(tag).unwrap();
+            for _ in 0..5 {
+                w.usize(0).unwrap();
+            }
+            w.finish()
+        };
+        for (tag, solver) in [
+            (0, Solver::Psor),
+            (1, Solver::BarzilaiBorwein),
+            (2, Solver::BarzilaiBorweinContact),
+            (3, Solver::PJacobi),
+        ] {
+            let bytes = archive(tag);
+            let restored = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.joint_solver, solver);
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+        }
+        for tag in [4, u8::MAX] {
+            assert!(System::from_checkpoint(&archive(tag)).is_none());
+        }
     }
 
     fn legacy_header(count: usize) -> Writer {

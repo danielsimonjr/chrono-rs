@@ -3,7 +3,7 @@
 //! keeping the principal inertia block diagonal even for rotated bodies.
 use crate::{
     math::{Frame, Quat, Vec3},
-    physics::{Body, ContactLoad, ContactSolveStats, Hit, Nsc},
+    physics::{Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Nsc, SolveStats},
     solver::{Bb, Constraint, Psor},
 };
 
@@ -273,6 +273,14 @@ pub enum Solver {
     BarzilaiBorwein,
     /// Also solve non-smooth contacts with Chrono's coupled cone projection.
     BarzilaiBorweinContact,
+    /// 50 simultaneous sweeps with relaxation 0.2 for scalar and sliding rows.
+    PJacobi,
+}
+
+impl Solver {
+    pub(crate) fn coupled_contacts(self) -> bool {
+        matches!(self, Self::BarzilaiBorweinContact | Self::PJacobi)
+    }
 }
 
 fn components(base: usize, n: Vec3) -> [(usize, f64); 3] {
@@ -382,13 +390,13 @@ pub(crate) fn project(
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
-) -> Result<(Vec<f64>, Option<ContactSolveStats>), ()> {
+) -> Result<(Vec<f64>, Option<SolveStats>), ()> {
     let mut reactions = vec![0.; joints.len()];
     if joints.is_empty() && contacts.is_none() && shafts.is_none() {
         return Ok((reactions, None));
     }
     let mut inv = Vec::with_capacity(6 * bodies.len());
-    let coupled = contacts.is_some() && solver == Solver::BarzilaiBorweinContact;
+    let coupled = contacts.is_some() && solver.coupled_contacts();
     let mut free = Vec::with_capacity(6 * bodies.len());
     let initial = |id: usize| previous.get(id).map(|body| body.position).ok_or(());
     for (id, (body, old)) in bodies.iter().zip(previous).enumerate() {
@@ -586,7 +594,7 @@ pub(crate) fn project(
     let contact_start = constraints.len();
     let mut friction = Vec::new();
     let mut contact_bodies = Vec::new();
-    let solution = if let Some(&ContactStep { material, hits, .. }) = contacts.as_ref() {
+    if let Some(&ContactStep { material, hits, .. }) = contacts.as_ref() {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
         friction.reserve(hits.len());
@@ -602,7 +610,31 @@ pub(crate) fn project(
             }
             friction.push(coefficients);
         }
-        if coupled {
+    }
+    if constraints.is_empty() {
+        return Ok((reactions, None));
+    }
+    let (velocity, stats) = if solver == Solver::PJacobi {
+        // A six-row block requires rolling and spin projection. Reject the
+        // step rather than discarding the angular rows.
+        if friction
+            .iter()
+            .any(|&[_, roll, spin]| roll > 0. || spin > 0.)
+        {
+            return Err(());
+        }
+        let slide: Vec<_> = friction.iter().map(|f| f[0]).collect();
+        let result = crate::solver::PJacobi::default()
+            .solve_contacts(&inv, &free, &mut constraints, contact_start, &slide)
+            .map_err(|_| ())?;
+        let stats = JacobiSolveStats {
+            iterations: result.iterations,
+            max_violation: result.max_violation,
+            max_delta: result.max_delta,
+        };
+        (result.velocity, Some(SolveStats::Jacobi(stats)))
+    } else {
+        let solution = if coupled {
             Bb {
                 tolerance: 1e-11,
                 max_iterations: 300,
@@ -610,7 +642,7 @@ pub(crate) fn project(
                 warm_start: false,
             }
             .solve_contacts(&inv, &free, &mut constraints, contact_start, &friction)
-        } else {
+        } else if contacts.is_some() {
             crate::solver::coulomb::solve_resistance(
                 &inv,
                 &free,
@@ -620,50 +652,42 @@ pub(crate) fn project(
                 1e-9,
                 4096,
             )
-        }
-    } else if constraints.is_empty() {
-        return Ok((reactions, None));
-    } else {
-        match solver {
-            Solver::Psor => Psor {
+        } else if solver == Solver::Psor {
+            Psor {
                 tolerance: VELOCITY_TOLERANCE,
-                // A sticking clutch can couple several gear stages to a light
-                // brake shaft. Allow extra sweeps at the same residual tolerance.
+                // A sticking clutch can couple several gear stages to a light brake shaft.
                 max_iterations: if shafts.is_some() { 4096 } else { 768 },
                 ..Psor::default()
             }
-            .solve(&inv, &free, &mut constraints),
-            Solver::BarzilaiBorwein | Solver::BarzilaiBorweinContact => Bb {
+            .solve(&inv, &free, &mut constraints)
+        } else {
+            Bb {
                 tolerance: VELOCITY_TOLERANCE,
                 max_iterations: 256,
                 ..Bb::default()
             }
-            .solve(&inv, &free, &mut constraints),
+            .solve(&inv, &free, &mut constraints)
         }
-    }
-    .map_err(|_| ())?;
-    // Near-redundant contact rows on stacked faces can stall at a few
-    // nanometres per second. Aim for 1e-9 and reject residuals above
-    // 1e-7 after the full sweep budget. Joint-only solves keep their own bound.
-    // ChSolverBB returns the candidate with the smallest residual even
-    // when it exhausts the iteration budget. Retain that distinction.
-    let stats = coupled.then_some(ContactSolveStats {
-        iterations: solution.iterations,
-        relative_residual: solution.max_violation,
-        converged: solution.converged,
-    });
-    let velocity = if coupled
-        || solution.converged
-        || (contacts.is_some() && solution.max_violation <= 1e-7)
-    {
-        solution.velocity
-    } else if contacts.is_none() {
-        // Closed steering linkages and locked shaft trains can converge
-        // slowly. Correct scalar rows only, checking the same residual
-        // tolerance. Coulomb contact blocks need a different projection.
-        crate::solver::refine(&inv, &free, &mut constraints, VELOCITY_TOLERANCE).ok_or(())?
-    } else {
-        return Err(());
+        .map_err(|_| ())?;
+        let stats = coupled.then_some(SolveStats::Bb(ContactSolveStats {
+            iterations: solution.iterations,
+            relative_residual: solution.max_violation,
+            converged: solution.converged,
+        }));
+        // Coupled BB returns the best candidate even at exhaustion. Stacked
+        // faces in the disk solver may stall just above the target of 1e-9.
+        let velocity = if coupled
+            || solution.converged
+            || (contacts.is_some() && solution.max_violation <= 1e-7)
+        {
+            solution.velocity
+        } else if contacts.is_none() {
+            // Refine near-redundant linkage and shaft rows only.
+            crate::solver::refine(&inv, &free, &mut constraints, VELOCITY_TOLERANCE).ok_or(())?
+        } else {
+            return Err(());
+        };
+        (velocity, stats)
     };
     if let Some(extra) = shafts {
         extra.finish(
