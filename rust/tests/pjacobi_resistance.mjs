@@ -2,51 +2,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { solvePJacobi } from "../web/chrono.mjs";
+import { near, replayResistance } from "./common/projected.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const solve = (...args) => solvePJacobi(module, ...args);
-const inverse = [1, 0.5, 0.25, 0.25, 1, 0.5, 0.5, 0.25, 1, 0.125, 0.25, 0.125];
-const free = [-2, 1, -0.5, -3, 2, -1, 0.5, -1, 0.25, 1, -1, 0.5];
-const seeds = [0.5, -0.125, 0.0625, 0.125, -0.25, 0.125];
-const rows = seeds.map((lambda, i) => ({
-    jacobian: [[i, 1], [i + 6, -1]], unilateral: i === 0, lambda,
-    compliance: [0.125, 0.25, 0.0625, 0.125, 0.25, 0.375][i],
-}));
-const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-13, actual + " vs " + expected);
-
-const csv = await readFile(new URL("./pjacobi-resistance.csv", import.meta.url), "utf8");
-const lines = csv.trim().split("\n");
-assert.equal(lines.length, 30);
-for (const [i, line] of lines.entries()) {
-    const row = line.split(",").map(Number);
-    assert.equal(row.length, 29);
-    const [maxIterations, omega, sharpness, warm, tolerance, mu, roll, spin] = row;
-    const options = {
-        maxIterations, omega, sharpness, warmStart: Boolean(warm), tolerance, friction: [[mu, roll, spin]],
-    };
-    const saved = structuredClone([inverse, free, rows, options]);
-    const result = await solve(inverse, free, rows, options);
-    assert.deepEqual([inverse, free, rows, options], saved);
-    assert.equal(result.iterations, row[8]);
-    assert.equal(result.converged, row[9] < tolerance);
-    assert.equal(result.velocity.length, 12);
-    assert.equal(result.lambda.length, 6);
-    const actual = [result.maxViolation, result.maxDelta, ...result.velocity, ...result.lambda];
-    actual.forEach((value, j) => assert.ok(Math.abs(value - row[j + 9]) < 1e-13,
-        `case ${i} field ${j + 9}, ${value} vs ${row[j + 9]}`));
-
-    const applied = k => (result.velocity[k] - free[k]) / inverse[k];
-    for (let k = 0; k < 6; k++) {
-        near(applied(k), -applied(k + 6));
-        if (k !== 0) near(applied(k), result.lambda[k] - (warm ? seeds[k] : 0));
-    }
-    // The normal increment was recorded before the angular projection.
-    if (result.iterations === 1 && !warm) {
-        near(applied(0), omega / 1.3125 * (2.5 + mu * Math.hypot(2, 0.75)) / (1 + mu * mu));
-        assert.ok(result.lambda[0] > applied(0));
-    }
-}
+const { inverse, free, rows } = await replayResistance(solve, "pjacobi");
 
 {
     const axis = i => ({ jacobian: [[i, 1]] });

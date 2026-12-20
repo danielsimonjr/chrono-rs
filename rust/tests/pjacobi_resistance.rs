@@ -1,5 +1,7 @@
-//! Projected Jacobi with sliding, rolling and spinning resistance.
-use chrono_rs::solver::{Constraint, PJacobi, SolveError};
+//! Projected Jacobi and PSOR with sliding, rolling and spinning resistance.
+#[path = "common/projected.rs"]
+mod projected;
+use chrono_rs::solver::{ChronoPsor, Constraint, PJacobi, SolveError};
 
 const INV: [f64; 12] = [
     1., 0.5, 0.25, 0.25, 1., 0.5, 0.5, 0.25, 1., 0.125, 0.25, 0.125,
@@ -27,46 +29,35 @@ fn near(actual: f64, expected: f64) {
 
 #[test]
 fn replays_chrono_rolling_spinning_and_combined_contacts() {
-    let csv = include_str!("pjacobi-resistance.csv");
-    assert_eq!(csv.lines().count(), 30);
-    for (case, line) in csv.lines().enumerate() {
-        let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(row.len(), 29);
-        let solver = PJacobi {
-            max_iterations: row[0] as usize,
-            omega: row[1],
-            sharpness: row[2],
-            warm_start: row[3] == 1.,
-            tolerance: row[4],
-        };
+    replay::<false>(include_str!("pjacobi-resistance.csv"));
+}
+
+#[test]
+fn psor_replays_chrono_resistance_rows_and_diagnostics() {
+    replay::<true>(include_str!("psor-resistance.csv"));
+}
+
+fn replay<const SEQUENTIAL: bool>(csv: &str) {
+    for (solver, row) in projected::cases::<SEQUENTIAL>(csv, 30, 29) {
         let mut constraints = contact();
         let friction = [[row[5], row[6], row[7]]];
         let result = solver
             .solve_resistance(&INV, &FREE, &mut constraints, 0, &friction)
             .unwrap();
-        assert_eq!(result.iterations as f64, row[8], "case {case}");
-        assert_eq!(result.converged, row[9] < solver.tolerance, "case {case}");
-        assert_eq!(result.velocity.len(), FREE.len());
+        projected::compare(&row, 8, &result, &constraints);
         let lambda = constraints.map(|c| c.lambda);
-        let actual = [result.max_violation, result.max_delta]
-            .into_iter()
-            .chain(result.velocity.iter().copied())
-            .chain(lambda);
-        for (i, value) in actual.enumerate() {
-            let expected = row[9 + i];
-            assert!(
-                (value - expected).abs() < 1e-13,
-                "case {case} field {}, {value} vs {expected}",
-                9 + i
-            );
-        }
         let applied = |i: usize| (result.velocity[i] - FREE[i]) / INV[i];
         for i in 0..6 {
             near(applied(i), -applied(i + 6));
             if i != 0 {
                 near(
                     applied(i),
-                    lambda[i] - if solver.warm_start { SEED[i] } else { 0. },
+                    lambda[i]
+                        - if solver.warm_start && !SEQUENTIAL {
+                            SEED[i]
+                        } else {
+                            0.
+                        },
                 );
             }
         }
@@ -78,6 +69,35 @@ fn replays_chrono_rolling_spinning_and_combined_contacts() {
             assert!(lambda[0] > applied(0));
         }
     }
+}
+
+#[test]
+fn psor_angular_projection_sees_the_applied_contact_force() {
+    let axis = |i| Constraint::bilateral(vec![(i, 1.)], 0.);
+    let mut rows = [
+        Constraint::unilateral(vec![(0, 1.)], 0.),
+        axis(1),
+        axis(2),
+        axis(3),
+        axis(1),
+        axis(4),
+    ];
+    let solver = ChronoPsor {
+        max_iterations: 1,
+        ..ChronoPsor::default()
+    };
+    let result = solver
+        .solve_resistance(
+            &[1.; 5],
+            &[-2., -1., 0., 0., 0.],
+            &mut rows,
+            0,
+            &[[1., 0.5, 0.25]],
+        )
+        .unwrap();
+    // The sliding impulse has already arrested the shared rolling coordinate.
+    assert_eq!(rows.map(|r| r.lambda), [2., 1., 0., 0., 0., 0.]);
+    assert_eq!(result.velocity, [0.; 5]);
 }
 
 #[test]

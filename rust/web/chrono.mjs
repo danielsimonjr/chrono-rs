@@ -573,7 +573,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Object.prototype.toString.call(options) === "[object Object]");
             const { maxIterations = 50, omega = 0.2, sharpness = 1, tolerance = 0, ...unknown } = options;
             check(Object.keys(unknown).length === 0);
-            checkJacobiSettings(maxIterations, omega, sharpness, tolerance);
+            checkSweepSettings(maxIterations, omega, sharpness, tolerance);
             check(wasm.set_jacobi_settings?.(maxIterations, omega, sharpness, tolerance));
         },
         jacobiSettings() {
@@ -1597,18 +1597,18 @@ function checkProjectedSettings(maxIterations, tolerance) {
     check(Number.isFinite(tolerance) && tolerance >= 0);
 }
 
-function checkJacobiSettings(maxIterations, omega, sharpness, tolerance) {
+function checkSweepSettings(maxIterations, omega, sharpness, tolerance) {
     checkProjectedSettings(maxIterations, tolerance);
     check(Number.isFinite(omega) && omega > 0 && omega < 2 &&
         Number.isFinite(sharpness) && sharpness > 0 && sharpness <= 1);
 }
 
-// Both projected solvers use a diagonal inverse mass matrix. Sparse
+// The projected solvers use a diagonal inverse mass matrix. Sparse
 // Jacobians contain [degree of freedom, coefficient] pairs. Supply
 // unilateral: true or finite lower/upper bounds to project the impulse.
 // Friction groups trailing rows as N,U,V for a scalar or [slide,roll,spin].
 // Nonzero roll or spin adds spin, roll-U, roll-V to that contact.
-async function projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, apgd) {
+async function projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, method) {
     const n = inverseMass?.length;
     check(Number.isInteger(n) && n > 0 && n <= 100000 && freeVelocity?.length === n);
     check(Array.isArray(rows) && rows.length <= 100000);
@@ -1633,12 +1633,13 @@ async function projectedInput(source, inverseMass, freeVelocity, rows, friction,
         entries += row.jacobian.length;
         check(entries <= 1000000);
     }
-    check((size + entries + (apgd ? n : 0)) * maxIterations <= 100000000);
+    check((size + entries + (method === "apgd" ? n : 0)) * maxIterations <= 100000000);
 
     const wasm = await instantiate(source);
-    if (apgd) check(typeof wasm.solve_apgd === "function");
+    if (method === "apgd") check(typeof wasm.solve_apgd === "function");
+    if (method === "chrono-psor") check(typeof wasm.solve_chrono_psor === "function");
     // Preserve the original Jacobi scalar and sliding-only entry points.
-    const width = apgd || resistance ? 3 : 1;
+    const width = method === "pjacobi" && !resistance ? 1 : 3;
     const put = doubleWriter(wasm, 2 * n + 7 * size + 2 * entries + width * contacts);
     for (let i = 0; i < n; i++) put(inverseMass[i]);
     for (let i = 0; i < n; i++) put(freeVelocity[i]);
@@ -1666,18 +1667,33 @@ async function projectedInput(source, inverseMass, freeVelocity, rows, friction,
 }
 
 export async function solvePJacobi(source, inverseMass, freeVelocity, rows, options = {}) {
+    return solveSweeps("pjacobi", source, inverseMass, freeVelocity, rows, options);
+}
+
+// Chrono's sequential projected SOR uses the same rows and diagnostics as Jacobi.
+export async function solveChronoPsor(source, inverseMass, freeVelocity, rows, options = {}) {
+    return solveSweeps("chrono-psor", source, inverseMass, freeVelocity, rows, options);
+}
+
+async function solveSweeps(method, source, inverseMass, freeVelocity, rows, options) {
+    const psor = method === "chrono-psor";
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { maxIterations = 50, tolerance = 0, omega = 0.2, sharpness = 1,
+    const { maxIterations = 50, tolerance = 0, omega = psor ? 1 : 0.2, sharpness = 1,
         warmStart = false, friction = [], ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
-    checkJacobiSettings(maxIterations, omega, sharpness, tolerance);
+    checkSweepSettings(maxIterations, omega, sharpness, tolerance);
     const { wasm, n, size, entries, contacts, resistance } =
-        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, false);
+        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, method);
     const args = [n, size, entries, maxIterations, tolerance, omega, sharpness, warmStart];
-    const operation = resistance ? wasm.solve_pjacobi_resistance : wasm.solve_pjacobi_contacts;
-    const count = contacts ? operation?.(...args, contacts) : wasm.solve_pjacobi?.(...args);
-    if (count === -2) throw new RangeError("Singular projected Jacobi constraint");
-    if (count === -3) throw new RangeError("Projected Jacobi numerical overflow");
+    let count;
+    if (psor) {
+        count = wasm.solve_chrono_psor(...args, contacts);
+    } else {
+        const operation = resistance ? wasm.solve_pjacobi_resistance : wasm.solve_pjacobi_contacts;
+        count = contacts ? operation?.(...args, contacts) : wasm.solve_pjacobi?.(...args);
+    }
+    if (count === -2) throw new RangeError(psor ? "Singular Chrono PSOR constraint" : "Singular projected Jacobi constraint");
+    if (count === -3) throw new RangeError(psor ? "Chrono PSOR numerical overflow" : "Projected Jacobi numerical overflow");
     check(count === 4 + n + size);
     const data = geometryResult(wasm, count);
     return {
@@ -1694,7 +1710,7 @@ export async function solveApgd(source, inverseMass, freeVelocity, rows, options
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
     checkProjectedSettings(maxIterations, tolerance);
     const { wasm, n, size, entries, contacts } =
-        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, true);
+        await projectedInput(source, inverseMass, freeVelocity, rows, friction, maxIterations, "apgd");
     const count = wasm.solve_apgd(n, size, entries, maxIterations, tolerance, warmStart, contacts);
     if (count === -2) throw new RangeError("Singular APGD constraint");
     if (count === -3) throw new RangeError("APGD numerical overflow");

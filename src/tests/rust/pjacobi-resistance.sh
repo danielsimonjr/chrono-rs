@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Usage: bash pjacobi-resistance.sh BUILD OUT
-# Generate cpp.csv using the original Chrono_core projected Jacobi solver.
+# Usage: bash pjacobi-resistance.sh BUILD OUT [--psor]
+# Generate cpp.csv using the original Chrono_core projected Jacobi or PSOR solver.
 # Columns: budget,omega,sharpness,warm,tolerance,mu,roll,spin,
 # iterations,error,maxDelta,v0..v11,lambdaN,lambdaU,lambdaV,spin,rollU,rollV.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --psor ]]; then
+    echo "Usage: $0 BUILD OUT [--psor]" >&2
+    exit 2
+fi
+psor=0
+if [[ ${3:-} == --psor ]]; then psor=1; fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -17,13 +23,16 @@ cat > "$out/pjacobi-resistance.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 #include "chrono/solver/ChConstraintContactNormal.h"
 #include "chrono/solver/ChConstraintRollingNormal.h"
 #include "chrono/solver/ChSolverPJacobi.h"
+#include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChSystemDescriptor.h"
 #include "chrono/solver/ChVariablesGeneric.h"
 
 using namespace chrono;
+using Solver = std::conditional_t<USE_PSOR, ChSolverPSOR, ChSolverPJacobi>;
 
 struct Case {
     double friction;
@@ -86,7 +95,7 @@ void run(Case test, int budget, double omega, double sharpness, bool warm, doubl
         ru.GetSchurComplement() != 1.5 || rv.GetSchurComplement() != 1.)
         throw std::runtime_error("Unexpected unaveraged diagonal");
 
-    ChSolverPJacobi solver;
+    Solver solver;
     solver.SetMaxIterations(budget);
     solver.SetTolerance(tolerance);
     solver.SetOmega(omega);
@@ -103,7 +112,7 @@ void run(Case test, int budget, double omega, double sharpness, bool warm, doubl
     if (n < 1 || n > budget || error != solver.GetError() || error != solver.GetViolationHistory().at(n-1))
         throw std::runtime_error("Unexpected iteration diagnostics");
     // The angular projector changes the stored normal impulse, after
-    // PJacobi has already recorded the translation increment for this pass.
+    // the translation increment has already been recorded or applied.
     if (!warm && n == 1) {
         double applied = a.State()(0) + 2.;
         if (applied == normal.GetLagrangeMultiplier() || error != 4.)
@@ -132,7 +141,7 @@ int main() {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DUSE_PSOR="$psor" \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/pjacobi-resistance.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/pjacobi-resistance"
 "$out/pjacobi-resistance" > "$out/cpp.csv"

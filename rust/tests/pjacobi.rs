@@ -1,5 +1,7 @@
-//! Scalar projected Jacobi against ChSolverPJacobi (src/tests/rust/pjacobi.sh).
-use chrono_rs::solver::{Constraint, PJacobi, SolveError};
+//! Scalar projected Jacobi and PSOR against the Chrono C++ fixtures.
+#[path = "common/projected.rs"]
+mod projected;
+use chrono_rs::solver::{ChronoPsor, Constraint, PJacobi, ProjectedSweep, SolveError};
 
 const INV: [f64; 3] = [1., 0.5, 0.25];
 const FREE: [f64; 3] = [-2., 0.5, 1.];
@@ -21,60 +23,103 @@ fn rows() -> [Constraint; 3] {
     rows
 }
 
-fn replay(case: &[f64], free: &[f64], mut constraints: Vec<Constraint>) {
-    let solver = PJacobi {
-        max_iterations: case[0] as usize,
-        omega: case[1],
-        sharpness: case[2],
-        warm_start: case[3] == 1.,
-        tolerance: case[4],
-    };
-    // Both fixtures end with iterations, violation, delta, velocities and multipliers.
-    let expected = &case[case.len() - 6 - constraints.len()..];
-    let result = solver.solve(&INV, free, &mut constraints).unwrap();
-    assert_eq!(result.iterations as f64, expected[0], "{case:?}");
-    assert_eq!(result.converged, expected[1] < solver.tolerance, "{case:?}");
-    assert_eq!(result.velocity.len(), free.len());
-    let actual = [result.max_violation, result.max_delta]
-        .into_iter()
-        .chain(result.velocity)
-        .chain(constraints.iter().map(|c| c.lambda));
-    for (i, value) in actual.enumerate() {
-        assert!(
-            (value - expected[i + 1]).abs() < 1e-13,
-            "result {} for {case:?}, {value} vs {}",
-            i + 1,
-            expected[i + 1]
-        );
+fn replay_scalar<const SEQUENTIAL: bool>(csv: &str) {
+    for (solver, case) in projected::cases::<SEQUENTIAL>(csv, 18, 14) {
+        let mut constraints = rows();
+        let result = solver.solve(&INV, &FREE, &mut constraints).unwrap();
+        projected::compare(&case, 5, &result, &constraints);
     }
 }
 
-fn cases(csv: &str, count: usize, width: usize) -> impl Iterator<Item = Vec<f64>> + '_ {
-    assert_eq!(csv.lines().count(), count);
-    csv.lines().map(move |line| {
-        let fields: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(fields.len(), width);
-        fields
-    })
-}
-
-#[test]
-fn replays_coupled_constraints_and_final_sweep_diagnostics() {
-    for case in cases(include_str!("pjacobi.csv"), 18, 14) {
-        replay(&case, &FREE, rows().to_vec());
-    }
-}
-
-#[test]
-fn replays_boxed_rows_and_near_bound_stopping() {
-    for case in cases(include_str!("pjacobi-boxed.csv"), 32, 16) {
+fn replay_boxed<const SEQUENTIAL: bool>(csv: &str) {
+    for (solver, case) in projected::cases::<SEQUENTIAL>(csv, 32, 16) {
         let mut ab = Constraint::bounded(vec![(0, 1.), (1, -1.)], case[5], -2., 2.);
         ab.compliance = 0.125;
         let mut ac = Constraint::bounded(vec![(0, 1.), (2, -1.)], case[6], -0.25, 0.25);
         ac.compliance = 0.25;
         ac.lambda = case[7];
-        replay(&case, &[0.; 3], vec![ab, ac]);
+        let mut constraints = [ab, ac];
+        let result = solver.solve(&INV, &[0.; 3], &mut constraints).unwrap();
+        projected::compare(&case, 8, &result, &constraints);
     }
+}
+
+#[test]
+fn replays_coupled_constraints_and_final_sweep_diagnostics() {
+    replay_scalar::<false>(include_str!("pjacobi.csv"));
+}
+
+#[test]
+fn replays_boxed_rows_and_near_bound_stopping() {
+    replay_boxed::<false>(include_str!("pjacobi-boxed.csv"));
+}
+
+#[test]
+fn psor_replays_coupled_and_boxed_constraints() {
+    replay_scalar::<true>(include_str!("psor-scalar.csv"));
+    replay_boxed::<true>(include_str!("psor-boxed.csv"));
+}
+
+#[test]
+fn psor_updates_velocity_after_each_row_and_stops_strictly_below_tolerance() {
+    let default = ChronoPsor::default();
+    assert_eq!((default.max_iterations, default.tolerance), (50, 0.));
+    assert_eq!(
+        (default.omega, default.sharpness, default.warm_start),
+        (1., 1., false)
+    );
+    let mut rows = [-1., 1.].map(|bias| Constraint::bilateral(vec![(0, 1.)], bias));
+    rows[0].lambda = f64::NAN; // Unused in a cold start.
+    let solver = ChronoPsor {
+        max_iterations: 1,
+        tolerance: 2.,
+        ..default
+    };
+    let result = solver.solve(&[1.], &[0.], &mut rows).unwrap();
+    // First row takes velocity to 1, so the second sees a residual of 2.
+    assert_eq!(rows.map(|row| row.lambda), [1., -2.]);
+    assert_eq!(result.velocity, [-1.]);
+    assert_eq!((result.max_violation, result.max_delta), (2., 2.));
+    assert!(!result.converged);
+}
+
+#[test]
+fn psor_warm_start_applies_the_unprojected_seed_before_smoothing() {
+    let solver = ChronoPsor {
+        max_iterations: 1,
+        warm_start: true,
+        sharpness: 0.5,
+        ..ChronoPsor::default()
+    };
+    let mut rows = [Constraint::unilateral(vec![(0, 1.)], 0.)];
+    rows[0].lambda = -0.5;
+    let result = solver.solve(&[1.], &[-1.], &mut rows).unwrap();
+    // Initial velocity -1.5 gives a projected impulse of 1. Smoothing gives 0.25.
+    assert_eq!((result.max_violation, result.max_delta), (1.5, 0.75));
+    assert_eq!(rows[0].lambda, 0.25);
+    assert_eq!(result.velocity, [-0.75]);
+}
+
+#[test]
+fn psor_overflow_after_the_first_row_leaves_all_seeds_intact() {
+    let mut constraints = rows();
+    // The first trial sets the velocity to 1e308. Adding the second
+    // bias to this updated velocity overflows within the same sweep.
+    for (row, bias) in constraints.iter_mut().zip([-1e308, 1e308]) {
+        let seed = row.lambda;
+        *row = Constraint::bilateral(vec![(0, 1.)], bias);
+        row.lambda = seed;
+    }
+    rejects(
+        ChronoPsor {
+            max_iterations: 1,
+            ..ChronoPsor::default()
+        },
+        &INV,
+        &[0.; 3],
+        constraints,
+        SolveError::NumericalOverflow,
+    );
 }
 
 #[test]
@@ -159,8 +204,8 @@ fn warm_start_applies_only_the_smoothed_change_after_projection() {
     assert_eq!(result.velocity, [-1.875]);
 }
 
-fn rejects(
-    solver: PJacobi,
+fn rejects<const SEQUENTIAL: bool>(
+    solver: ProjectedSweep<SEQUENTIAL>,
     inverse_mass: &[f64],
     free: &[f64],
     mut rows: [Constraint; 3],
@@ -176,32 +221,36 @@ fn rejects(
 
 #[test]
 fn invalid_settings_state_and_sparse_rows_preserve_every_seed() {
+    check_invalid(PJacobi::default());
+    check_invalid(ChronoPsor::default());
+}
+
+fn check_invalid<const SEQUENTIAL: bool>(base: ProjectedSweep<SEQUENTIAL>) {
     use SolveError::*;
-    let base = PJacobi::default();
     for solver in [
-        PJacobi {
+        ProjectedSweep {
             max_iterations: 0,
             ..base
         },
-        PJacobi {
+        ProjectedSweep {
             tolerance: -1.,
             ..base
         },
-        PJacobi {
+        ProjectedSweep {
             tolerance: f64::INFINITY,
             ..base
         },
-        PJacobi { omega: 0., ..base },
-        PJacobi { omega: 2., ..base },
-        PJacobi {
+        ProjectedSweep { omega: 0., ..base },
+        ProjectedSweep { omega: 2., ..base },
+        ProjectedSweep {
             omega: f64::NAN,
             ..base
         },
-        PJacobi {
+        ProjectedSweep {
             sharpness: 0.,
             ..base
         },
-        PJacobi {
+        ProjectedSweep {
             sharpness: 1.01,
             ..base
         },
@@ -227,7 +276,7 @@ fn invalid_settings_state_and_sparse_rows_preserve_every_seed() {
     let mut invalid = rows();
     invalid[2].lambda = f64::NAN;
     rejects(
-        PJacobi {
+        ProjectedSweep {
             warm_start: true,
             ..base
         },
@@ -277,11 +326,16 @@ fn overflow_after_successful_sweeps_is_atomic() {
 
 #[test]
 fn empty_sweeps_follow_chrono_strict_tolerance() {
+    check_empty(PJacobi::default());
+    check_empty(ChronoPsor::default());
+}
+
+fn check_empty<const SEQUENTIAL: bool>(base: ProjectedSweep<SEQUENTIAL>) {
     for (tolerance, iterations) in [(0., 7), (1e-12, 1)] {
-        let solver = PJacobi {
+        let solver = ProjectedSweep {
             max_iterations: 7,
             tolerance,
-            ..PJacobi::default()
+            ..base
         };
         let free = solver.solve(&[0.5], &[3.], &mut []).unwrap();
         assert_eq!(free.velocity, [3.]);

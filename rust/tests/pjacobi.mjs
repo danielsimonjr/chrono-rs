@@ -2,48 +2,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { solvePJacobi } from "../web/chrono.mjs";
+import { replayScalar } from "./common/projected.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const solve = (...args) => solvePJacobi(module, ...args);
-const inverse = new Float64Array([1, 0.5, 0.25]);
-const pair = (a, b) => [[a, 1], [b, -1]];
-const coupled = [
-    { jacobian: pair(0, 1), bias: 0.25, compliance: 0.125, lambda: -0.25 },
-    { jacobian: pair(0, 2), bias: 2.5, compliance: 0.25, lambda: 0.125, unilateral: true },
-    { jacobian: pair(1, 2), bias: -0.75, compliance: 0.125, lambda: 0.5, unilateral: true },
-];
-
-async function replay(file, count, width, free, makeRows) {
-    const csv = await readFile(new URL(file, import.meta.url), "utf8");
-    const lines = csv.trim().split("\n");
-    assert.equal(lines.length, count);
-    for (const [i, line] of lines.entries()) {
-        const row = line.split(",").map(Number);
-        assert.equal(row.length, width);
-        const [maxIterations, omega, sharpness, warm, tolerance] = row;
-        const constraints = makeRows(row);
-        const before = structuredClone([inverse, free, constraints]);
-        const result = await solve(inverse, free, constraints,
-            { maxIterations, omega, sharpness, warmStart: Boolean(warm), tolerance });
-        assert.deepEqual([inverse, free, constraints], before);
-        assert.ok(result.velocity instanceof Float64Array && result.lambda instanceof Float64Array);
-        assert.equal(result.velocity.length, free.length);
-        assert.equal(result.lambda.length, constraints.length);
-        const [iterations, ...expected] = row.slice(-(6 + constraints.length));
-        assert.equal(result.iterations, iterations);
-        assert.equal(result.converged, expected[0] < tolerance);
-        const actual = [result.maxViolation, result.maxDelta, ...result.velocity, ...result.lambda];
-        actual.forEach((value, j) => assert.ok(Math.abs(value - expected[j]) < 1e-13,
-            `${file} case ${i}, result ${j}: ${value} vs ${expected[j]}`));
-    }
-}
-
-await replay("pjacobi.csv", 18, 14, [-2, 0.5, 1], () => coupled);
-await replay("pjacobi-boxed.csv", 32, 16, [0, 0, 0], row => [
-    { jacobian: pair(0, 1), bias: row[5], lower: -2, upper: 2, compliance: 0.125 },
-    { jacobian: pair(0, 2), bias: row[6], lower: -0.25, upper: 0.25, compliance: 0.25, lambda: row[7] },
-]);
+const { inverse, coupled } = await replayScalar(solve, "pjacobi");
 
 const j = { jacobian: [[0, 1]] };
 {
