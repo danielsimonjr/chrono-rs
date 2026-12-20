@@ -2582,6 +2582,29 @@ self-contact uses the deformable values of 0.35 and 0.4. The bounce
 threshold applies to both. Return values and history handling are the
 same as for `stepRigidMeshWithSelfContact`.
 
+For several rigid meshes, use `Mesh::step_rigid_meshes_with_materials`
+with a slice of materials or `mesh.stepRigidMeshesWithMaterials` with an
+array. Provide one entry per body in registration order, then the material
+for all deformable faces. For example, with two plates and six nodes:
+
+```js
+const surfaces = [
+    { friction: 0.05, restitution: 0.6 },
+    { friction: 0.5, restitution: 0.25 },
+    { friction: 0.35, restitution: 0.4 },
+];
+const step = mesh.stepRigidMeshesWithMaterials(
+    1 / 128, plates, [[0, 1, 2], [3, 4, 5]], [3 / 32, 1 / 32], surfaces,
+    { envelopes: [1 / 64, 1 / 128], bounceThreshold: 1 / 256 },
+);
+plates = step.bodies;
+```
+
+The first plate uses friction 0.05 and restitution 0.4 against the
+deformable surface. The second uses 0.35 and 0.25. Self-contact uses
+0.35 and 0.4. The result includes both `contacts` and `selfContacts`.
+The plates exclude each other.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

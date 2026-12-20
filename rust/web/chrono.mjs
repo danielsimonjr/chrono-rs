@@ -1602,9 +1602,9 @@ function meshApi(wasm, gravity) {
         return { record, vertexCount, rigidCount };
     }
     function stepRigid(dt, body, faces, radii, material, options, kind) {
-        const multiple = kind === "triangles" || kind === "meshes" || kind === "combinedMeshes";
+        const multiple = kind === "triangles" || kind === "meshes" || kind === "combinedMeshes" || kind === "materialMeshes";
         const indexed = kind !== "triangle" && kind !== "triangles";
-        const separate = kind === "materials";
+        const separate = kind === "materials" || kind === "materialMeshes";
         const combined = kind === "combined" || kind === "combinedMeshes" || separate;
         check(Object.prototype.toString.call(options) === "[object Object]" && Array.isArray(faces));
         const { envelopes = [0, 0], restitution, bounceThreshold, ...projection } = options;
@@ -1612,7 +1612,8 @@ function meshApi(wasm, gravity) {
         const impact = indexed || multiple || restitution !== undefined || bounceThreshold !== undefined;
         const extended = impact || pair[0] > 0 || pair[1] > 0;
         let step;
-        if (multiple && combined) step = wasm.mesh_step_rigid_meshes_with_self_contact;
+        if (multiple && separate) step = wasm.mesh_step_rigid_meshes_with_materials;
+        else if (multiple && combined) step = wasm.mesh_step_rigid_meshes_with_self_contact;
         else if (multiple) step = indexed ? wasm.mesh_step_rigid_meshes : wasm.mesh_step_rigid_triangles;
         else if (separate) step = wasm.mesh_step_rigid_mesh_with_materials;
         else if (combined) step = wasm.mesh_step_rigid_mesh_with_self_contact;
@@ -1645,12 +1646,16 @@ function meshApi(wasm, gravity) {
         const { code, settings } = projectionOptions(dt, maxHits + maxSelfHits, projection);
         check(explicitMethods[code] === "explicit");
         const [rigidRadius, meshRadius] = edgeRadii(undefined, radii);
-        const contact = extended ? pair : [];
+        const contact = extended ? pair : [], coefficients = [];
         if (separate) {
-            check(Array.isArray(material) && material.length === 2 && !("restitution" in options));
+            check(Array.isArray(material) && material.length === bodyCount + 1 && !("restitution" in options));
             const threshold = bounceThreshold === undefined ? 0.1 : bounceThreshold;
             check(Number.isFinite(threshold) && threshold >= 0);
-            contact.push(...surfaceMaterial(material[0]), ...surfaceMaterial(material[1]), threshold);
+            // The single-body export takes two pairs inline. A batch passes
+            // its variable-length list through the shared data buffer.
+            const target = multiple ? coefficients : contact;
+            for (let i = 0; i <= bodyCount; i++) target.push(...surfaceMaterial(material[i]));
+            contact.push(threshold);
         } else {
             check(Number.isFinite(material) && material >= 0);
             contact.push(material);
@@ -1658,7 +1663,7 @@ function meshApi(wasm, gravity) {
         }
         const ids = new Float64Array(3 * faceCount);
         for (let i = 0; i < faceCount; i++) ids.set(faceIds(faces[i]), 3 * i);
-        writeVectors(wasm, wasm.mesh_values, ...records, ids);
+        writeVectors(wasm, wasm.mesh_values, ...records, ids, coefficients);
         const counts = multiple ? [bodyCount, faceCount] : indexed ? [vertices, rigidFaces, faceCount] : [faceCount];
         const size = step(dt, ...counts, rigidRadius, meshRadius, ...contact, ...settings);
         const stride = 16 + Number(indexed) + Number(multiple);
@@ -1841,6 +1846,10 @@ function meshApi(wasm, gravity) {
         },
         stepRigidMeshesWithSelfContact(dt, bodies, faces, radii, friction, options = {}) {
             return stepRigid(dt, bodies, faces, radii, friction, options, "combinedMeshes");
+        },
+        // One material per body, followed by the deformable surface material.
+        stepRigidMeshesWithMaterials(dt, bodies, faces, radii, materials, options = {}) {
+            return stepRigid(dt, bodies, faces, radii, materials, options, "materialMeshes");
         },
         stepRigidMesh(dt, body, faces, radii, friction, options = {}) {
             return stepRigid(dt, body, faces, radii, friction, options, "mesh");
