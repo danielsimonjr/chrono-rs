@@ -610,8 +610,26 @@ Native Rust and Wasm use scalar mode and direct Hooke contact. The
 pair has one to four penetrating points on steps 38–139. The last eight
 steps of contact carry zero rigid load. The tests combine rigid and shell
 loads to check each cylinder's linear and angular impulse and compare
-the entire trajectory with C++. The native replay restores the rigid
-world at step 80 while retaining the current panel state.
+the entire trajectory with C++. Both targets restore the rigid world
+at step 80 while retaining the current panel state.
+
+### Box impact while loading a flexible seam
+
+Run `bash src/tests/rust/shell-cylinder-pair.sh BUILD OUT --box-impact`
+with the FEA-enabled sources at `032147c`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-box-impact.csv`. The two 0.25 m cubes start flat, with
+the same centers, velocities, masses, margins and diagonal inertia as
+the cylinders above. The trace uses the same 91 fields.
+
+The panel receives four contacts through step 112 and three at step
+113. Both cubes clear the panel at step 114. Their mutual collision
+continues, with four contact points on steps 38–124 and two at step
+125. Rigid contact forces fall to zero at step 118. Native Rust and
+Wasm replay all 455 shell and 350 rigid contacts, checking the four
+node trajectories, both rigid states, the shell witnesses and forces,
+and the net rigid forces and torques. At step 80 both targets restore
+the rigid checkpoint with four active points. The Wasm test compares
+the contact list before reset and after restore.
 
 ### Shell collision families
 

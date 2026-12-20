@@ -8,30 +8,47 @@ use chrono_rs::{
     physics::Body,
     shell::Mesh,
 };
-use shell_panel::replay_bending_panel;
+use shell_panel::{replay_bending_panel, replay_panel};
 use shell_primitive::{filtered_group, replay, rollback, MARGIN, SWEEP};
+
+fn flat_box(margin: f64) -> Body {
+    let mut body = Body::cuboid(1., Vec3::Z * 0.125, Vec3::new(0.25, 0.25, 0.25)).unwrap();
+    body.mesh_box_margin = margin;
+    body
+}
 
 fn tilted_box(margin: f64) -> Body {
     // The tilted core corner has a vertical support of 5/3 of its half length.
-    let z = (0.125 - margin) * (5. / 3.) + margin;
-    let mut body = Body::cuboid(1., Vec3::Z * z, Vec3::new(0.25, 0.25, 0.25)).unwrap();
-    body.mesh_box_margin = margin;
+    let mut body = flat_box(margin);
+    body.position.z = (0.125 - margin) * (5. / 3.) + margin;
     body.orientation = Quat::new(2., 1., 1., 0.).normalized();
     body
 }
 
 #[test]
 fn flat_box_loads_both_faces_of_a_bending_panel() {
-    let mut body = tilted_box(MARGIN);
-    body.position.z = 0.125;
-    body.orientation = Quat::IDENTITY;
     let count = replay_bending_panel(
         include_str!("shell-box-flat-seam.csv"),
-        body,
+        flat_box(MARGIN),
         [(0., 0., 0.25)],
         [[109, 109]],
     );
     assert_eq!(count, 2 * 117);
+}
+
+#[test]
+fn colliding_boxes_exchange_impulses_while_loading_the_panel() {
+    let x = 17. / 128.;
+    let y = 14. / 128.;
+    let counts = replay_panel(
+        include_str!("shell-box-impact.csv"),
+        flat_box(MARGIN),
+        [(-x, -y, 0.25), (x, y, -0.25)],
+        [[106, 105], [106, 106]],
+        true,
+    );
+    // Four rigid contacts on steps 38 through 124, then two on step 125.
+    assert_eq!(counts, (455, 4 * 87 + 2));
 }
 
 #[test]

@@ -4,26 +4,26 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--impact|--capsule|--box|--box-tilted|--mesh]
+# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--impact|--box-impact|--capsule|--box|--box-tilted|--mesh]
 # Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv (default),
 # rust/tests/shell-cylinder-two.csv (--two, repeats the body block),
-# rust/tests/shell-cylinder-impact.csv (--impact, includes rigid collision loads),
+# rust/tests/shell-{cylinder,box}-impact.csv (--impact, --box-impact),
 # rust/tests/shell-capsule-seam.csv (--capsule, upright capsule),
 # rust/tests/shell-box-{flat,tilted}-seam.csv (--box, --box-tilted), or
 # rust/tests/shell-mesh-seam.csv (--mesh, two disconnected triangles).
 usage() {
-    echo "Usage: $0 BUILD OUT [--two|--impact|--capsule|--box|--box-tilted|--mesh]" >&2
+    echo "Usage: $0 BUILD OUT [--two|--impact|--box-impact|--capsule|--box|--box-tilted|--mesh]" >&2
     exit 2
 }
 (( $# <= 3 )) || usage
 case ${3:-} in
-    ""|--two|--impact|--capsule|--box|--box-tilted|--mesh) ;;
+    ""|--two|--impact|--box-impact|--capsule|--box|--box-tilted|--mesh) ;;
     *) usage ;;
 esac
 # Rows contain step, shell contact count, four node (position, velocity) pairs,
 # body position, velocity, world spin, quaternion wxyz, face mask,
 # then (force, rigid witness) for each of faces 012 and 023.
-# --impact appends the rigid contact count, then each rigid-only world
+# Both impact modes append the rigid contact count, then each rigid-only world
 # force and torque about the pre-step center (body 0 followed by body 1).
 # State is post-step. Contacts are pre-step and zero-filled when absent.
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -115,9 +115,9 @@ int main(int argc, char** argv) {
         return 1;
     const std::string mode = argv[2];
     const bool tilted = mode == "--box-tilted";
-    const bool box = tilted || mode == "--box";
+    const bool box = tilted || mode == "--box" || mode == "--box-impact";
     const bool capsule = mode == "--capsule";
-    const bool impact = mode == "--impact";
+    const bool impact = mode == "--impact" || mode == "--box-impact";
     const bool two = impact || mode == "--two";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
@@ -191,6 +191,7 @@ int main(int argc, char** argv) {
         auto body = std::make_shared<ChBody>();
         body->SetMass(1.);
         body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
+        const ChVector3d start(side * (impact ? 17./128. : .25), side * (impact ? 14./128. : .25), .125);
         if (mode == "--mesh") {
             // The two tips straddle the diagonal, one above each panel face.
             auto tips = std::make_shared<ChTriangleMeshConnected>();
@@ -205,7 +206,7 @@ int main(int argc, char** argv) {
                 body->SetPos({9./128., 0., 13./64.});
                 body->SetRot(ChQuaternion<>(2., 1., 1., 0.).GetNormalized());
             } else {
-                body->SetPos({0., 0., 0.125});
+                body->SetPos(start);
             }
             body->AddCollisionShape(std::make_shared<ChCollisionShapeBox>(contact, ChVector3d(0.25)));
             body->GetCollisionModel()->SetSafeMargin(margin);
@@ -213,9 +214,7 @@ int main(int argc, char** argv) {
             body->SetPos({-1./64., 0., 0.25});
             body->AddCollisionShape(std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
         } else {
-            const double x = impact ? 17./128. : .25;
-            const double y = impact ? 14./128. : .25;
-            body->SetPos({side*x, side*y, 0.125});
+            body->SetPos(start);
             body->SetRot(QuatFromAngleY(CH_PI_2));
             body->AddCollisionShape(std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
             body->GetCollisionModel()->SetSafeMargin(margin);
@@ -306,7 +305,7 @@ int main(int argc, char** argv) {
     }
     csv.close();
     if (impact && !collided)
-        throw std::runtime_error("Expected cylinder collision");
+        throw std::runtime_error("Expected rigid collision");
     if (!bent)
         throw std::runtime_error("Expected bending across the diagonal");
 }
