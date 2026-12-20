@@ -283,8 +283,29 @@ then a mask with bit 0 for the sphere and bit 1 for self-contact.
 Native and Wasm tests compare all six nodes, sphere motion and both forces
 after each step. Absolute component tolerances are 1e-8 m, 1e-7 m/s,
 1e-7 rad/s and 1e-5 N. This tests a single shell with disconnected triangles
-under smooth Hooke contact. Coupling a group of shells to the same rigid
-world remains open.
+under smooth Hooke contact.
+
+### Multiple shells sharing one rigid sphere
+
+Run `bash src/tests/rust/shell-sphere.sh BUILD OUT --group` with an FEA-enabled
+build of the C++ sources at `59fc34b`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-sphere-group.csv`. Two independent triangles at z = 0 and
+z = 0.5 m contact the same sliding sphere throughout 256 steps. The final
+seven columns give each panel's force on the sphere and the contact mask
+(lower bit 0, upper bit 1). Both tangential forces initially point along
+negative x and their torques cancel. The 512 contacts test smooth Hooke
+contact with one sphere. Native and Wasm replays check positions within
+1e-8 m, velocities within 1e-7 m/s and spin within 1e-7 rad/s per component.
+The lower force tolerance is 1e-5 N. The upper tolerance is 1.5e-5 N.
+At steps 209 and 215 Bullet's reported depth differs from the analytical
+plane distance computed from the C++ pre-step state by 8.85e-8 and 1.03e-7 m.
+At 128 N/m this accounts for 1.13e-5 and 1.32e-5 N of the observed force
+differences of 1.18e-5 and 1.36e-5 N.
+
+The group tests also split the disconnected tip in `shell-mixed.csv` into a
+second mesh and check all 232 contacts against the original trajectory.
+Other rigid shapes and non-smooth contact with
+deformable shells remain open.
 
 ### Shell collision families
 
