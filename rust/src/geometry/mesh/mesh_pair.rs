@@ -718,6 +718,7 @@ impl CollisionMesh {
         other: Option<&Self>,
         envelopes: [f64; 2],
         radii: [f64; 2],
+        proxies: Option<&mut crate::broadphase::TriangleProxies>,
     ) -> Option<Vec<([usize; 2], Contact)>> {
         let mut remaining = 1 << 24;
         let mut hits = self.indexed_with_margin(
@@ -728,6 +729,29 @@ impl CollisionMesh {
             Some(f64::from(radii[0] as f32) + f64::from(radii[1] as f32)),
             &mut remaining,
         )?;
+        if let Some(history) = proxies {
+            // Include same-surface pairs in the cache. Their slots affect
+            // cleanup even though the query returns only cross-surface hits.
+            let transform = Transform::new(Frame::IDENTITY)?;
+            let mut bounds = Vec::new();
+            for (side, mesh) in [self, other?].into_iter().enumerate() {
+                let margins = [envelopes[side] as f32, radii[side] as f32];
+                for id in 0..mesh.faces().len() {
+                    bounds.push(face_bounds(mesh, id, &transform, margins)?);
+                }
+            }
+            let order = history.advance(&bounds)?;
+            let split = self.faces().len();
+            let ranks: BTreeMap<_, _> = order
+                .iter()
+                .enumerate()
+                .filter(|&(_, &(a, b))| a < split && b >= split)
+                .map(|(rank, &(a, b))| ([a, b - split], rank))
+                .collect();
+            hits.retain(|(pair, _)| ranks.contains_key(pair));
+            hits.sort_by_key(|(pair, _)| ranks[pair]);
+            return Some(hits);
+        }
         // On binding, each later proxy discovers the earlier proxies
         // in tree order. Keep manifold slots stable within each pair.
         if hits.windows(2).any(|pair| pair[0].0 != pair[1].0) && self.faces().len() > 1 {

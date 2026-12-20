@@ -2845,8 +2845,28 @@ four solver iterations and alters later contact timing.
 
 The two friction settings yield 250 contacts, 242 carrying load.
 This verifies a fresh binding order on these patches. The stateless
-query does not retain Bullet's pair cache across frames. Ordering after
-proxy removal or reinsertion on large moving meshes and implicit
+query does not retain Bullet's pair cache across frames.
+
+### Pair history during separation and return
+
+Run `bash src/tests/rust/fea-bullet-history.sh BUILD OUT` and compare
+`OUT/cpp.csv` with `rust/tests/fea-bullet-history.csv`. One persistent
+Chrono world moves the same two patches between heights 0.1 and 1 m.
+The nine queries include two separated frames before the first return
+and three before the second. The four witnesses are geometrically
+identical on return, but Bullet changes the order twice.
+
+| Pass | Ordered (upper, lower) triangle indices |
+| --- | --- |
+| Initial | (0, 0), (1, 1), (0, 1), (0, 1) |
+| First return | (0, 1), (0, 1), (0, 0), (1, 1) |
+| Second return | (1, 1), (0, 0), (0, 1), (0, 1) |
+
+Both `fea_history.rs` and `fea_history.mjs` compare all 16 contacts
+using the opt-in history. Triangle bounds update the persistent tree
+even on misses. The cache includes within-surface slots during cleanup.
+This case verifies collision reporting under prescribed motion.
+Persistent ordering in larger worlds with other colliders and implicit
 coupled dynamics remain unverified.
 
 ### Crossing a deforming seam

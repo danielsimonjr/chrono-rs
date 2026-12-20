@@ -1666,6 +1666,16 @@ function meshApi(wasm, gravity) {
             const query = extended ? wasm.mesh_bullet_surface_contacts_with_envelopes : wasm.mesh_bullet_surface_contacts;
             return readMeshContacts(surfaceContacts(query, first, second, radii, friction, extended ? pair : []));
         },
+        // Retain contact history across successful queries for this mesh.
+        trackedBulletSurfaceContacts(first, second, radii, friction, envelopes = [0, 0]) {
+            const size = surfaceContacts(wasm.mesh_tracked_bullet_surface_contacts,
+                first, second, radii, friction, nonnegativePair(envelopes));
+            return readMeshContacts(size);
+        },
+        clearBulletHistory() {
+            check(typeof wasm.mesh_clear_bullet_history === "function");
+            wasm.mesh_clear_bullet_history();
+        },
         // Each face uses the same sweep. Pairs sharing a node are excluded.
         bulletSelfContacts(faces, radius, friction, envelope = 0) {
             check(Number.isFinite(envelope) && envelope >= 0 && Number.isFinite(2 * envelope));

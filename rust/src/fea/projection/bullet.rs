@@ -3,6 +3,7 @@ use super::{
     face_weights, Error, ExplicitMethod, Hit, Mesh, Participants, Projection, Target, Vec3,
     NO_EDGES,
 };
+use crate::broadphase::TriangleProxies;
 use crate::geometry::CollisionMesh;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -138,6 +139,62 @@ fn surface(
     CollisionMesh::from_nodes(vertices, triangles).ok_or(Error::InvalidProjection)
 }
 
+/// Persistent broadphase for one ordered pair of deforming surfaces.
+/// Advance once per collision pass, including frames with no contact.
+/// Reordering faces or changing sweep radii or envelopes starts a new history.
+#[derive(Clone, Debug, Default)]
+pub struct BulletHistory {
+    first: Vec<[usize; 3]>,
+    second: Vec<[usize; 3]>,
+    radii: [f64; 2],
+    envelopes: [f64; 2],
+    proxies: TriangleProxies,
+}
+
+impl BulletHistory {
+    /// Forget all proxy and pair ordering information.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Query the current geometry. Invalid queries preserve the last successful pass.
+    pub fn surface_contacts(
+        &mut self,
+        mesh: &Mesh,
+        first: &[[usize; 3]],
+        second: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+    ) -> Result<Vec<TriangleContact>, Error> {
+        let same = self.first == first
+            && self.second == second
+            && self.radii == radii
+            && self.envelopes == envelopes;
+        let mut trial = if same {
+            self.proxies.clone()
+        } else {
+            TriangleProxies::default()
+        };
+        let hits = mesh.triangle_contacts(
+            first,
+            Some(second),
+            radii,
+            envelopes,
+            friction,
+            Some(&mut trial),
+        )?;
+        if !same {
+            self.first = first.to_vec();
+            self.second = second.to_vec();
+            self.radii = radii;
+            self.envelopes = envelopes;
+        }
+        self.proxies = trial;
+        Ok(hits)
+    }
+}
+
 impl Mesh {
     /// Compute penetrating triangle contacts using the scalar Bullet mesh
     /// algorithm with identity transforms and zero envelope. Recompute on
@@ -162,7 +219,7 @@ impl Mesh {
         envelopes: [f64; 2],
         friction: f64,
     ) -> Result<Vec<TriangleContact>, Error> {
-        self.triangle_contacts(first, Some(second), radii, envelopes, friction)
+        self.triangle_contacts(first, Some(second), radii, envelopes, friction, None)
     }
 
     /// Query one deforming surface using the same scalar geometry as
@@ -185,7 +242,7 @@ impl Mesh {
         envelope: f64,
         friction: f64,
     ) -> Result<Vec<TriangleContact>, Error> {
-        self.triangle_contacts(faces, None, [radius; 2], [envelope; 2], friction)
+        self.triangle_contacts(faces, None, [radius; 2], [envelope; 2], friction, None)
     }
 
     fn triangle_contacts(
@@ -195,6 +252,7 @@ impl Mesh {
         radii: [f64; 2],
         envelopes: [f64; 2],
         friction: f64,
+        proxies: Option<&mut TriangleProxies>,
     ) -> Result<Vec<TriangleContact>, Error> {
         let sum = radii[0] + radii[1];
         if envelopes
@@ -221,7 +279,7 @@ impl Mesh {
             return Ok(Vec::new());
         }
         let hits = a
-            .indexed_xyz_contacts(b.as_ref(), [ea, eb], radii)
+            .indexed_xyz_contacts(b.as_ref(), [ea, eb], radii, proxies)
             .ok_or(Error::InvalidProjection)?;
         let mut result = Vec::with_capacity(hits.len());
         for ([i, j], hit) in hits {

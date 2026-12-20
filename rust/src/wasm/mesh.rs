@@ -2,9 +2,9 @@
 use super::geometry::{index, DATA};
 use crate::{
     fea::{
-        ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace,
-        NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact, TriangleContact,
-        TriangleImpact,
+        BulletHistory, ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh,
+        NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact,
+        TriangleContact, TriangleImpact,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -13,6 +13,7 @@ use std::cell::RefCell;
 
 thread_local! {
     pub(super) static MESH: RefCell<Mesh> = RefCell::new(Mesh::new(Vec3::ZERO));
+    static BULLET_HISTORY: RefCell<BulletHistory> = RefCell::new(BulletHistory::default());
 }
 
 #[no_mangle]
@@ -22,7 +23,13 @@ pub extern "C" fn mesh_reset(x: f64, y: f64, z: f64) -> bool {
         return false;
     }
     MESH.with(|m| m.replace(Mesh::new(g)));
+    mesh_clear_bullet_history();
     true
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_clear_bullet_history() {
+    BULLET_HISTORY.set(BulletHistory::default());
 }
 
 #[no_mangle]
@@ -430,6 +437,39 @@ pub extern "C" fn mesh_bullet_surface_contacts_with_envelopes(
         )
     })
     .map_or(-1, write_triangle_contacts)
+}
+
+/// Advance the remembered surface pairs only after the complete output
+/// fits the contact budget and has been written to the shared buffer.
+#[no_mangle]
+pub extern "C" fn mesh_tracked_bullet_surface_contacts(
+    first_count: usize,
+    second_count: usize,
+    first_radius: f64,
+    second_radius: f64,
+    first_envelope: f64,
+    second_envelope: f64,
+    friction: f64,
+) -> i32 {
+    let Some((history, hits)) = query_surfaces(first_count, second_count, |mesh, first, second| {
+        let mut history = BULLET_HISTORY.with_borrow(Clone::clone);
+        let hits = history.surface_contacts(
+            mesh,
+            first,
+            second,
+            [first_radius, second_radius],
+            [first_envelope, second_envelope],
+            friction,
+        )?;
+        Ok((history, hits))
+    }) else {
+        return -1;
+    };
+    let size = write_triangle_contacts(hits);
+    if size >= 0 {
+        BULLET_HISTORY.set(history);
+    }
+    size
 }
 
 /// Query unordered triangle pairs on a single surface. Return the same

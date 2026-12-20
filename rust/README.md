@@ -2331,6 +2331,32 @@ the returned order so that contacts sharing nodes interact in each
 solver iteration. WebAssembly accepts up to 1,155 faces for self-contact
 and 33,333 returned contacts.
 
+### Tracking contact order across frames
+
+For a pair of deforming surfaces that separate and return, keep one
+history per pair. Query once per collision pass, even when the surfaces
+are far apart. Keep face IDs and their order stable.
+
+```js
+// Inside the simulation loop
+const hits = mesh.trackedBulletSurfaceContacts(upper, lower, [1 / 32, 3 / 32], 0.5);
+mesh.stepProjectedMeshContacts(1 / 128, [], hits);
+```
+
+JavaScript keeps one history per mesh. Call `mesh.clearBulletHistory()`
+to begin a new sequence. The optional final argument is the same pair
+of envelopes accepted by `bulletSurfaceContacts`. In Rust, keep a
+`fea::BulletHistory::default()` and call
+`history.surface_contacts(&mesh, &upper, &lower, radii, envelopes, friction)`.
+Use `history.clear()` to reset.
+
+Changing either face list, either radius or either envelope starts a new
+sequence. Changing friction preserves the order. Failed queries leave
+the previous history intact. A successful query advances the history
+independently of any subsequent solver step. The cache holds up to
+65,536 overlapping proxy pairs, including pairs within each surface
+that affect the order but do not produce cross-surface contacts.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.

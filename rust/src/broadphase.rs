@@ -6,7 +6,7 @@ mod mesh_tree;
 use crate::geometry::Aabb;
 use crate::math::Vec3;
 use crate::physics::Body;
-pub(crate) use mesh_tree::MeshTree;
+pub(crate) use mesh_tree::{MeshTree, TriangleProxies};
 
 #[derive(Clone, Debug)]
 struct Interval {
