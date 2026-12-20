@@ -2866,8 +2866,26 @@ Both `fea_history.rs` and `fea_history.mjs` compare all 16 contacts
 using the opt-in history. Triangle bounds update the persistent tree
 even on misses. The cache includes within-surface slots during cleanup.
 This case verifies collision reporting under prescribed motion.
-Persistent ordering in larger worlds with other colliders and implicit
-coupled dynamics remain unverified.
+
+### Simultaneous pair removal and insertion
+
+The same script generates `OUT/array.csv` for
+`rust/tests/fea-bullet-array.csv`. Each skin contains five disconnected
+two-triangle patches spaced 4 m apart. The first pass reports 20 contacts.
+Each of the next 11 passes lifts two patches and reports 12 contacts.
+The two replays compare all 152 contacts in callback order, including
+both face indices, the signed gap, the normal and both witnesses.
+
+Bullet adds potential pairs before removing stale ones. The dispatcher
+releases old manifolds during removal and allocates new ones afterward.
+When a pair leaves and another enters during the same pass, the two
+lists can fill a vacated slot differently. Using the potential pair
+order for reporting fails six of the twelve passes, even with identical
+contact geometry. The tracked query retains both lists.
+
+This checks two skins with prescribed motion. Ordering with unrelated
+rigid colliders in the same world and implicit coupled dynamics remain
+unverified.
 
 ### Crossing a deforming seam
 
