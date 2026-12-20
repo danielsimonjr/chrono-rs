@@ -1,0 +1,146 @@
+// Two tips and a common base belong to three independent shells.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createShell, createShellGroup } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const dt = 1 / 1024, d = 1 / 32;
+const panels = [
+    [[-1, -1, 0], [1, -1, 0], [0, 1, 0]],
+    [[-0.375, -0.25, d], [-0.625, -0.25, d + 0.5], [-0.375, -0.5, d + 0.5]],
+    [[0.375, -0.25, d], [0.625, -0.25, d + 0.5], [0.375, 0, d + 0.5]],
+];
+const smc = { model: "hooke", useMaterialProperties: false };
+const material = {
+    sweepRadius: d, friction: 0.5,
+    coefficients: { kn: 128, kt: 4096, gn: 2, gt: 1 },
+};
+const moving = {
+    sweepRadius: d, friction: 0.125, restitution: 0.25,
+    coefficients: { kn: 256, kt: 2048, gn: 6, gt: 3 },
+};
+
+function addPanel(mesh, panel) {
+    const ids = panels[panel].map(p => mesh.addNode(p));
+    mesh.addTriangle(ids, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
+    if (panel === 2) for (const id of ids) mesh.setVelocity(id, [0.25, 0, -0.125]);
+}
+
+async function scene(order = [0, 1, 2]) {
+    const group = await createShellGroup(module, 3);
+    const options = order.map((panel, i) => {
+        addPanel(group.shells[i], panel);
+        const surface = panel === 2 ? moving : material;
+        return i === 0 ? { ...surface, smc } : surface;
+    });
+    return { group, options };
+}
+
+function state(mesh, count = 3) {
+    return { time: mesh.time, nodes: Array.from({ length: count }, (_, id) => mesh.node(id)) };
+}
+
+function momentum(nodes) {
+    const p = [0, 0, 0];
+    for (const { velocity, mass } of nodes) velocity.forEach((v, j) => p[j] += mass * v);
+    return p;
+}
+
+const csv = await readFile(new URL("./shell-group.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n");
+assert.equal(rows.length, 256);
+// The moving tip's lower friction coefficient caps its slip force at
+// 0.125 times the 6.25 N normal force. The stationary tip receives 4 N.
+const forces = [[0.78125, 0, -10.25], [0, 0, 4], [-0.78125, 0, 6.25]];
+for (const order of [[0, 1, 2], [2, 1, 0]]) {
+    const { group, options } = await scene(order);
+    const initial = group.shells.map(m => momentum(state(m).nodes));
+    for (const [step, line] of rows.entries()) {
+        const row = line.split(",").map(Number);
+        assert.equal(row.length, 56);
+        assert.equal(row[0], step);
+        assert.equal(group.step(dt, options, [false, false, false]), row[1]);
+        const change = [0, 0, 0];
+        for (const [i, mesh] of group.shells.entries()) {
+            const panel = order[i];
+            const { nodes, time } = state(mesh);
+            assert.equal(time, (step + 1) * dt);
+            momentum(nodes).forEach((p, j) => {
+                const delta = p - initial[i][j];
+                change[j] += delta;
+                if (step === 0) assert.ok(Math.abs(delta - dt * forces[panel][j]) < 1e-12);
+            });
+            let column = 2 + 18 * panel;
+            for (const { position, velocity } of nodes) {
+                for (const [v, tolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
+                    for (const value of v) {
+                        assert.ok(Math.abs(value - row[column]) <= tolerance,
+                            `step ${step}, field ${column}, ${value} vs ${row[column]}`);
+                        column++;
+                    }
+                }
+            }
+        }
+        assert.ok(Math.hypot(...change) < 1e-12);
+    }
+}
+
+// A single shell can still contain both faces and use the self-contact flag.
+for (const enabled of [false, true]) {
+    const gravity = [0, 0, -9.81];
+    const group = await createShellGroup(module, 1, [gravity]);
+    const expected = await createShell(module, gravity);
+    for (const mesh of [group.shells[0], expected]) {
+        addPanel(mesh, 0);
+        addPanel(mesh, 1);
+    }
+    const options = { ...material, smc };
+    if (enabled) assert.equal(expected.stepWithSelfContact(dt, options), 1);
+    else expected.step(dt);
+    assert.equal(group.step(dt, [options], [enabled]), Number(enabled));
+    assert.deepEqual(state(group.shells[0], 6), state(expected, 6));
+}
+
+for (const count of [0, -1, 1.5, 257, NaN, "3"]) {
+    await assert.rejects(createShellGroup(module, count), RangeError);
+}
+await assert.rejects(createShellGroup(module, 2, [[0, 0, 0]]), RangeError);
+await assert.rejects(createShellGroup(module, 1, [[0, Infinity, 0]]), RangeError);
+{
+    const group = await createShellGroup(module, 256);
+    const options = Array(256).fill(material);
+    options[0] = { ...material, smc };
+    assert.equal(group.step(dt, options, Array(256).fill(false)), 0);
+    assert.ok(group.shells.every(m => m.time === dt));
+}
+
+{
+    const { group, options } = await scene();
+    const flags = [true, false, true];
+    const snapshot = () => group.shells.map(m => state(m));
+    const before = snapshot();
+    for (const bad of [undefined, [], flags.slice(1), [1, false, false], [false, , true]]) {
+        assert.throws(() => group.step(dt, options, bad), RangeError);
+    }
+    for (const bad of [[], options.slice(0, 2), [...options, moving],
+        [options[0], { ...material, smc }, moving], [options[0], material, { ...moving, friction: -1 }]]) {
+        assert.throws(() => group.step(dt, bad, flags), RangeError);
+    }
+    assert.throws(() => group.step(0, options, flags), RangeError);
+    assert.deepEqual(snapshot(), before);
+    group.shells[2].step(dt);
+    const advanced = snapshot();
+    assert.throws(() => group.step(dt, options, flags), RangeError);
+    assert.deepEqual(snapshot(), advanced);
+}
+
+{
+    const { group, options } = await scene();
+    group.shells[0].setLoad(0, [1, 0, 0]);
+    group.shells[2].addNode([0, 0, 1]);
+    const snapshot = () => group.shells.map((m, i) => state(m, i === 2 ? 4 : 3));
+    const before = snapshot();
+    assert.throws(() => group.step(dt, options, [true, true, true]), RangeError);
+    assert.deepEqual(snapshot(), before);
+}
