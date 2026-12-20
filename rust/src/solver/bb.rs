@@ -214,14 +214,10 @@ impl Bb {
             .any(|c| c.lower.is_finite() && c.lower < 0.);
         // ChSolverBB forms the free right-hand side separately from
         // N*lambda. Cancellation in J*v can change the best iterate.
-        // The six-component rigid-body reduction also applies at zero
-        // friction. A contact still contributes three rows in that case.
-        let split = coupled
-            && joint_rows == 0
-            && !cohesive
-            && friction
-                .iter()
-                .all(|&[_, roll, spin]| roll == 0. && spin == 0.);
+        // Sliding and rolling contacts both use six DOFs per rigid body.
+        // The extra torque rows have zero translational coefficients, but
+        // still need the same per-body products and BB gradient differences.
+        let split = coupled && joint_rows == 0 && !cohesive;
         let difference_gradients = cohesive || split;
         let mut change = vec![
             0.;
@@ -508,6 +504,54 @@ mod tests {
         let mut rows = vec![Constraint::unilateral(vec![(0, 1.)], 0.)];
         rows.extend((1..6).map(|i| Constraint::bilateral(vec![(i, 1.)], 0.)));
         rows
+    }
+
+    #[test]
+    fn rolling_blocks_keep_rigid_reductions_in_a_mixed_contact_solve() {
+        // In the angular row, the two large terms cancel within the odd
+        // lane, leaving -1 in the even lane. A sequential sum loses it.
+        // Two six-DOF bodies each contribute one block to every contact row.
+        let row = |axis: usize, normal: bool| {
+            let mut jacobian = (0..12).map(|i| (i, 0.)).collect::<Vec<_>>();
+            jacobian[axis].1 = 1.;
+            jacobian[axis + 6].1 = -1.;
+            if normal {
+                Constraint::unilateral(jacobian, 0.)
+            } else {
+                Constraint::bilateral(jacobian, 0.)
+            }
+        };
+        let mut rows = vec![row(0, true), row(1, false), row(2, false)];
+        rows.extend((0..6).map(|i| row(i, i == 0)));
+        rows[6].jacobian[4].1 = 1.;
+        rows[6].jacobian[5].1 = 1.;
+        // Only excite the spin row, not either rolling tangent.
+        rows[7].jacobian[4].1 = 0.;
+        rows[8].jacobian[5].1 = 0.;
+        let mut free = [0.; 12];
+        free[0] = -1.;
+        free[3..6].copy_from_slice(&[2f64.powi(54), -1., -2f64.powi(54)]);
+        let result = Bb {
+            max_iterations: 1,
+            ..Bb::default()
+        }
+        .solve_contacts(
+            &[1.; 12],
+            &free,
+            &mut rows,
+            0,
+            &[[0.5, 0., 0.], [0.5, 0.25, 0.5]],
+        )
+        .unwrap();
+        // The cold BB step starts at 1e-4. Clipping spin changes only the
+        // second contact's normal. Rolling lies inside its cone.
+        let projected = (1e-4 + 0.5 * 1e-4) / 1.25;
+        assert_eq!(result.iterations, 1);
+        assert_eq!(rows[0].lambda, 1e-4);
+        assert_eq!(rows[3].lambda, projected);
+        // The cone rescales the trial spin by projected torque over trial magnitude.
+        assert_eq!(rows[6].lambda, (0.5 * projected / 1e-4) * 1e-4);
+        assert_eq!([rows[7].lambda, rows[8].lambda], [0., 0.]);
     }
 
     #[test]

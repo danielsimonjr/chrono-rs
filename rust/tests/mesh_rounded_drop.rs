@@ -4,7 +4,7 @@ use chrono_rs::{
     geometry::CollisionMesh,
     joints::Solver,
     math::Vec3,
-    physics::{Body, MeshContactMode, Nsc, System},
+    physics::{Body, ContactResistance, MeshContactMode, Nsc, System},
     surface::TriangleMesh,
 };
 use std::{
@@ -58,7 +58,14 @@ fn probe(kind: &str, upper: bool) -> (Body, f64) {
     (body, half)
 }
 
-fn run(out: &mut impl Write, fixture: &str) -> io::Result<()> {
+#[derive(Clone, Copy, PartialEq)]
+enum Resistance {
+    None,
+    Both,
+    FloorOnly,
+}
+
+fn run(out: &mut impl Write, fixture: &str, mode: Resistance) -> io::Result<()> {
     let mut fields = fixture.split(',');
     let pair = fields.next().unwrap();
     let friction: f64 = fields.next().unwrap().parse().unwrap();
@@ -87,6 +94,17 @@ fn run(out: &mut impl Write, fixture: &str) -> io::Result<()> {
     b.position = a.position + Vec3::Z * (ha + hb - OVERLAP);
     b.velocity = Vec3::new(0., 0., -0.75);
     let mut bodies = [floor(), a, b];
+    let resistance = ContactResistance {
+        rolling: 1. / 128.,
+        spinning: 1. / 256.,
+    };
+    if mode != Resistance::None {
+        bodies[0].resistance = resistance;
+        bodies[1].resistance = resistance;
+        if mode == Resistance::Both {
+            bodies[2].resistance = resistance;
+        }
+    }
     if reverse {
         bodies.reverse();
     }
@@ -175,18 +193,44 @@ fn run(out: &mut impl Write, fixture: &str) -> io::Result<()> {
     Ok(())
 }
 
-#[test]
-fn rounded_stacks_match_chrono_and_restart() -> io::Result<()> {
-    let sink: Box<dyn Write> = match std::env::var_os("CHRONO_ROUNDED_TRACE") {
+fn replay(fixtures: &str, mode: Resistance, trace: &str) -> io::Result<()> {
+    let sink: Box<dyn Write> = match std::env::var_os(trace) {
         Some(path) => Box::new(File::create(path)?),
         None => Box::new(io::sink()),
     };
     let mut out = BufWriter::new(sink);
     let mut cases = std::collections::BTreeSet::new();
-    for fixture in include_str!("mesh-rounded-drop.csv").lines() {
+    for fixture in fixtures.lines() {
         assert!(cases.insert(fixture.split(',').take(3).collect::<Vec<_>>()));
-        run(&mut out, fixture)?;
+        run(&mut out, fixture, mode)?;
     }
     assert_eq!(cases.len(), 28);
     out.flush()
+}
+
+#[test]
+fn rounded_stacks_match_chrono_and_restart() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop.csv"),
+        Resistance::None,
+        "CHRONO_ROUNDED_TRACE",
+    )
+}
+
+#[test]
+fn resistance_at_both_interfaces() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop-resistance.csv"),
+        Resistance::Both,
+        "CHRONO_RESISTANCE_TRACE",
+    )
+}
+
+#[test]
+fn sliding_before_rolling_in_mixed_stacks() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop-mixed-resistance.csv"),
+        Resistance::FloorOnly,
+        "CHRONO_MIXED_TRACE",
+    )
 }

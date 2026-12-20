@@ -5,14 +5,10 @@ import { createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const fixtures = (await readFile(new URL("./mesh-rounded-drop.csv", import.meta.url), "utf8")).trim().split("\n");
-const trace = process.env.CHRONO_ROUNDED_TRACE;
-let scene = 0;
 const world = await createSystem(module);
 const replay = await createSystem(module);
 const dt = 1 / 256;
 const gravity = [0, 0, -9.81];
-const rows = [];
 const floor = { fixed: true, mesh: {
     vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0.5, 0.5, 0]],
     triangles: [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]], sweepRadius: 1 / 32,
@@ -31,7 +27,7 @@ function halfHeight(shape) {
     return (shape.box?.[2] ?? shape.cylinder[1]) / 2;
 }
 
-function setup(pair, friction, reverse) {
+function setup(pair, friction, reverse, mode) {
     world.reset(gravity);
     world.setJointSolver("bb-contact");
     world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
@@ -48,6 +44,9 @@ function setup(pair, friction, reverse) {
         const id = world.addBody(shape);
         ids[layer] = id;
         world.setCollisionFilter(id, 0, 0x7fff);
+        if (mode === "both" || (mode === "floor" && layer < 2)) {
+            world.setContactResistance(id, { rolling: 1 / 128, spinning: 1 / 256 });
+        }
         if (!layer) continue;
         world.setInertia(id, [1, 1, 1]);
         if (shape.box) world.setMeshBoxMargin(id, 1 / 128);
@@ -68,59 +67,69 @@ function appendHit(row, hit, ids) {
     else row.push(b, a, hit.depth, ...hit.pointB, ...hit.pointA, ...normal.map(v => -v));
 }
 
-for (const pair of pairs) {
-    for (const friction of [0, 0.5]) {
-        for (const reverse of [0, 1]) {
-            const [name, mu, order, schedule, ...state] = fixtures[scene++].split(",");
-            assert.deepEqual([name, Number(mu), Number(order)], [pair, friction, reverse]);
-            const expected = schedule.split(" ");
-            assert.equal(expected.length, 128);
-            assert.equal(state.length, 26);
-            const ids = setup(pair, friction, reverse);
-            const movers = ids.slice(1);
-            for (let step = 0; step < 128; step++) {
-                const row = [pair, friction, reverse, step];
-                const key = row.join("/");
-                const hits = world.contacts();
-                const before = movers.map(id => world.state(id).velocity);
-                replay.restore(world.checkpoint());
-                assert.deepEqual(replay.contacts(), hits, key);
-                world.step(dt);
-                replay.step(dt);
-                assert.deepEqual(replay.checkpoint(), world.checkpoint(), key);
-                for (const id of movers) {
-                    const s = world.state(id);
-                    row.push(...s.position, ...s.orientation, ...s.velocity, ...s.angularVelocity);
+async function compare(mode, suffix, trace) {
+    const file = new URL(`./mesh-rounded-drop${suffix}.csv`, import.meta.url);
+    const fixtures = (await readFile(file, "utf8")).trim().split("\n");
+    const rows = [];
+    let scene = 0;
+    for (const pair of pairs) {
+        for (const friction of [0, 0.5]) {
+            for (const reverse of [0, 1]) {
+                const [name, mu, order, schedule, ...state] = fixtures[scene++].split(",");
+                assert.deepEqual([name, Number(mu), Number(order)], [pair, friction, reverse]);
+                const expected = schedule.split(" ");
+                assert.equal(expected.length, 128);
+                assert.equal(state.length, 26);
+                const ids = setup(pair, friction, reverse, mode);
+                const movers = ids.slice(1);
+                for (let step = 0; step < 128; step++) {
+                    const row = [pair, friction, reverse, step];
+                    const key = row.join("/");
+                    const hits = world.contacts();
+                    const before = movers.map(id => world.state(id).velocity);
+                    replay.restore(world.checkpoint());
+                    assert.deepEqual(replay.contacts(), hits, key);
+                    world.step(dt);
+                    replay.step(dt);
+                    assert.deepEqual(replay.checkpoint(), world.checkpoint(), key);
+                    for (const id of movers) {
+                        const s = world.state(id);
+                        row.push(...s.position, ...s.orientation, ...s.velocity, ...s.angularVelocity);
+                    }
+                    for (const [i, id] of movers.entries()) {
+                        const velocity = world.state(id).velocity;
+                        const impulse = world.contactLoad(id).force.map(f => dt * f);
+                        impulse.forEach((v, j) => assert.ok(
+                            Math.abs(v - 2 * (velocity[j] - before[i][j] - gravity[j] * dt)) < 1e-10, key));
+                        row.push(...impulse);
+                    }
+                    row.push(hits.length, world.contactSolveStats()?.iterations ?? 0);
+                    for (const hit of hits) appendHit(row, hit, ids);
+                    assert.equal(row.length, 38 + 12 * hits.length, key);
+                    assert.ok(row.slice(1).every(Number.isFinite), key);
+                    const sequence = hits.map(hit => {
+                        const a = ids.indexOf(hit.a), b = ids.indexOf(hit.b);
+                        assert.equal(Math.abs(a - b), 1, key);
+                        return Math.min(a, b);
+                    }).join("");
+                    assert.equal(row[37] + ":" + sequence, expected[step], key);
+                    if (step === 127) {
+                        state.forEach((value, i) => {
+                            const delta = Math.abs(row[i + 4] - Number(value));
+                            // Chrono exports its unnormalized quaternion.
+                            if (i % 13 >= 3 && i % 13 <= 6) assert.ok(delta < 1e-14, key);
+                            else assert.equal(delta, 0, key);
+                        });
+                    }
+                    if (trace) rows.push(row.join(","));
                 }
-                for (const [i, id] of movers.entries()) {
-                    const velocity = world.state(id).velocity;
-                    const impulse = world.contactLoad(id).force.map(f => dt * f);
-                    impulse.forEach((v, j) => assert.ok(
-                        Math.abs(v - 2 * (velocity[j] - before[i][j] - gravity[j] * dt)) < 1e-10, key));
-                    row.push(...impulse);
-                }
-                row.push(hits.length, world.contactSolveStats()?.iterations ?? 0);
-                for (const hit of hits) appendHit(row, hit, ids);
-                assert.equal(row.length, 38 + 12 * hits.length, key);
-                assert.ok(row.slice(1).every(Number.isFinite), key);
-                const sequence = hits.map(hit => {
-                    const a = ids.indexOf(hit.a), b = ids.indexOf(hit.b);
-                    assert.equal(Math.abs(a - b), 1, key);
-                    return Math.min(a, b);
-                }).join("");
-                assert.equal(row[37] + ":" + sequence, expected[step], key);
-                if (step === 127) {
-                    state.forEach((value, i) => {
-                        const delta = Math.abs(row[i + 4] - Number(value));
-                        // Chrono exports its unnormalized quaternion.
-                        if (i % 13 >= 3 && i % 13 <= 6) assert.ok(delta < 1e-14, key);
-                        else assert.equal(delta, 0, key);
-                    });
-                }
-                if (trace) rows.push(row.join(","));
             }
         }
     }
+    assert.equal(scene, fixtures.length);
+    if (trace) await writeFile(trace, rows.join("\n") + "\n");
 }
-assert.equal(scene, fixtures.length);
-if (trace) await writeFile(trace, rows.join("\n") + "\n");
+
+await compare("none", "", process.env.CHRONO_ROUNDED_TRACE);
+await compare("both", "-resistance", process.env.CHRONO_RESISTANCE_TRACE);
+await compare("floor", "-mixed-resistance", process.env.CHRONO_MIXED_TRACE);

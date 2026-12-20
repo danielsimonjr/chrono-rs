@@ -574,7 +574,7 @@ pub(crate) fn project(
     }
     let contact_start = constraints.len();
     let mut friction = Vec::new();
-    let mut sliding_bodies = Vec::new();
+    let mut contact_bodies = Vec::new();
     let solution = if let Some(&(material, hits, _)) = contacts.as_ref() {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
@@ -582,12 +582,12 @@ pub(crate) fn project(
         for hit in hits {
             let coefficients =
                 contact::append(hit, material, previous, dt, &mut constraints, coupled)?;
-            if contact::sliding_frame(coupled, coefficients) {
-                if sliding_bodies.is_empty() {
-                    sliding_bodies.resize(bodies.len(), false);
+            if coupled {
+                if contact_bodies.is_empty() {
+                    contact_bodies.resize(bodies.len(), false);
                 }
-                sliding_bodies[hit.a] = true;
-                sliding_bodies[hit.b] = true;
+                contact_bodies[hit.a] = true;
+                contact_bodies[hit.b] = true;
             }
             friction.push(coefficients);
         }
@@ -661,7 +661,7 @@ pub(crate) fn project(
             dt,
         )?;
     }
-    // A sliding contact must not switch the rotation update of an
+    // A coupled contact must not switch the rotation update of an
     // unrelated body in the same system.
     for (id, ((body, old), v)) in bodies
         .iter_mut()
@@ -669,7 +669,7 @@ pub(crate) fn project(
         .zip(velocity.as_chunks::<6>().0)
         .enumerate()
     {
-        let sliding = sliding_bodies.get(id).copied().unwrap_or(false)
+        let scatter_rotation = contact_bodies.get(id).copied().unwrap_or(false)
             // A newly inserted spinning mesh needs the same quaternion
             // derivative as in free flight, even if other bodies collide.
             || (coupled
@@ -678,7 +678,7 @@ pub(crate) fn project(
         if !body.fixed {
             let velocity = Vec3::new(v[0], v[1], v[2]);
             body.position = old.position + velocity * dt;
-            let q = if sliding {
+            let q = if scatter_rotation {
                 contact::rotation(old)
             } else {
                 old.frame().rotation
@@ -688,7 +688,7 @@ pub(crate) fn project(
             if !angle.is_finite() {
                 return Err(());
             }
-            if sliding {
+            if scatter_rotation {
                 contact::scatter(body, q, omega, dt);
             } else {
                 body.angular_velocity = q.rotate(omega);

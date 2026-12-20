@@ -964,7 +964,7 @@ The rebound check runs five restitution settings with each force law at Bullet's
 
 Run `bash src/tests/rust/nsc-resistance.sh build out/resistance dist-runtime` with the same C++ build. The reference uses ChSystemNSC with Bullet and unpreconditioned Barzilai–Borwein. It reads contact couples via ReportAllContacts. The C++ body torque getter sums force moments only. Rust includes direct couples in contact loads.
 
-The 84 impacts cover three coordinate axes, both body orders, fixed supports and mobile pairs. With `setJointSolver("bb-contact")`, all 84 cases agree with C++ to within 3.38 × 10⁻¹² N s in linear impulse, 1.88 × 10⁻¹⁰ N m s in angular impulse and 9.38 × 10⁻¹⁰ rad/s in angular velocity. These impacts have no sliding friction, gravity, restitution or penetration recovery. They do not establish convergence for mixed friction on a stack.
+The 84 impacts cover three coordinate axes, both body orders, fixed supports and mobile pairs. With `setJointSolver("bb-contact")`, all 84 cases agree with C++ to within 9.91 × 10⁻¹⁴ N s in linear impulse, 1.25 × 10⁻¹⁴ N m s in angular impulse and 6.26 × 10⁻¹⁴ rad/s in angular velocity. These impacts have no sliding friction, gravity, restitution or penetration recovery. They do not establish convergence for mixed friction on a stack.
 
 The same script also checks the default fixed-normal projection against its own analytical predictions.
 
@@ -976,9 +976,9 @@ The same script also checks the default fixed-normal projection against its own 
 
 Run `bash src/tests/rust/nsc-mixed.sh build out/mixed dist-runtime`. The unpreconditioned coupled solver uses separate contact witnesses, a projected-gradient probe of 1e-6 and a relative tolerance of 1e-11. Both implementations use the best available iterate after at most 300 iterations. Inspect `contactSolveStats()` before relying on the loads.
 
-In a 100-step sticking test, oblique gravity and an external torque simultaneously load the sliding, rolling and spinning rows. Every step converged. With the original single-precision Bullet witnesses the maximum differences were below 1.21 × 10⁻¹³ N in force and 4.25 × 10⁻¹⁵ N m in total torque. Both implementations also matched the force and torque needed to stop the initial motion and balance the applied loads.
+In a 100-step sticking test, oblique gravity and an external torque simultaneously load the sliding, rolling and spinning rows. Every step converged. With the original single-precision Bullet witnesses the maximum differences were below 1.21 × 10⁻¹³ N in force and 4.37 × 10⁻¹⁵ N m in total torque. Both implementations also matched the force and torque needed to stop the initial motion and balance the applied loads.
 
-A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. Both implementations exhausted the iteration budget on 94 steps. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
+A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. C++ exhausted the iteration budget on 94 steps and Wasm on 88. The convergence flags differ on 18 steps. The peak position difference is 0.00882 m. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
 
 Open work includes implicit stiff contact, penalty contact envelopes and broader full-system comparisons.
 
@@ -1134,8 +1134,55 @@ python3 src/tests/rust/mesh-rounded-drop.py "$out" --fixture "$out/summary.csv"
 cmp rust/tests/mesh-rounded-drop.csv "$out/summary.csv"
 ```
 
-These runs cover sliding friction. They do not exercise rolling resistance,
-cohesion, joints or a moving floor.
+### Rolling and spinning on a four-face floor
+
+Two more runs repeat all 28 stacks with rolling resistance of 1/128 m
+and spinning resistance of 1/256 m. The first applies both lengths to
+every body. The second leaves the top body free of resistance, so the
+upper interface uses three rows and the floor interface uses six.
+Chrono reports and solves all three-row contacts first, preserving
+manifold order within each group. The dispatcher retains its own slot
+order when material properties change.
+
+| Interfaces with resistance | Steps | Contacts | BB iterations | Steps at 300 iterations | Both interfaces loaded |
+|---|---:|---:|---:|---:|---:|
+| Both | 3,584 | 12,295 | 252,492 | 555 | 1,939 |
+| Floor only | 3,584 | 12,079 | 183,623 | 289 | 1,933 |
+
+Across the 7,168 additional steps, native Rust and Wasm match C++
+positions, velocities, angular velocities, linear impulses, ordered
+contact geometry and iteration counts exactly. Normalized quaternion
+errors stay below 1e−15. In 844 steps the solver reaches its iteration
+limit. The agreement on these stacks does not extend to the
+[high-speed sphere on a box](#sustained-mixed-friction).
+
+The coupled solver uses Chrono's global Y reference to construct the
+contact plane, rotates pure torque rows into body coordinates and
+reduces each six-component body contribution separately. The C++
+generator checks the contact couples against their bounds. The trace
+compares net linear impulses and both angular velocities. It does not
+compare individual torque multipliers. These scenes omit cohesion,
+joints and moving floors.
+
+Run the two additional comparisons from the repository root.
+
+```sh
+out="$PWD/out/rolling"
+for mode in resistance mixed-resistance; do
+    bash src/tests/rust/mesh-rounded-drop.sh build "$out/$mode" "--$mode"
+done
+export CHRONO_RESISTANCE_TRACE="$out/resistance/native.csv"
+export CHRONO_MIXED_TRACE="$out/mixed-resistance/native.csv"
+cargo test --locked --test mesh_rounded_drop
+export CHRONO_RESISTANCE_TRACE="$out/resistance/wasm.csv"
+export CHRONO_MIXED_TRACE="$out/mixed-resistance/wasm.csv"
+node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
+unset CHRONO_RESISTANCE_TRACE CHRONO_MIXED_TRACE
+for mode in resistance mixed-resistance; do
+    python3 src/tests/rust/mesh-rounded-drop.py "$out/$mode" --fixture "$out/$mode/summary.csv"
+    cmp "rust/tests/mesh-rounded-drop-$mode.csv" "$out/$mode/summary.csv"
+done
+```
 
 ### Connected triangles against boxes
 

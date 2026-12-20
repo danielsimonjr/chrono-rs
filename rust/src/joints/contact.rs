@@ -137,15 +137,9 @@ impl Body {
     }
 }
 
-// Six-row contacts also use the tangents for direct rolling torques.
-// Preserve their existing basis and the disk solver's common-point rows.
-pub(super) fn sliding_frame(coupled: bool, friction: [f64; 3]) -> bool {
-    coupled && !has_resistance(friction)
-}
-
 // ChContact sets the contact plane from the normal and global Y.
-fn axes(n: Vec3, sliding: bool) -> [Vec3; 3] {
-    if !sliding {
+fn axes(n: Vec3, coupled: bool) -> [Vec3; 3] {
+    if !coupled {
         let [u, v] = perpendiculars(n);
         return [n, u, v];
     }
@@ -158,37 +152,45 @@ fn axes(n: Vec3, sliding: bool) -> [Vec3; 3] {
     [n, z.cross(n), z]
 }
 
-// ChBody forms the rotational rows in local coordinates. For sliding
-// contacts rotate both vectors before crossing them, using the entries
-// of ChMatrix33::SetFromQuaternion with the world-to-body rotation.
-fn angular_row(q: Quat, arm: Vec3, n: Vec3, local: bool) -> Vec3 {
-    if !local {
+// Rows of ChMatrix33::SetFromQuaternion for a world-to-body rotation.
+fn local_rows(q: Quat) -> [Vec3; 3] {
+    let Quat { w, x, y, z } = q;
+    [
+        Vec3::new(
+            2. * (w * w + x * x) - 1.,
+            2. * (x * y - w * z),
+            2. * (x * z + w * y),
+        ),
+        Vec3::new(
+            2. * (x * y + w * z),
+            2. * (w * w + y * y) - 1.,
+            2. * (y * z - w * x),
+        ),
+        Vec3::new(
+            2. * (x * z - w * y),
+            2. * (y * z + w * x),
+            2. * (w * w + z * z) - 1.,
+        ),
+    ]
+}
+
+// ChBody::ComputeJacobianForContactPart explicitly rotates both vectors
+// before crossing them, using a left-to-right sum for each projection.
+fn angular_row(q: Quat, arm: Vec3, n: Vec3, coupled: bool) -> Vec3 {
+    if !coupled {
         return q.rotate(arm.cross(n));
     }
-    let Quat { w, x, y, z } = q;
-    let transform = |v: Vec3| {
-        Vec3::new(
-            Vec3::new(
-                2. * (w * w + x * x) - 1.,
-                2. * (x * y - w * z),
-                2. * (x * z + w * y),
-            )
-            .dot(v),
-            Vec3::new(
-                2. * (x * y + w * z),
-                2. * (w * w + y * y) - 1.,
-                2. * (y * z - w * x),
-            )
-            .dot(v),
-            Vec3::new(
-                2. * (x * z - w * y),
-                2. * (y * z + w * x),
-                2. * (w * w + z * z) - 1.,
-            )
-            .dot(v),
-        )
-    };
+    let [x, y, z] = local_rows(q);
+    let transform = |v| Vec3::new(x.dot(v), y.dot(v), z.dot(v));
     transform(arm).cross(transform(n))
+}
+
+// ComputeJacobianForRollingContactPart uses Eigen's small matrix product
+// contact_plane.transpose() * GetRotMat(). Its three-term scalar reduction
+// groups the final two products before adding the first.
+fn torque_row(q: Quat, n: Vec3) -> Vec3 {
+    let [x, y, z] = local_rows(q).map(|r| n.x * r.x + (n.y * r.y + n.z * r.z));
+    Vec3::new(x, y, z)
 }
 
 fn point_velocity(body: &Body, arm: Vec3) -> Vec3 {
@@ -316,19 +318,18 @@ pub(super) fn append(
     };
     let to_a = local(a).conjugate();
     let to_b = local(b).conjugate();
-    let sliding = sliding_frame(coupled, friction);
     let jacobian = |n: Vec3| {
         let mut jac = Vec::with_capacity(12);
         jac.extend(components(6 * hit.a, -n));
         jac.extend(components(
             6 * hit.a + 3,
-            angular_row(to_a, ra, -n, sliding),
+            angular_row(to_a, ra, -n, coupled),
         ));
         jac.extend(components(6 * hit.b, n));
-        jac.extend(components(6 * hit.b + 3, angular_row(to_b, rb, n, sliding)));
+        jac.extend(components(6 * hit.b + 3, angular_row(to_b, rb, n, coupled)));
         jac
     };
-    let [normal, u, v] = axes(normal, sliding);
+    let [normal, u, v] = axes(normal, coupled);
     let mut row = if cohesion > 0. {
         Constraint::bounded(
             jacobian(normal),
@@ -351,9 +352,18 @@ pub(super) fn append(
         // Relative angular velocity B - A. A pure couple contributes
         // no translation or moment arm. Spin first, then the rolling disk.
         for (direction, compliance) in [(normal, spin_c), (u, roll_c), (v, roll_c)] {
-            let mut jac = Vec::with_capacity(6);
-            jac.extend(components(6 * hit.a + 3, to_a.rotate(-direction)));
-            jac.extend(components(6 * hit.b + 3, to_b.rotate(direction)));
+            let mut jac = Vec::with_capacity(if coupled { 12 } else { 6 });
+            if coupled {
+                // Preserve both complete ChConstraintTuple_1vars<6> blocks
+                // for the same rigid-body reductions as the sliding rows.
+                jac.extend(components(6 * hit.a, Vec3::ZERO));
+                jac.extend(components(6 * hit.a + 3, -torque_row(to_a, direction)));
+                jac.extend(components(6 * hit.b, Vec3::ZERO));
+                jac.extend(components(6 * hit.b + 3, torque_row(to_b, direction)));
+            } else {
+                jac.extend(components(6 * hit.a + 3, to_a.rotate(-direction)));
+                jac.extend(components(6 * hit.b + 3, to_b.rotate(direction)));
+            }
             let mut row = Constraint::bilateral(jac, 0.0);
             row.compliance = compliance;
             constraints.push(row);
@@ -377,9 +387,18 @@ pub(super) fn accumulate(
         return Err(());
     }
     for (hit, &coefficients) in hits.iter().zip(friction) {
-        let [n, u, v] = axes(hit.contact.normal, sliding_frame(coupled, coefficients));
+        let [n, u, v] = axes(hit.contact.normal, coupled);
         let load = |[normal, first, second]: &[Constraint; 3]| {
-            (n * normal.lambda + u * first.lambda + v * second.lambda) / dt
+            if coupled {
+                // ChTimestepper scales local reactions before the contact
+                // plane maps both the force and pure couple to world axes.
+                let scale = dt.recip();
+                n * (normal.lambda * scale)
+                    + u * (first.lambda * scale)
+                    + v * (second.lambda * scale)
+            } else {
+                (n * normal.lambda + u * first.lambda + v * second.lambda) / dt
+            }
         };
         let (linear, rest) = constraints.split_first_chunk().ok_or(())?;
         constraints = rest;
@@ -842,6 +861,49 @@ mod tests {
     }
 
     #[test]
+    fn coupled_torque_rows_use_body_local_axes_and_the_global_y_fallback() {
+        use crate::physics::ContactResistance;
+        let mut a = Body::new(1., -Vec3::Y).unwrap();
+        let mut b = Body::new(1., Vec3::Y).unwrap();
+        a.resistance = ContactResistance {
+            rolling: 1.,
+            spinning: 1.,
+        };
+        b.resistance = a.resistance;
+        // B's local XYZ axes are world YZX, respectively.
+        b.orientation = Quat::new(0.5, 0.5, 0.5, 0.5);
+        let bodies = [a, b];
+        let mut event = hit();
+        event.contact.normal = Vec3::Y;
+        event.contact.point_a = Vec3::Y * 0.05;
+        event.contact.point_b = -Vec3::Y * 0.05;
+        let mut rows = Vec::new();
+        append(&event, material(), &bodies, 0.125, &mut rows, true).unwrap();
+        assert_eq!(rows.len(), 6);
+        // ChContact's fallback basis for n=Y is (Y,X,-Z). Solve each
+        // pure couple alone with unit inverse inertia on both bodies.
+        for (row, world, local) in [
+            (3, Vec3::Y, Vec3::X),
+            (4, Vec3::X, Vec3::Z),
+            (5, -Vec3::Z, -Vec3::Y),
+        ] {
+            let mut free = [0.; 12];
+            free[..3].copy_from_slice(&[1., 2., 3.]);
+            free[6..9].copy_from_slice(&[4., 5., 6.]);
+            free[9..].copy_from_slice(&[2. * local.x, 2. * local.y, 2. * local.z]);
+            let result = Psor::default()
+                .solve(&[1.; 12], &free, &mut rows[row..=row])
+                .unwrap();
+            let v = result.velocity;
+            assert_eq!(&v[..3], &free[..3]);
+            assert_eq!(&v[6..9], &free[6..9]);
+            assert!((rows[row].lambda + 1.).abs() < 1e-10);
+            assert!((Vec3::new(v[3], v[4], v[5]) - world).norm() < 1e-10);
+            assert!((Vec3::new(v[9], v[10], v[11]) - local).norm() < 1e-10);
+        }
+    }
+
+    #[test]
     fn coupled_load_combines_witness_moment_and_direct_torque() {
         use crate::physics::ContactResistance;
         let mut a = Body::new(1., -Vec3::X * 2.).unwrap();
@@ -861,9 +923,11 @@ mod tests {
         }
         let mut loads = [ContactLoad::default(); 2];
         accumulate(&[hit()], &[mu], &rows, &previous, dt, &mut loads, true).unwrap();
-        // For n=X, the generated tangent basis is Z,-Y.
-        let impulse = Vec3::new(20., 4., 3.);
-        let couple = Vec3::new(5., -7., 6.);
+        // Both BB triples use ChContact's (X, Y, Z) contact plane.
+        let impulse = Vec3::new(20., 3., -4.);
+        let couple = Vec3::new(5., 6., 7.);
+        assert_eq!(loads[0].force * dt, -impulse);
+        assert_eq!(loads[1].force * dt, impulse);
         assert!((loads[0].torque * dt - (Vec3::X * 2.05).cross(-impulse) + couple).norm() < 1e-12);
         assert!((loads[1].torque * dt - (-Vec3::X * 1.05).cross(impulse) - couple).norm() < 1e-12);
     }

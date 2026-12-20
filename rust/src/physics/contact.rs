@@ -110,7 +110,8 @@ fn physical(mut c: Contact, a: f64, b: f64) -> Contact {
 pub(super) type ChildPairs =
     std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>;
 
-/// Preserve sweep order between pairs and narrow-phase order within a manifold.
+/// Keep manifold order within each contact list. Chrono reports sliding
+/// contacts before contacts with rolling or spinning resistance.
 pub(super) fn detect(
     sweep: &mut Sweep,
     bodies: &[Body],
@@ -467,6 +468,14 @@ pub(super) fn detect(
         return Err(Error::InvalidBody);
     }
     sweep.order_manifolds(bodies, hits, &child_hits, previous, &active);
+    if bullet && hits.len() > 1 {
+        // ChContactContainerNSC injects its three-row list first. Keep
+        // the dispatcher's persistent slot order independent of material.
+        hits.sort_by_key(|hit| {
+            let resistance = bodies[hit.a].resistance.combine(bodies[hit.b].resistance);
+            resistance.rolling > 0. || resistance.spinning > 0.
+        });
+    }
     Ok(active)
 }
 
