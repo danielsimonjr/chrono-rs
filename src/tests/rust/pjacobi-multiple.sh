@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# Usage: bash pjacobi-multiple.sh BUILD OUT [--custom|--early|--mixed|--mixed-wall]
+# Usage: bash pjacobi-multiple.sh BUILD OUT [--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first]
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --custom && $3 != --early && $3 != --mixed && $3 != --mixed-wall ]]; then
-    echo "Usage: $0 BUILD OUT [--custom|--early|--mixed|--mixed-wall]" >&2
-    exit 2
-fi
+usage() { echo "Usage: $0 BUILD OUT [--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first]" >&2; exit 2; }
+(( $# <= 3 )) || usage
+case ${3:-} in
+    ''|--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first) ;;
+    *) usage ;;
+esac
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/pjacobi.cpp" <<'CPP'
 #include "chrono/solver/ChSolverPJacobi.h"
+#include "chrono/solver/ChSolverAPGD.h"
 #include "chrono/collision/ChCollisionShapeSphere.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
@@ -49,6 +52,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     V center;
     unsigned mask = 0;
     size_t sliding = 2;  // index of sliding-only support, or 2 if neither
+    bool sphere_first = false;
     double couple = 0.;
     bool OnReportContact(const V& a, const V& b, const ChMatrix33<>& plane, double d, double,
                          const V& reaction, const V& moment, ChContactable* first, ChContactable* second, int offset) override {
@@ -56,6 +60,12 @@ struct Report : ChContactContainer::ReportContactCallback {
             const bool forward = second == sphere && first == supports[i];
             if (!forward && !(first == sphere && second == supports[i]))
                 continue;
+            // Both resistance pairs follow the Bullet proxy order. Reversing
+            // insertion also reverses the ordered bodies within each pair.
+            const size_t first_support = sphere_first ? 0 : 1;
+            if (forward == sphere_first || (sliding == 2 &&
+                ((mask == 0) != (i == first_support) || offset != (mask == 0 ? 0 : 6))))
+                throw std::runtime_error("unexpected body order");
             if (mask & (1u << i))
                 throw std::runtime_error("duplicate support");
             if (sliding < 2) {
@@ -91,7 +101,10 @@ int main(int argc, char** argv) {
     const bool early = argc == 2 && std::string(argv[1]) == "--early";
     const bool custom = early || (argc == 2 && std::string(argv[1]) == "--custom");
     const std::string mode = argc == 2 ? argv[1] : "";
-    const size_t sliding = mode == "--mixed" ? 0 : mode == "--mixed-wall" ? 1 : 2;
+    const bool apgd = mode.find("--apgd") == 0;
+    const bool first = mode == "--apgd-first";
+    const size_t sliding = (mode == "--mixed" || mode == "--apgd-mixed") ? 0 :
+                           (mode == "--mixed-wall" || mode == "--apgd-mixed-wall") ? 1 : 2;
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -99,14 +112,19 @@ int main(int argc, char** argv) {
     const V gravity(0,-10,-10);
     sys.SetGravitationalAcceleration(gravity);
     sys.SetMaxPenetrationRecoverySpeed(0.);
-    auto solver = std::make_shared<ChSolverPJacobi>();
+    std::shared_ptr<ChIterativeSolverVI> solver;
+    if (apgd) {
+        solver = std::make_shared<ChSolverAPGD>();
+    } else {
+        solver = std::make_shared<ChSolverPJacobi>();
+        solver->SetOmega(custom ? .4 : .2);
+        solver->SetSharpnessLambda(custom ? .75 : 1.);
+        solver->SetRecordViolation(true);
+    }
     sys.SetSolver(solver);
-    solver->SetOmega(custom ? .4 : .2);
-    solver->SetSharpnessLambda(custom ? .75 : 1.);
     solver->EnableWarmStart(false);
     solver->SetMaxIterations(custom ? 12 : 50);
     solver->SetTolerance(early ? .9 : (custom ? .001 : 0.));
-    solver->SetRecordViolation(true);
     auto material = std::make_shared<ChContactMaterialNSC>();
     material->SetFriction(mu);
     material->SetRestitution(0.);
@@ -124,7 +142,6 @@ int main(int argc, char** argv) {
         fixed->SetFixed(true);
         fixed->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(surface,mesh,true,false,sweep));
         fixed->EnableCollision(true);
-        sys.AddBody(fixed);
         return fixed;
     };
     auto floor = support(0, 2.*VECT_X, 2.*VECT_Y);
@@ -138,9 +155,15 @@ int main(int argc, char** argv) {
     ball->SetAngVelParent({0.,1.,-1.});
     ball->AddCollisionShape(std::make_shared<ChCollisionShapeSphere>(material,radius));
     ball->EnableCollision(true);
-    sys.AddBody(ball);
+    if (first)
+        sys.AddBody(ball);
+    sys.AddBody(floor);
+    sys.AddBody(wall);
+    if (!first)
+        sys.AddBody(ball);
     std::cout << std::setprecision(17)
-              << "step,count,iterations,error,maxDelta,x,y,z,qw,qx,qy,qz,vx,vy,vz,wx,wy,wz";
+              << "step,count,iterations,error" << (apgd ? "" : ",maxDelta")
+              << ",x,y,z,qw,qx,qy,qz,vx,vy,vz,wx,wy,wz";
     for (auto name : {"floor","wall","ball"})
         for (auto field : {"fx","fy","fz","tx","ty","tz"})
             std::cout << ',' << name << '_' << field;
@@ -149,6 +172,7 @@ int main(int argc, char** argv) {
         auto report = std::make_shared<Report>();
         report->sphere = ball.get();
         report->sliding = sliding;
+        report->sphere_first = first;
         report->supports = {floor.get(), wall.get()};
         report->center = ball->GetPos();
         const auto v = ball->GetPosDt();
@@ -161,24 +185,32 @@ int main(int argc, char** argv) {
             (custom ? iterations > 12 : iterations != 50) || !std::isfinite(solver->GetError()))
             throw std::runtime_error("invalid solver result at step " + std::to_string(i));
 
-        // PJacobi records the linear deltas before rotational projection.
-        // Resolve the excess reported impulse along the two actual normals,
-        // then remove its moment to check the sphere's angular momentum.
         const V excess = dt * report->force[2] - mass * (ball->GetPosDt() - v - dt * gravity);
-        const auto& n = report->normal;
-        const double dot = Vdot(n[0], n[1]);
-        const double a = (Vdot(n[0], excess) - dot * Vdot(n[1], excess)) / (1. - dot*dot);
-        const double b = Vdot(n[1], excess) - a * dot;
-        if ((sliding == 0 && std::abs(a) > 1e-10) || (sliding == 1 && std::abs(b) > 1e-10) ||
-            (sliding < 2 && i == 0 && !(report->couple > 0.)))
-            throw std::runtime_error("unexpected mixed resistance response");
-        const auto angular = dt * report->torque[2] - Vcross(report->arm[0], a*n[0])
-                             - Vcross(report->arm[1], b*n[1]);
-        if (a < -1e-10 || b < -1e-10 || (excess - a*n[0] - b*n[1]).Length() > 1e-10 ||
-            (inertia * (ball->GetAngVelParent() - w) - angular).Length() > 1e-10)
+        V angular = dt * report->torque[2];
+        V mismatch = excess;
+        if (!apgd) {
+            // PJacobi records the linear deltas before rotational projection.
+            // Remove any excess normal impulse and its moment. APGD instead
+            // applies the final multipliers directly to both velocity blocks.
+            const auto& n = report->normal;
+            const double dot = Vdot(n[0], n[1]);
+            const double a = (Vdot(n[0], excess) - dot * Vdot(n[1], excess)) / (1. - dot*dot);
+            const double b = Vdot(n[1], excess) - a * dot;
+            if (a < -1e-10 || b < -1e-10 || (sliding == 0 && std::abs(a) > 1e-10) ||
+                (sliding == 1 && std::abs(b) > 1e-10))
+                throw std::runtime_error("unexpected normal impulse");
+            mismatch -= a*n[0] + b*n[1];
+            angular -= Vcross(report->arm[0], a*n[0]) + Vcross(report->arm[1], b*n[1]);
+        }
+        if (sliding < 2 && i == 0 && !(report->couple > 0.))
+            throw std::runtime_error("missing mixed resistance response");
+        if (!((report->force[0] + report->force[1] + report->force[2]).Length() < 1e-12 &&
+              mismatch.Length() < 1e-10 && (inertia * (ball->GetAngVelParent() - w) - angular).Length() < 1e-10))
             throw std::runtime_error("momentum mismatch at step " + std::to_string(i));
         std::cout << i << ',' << sys.GetNumContacts() << ',' << iterations << ','
-                  << solver->GetError() << ',' << solver->GetDeltalambdaHistory().at(iterations-1);
+                  << solver->GetError();
+        if (!apgd)
+            std::cout << ',' << solver->GetDeltalambdaHistory().at(iterations-1);
         state(*ball);
         for (int j = 0; j < 3; ++j) {
             xyz(report->force[j]);

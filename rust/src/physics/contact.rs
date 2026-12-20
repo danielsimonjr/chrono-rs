@@ -113,7 +113,7 @@ fn physical(mut c: Contact, a: f64, b: f64) -> Contact {
 pub(super) type ChildPairs =
     std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>;
 
-// Bullet dispatches a compound before a single face. For equal shape
+// Bullet dispatches a compound before a single face or primitive. For equal shape
 // classes the older proxy leads, which can change after rebinding.
 fn dispatch_second_first(sweep: &Sweep, a: usize, b: usize, compounds: (bool, bool)) -> bool {
     match compounds {
@@ -128,10 +128,17 @@ fn dispatch_second_first(sweep: &Sweep, a: usize, b: usize, compounds: (bool, bo
 // mesh pair orientation on the step scratch buffer after manifold sorting.
 pub(super) fn orient_apgd_mesh_hits(sweep: &Sweep, bodies: &[Body], hits: &mut [Hit]) {
     for hit in hits {
-        let (Some(a), Some(b)) = (&bodies[hit.a].mesh, &bodies[hit.b].mesh) else {
+        // Mesh queries put the mesh first against a primitive, even if
+        // the primitive was inserted earlier. Direct pairs are already
+        // oriented by their narrow phase and have no mesh on either side.
+        let Some(a) = &bodies[hit.a].mesh else {
             continue;
         };
-        let compounds = (a.faces().len() > 1, b.faces().len() > 1);
+        let compound_b = bodies[hit.b]
+            .mesh
+            .as_ref()
+            .is_some_and(|b| b.faces().len() > 1);
+        let compounds = (a.faces().len() > 1, compound_b);
         if dispatch_second_first(sweep, hit.a, hit.b, compounds) {
             std::mem::swap(&mut hit.a, &mut hit.b);
             std::mem::swap(&mut hit.contact.point_a, &mut hit.contact.point_b);
@@ -728,6 +735,53 @@ mod tests {
             assert!(world.checkpoint().is_none());
             assert!(world.step(0.01).is_err());
             assert_eq!(world.time(), 0.);
+        }
+    }
+
+    #[test]
+    fn apgd_primitive_first_only_for_single_face_meshes() {
+        use crate::{geometry::CollisionMesh, joints::Solver, surface::TriangleMesh};
+        for compound in [false, true] {
+            let mut sweep = Sweep::default();
+            let mut sphere = ball(Vec3::new(0.25, 0.25, 0.27));
+            sphere.radius = 0.25;
+            let mut support = Body::new(1., Vec3::ZERO).unwrap();
+            let mut faces = vec![[0, 1, 2]];
+            if compound {
+                faces.push([1, 3, 2]);
+            }
+            let mesh =
+                TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y], faces)
+                    .unwrap();
+            support.mesh = Some(CollisionMesh::new(mesh).unwrap());
+            support.fixed = true;
+            support.mesh_sweep_radius = 1. / 32.;
+            let bodies = [sphere, support];
+            let mut hits = vec![];
+            detect(
+                &mut sweep,
+                &bodies,
+                &mut hits,
+                Some(Solver::Apgd),
+                MeshContactMode::Scalar,
+                &ChildPairs::new(),
+            )
+            .unwrap();
+            assert_eq!(hits.len(), 1);
+            let public = hits[0];
+            assert_eq!((public.a, public.b), (1, 0));
+            orient_apgd_mesh_hits(&sweep, &bodies, &mut hits);
+            let internal = hits[0];
+            assert_eq!(internal.contact.depth, public.contact.depth);
+            if compound {
+                assert_eq!((internal.a, internal.b), (1, 0));
+                assert_eq!(internal.contact.normal, public.contact.normal);
+            } else {
+                assert_eq!((internal.a, internal.b), (0, 1));
+                assert_eq!(internal.contact.normal, -public.contact.normal);
+                assert_eq!(internal.contact.point_a, public.contact.point_b);
+                assert_eq!(internal.contact.point_b, public.contact.point_a);
+            }
         }
     }
 
