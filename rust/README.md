@@ -2452,6 +2452,10 @@ starts a new history on the next successful tracked step. Failed steps
 leave both participants and the previous history intact. The stateless
 methods leave the stored history untouched. Retained contacts can have
 a positive gap beyond the combined envelopes and carry zero force.
+When several deformable faces touch one rigid mesh, the tracked step
+preserves Bullet's shared contact order across steps. A returning face
+can be processed after a face that stayed in contact. Use the returned
+face IDs to associate loads with triangles, as the array order can change.
 
 ### Tracking contact order across frames
 

@@ -2954,9 +2954,25 @@ and check motion and total reactions through step 64. Clearing history
 before step 44 removes the three cached points. A failed step preserves
 them for retry.
 
-The verified case uses one deformable face. With multiple deformable
-faces the solver visits them in input order. General dispatcher order
-across these faces and implicit coupled dynamics remain unverified.
+### Reordering contacts across deformable faces
+
+Run `bash src/tests/rust/fea-bullet-mobile-patches.sh BUILD OUT` and
+compare `OUT/cpp.csv` with `rust/tests/fea-bullet-mobile-patches.csv`.
+The same moving plate supports two independently loaded XYZ triangles.
+The tracked query registers the rigid proxy first and each deformable
+face separately. A shared list records the order of the rigid child
+manifolds. When a manifold is released, the last entry fills its slot.
+Pairs between deformable faces can also occupy slots, although this
+rigid contact step does not solve deformable self-contact.
+
+In each 64-step trace the first patch lifts away, leaving only the
+second in contact on steps 15–40. The first patch returns on step 41
+after the second in callback order. Both carry load on step 45. The
+native and Wasm replays check all 534 contacts across friction 0 and
+0.5, including 195 loaded contacts, along with rigid motion, nodal
+states and resultant loads. The stateless query still starts in input
+order. Simultaneous deformable self-contact and implicit rigid coupling
+remain outside this comparison.
 
 ### Crossing a deforming seam
 

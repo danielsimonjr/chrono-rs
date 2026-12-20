@@ -596,6 +596,18 @@ impl TriangleProxies {
     /// Supply tight scalar bounds in stable face order. Append new faces
     /// at the end. A smaller list starts a fresh registration.
     pub(crate) fn advance(&mut self, bounds: &[Aabb]) -> Option<&[(usize, usize)]> {
+        self.advance_dispatch(bounds, |_| {})?;
+        Some(&self.manifolds)
+    }
+
+    /// Return broadphase pairs in dispatch order, before child manifolds
+    /// are allocated. Notify the caller in the actual cyclic cleanup order.
+    /// Starting a fresh registration discards all slots without callbacks.
+    pub(crate) fn advance_dispatch(
+        &mut self,
+        bounds: &[Aabb],
+        mut on_release: impl FnMut((usize, usize)),
+    ) -> Option<&[(usize, usize)]> {
         let n = bounds.len();
         if n > 2 * crate::geometry::CollisionMesh::MAX_ELEMENTS
             || bounds
@@ -657,6 +669,7 @@ impl TriangleProxies {
             tree.cleanup = cleanup_pairs(&mut order, tree.cleanup, callbacks, |(a, b)| {
                 let present = intersects(tree.nodes[a].bounds, tree.nodes[b].bounds);
                 if !present {
+                    on_release((a, b));
                     if let Some(slot) = slots.remove(&(a, b)) {
                         manifolds.swap_remove(slot);
                         if let Some(&last) = manifolds.get(slot) {
@@ -672,7 +685,7 @@ impl TriangleProxies {
         self.order = order;
         self.manifolds = manifolds;
         self.tree = Some(tree);
-        Some(&self.manifolds)
+        Some(&self.order)
     }
 }
 
@@ -791,11 +804,42 @@ mod tests {
         // Cleanup fills the first pair slot from the new pairs. Only the
         // surviving old manifold can fill the first dispatcher slot.
         bounds[0] = interval(4.5);
+        let mut dispatcher = proxies.clone();
+        let mut released = Vec::new();
+        let raw = dispatcher
+            .advance_dispatch(&bounds, |pair| released.push(pair))
+            .unwrap();
         let contacts = proxies.advance(&bounds).unwrap().to_vec();
+        assert_eq!(released, [(0, 1)]);
+        assert_eq!(raw, proxies.order);
+        assert_eq!(dispatcher.advance(&bounds).unwrap(), contacts);
         assert_eq!(contacts[0], (2, 3));
         assert_eq!(proxies.order[1], (2, 3));
         assert_eq!(contacts[1..], [proxies.order[0], proxies.order[2]]);
         assert_eq!(proxies.advance(&bounds).unwrap(), contacts);
+    }
+
+    #[test]
+    fn dispatch_releases_multiple_pairs_in_cleanup_order_only_once() {
+        let mut proxies = TriangleProxies::default();
+        let mut bounds = [interval(0.), interval(0.25), interval(0.5), interval(4.)];
+        let mut released = Vec::new();
+        let mut release = |pair| released.push(pair);
+        assert_eq!(
+            proxies.advance_dispatch(&bounds, &mut release).unwrap(),
+            [(0, 1), (1, 2), (0, 2)]
+        );
+        // Move two leaves together: (0,1) survives, new pairs fill the
+        // holes left by (1,2) then (0,2), in the order cleanup sees them.
+        bounds[0] = interval(4.25);
+        bounds[1] = interval(4.5);
+        for _ in 0..2 {
+            assert_eq!(
+                proxies.advance_dispatch(&bounds, &mut release).unwrap(),
+                [(0, 1), (1, 3), (0, 3)]
+            );
+        }
+        assert_eq!(released, [(1, 2), (0, 2)]);
     }
 
     #[test]

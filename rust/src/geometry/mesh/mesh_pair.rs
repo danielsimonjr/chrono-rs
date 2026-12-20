@@ -13,6 +13,7 @@ mod compound;
 pub(super) use compound::{query_bounds, slots_for_bounds};
 mod dispatcher;
 mod local;
+mod xyz_order;
 
 const EDGE_TOL: f64 = 1e-3;
 
@@ -772,14 +773,33 @@ impl CollisionMesh {
         let mut remaining = 1 << 24;
         let margin = f64::from(rigid as f32) + f64::from(xyz as f32);
         if self.faces().len() == 1 {
-            let hits = deformable.indexed_with_margin(
+            let mut hits = deformable.indexed_with_margin(
                 Some(self),
                 Some(frame),
                 [xyz + eb, rigid + ea],
                 Some(margin),
                 &mut remaining,
             )?;
-            return Some((hits, RigidXyzHistory::default()));
+            let mut next = RigidXyzHistory::default();
+            if let Some(previous) = history {
+                let bounds = xyz_order::bounds(
+                    self,
+                    deformable,
+                    frame,
+                    [[ea as f32, rigid as f32], [eb as f32, xyz as f32]],
+                )?;
+                next.proxies = previous.proxies.clone();
+                let ranks: BTreeMap<_, _> = next
+                    .proxies
+                    .advance(&bounds)?
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(rank, &(a, b))| (a == 0).then_some((b, rank)))
+                    .collect();
+                hits.retain(|([_, j], _)| ranks.contains_key(&(*j + 1)));
+                hits.sort_by_key(|([_, j], _)| ranks[&(*j + 1)]);
+            }
+            return Some((hits, next));
         }
 
         charge(
@@ -804,7 +824,7 @@ impl CollisionMesh {
             next.slots.resize_with(second.len(), Vec::new);
         }
         let mut allocated = 0;
-        compound::visit_xyz(
+        let dispatch = compound::visit_xyz(
             self,
             deformable,
             frame,
@@ -835,6 +855,9 @@ impl CollisionMesh {
                 Some(())
             },
         )?;
+        if let Some(dispatch) = dispatch {
+            dispatch.finish(&mut next, &mut hits);
+        }
         Some((hits, next))
     }
 
