@@ -1,6 +1,6 @@
 //! Spherical bar tip against a finite, two-sided triangle (fea-plane.sh --triangle).
 use chrono_rs::{
-    fea::{Error, ExplicitMethod, Mesh, NodeTriangle, Projection},
+    fea::{Error, ExplicitMethod, FaceContact, Mesh, NodeFace, NodeTriangle, Projection},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -27,23 +27,87 @@ fn bar(tip: Vec3, load: Vec3) -> Mesh {
     mesh
 }
 
-fn step(mesh: &mut Mesh, surfaces: &[NodeTriangle]) -> Result<Vec<Vec3>, Error> {
-    let settings = Projection {
+fn settings() -> Projection {
+    Projection {
         stabilization: 0.75,
         max_recovery_speed: 1. / 256.,
         solver: ChronoPsor {
             max_iterations: 4,
             ..ChronoPsor::default()
         },
-    };
-    mesh.step_projected_triangles(DT, ExplicitMethod::SemiImplicit, &[], surfaces, settings)
+    }
+}
+
+fn step(mesh: &mut Mesh, surfaces: &[NodeTriangle]) -> Result<Vec<Vec3>, Error> {
+    mesh.step_projected_triangles(DT, ExplicitMethod::SemiImplicit, &[], surfaces, settings())
 }
 
 #[test]
 fn face_and_edge_reactions_match_chrono() {
+    replay_chrono(false);
+}
+
+#[test]
+fn mixed_selection_keeps_one_reaction_on_the_triangle_boundary() {
+    replay_chrono(true);
+}
+
+fn mixed_step(mesh: &mut Mesh, mu: f64, index: usize, active: bool) -> Vec3 {
+    let faces = [[2, 3, 4]];
+    let edges = [[0, 1], [2, 3]];
+    let candidate = mesh.edge_contacts(&edges, RADIUS, mu).unwrap();
+    let boundary_hit = (mu == 0. && matches!(index, 25 | 26 | 28 | 30 | 33))
+        || (mu == 0.25 && matches!(index, 37 | 46));
+    let distinct = mu == 0.25 && index == 32;
+    assert_eq!(candidate.len(), usize::from(boundary_hit || distinct));
+    // The C++ reference contains only the nearest triangle contact. Supply
+    // its edge as an additional candidate when the tip projects onto it.
+    let outside = mesh.node(1).unwrap().position.x >= EDGE;
+    assert_eq!(outside && active, boundary_hit);
+    if distinct {
+        // Just before crossing, the projection is still in the interior.
+        // Asking for both geometries must retain two different witnesses.
+        let both = mesh
+            .mixed_contacts(&[1], &faces, &edges, RADIUS, mu)
+            .unwrap();
+        assert_eq!(both.faces.len(), 1);
+        assert_eq!(both.edges, candidate);
+    }
+    let selected = mesh
+        .mixed_contacts(&[1], &faces, if outside { &edges } else { &[] }, RADIUS, mu)
+        .unwrap();
+    let face = NodeFace {
+        node: 1,
+        face: faces[0],
+        radius: RADIUS,
+        friction: mu,
+    };
+    assert_eq!(selected.faces.as_slice(), active.then_some(face).as_slice());
+    assert!(selected.edges.is_empty());
+    let impacts: Vec<_> = selected.faces.into_iter().map(FaceContact::from).collect();
+    let forces = mesh
+        .step_projected_mixed(
+            DT,
+            ExplicitMethod::SemiImplicit,
+            &[],
+            &impacts,
+            &selected.edges,
+            settings(),
+        )
+        .unwrap();
+    assert_eq!(forces.len(), usize::from(active));
+    forces.first().copied().unwrap_or(Vec3::ZERO)
+}
+
+fn replay_chrono(mixed: bool) {
     let mut rows = include_str!("fea-triangle.csv").lines();
     for (mu, expected) in [(0., [23, 5]), (0.25, [14, 2]), (1., [128, 0])] {
         let mut mesh = bar(Vec3::Z * RADIUS, Vec3::new(4., 0., -8.));
+        if mixed {
+            for p in triangle(mu).vertices {
+                mesh.add_node(p, true).unwrap();
+            }
+        }
         let mut hits = [0; 2];
         for index in 1..=128 {
             let row: Vec<f64> = rows
@@ -63,10 +127,14 @@ fn face_and_edge_reactions_match_chrono() {
             assert_eq!(row[9], f64::from(active));
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let forces = step(&mut mesh, &[triangle(mu)]).unwrap();
-            assert_eq!(forces.len(), 1);
+            let force = if mixed {
+                mixed_step(&mut mesh, mu, index, active)
+            } else {
+                let forces = step(&mut mesh, &[triangle(mu)]).unwrap();
+                assert_eq!(forces.len(), 1);
+                forces[0]
+            };
             assert_eq!(mesh.time(), row[2]);
-            let force = forces[0];
             let tip = mesh.node(1).unwrap();
             for (column, v) in [(3, tip.position), (6, tip.velocity), (10, force)] {
                 for (i, component) in [v.x, v.y, v.z].into_iter().enumerate() {

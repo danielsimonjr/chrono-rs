@@ -1333,11 +1333,39 @@ function meshApi(wasm, gravity) {
         check(a !== b && b !== c && a !== c);
         return [a, b, c];
     }
-    function contactRecords(size, decode) {
-        check(size >= 0 && size % 6 === 0 && size / 6 <= 33333);
-        if (!size) return [];
-        const data = geometryResult(wasm, size);
-        return Array.from({ length: size / 6 }, (_, i) => decode(data, 6 * i));
+    function contactRecords(kind, nodeIds, faces, edges, radius, friction) {
+        check(Array.isArray(nodeIds) || ArrayBuffer.isView(nodeIds));
+        check(Array.isArray(faces) && Array.isArray(edges));
+        check(Number.isFinite(radius) && radius > 0 && Number.isFinite(friction) && friction >= 0);
+        const n = nodeIds.length, m = faces.length, k = edges.length;
+        check(n <= 100000 && m <= 100000 && n * m + k * (k - 1) / 2 <= 10000000);
+        const [operation, counts] = kind === "faces" ? [wasm.mesh_node_face_contacts, [n, m]]
+            : kind === "edges" ? [wasm.mesh_edge_contacts, [k]] : [wasm.mesh_mixed_contacts, [n, m, k]];
+        check(typeof operation === "function");
+        const ids = new Float64Array(n + 3 * m + 2 * k);
+        for (let i = 0; i < n; i++) ids[i] = index(nodeIds[i], nodes);
+        for (let i = 0; i < m; i++) ids.set(faceIds(faces[i]), n + 3 * i);
+        for (let i = 0; i < k; i++) ids.set(edgeIds(edges[i]), n + 3 * m + 2 * i);
+        writeVectors(wasm, wasm.mesh_values, ids);
+        const size = operation(...counts, radius, friction);
+        const header = kind === "mixed" ? 1 : 0;
+        const count = (size - header) / 6;
+        check(Number.isInteger(count) && count >= 0 && count <= 33333);
+        const data = size ? geometryResult(wasm, size) : [];
+        const faceCount = header ? data[0] : kind === "faces" ? count : 0;
+        check(Number.isInteger(faceCount) && faceCount >= 0 && faceCount <= count);
+        return {
+            faces: Array.from({ length: faceCount }, (_, i) => {
+                const j = header + 6 * i;
+                return { node: data[j], face: [data[j + 1], data[j + 2], data[j + 3]],
+                    radius: data[j + 4], friction: data[j + 5] };
+            }),
+            edges: Array.from({ length: count - faceCount }, (_, i) => {
+                const j = header + 6 * (faceCount + i);
+                return { first: [data[j], data[j + 1]], second: [data[j + 2], data[j + 3]],
+                    radius: data[j + 4], friction: data[j + 5] };
+            }),
+        };
     }
     function writeBounce(records, start, restitution = 0, bounceThreshold = 0.1) {
         check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
@@ -1499,42 +1527,21 @@ function meshApi(wasm, gravity) {
         // Query the current mesh without stepping. Each hit is an independent
         // record ready for stepProjectedFaces.
         nodeFaceContacts(nodeIds, faces, radius, friction) {
-            check(typeof wasm.mesh_node_face_contacts === "function");
-            check((Array.isArray(nodeIds) || ArrayBuffer.isView(nodeIds)) && Array.isArray(faces));
-            check(Number.isFinite(radius) && radius > 0 && Number.isFinite(friction) && friction >= 0);
-            const n = nodeIds.length, m = faces.length;
-            check(n <= 100000 && m <= 100000 && n * m <= 10000000);
-            const ids = new Float64Array(n + 3 * m);
-            for (let i = 0; i < n; i++) ids[i] = index(nodeIds[i], nodes);
-            for (let i = 0; i < m; i++) ids.set(faceIds(faces[i]), n + 3 * i);
-            writeVectors(wasm, wasm.mesh_values, ids);
-            const size = wasm.mesh_node_face_contacts(n, m, radius, friction);
-            return contactRecords(size, (data, j) => ({
-                node: data[j], face: [data[j + 1], data[j + 2], data[j + 3]],
-                radius: data[j + 4], friction: data[j + 5],
-            }));
+            return contactRecords("faces", nodeIds, faces, [], radius, friction).faces;
         },
         stepProjectedFaces(dt, links, faces, options = {}) {
             return project(dt, links, faces, options, "faces");
         },
         // Query unordered pairs of edges using their combined sweep radius.
         edgeContacts(edges, radius, friction) {
-            check(typeof wasm.mesh_edge_contacts === "function" && Array.isArray(edges));
-            check(Number.isFinite(radius) && radius > 0 && Number.isFinite(friction) && friction >= 0);
-            const n = edges.length;
-            check(n * (n - 1) / 2 <= 10000000);
-            const ids = new Float64Array(2 * n);
-            for (let i = 0; i < n; i++) ids.set(edgeIds(edges[i]), 2 * i);
-            writeVectors(wasm, wasm.mesh_values, ids);
-            const size = wasm.mesh_edge_contacts(n, radius, friction);
-            return contactRecords(size, (data, j) => ({
-                first: [data[j], data[j + 1]], second: [data[j + 2], data[j + 3]],
-                radius: data[j + 4], friction: data[j + 5],
-            }));
+            return contactRecords("edges", [], [], edges, radius, friction).edges;
         },
         // Each pair reports the total force on its first edge.
         stepProjectedEdges(dt, links, pairs, options = {}) {
             return project(dt, links, [], options, "edges", pairs);
+        },
+        mixedContacts(nodeIds, faces, edges, radius, friction) {
+            return contactRecords("mixed", nodeIds, faces, edges, radius, friction);
         },
         // Solve together and return link, face, then edge forces.
         stepProjectedMixed(dt, links, faces, edges, options = {}) {

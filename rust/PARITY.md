@@ -2635,8 +2635,22 @@ edges and 21 have both. Both contacts carry force for 16 steps.
 The generator checks the impulse of each free node. Native Rust and
 Wasm reproduce all contact masks, with maximum component errors below
 1.4 × 10⁻¹⁶ m, 2.3 × 10⁻¹⁵ m/s and 1.1 × 10⁻¹² N. This case uses
-distinct witnesses and zero restitution. It does not establish automatic
-deduplication of contacts across the two feature types.
+distinct witnesses and zero restitution. Replay with both explicit pairs
+and `mixed_contacts` in Rust and `mixedContacts` in JavaScript.
+
+The combined query gives node-face contacts priority over edge contacts
+at the same vertex-edge or vertex-vertex feature. Analytical tests cover
+reversed endpoint order, reciprocal probes and nearby interior witnesses.
+The C++ callback above does not exercise duplicate ownership.
+
+For an independent force comparison, replay all 384 rows of
+`fea-triangle.csv` with fixed face nodes. When the tip reaches or passes
+the right boundary (x ≥ 1/32 m), also supply the bar and the right edge
+as segment candidates. Both queries detect the same contact on seven
+steps. The combined query retains one face reaction and matches the
+single-contact C++ trace. At friction 0.25 on step 32 the projection is
+still inside the triangle. A separate query with both segments retains
+two distinct witnesses. Only the face enters the reference solve there.
 
 ### Crossing a deforming seam
 

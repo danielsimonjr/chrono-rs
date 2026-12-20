@@ -2117,8 +2117,9 @@ sets on the same configuration and advance time once. For example,
 node 0 can press on a triangle while its segment crosses a second edge.
 
 ```js
-const faces = mesh.nodeFaceContacts([0], [[1, 2, 3]], 1 / 8, 0.5);
-const edges = mesh.edgeContacts([[0, 4], [5, 6]], 1 / 8, 0.5);
+const { faces, edges } = mesh.mixedContacts(
+    [0], [[1, 2, 3]], [[0, 4], [5, 6]], 1 / 8, 0.5,
+);
 const forces = mesh.stepProjectedMixed(1 / 128, [], faces, edges);
 const faceForces = forces.slice(0, faces.length);
 const edgeForces = forces.slice(faces.length);
@@ -2129,8 +2130,19 @@ and `fea::EdgePair`. Convert selected node-face pairs with
 `fea::FaceContact::from` for zero restitution. Each solver sweep processes
 links, faces and edges in that order. The output follows the same order,
 including zero forces for separated pairs. An invalid pair rejects the
-entire step. The two queries resolve shared features within their own
-sets. Supply distinct physical contacts across the sets.
+entire step.
+
+Use `Mesh::mixed_contacts` or `mesh.mixedContacts` when the node radius
+and combined edge radius are equal and friction is shared. The query
+returns separate face and edge lists. If an edge endpoint and a spherical
+node describe the same contact with a triangle boundary, the node-face
+pair owns it. When two probes select each other as vertices, the earlier
+probe owns the contact. Matching uses node IDs, so nearby interior
+contacts remain distinct. WebAssembly counts both searches toward the
+same 10 million candidate and 33,333 output limits.
+
+For different radii or materials, supply explicit pairs and choose a
+single owner for each shared contact before stepping.
 
 ### Solids, heat transfer and beams
 

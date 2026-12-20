@@ -1,4 +1,5 @@
 //! Sweep closed edge bounds and assign shared endpoints to one pair.
+use super::selection::{feature_pair, Features};
 use super::{EdgePair, Error, Mesh, Participants, Vec3};
 use crate::geometry::Aabb;
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +29,17 @@ impl Mesh {
         radius: f64,
         friction: f64,
         limit: usize,
+    ) -> Result<Vec<EdgePair>, Error> {
+        self.select_edges(edges, radius, friction, limit, &Features::new())
+    }
+
+    pub(super) fn select_edges(
+        &self,
+        edges: &[Edge],
+        radius: f64,
+        friction: f64,
+        limit: usize,
+        owned: &Features,
     ) -> Result<Vec<EdgePair>, Error> {
         if !radius.is_finite() || radius <= 0. || !friction.is_finite() || friction < 0. {
             return Err(Error::InvalidProjection);
@@ -118,7 +130,10 @@ impl Mesh {
                 if let (Some(x), Some(y)) =
                     (feature(a, b, weights[1], n), feature(b, a, -weights[3], -n))
                 {
-                    let key = [x.min(y), x.max(y)];
+                    let key = feature_pair(x, y);
+                    if owned.contains(&key) {
+                        continue;
+                    }
                     let owner = owners.entry(key).or_insert(indices);
                     *owner = indices.min(*owner);
                     if owners.len() > limit {

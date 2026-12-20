@@ -4,6 +4,7 @@ mod selection;
 use super::{Error, ExplicitMethod, Mesh, Vec3};
 use crate::geometry::{triangle_projection, TriangleProjection};
 use crate::solver::{ChronoPsor, Constraint, SolveError};
+pub use selection::MixedContacts;
 
 /// Velocity projection after an unconstrained explicit structural step.
 #[derive(Clone, Copy, Debug, PartialEq)]
