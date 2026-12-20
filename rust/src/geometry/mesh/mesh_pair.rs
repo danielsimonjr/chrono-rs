@@ -720,7 +720,7 @@ impl CollisionMesh {
         Some(hits)
     }
 
-    /// One local rigid triangle against world-space ChContactTriangleXYZ
+    /// A local rigid mesh against world-space ChContactTriangleXYZ
     /// proxies. Sweeps, envelopes and witnesses follow rigid-first order.
     /// Return the padded witnesses and depth. The caller removes envelopes
     /// after scalar refresh, as in ChCollisionSystemBullet::ReportContacts.
@@ -731,20 +731,63 @@ impl CollisionMesh {
         [rigid, xyz]: [f64; 2],
         envelopes: [f64; 2],
     ) -> Option<Vec<([usize; 2], Contact)>> {
-        if self.faces().len() != 1 || rigid < 0. || xyz < 0. || envelopes.iter().any(|&e| e < 0.) {
+        if self.faces().is_empty()
+            || [rigid, xyz]
+                .into_iter()
+                .chain(envelopes)
+                .any(|v| v < 0. || !(v as f32).is_finite())
+        {
             return None;
         }
         // InjectTriangleProxy uses sweep + envelope for collision, but
         // only the sweep as the model's inward safe margin.
         let [ea, eb] = envelopes.map(|e| f64::from(e as f32));
         let mut remaining = 1 << 24;
-        deformable.indexed_with_margin(
-            Some(self),
-            Some(frame),
-            [xyz + eb, rigid + ea],
-            Some(f64::from(rigid as f32) + f64::from(xyz as f32)),
+        let margin = f64::from(rigid as f32) + f64::from(xyz as f32);
+        if self.faces().len() == 1 {
+            return deformable.indexed_with_margin(
+                Some(self),
+                Some(frame),
+                [xyz + eb, rigid + ea],
+                Some(margin),
+                &mut remaining,
+            );
+        }
+
+        charge(
             &mut remaining,
-        )
+            self.vertices().len()
+                + self.faces().len()
+                + deformable.vertices().len()
+                + deformable.faces().len(),
+        )?;
+        let first = world_faces(self, frame)?;
+        let second = world_faces(deformable, Frame::IDENTITY)?;
+        let mut pair = Contacts::new(rigid + ea, xyz + eb);
+        pair.scalar = Some(ScalarPair::new(
+            [frame, Frame::IDENTITY],
+            (rigid + ea).min(xyz + eb),
+            margin,
+        )?);
+        let mut hits = Vec::new();
+        let mut local = Vec::with_capacity(4);
+        compound::visit_xyz(
+            self,
+            deformable,
+            frame,
+            [[ea as f32, rigid as f32], [eb as f32, xyz as f32]],
+            &mut remaining,
+            |i, j, budget| {
+                pair.process(&first[i], &second[j], frame, budget, &mut local)?;
+                if hits.len() + local.len() > Self::MAX_ELEMENTS {
+                    *budget = 0;
+                    return None;
+                }
+                hits.extend(local.drain(..).map(|hit| ([i, j], hit)));
+                Some(())
+            },
+        )?;
+        Some(hits)
     }
 
     /// XYZ contacts use a positive safe margin. A strictly penetrating
@@ -1141,12 +1184,49 @@ mod tests {
         assert_eq!(hit.point_a, p);
         assert_eq!(hit.point_b, p - Vec3::X * (D / 2.));
         assert_eq!(hit.depth, -D / 2.);
-        assert!(skin
-            .rigid_xyz_contacts(&floor, frame, [D, D], [0.; 2])
-            .is_none());
         assert!(floor
             .rigid_xyz_contacts(&skin, frame, [D, -D], [0.; 2])
             .is_none());
+    }
+
+    #[test]
+    fn rigid_xyz_dispatches_the_second_quad_child_first_for_each_skin_face() {
+        let floor = CollisionMesh::from_nodes(
+            vec![
+                Vec3::new(-1., -1., 0.),
+                Vec3::new(1.125, -1., 0.),
+                Vec3::new(-1., 1.125, 0.),
+                Vec3::new(1.125, 1.125, 0.),
+            ],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        // Both faces straddle x+y=1/8. Their respective first corners
+        // project onto child zero, and their remaining corners onto one.
+        let skin = CollisionMesh::from_nodes(
+            vec![
+                Vec3::ZERO,
+                Vec3::X * 0.25,
+                Vec3::Y * 0.25,
+                Vec3::new(-0.5, 0., 0.),
+                Vec3::new(0.5, 0., 0.),
+                Vec3::new(-0.5, 0.75, 0.),
+            ],
+            vec![[0, 1, 2], [3, 4, 5]],
+        )
+        .unwrap();
+        let frame = Frame::new(-Vec3::Z * (3. * D), Quat::IDENTITY);
+        let hits = floor
+            .rigid_xyz_contacts(&skin, frame, [3. * D, D], [0.; 2])
+            .unwrap();
+        assert_eq!(hits.len(), 6);
+        for ((ids, hit), id) in hits.iter().zip([1, 2, 0, 4, 5, 3]) {
+            assert_eq!(*ids, [usize::from(id % 3 != 0), id / 3]);
+            assert_eq!(hit.normal, Vec3::Z);
+            assert_eq!(hit.point_a, skin.vertices()[id]);
+            assert_eq!(hit.point_b, skin.vertices()[id] - Vec3::Z * D);
+            assert_eq!(hit.depth, -D);
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Joint velocity projection of a free rigid triangle and an XYZ surface.
+//! Joint velocity projection of a free rigid mesh and an XYZ surface.
 use super::{
     bullet, face_weights, Error, ExplicitMethod, Hit, Mesh, Participants, Projection, Target, Vec3,
     NO_EDGES,
@@ -23,9 +23,54 @@ pub struct RigidTriangle {
     pub angular_velocity: Vec3,
 }
 
+/// Indexed rigid surface. All faces share the same six velocity components.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigidMesh {
+    /// Body-local coordinates in the principal frame at the center of mass.
+    pub vertices: Vec<Vec3>,
+    /// Outward-wound triangles. Share vertex indices along connected edges.
+    pub faces: Vec<[usize; 3]>,
+    pub mass: f64,
+    pub inertia: Vec3,
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub velocity: Vec3,
+    /// Body-local radians per second.
+    pub angular_velocity: Vec3,
+}
+
+impl From<RigidTriangle> for RigidMesh {
+    fn from(t: RigidTriangle) -> Self {
+        Self {
+            vertices: t.vertices.to_vec(),
+            faces: vec![[0, 1, 2]],
+            mass: t.mass,
+            inertia: t.inertia,
+            position: t.position,
+            rotation: t.rotation,
+            velocity: t.velocity,
+            angular_velocity: t.angular_velocity,
+        }
+    }
+}
+
+// Keep the predicted state separate so failed steps never mutate either
+// participant and do not require a second copy of the rigid topology.
+pub(super) struct Motion {
+    pub(super) mass: f64,
+    pub(super) inertia: Vec3,
+    pub(super) position: Vec3,
+    pub(super) rotation: Quat,
+    pub(super) velocity: Vec3,
+    /// Body-local radians per second.
+    pub(super) angular_velocity: Vec3,
+}
+
 /// Incoming swept witnesses and the projected world force on the XYZ face.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RigidContact {
+    /// Index into the rigid face list, zero for a single triangle.
+    pub rigid_face: usize,
     pub face: [usize; 3],
     pub point_a: Vec3,
     pub point_b: Vec3,
@@ -82,7 +127,7 @@ fn increment(v: Vec3) -> Quat {
     Quat::new(w, v.x * k, v.y * k, v.z * k)
 }
 
-impl RigidTriangle {
+impl Motion {
     fn validate(&self) -> Result<(), Error> {
         let i = self.inertia;
         if [self.mass, i.x, i.y, i.z]
@@ -93,11 +138,9 @@ impl RigidTriangle {
             || !self.position.is_finite()
             || !self.velocity.is_finite()
             || !self.angular_velocity.is_finite()
-            || self.vertices.iter().any(|v| !v.is_finite())
         {
             return Err(Error::InvalidProjection);
         }
-        face_weights(self.vertices, self.vertices[0])?;
         Ok(())
     }
 
@@ -180,8 +223,68 @@ impl Mesh {
         bounce_threshold: f64,
         settings: Projection,
     ) -> Result<Vec<RigidContact>, Error> {
+        let mut mesh = RigidMesh::from(*body);
+        let contacts = self.step_rigid_mesh(
+            dt,
+            &mut mesh,
+            faces,
+            radii,
+            envelopes,
+            friction,
+            restitution,
+            bounce_threshold,
+            settings,
+        )?;
+        body.position = mesh.position;
+        body.rotation = mesh.rotation;
+        body.velocity = mesh.velocity;
+        body.angular_velocity = mesh.angular_velocity;
+        Ok(contacts)
+    }
+
+    /// Advance a free rigid mesh and a deformable surface in one projected solve.
+    /// Radii and envelopes are in metres, rigid first. The contact face index
+    /// refers to the original order of the rigid triangles.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_mesh(
+        &mut self,
+        dt: f64,
+        body: &mut RigidMesh,
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        friction: f64,
+        restitution: f64,
+        bounce_threshold: f64,
+        settings: Projection,
+    ) -> Result<Vec<RigidContact>, Error> {
         super::validate_impact(restitution, bounce_threshold)?;
-        body.validate()?;
+        let mut next = Motion {
+            mass: body.mass,
+            inertia: body.inertia,
+            position: body.position,
+            rotation: body.rotation,
+            velocity: body.velocity,
+            angular_velocity: body.angular_velocity,
+        };
+        next.validate()?;
+        if body.faces.is_empty()
+            || body.faces.len() > CollisionMesh::MAX_ELEMENTS
+            || body.vertices.len() > CollisionMesh::MAX_ELEMENTS
+            || body.vertices.iter().any(|v| !v.is_finite())
+        {
+            return Err(Error::InvalidProjection);
+        }
+        let mut unique = BTreeSet::new();
+        for &face in &body.faces {
+            let mut key = face;
+            key.sort_unstable();
+            if !unique.insert(key) || face.iter().any(|&id| id >= body.vertices.len()) {
+                return Err(Error::InvalidProjection);
+            }
+            let vertices = face.map(|id| body.vertices[id]);
+            face_weights(vertices, vertices[0])?;
+        }
         if radii
             .iter()
             .chain(&envelopes)
@@ -192,7 +295,7 @@ impl Mesh {
         {
             return Err(Error::InvalidProjection);
         }
-        let rigid = CollisionMesh::from_nodes(body.vertices.to_vec(), vec![[0, 1, 2]])
+        let rigid = CollisionMesh::from_nodes(body.vertices.clone(), body.faces.clone())
             .ok_or(Error::InvalidProjection)?;
         let skin = bullet::surface(self, faces, &mut BTreeSet::new())?;
         let frame = Frame {
@@ -207,12 +310,13 @@ impl Mesh {
             .ok_or(Error::InvalidProjection)?;
         let pairs: Vec<_> = hits
             .into_iter()
-            .map(|([_, id], hit)| Pair {
+            .map(|([rigid_face, id], hit)| Pair {
                 frame,
                 friction,
                 restitution,
                 bounce_threshold,
                 hit: RigidContact {
+                    rigid_face,
                     face: faces[id],
                     point_a: hit.point_a - hit.normal * ea,
                     point_b: hit.point_b + hit.normal * eb,
@@ -222,7 +326,6 @@ impl Mesh {
                 },
             })
             .collect();
-        let mut next = *body;
         next.predict(dt, self.gravity)?;
         let forces = self.project_coupled(
             dt,
@@ -232,7 +335,11 @@ impl Mesh {
             settings,
             Some(&mut next),
         )?;
-        *body = next;
+        body.position = next.position;
+        body.rotation = next.rotation;
+        body.velocity = next.velocity;
+        body.angular_velocity = next.angular_velocity;
+
         Ok(pairs
             .into_iter()
             .zip(forces)

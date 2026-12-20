@@ -12,6 +12,12 @@ const initial = {
     mass: 8, inertia: [2, 2, 2],
 };
 
+const compound = {
+    ...initial,
+    vertices: [[-1, -1, 0], [9 / 8, -1, 0], [-1, 9 / 8, 0], [9 / 8, 9 / 8, 0]],
+    faces: [[0, 1, 2], [1, 3, 2]],
+};
+
 async function truss() {
     const mesh = await createMesh(module);
     const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
@@ -29,9 +35,11 @@ function toLocal([w, ...axis], v) {
     return cross(axis, t).map((u, i) => v[i] + 2 * (u - w * t[i]));
 }
 
-async function replay(file, friction, rows, settings, expected) {
+async function replay(file, friction, rows, settings, expected, start) {
     const mesh = await truss();
-    let body = structuredClone(initial);
+    const indexed = !!start.faces;
+    const advance = indexed ? mesh.stepRigidMesh : mesh.stepRigidTriangle;
+    let body = structuredClone(start);
     let count = 0, loaded = 0, separated = 0;
     for (let step = 1; step <= 64; step++) {
         const row = rows[step - 1];
@@ -46,10 +54,22 @@ async function replay(file, friction, rows, settings, expected) {
 
         for (const i of faces[0]) mesh.setLoad(i, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
         const before = structuredClone(body);
-        const { body: next, contacts } = mesh.stepRigidTriangle(dt, body, faces, radii, friction, settings);
+        const { body: next, contacts } = advance(dt, body, faces, radii, friction, settings);
         assert.deepEqual(body, before);
         assert.equal(mesh.time, row[2]);
-        assert.equal(contacts.length, row[21], label);
+        // Bullet retains unloaded compound witnesses on steps 44–48 after
+        // separation. The stateless Rust query reports no new hits there.
+        // Still compare all body and node states and both resultant vectors.
+        if (indexed && step > 43) {
+            assert.equal(contacts.length, 0, label);
+            assert.equal(row[21], step === 44 ? 3 : step <= 48 ? 1 : 0, label);
+            for (let offset = 22; offset < end; offset += 13) {
+                assert.equal(Math.hypot(...row.slice(offset, offset + 3)), 0, label);
+                assert.ok(row[offset + 3] > 0, label);
+            }
+        } else {
+            assert.equal(contacts.length, row[21], label);
+        }
         count += contacts.length;
         if (settings.envelopes) assert.equal(contacts.length, step <= 43 ? 3 : 0, label);
         for (const i of faces[0]) {
@@ -59,6 +79,16 @@ async function replay(file, friction, rows, settings, expected) {
         for (const [i, hit] of contacts.entries()) {
             assert.deepEqual(hit.face, faces[0]);
             const offset = 22 + 13 * i;
+            if (indexed) {
+                // The shared edge has local equation x + y = 1/8. Recover the
+                // rigid face from the reference witness before the floor moves.
+                const arm = row.slice(offset + 7, offset + 10).map((x, j) => x - (body.position?.[j] ?? 0));
+                const [x, y] = toLocal(body.rotation ?? [1, 0, 0, 0], arm);
+                assert.ok(Math.abs(x + y - 1 / 8) > 1e-6, label);
+                assert.equal(hit.rigidFace, Number(x + y > 1 / 8), label);
+            } else {
+                assert.ok(!("rigidFace" in hit));
+            }
             assert.equal(hit.force.length, 3);
             const active = Math.hypot(...hit.force) > 0;
             if (active) loaded++;
@@ -82,7 +112,8 @@ async function replay(file, friction, rows, settings, expected) {
             compare(offset, hit.force, 2e-12);
             compare(offset + 3, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB], 1e-13);
         }
-        assert.deepEqual([next.vertices, next.mass, next.inertia], [initial.vertices, initial.mass, initial.inertia]);
+        assert.deepEqual([next.vertices, next.mass, next.inertia], [start.vertices, start.mass, start.inertia]);
+        if (indexed) assert.deepEqual(next.faces, start.faces);
         compare(end + 6, [...next.position, ...next.rotation, ...next.velocity, ...next.angularVelocity], 1e-13);
 
         // Chrono reports torque about the updated center. Angular impulse
@@ -105,16 +136,17 @@ async function replay(file, friction, rows, settings, expected) {
 
 const envelope = { ...options, envelopes: [1 / 64, 1 / 128] };
 const bounce = { ...envelope, restitution: 0.5, bounceThreshold: 1 / 256 };
-for (const [file, settings, counts] of [
+for (const [file, settings, counts, start = initial] of [
     ["fea-bullet-mobile.csv", options, [[86, 84, 0], [89, 87, 0]]],
     ["fea-bullet-mobile-envelope.csv", envelope, [[129, 96, 112], [129, 96, 85]]],
     ["fea-bullet-mobile-bounce.csv", bounce, [[129, 54, 126], [129, 59, 126]]],
+    ["fea-bullet-mobile-compound.csv", envelope, [[129, 96, 114], [129, 96, 84]], compound],
 ]) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
-    await replay(file, 0, rows.slice(0, 64), settings, counts[0]);
-    await replay(file, 0.5, rows.slice(64), settings, counts[1]);
+    await replay(file, 0, rows.slice(0, 64), settings, counts[0], start);
+    await replay(file, 0.5, rows.slice(64), settings, counts[1], start);
 }
 
 // Fail after the first free step, when the triangles already overlap.
@@ -163,4 +195,25 @@ const control = await truss();
 for (const i of faces[0]) control.setLoad(i, [1, 0, -8]);
 const first = control.stepRigidTriangle(dt, initial, faces, radii, 0, options);
 assert.deepEqual(retry, control.stepRigidTriangle(dt, first.body, faces, radii, 0, options));
+for (const i of faces[0]) assert.deepEqual(mesh.node(i), control.node(i));
+
+// Invalid rigid connectivity must not advance the FEA state. A valid
+// one-face mesh then gives the same result as the triangle entry point.
+const saved = structuredClone(state());
+for (const invalid of [
+    { vertices: [] }, { vertices: [...compound.vertices, [0, NaN, 0]] },
+    { faces: [] }, { faces: [[0, 1]] }, { faces: [[0, 1, 1]] },
+    { faces: [[0, 1, 2], [1, 4, 2]] }, { faces: [[0, 1.5, 2]] },
+    { faces: [[0, -1, 2]] }, { faces: [[0, 1, 2], [2, 1, 0]] },
+]) {
+    const bad = { ...compound, ...invalid };
+    const copy = structuredClone(bad);
+    assert.throws(() => mesh.stepRigidMesh(dt, bad, faces, radii, 0, envelope), RangeError);
+    assert.deepEqual(bad, copy);
+    assert.deepEqual(state(), saved);
+}
+const single = mesh.stepRigidMesh(dt, { ...retry.body, faces }, faces, radii, 0, envelope);
+const triangle = control.stepRigidTriangle(dt, retry.body, faces, radii, 0, envelope);
+assert.deepEqual(single.body, { ...triangle.body, faces });
+assert.deepEqual(single.contacts, triangle.contacts.map(hit => ({ ...hit, rigidFace: 0 })));
 for (const i of faces[0]) assert.deepEqual(mesh.node(i), control.node(i));

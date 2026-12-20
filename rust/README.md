@@ -2406,6 +2406,38 @@ The solver includes the body's rotation when evaluating point velocity.
 This step accepts no additional body loads or links. WebAssembly accepts up to 8,333
 deformable faces subject to the solver iteration limit.
 
+### Coupling a connected rigid mesh
+
+Use `Mesh::step_rigid_mesh` with `fea::RigidMesh` or JavaScript
+`stepRigidMesh` for multiple triangles on one moving body. Reuse vertex
+indices on shared edges. Each triangle must be nondegenerate and unique
+even when the winding is reversed. The mass and principal moments describe
+the whole body.
+
+```js
+let plate = {
+    vertices: [[-1, -1, 0], [1.125, -1, 0], [-1, 1.125, 0], [1.125, 1.125, 0]],
+    faces: [[0, 1, 2], [1, 3, 2]],
+    mass: 8,
+    inertia: [2, 2, 2],
+};
+const step = mesh.stepRigidMesh(
+    1 / 128, plate, [[0, 1, 2]], [3 / 32, 1 / 32], 0.5,
+    { envelopes: [1 / 64, 1 / 128], stabilization: 0.75,
+      maxRecoverySpeed: 1 / 256, maxIterations: 4 },
+);
+plate = step.body;
+```
+
+Each contact identifies the zero-based rigid face index (`rigid_face`
+in Rust or `rigidFace` in JavaScript) and the deformable node triple
+(`face`). The solver applies all contact impulses to one rigid body.
+The same envelope, friction and restitution settings apply to every face.
+This method recomputes contacts each step. Bullet can retain unloaded
+contact points after separation, so reported contact counts may differ.
+WebAssembly allows up to 8,333 rigid and deformable face pairs per step,
+subject to the solver iteration limit.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

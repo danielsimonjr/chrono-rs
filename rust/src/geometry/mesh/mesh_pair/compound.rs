@@ -165,6 +165,42 @@ pub(in crate::geometry::mesh) fn query_bounds(
     remaining: &mut usize,
 ) -> Option<Vec<usize>> {
     let tree = build(mesh, ma, remaining)?;
+    query_tree(&tree, mesh, ma, a, local, world, remaining)
+}
+
+// The rigid surface has one compound tree, whereas each deformable
+// triangle is registered as a separate world-space collision object.
+pub(super) fn visit_xyz(
+    mesh: &CollisionMesh,
+    xyz: &CollisionMesh,
+    frame: Frame,
+    [ma, mb]: [[f32; 2]; 2],
+    remaining: &mut usize,
+    mut visit: impl FnMut(usize, usize, &mut usize) -> Option<()>,
+) -> Option<()> {
+    let tree = build(mesh, ma, remaining)?;
+    let a = Transform::new(frame)?;
+    let b = Transform::new(Frame::IDENTITY)?;
+    let relative = a.inverse_product(&b);
+    for j in 0..xyz.faces().len() {
+        let local = face_bounds(xyz, j, &relative, mb)?;
+        let world = face_bounds(xyz, j, &b, mb)?;
+        for i in query_tree(&tree, mesh, ma, &a, local, world, remaining)? {
+            visit(i, j, remaining)?;
+        }
+    }
+    Some(())
+}
+
+fn query_tree(
+    tree: &[Node],
+    mesh: &CollisionMesh,
+    ma: [f32; 2],
+    a: &Transform,
+    local: Aabb,
+    world: Aabb,
+    remaining: &mut usize,
+) -> Option<Vec<usize>> {
     let mut stack = vec![0];
     let mut ids = Vec::new();
     while let Some(index) = stack.pop() {

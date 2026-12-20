@@ -7,6 +7,7 @@
 # OUT/mobile.csv appends floor position, rotation wxyz, velocity and local spin.
 # OUT/mobile-envelope.csv repeats the mobile test with unequal contact envelopes.
 # OUT/mobile-bounce.csv repeats the envelope test with restitution .5 and minimum bounce speed 1/256.
+# OUT/mobile-compound.csv uses two connected rigid faces with the mobile envelopes and zero bounce.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -53,6 +54,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     ChContactTriangleXYZ* upper;
     ChBody* lower;
     std::vector<Hit> hits;
+    bool retained = false;
     double max_gap = 0.;
     double witness_tolerance = 2e-8;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
@@ -68,8 +70,11 @@ struct Report : ChContactContainer::ReportContactCallback {
         hit.high = b;
         hit.normal = plane.GetAxisX();
         hit.force = plane * reaction;
-        if (!(distance <= max_gap && hit.normal.z() > 0. &&
-              (hit.high - hit.low - distance * hit.normal).Length() < witness_tolerance))
+        // Retained points can slide transversely. Their signed gap is
+        // the projection onto the stored normal, not the separation norm.
+        if (!(hit.normal.z() > 0. && std::abs(Vdot(b - a, hit.normal) - distance) < 1e-8))
+            throw std::runtime_error("Unexpected normal gap");
+        if (!retained && !(distance <= max_gap && (b - a - distance * hit.normal).Length() < witness_tolerance))
             throw std::runtime_error("Unexpected contact witnesses");
         hits.push_back(hit);
         return true;
@@ -78,7 +83,8 @@ struct Report : ChContactContainer::ReportContactCallback {
 
 void run(double mu, const std::string& mode) {
     const bool bounce = mode == "--mobile-bounce";
-    const bool envelope = mode == "--mobile-envelope" || bounce;
+    const bool compound = mode == "--mobile-compound";
+    const bool envelope = mode == "--mobile-envelope" || bounce || compound;
     const bool mobile = mode == "--mobile" || envelope;
     const double rigid_envelope = envelope ? 1./64. : 0.;
     const double node_envelope = envelope ? 1./128. : 0.;
@@ -104,7 +110,12 @@ void run(double mu, const std::string& mode) {
     material->SetFriction(mu);
     material->SetRestitution(bounce ? .5f : 0.f);
     auto ground = std::make_shared<ChTriangleMeshConnected>();
-    ground->AddTriangle({-1., -1., 0.}, {2., -1., 0.}, {-1., 2., 0.});
+    if (compound) {
+        ground->GetCoordsVertices() = {{-1.,-1.,0.}, {1.125,-1.,0.}, {-1.,1.125,0.}, {1.125,1.125,0.}};
+        ground->GetIndicesVertices() = {{0,1,2}, {1,3,2}};
+    } else {
+        ground->AddTriangle({-1., -1., 0.}, {2., -1., 0.}, {-1., 2., 0.});
+    }
     auto floor = std::make_shared<ChBody>();
     floor->SetFixed(!mobile);
     floor->SetMass(8.);
@@ -151,6 +162,8 @@ void run(double mu, const std::string& mode) {
     auto triangle = skin->GetTrianglesXYZ().at(0);
     sys.Add(mesh);
 
+    std::array<Hit, n> last{};
+    std::array<ChVector3d, n> local_floor{};
     bool tangential = false;
     for (int step = 1; step <= 64; ++step) {
         for (const auto& node : {nodes[0], nodes[1], nodes[2]})
@@ -173,6 +186,7 @@ void run(double mu, const std::string& mode) {
             triangle->GetCollisionModel()->GetEnvelope() != node_envelope)
             throw std::runtime_error("Unexpected envelope");
         auto report = std::make_shared<Report>();
+        report->retained = compound && step >= 44;
         report->max_gap = rigid_envelope + node_envelope;
         report->upper = triangle.get();
         report->lower = floor.get();
@@ -185,20 +199,41 @@ void run(double mu, const std::string& mode) {
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
         const bool active = envelope ? step <= 43 : (step >= 2 && step <= 33);
-        if ((!hits.empty()) != active || ((!mobile || envelope) && active && hits.size() != n))
+        if (compound && hits.size() != (step <= 44 ? 3 : step <= 48 ? 1 : 0))
+            throw std::runtime_error("Unexpected compound contact count");
+        if (!compound && ((!hits.empty()) != active || ((!mobile || envelope) && active && hits.size() != n)))
             throw std::runtime_error("Unexpected collision timing");
         std::array<ChVector3d, n> loads{};
         ChVector3d force = VNULL, torque = VNULL, incoming = VNULL;
-        // A rotating support may touch only a subset of corners, still in
-        // node order. Reconstruct each corner from its swept witness.
+        // The compound dispatches rigid face 132 (corners 1,2)
+        // before face 012 (corner 0). Only corner 0 persists after step 44.
         int corner = 0;
-        for (const auto& hit : hits) {
+        for (size_t i = 0; i < hits.size(); ++i) {
+            const auto& hit = hits[i];
             const auto point = hit.high + hit.normal / 32.;
-            while (corner < n && (point - position[corner]).Length() > 3e-8)
-                ++corner;
-            if (corner == n || (!bounce && (hit.fn > 0.) != (step <= 32)))
+            if (compound) {
+                corner = hits.size() == 1 ? 0 : (i + 1) % n;
+                const auto local = rotation.RotateBack(hit.low + rigid_envelope * hit.normal - center);
+                if ((local.x() + local.y() > .125) != (corner != 0))
+                    throw std::runtime_error("Unexpected rigid face");
+                if (report->retained) {
+                    // The XYZ proxy is stationary in collision space. Bullet
+                    // refreshes only the rigid witness from its local coordinates.
+                    if (!(hit.gap > report->max_gap && hit.high == last[corner].high &&
+                          hit.normal == last[corner].normal && (local - local_floor[corner]).Length() < 6e-8))
+                        throw std::runtime_error("Unexpected retained compound witness");
+                } else {
+                    last[corner] = hit;
+                    local_floor[corner] = local;
+                }
+            } else {
+                while (corner < n && (point - position[corner]).Length() > 3e-8)
+                    ++corner;
+            }
+            if (corner == n || (!report->retained && (point - position[corner]).Length() > 3e-8) ||
+                (!bounce && (hit.fn > 0.) != (step <= 32)))
                 throw std::runtime_error("Unexpected load or corner order");
-            if (envelope && ((step == 1 && hit.gap != 0.) || (step > (bounce ? 1 : 32) && hit.gap <= 0.)))
+            if (envelope && ((step == 1 && hit.gap != 0.) || (step > 32 && hit.gap < 0.)))
                 throw std::runtime_error("Unexpected envelope gap");
             if (bounce && step == 1) {
                 // Evaluate relative speed on the same incoming contact row
@@ -282,3 +317,4 @@ CPP
 "$out/rigid" --mobile > "$out/mobile.csv"
 "$out/rigid" --mobile-envelope > "$out/mobile-envelope.csv"
 "$out/rigid" --mobile-bounce > "$out/mobile-bounce.csv"
+"$out/rigid" --mobile-compound > "$out/mobile-compound.csv"
