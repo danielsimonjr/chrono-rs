@@ -1,9 +1,9 @@
-//! Motion and contact impulses of a cylinder on a swept BST shell.
+//! Motion and contact impulses of cylinders and capsules on a swept BST shell.
 #[path = "common/shell_primitive.rs"]
 mod shell_primitive;
 use chrono_rs::{
     math::{Quat, Vec3},
-    physics::Body,
+    physics::{Body, MeshContactMode},
     shell::Mesh,
 };
 use shell_primitive::{filtered_group, replay, replay_with_witnesses, rollback, MARGIN, SWEEP};
@@ -122,21 +122,28 @@ fn last_shell_failure_rolls_back_the_cylinder() {
 
 fn replay_bending_panel<const N: usize>(
     csv: &str,
-    starts: [(f64, f64); N],
+    body: Body,
+    starts: [(f64, f64, f64); N],
     unloaded: [[usize; 2]; N],
 ) -> usize {
     use chrono_rs::{shell::BendingModel, shell_material::Material};
     use shell_primitive::{momentum, rigid_world, DT, INERTIA};
-    let body = aligned_cylinder(Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2));
+    let capsule = body.capsule.is_some();
     let (mut world, settings) = rigid_world(body);
-    // Each cylinder starts over the shared diagonal and slides along X.
-    for (id, (offset, speed)) in starts.into_iter().enumerate() {
+    let query = if capsule {
+        // Use Bullet's per-face witnesses for the cap near the shared edge.
+        world.mesh_contact_mode = MeshContactMode::Scalar;
+        Mesh::capsule_contacts
+    } else {
+        Mesh::cylinder_contacts
+    };
+    for (id, (x, y, speed)) in starts.into_iter().enumerate() {
         if id != 0 {
             assert_eq!(world.add_body(world.body(0).unwrap().clone()), id);
         }
         let body = world.body_mut(id).unwrap();
-        body.position.x = offset;
-        body.position.y = offset;
+        body.position.x = x;
+        body.position.y = y;
         body.velocity.x = speed;
     }
     let initial_momentum = world
@@ -162,7 +169,7 @@ fn replay_bending_panel<const N: usize>(
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
         assert_eq!(row.len(), 26 + 26 * N);
         assert_eq!(row[0], step as f64);
-        let hits = mesh.cylinder_contacts(&world, DT, settings).unwrap();
+        let hits = query(&mesh, &world, DT, settings).unwrap();
         assert_eq!(hits.len() as f64, row[1], "step {step}");
         let before: [_; N] = std::array::from_fn(|id| {
             let b = world.body(id).unwrap();
@@ -221,6 +228,10 @@ fn replay_bending_panel<const N: usize>(
             combined += body.velocity; // Unit masses.
             let base = 26 + 26 * id;
             compare(base, body.position);
+            if capsule {
+                // The center crosses the diagonal while both faces still carry load.
+                assert_eq!(body.position.x >= body.position.y, step >= 81);
+            }
             compare(base + 3, body.velocity);
             compare(base + 6, body.angular_velocity);
             let q = body.orientation;
@@ -242,11 +253,28 @@ fn replay_bending_panel<const N: usize>(
     total
 }
 
+fn horizontal_cylinder() -> Body {
+    aligned_cylinder(Quat::from_axis_angle(Vec3::Y, std::f64::consts::FRAC_PI_2))
+}
+
+#[test]
+fn upright_capsule_crosses_the_shared_edge_of_a_bending_panel() {
+    let count = replay_bending_panel(
+        include_str!("shell-capsule-seam.csv"),
+        Body::capsule(1., Vec3::Z * 0.25, 0.125, 0.25).unwrap(),
+        [(-1. / 64., 0., 0.25)],
+        [[108, 108]],
+    );
+    // Both faces retain unloaded witnesses for eight more steps.
+    assert_eq!(count, 2 * 116);
+}
+
 #[test]
 fn horizontal_cylinder_loads_both_faces_of_a_bending_panel() {
     let count = replay_bending_panel(
         include_str!("shell-cylinder-pair.csv"),
-        [(0., 0.25)],
+        horizontal_cylinder(),
+        [(0., 0., 0.25)],
         [[109, 108]],
     );
     assert_eq!(count, 233);
@@ -256,7 +284,8 @@ fn horizontal_cylinder_loads_both_faces_of_a_bending_panel() {
 fn two_cylinders_transfer_impulses_to_both_faces_of_one_panel() {
     let count = replay_bending_panel(
         include_str!("shell-cylinder-two.csv"),
-        [(-0.25, 0.25), (0.25, -0.25)],
+        horizontal_cylinder(),
+        [(-0.25, -0.25, 0.25), (0.25, 0.25, -0.25)],
         [[106, 105], [105, 106]],
     );
     assert_eq!(count, 454);

@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Generate the horizontal cylinder / two-face BST trajectory with an FEA-enabled Chrono_core.
+# Generate two-face BST trajectories with an FEA-enabled Chrono_core.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two]
-# Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv (default) or
-# rust/tests/shell-cylinder-two.csv (--two, repeats the cylinder block).
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --two ]]; then
-    echo "Usage: $0 BUILD OUT [--two]" >&2
+# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--capsule]
+# Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv (default),
+# rust/tests/shell-cylinder-two.csv (--two, repeats the body block), or
+# rust/tests/shell-capsule-seam.csv (--capsule, upright capsule).
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --two && $3 != --capsule ]]; then
+    echo "Usage: $0 BUILD OUT [--two|--capsule]" >&2
     exit 2
 fi
 # Rows contain step, contact count, four node (position, velocity) pairs,
-# cylinder position, velocity, world spin, quaternion wxyz, face mask,
-# then (force, cylinder witness) for each of faces 012 and 023.
+# body position, velocity, world spin, quaternion wxyz, face mask,
+# then (force, rigid witness) for each of faces 012 and 023.
 # State is post-step. Contacts are pre-step and zero-filled when absent.
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
@@ -30,6 +31,7 @@ cat > "$out/pair.cpp" <<'CPP'
 #include <vector>
 
 #include "chrono/collision/ChCollisionShapeCylinder.h"
+#include "chrono/collision/ChCollisionShapeCapsule.h"
 #include "chrono/core/ChRotation.h"
 #include "chrono/fea/ChContactSurfaceMesh.h"
 #include "chrono/fea/ChElementShellBST.h"
@@ -43,7 +45,7 @@ using namespace chrono;
 using namespace chrono::fea;
 
 // The two slots always identify faces 012 and 023, regardless of callback
-// order. A reported witness is on the cylinder, as is the signed world force.
+// order. A reported witness is on the rigid body, as is the signed world force.
 struct ContactReport : ChContactContainer::ReportContactCallback {
     struct Sample {
         std::shared_ptr<ChBody> body;
@@ -65,7 +67,7 @@ struct ContactReport : ChContactContainer::ReportContactCallback {
                 if (!forward && !reverse)
                     continue;
                 if (sample.mask & (1u << i))
-                    throw std::runtime_error("Duplicate cylinder contact on a shell face");
+                    throw std::runtime_error("Duplicate rigid contact on a shell face");
                 sample.mask |= 1u << i;
                 sample.point[i] = forward ? b : a;
                 const ChVector3d world = plane * local;
@@ -80,6 +82,7 @@ struct ContactReport : ChContactContainer::ReportContactCallback {
 int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
+    const bool capsule = std::string(argv[2]) == "--capsule";
     const bool two = std::string(argv[2]) == "--two";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
@@ -153,11 +156,16 @@ int main(int argc, char** argv) {
         auto body = std::make_shared<ChBody>();
         body->SetMass(1.);
         body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
-        body->SetPos({offset, offset, 0.125});
-        body->SetRot(QuatFromAngleY(CH_PI_2));
+        if (capsule) {
+            body->SetPos({-1./64., 0., 0.25});
+            body->AddCollisionShape(std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
+        } else {
+            body->SetPos({offset, offset, 0.125});
+            body->SetRot(QuatFromAngleY(CH_PI_2));
+            body->AddCollisionShape(std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
+            body->GetCollisionModel()->SetSafeMargin(margin);
+        }
         body->SetPosDt(speed);
-        body->AddCollisionShape(std::make_shared<ChCollisionShapeCylinder>(contact, 0.125, 0.25));
-        body->GetCollisionModel()->SetSafeMargin(margin);
         body->EnableCollision(true);
         sys.AddBody(body);
         report->samples.push_back({body});
@@ -188,7 +196,7 @@ int main(int argc, char** argv) {
         ChVector3d momentum = VNULL;
         for (const auto& sample : report->samples) {
             if (step == 0 && sample.mask != 3)
-                throw std::runtime_error("Both faces must load each barrel");
+                throw std::runtime_error("Both faces must initially load each body");
             ChVector3d torque = VNULL;
             for (size_t i = 0; i < 2; ++i)
                 torque += Vcross(sample.point[i] - sample.center, sample.force[i]);
@@ -196,7 +204,7 @@ int main(int argc, char** argv) {
             const auto dv = sample.body->GetPosDt() - sample.speed;
             const auto dw = sample.body->GetAngVelParent() - sample.omega;
             if ((dv - dt * force).Length() > 1e-10 || (inertia * dw - dt * torque).Length() > 1e-10)
-                throw std::runtime_error("Unexpected cylinder impulse");
+                throw std::runtime_error("Unexpected rigid impulse");
             momentum += sample.body->GetPosDt();
         }
         // Each triangle contributes 4 kg to each of its three nodes.
