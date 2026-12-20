@@ -1,4 +1,4 @@
-"""Compare the two free movers and both interfaces in mesh-rounded-drop.sh."""
+"""Compare all moving bodies and both interfaces in mesh-rounded-drop.sh."""
 import argparse
 import csv
 import itertools
@@ -10,7 +10,17 @@ PAIRS = ("sphere-box", "sphere-cylinder", "capsule-cylinder", "sphere-sphere",
 STEPS = 128
 
 
-def traces(path):
+class Layout:
+    def __init__(self, mobile=False):
+        self.mobile = mobile
+        bodies = 3 if mobile else 2
+        self.impulse = 4 + 13 * bodies
+        self.states = range(4, self.impulse, 13)
+        self.count = self.impulse + 3 * bodies
+        self.hits = self.count + 2
+
+
+def traces(path, layout):
     with path.open(newline="") as stream:
         reader = csv.reader(stream)
         for pair, mu, reverse in itertools.product(PAIRS, (0, 0.5), (0, 1)):
@@ -21,10 +31,10 @@ def traces(path):
                 if not line or line[0] != pair:
                     raise ValueError((path, key, "missing or out of order"))
                 row = [pair, *map(float, line[1:])]
-                if tuple(row[:4]) != key or len(row) < 38 or not all(map(math.isfinite, row[1:])):
+                if tuple(row[:4]) != key or len(row) < layout.hits or not all(map(math.isfinite, row[1:])):
                     raise ValueError((path, key, "invalid step"))
-                count, iterations = row[36:38]
-                if count not in range(21) or len(row) != 38 + 12 * count:
+                count, iterations = row[layout.count:layout.hits]
+                if count not in range(21) or len(row) != layout.hits + 12 * count:
                     raise ValueError((path, key, "contact count", count))
                 if iterations not in (range(1, 301) if count else [1]):
                     raise ValueError((path, key, "iterations", iterations))
@@ -34,15 +44,18 @@ def traces(path):
             raise ValueError((path, "extra rows"))
 
 
-def validate(rows, cohesive=False):
+def validate(rows, layout, cohesive):
     # Only the upper interface can accelerate B beyond gravity. The
     # summed momentum change cancels both sides of its contact impulse.
     velocities = [(0.125, 0, -0.375), (0, 0, -0.75)]
+    if layout.mobile:
+        velocities.append((0, 0, 0))
+    first = layout.impulse
     together = loaded = contacts = iterations = 0
     for row in rows:
         key = row[:4]
         interfaces = {}
-        for k in range(38, len(row), 12):
+        for k in range(layout.hits, len(row), 12):
             ids = tuple(row[k:k + 2])
             if ids not in ((0, 1), (1, 2)) or abs(math.hypot(*row[k + 9:k + 12]) - 1) > 1e-14:
                 raise ValueError((key, "invalid interface or normal", ids))
@@ -52,35 +65,40 @@ def validate(rows, cohesive=False):
             if cohesive and nz < row[1] * math.hypot(nx, ny):
                 raise ValueError((key, ids, "cone permits unbounded downward impulse"))
             interfaces[ids] = interfaces.get(ids, 0.) + nz
-        for body, start in enumerate((4, 17)):
+        for body, start in enumerate(layout.states):
             v = row[start + 7:start + 10]
             impulse = [2 * (x - y - g / 256) for x, y, g in zip(v, velocities[body], (0, 0, -9.81))]
-            if math.dist(impulse, row[30 + 3 * body:33 + 3 * body]) > 1e-9:
-                raise ValueError((key, body, "momentum change", impulse, row[30:36]))
+            if math.dist(impulse, row[first + 3 * body:first + 3 * (body + 1)]) > 1e-9:
+                raise ValueError((key, body, "momentum change", impulse, row[first:layout.count]))
             velocities[body] = v
-        floor = row[32] + row[35]
-        top = row[35]
+        if layout.mobile:
+            total = [sum(row[first + axis:layout.count:3]) for axis in range(3)]
+            if math.hypot(*total) > 1e-9:
+                raise ValueError((key, "unbalanced contact impulses", total))
+        top = row[first + 5]
+        floor = row[first + 2] + top
         for ids, impulse in [((0, 1), floor), ((1, 2), top)]:
             capacity = interfaces.get(ids, 0) / 256 if cohesive else 0.
             if impulse < -capacity - 1e-9 or (ids not in interfaces and abs(impulse) > 1e-9):
                 raise ValueError((key, ids, "unsupported impulse", impulse))
         together += len(interfaces) == 2
         loaded += min(floor, top) > 1e-9
-        contacts += int(row[36])
-        iterations += int(row[37])
+        contacts += int(row[layout.count])
+        iterations += int(row[layout.count + 1])
     if not loaded:
         raise ValueError((rows[0][:3], "no simultaneous impulse"))
     return contacts, iterations, together, loaded
 
 
-def compare(ref, native, wasm):
-    for expected, actual, web in zip(ref, native, wasm):
+def compare(ref, native, wasm, layout):
+    for expected, actual, web in zip(ref, native, wasm, strict=True):
         key = expected[:4]
         if actual != web:
             raise ValueError((key, "native and Wasm differ"))
-        if expected[36:] != actual[36:]:
-            raise ValueError((key, "contact count, iterations or ordered geometry", expected[36:40], actual[36:40]))
-        for start in (4, 17):
+        if expected[layout.count:] != actual[layout.count:]:
+            detail = slice(layout.count, layout.hits + 2)
+            raise ValueError((key, "contact count, iterations or ordered geometry", expected[detail], actual[detail]))
+        for start in layout.states:
             if (actual[start:start + 3] != expected[start:start + 3]
                     or actual[start + 7:start + 13] != expected[start + 7:start + 13]):
                 raise ValueError((key, start, "position, velocity or spin"))
@@ -88,34 +106,36 @@ def compare(ref, native, wasm):
             length = math.hypot(*q)
             if abs(length - 1) > 1e-14 or math.dist(actual[start + 3:start + 7], [x / length for x in q]) > 1e-15:
                 raise ValueError((key, start, "orientation"))
-        if actual[30:36] != expected[30:36]:
-            raise ValueError((key, "impulse", actual[30:36], expected[30:36]))
+        if actual[layout.impulse:layout.count] != expected[layout.impulse:layout.count]:
+            raise ValueError((key, "impulse", actual[layout.impulse:layout.count], expected[layout.impulse:layout.count]))
 
 
-def fixture(rows):
+def fixture(rows, layout):
     # Each step stores the BB iteration count followed by the lower ID
     # of each contact (0 floor, 1 direct). Store the final states in full.
     schedule = []
     for row in rows:
-        sequence = "".join(str(int(i)) for i in row[38::12])
-        schedule.append(f"{int(row[37])}:{sequence}")
+        sequence = "".join(str(int(i)) for i in row[layout.hits::12])
+        schedule.append(f"{int(row[layout.count + 1])}:{sequence}")
     pair, mu, reverse = rows[0][:3]
-    return [pair, f"{mu:g}", int(reverse), " ".join(schedule), *rows[-1][4:30]]
+    return [pair, f"{mu:g}", int(reverse), " ".join(schedule), *rows[-1][4:layout.impulse]]
 
 
-def main(folder, output, cohesive):
-    sources = [traces(folder / filename) for filename in ("cpp.csv", "native.csv", "wasm.csv")]
+def main(folder, output, cohesive, mobile):
+    layout = Layout(mobile)
+    sources = [traces(folder / filename, layout) for filename in ("cpp.csv", "native.csv", "wasm.csv")]
     totals = []
     fixtures = []
     tension = at_limit = 0
     for ref, native, wasm in zip(*sources, strict=True):
-        stats = validate(ref, cohesive)
-        compare(ref, native, wasm)
+        stats = validate(ref, layout, cohesive)
+        compare(ref, native, wasm, layout)
         if cohesive:
-            tension += sum(min(row[32] + row[35], row[35]) < -1e-9 for row in ref)
-            at_limit += sum(row[37] == 300 for row in ref)
+            z = layout.impulse + 2
+            tension += sum(min(row[z] + row[z + 3], row[z + 3]) < -1e-9 for row in ref)
+            at_limit += sum(row[layout.count + 1] == 300 for row in ref)
         totals.append(stats)
-        fixtures.append(fixture(ref))
+        fixtures.append(fixture(ref, layout))
         print(*ref[0][:3], *stats)
     if cohesive:
         if not tension:
@@ -132,6 +152,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--fixture", type=Path, help="write the compact CI reference from cpp.csv")
-    parser.add_argument("--cohesive", action="store_true", help="allow 1/256 N s of tension per contact")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--mobile", action="store_true", help="include the free floor as a third mover")
+    mode.add_argument("--cohesive", action="store_true", help="allow 1/256 N s of tension per contact")
     args = parser.parse_args()
-    main(args.folder, args.fixture, args.cohesive)
+    main(args.folder, args.fixture, args.cohesive, args.mobile)

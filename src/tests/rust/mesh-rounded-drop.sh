@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Drop two moving primitives onto a four-face fan and each other.
-#   bash src/tests/rust/mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant|--cohesive]
+#   bash src/tests/rust/mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant|--cohesive|--mobile]
 # --resistance sets rolling and spinning friction to 1/128 m and 1/256 m
 # respectively on both moving bodies and the floor.
 # --mixed-resistance applies those coefficients to the floor and A only.
 # --compliant adds damped linear and angular compliance to --resistance.
 # --cohesive uses a tensile impulse of 1/256 N s per contact without angular resistance.
+# --mobile frees the floor with the same resistance as --resistance.
+# This adds a third state after B and a third impulse after B's impulse.
 # Same single-precision Bullet build as mesh-drop.sh. OUT/cpp.csv has
 # no header. Each row records pair, friction, reverse insertion, zero-based
 # step, post-step states of A then B (position, quaternion wxyz, velocity,
@@ -17,8 +19,8 @@
 # floor (0) to the middle sphere or capsule (1) and the top primitive (2).
 # Reverse insertion adds B, A, floor, in that order.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && $3 != --resistance && $3 != --mixed-resistance && $3 != --compliant && $3 != --cohesive ]]; then
-    echo "Usage: bash mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant|--cohesive]" >&2
+if (( $# > 3 )) || [[ $# == 3 && $3 != --resistance && $3 != --mixed-resistance && $3 != --compliant && $3 != --cohesive && $3 != --mobile ]]; then
+    echo "Usage: bash mesh-rounded-drop.sh BUILD OUT [--resistance|--mixed-resistance|--compliant|--cohesive|--mobile]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
@@ -72,7 +74,7 @@ constexpr double dt = 1. / 256.;
 constexpr double rolling = 1. / 128.;
 constexpr double spinning = 1. / 256.;
 constexpr double cohesion = 1. / 256.;
-enum class Mode { None, All, Mixed, Compliant, Cohesive };
+enum class Mode { None, All, Mixed, Compliant, Cohesive, Mobile };
 using Stack = std::array<std::shared_ptr<ChBody>, 3>;
 
 struct Hit {
@@ -111,7 +113,7 @@ struct Report : ChContactContainer::ReportContactCallback {
         // The callback gives the direct couple in the contact frame,
         // before adding the moment of the force about either body.
         const bool floor = i == 0 || j == 0;
-        const bool resistance = mode == Mode::All || mode == Mode::Compliant ||
+        const bool resistance = mode == Mode::All || mode == Mode::Compliant || mode == Mode::Mobile ||
                                 (mode == Mode::Mixed && floor);
         // Chrono reports ordinary NSC contacts before the rolling list.
         if (mode == Mode::Mixed && !floor && !hits.empty() && hits.back().lower == 0)
@@ -173,8 +175,13 @@ void run(const std::string& pair, double friction, bool reverse, Mode mode) {
     mesh->GetCoordsVertices() = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0.5, 0.5, 0}};
     mesh->GetIndicesVertices() = {{0, 1, 4}, {1, 3, 4}, {3, 2, 4}, {2, 0, 4}};
     auto floor = std::make_shared<ChBody>();
-    floor->SetFixed(true);
-    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, true, false, 1. / 32.));
+    const bool mobile = mode == Mode::Mobile;
+    floor->SetFixed(!mobile);
+    if (mobile) {
+        floor->SetMass(2.);
+        floor->SetInertiaXX(V(1, 1, 1));
+    }
+    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, mesh, !mobile, false, 1. / 32.));
     floor->GetCollisionModel()->SetEnvelope(0);
     floor->EnableCollision(true);
     // Use the dimensions and margins of mesh-direct-rounded.sh and
@@ -219,10 +226,13 @@ void run(const std::string& pair, double friction, bool reverse, Mode mode) {
     for (size_t i = 0; i < stack.size(); ++i)
         sys.AddBody(stack[reverse ? stack.size() - 1 - i : i]);
 
+    std::vector<std::shared_ptr<ChBody>> movers{a, b};
+    if (mobile)
+        movers.push_back(floor);
     int simultaneous = 0, contacts = 0, at_limit = 0;
     int rolls = 0, spins = 0;
     for (int step = 0; step < 128; ++step) {
-        const std::array<V, 2> before{a->GetPosDt(), b->GetPosDt()};
+        const std::array<V, 3> before{a->GetPosDt(), b->GetPosDt(), floor->GetPosDt()};
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Integration failed");
         auto report = std::make_shared<Report>(stack, friction, mode);
@@ -237,18 +247,18 @@ void run(const std::string& pair, double friction, bool reverse, Mode mode) {
         at_limit += iterations == 300;
         contacts += report->hits.size();
         std::cout << pair << ',' << friction << ',' << reverse << ',' << step;
-        for (const auto& body : {a, b}) {
+        for (const auto& body : movers) {
             xyz(body->GetPos());
             const auto& q = body->GetRot();
             std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
             xyz(body->GetPosDt());
             xyz(body->GetAngVelParent());
         }
-        V total = dt * floor->GetContactForce();
-        for (size_t i = 1; i < stack.size(); ++i) {
-            const auto& body = stack[i];
+        V total = mobile ? V(0, 0, 0) : dt * floor->GetContactForce();
+        for (size_t i = 0; i < movers.size(); ++i) {
+            const auto& body = movers[i];
             const V impulse = dt * body->GetContactForce();
-            const V momentum = body->GetMass() * (body->GetPosDt() - before[i - 1] - dt * gravity);
+            const V momentum = body->GetMass() * (body->GetPosDt() - before[i] - dt * gravity);
             if (!((momentum - impulse).Length() < 1e-9))
                 throw std::runtime_error("Contact impulse failed momentum check");
             total += impulse;
@@ -282,8 +292,10 @@ int main(int argc, char** argv) {
         mode = Mode::Compliant;
     else if (argc == 2 && std::string(argv[1]) == "--cohesive")
         mode = Mode::Cohesive;
+    else if (argc == 2 && std::string(argv[1]) == "--mobile")
+        mode = Mode::Mobile;
     else if (argc != 1)
-        throw std::runtime_error("Expected [--resistance|--mixed-resistance|--compliant|--cohesive]");
+        throw std::runtime_error("Expected [--resistance|--mixed-resistance|--compliant|--cohesive|--mobile]");
     std::cout << std::setprecision(17);
     for (auto pair : {"sphere-box", "sphere-cylinder", "capsule-cylinder", "sphere-sphere", "sphere-capsule",
                       "capsule-capsule", "capsule-box"})
