@@ -1,16 +1,18 @@
 //! Swept rigid triangles sliding and rotating against deformable BST shells.
+#[path = "common/shell_panel.rs"]
+pub mod shell_panel;
+#[path = "common/shell_primitive.rs"]
+pub mod shell_primitive;
 use chrono_rs::{
     geometry::CollisionMesh,
     math::Vec3,
-    physics::{Body, MeshContactMode, Smc, SmcMaterial, SmcModel, System},
-    shell::{BendingModel, Error, Mesh, SelfContact, ShellContact},
+    physics::{Body, MeshContactMode, System},
+    shell::{BendingModel, Error, Mesh, SelfContact, ShellContact, SphereContact},
     shell_material::Material,
     surface::TriangleMesh,
 };
 
-const DT: f64 = 1. / 1024.;
-const D: f64 = 1. / 32.;
-const INERTIA: f64 = 0.025;
+use shell_primitive::{momentum, rigid_world, DT, INERTIA, SWEEP as D};
 
 fn panel(mesh: &mut Mesh, vertices: [Vec3; 3]) {
     let ids = vertices.map(|p| mesh.add_node(p, false).unwrap());
@@ -24,50 +26,19 @@ const TIP: [Vec3; 3] = [
     Vec3::new(0.125, -0.125, 0.25),
 ];
 
-fn rigid_world(surface: TriangleMesh, center: Vec3) -> (System, SelfContact) {
-    let settings = SelfContact {
-        sweep_radius: D,
-        friction: 0.5,
-        smc: Smc {
-            model: SmcModel::Hooke,
-            use_material_properties: false,
-            ..Smc::default()
-        },
-        coefficients: SmcMaterial {
-            kn: 128.,
-            kt: 4096.,
-            gn: 2.,
-            gt: 1.,
-            ..SmcMaterial::default()
-        },
-        ..SelfContact::default()
-    };
-    let mut world = System::new(Vec3::ZERO);
-    assert!(world.set_smc(Some(settings.smc)));
+fn mesh_body(surface: TriangleMesh, center: Vec3) -> Body {
     let mut body = Body::new(1., center).unwrap();
     body.mesh = Some(CollisionMesh::new(surface).unwrap());
     body.mesh_sweep_radius = D;
-    body.inertia = Vec3::new(INERTIA, INERTIA, INERTIA);
-    body.velocity = Vec3::new(0.25, 0., -0.125);
-    body.material.friction = Some(settings.friction);
-    body.smc_material = settings.coefficients;
-    world.add_body(body);
-    (world, settings)
+    body
 }
 
 fn scene() -> (Mesh, System, SelfContact) {
     let mut mesh = Mesh::default();
     panel(&mut mesh, [-Vec3::X - Vec3::Y, Vec3::X - Vec3::Y, Vec3::Y]);
     let surface = TriangleMesh::new(TIP.to_vec(), vec![[0, 1, 2]]).unwrap();
-    let (world, settings) = rigid_world(surface, Vec3::new(-0.5, -0.375, 0.25 + D));
+    let (world, settings) = rigid_world(mesh_body(surface, Vec3::new(-0.5, -0.375, 0.25 + D)));
     (mesh, world, settings)
-}
-
-fn momentum(mesh: &Mesh) -> Vec3 {
-    (0..mesh.node_count()).fold(Vec3::ZERO, |p, i| {
-        let node = mesh.node(i).unwrap();
-        p + node.velocity * node.mass
-    })
 }
 
 // Scalar mode mirrors Bullet's f32 rounding. In geometric mode the f64
@@ -351,7 +322,7 @@ fn replay_two_tips(mode: MeshContactMode, reverse: bool) -> Vec<[Vec3; 2]> {
         faces.reverse();
     }
     let surface = TriangleMesh::new([first, second].concat(), faces).unwrap();
-    let (mut world, settings) = rigid_world(surface, Vec3::Z * (0.25 + D));
+    let (mut world, settings) = rigid_world(mesh_body(surface, Vec3::Z * (0.25 + D)));
     world.mesh_contact_mode = mode;
     // Reconstruct the rigid vertex in f64 even when Bullet transforms it in f32.
     let tip_tolerance = if mode == MeshContactMode::Scalar {
@@ -448,4 +419,76 @@ fn replay_two_tips(mode: MeshContactMode, reverse: bool) -> Vec<[Vec3; 2]> {
         }
     }
     loads
+}
+
+fn impact_surface(side: f64) -> TriangleMesh {
+    let tip = [
+        Vec3::new(side * 0.25, -side * 0.25, -0.25),
+        Vec3::new(side * 0.125, -side * 0.25, 0.25),
+        Vec3::new(side * 0.25, -side * 0.5, 0.25),
+    ];
+    // These vertical triangles face one another above the shared panel.
+    let wall = if side < 0. {
+        [
+            Vec3::new(0., -0.25, 0.),
+            Vec3::new(0., 0.25, 0.),
+            Vec3::Z * 0.375,
+        ]
+    } else {
+        [
+            Vec3::new(0., -0.0625, 0.0625),
+            Vec3::Z * 0.1875,
+            Vec3::new(0., 0.0625, 0.0625),
+        ]
+    };
+    TriangleMesh::new([tip, wall].concat(), vec![[0, 1, 2], [3, 4, 5]]).unwrap()
+}
+
+fn impact_tips(
+    mesh: &Mesh,
+    world: &System,
+    dt: f64,
+    settings: SelfContact,
+) -> Result<Vec<SphereContact>, Error> {
+    Ok(mesh
+        .rigid_mesh_contacts(world, dt, settings)?
+        .into_iter()
+        .map(|hit| {
+            let c = hit.contact;
+            check_contact(world.mesh_contact_mode, c);
+            // Face 0 is the downward tip on each rigid body.
+            assert_eq!(c.faces, [1 - hit.body, 0]);
+            SphereContact {
+                body: hit.body,
+                face: c.faces[0],
+                point_a: c.point_a,
+                point_b: c.point_b,
+                normal: c.normal,
+                depth: c.depth,
+                effective_radius: c.effective_radius,
+                force: c.force,
+            }
+        })
+        .collect())
+}
+
+#[test]
+fn colliding_meshes_exchange_impulses_while_loading_the_panel() {
+    let x = 5. / 128.;
+    let left = mesh_body(impact_surface(-1.), Vec3::new(-x, 0., 9. / 32.));
+    let (mut world, settings) = rigid_world(left);
+    let mut right = world.body(0).unwrap().clone();
+    right.position.x = x;
+    right.velocity.x = -0.25;
+    right.mesh = Some(CollisionMesh::new(impact_surface(1.)).unwrap());
+    assert_eq!(world.add_body(right), 1);
+    let counts = shell_panel::replay_world(
+        include_str!("shell-mesh-impact.csv"),
+        world,
+        settings,
+        [[0, 135], [153, 0]],
+        true,
+        impact_tips,
+    );
+    assert_eq!(counts, (304, 290));
 }

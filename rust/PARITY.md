@@ -631,6 +631,26 @@ and the net rigid forces and torques. At step 80 both targets restore
 the rigid checkpoint with four active points. The Wasm test compares
 the contact list before reset and after restore.
 
+### Mesh-to-mesh impact on a flexible panel
+
+Run `bash src/tests/rust/shell-cylinder-pair.sh BUILD OUT --mesh-impact`
+against the FEA-enabled sources at `bed23f3`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-mesh-impact.csv` using the same 91 fields as the box
+impact. The two rigid bodies start at (±5/128, 0, 9/32) m with the same
+velocities as the boxes. Each carries two disconnected triangles with
+a 1/32 m sweep radius. One tip loads the panel while the other triangle
+faces the approaching body.
+
+The C++ run records 304 panel contacts. The left tip touches face 023
+through step 142 and the right touches face 012 through step 160.
+The rigid meshes touch at one point on steps 24–28, three on 29–118,
+two on 119–121 and one on 122–130. Of these 290 contacts, the final
+eight carry no force. Step 80 exercises a rigid checkpoint during
+three-point impact while both panel faces still carry load.
+Native Rust and Wasm in scalar mode reproduce the contact counts and
+face masks exactly. The largest absolute difference across all sampled
+state components was 1.52 × 10⁻¹³, within the 10⁻¹¹ tolerance.
+
 ### Shell collision families
 
 The filtered group at `d018d8e` uses families 1, 2 and 3. Only the
