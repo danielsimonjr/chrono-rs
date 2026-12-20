@@ -107,7 +107,833 @@ From the full checkout, build the runtime with `sh rust/package.sh --runtime`, t
 
 The reference extracts the connected triangle algorithm from Chrono's Bullet backend in double precision with a zero envelope. It checks both body orders, strict distance cutoffs, winding, edge ownership and shared features. Compare the reduced contacts per triangle pair, including distinct seam contacts. Track solver impulses and multi-step trajectories separately.
 
-In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contacts after 1,540 proximity merges and 3,076 slot replacements. The maximum depth difference was below 1.6 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. Rust retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.
+In 31,782 ordered placements, 39,490 candidates produced 34,874 retained contacts after 1,540 proximity merges and 3,076 slot replacements. The maximum depth difference was below 1.6 × 10⁻¹⁵ m. At a positive cache tolerance the reference includes the Bullet refresh. At zero tolerance it measures before refresh. When one sweep is zero, even floating-point roundoff in the transformed tangential displacement can make Bullet discard a valid contact during refresh. This happened to 4,547 contacts in 2,932 placements. The double-precision Rust query retains those contacts. Use positive sweep radii on both surfaces when comparing trajectories.
+
+### Continuous mesh-pair impacts
+
+The scalar rigid path uses Bullet's rounded collision transforms with
+double-precision mesh vertices. It builds the second witness first, then
+reconstructs the first from the scalar normal and signed distance. A
+four-slot manifold per triangle pair handles merging, replacement, refresh
+and the strict reporting margin. The public witnesses follow the solver's
+body order.
+
+The full-system reference drops a moving triangle onto a fixed triangle
+under gravity. Both meshes have a 1/32 m sweep radius and zero envelope.
+The moving body starts with a horizontal velocity of 0.25 m/s. Each run
+uses the coupled BB solver at 256 Hz for one second.
+
+| Friction | First body added | Active steps | Contacts | Steps at 300 iterations |
+|---|---|---:|---:|---:|
+| 0 | Floor | 97 | 291 | 0 |
+| 0 | Moving | 97 | 291 | 0 |
+| 0.5 | Floor | 162 | 336 | 60 |
+| 0.5 | Moving | 155 | 323 | 39 |
+
+Across 1,024 uninterrupted steps, the two ports matched the C++ positions,
+linear and angular velocities, ordered witness points, depths, normals and
+active iteration counts exactly. Quaternion components differed by less
+than 9e-16 after normalization. All four runs first touched on step 29.
+With friction 0.5, one contact at step 69 has depth zero in floor-first
+order and about −1.86e-9 m in moving-first order. Step 70 then has two
+contacts and one respectively. Both orders occur in the regression suite.
+
+The `--seam` variant drops the triangle across a square floor's diagonal.
+Bullet dispatches the compound floor first in either body order. Its
+two-leaf tree visits face 1 before face 0, so the first impact reports
+moving vertices 1, 2, 0. Reordering these contacts changes the frictional
+trajectory. Without friction each order produces 291 contacts over 97
+active steps. At friction 0.5 each order produces 354 contacts over 163
+active steps, including 49 solves at the iteration limit. A single contact
+at step 30 has exactly zero gap. Both ports match C++ on all 1,290 ordered
+contacts, 520 active iteration counts and 1,024 steps of position and
+velocity. Quaternion components differ by less than 5e-16.
+
+The `--square` variant splits the moving plate into two triangles as well.
+The first impact reports moving vertices 3, 2, 0, 1. In the floor-first
+run at friction 0.5, step 153 has no contacts but two child pairs still
+overlap. Bullet removes the other two pairs by moving the last slot into
+each vacancy. This changes the vertex order to 0, 1, 2, 3 on steps 154
+and 155. After full separation at step 156, step 157 returns to the
+initial order. The scalar solver keeps these slots per body pair across
+accepted steps and checkpoints. Each dispatched triangle pair rebuilds its contact points.
+
+| Friction | First body added | Active steps | Contacts | Steps at 300 iterations |
+|---|---|---:|---:|---:|
+| 0 | Floor | 97 | 388 | 0 |
+| 0 | Moving | 97 | 388 | 0 |
+| 0.5 | Floor | 165 | 440 | 37 |
+| 0.5 | Moving | 152 | 422 | 38 |
+
+Across these 1,024 steps both ports match all 1,638 ordered contacts,
+511 active iteration counts, positions and velocities exactly. Quaternion
+components differ from C++ by less than 1.2e-15. Restarting after step
+153 yields byte-identical final checkpoints in both frictional runs.
+
+The `--tilt` run starts the same plate rotated 0.08 radians around Y.
+Two vertices hit on step 24. The coupled three-row solver updates rotation
+through the local angular velocity and quaternion derivative even at zero
+friction. This keeps the subsequent flight consistent with Chrono.
+
+| Friction | First body added | Active steps | Contacts |
+|---|---|---:|---:|
+| 0 | Floor | 129 | 270 |
+| 0 | Moving | 136 | 334 |
+| 0.5 | Floor | 68 | 142 |
+| 0.5 | Moving | 73 | 152 |
+
+On step 198 in the frictionless moving-first run, the local tree test
+skips both meshes' children while their world bounds still overlap.
+Bullet refreshes four previous contacts. Recomputing the collision from
+scratch gives different points. The two-face scalar path stores the local
+witnesses and normal so a checkpoint before that step can reproduce the
+same contact order and relative displacement. Both ports match C++ on
+all 898 ordered contacts, 406 active iteration counts and 1,024 steps of
+position, velocity and spin. The largest quaternion component difference
+is below 3.5e-15. No tilted run reaches the solver iteration limit.
+
+The `--fan` and `--offset-fan` runs drop a single triangle onto four
+triangles sharing an interior vertex. The scalar path builds Bullet's
+local bounding-volume tree in face insertion order. At each branch it
+chooses the closer child using the sum of absolute coordinate differences
+between box centers. Ties choose child 1. Traversal visits child 1 first
+and checks each candidate in world space. The centered fan first reports
+faces 3, 2, 1, 0. Moving the center 1/64 m along X and swapping the final
+two faces changes that order to 1, 3, 2, 0.
+
+| Floor | Friction | Active steps per order | Contacts per order | Steps at 300 iterations per order |
+|---|---|---:|---:|---:|
+| Centered | 0 | 163 | 395 | 2 |
+| Centered | 0.5 | 163 | 399 | 54 |
+| Offset | 0 | 156 | 414 | 2 |
+| Offset | 0.5 | 158 | 407 | 63 |
+
+Both ports reproduce 3,230 ordered contacts, 1,280 active iteration
+counts and 2,048 steps of position, velocity and spin across the fans.
+Quaternion components differ from C++ by less than 2.5e-15.
+The replay compares the X axis of Chrono's contact plane, which normalizes
+the collision normal again. On centered frictionless step 69, the coupled
+solver takes 38 iterations. Matching that result requires the six-component
+rigid-body dot product even when the friction coefficient is zero.
+
+The `--crossing` variant starts the triangle at (0.5, 1, 0.125) m with
+a horizontal speed of 1 m/s. In the frictionless run the triangle crosses
+the fan. At step 64 two adjacent faces report the same seam witness.
+At step 209 the triangle clears face 3. Bullet fills its vacant slot with
+the last child, changing the order from 3, 2, 1, 0 to 0, 2, 1. Only faces
+0 and 1 report contacts on this step. Restoring the checkpoint immediately
+before this transition reproduces both witnesses and the final checkpoint
+bytes in both insertion orders.
+
+| Friction | Active steps per order | Contacts per order | Steps at 300 iterations per order |
+|---|---:|---:|---:|
+| 0 | 161 | 378 | 1 |
+| 0.5 | 164 | 351 | 46 |
+
+The two ports match C++ on 1,458 ordered contacts, 650 active iteration
+counts and 1,024 steps of position, velocity and spin across the four
+crossing runs. Quaternion components differ by less than 2.3e-15.
+
+The `--plate-crossing` variant replaces the single triangle with a two-face
+plate moving across the same four-face floor. The solver traverses both
+trees in the first body's frame and checks the leaf bounds again in world
+space. It records only overlapping face pairs, including pairs with no
+reported points. Newly dispatched pairs take slots before the solver
+removes separated pairs in the previous slot order.
+
+| Friction | First body added | Active steps | Contacts | Steps at 300 iterations |
+|---|---|---:|---:|---:|
+| 0 | Floor | 161 | 516 | 2 |
+| 0 | Plate | 159 | 561 | 0 |
+| 0.5 | Floor | 160 | 452 | 28 |
+| 0.5 | Plate | 159 | 442 | 29 |
+
+In the frictionless runs, two pairs separate together on step 209.
+Step 211 reports plate corners 0, 3, 2, 1 with the floor added first and
+0, 3, 1, 2 with the plate added first. At friction 0.5 with the plate added
+first, step 233 retains three pairs without a reported contact. The next
+step adds three more. The replay checks all 1,971 ordered contacts, 639
+active iteration counts and 1,024 steps of motion.
+
+Four further crossings compare both body orders at friction coefficients
+0 and 0.5. Each row covers four 256-step runs. The last column counts
+solves that reach the iteration limit in C++ and both ports.
+
+| Replay | Active steps | Ordered contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--double-fan` | 635 | 2,177 | 92 |
+| `--tilted-fan` | 397 | 406 | 0 |
+| `--edge-crossing` | 511 | 1,638 | 57 |
+| `--edge-envelope` | 924 | 3,696 | 0 |
+
+The first two split the moving plate into four triangles meeting at
+its center. The level plate first touches at step 29. Tilting it by
+0.12 radians about X followed by 0.08 about Y brings a corner into
+contact at step 19. The narrow floor in the third replay places all
+four initial contacts at crossings of outer edges. Scalar mode follows
+Chrono’s dot-product calculation of the closest points on each line
+and derives the normal from their difference. A change as small as
+3.55 × 10⁻¹⁵ in a normal component altered the subsequent friction solve
+and eventually changed contact counts in both body orders.
+
+With a 1/128 m envelope on each mesh, the narrow floor first reports
+four contacts at step 25 with a positive gap of 0.013851165771484375 m.
+The first normal impulse occurs at step 28 without friction and step 27
+with friction. Across the four runs, 256 reported gaps are positive,
+3,424 are zero and 16 are slightly negative. The contact points remain
+on the physical swept surfaces after removing the envelopes.
+
+The same narrow strip also tests zero sweep radii. A bare surface has
+zero sweep. A swept surface has radius 1/32 m. Only the envelope case
+uses nonzero envelopes (1/128 m per body).
+
+| Replay | Bare surface | First contact step | Active steps | Contacts | At limit |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `--bare-floor` | Floor | 35 | 463 | 1,537 | 48 |
+| `--bare-plate` | Plate | 35 | 563 | 1,771 | 60 |
+| `--bare-envelope` | Both | 38 | 466 | 1,864 | 0 |
+| `--bare-crossing` | Both | None | 0 | 0 | 0 |
+
+With one swept surface the first gap is −0.0005538947880268097 m in
+both configurations. Moving the sweep from one surface to the other
+changes the contact height and thus the moment arm for friction.
+With only envelopes the plate stays near Z = 0 without friction.
+At friction 0.5 it loses all four contacts after step 52 and falls
+to Z = −3.10281 m in both insertion orders. Native and Wasm checkpoint
+tests resume just before the last contact. Without sweeps or envelopes
+the plate follows free fall for all 256 steps in each run.
+
+Three more replays widen the strip to the plate’s full width of 0.25 m.
+They rotate the plate about Z before release. The first impact is at
+step 29 with friction 0 and 0.5 in both body orders.
+
+| Replay | Initial yaw (rad) | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: | ---: |
+| `--shallow-crossing` | 2⁻¹⁰ | 675 | 2,060 | 202 |
+| `--micro-crossing` | 2⁻²⁰ | 454 | 1,841 | 41 |
+| `--parallel-crossing` | 0 | 394 | 796 | 7 |
+
+Both yawed plates produce six initial contacts, including two crossings
+of nearly parallel edges. At zero yaw five contacts include the same
+corner in two different face pairs. Scalar mode follows Chrono’s strict
+barycentric inclusion test on projected vertices. In the frictionless
+runs, adding a tolerance admits an extra point at step 83 with the floor
+first and step 85 with the plate first. The standalone double-precision
+query retains its edge tolerance.
+
+With the plate first and friction 0.5, the micro and parallel runs both
+rebound above 1 m after a deep overlap. This also occurs in C++. Matching
+these trajectories does not guarantee stable support for aligned edges.
+
+Two three-body replays separate the two triangles of the seam floor
+into independent fixed bodies. Each owns its diagonal edge. The first
+impact at step 29 reports seven points, including both seam crossings
+on each triangle. The connected seam reports only three.
+
+| Fixed body insertion order | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| Lower then upper (`--split-floor`) | 630 | 2,896 | 229 |
+| Upper then lower (`--split-reversed`) | 648 | 2,887 | 247 |
+
+With the moving triangle inserted last, Bullet reports the newer fixed
+body first. With the moving triangle inserted first, it reports the
+fixed bodies in insertion order. Both ports reproduce this order under
+both friction settings. Checkpoint tests restore just before the first impact.
+
+Six further replays vary the upper triangle’s bounds. Each row gives
+counts for one floor insertion order. Swapping the two floor bodies
+produced byte-identical C++ trajectory files for each geometry.
+
+| Upper triangle change | Modes | Active steps | Contacts | At limit |
+| --- | --- | ---: | ---: | ---: |
+| Outer corner at (3, 2.5, 0) | `--wide-floor`, `--wide-reversed` | 639 | 2,888 | 237 |
+| Outer corner at (2.25, 2, 0) | `--offset-floor`, `--offset-reversed` | 639 | 2,888 | 237 |
+| Raise all vertices by 1/64 m | `--raised-floor`, `--raised-reversed` | 494 | 597 | 16 |
+
+In both coplanar variants the lower triangle reports first. The raised
+triangle touches first at step 25 and stays first when the lower triangle
+joins at step 97 without friction or step 72 with friction. The offset
+case restores the ports at step 248 and compares with uninterrupted C++.
+By then the frictionless moving body is nearer the upper bounds center,
+yet the lower triangle still reports first.
+
+Splitting the fan into four independent bodies gives 15 contacts at
+step 29 in the slow drops, including four copies of the shared center.
+Each row combines both body orders and both friction settings.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--fan-bodies` | 644 | 5,696 | 306 |
+| `--fan-bodies-reversed` | 639 | 5,906 | 311 |
+| `--fan-bodies-crossing` | 629 | 2,548 | 176 |
+| `--fan-bodies-crossing-reversed` | 639 | 2,612 | 169 |
+
+With one moving and at least two fixed single-triangle bodies, scalar
+coupled contact tracks a dynamic bounding volume tree. It reinserts
+one leaf per step even in free flight, visits the newest child first,
+and applies a 0.05 m margin to overlapping proxy updates. This margin
+affects dispatch order only. Cleanup checks a rotating subset of the
+pair cache. In the frictionless floor-first crossing, a separated pair
+keeps its slot past step 222 until cleanup at step 235.
+
+The optional `MP01` checkpoint section records pair order. `MT01` stores
+tree topology, leaf bounds, optimization path and cleanup cursor.
+The slow drops resume at steps 24 and 100, the crossings at 12 and 100.
+
+Two moving triangles can also share the tree with at least one fixed
+triangle. Each
+mover queries the tree before the next mover updates its leaf. Pair
+order uses both body IDs. In the simultaneous split-floor drop, each
+mover reports the lower floor first when the floors are inserted first.
+Inserting the movers first reverses the floor order for both. The first
+impact has 14 contacts at step 29. Raising the second mover by 1/32 m
+delays its first contact to step 35. Both ports resume at steps 24 and
+100, comparing both body states, pair IDs, ordered geometry and the
+shared solve against uninterrupted C++.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--dual` | 551 | 2,463 | 138 |
+| `--dual-late` | 622 | 2,582 | 178 |
+| `--dual-split` | 726 | 5,799 | 391 |
+| `--dual-split-late` | 815 | 6,019 | 438 |
+
+The two movers stay more than 1.06 m apart in these tests. The stack
+tests below cover direct impacts and the addition and removal of
+manifolds in the same step. These drops leave fixed geometry unchanged.
+
+### Direct impact between two moving triangles
+
+With gravity off and no floor, two 2 kg triangles start 1/8 m apart
+and approach each other along Z at 0.375 m/s each. The spinning cases
+start at opposite angular velocities of 0.5 rad/s. All four modes first
+touch at step 22 with a signed gap of −1/512 m. Both body orders give
+the following initial contact counts and BB iterations.
+
+| Mode | Contacts | Iterations at μ = 0 | Iterations at μ = 0.5 |
+| --- | ---: | ---: | ---: |
+| `--impact` | 3 | 2 | 2 |
+| `--impact-spin` | 3 | 6 | 43 |
+| `--impact-edge` | 4 | 104 | 125 |
+| `--impact-edge-spin` | 4 | 13 | 89 |
+
+The ports restore before steps 22, 23 and 100. They check both bodies,
+the ordered contact points, normals and gaps, and the impulse on each
+body against its momentum change. The edge tests also exercise contact
+reduction with reversed insertion. These isolated impacts do not test
+a simultaneous third-body collision.
+
+The coupled BB free-flight path initializes the quaternion derivative
+for a spinning mesh before contact. Without this step, a spin of 0.5
+rad/s stays exactly 0.5 after the first step instead of rounding to
+0.49999999999999994. The difference changed the frictional solve from
+43 to 46 iterations for face contact and from 89 to 91 for edge contact.
+
+### Simultaneous contacts on both sides of a moving triangle
+
+The stack adds an upward-facing fixed triangle below two approaching
+2 kg triangles. The middle and upper bodies start at heights 3/32 and
+3/16 m and descend at 0.375 and 0.75 m/s. In both insertion orders,
+C++ allocates the upper pair before the lower pair at step 1. Without
+gravity or spin, each pair reports three contacts at step 22. The
+vertical impulses on the floor, middle and upper bodies are −3.75,
++1.25 and +2.5 N·s respectively, within 1e−9 N·s.
+
+| Mode | Active steps | Contacts | Both interfaces loaded | At limit |
+| --- | ---: | ---: | ---: | ---: |
+| `--stack` | 4 | 24 | 4 | 0 |
+| `--stack-spin` | 8 | 30 | 4 | 2 |
+| `--stack-gravity` | 514 | 1,734 | 60 | 0 |
+| `--stack-gravity-spin` | 795 | 1,645 | 246 | 86 |
+
+When the cache includes a pair of moving bodies, the optional `MP02`
+checkpoint section replaces `MP01`. It stores both types of pair in
+dispatch order, with the higher ID first for two movers. Both ports
+resume at steps 10, 22 and 100. The stack comparator checks the C++
+quaternion norm drift separately (at most 1.2e−14) and compares unit
+quaternions within 1e−15 per component. Positions, velocities, spins,
+ordered contacts and iteration counts must match exactly.
+
+### Three independently moving triangles
+
+The lowest triangle in the stack now moves freely with a mass of 2 kg
+and zero initial velocity. Raising the top triangle another 1/32 m
+delays its first impact. Without spin or gravity the lower pair touches
+at step 22, the upper pair at 34 and the lower pair again at 43. The
+floor modes add gravity and a fixed fourth triangle at z = −3/32 m.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--trio` | 4 | 24 | 0 |
+| `--trio-spin` | 8 | 34 | 2 |
+| `--trio-late` | 12 | 36 | 0 |
+| `--trio-late-spin` | 22 | 44 | 2 |
+| `--trio-floor` | 530 | 2,232 | 0 |
+| `--trio-floor-spin` | 623 | 1,397 | 59 |
+
+In the frictionless floor replay with the top body inserted first,
+Bullet dispatches the upper pair first at step 22. Removing that pair
+at step 44 brings the floor pair to the front. The upper pair returns
+at step 124 and reports last when all three pairs touch at step 137.
+Both ports restore before steps 10, 45 and 125. The checks compare
+the three body states, ordered contacts and iteration counts. The
+orientation check uses unit quaternions within 1e−15 and bounds raw
+C++ norm drift separately at 1.25e−14.
+
+The global tree runs in scalar `bb-contact` scenes with at least two
+bodies, even if all are fixed. Each body in the mesh-only case has a nonempty
+collision mesh. Scenes made entirely of spheres, capsules, boxes and
+cylinders also use this tree. Older readers reject primitive-only tree
+records. [Mixed scenes](#a-box-and-cylinder-sharing-one-mesh) can also include boxes and cylinders. Face counts can differ. A zero collision mask excludes
+the mesh from contact generation while retaining its tree leaf.
+
+In `mesh-proxies.sh`, two fixed unit triangles sit at x = 0 and 1/8 m,
+and the mover starts at x = 1/16 m and z = 1/64 m. With 1/32 m sweeps
+and zero envelope, Bullet reports one contact on the right followed by
+one on the left. Inserting a zero-mask copy of the right triangle first
+reverses that order. Both ports verify the two contacts and the saved
+`MP01` order. Native tests also restore fully masked trees with a pending
+append. Older readers reject tree records containing a zero-mask body.
+Changing a bound filter removes and reinserts the Bullet object. In
+`mesh-proxies.sh`, a moving triangle at z = 1/16 m starts tangent to
+supports 0 and 1. Disabling support 1 then restoring its mask changes
+the support order from 1, 0 to 0, 1. Lowering the mover to 3/64 m
+then reports three points per support. Both ports reproduce that order
+after saving and restoring each pending edit. The optional `MF01` record
+stores the previous family and mask only for changed leaves. Older
+readers cannot load a checkpoint containing it.
+
+For multiple edits, `System::set_collision_filter` and
+`world.setCollisionFilter` replay bound proxy changes in call order.
+Setting both support masks to 1 before lowering the mover produces six
+contacts. Editing 0 then 1 reports supports 0, 0, 0, 1, 1, 1. Reversing
+the calls reports 1, 1, 1, 0, 0, 0. Disabling and restoring support 1
+without an intervening step also puts support 0 first. Native Rust and
+Wasm check all three C++ sequences, including a checkpoint between
+calls. The optional `MF02` section records each setter invocation on a
+bound proxy. Direct Rust field edits only provide final values and are
+reconciled by body ID after the recorded setters. Rebinding uses the pose
+at query time. Changing a proxy’s pose
+between calls still needs C++ comparison.
+
+For two fixed unit squares at z = 0 and 1/64 m, setting body 0’s mask
+to 1 makes body 1 the older proxy. Bullet dispatches it first. In
+ascending body ID coordinates the face order changes from 11, 01, 10,
+00 to 11, 10, 01, 00. The corresponding point counts change from
+1, 0, 2, 3 to 1, 2, 0, 3. Both ports retain this order after restoring
+and releasing body 1. They report the six XY positions from
+`mesh-proxies.sh` in order. The optional `MB01` checkpoint section
+stores the relative proxy creation ranks when they differ from body ID
+order. Older readers reject this section. Without it, the reader assumes
+body ID order.
+
+The same probe pairs the two-face square with a four-face fan, swapping
+which body carries the fan. Rebinding body 0 moves it behind body 1.
+The eight `MD03` slots still encode face IDs by ascending body ID.
+Both ports verify the reordered slots and eight contacts when body 1
+is released. The square below the fan gives three empty slots. The
+opposite arrangement gives two. Saving after rebinding and restoring
+before release preserves the contact sequence.
+
+On initial insertion, each mesh proxy queries the tree before the next
+leaf enters it. For three identical triangle bounds at heights 0, 1/64
+and 2/64 m with a 1/32 m sweep, Chrono’s single-precision
+`cbtDbvtBroadphase` reports pairs 0–1, 1–2, 0–2 in that order.
+The native test `initial_proxy_pairs_follow_each_insertion_query` and
+`rust/tests/mesh_contact_mode.mjs` check this sequence with a moving
+or fixed last body. The Wasm test also checks the saved `MP02` order.
+
+A second probe starts two movers at 0 and 3/32 m, then repositions
+the fixed triangle from 2 m to 3/64 m between steps. Bullet finds
+0–2 then 1–2 during the update. The native test
+`moved_fixed_proxy_queries_earlier_movers_on_the_same_step` checks
+both pairs immediately. The Wasm test repositions the body through
+`setReferenceToWorld` and restores the resulting `MP01` checkpoint.
+Run `bash src/tests/rust/mesh-proxies.sh BUILD OUT` with a shared
+single-precision Chrono build to verify both pair sequences directly.
+The same script uses `ChSystemNSC::ComputeCollisions` to check a
+moving triangle and two fixed triangles, all initially coincident.
+Moving the first body away triggers partial cleanup. The fixed pair
+occupies slot 1 throughout, even though it contributes no solver rows.
+
+| Mover height (m) | C++ cache in slot order | Moving pairs in Rust and Wasm |
+| --- | --- | --- |
+| 0 | 0–1, 1–2, 0–2 | 0–1, 0–2 |
+| 2 | 0–2, 1–2 | 0–2 |
+| 0 | 0–2, 1–2, 0–1 | 0–2, 0–1 |
+
+The native test `fixed_pair_keeps_its_slot_while_the_mover_leaves_and_returns`
+checks both streams. The Wasm test restores between transitions.
+These probes check broadphase order only. A retained pair can be
+separated and report no contacts.
+
+With fixed pairs in the cache, `MT02` extends the `MT01` tree data
+with the count and each fixed pair’s global slot and two body IDs.
+Fixed pairs are limited to 1,048,576 cached entries and also consume
+the tree traversal budget. Older `MT01` checkpoints remain readable.
+They cannot reconstruct historical fixed slots that were never saved.
+
+### Adding a moving mesh after the first collision pass
+
+The second three-body run in `mesh-proxies.sh` adds another coincident
+moving triangle (ID 3) after the first query. Chrono registers the new
+body with `BindItem`. The new leaf visits bodies 0, 2 and 1 in the
+existing optimized tree. Rebuilding the tree would change that order.
+
+| Stage | Bullet cache | Rust and Wasm moving pairs |
+| --- | --- | --- |
+| After adding 3 | 0–1, 1–2, 0–2, 0–3, 2–3, 1–3 | 0–1, 0–2, 3–0, 3–2, 3–1 |
+| Body 0 at 2 m | 1–3, 1–2, 0–2, 0–3, 2–3 | 3–1, 0–2, 3–0, 3–2 |
+| Body 0 returns | 1–3, 1–2, 0–2, 0–3, 2–3, 0–1 | 3–1, 0–2, 3–0, 3–2, 0–1 |
+
+The native test `appended_mover_keeps_prior_topology_and_fixed_slot`
+checks the sequence without interruption. The Wasm test saves and
+restores before registering the new proxy and after each step. The
+optional `MT03` section preserves the old tree, including any fixed
+slots, when the body list has grown since the last collision pass.
+Its leaf count identifies the original bodies. Pending bodies enter in
+ID order on the next pass, using their poses at that time. This checks
+pair order only for the coincident triangles.
+
+For a four-body motion comparison, `mesh-drop.sh` starts one moving
+triangle above two independent floor triangles. After 32 steps at
+1/256 s, the first triangle has already hit the floor. Chrono adds
+and binds a second moving triangle. Both ports restore an `MT03`
+checkpoint immediately after adding it, then restore again before
+recorded steps 24 and 100. Step 0 is the first step after insertion.
+Each mode covers 256 recorded steps for each combination of friction
+(0 or 0.5) and initial insertion order (floors first or mover first).
+
+| Mode | New height (m) | Active steps | Contacts | Both movers touching | At 300 iterations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `--dual-append` | 0.125 | 861 | 6,314 | 530 | 479 |
+| `--dual-append-late` | 0.15625 | 863 | 6,422 | 572 | 477 |
+
+The original mover returns to the floor at recorded step 32. The new
+one first contacts it at step 29 or 35. Starting higher makes the
+second impact coincide with the first mover’s contact at step 35 in
+all four scenes. The floor-first, frictionless solve has 14 contacts
+and takes 29 iterations. The native regression
+`appended_triangle_replays_the_first_shared_solve_and_final_motion`
+checks their order, the final positions against C++, and byte-identical
+final checkpoints with and without the restart. The full replays check
+both moving bodies, ordered witnesses and iteration counts against C++.
+The two movers contact separate regions of the same floor.
+
+### Adding the first mover to fixed meshes
+
+Chrono optimizes its tree during collision passes with only fixed
+bodies. After one pass with two coincident fixed triangles, a new
+mover visits leaves 0 then 1. With three fixed triangles it visits
+0, 2, 1. The `mesh-proxies.sh` probe checks both sequences against
+Bullet. The Wasm test restores before and after adding the mover.
+The old fixed pairs retain their slots and produce no solver rows.
+
+In `mesh-drop.sh --fixed-append`, two independent triangles form a
+square floor. After one fixed-only step, a triangle starts at
+(0.875, 1, 0.0625) m and moves along X at 0.25 m/s under gravity.
+The two sweep radii are each 1/32 m. At exact tangency, recorded
+step 0 has no contacts. Step 1 has six, three from each floor body.
+Reversing the floor insertion order reverses the two witness groups.
+
+The ports restore the fixed-only `MT02` checkpoint, the pending
+insertion `MT03` checkpoint and the state before recorded step 100.
+Across both floor orders and friction coefficients 0 and 0.5, the
+1,024 recorded steps include 851 active solves, 3,431 contacts and
+264 solves at the 300-iteration limit. Older readers that required a
+moving body cannot restore a tree saved during the fixed-only phase.
+
+### Releasing fixed mesh bodies
+
+In `mesh-proxies.sh`, three coincident fixed triangles enter the Bullet
+pair cache in order 0–1, 1–2, 0–2. Releasing bodies 2, 0 and 1 in turn
+with `SetFixed(false)` preserves all three slots. Rust updates the lookup
+keys in place when it splits fixed and moving pairs. After the first
+release the active keys are (2, 1), (2, 0). A fresh tree query would
+reverse them. Native tests checkpoint each transition before stepping,
+and the Wasm test verifies the first release and restore. The single-face
+probe checks proxy order only.
+
+The compound probe uses three fixed unit squares with two faces each,
+spaced 1/64 m apart with a 1/32 m sweep and no envelope. Bullet retains
+12 child manifolds across all three releases. Each pair holds 1, 0, 2
+and 3 points in face-pair order (1,1), (0,1), (1,0), (0,0). The empty
+slot matters for later dispatch. Native Rust checks the cached point
+counts and both ports check the slots through the first release.
+Wasm also checks all three releases at unchanged poses, reporting
+12 contacts on the first release and 18 on each subsequent release.
+Fixed pairs contribute no solver hits. In scalar BB scenes with compound
+meshes, `MD01` can now reference fixed pairs in `MT02` or `MT03`.
+Readers that require every dispatcher pair in a moving proxy section
+reject those checkpoints.
+
+### Starting with two mesh bodies
+
+The two-body tree preserves the order needed by a future third body.
+In `mesh-proxies.sh`, Chrono starts with two coincident movers and
+performs one collision pass. Inserting a third coincident mover then
+produces 0–1, 0–2, 1–2. Inserting all three before the first pass
+produces 0–1, 1–2, 0–2. The Wasm test checks the first sequence
+across a two-leaf `MT01` checkpoint and a pending `MT03` insertion.
+Readers that require three leaves cannot read these new records.
+Older checkpoints without a tree can still be loaded, but they lack
+the original optimization history.
+
+The motion replays start a middle triangle above a fixed floor under
+gravity. After 32 steps, the upper triangle enters at 3/16 m with
+vertical velocity −0.75 m/s. Both ports restart immediately after
+insertion and before recorded steps 10, 22 and 100. Each mode runs
+both initial body orders with friction coefficients 0 and 0.5.
+
+| Mode | Active steps | Contacts | Both pairs touching | At 300 iterations |
+| --- | ---: | ---: | ---: | ---: |
+| `--stack-append` | 384 | 1,188 | 12 | 0 |
+| `--stack-append-spin` | 743 | 1,535 | 215 | 59 |
+
+The middle triangle touches the floor on the first recorded step.
+The newly inserted upper mesh is still in flight. Its spin update
+uses the quaternion derivative even while the other bodies solve
+contacts. In the spinning replay that changes the first angular
+speed from 0.5 to 0.49999999999999994 rad/s. Both pairs touch at
+step 16. In the frictionless floor-first spinning run the solver
+takes 46 iterations. The native regression
+`appended_spinning_mesh_keeps_its_rate_during_a_floor_solve` also
+checks both final heights and exact checkpoint continuity.
+
+### Direct impact after adding a third moving triangle
+
+In the appended stack, the fixed floor and two moving triangles advance
+for 32 steps under gravity. The third moving triangle enters at a height
+of 3/16 m with a downward speed of 0.75 m/s. In the spinning variant,
+the middle triangle starts the warm-up at 0.5 rad/s about Z and the
+new triangle enters at −0.5 rad/s. The two insertion orders reverse only
+the initial three bodies. Each mode covers both orders and friction
+coefficients 0 and 0.5. The ports restore immediately after adding the
+body, then before recorded steps 10, 45 and 125.
+
+| Mode | Active steps | Contacts | Top pair touching | All three pairs touching | At 300 iterations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `--trio-append` | 710 | 3,144 | 144 | 34 | 0 |
+| `--trio-append-spin` | 876 | 2,322 | 272 | 133 | 136 |
+
+In all eight scenes, the new triangle hits the middle triangle at
+recorded step 13. The middle and base touch at 14, then the base and
+floor at 23. Without spin, the first impact takes two BB iterations.
+With spin, the same impact takes six iterations without friction and
+reaches the 300-iteration limit with friction. Matching that limit
+does not establish convergence.
+
+The native test `appended_triangle_hits_a_moving_stack_after_restart`
+checks the first impact velocities and all nine ordered contacts when
+the three interfaces first engage together at step 135 in the
+frictionless, floor-first run without spin. It checks the final heights
+against C++ and compares the uninterrupted and restored checkpoints
+byte for byte.
+
+The tree supports [boxes and cylinders](#a-box-and-cylinder-sharing-one-mesh) and
+[spheres and capsules](#direct-contacts-with-spheres-and-capsules).
+Other mixed scenes use approximate global order. The 2²⁴
+work budget covers face counts, insertion descents and overlap traversal.
+The moving-body replays exercise up to three movers and up to four faces
+per body. Larger groups and larger meshes have no equivalent trajectory
+comparison here.
+
+### Impacts between two moving two-face plates
+
+Both 2 kg plates move toward each other at 0.375 m/s in zero gravity.
+The lower rectangle measures 1 × 0.5 m and the upper 0.5 × 0.25 m.
+Their diagonals slope in opposite directions. Without spin or offset,
+two upper corners lie on the lower diagonal at step 22. Each corner
+appears in two child manifolds. Both insertion orders produce six
+contacts, with different witness sequences. Shifting the upper plate
+by 0.125 m along X moves those corners off the seam and leaves four
+contacts at first impact.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--plates` | 4 | 24 | 0 |
+| `--plates-spin` | 4 | 16 | 2 |
+| `--plates-offset` | 6 | 24 | 0 |
+| `--plates-offset-spin` | 8 | 28 | 4 |
+
+Both ports resume before steps 22, 23 and 100. The offset cases
+include separating contacts at step 23 with no additional impulse.
+The spinning cases start with opposite angular velocities of 0.5 rad/s
+about Z. Six solves reach the 300-iteration limit in C++ and both ports.
+The comparison checks the ordered geometry and iterations exactly,
+with a separate tolerance of 1e−15 on normalized quaternion components.
+
+### Two moving triangles over a two-face floor
+
+These runs replace the stack’s fixed triangle with a 2.5 × 1.25 m
+rectangle split along a diagonal. The moving pair gets a manifold
+when its proxy bounds overlap. The floor gets manifolds only when
+individual faces become active. The optional checkpoint section
+`MP03` records proxy order for pairs involving a two-face mesh.
+`MD01` preserves dispatch order separately, including direct pairs
+with no contact points. The solver keeps each pair’s child order.
+
+With the upper triangle starting at 0.1875 m, the moving pair gets
+its slot at step 1 and reports first on all 560 steps with both
+interfaces touching. The ports restore before steps 10, 22 and 100.
+The late cases raise the upper triangle to 0.5 m and restore before
+steps 10, 45 and 100. With gravity, the floor gets slots at step 13
+and the moving pair at step 44. Both interfaces report at step 54,
+floor first. After the floor releases both children, the moving pair
+takes the first slot. In the frictionless run without spin this
+change is visible at step 159.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--mixed` | 8 | 38 | 0 |
+| `--mixed-spin` | 8 | 32 | 2 |
+| `--mixed-gravity` | 772 | 1,579 | 61 |
+| `--mixed-gravity-spin` | 735 | 1,494 | 56 |
+| `--mixed-late` | 32 | 72 | 0 |
+| `--mixed-late-spin` | 36 | 66 | 0 |
+| `--mixed-late-gravity` | 674 | 1,410 | 102 |
+| `--mixed-late-gravity-spin` | 611 | 1,193 | 53 |
+
+### Interleaved floor and moving contacts
+
+The `--interleaved` and `--interleaved-spin` cases give both moving
+triangles a horizontal velocity of 5 m/s. The floor faces share an
+edge at x = 1.5 m. The upper triangle starts at z = 0.5 m. In the
+frictionless run without spin, the first floor face gets a slot at
+step 32, the moving pair at 46 and the second floor face at 48.
+At step 54, two contacts on the first floor face precede the three
+moving-pair contacts. One contact on the second floor face follows
+them. Grouping by body pair would change the solver row order.
+
+The optional `MD02` section supplements `MD01` with a body pair and child
+ID for every allocated manifold, including empty ones. Restarts before
+steps 45, 50, 54 and 100 preserve the sequence. Older checkpoints have
+only pair order, so they cannot recover prior interleaving. The two
+replays exercise six interleaved steps across both insertion orders.
+
+| Mode | Active steps | Contacts | At limit |
+| --- | ---: | ---: | ---: |
+| `--interleaved` | 126 | 252 | 3 |
+| `--interleaved-spin` | 84 | 158 | 2 |
+
+### Stack impacts on a four-face floor
+
+These C++ references split a 2.5 × 1.25 m floor into four triangles
+meeting at the center. Two 2 kg bodies start at heights of 3/32 and
+3/16 m and fall at initial speeds of 0.375 and 0.75 m/s under gravity.
+The middle body is an upward-facing triangle in `--fan-stack` or a
+1 × 0.5 m plate split into two upward-facing triangles in `--plate-stack`.
+The smaller top triangle faces down. The spin variants give the
+middle and top bodies angular velocities of +0.5 and −0.5 rad/s about Z.
+The crossing variants launch both at 1.375 m/s from x = −0.6875 m.
+
+Native Rust and Wasm match each other exactly across these eight modes.
+Both reproduce the C++ positions, velocities, spins, ordered contact
+geometry and iteration counts exactly. After normalizing the C++
+quaternions, each orientation component differs by less than 1e−15.
+
+Each row covers 1,024 steps across both insertion orders and friction
+coefficients 0 and 0.5. An active step reports at least one contact.
+“Both” counts steps with contacts above and below the middle body,
+including contacts with zero impulse. “At limit” counts steps that
+use all 300 BB iterations.
+
+| Mode | Active steps | Both | Contacts | At limit |
+| --- | ---: | ---: | ---: | ---: |
+| `--fan-stack` | 735 | 206 | 1,803 | 48 |
+| `--fan-stack-spin` | 735 | 271 | 1,494 | 56 |
+| `--fan-stack-crossing` | 641 | 171 | 1,686 | 69 |
+| `--fan-stack-crossing-spin` | 775 | 335 | 1,703 | 88 |
+| `--plate-stack` | 827 | 293 | 2,060 | 66 |
+| `--plate-stack-spin` | 857 | 495 | 2,296 | 99 |
+| `--plate-stack-crossing` | 826 | 399 | 2,318 | 119 |
+| `--plate-stack-crossing-spin` | 872 | 538 | 2,430 | 127 |
+
+In the centered `--fan-stack` run, the floor reports five contacts
+at step 13. Two corners of the triangle each touch two faces. Step 14
+has no reported points, but all five manifolds, including the upper
+one, still occupy slots. The replay drivers restore checkpoints before
+zero-based steps 10, 14 and 100.
+
+The plate can occupy eight floor slots and two upper slots. At step 15
+of `--plate-stack`, inserting the floor first releases the eight floor
+slots before allocating the upper two. Inserting the top body first
+allocates the upper two first. Removing the floor slots then reverses
+the upper slots as the last manifold fills each gap. Across the four
+plate variants, 125 C++ steps interleave the two body pairs. In the
+frictionless top-first `--plate-stack-crossing-spin` run, step 181
+reports an upper contact, a floor contact, another upper contact and
+three more floor contacts.
+
+### Checkpoint order for larger meshes
+
+`MP04` stores the complete proxy pair order when any recorded pair
+includes a mesh with more than two faces. On restore, `m` moving and
+`f` fixed meshes can have at most `m × f + m × (m − 1) / 2` distinct
+pairs. The reader checks this bound with 64-bit arithmetic on both
+native and Wasm builds. `MP01` permits only the `m × f` moving–fixed
+pairs.
+
+`MD03` preserves the global sequence of allocated manifolds when any
+dispatched pair includes a mesh with more than two faces. Each slot
+has a 64-bit child ID. For two compound meshes this packs the two
+32-bit face indices in ascending body ID order. A nearby large mesh
+with no dispatched pair can therefore produce `MP04` alongside `MD02`.
+A native checkpoint test round-trips face 256 of a 257-face mesh and
+checks that replacing the mesh discards stale child slots.
+
+### Reproducing the mesh replays
+
+The 78 C++ reference modes cover 79,872 steps and 135,476 ordered
+contacts. Of those steps, 37,294 report contacts and 42,578 are empty.
+The solver uses 2,810,065 iterations in total and reaches 300 iterations
+on 7,260 steps. The replays compare iteration counts on every step.
+Chrono’s cold BB contact solve checks convergence after one iteration
+even when the constraint list is empty. Both ports reproduce this count
+during free flight, with zero residual and no contact impulse.
+
+The scalar compound path rebuilds the child trees on each query while preserving
+the order and witnesses of overlapping children across accepted steps.
+Skewed trees can exhaust the mesh work budget. The general compound path
+limits dispatched and retained pairs to 65,536 each per body pair.
+The direct double-precision query above remains available independently of scalar mode.
+
+With a shared Chrono_core build using single-precision Bullet, run the
+following from the checkout root. The loop reuses the C++ executable
+built for the first drop.
+
+```sh
+set -e
+cargo build --locked -p chrono_rs
+sh rust/package.sh --runtime dist-runtime
+bash src/tests/rust/mesh-drop.sh build out/drop
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-drop-native.rs -o out/drop/native
+(cd out/drop && ./native && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime)
+python3 src/tests/rust/mesh-drop.py out/drop
+for mode in \
+    seam split-floor split-reversed fixed-append square tilt fan offset-fan crossing plate-crossing double-fan tilted-fan \
+    fan-bodies fan-bodies-reversed \
+    fan-bodies-crossing fan-bodies-crossing-reversed \
+    wide-floor wide-reversed offset-floor offset-reversed raised-floor raised-reversed \
+    edge-crossing edge-envelope \
+    bare-floor bare-plate bare-envelope bare-crossing \
+    parallel-crossing shallow-crossing micro-crossing \
+    dual dual-late dual-split dual-split-late dual-append dual-append-late \
+    impact impact-spin impact-edge impact-edge-spin \
+    plates plates-spin plates-offset plates-offset-spin \
+    stack stack-spin stack-gravity stack-gravity-spin stack-append stack-append-spin \
+    mixed mixed-spin mixed-gravity mixed-gravity-spin \
+    mixed-late mixed-late-spin mixed-late-gravity mixed-late-gravity-spin \
+    interleaved interleaved-spin \
+    fan-stack fan-stack-spin fan-stack-crossing fan-stack-crossing-spin \
+    plate-stack plate-stack-spin plate-stack-crossing plate-stack-crossing-spin \
+    trio trio-spin trio-late trio-late-spin trio-floor trio-floor-spin trio-append trio-append-spin; do
+    mkdir -p "out/$mode"
+    out/drop/mesh-drop "--$mode" > "out/$mode/drop.csv"
+    (cd "out/$mode" && ../drop/native "--$mode" && node ../../src/tests/rust/mesh-drop-wasm.mjs ../../dist-runtime "--$mode")
+    python3 src/tests/rust/mesh-drop.py "out/$mode" "--$mode"
+done
+```
 
 ### Large mesh pairs
 
@@ -140,7 +966,7 @@ The rebound check runs five restitution settings with each force law at Bullet's
 
 Run `bash src/tests/rust/nsc-resistance.sh build out/resistance dist-runtime` with the same C++ build. The reference uses ChSystemNSC with Bullet and unpreconditioned Barzilai–Borwein. It reads contact couples via ReportAllContacts. The C++ body torque getter sums force moments only. Rust includes direct couples in contact loads.
 
-The 84 impacts cover three coordinate axes, both body orders, fixed supports and mobile pairs. With `setJointSolver("bb-contact")`, all 84 cases agree with C++ to within 3.38 × 10⁻¹² N s in linear impulse, 1.88 × 10⁻¹⁰ N m s in angular impulse and 9.38 × 10⁻¹⁰ rad/s in angular velocity. These impacts have no sliding friction, gravity, restitution or penetration recovery. They do not establish convergence for mixed friction on a stack.
+The 84 impacts cover three coordinate axes, both body orders, fixed supports and mobile pairs. With `setJointSolver("bb-contact")`, all 84 cases agree with C++ to within 9.91 × 10⁻¹⁴ N s in linear impulse, 1.25 × 10⁻¹⁴ N m s in angular impulse and 6.26 × 10⁻¹⁴ rad/s in angular velocity. These impacts have no sliding friction, gravity, restitution or penetration recovery. They do not establish convergence for mixed friction on a stack.
 
 The same script also checks the default fixed-normal projection against its own analytical predictions.
 
@@ -150,11 +976,23 @@ The same script also checks the default fixed-normal projection against its own 
 
 ### Sustained mixed friction
 
-Run `bash src/tests/rust/nsc-mixed.sh build out/mixed dist-runtime`. The unpreconditioned coupled solver uses separate contact witnesses, a projected-gradient probe of 1e-6 and a relative tolerance of 1e-11. Both implementations use the best available iterate after at most 300 iterations. Inspect `contactSolveStats()` before relying on the loads.
+Run `bash src/tests/rust/nsc-mixed.sh build out/mixed dist-runtime --scalar`. The unpreconditioned coupled solver uses separate contact witnesses, a projected-gradient probe of 1e-6 and a relative tolerance of 1e-11. Both implementations use the best available iterate after at most 300 iterations. Inspect `contactSolveStats()` before relying on the loads.
 
-In a 100-step sticking test, oblique gravity and an external torque simultaneously load the sliding, rolling and spinning rows. Every step converged. With the original single-precision Bullet witnesses the maximum differences were below 1.21 × 10⁻¹³ N in force and 4.25 × 10⁻¹⁵ N m in total torque. Both implementations also matched the force and torque needed to stop the initial motion and balance the applied loads.
+The scalar replay uses a 0.01 m box margin rounded to single precision,
+a 0.5 m sphere radius and zero envelopes. The solver assembles angular
+momentum and applied torque in the body frame before multiplying by
+inverse inertia. In both 100-step cases native Rust and Wasm reproduce
+the C++ Bullet gaps, positions, linear and angular velocities, forces,
+total torques, iteration counts and convergence flags exactly. The tests
+allow 1e-12 N m for the direct couple and 1e-14 for the relative residual.
+All sticking steps converge. During fast rolling and sliding, all three
+runs reach the 300-iteration limit without convergence on the same 94
+steps. These comparisons measure replay fidelity.
 
-A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. Both implementations exhausted the iteration budget on 94 steps. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
+For comparison, the following results use automatic contact selection
+in Wasm. In a 100-step sticking test, oblique gravity and an external torque simultaneously load the sliding, rolling and spinning rows. Every step converged. With the original single-precision Bullet witnesses the maximum differences were below 1.21 × 10⁻¹³ N in force and 4.37 × 10⁻¹⁵ N m in total torque. Both implementations also matched the force and torque needed to stop the initial motion and balance the applied loads.
+
+A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. C++ exhausted the iteration budget on 94 steps and Wasm on 88. The convergence flags differ on 18 steps. The peak position difference is 0.00882 m. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
 
 Open work includes implicit stiff contact, penalty contact envelopes and broader full-system comparisons.
 
@@ -174,7 +1012,35 @@ With unmodified Bullet witnesses, peak settlement differences were below 1.23 ×
 
 Run `bash src/tests/rust/nsc-cohesion.sh build out/cohesion dist-runtime`. This probes 36 projected impulses directly in C++ and compares a sphere separating from a box at different timesteps. Chrono passes the material cohesion directly into the impulse projection. Both systems produce −0.125 N s for a 2 kg sphere separating at 0.0625 m/s with a 0.25 N s cohesion setting and no initial slip or angular resistance. At 1 ms that is −125 N, and at 20 ms it is −6.25 N.
 
-Of 158 shared trials, 115 converged in both implementations. The maximum normal impulse difference in those trials was below 1.15 × 10⁻⁸ N s. Both exhausted the iteration limit in 42 other trials. At the cone tip with tangential and separating speeds of 0.25 m/s, Bullet and Wasm differed by less than 1.47 × 10⁻¹³ N s but only Wasm met the relative tolerance. With exact contact points the C++ test also converged in 11 iterations. The coupled solver uses differences of successive gradients for cohesive systems and preserves the existing spectral calculation when cohesion is absent.
+The scalar tests replay all 166 C++ Bullet trials, including eight gap
+probes and checkpoint restores. For solves with only contact rows, BB
+forms the free velocity contribution separately from the impulse
+contribution before differencing successive gradients. Adding the
+velocities first changed three iteration counts near the cohesive cone
+tip, including a false convergence at 0.25 m/s slip and separation.
+
+With a 0.01 m single-precision box margin, Rust and Wasm reproduce
+the normal force, tangential impulse, velocity and spin exactly.
+The normal impulse reconstructed from force agrees within 1e−14 N s.
+Of 162 steps with contacts, 119 converge and the same 43 reach the
+iteration limit in all implementations. All 162 iteration counts match.
+For the four steps without contacts the C++ logger writes zero and the
+Rust and Wasm APIs report one empty gradient check.
+
+```sh
+cmp rust/tests/scalar-cohesion.csv out/cohesion/contacts.csv
+cargo test --locked --test scalar_cohesion
+node rust/tests/scalar_cohesion.mjs dist-runtime/chrono_rs.wasm
+bash src/tests/rust/nsc-cohesion.sh build out/cohesion-exact dist-runtime --exact
+```
+
+The script compares automatic Wasm contact detection with Bullet on
+158 overlapping cases. Both converge on 114 trials and exhaust the
+iteration budget on 42. The two differing convergence flags occur at
+(slip, separation) speeds of (0.1, 0.125) and (0.25, 0.25) m/s.
+The diagnostic `--exact` supplies analytical contact points to C++.
+With matching geometry, all 158 iteration counts, convergence flags,
+forces, tangential impulses and velocities agree.
 
 Eight additional C++ gap probes in the cohesion script isolate the effect of Bullet's collision envelope. The following tests exercise that behavior in Wasm.
 
@@ -194,13 +1060,171 @@ Open work includes arbitrary orientations, curved edges and corners of expanded 
 
 - Contact counts agreed in 1,095 placements, including all 800 axial cases and all 104 two-contact seams. Wasm reproduced all 811 C++ contacts. Maximum differences on shared contacts were below 9.32 × 10⁻⁸ m in signed gap, 1.03 × 10⁻⁷ m in witness location and 1.20 × 10⁻⁵ N s in normal impulse. Effective radii matched exactly.
 - Coupled NSC tests each triangle independently. When the child bounds overlap, the smaller Bullet breaking threshold admits four additional oblique cases in both implementations. A native regression checks this bound and rejects the same gap along a separating axis.
-- Wasm retained 25 additional oblique contacts. Bullet missed 21 inside the detection range at zero breaking threshold and four at the outer limit. Rust uses double-precision analytic distances and does not mimic single-precision GJK roundoff or post-refresh point loss. The script reports these cases separately and checks the analytic result for every placement. Long trajectories, rotating meshes and other primitive types still need comparison.
+- Wasm retained 25 additional oblique contacts. Bullet missed 21 inside the detection range at zero breaking threshold and four at the outer limit. The default mode uses double-precision analytic distances and does not mimic single-precision GJK roundoff or post-refresh point loss. The script reports these cases separately and checks the analytic result for every placement. Long trajectories, rotating meshes and other primitive types still need comparison.
+
+With `scalar` and `bb-contact`, the same script checks a second Wasm
+run for every placement. All 1,120 counts matched, including the 25
+oblique exceptions above. The 811 reported contacts agreed exactly in
+gap, witnesses, normal and effective radius. The projected normal impulse
+and velocity also matched exactly.
 
 ### Connected triangles against capsules
 
 `src/tests/rust/mesh-capsule.sh` compares C++ ChSystemNSC with coupled Wasm for 1,120 placements in both body orders. It checks forward and back end caps, seams, parallel supports, edge contacts and overhangs. All 936 contacts and all separated placements agreed on multiplicity. The largest witness difference was below 1.83 × 10⁻⁷ m. The largest differences in impulse and angular velocity were below 1.91 × 10⁻⁶ N s and 4.77 × 10⁻⁶ rad/s. A native replay matched Wasm impulses exactly.
 
-For a parallel interval the coupled solver searches the triangle and segment supports, then clamps the selected point to the analytic interval. A single triangle dispatches in body order. Compound children dispatch mesh-first. This choice matters for torque. The default solver retains two supports. If the support search is degenerate or needs a fourth improving vertex, Rust retains the analytic endpoints. General oblique configurations, deeply piercing axes and sustained sliding still need independent comparisons.
+In the default mode, for a parallel interval the coupled solver searches the triangle and segment supports, then clamps the selected point to the analytic interval. A single triangle dispatches in body order. Compound children dispatch mesh-first. This choice matters for torque. The default solver retains two supports. If the support search is degenerate or needs a fourth improving vertex, Rust retains the analytic endpoints. General oblique configurations, deeply piercing axes and sustained sliding still need independent comparisons.
+
+The separate `scalar` run of the same script matched all 1,120 counts and
+936 contacts. The largest normal error was below 2.23 × 10⁻¹⁶. Both
+witnesses, gap, effective radius, normal impulse, normal speed and angular
+velocity matched exactly. The comparison sorts seam witnesses along
+the capsule axis.
+
+### Moving mesh with a sphere and a capsule
+
+The scalar BB tree accepts a sphere or capsule alongside a mesh. The collision envelope expands the radius without
+lengthening the capsule axis. For single triangles, a new contact
+requires overlapping proxy bounds. The breaking distance applies to
+retained contacts. For example, a 1/128 m axial gap with a 1/32 m mesh
+sweep is inside the breaking distance but cannot start a new pair.
+
+A moving four-face fan, a sphere and a capsule run through 12 prescribed
+placements, with six insertion orders and two envelope settings. Their
+masks exclude direct contact between the two probes. The fixture changes
+the capsule orientation, moves the fan clear of both probes and returns
+it to contact. Native Rust and Wasm match the C++ order, gap, witnesses
+and normal to 1e−14 across 360 sphere and 432 capsule contacts. There
+are 18 empty passes and 108 reported contacts with positive gaps. The
+tests restore after each step, then reset all three poses and velocities.
+Free trajectories remain unverified for this scene.
+
+```sh
+bash src/tests/rust/mesh-rounded-repeat.sh build out/rounded
+diff -u rust/tests/mesh-rounded-repeat.csv out/rounded/rounded.csv
+bash src/tests/rust/mesh-sphere.sh build out/sphere dist-runtime
+bash src/tests/rust/mesh-capsule.sh build out/capsule dist-runtime
+```
+
+### Direct contacts with spheres and capsules
+
+In scalar BB scenes with a mesh and two or more primitives, the tree
+supports every combination of sphere, capsule, box and cylinder.
+Bullet stores anchors in proxy order except for capsule–box, where
+Chrono always puts the capsule first. The public order is cylinder,
+box, capsule, sphere, with lower body ID first for ties. Older readers
+can reject the new mixed proxy records.
+
+The first fixture covers sphere–box, sphere–cylinder and capsule–cylinder.
+A distant four-face mesh selects the tree without touching either
+probe. The reference changes insertion order and envelopes, then
+prescribes 12 poses for each pair. The 144 calls include 30 empty
+passes and 122 contacts, including 14 positive gaps. Eight sphere–box
+passes retain two points. Both native Rust and Wasm match ordered C++
+witnesses, normals and gaps within 1e−14. For coincident sphere and
+cylinder centers the choice of normal depends on the 256-face EPA limit.
+Bullet counts the new faces before releasing the faces they replace.
+The second fixture covers sphere–sphere, sphere–capsule, capsule–capsule
+and capsule–box. Sphere pairs clear old points on every call. Capsule
+pairs can retain contacts between calls, including at coincident centers.
+At a 1/32 m gap the sphere–capsule pair reports a retained contact, while
+two capsules exceed their combined reporting margin. The 256 calls
+include 84 empty passes and 222 contacts, 20 with positive gaps. Native
+Rust and Wasm match C++ contact order, witnesses, normals and gaps within
+1e−14. Both targets also produced byte-identical checkpoints for all 400
+calls across the two fixtures. These tests prescribe the motion. The
+[stack drops](#rounded-stacks-on-a-four-face-floor) exercise the same pairs in free motion.
+
+```sh
+bash src/tests/rust/mesh-direct-rounded.sh build out/direct-rounded
+cmp rust/tests/mesh-direct-rounded.csv out/direct-rounded/rounded.csv
+bash src/tests/rust/mesh-direct-special.sh build out/direct-special
+cmp rust/tests/mesh-direct-special.csv out/direct-special/special.csv
+cargo test --locked --test mesh_direct_rounded
+node rust/tests/mesh_direct_rounded.mjs dist-runtime/chrono_rs.wasm
+```
+
+### Rounded stacks on a four-face floor
+
+Two moving bodies start in contact with each other above a fixed triangle
+fan. The lower sphere or capsule also touches the floor. Both interfaces
+start with 1/1024 m of overlap. The lower body moves sideways at 0.125 m/s
+and down at 0.375 m/s. The upper body falls at 0.75 m/s. Each weighs 2 kg.
+The seven pairs above run in both insertion orders, with friction 0 and
+0.5, for 128 steps of 1/256 s under gravity. There are no envelopes.
+
+Native Rust and Wasm match the C++ positions, velocities, spins, contact
+impulses and ordered witnesses exactly across 3,584 steps and 12,333
+contacts. The normalized quaternion error is below 1e−15. Both interfaces
+report contacts on 2,170 steps and transfer vertical impulses above
+1e−9 N·s on 1,969 steps. The 127,388 BB iterations include one iteration
+on each of 428 empty steps. All three implementations reach the 300
+iteration limit on the same 55 steps. Matching the limit does not
+establish convergence.
+
+The compact CSV used by the native and Wasm suites records each step as
+the iteration count followed by the ordered lower body IDs (0 for floor,
+1 for the lower mover). It also stores the final state of both movers.
+Both tests check checkpoint replay. For a full comparison, generate
+the three traces and rebuild the compact reference in a scratch directory.
+
+```sh
+out="$PWD/out/rounded-drop"
+bash src/tests/rust/mesh-rounded-drop.sh build "$out"
+CHRONO_ROUNDED_TRACE="$out/native.csv" cargo test --locked --test mesh_rounded_drop
+CHRONO_ROUNDED_TRACE="$out/wasm.csv" node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
+python3 src/tests/rust/mesh-rounded-drop.py "$out" --fixture "$out/summary.csv"
+cmp rust/tests/mesh-rounded-drop.csv "$out/summary.csv"
+```
+
+### Rolling and spinning on a four-face floor
+
+Two more runs repeat all 28 stacks with rolling resistance of 1/128 m
+and spinning resistance of 1/256 m. The first applies both lengths to
+every body. The second leaves the top body free of resistance, so the
+upper interface uses three rows and the floor interface uses six.
+Chrono reports and solves all three-row contacts first, preserving
+manifold order within each group. The dispatcher retains its own slot
+order when material properties change.
+
+| Interfaces with resistance | Steps | Contacts | BB iterations | Steps at 300 iterations | Both interfaces loaded |
+|---|---:|---:|---:|---:|---:|
+| Both | 3,584 | 12,295 | 252,492 | 555 | 1,939 |
+| Floor only | 3,584 | 12,079 | 183,623 | 289 | 1,933 |
+
+Across the 7,168 additional steps, native Rust and Wasm match C++
+positions, velocities, angular velocities, linear impulses, ordered
+contact geometry and iteration counts exactly. Normalized quaternion
+errors stay below 1e−15. In 844 steps the solver reaches its iteration
+limit. The scalar solver also reproduces the iteration counts for the
+[high-speed sphere on a box](#sustained-mixed-friction).
+
+The coupled solver uses Chrono's global Y reference to construct the
+contact plane, rotates pure torque rows into body coordinates and
+reduces each six-component body contribution separately. The C++
+generator checks the contact couples against their bounds. The trace
+compares net linear impulses and both angular velocities. It does not
+compare individual torque multipliers. These scenes omit cohesion,
+joints and moving floors.
+
+Run the two additional comparisons from the repository root.
+
+```sh
+out="$PWD/out/rolling"
+for mode in resistance mixed-resistance; do
+    bash src/tests/rust/mesh-rounded-drop.sh build "$out/$mode" "--$mode"
+done
+export CHRONO_RESISTANCE_TRACE="$out/resistance/native.csv"
+export CHRONO_MIXED_TRACE="$out/mixed-resistance/native.csv"
+cargo test --locked --test mesh_rounded_drop
+export CHRONO_RESISTANCE_TRACE="$out/resistance/wasm.csv"
+export CHRONO_MIXED_TRACE="$out/mixed-resistance/wasm.csv"
+node rust/tests/mesh_rounded_drop.mjs dist-runtime/chrono_rs.wasm
+unset CHRONO_RESISTANCE_TRACE CHRONO_MIXED_TRACE
+for mode in resistance mixed-resistance; do
+    python3 src/tests/rust/mesh-rounded-drop.py "$out/$mode" --fixture "$out/$mode/summary.csv"
+    cmp "rust/tests/mesh-rounded-drop-$mode.csv" "$out/$mode/summary.csv"
+done
+```
 
 ### Connected triangles against boxes
 
@@ -233,7 +1257,7 @@ The single-precision Bullet callback traces separate initial contact generation,
 | Box at cutoff | 256 | 264 | 260 | 209 | 296 |
 | Cylinder at cutoff | 256 | 231 | 230 | 188 | 298 |
 
-Away from the cutoff the Rust count agrees with the initial count in every trial. All 218 losses came from transverse drift at zero breaking threshold. They account for 103 box and 111 cylinder count differences. At the cutoff five contacts failed refresh and 93 more failed Chrono's strict safe-margin test. The initial counts also differ there. Matching the full collision path still requires generating Bullet's original scalar GJK and EPA witnesses. Applying this query directly to the analytical points can remove valid contacts. The solver retains the existing analytical path.
+Away from the cutoff the Rust count agrees with the initial count in every trial. All 218 losses came from transverse drift at zero breaking threshold. They account for 103 box and 111 cylinder count differences. At the cutoff five contacts failed refresh and 93 more failed Chrono's strict safe-margin test. The initial counts also differ there. The separate scalar query below generates the initial witnesses before refresh. Refreshing the analytical points directly can remove valid contacts. The default mode retains the analytical path.
 
 To reproduce from the checkout root, prepare a shared scalar Chrono_core build and a Wasm runtime. Use a separate directory for each shape. The trace uses one contact per child manifold and observes one step.
 
@@ -247,6 +1271,382 @@ cargo build --locked --lib
 rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-refresh-native.rs -o out/refresh/replay
 (cd out/refresh && ./replay && node ../../src/tests/rust/mesh-refresh-wasm.mjs ../../dist-runtime)
 ```
+
+### Generating separated-core witnesses
+
+The Rust and Wasm replays below start from the triangle vertices, primitive dimensions and poses in the previous fixtures. They use the C++ callback rows only for comparison. The fixture-specific condition `bare + margin > 0` selects 2,160 placements per shape. It agreed with detector method 1 for all recorded starts in this dataset. It is not a general test for arbitrary orientations.
+
+| Shape | Generated | Retained after refresh | Reported |
+|---|---:|---:|---:|
+| Box | 1,349 | 1,325 | 1,274 |
+| Cylinder | 1,306 | 1,288 | 1,246 |
+
+All 2,655 initial point pairs, normal components and signed distances matched exactly. Neither target generated missing or extra points in these trials. Both also matched the cached local coordinates and subsequent refresh decisions. The standalone query requires a positive separating plane and defers very close cores to a penetration query. Of the other 1,728 recorded contacts, 1,408 involved intersecting cores and 320 involved exact core tangency.
+
+```sh
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-separated-native.rs -o out/refresh/separated
+(cd out/refresh && ./separated && node ../../src/tests/rust/mesh-separated-wasm.mjs ../../dist-runtime)
+```
+
+### Generating penetrating and tangent contacts
+
+`TrianglePair::scalar_contact` and `world.scalarTriangleContact` also handle intersecting and touching cores. The scalar detector compares the distance and penetration witnesses, checks the normal against both support planes and keeps the chosen point on B when the normal flips. Of 1,728 penetration queries in the C++ traces, 1,408 involved intersecting cores and 320 involved exact tangency. Ten tangent cylinders retained the GJK result and another ten reversed the penetration normal.
+
+Run both full replays from the checkout root after generating the fixtures and compiling the replay above. Append `--verbose` to print unmatched witnesses.
+
+```sh
+(cd out/refresh && ./separated --all && node ../../src/tests/rust/mesh-separated-wasm.mjs ../../dist-runtime --all)
+```
+
+| Shape | Placements | Generated | Retained after refresh | Reported |
+|---|---:|---:|---:|---:|
+| Box | 2,880 | 2,208 | 2,099 | 2,048 |
+| Cylinder | 2,880 | 2,175 | 2,061 | 2,019 |
+
+Both native Rust and Wasm matched all 4,383 contacts exactly, with zero missing or extra witnesses. The comparison checks initial points, normal, depth, local anchors, refreshed positions, transverse drift and reporting decisions. It treats each compound's contacts as an unordered set. These one-step fixtures do not test persistent manifold replacement, broad-phase ordering or solver impulses.
+
+### Scalar contacts in the rigid solver
+
+Native Rust and Wasm matched the C++ counts in all 5,760 placements. All 2,048 box and 2,019 cylinder contacts had identical depths and effective radii. Maximum absolute errors across both targets were 6.94e-18 m for point coordinates, 3.34e-16 for normal components, 2.77e-12 N·s for normal impulse, 1.39e-12 m/s for normal speed and 1.18e-12 rad/s for angular velocity components.
+
+Set `System.mesh_contact_mode` to `MeshContactMode::Scalar` or call `world.setMeshContactMode("scalar")`. The mode uses the scalar generator, refresh and strict safe-margin test in the box and cylinder narrow phase. A small allowance in the sweep prevents double-precision bounds from dropping contacts at rotated tips. The solver receives mesh-first witnesses with the envelopes removed.
+
+The replays below reconstruct each scene from `raw.csv`, query reported contacts, then advance the frictionless coupled NSC simulation by 1/64 s. They require matching counts per scene, geometry within 1e-12 and normal impulse, normal speed and angular velocity components within 1e-9 of C++. They also check momentum balance. These are single-step results. Compound contact ordering and large-coordinate accuracy remain open.
+
+```sh
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-scalar-native.rs -o out/refresh/scalar
+(cd out/refresh && ./scalar && node ../../src/tests/rust/mesh-scalar-wasm.mjs ../../dist-runtime)
+```
+
+### Repeated mesh contacts and persistent manifolds
+
+Chrono clears a triangle–convex manifold before inserting a new point in `cbtConvexConvexAlgorithm.cpp`. Its triangle–triangle algorithm in `ChCollisionAlgorithmsBullet.cpp` also clears the manifold on each pass. The scalar mesh mode follows that behavior.
+
+The repeated-motion fixture tracks the C++ manifold callbacks over 16 scenes of 80 steps each. Each scene holds the pose for 16 steps and then slides forward and back, with both body orders, box and cylinder probes, and zero and positive breaking thresholds. The same manifold object survived each scene. Its previous contact was cleared before insertion on 1,128 steps. Of 1,280 new contacts, 137 failed refresh and 1,143 were reported. Both native and Wasm matched the reported count on every step. The largest witness or normal component error was below 2.23e-16 and the largest normal impulse error was below 1.74e-11 N·s. Prescribing poses isolates collision history from accumulated integration error. The next comparison allows the poses to evolve freely.
+
+For pairs that retain history, `geometry::ContactManifold` and `world.updateContactManifold` reproduce the geometric cache separately. The direct Bullet fixture contains ten resets, 506 offers and 58 refresh-only updates. Native Rust and Wasm matched all 2,128 stored point records exactly, including slot order and signed distance. The cases include 448 full-cache evictions, a moving frame where the previous depth controls replacement, and a collinear patch where all area scores vanish. The query does not track friction impulses, material data or callback lifetimes.
+
+Run from the checkout root with a shared scalar Chrono_core build, a native Rust library and a Wasm runtime.
+
+```sh
+bash src/tests/rust/mesh-cache.sh build out/cache
+bash src/tests/rust/mesh-repeated.sh build out/cache dist-runtime
+for name in cache repeated; do
+    rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-$name-native.rs -o out/cache/$name-replay
+done
+out/cache/cache-replay out/cache/cache.csv
+node src/tests/rust/mesh-cache-wasm.mjs dist-runtime out/cache/cache.csv
+out/cache/repeated-replay out/cache/steps.csv
+```
+
+### Free-running triangle impacts
+
+A box or cylinder starts 0.0625 m above the swept triangle with a horizontal speed of 0.25 m/s. The coupled frictionless NSC solve uses gravity of 9.81 m/s², both insertion orders and two primitive envelopes. Each scene runs for one second at 256 Hz. A second replay restarts from the C++ pose and velocities before each step to isolate single-step errors.
+
+| Primitive | Envelope (m) | Reported steps, mesh first | Reported steps, primitive first |
+|---|---:|---:|---:|
+| Box | 0 | 34 | 47 |
+| Box | 0.015625 | 232 | 232 |
+| Cylinder | 0 | 110 | 136 |
+| Cylinder | 0.015625 | 232 | 232 |
+
+Native Rust and Wasm matched C++ contact presence on all 2,048 steps in each replay. Across both targets the free-running peak errors were below 6e-15 m in position, 2.1e-13 m/s in velocity, 2.4e-13 rad/s in angular velocity and 6.2e-13 N·s in normal impulse. These measurements apply to the tested scalar build and scenes. The shared-edge comparison below adds simultaneous supports.
+
+With the positive envelope, the detector reports a 0.0175933837890625 m physical gap on step 24 (zero-based). The first positive impulse occurs on step 28. The scalar sweep now includes the smaller breaking distance. For frictionless BB contact systems without joints or cohesion, Rust computes the impulse contribution separately from the free velocity and differences successive gradients as in ChSolverBB. Previously a rounding difference changed a cylinder support point after several dozen steps.
+
+```sh
+bash src/tests/rust/mesh-flight.sh build out/flight dist-runtime
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-flight-native.rs -o out/flight/native
+(cd out/flight && ./native)
+python3 src/tests/rust/mesh-flight.py out/flight
+```
+
+### Frictional box and cylinder drops
+
+The same eight scenes run at two nonzero Coulomb coefficients. The replay reconstructs the three components of the impulse from the change of momentum after subtracting gravity, compares the normal and tangential impulses and checks the friction cone. A loaded step has a normal impulse above 1e-9 N·s. The limit count includes loaded steps within 1e-9 N·s of the cone boundary.
+
+| Coefficient | Reported steps | Loaded steps | At friction limit | Peak position error (m) | Peak tangential impulse component error (N·s) |
+|---|---:|---:|---:|---:|---:|
+| 0.5 | 1,245 | 1,208 | 4 | < 6.84e-15 | < 8.36e-15 |
+| 0.03125 | 1,176 | 1,146 | 1,132 | < 1.38e-12 | < 1.36e-11 |
+
+Both targets matched contact presence on all 4,096 free-running steps and on all 4,096 restarts from C++ states. The table reports the worst free-running component errors across native Rust and Wasm. The two settings exercise different parts of the cone. The higher coefficient mostly permits impulses inside the cone. At the lower coefficient the tangential impulse reaches the bound on nearly every loaded step.
+
+After compiling the native replay above, run from the checkout root with a separate output directory per coefficient.
+
+```sh
+for mode in friction slide; do
+    bash src/tests/rust/mesh-flight.sh build "out/$mode" dist-runtime "--$mode"
+    (cd "out/$mode" && ../flight/native flight.csv "--$mode")
+    python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode"
+done
+```
+
+### Two simultaneous supports on a shared edge
+
+The frictionless drop starts over the diagonal of a two-triangle square and moves along it at (0.25, −0.25, 0) m/s. The eight runs cover both insertion orders, two envelopes and both shapes. Across 2,048 steps, Chrono reported 744 steps without contact, 252 with one contact and 1,052 with two. The comparator checks both witnesses in reporting order, the magnitude and vertical component of the combined impulse, and all three components reconstructed from momentum.
+
+With a 0.015625 m envelope both faces first report on step 25 and load on step 28. The compound checks each child's bounds in local and world coordinates before invoking the convex solver. The two-leaf tree visits the last child first.
+
+### Scalar boxes and cylinders on a four-face fan
+
+For a unit square divided around its center, Bullet visits triangles
+3, 2, 1, 0. Moving only the shared vertex to (17/32, 1/2, 0) changes
+the order to 1, 3, 2, 0. The scalar box and cylinder paths query the
+same local tree as a single triangle against a compound mesh. Tree
+construction and traversal draw from the shared mesh work budget.
+
+Both insertion orders and both fan layouts are covered for each shape.
+Native Rust and Wasm compare all 32 ordered contacts in
+`rust/tests/mesh-primitive-order.csv` with absolute error below 1e−14
+for both witness positions, the unit normal and signed gap. The repeated-pass
+fixture adds 160 calls across 16 scenes, with and without rounding and
+collision envelopes. It compares 504 ordered contacts at the same tolerance
+and includes 16 empty passes after lifting the primitive clear. Rust runs
+both continuously and with a checkpoint restart after each step. Wasm
+restarts after each step. Both reset the moving body's pose and rates
+before querying, since C++ calls collision detection without integrating.
+
+On the centered fan, moving left and returning changes the order from
+3, 2, 1, 0 to 3, 2, 0, 1. Moving right and returning changes it again to
+1, 2, 0, 3. Bullet allocates new slots before releasing separated children
+in face ID order. The last slot fills each hole. Each visited triangle
+starts with a fresh manifold. A child missed by the local tree can retain
+a witness while its world bounds still overlap, covered separately by a
+tilted-sheet Rust test. These isolated pairs do not establish global
+dispatcher order for scenes mixing meshes and primitives.
+
+Regenerate the reference with a shared Chrono build and compare it with
+the checked-in data.
+
+```sh
+bash src/tests/rust/mesh-primitive-order.sh build out/fan-order
+diff -u rust/tests/mesh-primitive-order.csv out/fan-order/order.csv
+bash src/tests/rust/mesh-primitive-repeat.sh build out/fan-repeat
+diff -u rust/tests/mesh-primitive-repeat.csv out/fan-repeat/repeat.csv
+```
+
+### A box and cylinder sharing one mesh
+
+Both probes start on the centered fan described above. They belong to
+family 1 and their masks exclude that family, so they touch only the
+floor. Moving the box left removes its contact with triangle 1. With the
+floor inserted first, then the box and cylinder, the cylinder's contact
+with triangle 0 takes that slot. The new sequence is box 3, box 2,
+cylinder 0, box 0, cylinder 3, cylinder 2, cylinder 1. Sorting contacts
+within each body pair alone would put box 0 in the third slot.
+
+The C++ fixture covers all six insertion orders and nine placements per
+order. In 36 of the 54 collision passes, contacts from one pair appear
+between contacts from the other. The Rust and Wasm tests compare the
+body IDs, gap, witnesses and normal for 384 contacts in sequence, with
+absolute tolerance 1e−14 for the scalar components. They repeat from
+checkpoints after each step. These checks prescribe the poses and rates.
+They do not measure long-term motion or primitive-to-primitive impacts.
+
+For scalar BB contact, the global tree accepts mixed scenes with at least
+three bodies when every body has a nonempty mesh, box or cylinder and at
+least one has a mesh. All three primitive pair types can collide.
+A cylinder uses the rotated bounds of its enclosing box in the tree.
+This preserves empty triangle slots that a tighter bound could discard.
+
+```sh
+bash src/tests/rust/mesh-mixed-repeat.sh build out/fan-mixed
+diff -u rust/tests/mesh-mixed-repeat.csv out/fan-mixed/mixed.csv
+```
+
+### Direct box–cylinder contacts on the fan
+
+With all masks enabled and 1/128 m rounding on both probes, Chrono
+reports 570 contacts over six insertion orders and 11 placements each.
+The box and cylinder account for 264 and 246 floor contacts respectively.
+The other 60 contacts are between the probes. The comparison checks the
+ordered body IDs, signed gaps, both witnesses and normals at the same
+tolerance as the filtered scene, including checkpoint restarts.
+
+For example, after approaching the box from the left, moving both centers
+to the middle of the fan produces two direct points. The earlier point
+survives with a gap near −0.43743 m and the new point has a gap near
+−0.31248 m. Repeating that pose after separating the bodies produces
+only the second point. The convex algorithm refreshes old points after
+inserting the new candidate. The optional `PD01` checkpoint record keeps
+these points in proxy order. The public hit always lists the cylinder
+first. The test prescribes poses, so it does not establish free-motion
+agreement for these impacts.
+
+A separate jump fixture compares 228 more ordered contacts across 30
+passes. Moving the cylinder from x = 0.5 m to x = 4 m after deep overlap
+can leave a stale point with a signed gap of −3.93743 m. The old normal
+still points into the box and the broadphase checks only part of the
+proxy cache on an update. In the two floor-last orders, cleanup reaches
+the separated pair immediately. The other four orders keep the point
+through both checks at x = 4 m. Both targets reproduce this C++ behavior.
+The prescribed jump is unsuitable for physical impact calculations.
+
+```sh
+bash src/tests/rust/mesh-mixed-direct.sh build out/fan-direct
+diff -u rust/tests/mesh-mixed-direct.csv out/fan-direct/direct.csv
+diff -u rust/tests/mesh-mixed-jump.csv out/fan-direct/jump.csv
+```
+
+### Two boxes or two cylinders on the fan
+
+The same C++ generator also places two unequal boxes or two unequal
+cylinders on the four-face floor. Each pair runs through 11 placements in
+six insertion orders, first aligned and then with the second shape rotated
+by 0.125 rad around Z for boxes or Y for cylinders. Both shapes have a
+1/128 m safe margin and zero envelope.
+
+| Pair | Floor contacts | Direct contacts | Total |
+| --- | ---: | ---: | ---: |
+| Two boxes | 1,020 | 312 | 1,332 |
+| Two cylinders | 966 | 108 | 1,074 |
+
+The box detector tests the six face axes and nine edge cross products.
+It clips the incident face against the reference face or selects the
+closest points on the supporting edge lines. On the aligned slide, reversing
+the two boxes can reduce the direct contact count from four to three.
+The cylinder pair uses the same scalar convex solver as the box–cylinder
+pair. Both routines refresh the existing manifold after inserting new
+candidates. The public contact lists the lower body ID first for like
+shapes even when a filter change reverses proxy order.
+
+Native Rust and Wasm compare the body IDs, gap, witnesses and normal
+in C++ order with a 1e−14 absolute tolerance, including restarts. These
+controlled placements do not test long-term motion.
+
+```sh
+bash src/tests/rust/mesh-mixed-direct.sh build out/fan-direct
+diff -u rust/tests/mesh-mixed-boxes.csv out/fan-direct/boxes.csv
+diff -u rust/tests/mesh-mixed-cylinders.csv out/fan-direct/cylinders.csv
+```
+
+### Sliding along a shared edge
+
+The frictionless BB solver now sums squared gradient differences in the order used by Eigen on the reference SSE2 build. With sequential summation the cylinder's support changed at step 190 despite agreement on independent restarts. Native Rust and Wasm now match all 2,356 ordered contacts on both the free trajectories and the restarts. Peak free-running errors were below 4e-15 m in position, 9e-13 rad/s in angular velocity and 5e-13 N·s per net impulse component.
+
+After building the native replay as above, run
+
+```sh
+bash src/tests/rust/mesh-flight.sh build out/seam dist-runtime --seam
+(cd out/seam && ../flight/native flight.csv --seam)
+python3 src/tests/rust/mesh-flight.py out/seam --seam
+```
+
+### Friction on two simultaneous supports
+
+Across 16 uninterrupted shared-edge drops, native Rust and Wasm matched the
+C++ positions, linear velocities and world angular velocities exactly at
+every step. Both targets matched all 4,828 ordered contacts and every active
+BB iteration count. The maximum absolute component differences were below
+4.23e-15 for public quaternions and 2.23e-16 for contact geometry.
+
+| Coefficient | Steps | Contacts | Active solves | Calls reaching 300 iterations |
+|---|---:|---:|---:|---:|
+| 1/32 | 2,048 | 2,350 | 1,282 | 66 |
+| 0.5 | 2,048 | 2,478 | 1,414 | 198 |
+
+At revision `9e527d2`, the high-friction box had 66 mismatched contact counts.
+Reconstructing the quaternion derivative from public spin each step changed
+the local angular velocity by a few bits. The coupled sliding path now keeps
+the raw rotation and derivative for the next step, including torque-free
+flight between impacts. The public orientation stays normalized. A checkpoint
+taken immediately after the first impact reproduces the remaining 226 steps
+byte for byte. Direct edits to orientation or spin invalidate the saved pair.
+
+For the zero-envelope box at step 29 with friction 0.5, the reference solver hits its 300-iteration limit. It selects iteration 208 (zero-based) with a relative projected residual of about 1.10944e-7. Both targets now reproduce this residual and the resulting velocity. The regression checks that the solver still reports nonconvergence. Matching this impact required constructing the tangent axes from the global Y direction, forming both moment arms and contact directions in local coordinates, and matching the different summation orders Eigen uses for a six-component rigid-body row and a dynamic solver vector.
+
+Run the continuous comparison with the original iteration trace. The
+`--continuous-reference` check reads counts from the trace. The simulated
+world receives only the initial state of each trajectory. The C++ fixture
+checks each contact's friction cone independently, and the port replays
+check combined impulses against momentum.
+
+```sh
+bash src/tests/rust/mesh-bb.sh build out/bb
+for mode in seam-slide seam-friction; do
+    bash src/tests/rust/mesh-flight.sh build "out/$mode" dist-runtime "--$mode"
+    (cd "out/$mode" && ../flight/native flight.csv "--$mode")
+    python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --continuous-reference out/bb/bb.csv
+    python3 src/tests/rust/mesh-flight.py "out/$mode" "--$mode" --cross-exact
+done
+```
+
+### Restarting both implementations from the same state
+
+A fresh C++ world can produce a different result from continuing the original
+C++ world. The trajectory exports a quaternion and world spin. Restarting
+normalizes the quaternion and reconstructs its derivative from spin. At step
+213 of the zero-envelope box with friction 0.5, the uninterrupted run took
+276 iterations and the C++ restart took 240. Both ports match each run
+when initialized the same way. The default comparison also checks fresh
+restarts against the uninterrupted trace. This deliberately different
+initialization still exceeds 1e-9 at friction 0.5, with a peak angular
+velocity difference of about 3.40e-7 rad/s. Use the two separate reference
+checks to compare equivalent initial states.
+
+The coupled solver now forms local angular velocity via the quaternion
+derivative and Chrono's Gl matrix. It preserves already unit-length inputs
+within machine epsilon, uses the rotation-vector increment and converts
+solved local spin to world coordinates at the new pose. Scalar mesh contacts
+use Chrono's reciprocal-length scaling before removing the envelopes.
+
+| Friction | Independent restarts | Active solves | Largest component difference |
+|---|---:|---:|---:|
+| 1/32 | 2,048 | 1,282 | 4.45e-16 or less |
+| 0.5 | 2,048 | 1,414 | 3.34e-16 or less |
+
+Both targets matched all 4,096 iteration counts, including 70 and 192
+calls reaching the limit respectively. The comparison covers state, ordered
+contact geometry and combined impulses. The 1,400 contact-free restarts
+each took one iteration. Independent restarts do not measure accumulated drift.
+
+After running the two seam replays above, use the original trajectory as
+the input for all three fresh worlds. The reference directory contains the
+new C++ outputs for comparison.
+
+```sh
+bash src/tests/rust/mesh-restart.sh build out/restarts
+for mode in slide friction; do
+    python3 src/tests/rust/mesh-flight.py "out/seam-$mode" "--seam-$mode" \
+        --restart-reference "out/restarts/$mode"
+done
+```
+
+### Replaying the coupled solver
+
+The two frictional seam runs above exercise 2,696 active calls to Chrono's
+`ChSolverBB`. The instrumented fixture checks that both body traces remain
+byte-identical to the original traces. It records each free velocity, bias
+and Jacobian before solving, then records the multipliers and final velocity.
+
+| Friction | Single contact | Two contacts | Calls reaching 300 iterations |
+| --- | ---: | ---: | ---: |
+| 1/32 | 214 | 1,068 | 66 |
+| 0.5 | 350 | 1,064 | 198 |
+
+Given these inputs, Rust's `Bb::solve_contacts` and Wasm's `solveContactRows`
+both matched every iteration count (129,956 iterations in total), all 14,484
+impulses and all 16,176 velocity components with exact numeric equality.
+This includes the zero-envelope box at step 213 with friction 0.5, where
+both targets took 276 iterations and matched all six multipliers. This
+replay bypasses pose reconstruction, collision detection and constraint
+assembly. The continuous comparison above also checks the resulting body motion.
+
+With the debug Rust library, runtime and shared Chrono build from above, run
+
+```sh
+bash src/tests/rust/mesh-bb.sh build out/bb
+rustc --edition 2021 --extern chrono_rs=target/debug/libchrono_rs.rlib src/tests/rust/mesh-bb-native.rs -o out/bb/native
+out/bb/native out/bb/bb.csv
+node src/tests/rust/mesh-bb-wasm.mjs dist-runtime out/bb/bb.csv
+```
+
+### Native and Wasm reproducibility
+
+The six drop variants above cover 48 trajectories at 256 Hz. Across all 12,288 continuous steps and 12,288 independent restarts, native Rust and Wasm produced exactly equal numeric CSV values for body state, contact count, depth, witness coordinates and normals. Use `--cross-exact` to check these fields after generating the two replays. The two impulse summary columns are checked against momentum separately because the JavaScript reporter uses its own length calculation. The default comparison still checks the dynamics against C++.
+
+Previously, different implementations of `hypot` rounded the same raw cylinder normal differently at step 25. On the frictional seam this also affected tangent directions and the BB iterate chosen after projection. Vector and quaternion lengths now use the same corrected hypotenuse calculation on both targets. The norm change alone preserved the native frictional seam CSVs at revision `9f93fda`. This check covers the recorded scenes and does not establish deterministic execution for arbitrary systems.
 
 ### Smooth contact on a shared edge
 

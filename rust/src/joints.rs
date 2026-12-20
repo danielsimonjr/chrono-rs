@@ -366,12 +366,19 @@ fn angular_rows(
     Ok(())
 }
 
+pub(crate) struct ContactStep<'a> {
+    pub material: Nsc,
+    pub hits: &'a [Hit],
+    pub loads: &'a mut [ContactLoad],
+    pub local_spins: &'a [Vec3],
+}
+
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
 pub(crate) fn project(
     solver: Solver,
     (joints, previous_reactions): (&[Joint], &[f64]),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
-    contacts: Option<(Nsc, &[Hit], &mut [ContactLoad])>,
+    contacts: Option<ContactStep<'_>>,
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
@@ -381,19 +388,27 @@ pub(crate) fn project(
         return Ok((reactions, None));
     }
     let mut inv = Vec::with_capacity(6 * bodies.len());
+    let coupled = contacts.is_some() && solver == Solver::BarzilaiBorweinContact;
     let mut free = Vec::with_capacity(6 * bodies.len());
     let initial = |id: usize| previous.get(id).map(|body| body.position).ok_or(());
-    for (body, old) in bodies.iter().zip(previous) {
+    for (id, (body, old)) in bodies.iter().zip(previous).enumerate() {
         if body.fixed {
             free.extend([0.; 6]);
             inv.extend([0.; 6]);
         } else {
             let v = body.velocity;
-            let w = old
-                .frame()
-                .rotation
-                .conjugate()
-                .rotate(body.angular_velocity);
+            let w = if coupled {
+                contacts
+                    .as_ref()
+                    .and_then(|c| c.local_spins.get(id))
+                    .copied()
+                    .unwrap_or_else(|| contact::local_spin(old, body.angular_velocity))
+            } else {
+                old.frame()
+                    .rotation
+                    .conjugate()
+                    .rotate(body.angular_velocity)
+            };
             free.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
             inv.extend([1.0 / body.mass(); 3]);
             let i = body.inertia;
@@ -569,21 +584,23 @@ pub(crate) fn project(
         extra.append(previous, &mut inv, &mut free, &mut constraints)?;
     }
     let contact_start = constraints.len();
-    let coupled = contacts.is_some() && solver == Solver::BarzilaiBorweinContact;
     let mut friction = Vec::new();
-    let solution = if let Some(&(material, hits, _)) = contacts.as_ref() {
+    let mut contact_bodies = Vec::new();
+    let solution = if let Some(&ContactStep { material, hits, .. }) = contacts.as_ref() {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
         friction.reserve(hits.len());
         for hit in hits {
-            friction.push(contact::append(
-                hit,
-                material,
-                previous,
-                dt,
-                &mut constraints,
-                coupled,
-            )?);
+            let coefficients =
+                contact::append(hit, material, previous, dt, &mut constraints, coupled)?;
+            if coupled {
+                if contact_bodies.is_empty() {
+                    contact_bodies.resize(bodies.len(), false);
+                }
+                contact_bodies[hit.a] = true;
+                contact_bodies[hit.b] = true;
+            }
+            friction.push(coefficients);
         }
         if coupled {
             Bb {
@@ -655,22 +672,39 @@ pub(crate) fn project(
             dt,
         )?;
     }
-    for ((body, old), v) in bodies
+    // A coupled contact must not switch the rotation update of an
+    // unrelated body in the same system.
+    for (id, ((body, old), v)) in bodies
         .iter_mut()
         .zip(previous)
         .zip(velocity.as_chunks::<6>().0)
+        .enumerate()
     {
+        let scatter_rotation = contact_bodies.get(id).copied().unwrap_or(false)
+            // A newly inserted spinning mesh needs the same quaternion
+            // derivative as in free flight, even if other bodies collide.
+            || (coupled
+                && (old.rotation_state().is_some()
+                    || (old.mesh.is_some() && old.angular_velocity != Vec3::ZERO)));
         if !body.fixed {
             let velocity = Vec3::new(v[0], v[1], v[2]);
             body.position = old.position + velocity * dt;
-            let q = old.frame().rotation;
+            let q = if scatter_rotation {
+                contact::rotation(old)
+            } else {
+                old.frame().rotation
+            };
             let omega = Vec3::new(v[3], v[4], v[5]);
             let angle = omega.norm() * dt;
             if !angle.is_finite() {
                 return Err(());
             }
-            body.angular_velocity = q.rotate(omega);
-            body.orientation = (q * Quat::from_axis_angle(omega, angle)).normalized();
+            if scatter_rotation {
+                contact::scatter(body, q, omega, dt);
+            } else {
+                body.angular_velocity = q.rotate(omega);
+                body.orientation = (q * Quat::from_axis_angle(omega, angle)).normalized();
+            }
             body.velocity = velocity;
             if !body.position.is_finite() {
                 return Err(());
@@ -686,7 +720,7 @@ pub(crate) fn project(
         }
         reactions[index] = effort;
     }
-    if let Some((_, hits, loads)) = contacts {
+    if let Some(ContactStep { hits, loads, .. }) = contacts {
         contact::accumulate(
             hits,
             &friction,

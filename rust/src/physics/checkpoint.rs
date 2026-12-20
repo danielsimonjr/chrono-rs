@@ -9,7 +9,11 @@ use super::{
 };
 use crate::{
     archive::{Reader, Writer},
-    geometry::{Capsule, CollisionMesh, Cylinder},
+    broadphase::MeshTree,
+    geometry::{
+        Aabb, CachedContact, Capsule, ChildHistory, CollisionMesh, ContactManifold, Cylinder,
+        ManifoldPoint,
+    },
     hydraulic::Mount,
     joints::{Joint, Solver},
     links::Link,
@@ -39,6 +43,26 @@ const MOTION_TAG: [u8; 4] = *b"MO01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
+const ROTATION_STATE_TAG: [u8; 4] = *b"QD01";
+const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
+const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
+const SINGLE_CHILD_TAG: [u8; 4] = *b"CS01";
+const MULTIPLE_CHILD_TAG: [u8; 4] = *b"CC01";
+const PRIMITIVE_CHILD_TAG: [u8; 4] = *b"PC01";
+const MESH_ORDER_TAG: [u8; 4] = *b"MP01";
+const MOVING_MESH_ORDER_TAG: [u8; 4] = *b"MP02";
+const COMPOUND_MESH_ORDER_TAG: [u8; 4] = *b"MP03";
+const LARGE_MESH_ORDER_TAG: [u8; 4] = *b"MP04";
+const DISPATCH_ORDER_TAG: [u8; 4] = *b"MD01";
+const MANIFOLD_ORDER_TAG: [u8; 4] = *b"MD02";
+const WIDE_MANIFOLD_ORDER_TAG: [u8; 4] = *b"MD03";
+const MESH_TREE_TAG: [u8; 4] = *b"MT01";
+const FIXED_MESH_TREE_TAG: [u8; 4] = *b"MT02";
+const PARTIAL_MESH_TREE_TAG: [u8; 4] = *b"MT03";
+const MESH_FILTER_TAG: [u8; 4] = *b"MF01";
+const MESH_FILTER_EDITS_TAG: [u8; 4] = *b"MF02";
+const MESH_BINDING_TAG: [u8; 4] = *b"MB01";
+const DIRECT_PAIR_TAG: [u8; 4] = *b"PD01";
 
 // HZ01 already represents the default Hertz law. SM01 stores only a
 // nondefault law and/or per-body spring, damping and adhesion coefficients.
@@ -248,6 +272,960 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<CollisionMesh> {
     let mesh = CollisionMesh::new(TriangleMesh::new(vertices, faces).ok()?)?;
     // A canonical record cannot require welding or face removal on load.
     (mesh.vertices().len() == nv && mesh.faces().len() == nf).then_some(mesh)
+}
+
+fn two_face_meshes(bodies: &[Body], pair: (usize, usize)) -> bool {
+    [pair.0, pair.1].into_iter().all(|id| {
+        bodies
+            .get(id)
+            .and_then(|body| body.mesh.as_ref())
+            .is_some_and(|mesh| mesh.faces().len() == 2)
+    })
+}
+
+// CS01 (one triangle) and PC01 (a primitive) store only the compound's
+// index, regardless of body order. CC01 stores both face indices in body
+// order. The 2x2 case belongs to CP01.
+fn dispatch_bounds(
+    bodies: &[Body],
+    (a, b): (usize, usize),
+    tag: [u8; 4],
+) -> Option<(usize, usize)> {
+    let (a, b) = (bodies.get(a)?, bodies.get(b)?);
+    let primitive = |body: &Body| body.mesh.is_none() && MeshTree::order_faces(body) == 1;
+    let faces = |body: &Body| body.mesh.as_ref().map_or(0, |mesh| mesh.faces().len());
+    match (tag, faces(a), faces(b)) {
+        (PRIMITIVE_CHILD_TAG, 0, n) if n > 1 && primitive(a) => Some((n, 1)),
+        (PRIMITIVE_CHILD_TAG, n, 0) if n > 1 && primitive(b) => Some((n, 1)),
+        (SINGLE_CHILD_TAG, 1, n) | (SINGLE_CHILD_TAG, n, 1) if n > 1 => Some((n, 1)),
+        (MULTIPLE_CHILD_TAG, m, n) if m > 1 && n > 1 && (m, n) != (2, 2) => Some((m, n)),
+        _ => None,
+    }
+}
+
+const POINT_BYTES: usize = 10 * 8;
+
+fn write_manifold(w: &mut Writer, points: &[CachedContact]) -> Option<()> {
+    w.usize(points.len())?;
+    for cached in points {
+        w.vec3(cached.point.local_a)?;
+        w.vec3(cached.point.local_b)?;
+        w.vec3(cached.point.normal_on_b)?;
+        w.f64(cached.distance)?;
+    }
+    Some(())
+}
+
+fn read_manifold(r: &mut Reader<'_>) -> Option<ContactManifold> {
+    let n = r.count(POINT_BYTES)?;
+    if n > 4 {
+        return None;
+    }
+    let mut points = Vec::with_capacity(n);
+    for _ in 0..n {
+        let point = ManifoldPoint {
+            local_a: r.vec3()?,
+            local_b: r.vec3()?,
+            normal_on_b: r.vec3()?,
+        };
+        if point.normal_on_b == Vec3::ZERO {
+            return None;
+        }
+        points.push(CachedContact {
+            point,
+            distance: r.f64()?,
+        });
+    }
+    let manifold = ContactManifold::from_points(&points)?;
+    // The archive stores f64, but the scalar cache contains exact f32
+    // values. Reject records that would silently change during restore.
+    (manifold.points() == points).then_some(manifold)
+}
+
+fn write_child_history(w: &mut Writer, system: &System) -> Option<()> {
+    // Body edits can replace a mesh between steps. Apply the same filter to
+    // both sections so no persisted manifold can outlive its body pair.
+    let pairs = system.child_pairs.iter().filter(|&(&pair, h)| {
+        !h.primitive && !h.order.is_empty() && two_face_meshes(&system.bodies, pair)
+    });
+    let count = pairs.clone().count();
+    if count == 0 {
+        return Some(());
+    }
+    for byte in CHILD_PAIRS_TAG {
+        w.u8(byte)?;
+    }
+    w.usize(count)?;
+    for (&(a, b), history) in pairs.clone() {
+        w.usize(a)?;
+        w.usize(b)?;
+        w.bytes(&history.order)?;
+    }
+
+    // CP01 preserves dispatcher order. CM01 keys by child ID, independent
+    // of slot order, and only records manifolds with retained contacts.
+    let manifolds = pairs.flat_map(|(&(a, b), history)| {
+        history
+            .manifolds
+            .iter()
+            .enumerate()
+            .filter_map(move |(id, cache)| {
+                let points = cache.points();
+                (!points.is_empty()).then_some((a, b, id, points))
+            })
+    });
+    let count = manifolds.clone().count();
+    if count != 0 {
+        for byte in CHILD_MANIFOLDS_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(count)?;
+        for (a, b, id, points) in manifolds {
+            w.usize(a)?;
+            w.usize(b)?;
+            w.u8(id as u8)?;
+            write_manifold(w, points)?;
+        }
+    }
+    Some(())
+}
+
+fn read_child_manifolds(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let count = r.count(4 + 4 + 1 + 4 + POINT_BYTES)?;
+    if count == 0 || count > system.child_pairs.len().saturating_mul(4) {
+        return None;
+    }
+    let mut previous = None;
+    for _ in 0..count {
+        let pair = (r.usize()?, r.usize()?);
+        let id = r.u8()?;
+        let history = system.child_pairs.get_mut(&pair)?;
+        if previous.is_some_and(|key| (pair, id) <= key) || !history.order.contains(&id) {
+            return None;
+        }
+        let manifold = read_manifold(r)?;
+        if manifold.points().is_empty() {
+            return None;
+        }
+        history.manifolds[usize::from(id)] = manifold;
+        previous = Some((pair, id));
+    }
+    Some(())
+}
+
+// Dispatch order includes children with no contacts, so write each slot
+// beside its possibly empty manifold. Omit stale pairs after mesh changes.
+fn write_dispatch_history(w: &mut Writer, system: &System, tag: [u8; 4]) -> Option<()> {
+    let multiple = tag == MULTIPLE_CHILD_TAG;
+    let pairs = system.child_pairs.iter().filter(|&(&pair, h)| {
+        if h.primitive != (tag == PRIMITIVE_CHILD_TAG) {
+            return false;
+        }
+        let Some((m, n)) = dispatch_bounds(&system.bodies, pair, tag) else {
+            return false;
+        };
+        if multiple {
+            !h.multiple.is_empty() && h.multiple.iter().all(|((a, b), _)| *a < m && *b < n)
+        } else {
+            !h.single.is_empty()
+                && h.single.iter().all(|(id, cache)| {
+                    *id < m && (tag != PRIMITIVE_CHILD_TAG || cache.points().len() <= 1)
+                })
+        }
+    });
+    let count = pairs.clone().count();
+    if count != 0 {
+        for byte in tag {
+            w.u8(byte)?;
+        }
+        w.usize(count)?;
+        for (&(a, b), history) in pairs {
+            w.usize(a)?;
+            w.usize(b)?;
+            if multiple {
+                if history.multiple.len() > CollisionMesh::MAX_ELEMENTS {
+                    return None;
+                }
+                w.usize(history.multiple.len())?;
+                for ((i, j), manifold) in &history.multiple {
+                    w.usize(*i)?;
+                    w.usize(*j)?;
+                    write_manifold(w, manifold.points())?;
+                }
+            } else {
+                w.usize(history.single.len())?;
+                for (id, manifold) in &history.single {
+                    w.usize(*id)?;
+                    write_manifold(w, manifold.points())?;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Option<()> {
+    let multiple = tag == MULTIPLE_CHILD_TAG;
+    // Each slot has one or two face IDs followed by its point count.
+    let slot_bytes = if multiple { 3 * 4 } else { 2 * 4 };
+    let count = r.count(3 * 4 + slot_bytes)?;
+    if count == 0 {
+        return None;
+    }
+    let mut previous = None;
+    for _ in 0..count {
+        let key = (r.usize()?, r.usize()?);
+        let (m, n) = dispatch_bounds(&system.bodies, key, tag)?;
+        let limit = m.saturating_mul(n).min(CollisionMesh::MAX_ELEMENTS);
+        let slots = r.count(slot_bytes)?;
+        if key.0 >= key.1 || previous.is_some_and(|p| key <= p) || !(1..=limit).contains(&slots) {
+            return None;
+        }
+        let mut history = ChildHistory {
+            primitive: tag == PRIMITIVE_CHILD_TAG,
+            ..ChildHistory::default()
+        };
+        if multiple {
+            history.multiple.try_reserve_exact(slots).ok()?;
+        } else {
+            history.single.try_reserve_exact(slots).ok()?;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..slots {
+            let i = r.usize()?;
+            let j = if multiple { r.usize()? } else { 0 };
+            if i >= m || j >= n || !seen.insert((i, j)) {
+                return None;
+            }
+            let manifold = read_manifold(r)?;
+            if tag == PRIMITIVE_CHILD_TAG && manifold.points().len() > 1 {
+                return None;
+            }
+            if multiple {
+                history.multiple.push(((i, j), manifold));
+            } else {
+                history.single.push((i, manifold));
+            }
+        }
+        system.child_pairs.insert(key, history);
+        previous = Some(key);
+    }
+    Some(())
+}
+
+// All MP versions preserve the sequence of broadphase proxies. MP01 uses
+// (moving, fixed). MP02 adds (higher ID, lower ID) when both move. MP03
+// supports two faces, and MP04 carries pairs with larger meshes.
+// Legacy MP sections may cover a mesh subset of a larger unsupported scene.
+// A primitive pair has a direct proxy only in a supported scalar tree.
+fn valid_mesh_pair(bodies: &[Body], pair @ (a, b): (usize, usize), supported: bool) -> bool {
+    let (Some(first), Some(second)) = (bodies.get(a), bodies.get(b)) else {
+        return false;
+    };
+    a != b
+        && !first.fixed
+        && MeshTree::pair_key(bodies, a, b) == pair
+        && match (first.mesh.is_some(), second.mesh.is_some()) {
+            (true, true) => true,
+            (false, false) => supported && MeshTree::direct_pair(first, second),
+            _ => supported,
+        }
+}
+
+fn order_tag(bodies: &[Body], pairs: impl Iterator<Item = (usize, usize)>) -> [u8; 4] {
+    let mut tag = MESH_ORDER_TAG;
+    for (a, b) in pairs {
+        match MeshTree::order_faces(&bodies[a]).max(MeshTree::order_faces(&bodies[b])) {
+            1 if tag == MESH_ORDER_TAG && !bodies[b].fixed => tag = MOVING_MESH_ORDER_TAG,
+            1 => (),
+            2 => tag = COMPOUND_MESH_ORDER_TAG,
+            _ => return LARGE_MESH_ORDER_TAG,
+        }
+    }
+    tag
+}
+
+fn write_order(
+    w: &mut Writer,
+    tag: [u8; 4],
+    pairs: impl Iterator<Item = (usize, usize)> + Clone,
+) -> Option<()> {
+    let count = pairs.clone().count();
+    if count != 0 {
+        for byte in tag {
+            w.u8(byte)?;
+        }
+        w.usize(count)?;
+        for (a, b) in pairs {
+            w.usize(a)?;
+            w.usize(b)?;
+        }
+    }
+    Some(())
+}
+
+fn current_dispatch_key(system: &System, (a, b): (usize, usize)) -> Option<(usize, usize)> {
+    system.bodies.get(a)?;
+    system.bodies.get(b)?;
+    Some(MeshTree::pair_key(&system.bodies, a, b))
+}
+
+// PD01 stores box and cylinder pairs (including like shapes) after the
+// proxy, tree and binding records. Keys are ascending body
+// IDs, but the local witnesses remain in the original binding order. A
+// fixed/fixed proxy can keep its points until one body moves again.
+fn direct_proxies(system: &System) -> std::collections::BTreeSet<(usize, usize)> {
+    let bodies = &system.bodies;
+    let sweep = &system.sweep;
+    let direct = |(a, b): (usize, usize)| {
+        MeshTree::direct_pair(&bodies[a], &bodies[b]).then_some((a.min(b), a.max(b)))
+    };
+    if let Some(tree) = sweep
+        .mesh_tree
+        .as_ref()
+        .filter(|t| t.compatible(bodies) || t.can_extend(bodies))
+    {
+        tree.retained_pairs(bodies, &sweep.mesh_order)
+            .filter_map(direct)
+            .collect()
+    } else if MeshTree::supports(bodies) {
+        sweep
+            .mesh_order
+            .iter()
+            .copied()
+            .filter(|&pair| valid_mesh_pair(bodies, pair, true))
+            .filter_map(direct)
+            .collect()
+    } else {
+        Default::default()
+    }
+}
+
+fn write_direct_history(w: &mut Writer, system: &System) -> Option<()> {
+    if !system
+        .child_pairs
+        .values()
+        .any(|h| !h.direct.points().is_empty())
+    {
+        return Some(());
+    }
+    let proxies = direct_proxies(system);
+    let records = system
+        .child_pairs
+        .iter()
+        .filter(|&(key, h)| proxies.contains(key) && !h.direct.points().is_empty());
+    let count = records.clone().count();
+    if count != 0 {
+        for byte in DIRECT_PAIR_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(count)?;
+        for (&(a, b), h) in records {
+            w.usize(a)?;
+            w.usize(b)?;
+            write_manifold(w, h.direct.points())?;
+        }
+    }
+    Some(())
+}
+
+fn read_direct_history(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let count = r.count(3 * 4 + POINT_BYTES)?;
+    let proxies = direct_proxies(system);
+    if count == 0 || count > proxies.len() {
+        return None;
+    }
+    let mut previous = None;
+    for _ in 0..count {
+        let key = (r.usize()?, r.usize()?);
+        if previous.is_some_and(|p| key <= p) || !proxies.contains(&key) {
+            return None;
+        }
+        let direct = read_manifold(r)?;
+        if direct.points().is_empty() {
+            return None;
+        }
+        system.child_pairs.insert(
+            key,
+            ChildHistory {
+                direct,
+                ..ChildHistory::default()
+            },
+        );
+        previous = Some(key);
+    }
+    Some(())
+}
+
+fn write_mesh_order(w: &mut Writer, system: &System) -> Option<()> {
+    // Split the global cache using the same roles as the next sweep.
+    let bodies = &system.bodies;
+    let prior = &system.sweep.mesh_order;
+    let retained;
+    let tree = system
+        .sweep
+        .mesh_tree
+        .as_ref()
+        .filter(|t| t.compatible(bodies) || t.can_extend(bodies));
+    let source = if let Some(tree) = tree {
+        retained = tree.retained_pairs(bodies, prior).collect::<Vec<_>>();
+        &retained
+    } else {
+        prior
+    };
+    let supported = tree.is_some() || MeshTree::supports(bodies);
+    let pairs = source
+        .iter()
+        .copied()
+        .filter(|&pair| valid_mesh_pair(bodies, pair, supported));
+    let tag = order_tag(&system.bodies, pairs.clone());
+    write_order(w, tag, pairs.clone())?;
+
+    // MD01 preserves dispatcher slots independently of proxy order. Even
+    // direct pairs can change slots in a scene containing a compound.
+    if !system.sweep.dispatch_order.is_empty()
+        && system.bodies.iter().any(|b| MeshTree::order_faces(b) > 1)
+    {
+        // Fixed proxy slots live in the tree section, separate from MP.
+        let live: std::collections::BTreeSet<_> = if tree.is_some() {
+            source.iter().copied().collect()
+        } else {
+            pairs.collect()
+        };
+        let slots = system
+            .sweep
+            .dispatch_order
+            .iter()
+            .copied()
+            .filter_map(|pair| current_dispatch_key(system, pair))
+            .filter(|key| live.contains(key));
+        if system.sweep.manifold_order.is_empty() {
+            // Older states have only pair order. The sweep expands them
+            // on its next step, retaining the original bytes until then.
+            write_order(w, DISPATCH_ORDER_TAG, slots)?;
+        } else {
+            let mut children = std::collections::BTreeSet::new();
+            let active: Vec<_> = slots
+                .filter(|&key| allocated_children(system, key, &mut children))
+                .collect();
+            let tag = manifold_tag(system, &active);
+            write_order(w, DISPATCH_ORDER_TAG, active.into_iter())?;
+            write_manifold_order(w, system, tag, children)?;
+        }
+    }
+    Some(())
+}
+
+fn read_mesh_order(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Option<()> {
+    let count = r.count(2 * 4)?;
+    if count == 0 || !system.sweep.mesh_order.is_empty() {
+        return None;
+    }
+    let mut fixed = 0_u64;
+    let mut moving = 0_u64;
+    let supported = MeshTree::supports(&system.bodies);
+    let max_faces = match tag {
+        LARGE_MESH_ORDER_TAG => CollisionMesh::MAX_ELEMENTS,
+        COMPOUND_MESH_ORDER_TAG => 2,
+        _ => 1,
+    };
+    for body in system.bodies.iter().filter(|b| {
+        (supported || b.mesh.is_some()) && (1..=max_faces).contains(&MeshTree::order_faces(b))
+    }) {
+        if body.fixed {
+            fixed += 1;
+        } else {
+            moving += 1;
+        }
+    }
+    // Body counts are u32 on the wire. Widen before multiplying on Wasm.
+    let mut limit = fixed * moving;
+    if tag != MESH_ORDER_TAG {
+        limit += moving * moving.saturating_sub(1) / 2;
+    }
+    if count as u64 > limit {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let pairs = &mut system.sweep.mesh_order;
+    pairs.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let pair = (r.usize()?, r.usize()?);
+        if !valid_mesh_pair(&system.bodies, pair, supported) || !seen.insert(pair) {
+            return None;
+        }
+        pairs.push(pair);
+    }
+    (order_tag(&system.bodies, pairs.iter().copied()) == tag).then_some(())
+}
+
+fn read_dispatch_order(
+    r: &mut Reader<'_>,
+    system: &mut System,
+    pending: &mut std::collections::BTreeSet<(usize, usize)>,
+) -> Option<()> {
+    let count = r.count(2 * 4)?;
+    let fixed = system.bodies.iter().filter(|b| b.fixed).count() as u64;
+    let limit = (fixed * fixed.saturating_sub(1) / 2).min(MeshTree::MAX_FIXED_SLOTS as u64);
+    if count == 0
+        || count > system.sweep.mesh_order.len().checked_add(limit as usize)?
+        || !system.bodies.iter().any(|b| MeshTree::order_faces(b) > 1)
+    {
+        return None;
+    }
+    let mut available: std::collections::BTreeSet<_> =
+        system.sweep.mesh_order.iter().copied().collect();
+    system.sweep.dispatch_order.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let pair = (r.usize()?, r.usize()?);
+        if !available.remove(&pair) {
+            // Fixed proxies follow MD01. Validate IDs before reading any
+            // child slots, then require membership in the restored tree.
+            let (a, b) = pair;
+            if a >= b
+                || !system.bodies.get(a)?.fixed
+                || !system.bodies.get(b)?.fixed
+                || pending.len() >= limit as usize
+                || !pending.insert(pair)
+            {
+                return None;
+            }
+        }
+        system.sweep.dispatch_order.push(pair);
+    }
+    Some(())
+}
+
+// MD02 interleaves MD01 slots using a single child byte. MD03 widens
+// every ID when any dispatched pair includes a mesh with over two faces.
+// An inactive large proxy alone does not change the manifold record.
+type ManifoldSlot = ((usize, usize), u64);
+
+fn manifold_tag(system: &System, pairs: &[(usize, usize)]) -> [u8; 4] {
+    if order_tag(&system.bodies, pairs.iter().copied()) == LARGE_MESH_ORDER_TAG {
+        WIDE_MANIFOLD_ORDER_TAG
+    } else {
+        MANIFOLD_ORDER_TAG
+    }
+}
+
+// An allocated child can have no contact points. Follow the stored history,
+// using ascending body IDs to interpret CC01 face indices even when MD01
+// has the opposite pair orientation. Mirror the CS01, CC01 and PC01 validity
+// checks so a mesh edit cannot preserve part of an omitted history.
+fn allocated_children(
+    system: &System,
+    pair @ (a, b): (usize, usize),
+    slots: &mut std::collections::BTreeSet<ManifoldSlot>,
+) -> bool {
+    let key = (a.min(b), a.max(b));
+    let primitive = system.bodies[key.0].mesh.is_none() || system.bodies[key.1].mesh.is_none();
+    let m = MeshTree::order_faces(&system.bodies[key.0]);
+    let n = MeshTree::order_faces(&system.bodies[key.1]);
+    if (m, n) == (1, 1) {
+        return slots.insert((pair, 0));
+    }
+    let Some(h) = system.child_pairs.get(&key) else {
+        return false;
+    };
+    if h.primitive != primitive {
+        return false;
+    }
+    let before = slots.len();
+    match (m, n) {
+        (1, _) | (_, 1) => {
+            if h.single
+                .iter()
+                .any(|(id, cache)| *id >= m.max(n) || (primitive && cache.points().len() > 1))
+            {
+                return false;
+            }
+            slots.extend(h.single.iter().map(|&(id, _)| (pair, id as u64)));
+        }
+        (2, 2) => slots.extend(h.order.iter().map(|&id| (pair, u64::from(id)))),
+        _ => {
+            if h.multiple.iter().any(|&((i, j), _)| i >= m || j >= n) {
+                return false;
+            }
+            slots.extend(
+                h.multiple
+                    .iter()
+                    .map(|&((i, j), _)| (pair, ((i as u64) << 32) | j as u64)),
+            );
+        }
+    }
+    slots.len() > before
+}
+
+fn write_manifold_order(
+    w: &mut Writer,
+    system: &System,
+    tag: [u8; 4],
+    mut children: std::collections::BTreeSet<ManifoldSlot>,
+) -> Option<()> {
+    let slots: Vec<_> = system
+        .sweep
+        .manifold_order
+        .iter()
+        .copied()
+        .filter_map(|(pair, id)| Some((current_dispatch_key(system, pair)?, id)))
+        .filter(|slot| children.remove(slot))
+        .collect();
+    // If a mesh edit introduced a new child, no complete ordering exists.
+    // Keep MD01 only and use the normal legacy expansion during replay.
+    if slots.is_empty() || !children.is_empty() {
+        return Some(());
+    }
+    for byte in tag {
+        w.u8(byte)?;
+    }
+    w.usize(slots.len())?;
+    for ((a, b), id) in slots {
+        w.usize(a)?;
+        w.usize(b)?;
+        if tag == WIDE_MANIFOLD_ORDER_TAG {
+            // The mesh size limit keeps both face indices below 2^16.
+            w.i64(i64::try_from(id).ok()?)?;
+        } else {
+            w.u8(u8::try_from(id).ok()?)?;
+        }
+    }
+    Some(())
+}
+
+fn read_manifold_order(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Option<()> {
+    let wide = tag == WIDE_MANIFOLD_ORDER_TAG;
+    let count = r.count(if wide { 16 } else { 9 })?;
+    let pairs = &system.sweep.dispatch_order;
+    if count == 0
+        || count < pairs.len()
+        || !system.sweep.manifold_order.is_empty()
+        || manifold_tag(system, pairs) != tag
+    {
+        return None;
+    }
+    let mut children = std::collections::BTreeSet::new();
+    for &pair in pairs {
+        if !allocated_children(system, pair, &mut children) || children.len() > count {
+            return None;
+        }
+    }
+    if count != children.len() {
+        return None;
+    }
+    let order = &mut system.sweep.manifold_order;
+    order.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let pair = (r.usize()?, r.usize()?);
+        let id = if wide {
+            u64::try_from(r.i64()?).ok()?
+        } else {
+            u64::from(r.u8()?)
+        };
+        if !children.remove(&(pair, id)) {
+            return None;
+        }
+        order.push((pair, id));
+    }
+    Some(())
+}
+
+// Preorder keeps each branch's child order. Only leaf bounds are stored,
+// since restore reconstructs the union at each internal node.
+fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
+    let Some(tree) = system
+        .sweep
+        .mesh_tree
+        .as_ref()
+        .filter(|t| t.compatible(&system.bodies) || t.can_extend(&system.bodies))
+    else {
+        return Some(());
+    };
+    // MT02 adds the positions of fixed/fixed proxies in the global cache.
+    // Recompute positions after body edits that remove either type of pair.
+    let fixed = tree.retained_fixed_slots(&system.bodies, &system.sweep.mesh_order);
+    // MT03 stores only the pre-existing tree. Appended bodies have
+    // not been inserted yet and must be queried in order on the next step.
+    let tag = if tree.leaf_count() < system.bodies.len() {
+        PARTIAL_MESH_TREE_TAG
+    } else if fixed.is_empty() {
+        MESH_TREE_TAG
+    } else {
+        FIXED_MESH_TREE_TAG
+    };
+    let (path, nodes) = tree.snapshot();
+    for byte in tag {
+        w.u8(byte)?;
+    }
+    w.usize(path as usize)?;
+    w.usize(tree.cleanup)?;
+    w.usize(nodes.len())?;
+    for node in nodes {
+        w.bool(node.is_some())?;
+        if let Some((id, bounds)) = node {
+            w.usize(id)?;
+            w.vec3(bounds.min)?;
+            w.vec3(bounds.max)?;
+        }
+    }
+    if tag != MESH_TREE_TAG {
+        w.usize(fixed.len())?;
+        for (index, a, b) in fixed {
+            w.usize(index)?;
+            w.usize(a)?;
+            w.usize(b)?;
+        }
+    }
+    // BM01 holds current filters. A pending change must still be detected
+    // at the next broadphase pass, including changes on unmoved fixed leaves.
+    if !tree.filters.is_empty() && tree.filters.len() != tree.leaf_count() {
+        return None;
+    }
+    let pending = tree
+        .filters
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(id, _)| tree.filter_changed(id, &system.bodies[id]));
+    let count = pending.clone().count();
+    if count != 0 {
+        for byte in MESH_FILTER_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(count)?;
+        for (id, (family, mask)) in pending {
+            write_filter(w, (id, family, mask))?;
+        }
+    }
+    if tree.filter_edits.len() > MeshTree::MAX_FILTER_EDITS {
+        return None;
+    }
+    // Preserve even one setter. A second call after restore must
+    // follow it, including when it undoes the first change.
+    if !tree.filter_edits.is_empty() {
+        for byte in MESH_FILTER_EDITS_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(tree.filter_edits.len())?;
+        for &entry in &tree.filter_edits {
+            if entry.0 >= tree.leaf_count() {
+                return None;
+            }
+            write_filter(w, entry)?;
+        }
+    }
+    // Binding ranks describe the committed tree, before any queued edits
+    // or newly appended bodies are processed. Omission means body ID order.
+    if !tree.binding_ranks.is_empty() {
+        validate_binding_ranks(tree)?;
+        for byte in MESH_BINDING_TAG {
+            w.u8(byte)?;
+        }
+        w.usize(tree.binding_ranks.len())?;
+        for &rank in &tree.binding_ranks {
+            w.usize(rank)?;
+        }
+    }
+    Some(())
+}
+
+fn validate_binding_ranks(tree: &MeshTree) -> Option<()> {
+    let count = tree.leaf_count();
+    if tree.binding_ranks.len() != count || tree.binding_ranks.iter().copied().eq(0..count) {
+        return None;
+    }
+    let mut seen = vec![false; count];
+    for &rank in &tree.binding_ranks {
+        if std::mem::replace(seen.get_mut(rank)?, true) {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn read_mesh_bindings(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let tree = system.sweep.mesh_tree.as_mut()?;
+    let count = r.count(4)?;
+    if count != tree.leaf_count() {
+        return None;
+    }
+    tree.binding_ranks.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        tree.binding_ranks.push(r.usize()?);
+    }
+    validate_binding_ranks(tree)
+}
+
+fn write_filter(w: &mut Writer, (id, family, mask): (usize, u8, u16)) -> Option<()> {
+    if family >= 16 {
+        return None;
+    }
+    w.usize(id)?;
+    w.u8(family)?;
+    for byte in mask.to_le_bytes() {
+        w.u8(byte)?;
+    }
+    Some(())
+}
+
+fn read_mesh_filter_edits(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let tree = system.sweep.mesh_tree.as_mut()?;
+    let count = r.count(4 + 1 + 2)?;
+    if !(1..=MeshTree::MAX_FILTER_EDITS).contains(&count) {
+        return None;
+    }
+    tree.filter_edits.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let id = r.usize()?;
+        let family = r.u8()?;
+        let mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
+        if id >= tree.leaf_count() || family >= 16 {
+            return None;
+        }
+        tree.filter_edits.push((id, family, mask));
+    }
+    Some(())
+}
+
+fn read_mesh_filters(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
+    let filters = &mut system.sweep.mesh_tree.as_mut()?.filters;
+    let count = r.count(4 + 1 + 2)?;
+    if count == 0 || count > filters.len() {
+        return None;
+    }
+    let mut previous = None;
+    for _ in 0..count {
+        let id = r.usize()?;
+        let family = r.u8()?;
+        let mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
+        let filter = filters.get_mut(id)?;
+        if previous.is_some_and(|last| last >= id) || family >= 16 || *filter == (family, mask) {
+            return None;
+        }
+        *filter = (family, mask);
+        previous = Some(id);
+    }
+    MeshTree::supports_filters(&system.bodies[..filters.len()], filters).then_some(())
+}
+
+fn read_fixed_slots(
+    r: &mut Reader<'_>,
+    system: &System,
+    tree: &mut MeshTree,
+    partial: bool,
+) -> Option<()> {
+    let count = r.count(3 * 4)?;
+    let bodies = system.bodies.get(..tree.leaf_count())?;
+    let fixed = bodies.iter().filter(|b| b.fixed).count() as u64;
+    if (!partial && count == 0)
+        || count > MeshTree::MAX_FIXED_SLOTS
+        || count as u64 > fixed * fixed.saturating_sub(1) / 2
+    {
+        return None;
+    }
+    let total = system.sweep.mesh_order.len().checked_add(count)?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut previous = None;
+    tree.fixed_slots.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let index = r.usize()?;
+        let a = r.usize()?;
+        let b = r.usize()?;
+        // Family changes do not immediately evict a cached proxy. Its
+        // position matters until the normal cleanup pass reaches it.
+        if index >= total
+            || previous.is_some_and(|prev| index <= prev)
+            || a >= b
+            || !bodies.get(a)?.fixed
+            || !bodies.get(b)?.fixed
+            || (bodies[a].mesh.is_none()
+                && bodies[b].mesh.is_none()
+                && !MeshTree::direct_pair(&bodies[a], &bodies[b]))
+            || !seen.insert((a, b))
+        {
+            return None;
+        }
+        tree.fixed_slots.push((index, a, b));
+        previous = Some(index);
+    }
+    Some(())
+}
+
+fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Option<()> {
+    if system.sweep.mesh_tree.is_some() {
+        return None;
+    }
+    let path = u32::try_from(r.usize()?).ok()?;
+    let cleanup = r.usize()?;
+    // Each node has one tag byte. More than half are leaves, with one
+    // body index and six f64 coordinates each. A full binary tree has
+    // exactly 2 * leaf_count - 1 nodes, including in a partial checkpoint.
+    let count = r.count(1 + (4 + 6 * 8) / 2)?;
+    let leaves = count / 2 + 1;
+    let partial = tag == PARTIAL_MESH_TREE_TAG;
+    if count.is_multiple_of(2)
+        || leaves < 2
+        || leaves > system.bodies.len()
+        || partial != (leaves < system.bodies.len())
+    {
+        return None;
+    }
+    // The cleanup cursor may predate edits that removed proxy slots, but
+    // it cannot point past the pair capacity of the original tree.
+    let n = leaves as u64;
+    if cleanup as u64 >= n * (n - 1) / 2 {
+        return None;
+    }
+    // Dispatch and manifold records are validated subsets of mesh_order.
+    // Child histories are stored separately and need their own prefix check.
+    if partial
+        && (system
+            .sweep
+            .mesh_order
+            .iter()
+            .any(|&(a, b)| a >= leaves || b >= leaves)
+            || system
+                .child_pairs
+                .keys()
+                .any(|&(a, b)| a >= leaves || b >= leaves))
+    {
+        return None;
+    }
+    let mut nodes = Vec::new();
+    nodes.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        nodes.push(if r.bool()? {
+            Some((
+                r.usize()?,
+                Aabb {
+                    min: r.vec3()?,
+                    max: r.vec3()?,
+                },
+            ))
+        } else {
+            None
+        });
+    }
+    let mut tree = MeshTree::restore(path, nodes)?;
+    tree.cleanup = cleanup;
+    if partial {
+        if !tree.can_extend(&system.bodies) {
+            return None;
+        }
+    } else if !tree.compatible(&system.bodies) {
+        return None;
+    }
+    if tag != MESH_TREE_TAG {
+        read_fixed_slots(r, system, &mut tree, partial)?;
+    }
+    // MT01–03 alone mean all leaf filters are current. Appended bodies
+    // do not have old proxies and cannot be referenced by MF01.
+    tree.filters = system.bodies[..leaves]
+        .iter()
+        .map(|b| (b.family, b.mask))
+        .collect();
+    system.sweep.mesh_tree = Some(tree);
+    Some(())
 }
 
 impl Body {
@@ -503,8 +1481,10 @@ impl System {
     /// Capture the committed system, including pending loads, accumulator slots, winding history
     /// and the last drive reactions. Persistent loads, bushing plastic
     /// offsets, NSC and SMC settings, body materials, collision filters and hydraulic
-    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode,
-    /// rigid terrain, spring force laws, speed limits and gyroscopic torque settings are preserved.
+    /// mounts, wheel mounts, tire curves, collision meshes, mesh contact mode, mesh pair dispatch
+    /// order, mesh tree topology and bounds, child pair order and manifolds, rigid terrain,
+    /// spring force laws, speed limits and gyroscopic torque settings are preserved.
+    /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
     /// Returns None for an invalid state.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut w = Writer::new(TAG);
@@ -698,6 +1678,7 @@ impl System {
             MeshContactMode::Auto => None,
             MeshContactMode::Patch => Some(1),
             MeshContactMode::PerTriangle => Some(2),
+            MeshContactMode::Scalar => Some(3),
         };
         if let Some(code) = mode {
             for byte in MESH_MODE_TAG {
@@ -795,6 +1776,32 @@ impl System {
                 w.quat(body.reference_to_com.rotation)?;
             }
         }
+        // Reconstructing qdot from angular velocity can change the last bits
+        // of slip velocity. Skip cached pairs invalidated by direct body edits.
+        let rotations = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(id, body)| Some((id, body.rotation_state()?)));
+        let count = rotations.clone().count();
+        if count != 0 {
+            for byte in ROTATION_STATE_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, (q, qdot)) in rotations {
+                w.usize(id)?;
+                w.quat(q)?;
+                w.quat(qdot)?;
+            }
+        }
+        write_child_history(&mut w, self)?;
+        write_dispatch_history(&mut w, self, SINGLE_CHILD_TAG)?;
+        write_dispatch_history(&mut w, self, MULTIPLE_CHILD_TAG)?;
+        write_dispatch_history(&mut w, self, PRIMITIVE_CHILD_TAG)?;
+        write_mesh_order(&mut w, self)?;
+        write_mesh_tree(&mut w, self)?;
+        write_direct_history(&mut w, self)?;
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -877,8 +1884,29 @@ impl System {
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
             REFERENCE_TAG,
+            ROTATION_STATE_TAG,
+            CHILD_PAIRS_TAG,
+            CHILD_MANIFOLDS_TAG,
+            SINGLE_CHILD_TAG,
+            MULTIPLE_CHILD_TAG,
+            PRIMITIVE_CHILD_TAG,
+            MESH_ORDER_TAG,
+            MOVING_MESH_ORDER_TAG,
+            COMPOUND_MESH_ORDER_TAG,
+            LARGE_MESH_ORDER_TAG,
+            DISPATCH_ORDER_TAG,
+            MANIFOLD_ORDER_TAG,
+            WIDE_MANIFOLD_ORDER_TAG,
+            MESH_TREE_TAG,
+            FIXED_MESH_TREE_TAG,
+            PARTIAL_MESH_TREE_TAG,
+            MESH_FILTER_TAG,
+            MESH_FILTER_EDITS_TAG,
+            MESH_BINDING_TAG,
+            DIRECT_PAIR_TAG,
         ]
         .into_iter();
+        let mut pending_fixed = std::collections::BTreeSet::new();
         while !r.done() {
             let tag = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
             // Consume through the matching tag. Sections are optional, but
@@ -1035,6 +2063,7 @@ impl System {
                     system.mesh_contact_mode = match r.u8()? {
                         1 => MeshContactMode::Patch,
                         2 => MeshContactMode::PerTriangle,
+                        3 => MeshContactMode::Scalar,
                         _ => return None,
                     };
                 }
@@ -1104,6 +2133,63 @@ impl System {
                         body.validate().ok()
                     })?;
                 }
+                ROTATION_STATE_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 8 * 8, |r, body| {
+                        body.rotation_state = Some((r.quat()?, r.quat()?));
+                        body.rotation_state()?;
+                        Some(())
+                    })?;
+                }
+                CHILD_PAIRS_TAG => {
+                    // Two u32 body IDs, a u32 length and at least one child ID.
+                    let count = r.count(4 + 4 + 4 + 1)?;
+                    if count == 0 {
+                        return None;
+                    }
+                    let mut previous = None;
+                    for _ in 0..count {
+                        let key = (r.usize()?, r.usize()?);
+                        let order = r.bytes()?;
+                        if key.0 >= key.1
+                            || previous.is_some_and(|p| key <= p)
+                            || !two_face_meshes(&system.bodies, key)
+                            || !(1..=4).contains(&order.len())
+                            || order
+                                .iter()
+                                .enumerate()
+                                .any(|(i, &id)| id > 3 || order[..i].contains(&id))
+                        {
+                            return None;
+                        }
+                        system.child_pairs.insert(
+                            key,
+                            ChildHistory {
+                                order: order.to_vec(),
+                                ..ChildHistory::default()
+                            },
+                        );
+                        previous = Some(key);
+                    }
+                }
+                CHILD_MANIFOLDS_TAG => read_child_manifolds(&mut r, &mut system)?,
+                SINGLE_CHILD_TAG | MULTIPLE_CHILD_TAG | PRIMITIVE_CHILD_TAG => {
+                    read_dispatch_history(&mut r, &mut system, tag)?
+                }
+                MESH_ORDER_TAG
+                | MOVING_MESH_ORDER_TAG
+                | COMPOUND_MESH_ORDER_TAG
+                | LARGE_MESH_ORDER_TAG => read_mesh_order(&mut r, &mut system, tag)?,
+                DISPATCH_ORDER_TAG => read_dispatch_order(&mut r, &mut system, &mut pending_fixed)?,
+                MANIFOLD_ORDER_TAG | WIDE_MANIFOLD_ORDER_TAG => {
+                    read_manifold_order(&mut r, &mut system, tag)?
+                }
+                MESH_TREE_TAG | FIXED_MESH_TREE_TAG | PARTIAL_MESH_TREE_TAG => {
+                    read_mesh_tree(&mut r, &mut system, tag)?
+                }
+                MESH_FILTER_TAG => read_mesh_filters(&mut r, &mut system)?,
+                MESH_FILTER_EDITS_TAG => read_mesh_filter_edits(&mut r, &mut system)?,
+                MESH_BINDING_TAG => read_mesh_bindings(&mut r, &mut system)?,
+                DIRECT_PAIR_TAG => read_direct_history(&mut r, &mut system)?,
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -1116,7 +2202,12 @@ impl System {
                 _ => return None,
             }
         }
-        r.done().then_some(system)
+        if !pending_fixed.is_empty() {
+            for &(_, a, b) in &system.sweep.mesh_tree.as_ref()?.fixed_slots {
+                pending_fixed.remove(&(a, b));
+            }
+        }
+        (r.done() && pending_fixed.is_empty()).then_some(system)
     }
 }
 
@@ -1555,6 +2646,71 @@ mod tests {
     }
 
     #[test]
+    fn quaternion_derivatives_replay_exactly_and_stale_entries_are_omitted() {
+        use crate::math::Quat;
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        world.bodies[1].reference_to_com = Frame::new(Vec3::Y, Quat::IDENTITY);
+        let before = world.checkpoint().unwrap();
+        // Keep a one-ulp difference between the raw quaternion and the
+        // public orientation. World spin is 2 * vector(qdot * conjugate(q)).
+        let q = Quat::new(0., 1. + f64::EPSILON, 0., 0.);
+        let qdot = Quat::new(0., 0., 1., 0.);
+        for id in [0, 2] {
+            let body = &mut world.bodies[id];
+            body.orientation = q.normalized();
+            body.angular_velocity = (2. * q.x) * Vec3::Z;
+            body.rotation_state = Some((q, qdot));
+        }
+        let bytes = world.checkpoint().unwrap();
+        assert_eq!(bytes.len(), before.len() + 8 + 2 * (4 + 8 * 8));
+        let mut copy = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(copy.checkpoint().unwrap(), bytes);
+        assert_eq!(copy.bodies[0].rotation_state(), Some((q, qdot)));
+        assert_eq!(copy.bodies[1].rotation_state(), None);
+        assert_eq!(copy.bodies[2].rotation_state(), Some((q, qdot)));
+
+        copy.bodies[0].orientation = Quat::IDENTITY;
+        copy.bodies[2].angular_velocity = Vec3::ZERO;
+        let edited = copy.checkpoint().unwrap();
+        assert_eq!(edited.len(), before.len());
+        copy.bodies[0].rotation_state = None;
+        copy.bodies[2].rotation_state = None;
+        assert_eq!(copy.checkpoint().unwrap(), edited);
+    }
+
+    #[test]
+    fn malformed_or_inconsistent_quaternion_derivatives_are_rejected() {
+        use crate::math::Quat;
+        let zero = Quat::new(0., 0., 0., 0.);
+        let x = Quat::new(0., 1., 0., 0.);
+        for (ids, q, qdot) in [
+            (&[][..], Quat::IDENTITY, zero),
+            (&[0], zero, zero),
+            (&[0], Quat::new(2., 0., 0., 0.), zero),
+            (&[0], x, zero),                        // different orientation
+            (&[0], Quat::IDENTITY, x),              // different angular velocity
+            (&[0], Quat::IDENTITY, Quat::IDENTITY), // non-tangent derivative
+            (&[2], Quat::IDENTITY, zero),
+            (&[1, 1], Quat::IDENTITY, zero),
+            (&[1, 0], Quat::IDENTITY, zero),
+        ] {
+            let mut w = legacy_bodies(2);
+            for byte in ROTATION_STATE_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                w.quat(q).unwrap();
+                w.quat(qdot).unwrap();
+            }
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    #[test]
     fn sparse_accelerations_preserve_legacy_layout() {
         let legacy = legacy_bodies(4).finish();
         let mut world = System::from_checkpoint(&legacy).unwrap();
@@ -1768,6 +2924,7 @@ mod tests {
             for (mode, code) in [
                 (MeshContactMode::Patch, 1),
                 (MeshContactMode::PerTriangle, 2),
+                (MeshContactMode::Scalar, 3),
             ] {
                 system.mesh_contact_mode = mode;
                 let bytes = system.checkpoint().unwrap();
@@ -1788,7 +2945,7 @@ mod tests {
         for tail in [
             &b"MC01"[..],
             b"MC01\x00",
-            b"MC01\x03",
+            b"MC01\x04",
             b"MC01\x01MC01\x02",
             b"MC01\x02HZ01\x01\0\0\0\0",
         ] {
@@ -1797,6 +2954,2123 @@ mod tests {
                 w.u8(byte).unwrap();
             }
             assert!(System::from_checkpoint(&w.finish()).is_none());
+        }
+    }
+
+    fn child_pair_scene() -> System {
+        let mut world = System {
+            mesh_contact_mode: MeshContactMode::Scalar,
+            ..System::default()
+        };
+        let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+        let mesh = TriangleMesh::new(
+            vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y],
+            vec![[0, 1, 2], [1, 3, 2]],
+        )
+        .unwrap();
+        plate.mesh = Some(CollisionMesh::new(mesh).unwrap());
+        plate.mesh_sweep_radius = 0.01;
+        for _ in 0..3 {
+            world.add_body(plate.clone());
+        }
+        let single =
+            TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap();
+        plate.mesh = Some(CollisionMesh::new(single).unwrap());
+        world.add_body(plate);
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        world
+    }
+
+    #[test]
+    fn child_pairs_retain_slot_order_and_skip_replaced_meshes() {
+        let mut world = child_pair_scene();
+        let legacy = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&legacy)
+            .unwrap()
+            .child_pairs
+            .is_empty());
+        world.child_pairs.entry((1, 2)).or_default().order = vec![2];
+        world.child_pairs.entry((0, 2)).or_default().order = vec![3, 0, 2, 1];
+        world.child_pairs.entry((0, 1)).or_default().order = vec![1, 0];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved.len(), legacy.len() + 8 + 3 * 12 + 7);
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        replay.child_pairs.clear();
+        assert_eq!(replay.checkpoint().unwrap(), legacy);
+
+        // A partial set of populated slots must follow child IDs, not the
+        // dispatch order. Retain the previous depth even when poses changed.
+        let point = |x: f64| CachedContact {
+            point: ManifoldPoint {
+                local_a: x * Vec3::X,
+                local_b: x * Vec3::Y,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -x / 8.,
+        };
+        let full = [point(3.), point(1.), point(-2.), point(0.)];
+        let pair = world.child_pairs.get_mut(&(0, 2)).unwrap();
+        pair.manifolds[3] = ContactManifold::from_points(&full).unwrap();
+        pair.manifolds[0] = ContactManifold::from_points(&full[1..2]).unwrap();
+        let cached = world.checkpoint().unwrap();
+        assert_eq!(cached[..saved.len() - 4], saved[..saved.len() - 4]);
+        assert_eq!(cached.len(), saved.len() + 8 + 2 * 13 + 5 * 80);
+        let replay = System::from_checkpoint(&cached).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), cached);
+
+        // Change one collider to a single face, then remove another.
+        let single = world.body(3).unwrap().mesh.clone();
+        world.body_mut(0).unwrap().mesh = single;
+        let partial = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        assert_eq!(partial.child_pairs.len(), 1);
+        assert_eq!(partial.child_pairs[&(1, 2)].order, [2]);
+        let body = world.body_mut(1).unwrap();
+        body.mesh = None;
+        body.mesh_sweep_radius = 0.;
+        let stale = world.checkpoint().unwrap();
+        world.child_pairs.clear();
+        assert_eq!(world.checkpoint().unwrap(), stale);
+    }
+
+    // Recompute the checksum so each case exercises the trailer reader.
+    fn append_to_checkpoint(base: &[u8]) -> Writer {
+        let mut r = Reader::new(base, TAG).unwrap();
+        let mut w = Writer::new(TAG);
+        while !r.done() {
+            w.u8(r.u8().unwrap()).unwrap();
+        }
+        w
+    }
+
+    #[test]
+    fn invalid_child_pair_trailers_are_rejected() {
+        let base = child_pair_scene().checkpoint().unwrap();
+        let record = |pairs: &[(usize, usize, &[u8])]| {
+            let mut w = append_to_checkpoint(&base);
+            for byte in CHILD_PAIRS_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(pairs.len()).unwrap();
+            for &(a, b, order) in pairs {
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+                w.bytes(order).unwrap();
+            }
+            w.finish()
+        };
+        assert!(System::from_checkpoint(&record(&[(0, 1, &[3, 0])])).is_some());
+        for bytes in [
+            record(&[]),
+            record(&[(0, 1, &[])]),
+            record(&[(0, 1, &[4])]),
+            record(&[(0, 1, &[3, 0, 3])]),
+            record(&[(0, 1, &[0, 1, 2, 3, 0])]),
+            record(&[(1, 1, &[0])]),
+            record(&[(2, 0, &[0])]),
+            record(&[(0, 3, &[0])]),
+            record(&[(0, 4, &[0])]),
+            record(&[(0, 5, &[0])]),
+            record(&[(0, 1, &[0]), (0, 1, &[1])]),
+            record(&[(1, 2, &[0]), (0, 2, &[1])]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn child_manifolds_require_ordered_active_ids_and_canonical_scalar_points() {
+        let mut world = child_pair_scene();
+        let no_pairs = world.checkpoint().unwrap();
+        world.child_pairs.entry((0, 1)).or_default().order = vec![2, 0];
+        let base = world.checkpoint().unwrap();
+        let point = [0., 0., 0., 0.5, 0., 0., 0., 0., 1., -0.25];
+        let record = |prefix: &[u8], entries: &[(usize, usize, u8)], points: &[[f64; 10]]| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in CHILD_MANIFOLDS_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(entries.len()).unwrap();
+            for &(a, b, id) in entries {
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+                w.u8(id).unwrap();
+                w.usize(points.len()).unwrap();
+                for &value in points.iter().flatten() {
+                    for byte in value.to_le_bytes() {
+                        w.u8(byte).unwrap();
+                    }
+                }
+            }
+            w.finish()
+        };
+        let key = (0, 1, 0);
+        let valid = record(&base, &[key], &[point]);
+        let restored = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), valid);
+        for bytes in [
+            record(&base, &[], &[point]),
+            record(&no_pairs, &[key], &[point]),
+            record(&base, &[(0, 2, 0)], &[point]),
+            record(&base, &[(0, 1, 1)], &[point]),
+            record(&base, &[(0, 1, 4)], &[point]),
+            record(&base, &[key, key], &[point]),
+            record(&base, &[(0, 1, 2), key], &[point]),
+            record(&base, &[key], &[]),
+            record(&base, &[key], &[point; 5]),
+            record(&valid, &[key], &[point]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+        for (i, value) in [
+            (0, f64::NAN),
+            (3, f64::MAX),
+            (8, 0.),
+            (9, f64::INFINITY),
+            (9, 0.1),
+        ] {
+            let mut bad = point;
+            bad[i] = value;
+            assert!(System::from_checkpoint(&record(&base, &[key], &[bad])).is_none());
+        }
+    }
+
+    fn fan_mesh(count: usize) -> CollisionMesh {
+        let mut vertices = vec![Vec3::Y];
+        vertices.extend((0..=count).map(|i| i as f64 * Vec3::X));
+        let faces = (1..=count).map(|i| [0, i, i + 1]).collect();
+        CollisionMesh::new(TriangleMesh::new(vertices, faces).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn single_child_history_preserves_dispatch_order_and_skips_stale_meshes() {
+        let mut world = child_pair_scene();
+        // Body 3 is a single face. Add a compound after it, with IDs wider
+        // than the one-byte indices in the two-by-two trailer.
+        let mut compound = world.body(0).unwrap().clone();
+        compound.mesh = Some(fan_mesh(257));
+        let id = world.add_body(compound);
+        let cache = ContactManifold::from_points(&[CachedContact {
+            point: ManifoldPoint {
+                local_a: Vec3::X,
+                local_b: Vec3::Y,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -0.125,
+        }])
+        .unwrap();
+        let pair = world.child_pairs.entry((0, 1)).or_default();
+        pair.order = vec![2];
+        pair.manifolds[2] = cache.clone();
+        let old = world.checkpoint().unwrap();
+
+        world.child_pairs.entry((0, 3)).or_default().single = vec![(1, ContactManifold::default())];
+        world.child_pairs.entry((3, id)).or_default().single =
+            vec![(256, cache), (0, ContactManifold::default())];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(saved.len(), old.len() + 8 + 2 * 12 + 3 * 8 + 80);
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        // Shrinking the compound invalidates the pair containing face 256.
+        let smaller = world.body(0).unwrap().mesh.clone();
+        world.body_mut(id).unwrap().mesh = smaller.clone();
+        let saved = world.checkpoint().unwrap();
+        world.child_pairs.remove(&(3, id));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+        // A former single-triangle pair cannot become a CP01 entry.
+        world.body_mut(3).unwrap().mesh = smaller;
+        let saved = world.checkpoint().unwrap();
+        world.child_pairs.remove(&(0, 3));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+    }
+
+    fn single_record(
+        tag: [u8; 4],
+        prefix: &[u8],
+        entries: &[(usize, usize, &[usize])],
+        n: usize,
+        depth: f64,
+    ) -> Vec<u8> {
+        let mut w = append_to_checkpoint(prefix);
+        for byte in tag {
+            w.u8(byte).unwrap();
+        }
+        w.usize(entries.len()).unwrap();
+        for &(a, b, ids) in entries {
+            w.usize(a).unwrap();
+            w.usize(b).unwrap();
+            w.usize(ids.len()).unwrap();
+            for &id in ids {
+                w.usize(id).unwrap();
+                w.usize(n).unwrap();
+                for _ in 0..n {
+                    w.vec3(Vec3::X).unwrap();
+                    w.vec3(Vec3::Y).unwrap();
+                    w.vec3(Vec3::Z).unwrap();
+                    w.f64(depth).unwrap();
+                }
+            }
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn primitive_children_keep_order_and_skip_invalidated_slots() {
+        let mut world = child_pair_scene();
+        let box_id = world.add_body(Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 1., 1.)).unwrap());
+        let cylinder = world.add_body(Body::cylinder(1., Vec3::ZERO, 0.2, 0.5).unwrap());
+        let mut compound = world.body(0).unwrap().clone();
+        compound.mesh = Some(fan_mesh(257));
+        let mesh = world.add_body(compound);
+        // Both older sections must retain their original byte layout.
+        world.child_pairs.entry((0, 3)).or_default().single = vec![(0, Default::default())];
+        world.child_pairs.entry((1, mesh)).or_default().multiple =
+            vec![((0, 1), Default::default())];
+        let old = world.checkpoint().unwrap();
+        let point = CachedContact {
+            point: ManifoldPoint {
+                local_a: Vec3::X,
+                local_b: Vec3::Y,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -0.125,
+        };
+        let cache = ContactManifold::from_points(&[point]).unwrap();
+        let first = world.child_pairs.entry((0, box_id)).or_default();
+        first.primitive = true;
+        first.single = vec![(1, cache.clone()), (0, Default::default())];
+        let second = world.child_pairs.entry((cylinder, mesh)).or_default();
+        second.primitive = true;
+        second.single = vec![(256, cache)];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(&saved[old.len() - 4..old.len()], b"PC01");
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        // CS01 and PC01 share the single-slot layout. Replacing a
+        // primitive with a one-face mesh must not reinterpret the history.
+        let mut swapped = replay;
+        swapped.bodies.swap(3, box_id);
+        let bytes = swapped.checkpoint().unwrap();
+        swapped.child_pairs.remove(&(0, 3));
+        swapped.child_pairs.remove(&(0, box_id));
+        assert_eq!(swapped.checkpoint().unwrap(), bytes);
+        // Direct shape changes make the affected history stale.
+        world.bodies[mesh].mesh = Some(fan_mesh(4));
+        world.bodies[box_id] = Body::new(1., Vec3::ZERO).unwrap();
+        let saved = world.checkpoint().unwrap();
+        world.child_pairs.remove(&(0, box_id));
+        world.child_pairs.remove(&(cylinder, mesh));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+    }
+
+    #[test]
+    fn primitive_child_trailer_requires_compound_and_one_point_at_most() {
+        let mut world = child_pair_scene();
+        let probe = world.add_body(Body::cylinder(1., Vec3::ZERO, 0.2, 0.5).unwrap());
+        let capsule = world.add_body(Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap());
+        let empty = world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        world.bodies[4].radius = 0.1;
+        let base = world.checkpoint().unwrap();
+        let record = |entries: &[(usize, usize, &[usize])], n: usize| {
+            single_record(PRIMITIVE_CHILD_TAG, &base, entries, n, -0.125)
+        };
+        let key: (usize, usize, &[usize]) = (0, probe, &[1, 0]);
+        let valid = record(&[(0, 4, &[1]), key, (0, capsule, &[0])], 1);
+        let replay = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), valid);
+        for bytes in [
+            record(&[], 0),
+            record(&[key], 2),
+            record(&[key, key], 0),
+            record(&[(0, probe, &[2])], 0),
+            record(&[(0, probe, &[1, 1])], 1),
+            record(&[(0, 3, &[1])], 0),
+            record(&[(0, empty, &[1])], 0),
+            record(&[(0, 4, &[1])], 2),
+            record(&[(0, capsule, &[0])], 2),
+            record(&[(3, probe, &[0])], 0),
+            record(&[(probe, 0, &[0])], 0),
+            single_record(SINGLE_CHILD_TAG, &base, &[key], 1, 0.),
+            single_record(PRIMITIVE_CHILD_TAG, &valid, &[key], 1, 0.),
+            single_record(PRIMITIVE_CHILD_TAG, &base, &[key], 1, 0.1),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn single_child_trailer_requires_sorted_pairs_unique_faces_and_valid_points() {
+        let mut world = child_pair_scene();
+        let single = world.body(3).unwrap().clone();
+        world.add_body(single);
+        let base = world.checkpoint().unwrap();
+        let record = |prefix: &[u8], entries: &[(usize, usize, &[usize])], n: usize, depth: f64| {
+            single_record(SINGLE_CHILD_TAG, prefix, entries, n, depth)
+        };
+        let key: (usize, usize, &[usize]) = (0, 3, &[1, 0]);
+        let valid = record(&base, &[key], 0, 0.);
+        let replay = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), valid);
+        for bytes in [
+            record(&base, &[], 0, 0.),
+            record(&base, &[(0, 3, &[])], 0, 0.),
+            record(&base, &[(0, 3, &[2])], 0, 0.),
+            record(&base, &[(0, 3, &[1, 1])], 0, 0.),
+            record(&base, &[(0, 1, &[0])], 0, 0.),
+            record(&base, &[(3, 5, &[0])], 0, 0.),
+            record(&base, &[(3, 0, &[0])], 0, 0.),
+            record(&base, &[(3, 4, &[0])], 0, 0.),
+            record(&base, &[(3, 6, &[0])], 0, 0.),
+            record(&base, &[key, key], 0, 0.),
+            record(&base, &[(1, 3, &[0]), key], 0, 0.),
+            record(&base, &[key], 5, 0.),
+            record(&base, &[key], 1, 0.1),
+            record(&valid, &[key], 0, 0.),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn multiple_child_history_preserves_order_and_drops_stale_pairs() {
+        let mut world = child_pair_scene();
+        let plate = world.body(0).unwrap().clone();
+        let mut compound = plate.clone();
+        compound.mesh = Some(fan_mesh(257));
+        let a = world.add_body(compound);
+        let b = world.add_body(plate);
+        let empty = ContactManifold::default();
+        let cache = ContactManifold::from_points(&[CachedContact {
+            point: ManifoldPoint {
+                local_a: Vec3::Y,
+                local_b: Vec3::X,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -0.125,
+        }])
+        .unwrap();
+        world.child_pairs.entry((0, 3)).or_default().single = vec![(1, cache.clone())];
+        let old = world.checkpoint().unwrap();
+        world.child_pairs.entry((0, a)).or_default().multiple = vec![
+            ((1, 256), cache),
+            ((1, 0), empty.clone()),
+            ((0, 0), empty.clone()),
+        ];
+        world.child_pairs.entry((a, b)).or_default().multiple = vec![((2, 1), empty)];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(saved.len(), old.len() + 8 + 2 * 12 + 4 * 12 + 80);
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.child_pairs, world.child_pairs);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        // Face 256 no longer exists, but (2, 1) remains in range.
+        world.body_mut(a).unwrap().mesh = Some(fan_mesh(3));
+        let saved = world.checkpoint().unwrap();
+        world.child_pairs.remove(&(0, a));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+        world.body_mut(a).unwrap().mesh = Some(fan_mesh(2));
+        let saved = world.checkpoint().unwrap();
+        world.child_pairs.remove(&(a, b));
+        assert_eq!(world.checkpoint().unwrap(), saved);
+    }
+
+    #[test]
+    fn multiple_child_trailer_checks_both_indices_and_slot_limit() {
+        let mut world = child_pair_scene();
+        let mut fan = world.body(0).unwrap().clone();
+        fan.mesh = Some(fan_mesh(257));
+        let a = world.add_body(fan.clone());
+        let b = world.add_body(fan);
+        let base = world.checkpoint().unwrap();
+        let record = |pairs: &[(usize, usize)], slots: &[(usize, usize)], distance: Option<f64>| {
+            let mut w = append_to_checkpoint(&base);
+            for byte in MULTIPLE_CHILD_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(pairs.len()).unwrap();
+            for &(i, j) in pairs {
+                w.usize(i).unwrap();
+                w.usize(j).unwrap();
+                w.usize(slots.len()).unwrap();
+                for &(m, n) in slots {
+                    w.usize(m).unwrap();
+                    w.usize(n).unwrap();
+                    w.usize(usize::from(distance.is_some())).unwrap();
+                    if let Some(depth) = distance {
+                        w.vec3(Vec3::X).unwrap();
+                        w.vec3(Vec3::Y).unwrap();
+                        w.vec3(Vec3::Z).unwrap();
+                        w.f64(depth).unwrap();
+                    }
+                }
+            }
+            w.finish()
+        };
+        let key = (0, a);
+        let valid = record(&[key], &[(1, 256), (0, 1)], Some(-0.5));
+        let replay = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), valid);
+        for bytes in [
+            record(&[], &[(0, 0)], None),
+            record(&[key], &[], None),
+            record(&[key], &[(2, 0)], None),
+            record(&[key], &[(0, 257)], None),
+            record(&[key], &[(1, 1), (1, 1)], None),
+            record(&[(0, 1)], &[(0, 0)], None),
+            record(&[(3, a)], &[(0, 0)], None),
+            record(&[(4, a)], &[(0, 0)], None),
+            record(&[(a, 0)], &[(0, 0)], None),
+            record(&[key, key], &[(0, 0)], None),
+            record(&[(1, a), key], &[(0, 0)], None),
+            record(&[key], &[(0, 0)], Some(0.1)),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+        // All face pairs are unique and in range, but their count is too high.
+        let slots: Vec<_> = (0..=CollisionMesh::MAX_ELEMENTS)
+            .map(|i| (i / 257, i % 257))
+            .collect();
+        let oversized = record(&[(a, b)], &slots, None);
+        assert!(System::from_checkpoint(&oversized).is_none());
+    }
+
+    fn mesh_tree_scene() -> System {
+        let mut world = System {
+            mesh_contact_mode: MeshContactMode::Scalar,
+            joint_solver: Solver::BarzilaiBorweinContact,
+            ..System::default()
+        };
+        assert!(world.set_nsc(Some(Nsc::default())));
+        let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+        plate.mesh = Some(fan_mesh(1));
+        plate.mesh_sweep_radius = 0.01;
+        for fixed in [true, false, true] {
+            plate.fixed = fixed;
+            world.add_body(plate.clone());
+        }
+        world
+    }
+
+    fn mesh_order_scene() -> System {
+        let mut world = mesh_tree_scene();
+        let mut plate = world.body(1).unwrap().clone();
+        world.add_body(plate.clone());
+        plate.fixed = true;
+        plate.mesh = Some(fan_mesh(2));
+        world.add_body(plate);
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        world
+    }
+
+    #[test]
+    fn mesh_order_keeps_dispatch_sequence_and_skips_invalidated_pairs() {
+        let mut world = mesh_order_scene();
+        let old = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&old)
+            .unwrap()
+            .sweep
+            .mesh_order
+            .is_empty());
+        world.sweep.mesh_order = vec![(3, 2), (1, 0), (1, 2), (3, 0)];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(saved.len(), old.len() + 8 + 4 * 8);
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        world.body_mut(0).unwrap().mesh = None;
+        world.body_mut(0).unwrap().mesh_sweep_radius = 0.;
+        world.sweep.mesh_order.push((usize::MAX, 2));
+        let partial = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        assert_eq!(partial.sweep.mesh_order, [(3, 2), (1, 2)]);
+        world.body_mut(2).unwrap().mesh = None;
+        world.body_mut(2).unwrap().mesh_sweep_radius = 0.;
+        let stale = world.checkpoint().unwrap();
+        world.sweep.mesh_order.clear();
+        assert_eq!(world.checkpoint().unwrap(), stale);
+    }
+
+    #[test]
+    fn mesh_order_switches_tags_without_regrouping_pairs() {
+        let mut world = mesh_tree_scene();
+        let at = world.checkpoint().unwrap().len() - 4;
+        world.sweep.mesh_order = vec![(1, 2), (1, 0)];
+        let original = world.checkpoint().unwrap();
+        assert_eq!(&original[at..at + 4], b"MP01");
+
+        world.body_mut(0).unwrap().fixed = false;
+        world.sweep.mesh_order.push((0, 2));
+        let mixed = world.checkpoint().unwrap();
+        assert_eq!(&mixed[at..at + 4], b"MP02");
+        let mut replay = System::from_checkpoint(&mixed).unwrap();
+        assert_eq!(replay.sweep.mesh_order, [(1, 2), (1, 0), (0, 2)]);
+        assert_eq!(replay.checkpoint().unwrap(), mixed);
+
+        // A now-fixed first endpoint invalidates (0, 2). The remaining
+        // two entries return to the previous moving/fixed layout exactly.
+        replay.body_mut(0).unwrap().fixed = true;
+        assert_eq!(replay.checkpoint().unwrap(), original);
+    }
+
+    #[test]
+    fn compound_pairs_keep_separate_dispatch_order_and_drop_stale_slots() {
+        let mut world = mesh_tree_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(2));
+        world.body_mut(0).unwrap().fixed = false;
+        world.sweep.mesh_order = vec![(1, 0), (0, 2), (1, 2)];
+        world.sweep.dispatch_order = vec![(1, 2), (1, 0)];
+        let saved = world.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(restored.sweep.dispatch_order, world.sweep.dispatch_order);
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+
+        restored.sweep.dispatch_order.push((0, usize::MAX));
+        restored.sweep.mesh_order.remove(0);
+        restored.body_mut(2).unwrap().mesh = Some(fan_mesh(2));
+        let partial = System::from_checkpoint(&restored.checkpoint().unwrap()).unwrap();
+        assert_eq!(partial.sweep.mesh_order, [(0, 2), (1, 2)]);
+        assert_eq!(partial.sweep.dispatch_order, [(1, 2)]);
+
+        restored.body_mut(0).unwrap().mesh = Some(fan_mesh(1));
+        restored.body_mut(2).unwrap().mesh = Some(fan_mesh(1));
+        let stale = restored.checkpoint().unwrap();
+        restored.sweep.dispatch_order.clear();
+        assert_eq!(restored.checkpoint().unwrap(), stale);
+    }
+
+    #[test]
+    fn mesh_order_rejects_empty_duplicate_or_invalid_pairs() {
+        let base = mesh_order_scene().checkpoint().unwrap();
+        let section = |prefix: &[u8], tag: [u8; 4], pairs: &[(usize, usize)]| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in tag {
+                w.u8(byte).unwrap();
+            }
+            w.usize(pairs.len()).unwrap();
+            for &(moving, fixed) in pairs {
+                w.usize(moving).unwrap();
+                w.usize(fixed).unwrap();
+            }
+            w.finish()
+        };
+        let record =
+            |prefix: &[u8], pairs: &[(usize, usize)]| section(prefix, MESH_ORDER_TAG, pairs);
+        let extended =
+            |prefix: &[u8], pairs: &[(usize, usize)]| section(prefix, MOVING_MESH_ORDER_TAG, pairs);
+        let compound = |prefix: &[u8], pairs: &[(usize, usize)]| {
+            section(prefix, COMPOUND_MESH_ORDER_TAG, pairs)
+        };
+        let dispatch =
+            |prefix: &[u8], pairs: &[(usize, usize)]| section(prefix, DISPATCH_ORDER_TAG, pairs);
+        let moving = extended(&base, &[(3, 1)]);
+        let valid = record(&base, &[(1, 2)]);
+        let mixed = compound(&base, &[(1, 4), (3, 1), (3, 2)]);
+        let slots = dispatch(&mixed, &[(3, 2), (1, 4)]);
+        for bytes in [
+            mixed.clone(),
+            slots.clone(),
+            dispatch(&valid, &[(1, 2)]),
+            dispatch(&moving, &[(3, 1)]),
+        ] {
+            assert_eq!(
+                System::from_checkpoint(&bytes)
+                    .unwrap()
+                    .checkpoint()
+                    .unwrap(),
+                bytes
+            );
+        }
+        let direct_only = record(&mesh_tree_scene().checkpoint().unwrap(), &[(1, 0)]);
+        assert_eq!(
+            System::from_checkpoint(&moving)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            moving
+        );
+        assert_eq!(
+            System::from_checkpoint(&valid)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            valid
+        );
+        for bytes in [
+            record(&base, &[]),
+            record(&base, &[(1, 2), (3, 2), (1, 2)]),
+            record(&base, &[(1, 1)]),
+            record(&base, &[(2, 1)]),
+            record(&base, &[(2, 0)]),
+            record(&base, &[(1, 3)]),
+            record(&base, &[(1, 4)]),
+            record(&base, &[(5, 0)]),
+            record(&base, &[(6, 0)]),
+            record(&base, &[(1, 6)]),
+            record(&valid, &[(3, 0)]),
+            record(&base, &[(3, 1)]),
+            extended(&base, &[]),
+            extended(&base, &[(3, 2)]),
+            extended(&base, &[(1, 3)]),
+            extended(&base, &[(3, 1), (3, 1)]),
+            extended(&base, &[(3, 1), (1, 1)]),
+            extended(&base, &[(3, 1), (0, 1)]),
+            extended(&base, &[(3, 1), (3, 4)]),
+            extended(&base, &[(3, 1), (3, 6)]),
+            extended(&valid, &[(3, 1)]),
+            extended(&moving, &[(3, 1)]),
+            record(&moving, &[(3, 0)]),
+            compound(&base, &[]),
+            compound(&base, &[(1, 2), (3, 1)]),
+            compound(&base, &[(4, 1)]),
+            compound(&base, &[(1, 4), (1, 4)]),
+            compound(&moving, &[(1, 4)]),
+            compound(&valid, &[(1, 4)]),
+            dispatch(&base, &[(1, 4)]),
+            dispatch(&direct_only, &[(1, 0)]),
+            dispatch(&mixed, &[]),
+            dispatch(&mixed, &[(1, 4), (1, 4)]),
+            dispatch(&mixed, &[(1, 2)]),
+            dispatch(&mixed, &[(1, 3)]),
+            dispatch(&mixed, &[(3, 1), (1, 4), (3, 2), (1, 0)]),
+            dispatch(&slots, &[(3, 1)]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn manifold_order_tracks_each_child_and_survives_mesh_edits() {
+        let mut world = mesh_order_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(2));
+        world.body_mut(4).unwrap().fixed = false;
+        world.sweep.mesh_order = vec![(1, 2), (4, 0), (4, 3), (3, 0)];
+        world.sweep.dispatch_order = vec![(4, 0), (3, 0), (1, 2)];
+        world.child_pairs.entry((0, 4)).or_default().order = vec![3, 1];
+        world.child_pairs.entry((0, 3)).or_default().single =
+            vec![(1, Default::default()), (0, Default::default())];
+        let legacy = world.checkpoint().unwrap();
+        let old = System::from_checkpoint(&legacy).unwrap();
+        assert!(old.sweep.manifold_order.is_empty());
+        assert_eq!(old.checkpoint().unwrap(), legacy);
+
+        let slots = [
+            ((4, 0), 1),
+            ((3, 0), 0),
+            ((1, 2), 0),
+            ((4, 0), 3),
+            ((3, 0), 1),
+        ];
+        world.sweep.manifold_order = slots.to_vec();
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved.len(), legacy.len() + 8 + 9 * slots.len());
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.sweep.manifold_order, slots);
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+
+        restored.body_mut(4).unwrap().mesh = Some(fan_mesh(3));
+        restored
+            .sweep
+            .manifold_order
+            .push(((usize::MAX, 0), u64::MAX));
+        let edited = System::from_checkpoint(&restored.checkpoint().unwrap()).unwrap();
+        assert_eq!(edited.sweep.manifold_order, [slots[1], slots[2], slots[4]]);
+        assert_eq!(edited.sweep.dispatch_order, [(3, 0), (1, 2)]);
+
+        let section = |base: &[u8], slots: &[ManifoldSlot]| {
+            let mut w = append_to_checkpoint(base);
+            for byte in MANIFOLD_ORDER_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(slots.len()).unwrap();
+            for &((a, b), id) in slots {
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+                w.u8(u8::try_from(id).unwrap()).unwrap();
+            }
+            w.finish()
+        };
+        assert_eq!(section(&legacy, &slots), saved);
+        for (i, bad) in [
+            (0, slots[3]),
+            (0, ((4, 0), 2)),
+            (0, ((4, 0), 255)),
+            (1, ((3, 0), 2)),
+            (2, ((1, 2), 1)),
+            (2, ((4, 3), 0)),
+            (2, ((2, 1), 0)),
+        ] {
+            let mut malformed = slots;
+            malformed[i] = bad;
+            assert!(System::from_checkpoint(&section(&legacy, &malformed)).is_none());
+        }
+        assert!(System::from_checkpoint(&section(&legacy, &[])).is_none());
+        assert!(System::from_checkpoint(&section(&legacy, &slots[..4])).is_none());
+        assert!(System::from_checkpoint(&section(&saved, &slots)).is_none());
+        world.sweep.manifold_order.clear();
+        world.child_pairs.clear();
+        assert!(System::from_checkpoint(&section(&world.checkpoint().unwrap(), &slots)).is_none());
+        world.sweep.dispatch_order.clear();
+        assert!(System::from_checkpoint(&section(&world.checkpoint().unwrap(), &slots)).is_none());
+    }
+
+    #[test]
+    fn large_mesh_slots_use_both_face_indices_and_prune_stale_histories() {
+        let mut world = mesh_order_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(257));
+        world.body_mut(4).unwrap().fixed = false;
+        world.sweep.mesh_order = vec![(4, 0), (1, 0), (1, 2), (4, 3)];
+        world.sweep.dispatch_order = vec![(4, 0), (1, 2), (1, 0), (4, 3)];
+        world.child_pairs.entry((0, 4)).or_default().multiple =
+            vec![((256, 1), Default::default()), ((0, 1), Default::default())];
+        world.child_pairs.entry((0, 1)).or_default().single =
+            vec![(0, Default::default()), (256, Default::default())];
+        world.child_pairs.entry((3, 4)).or_default().single = vec![(1, Default::default())];
+        let base = world.checkpoint().unwrap();
+        let proxies = base.len() - 4 - 2 * (8 + 8 * 4);
+        assert_eq!(&base[proxies..proxies + 4], b"MP04");
+        assert_eq!(
+            System::from_checkpoint(&base)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            base
+        );
+
+        let packed = (256_u64 << 32) | 1;
+        let slots = [
+            ((4, 0), packed),
+            ((1, 2), 0),
+            ((1, 0), 256),
+            ((4, 3), 1),
+            ((4, 0), 1),
+            ((1, 0), 0),
+        ];
+        world.sweep.manifold_order = slots.to_vec();
+        let saved = world.checkpoint().unwrap();
+        let trailer = base.len() - 4;
+        assert_eq!(&saved[trailer..trailer + 4], b"MD03");
+        assert_eq!(saved.len(), base.len() + 8 + 16 * slots.len());
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.sweep.manifold_order, slots);
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+
+        // The mesh remains a large proxy, but neither history referencing
+        // face 256 can be saved. The surviving slots fit MD02 again.
+        restored.body_mut(0).unwrap().mesh = Some(fan_mesh(3));
+        let compact = restored.checkpoint().unwrap();
+        let at = compact.len() - 4 - 8 - 9 * 2;
+        assert_eq!(&compact[at..at + 4], b"MD02");
+        let replay = System::from_checkpoint(&compact).unwrap();
+        assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(replay.sweep.dispatch_order, [(1, 2), (4, 3)]);
+        assert_eq!(replay.sweep.manifold_order, [slots[1], slots[3]]);
+        assert_eq!(replay.checkpoint().unwrap(), compact);
+
+        let wide = |base: &[u8], records: &[ManifoldSlot]| {
+            let mut w = append_to_checkpoint(base);
+            for byte in WIDE_MANIFOLD_ORDER_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(records.len()).unwrap();
+            for &((a, b), id) in records {
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+                w.i64(id as i64).unwrap();
+            }
+            w.finish()
+        };
+        assert_eq!(wide(&base, &slots), saved);
+        for id in [0, 1, 256, (1 << 32) | 256, packed + 1, u64::MAX] {
+            let mut bad = slots;
+            bad[0].1 = id;
+            assert!(System::from_checkpoint(&wide(&base, &bad)).is_none());
+        }
+        assert!(System::from_checkpoint(&wide(&base, &slots[..5])).is_none());
+        assert!(System::from_checkpoint(&wide(&saved, &slots)).is_none());
+        let mut small = replay;
+        let old_slots = std::mem::take(&mut small.sweep.manifold_order);
+        assert!(System::from_checkpoint(&wide(&small.checkpoint().unwrap(), &old_slots)).is_none());
+    }
+
+    #[test]
+    fn inactive_large_mesh_does_not_widen_direct_slots() {
+        let mut world = mesh_tree_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(4));
+        let prefix = world.checkpoint().unwrap();
+        let at = prefix.len() - 4;
+        world.sweep.mesh_order = vec![(1, 2)];
+        world.sweep.dispatch_order = vec![(1, 2)];
+        world.sweep.manifold_order = vec![((1, 2), 0)];
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(&saved[at..at + 4], b"MP01");
+        assert_eq!(&saved[at + 16..at + 20], b"MD01");
+        assert_eq!(&saved[at + 32..at + 36], b"MD02");
+        assert_eq!(
+            System::from_checkpoint(&saved)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            saved
+        );
+
+        let section = |tag: [u8; 4], b| {
+            let mut w = append_to_checkpoint(&prefix);
+            write_order(&mut w, tag, [(1, b)].into_iter()).unwrap();
+            w.finish()
+        };
+        assert!(System::from_checkpoint(&section(COMPOUND_MESH_ORDER_TAG, 0)).is_none());
+        assert!(System::from_checkpoint(&section(LARGE_MESH_ORDER_TAG, 2)).is_none());
+    }
+
+    #[test]
+    fn two_leaf_tree_replays_through_pending_third_mesh() {
+        let mut world = mesh_tree_scene();
+        let third = world.bodies.pop().unwrap();
+        world.gravity = Vec3::ZERO;
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        assert_eq!(world.sweep.mesh_order, [(1, 0)]);
+        let tree = world.sweep.mesh_tree.as_ref().unwrap();
+        let snapshot = tree.snapshot();
+        assert_eq!(tree.leaf_count(), 2);
+        assert_eq!(tree.cleanup, 0);
+        let saved = world.checkpoint().unwrap();
+        // Tag, path, cursor, node count, three node flags and two leaves.
+        let tree_bytes = 16 + 3 + 2 * (4 + 6 * 8);
+        let start = saved.len() - 4 - tree_bytes;
+        assert_eq!(&saved[start..start + 4], b"MT01");
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        assert_eq!(
+            replay.sweep.mesh_tree.as_ref().unwrap().snapshot(),
+            snapshot
+        );
+
+        world.add_body(third.clone());
+        replay.add_body(third);
+        let pending = world.checkpoint().unwrap();
+        let at = pending.len() - 4 - tree_bytes - 4;
+        assert_eq!(&pending[at..at + 4], b"MT03");
+        assert_eq!(
+            &pending[at + 4..pending.len() - 8],
+            &saved[start + 4..saved.len() - 4]
+        );
+        assert_eq!(&pending[pending.len() - 8..pending.len() - 4], &[0; 4]);
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        let mut resumed = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(resumed.checkpoint().unwrap(), pending);
+        world.step(dt).unwrap();
+        resumed.step(dt).unwrap();
+        assert_eq!(resumed.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 3);
+        assert_eq!(resumed.checkpoint().unwrap(), world.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn fixed_compounds_refresh_child_slots_after_filter_edits() {
+        let mut world = mesh_tree_scene();
+        world.gravity = Vec3::ZERO;
+        for body in &mut world.bodies {
+            body.fixed = true;
+            body.mesh = Some(fan_mesh(2));
+        }
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        assert_eq!(world.child_pairs.len(), 3);
+        for (family, mask, count) in [(0, 0, 1), (0, u16::MAX, 3), (1, u16::MAX, 3)] {
+            world.bodies[1].family = family;
+            world.bodies[1].mask = mask;
+            let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+            world.step(dt).unwrap();
+            replay.step(dt).unwrap();
+            assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+            assert_eq!(world.child_pairs.len(), count);
+            assert_eq!(world.sweep.dispatch_order.len(), count);
+            assert_eq!(world.sweep.manifold_order.len(), 4 * count);
+            assert!(world.contacts().unwrap().is_empty());
+            if mask == 0 {
+                assert_eq!(world.sweep.dispatch_order, [(0, 2)]);
+            }
+        }
+    }
+
+    fn tangent_supports() -> System {
+        let mut world = mesh_tree_scene();
+        world.gravity = Vec3::ZERO;
+        let mesh = CollisionMesh::new(
+            TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap(),
+        )
+        .unwrap();
+        for (id, body) in world.bodies.iter_mut().enumerate() {
+            body.fixed = id != 2;
+            body.mesh = Some(mesh.clone());
+            body.mesh_sweep_radius = 1. / 32.;
+        }
+        world.bodies[2].position.z = 1. / 16.;
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        assert_eq!(world.sweep.mesh_order, [(2, 1), (2, 0)]);
+        world
+    }
+
+    #[test]
+    fn ordered_filter_setters_survive_restore_between_calls() {
+        for (edits, expected) in [
+            ([(0, 1), (1, 1)], [0, 0, 0, 1, 1, 1]),
+            ([(1, 1), (0, 1)], [1, 1, 1, 0, 0, 0]),
+            ([(1, 0), (1, u16::MAX)], [0, 0, 0, 1, 1, 1]),
+        ] {
+            let mut world = tangent_supports();
+            let initial = world.checkpoint().unwrap();
+            assert!(!world.set_collision_filter(3, 0, 1));
+            assert!(!world.set_collision_filter(0, 16, 1));
+            assert_eq!(world.checkpoint().unwrap(), initial);
+            let mut replay = System::from_checkpoint(&initial).unwrap();
+            for (id, mask) in edits {
+                assert!(world.set_collision_filter(id, 0, mask));
+                assert!(replay.set_collision_filter(id, 0, mask));
+                replay = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
+                assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+            }
+            for scene in [&mut world, &mut replay] {
+                scene.bodies[2].position.z = 3. / 64.;
+                let pending = scene.checkpoint().unwrap();
+                let hits = scene.contacts().unwrap();
+                assert_eq!(hits.iter().map(|h| h.b).collect::<Vec<_>>(), expected);
+                assert_eq!(scene.checkpoint().unwrap(), pending);
+                scene.step(1. / 256.).unwrap();
+                assert!(scene
+                    .sweep
+                    .mesh_tree
+                    .as_ref()
+                    .unwrap()
+                    .filter_edits
+                    .is_empty());
+            }
+            assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn mask_rebind_reorders_supports_even_after_pending_restore() {
+        let mut world = tangent_supports();
+        let dt = 1. / 256.;
+        for (mask, expected) in [(0, &[(2, 0)][..]), (u16::MAX, &[(2, 0), (2, 1)])] {
+            world.bodies[1].mask = mask;
+            let pending = world.checkpoint().unwrap();
+            assert!(world.contacts().unwrap().is_empty());
+            assert_eq!(world.checkpoint().unwrap(), pending);
+            let mut restored = System::from_checkpoint(&pending).unwrap();
+            world.step(dt).unwrap();
+            restored.step(dt).unwrap();
+            assert_eq!(world.sweep.mesh_order, expected);
+            assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+        }
+        world.bodies[2].position.z = 3. / 64.;
+        let hits = world.contacts().unwrap();
+        assert_eq!(
+            hits.iter().map(|h| h.b).collect::<Vec<_>>(),
+            [0, 0, 0, 1, 1, 1]
+        );
+        assert!(hits
+            .iter()
+            .all(|h| h.a == 2 && h.contact.depth == -1. / 64.));
+    }
+
+    #[test]
+    fn zero_mask_mesh_changes_tree_order_without_generating_hits() {
+        use crate::geometry::CollisionMesh;
+        use crate::surface::TriangleMesh;
+        let mesh = CollisionMesh::new(
+            TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap(),
+        )
+        .unwrap();
+        for masked in [false, true] {
+            let mut world = mesh_tree_scene();
+            world.bodies.clear();
+            world.gravity = Vec3::ZERO;
+            let offset = usize::from(masked);
+            // mesh-proxies.sh inserts an optional masked copy of the
+            // right support first. The two real supports then trade ranks.
+            let right = Vec3::X / 8.;
+            for (id, pos) in [right, Vec3::ZERO, right, right * 0.5 + Vec3::Z / 64.]
+                .into_iter()
+                .enumerate()
+                .skip(1 - offset)
+            {
+                let mut body = Body::new(1., pos).unwrap();
+                body.fixed = id != 3;
+                body.mesh = Some(mesh.clone());
+                body.mesh_sweep_radius = 1. / 32.;
+                if id == 0 {
+                    body.mask = 0;
+                }
+                world.add_body(body);
+            }
+            let expected = if masked {
+                [(3, 1), (3, 2)]
+            } else {
+                [(2, 1), (2, 0)]
+            };
+            let hits = world.contacts().unwrap();
+            assert_eq!(
+                hits.iter().map(|h| (h.a, h.b)).collect::<Vec<_>>(),
+                expected
+            );
+            world.step(1. / 256.).unwrap();
+            assert_eq!(world.sweep.mesh_order, expected);
+            let saved = world.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), saved);
+            assert_eq!(
+                replay.sweep.mesh_tree.as_ref().unwrap().leaf_count(),
+                3 + offset
+            );
+            world.step(1. / 256.).unwrap();
+            replay.step(1. / 256.).unwrap();
+            assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn masked_mesh_tree_survives_empty_sweeps_and_pending_appends() {
+        let mut world = mesh_tree_scene();
+        world.gravity = Vec3::ZERO;
+        let mover = world.bodies.remove(1);
+        for body in &mut world.bodies {
+            body.mask = 0;
+        }
+        world.step(1. / 256.).unwrap();
+        assert!(world.sweep.mesh_order.is_empty());
+        let saved = world.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 2);
+        replay.add_body(mover);
+        let pending = replay.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), pending);
+        restored.step(1. / 256.).unwrap();
+        assert_eq!(restored.sweep.mesh_tree.as_ref().unwrap().leaf_count(), 3);
+        assert!(restored.sweep.mesh_order.is_empty());
+        assert!(restored.contacts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fixed_only_tree_keeps_its_slot_before_appending_the_first_mover() {
+        let mut world = mesh_tree_scene();
+        let mover = world.bodies.swap_remove(1);
+        world.gravity = Vec3::ZERO;
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        assert!(world.sweep.mesh_order.is_empty());
+        let tree = world.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(tree.fixed_slots, [(0, 0, 1)]);
+        let snapshot = tree.snapshot();
+        assert_eq!(snapshot.0, 1);
+
+        let saved = world.checkpoint().unwrap();
+        // Tree header, one tag per node, leaf records and a single fixed slot.
+        let tree_bytes = |n: usize| 16 + (2 * n - 1) + n * (4 + 6 * 8) + 4 + 12;
+        let start = saved.len() - 4 - tree_bytes(2);
+        assert_eq!(&saved[start..start + 4], b"MT02");
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        assert!(replay.sweep.mesh_order.is_empty());
+
+        world.add_body(mover.clone());
+        replay.add_body(mover);
+        let pending = replay.checkpoint().unwrap();
+        let at = pending.len() - 4 - tree_bytes(2);
+        assert_eq!(&pending[at..at + 4], b"MT03");
+        assert_eq!(
+            pending[at + 4..pending.len() - 4],
+            saved[start + 4..saved.len() - 4]
+        );
+        assert_eq!(world.checkpoint().unwrap(), pending);
+        let mut resumed = System::from_checkpoint(&pending).unwrap();
+        let prior = resumed.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(prior.snapshot(), snapshot);
+        assert_eq!(prior.fixed_slots, [(0, 0, 1)]);
+
+        // Optimization on the fixed-only step reinserted leaf 0 to the
+        // right of leaf 1. The new mover therefore visits 0 before 1.
+        world.step(dt).unwrap();
+        resumed.step(dt).unwrap();
+        assert_eq!(resumed.sweep.mesh_order, [(2, 0), (2, 1)]);
+        let grown = resumed.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(grown.leaf_count(), 3);
+        assert_eq!(grown.fixed_slots, [(0, 0, 1)]);
+        let after = resumed.checkpoint().unwrap();
+        let order = after.len() - 4 - tree_bytes(3) - (8 + 2 * 8);
+        assert_eq!(&after[order..order + 4], b"MP01");
+        assert_eq!(after, world.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn two_leaf_tree_rejects_nonzero_cursor_and_one_leaf_prefix() {
+        let mut world = mesh_tree_scene();
+        let third = world.bodies.pop().unwrap();
+        let two = world.checkpoint().unwrap();
+        world.add_body(third);
+        let three = world.checkpoint().unwrap();
+        let record = |prefix: &[u8], tag: [u8; 4], leaves, cleanup| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in tag {
+                w.u8(byte).unwrap();
+            }
+            w.usize(0).unwrap();
+            w.usize(cleanup).unwrap();
+            w.usize(2 * leaves - 1).unwrap();
+            if leaves == 2 {
+                w.bool(false).unwrap();
+            }
+            for id in 0..leaves {
+                w.bool(true).unwrap();
+                w.usize(id).unwrap();
+                w.vec3(Vec3::ZERO).unwrap();
+                w.vec3(Vec3::X + Vec3::Y).unwrap();
+            }
+            if tag == PARTIAL_MESH_TREE_TAG {
+                w.usize(0).unwrap();
+            }
+            w.finish()
+        };
+        for (prefix, tag) in [(&two, MESH_TREE_TAG), (&three, PARTIAL_MESH_TREE_TAG)] {
+            assert!(System::from_checkpoint(&record(prefix, tag, 2, 0)).is_some());
+            assert!(System::from_checkpoint(&record(prefix, tag, 2, 1)).is_none());
+        }
+        assert!(System::from_checkpoint(&record(&two, PARTIAL_MESH_TREE_TAG, 1, 0)).is_none());
+    }
+
+    #[test]
+    fn mesh_tree_retains_preorder_path_and_leaf_bounds_after_mesh_order() {
+        let mut world = mesh_tree_scene();
+        world.sweep.mesh_order = vec![(1, 2), (1, 0)];
+        let old = world.checkpoint().unwrap();
+        let legacy = System::from_checkpoint(&old).unwrap();
+        assert!(legacy.sweep.mesh_tree.is_none());
+        assert_eq!(legacy.checkpoint().unwrap(), old);
+
+        let leaf = |id: usize| {
+            Some((
+                id,
+                Aabb {
+                    min: Vec3::new(-1., -2., -0.25),
+                    max: Vec3::new(2. + id as f64, 2., 0.25),
+                },
+            ))
+        };
+        let nodes = vec![None, leaf(2), None, leaf(0), leaf(1)];
+        world.sweep.mesh_tree = Some(MeshTree::restore(u32::MAX, nodes.clone()).unwrap());
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved[..old.len() - 4], old[..old.len() - 4]);
+        assert_eq!(saved.len(), old.len() + 16 + 5 + 3 * (4 + 6 * 8));
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(
+            replay.sweep.mesh_tree.as_ref().unwrap().snapshot(),
+            (u32::MAX, nodes)
+        );
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        let stale = world.checkpoint().unwrap();
+        world.sweep.mesh_tree = None;
+        assert_eq!(world.checkpoint().unwrap(), stale);
+    }
+
+    fn fixed_proxy_scene() -> System {
+        let mut world = mesh_tree_scene();
+        world.add_body(world.body(0).unwrap().clone());
+        world.sweep.mesh_order = vec![(1, 0), (1, 2), (1, 3)];
+        let leaf = |id| {
+            Some((
+                id,
+                Aabb {
+                    min: Vec3::ZERO,
+                    max: Vec3::X + Vec3::Y,
+                },
+            ))
+        };
+        let mut tree = MeshTree::restore(
+            9,
+            vec![None, None, leaf(1), leaf(0), None, leaf(3), leaf(2)],
+        )
+        .unwrap();
+        tree.cleanup = 5;
+        world.sweep.mesh_tree = Some(tree);
+        world
+    }
+
+    fn mixed_proxy_scene() -> System {
+        let mut world = fixed_proxy_scene();
+        world.bodies[1] = Body::cylinder(1., Vec3::ZERO, 0.25, 0.5).unwrap();
+        world.bodies[2] = Body::cuboid(1., Vec3::ZERO, Vec3::X + Vec3::Y + Vec3::Z).unwrap();
+        world.bodies[2].fixed = true;
+        for body in &mut world.bodies[1..=2] {
+            body.family = 1;
+            body.mask = !2;
+        }
+        world.sweep.mesh_order = vec![(1, 0), (1, 3)];
+        world.sweep.mesh_tree.as_mut().unwrap().fixed_slots = vec![(1, 0, 2)];
+        world
+    }
+
+    #[test]
+    fn mixed_tree_keeps_direct_and_primitive_child_slots() {
+        for (faces, mp, md) in [(2, b"MP03", b"MD02"), (257, b"MP04", b"MD03")] {
+            let mut world = mixed_proxy_scene();
+            world.bodies[0].mesh = Some(fan_mesh(faces));
+            for id in [1, 2] {
+                let history = world.child_pairs.entry((0, id)).or_default();
+                history.primitive = true;
+                history.single = vec![(faces - 1, Default::default())];
+            }
+            world.sweep.dispatch_order = vec![(0, 2), (1, 3), (1, 0)];
+            world.sweep.manifold_order = vec![
+                ((1, 0), (faces - 1) as u64),
+                ((0, 2), (faces - 1) as u64),
+                ((1, 3), 0),
+            ];
+            let bytes = world.checkpoint().unwrap();
+            for tag in [mp, md, b"MT02", b"PC01"] {
+                assert!(bytes.windows(4).any(|w| w == tag));
+            }
+            let restored = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+            assert_eq!(restored.sweep.manifold_order, world.sweep.manifold_order);
+            assert_eq!(restored.child_pairs, world.child_pairs);
+            // Releasing a fixed primitive changes the proxy key, but
+            // child history still uses ascending body IDs.
+            world.body_mut(2).unwrap().fixed = false;
+            let bytes = world.checkpoint().unwrap();
+            let restored = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(restored.sweep.mesh_order, [(1, 0), (2, 0), (1, 3)]);
+            assert_eq!(
+                restored.sweep.manifold_order[1],
+                ((2, 0), (faces - 1) as u64)
+            );
+            assert_eq!(restored.checkpoint().unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn sphere_and_capsule_slots_survive_pending_filter_changes() {
+        let mut world = mixed_proxy_scene();
+        world.bodies[0].mesh = Some(fan_mesh(2));
+        world.bodies[1] = Body::new(1., Vec3::ZERO).unwrap();
+        world.bodies[1].radius = 0.25;
+        world.bodies[2] = Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap();
+        world.bodies[2].fixed = true;
+        for id in [1, 2] {
+            world.bodies[id].family = 1;
+            world.bodies[id].mask = !2;
+            let h = world.child_pairs.entry((0, id)).or_default();
+            h.primitive = true;
+            h.single = vec![(id - 1, Default::default())];
+        }
+        world.sweep.dispatch_order = vec![(1, 0), (0, 2), (1, 3)];
+        world.sweep.manifold_order = vec![((1, 0), 0), ((0, 2), 1), ((1, 3), 0)];
+        let saved = world.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        assert_eq!(restored.child_pairs, world.child_pairs);
+        assert_eq!(restored.sweep.manifold_order, world.sweep.manifold_order);
+        assert_eq!(restored.sweep.mesh_tree.unwrap().fixed_slots, [(1, 0, 2)]);
+
+        // Pending filter changes must preserve the previous dispatcher
+        // even when the two probes now accept one another.
+        let tree = world.sweep.mesh_tree.as_mut().unwrap();
+        tree.filters = world.bodies.iter().map(|b| (b.family, b.mask)).collect();
+        let old = tree.filters.clone();
+        for id in [1, 2] {
+            world.bodies[id].mask = u16::MAX;
+        }
+        let bytes = world.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        assert_eq!(restored.sweep.mesh_tree.unwrap().filters, old);
+        assert_eq!(restored.sweep.mesh_order, world.sweep.mesh_order);
+        assert_eq!(restored.sweep.dispatch_order, world.sweep.dispatch_order);
+        assert_eq!(restored.child_pairs, world.child_pairs);
+
+        let mut invalid = append_to_checkpoint(&saved);
+        for byte in MESH_FILTER_TAG {
+            invalid.u8(byte).unwrap();
+        }
+        invalid.usize(1).unwrap();
+        invalid.usize(1).unwrap();
+        invalid.u8(16).unwrap();
+        invalid.u8(255).unwrap();
+        invalid.u8(255).unwrap();
+        assert!(System::from_checkpoint(&invalid.finish()).is_none());
+    }
+
+    fn direct_scene() -> System {
+        let mut world = mixed_proxy_scene();
+        world.bodies[1].mask = u16::MAX;
+        world.bodies[2].mask = u16::MAX;
+        world.sweep.mesh_order = vec![(1, 2)];
+        let tree = world.sweep.mesh_tree.as_mut().unwrap();
+        tree.fixed_slots.clear();
+        tree.binding_ranks = vec![0, 2, 1, 3];
+        world
+    }
+
+    fn direct_points() -> [CachedContact; 4] {
+        std::array::from_fn(|i| CachedContact {
+            point: ManifoldPoint {
+                local_a: Vec3::X * (i as f64 + 1.),
+                local_b: Vec3::Y,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -0.125,
+        })
+    }
+
+    #[test]
+    fn direct_manifold_keeps_binding_order_across_role_changes() {
+        for (moving, fixed) in [(1, 2), (1, 1), (2, 2)] {
+            let mut world = direct_scene();
+            world.bodies[1] = world.bodies[moving].clone();
+            world.bodies[2] = world.bodies[fixed].clone();
+            world.bodies[1].fixed = false;
+            world.bodies[2].fixed = true;
+            check_direct_manifold(world);
+        }
+    }
+
+    fn check_direct_manifold(mut world: System) {
+        world.child_pairs.entry((1, 2)).or_default();
+        let legacy = world.checkpoint().unwrap();
+        let direct = ContactManifold::from_points(&direct_points()).unwrap();
+        world.child_pairs.get_mut(&(1, 2)).unwrap().direct = direct;
+        let saved = world.checkpoint().unwrap();
+        let end = legacy.len() - 4;
+        assert_eq!(saved[..end], legacy[..end]);
+        assert_eq!(&saved[end..end + 4], b"PD01");
+        world = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(world.checkpoint().unwrap(), saved);
+        world.bodies[0].mesh = Some(fan_mesh(2));
+        world.sweep.dispatch_order = vec![(1, 2)];
+        world.sweep.manifold_order = vec![((1, 2), 0)];
+        for fixed in [true, false] {
+            world.bodies[1].fixed = fixed;
+            world.bodies[2].fixed = fixed;
+            let bytes = world.checkpoint().unwrap();
+            world = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(world.checkpoint().unwrap(), bytes);
+            let key = if fixed { (1, 2) } else { (2, 1) };
+            assert_eq!(world.sweep.manifold_order, [(key, 0)]);
+            assert_eq!(world.child_pairs[&(1, 2)].direct.points(), direct_points());
+        }
+        world.sweep.mesh_order.clear();
+        let stale = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&stale)
+            .unwrap()
+            .child_pairs
+            .is_empty());
+    }
+
+    #[test]
+    fn direct_manifolds_require_matching_proxies_and_canonical_points() {
+        let mut world = direct_scene();
+        let record = |base: &[u8], pair: (usize, usize), points: &[CachedContact]| {
+            let mut w = append_to_checkpoint(base);
+            for b in DIRECT_PAIR_TAG {
+                w.u8(b).unwrap();
+            }
+            for v in [1, pair.0, pair.1] {
+                w.usize(v).unwrap();
+            }
+            write_manifold(&mut w, points).unwrap();
+            w.finish()
+        };
+        let base = world.checkpoint().unwrap();
+        let points = direct_points();
+        let key = (1, 2);
+        let valid = record(&base, key, &points[..1]);
+        assert_eq!(
+            System::from_checkpoint(&valid)
+                .unwrap()
+                .checkpoint()
+                .unwrap(),
+            valid
+        );
+        let mut bad = points;
+        bad[0].distance = 0.1;
+        for bytes in [
+            record(&base, (2, 1), &points),
+            record(&base, (0, 1), &points),
+            record(&base, key, &[]),
+            record(&base, key, &[points[0]; 5]),
+            record(&base, key, &bad),
+            record(&valid, key, &points),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+        world.sweep.mesh_order.clear();
+        let missing = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&record(&missing, key, &points)).is_none());
+    }
+
+    #[test]
+    fn mixed_tree_accepts_same_shape_proxies_across_pending_filter_changes() {
+        let mut world = mixed_proxy_scene();
+        world.bodies[2] = world.bodies[1].clone();
+        world.bodies[2].fixed = true;
+        world.sweep.mesh_order.push((1, 2));
+        let bytes = world.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.sweep.mesh_order, [(1, 0), (1, 3), (1, 2)]);
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        // The current masks exclude cylinder pairs but a cached proxy may
+        // have been created under different filters before the next rebind.
+        let record_filters = |family: u8, mask: u16| {
+            let mut w = append_to_checkpoint(&bytes);
+            for byte in MESH_FILTER_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(2).unwrap();
+            for id in [1, 2] {
+                w.usize(id).unwrap();
+                w.u8(family).unwrap();
+                for byte in mask.to_le_bytes() {
+                    w.u8(byte).unwrap();
+                }
+            }
+            w.finish()
+        };
+        let pending = record_filters(1, u16::MAX);
+        let replay = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        assert!(System::from_checkpoint(&record_filters(16, u16::MAX)).is_none());
+        assert!(System::from_checkpoint(&record_filters(1, !2)).is_none());
+
+        world.sweep.mesh_tree = None;
+        world.sweep.mesh_order.clear();
+        let record = |system: &System, pair| {
+            let mut w = append_to_checkpoint(&system.checkpoint().unwrap());
+            write_order(&mut w, MESH_ORDER_TAG, std::iter::once(pair)).unwrap();
+            System::from_checkpoint(&w.finish())
+        };
+        assert!(record(&world, (1, 0)).is_some());
+        assert!(record(&world, (1, 2)).is_some());
+        world.bodies[1].mask = u16::MAX;
+        world.bodies[2].mask = u16::MAX;
+        assert!(record(&world, (1, 2)).is_some());
+        // All primitives can participate without a mesh. A body with
+        // no collider prevents use of the tree even if it is not in MP01.
+        world.bodies.truncate(3);
+        assert!(record(&world, (1, 2)).is_some());
+        let mesh = world.bodies[0].clone();
+        world.bodies[0] = world.bodies[2].clone();
+        assert!(record(&world, (1, 2)).is_some());
+        world.bodies[0] = Body::new(1., Vec3::ZERO).unwrap();
+        assert!(record(&world, (1, 2)).is_none());
+        // A lone mesh with a cylinder still uses the fallback sweep.
+        world.bodies[0] = mesh;
+        world.bodies.truncate(2);
+        assert!(record(&world, (1, 0)).is_none());
+    }
+
+    #[test]
+    fn primitive_only_tree_restores_direct_slots_across_fixed_and_moving_roles() {
+        let mut world = System::new(Vec3::ZERO);
+        world.mesh_contact_mode = MeshContactMode::Scalar;
+        world.joint_solver = Solver::BarzilaiBorweinContact;
+        assert!(world.set_nsc(Some(Nsc::default())));
+        for center in [Vec3::ZERO, Vec3::X * 0.5] {
+            let mut body = Body::capsule(1., center, 0.25, 0.5).unwrap();
+            body.fixed = true;
+            world.add_body(body);
+        }
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        // Tangency creates a stable cached anchor even for two fixed bodies.
+        let anchor = world.child_pairs[&(0, 1)].direct.clone();
+        assert_eq!(anchor.points().len(), 1);
+        for (fixed, key) in [
+            ([true, true], None),
+            ([false, true], Some((0, 1))),
+            ([true, false], Some((1, 0))),
+            ([false, false], Some((1, 0))),
+        ] {
+            // Change roles immediately before saving, while committed
+            // proxy slots still reflect the previous roles.
+            for (body, value) in world.bodies.iter_mut().zip(fixed) {
+                body.fixed = value;
+            }
+            let bytes = world.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), bytes);
+            let tree = replay.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(tree.leaf_count(), 2);
+            assert_eq!(tree.fixed_slots.len(), usize::from(key.is_none()));
+            assert_eq!(replay.sweep.mesh_order.as_slice(), key.as_slice());
+            assert_eq!(replay.child_pairs[&(0, 1)].direct, anchor);
+            assert_eq!(replay.contacts().unwrap().len(), usize::from(key.is_some()));
+            replay.step(dt).unwrap();
+            world.step(dt).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
+        }
+
+        // Rebind an old leaf before growing the tree. The previous direct
+        // contact must survive the save, then disappear on the masked step.
+        assert!(world.set_collision_filter(0, 15, 0));
+        let mut third = Body::new(1., Vec3::Z * 4.).unwrap();
+        third.radius = 0.25;
+        world.add_body(third);
+        let pending = world.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        let tree = replay.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(tree.leaf_count(), 2);
+        assert_eq!(tree.filter_edits, [(0, 15, 0)]);
+        assert_eq!(replay.child_pairs[&(0, 1)].direct, anchor);
+        for scene in [&mut world, &mut replay] {
+            scene.step(dt).unwrap();
+            let grown = scene.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(grown.leaf_count(), 3);
+            assert!(scene.sweep.mesh_order.is_empty());
+            assert!(scene.child_pairs.is_empty());
+            assert!(scene.set_collision_filter(0, 15, u16::MAX));
+            scene.step(dt).unwrap();
+            assert_eq!(scene.contacts().unwrap().len(), 1);
+        }
+        assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn pending_mesh_filters_preserve_proxy_and_child_order() {
+        let mut world = fixed_proxy_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(2));
+        world.sweep.mesh_tree.as_mut().unwrap().fixed_slots = vec![(1, 0, 2)];
+        world.child_pairs.entry((0, 2)).or_default().single = vec![(1, Default::default())];
+        world.sweep.dispatch_order = vec![(0, 2), (1, 3)];
+        world.sweep.manifold_order = vec![((0, 2), 1), ((1, 3), 0)];
+        world.body_mut(1).unwrap().family = 15;
+        world.body_mut(1).unwrap().mask = 0xab12;
+        let legacy = world.checkpoint().unwrap();
+        let mut pending = System::from_checkpoint(&legacy).unwrap();
+        assert_eq!(pending.checkpoint().unwrap(), legacy);
+        let previous = pending.sweep.mesh_tree.as_ref().unwrap().filters.clone();
+        assert_eq!(previous[1], (15, 0xab12));
+        pending.body_mut(0).unwrap().mask = 0;
+        pending.body_mut(1).unwrap().family = 2;
+        for partial in [false, true] {
+            if partial {
+                pending.add_body(pending.body(0).unwrap().clone());
+            }
+            let bytes = pending.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), bytes);
+            assert_eq!(replay.body(0).unwrap().mask, 0);
+            assert_eq!(replay.body(1).unwrap().family, 2);
+            assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
+            assert_eq!(replay.sweep.manifold_order, world.sweep.manifold_order);
+            assert_eq!(replay.child_pairs, world.child_pairs);
+            let tree = replay.sweep.mesh_tree.as_mut().unwrap();
+            assert_eq!(tree.fixed_slots, [(1, 0, 2)]);
+            assert_eq!(tree.filters, previous);
+            tree.filters.clear();
+            assert_eq!(bytes.len(), replay.checkpoint().unwrap().len() + 8 + 2 * 7);
+        }
+    }
+
+    fn append_filters(base: &[u8], tag: [u8; 4], entries: &[(usize, u8, u16)]) -> Vec<u8> {
+        let mut w = append_to_checkpoint(base);
+        for byte in tag {
+            w.u8(byte).unwrap();
+        }
+        w.usize(entries.len()).unwrap();
+        for &(id, family, mask) in entries {
+            w.usize(id).unwrap();
+            w.u8(family).unwrap();
+            for byte in mask.to_le_bytes() {
+                w.u8(byte).unwrap();
+            }
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn ordered_filter_edits_preserve_each_call() {
+        let original = fixed_proxy_scene().checkpoint().unwrap();
+        let mut world = System::from_checkpoint(&original).unwrap();
+        let same = (2, 0, u16::MAX);
+        let changed = (2, 0, 0);
+        let other = (0, 15, 0x0123);
+        for (mask, edits) in [
+            (u16::MAX, vec![same]),
+            (u16::MAX, vec![changed, same]),
+            (0, vec![same]),
+            (0, vec![changed, other, changed]),
+        ] {
+            world.bodies[2].mask = mask;
+            world.sweep.mesh_tree.as_mut().unwrap().filter_edits.clear();
+            let base = world.checkpoint().unwrap();
+            world.sweep.mesh_tree.as_mut().unwrap().filter_edits = edits.clone();
+            let saved = world.checkpoint().unwrap();
+            assert_eq!(saved, append_filters(&base, MESH_FILTER_EDITS_TAG, &edits));
+            let restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(
+                restored.sweep.mesh_tree.as_ref().unwrap().filter_edits,
+                edits
+            );
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+        }
+        world.sweep.mesh_tree.as_mut().unwrap().filter_edits.clear();
+        let delta_only = world.checkpoint().unwrap();
+        world.sweep.mesh_tree.as_mut().unwrap().filter_edits = vec![changed];
+        assert_ne!(world.checkpoint().unwrap(), delta_only);
+
+        // A direct edit on an earlier leaf must not run before the setter.
+        world.bodies[0].family = 1;
+        let saved = world.checkpoint().unwrap();
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(
+            replay.sweep.mesh_tree.as_ref().unwrap().filter_edits,
+            [changed]
+        );
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+    }
+
+    #[test]
+    fn ordered_filter_edits_require_bound_leaves_and_canonical_records() {
+        let append = |base: &[u8], entries: &[(usize, u8, u16)]| {
+            append_filters(base, MESH_FILTER_EDITS_TAG, entries)
+        };
+        let mut world = fixed_proxy_scene();
+        world.add_body(world.body(0).unwrap().clone());
+        let partial = world.checkpoint().unwrap();
+        let same = (0, 0, u16::MAX);
+        let valid = append(&partial, &[same]);
+        assert!(System::from_checkpoint(&valid).is_some());
+        world.sweep.mesh_tree = None;
+        let missing = world.checkpoint().unwrap();
+        for bytes in [
+            append(&missing, &[same]),
+            append(&valid, &[same]),
+            append(&partial, &[]),
+            append(&partial, &[(4, 1, 0)]),
+            append(&partial, &[same, (0, 16, 1)]),
+            append(&partial, &vec![same; MeshTree::MAX_FILTER_EDITS + 1]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    fn append_binding_ranks(base: &[u8], count: usize, ranks: &[usize]) -> Vec<u8> {
+        let mut w = append_to_checkpoint(base);
+        for byte in MESH_BINDING_TAG {
+            w.u8(byte).unwrap();
+        }
+        w.usize(count).unwrap();
+        for &rank in ranks {
+            w.usize(rank).unwrap();
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn binding_ranks_follow_filter_edits_and_ignore_pending_appends() {
+        for partial in [false, true] {
+            let mut world = fixed_proxy_scene();
+            if partial {
+                world.add_body(world.body(0).unwrap().clone());
+            }
+            let edits = vec![(2, 0, 0), (2, 0, u16::MAX)];
+            world.sweep.mesh_tree.as_mut().unwrap().filter_edits = edits.clone();
+            let base = world.checkpoint().unwrap();
+            let ranks = vec![2, 0, 3, 1];
+            world.sweep.mesh_tree.as_mut().unwrap().binding_ranks = ranks.clone();
+            let saved = world.checkpoint().unwrap();
+            assert_eq!(saved, append_binding_ranks(&base, 4, &ranks));
+            let mut restored = System::from_checkpoint(&saved).unwrap();
+            let tree = restored.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(tree.binding_ranks, ranks);
+            assert_eq!(tree.filter_edits, edits);
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            restored
+                .sweep
+                .mesh_tree
+                .as_mut()
+                .unwrap()
+                .binding_ranks
+                .clear();
+            assert_eq!(restored.checkpoint().unwrap(), base);
+        }
+    }
+
+    #[test]
+    fn binding_ranks_require_nonidentity_permutation_of_bound_leaves() {
+        for partial in [false, true] {
+            let mut world = fixed_proxy_scene();
+            if partial {
+                world.add_body(world.body(0).unwrap().clone());
+            }
+            let base = world.checkpoint().unwrap();
+            let valid = [1, 0, 2, 3];
+            let saved = append_binding_ranks(&base, 4, &valid);
+            assert!(System::from_checkpoint(&saved).is_some());
+            for ranks in [
+                vec![0, 1, 2, 3],
+                vec![1, 0, 2],
+                vec![1, 0, 2, 3, 4],
+                vec![1, 0, 2, 1],
+                vec![1, 0, 2, 4],
+            ] {
+                let bytes = append_binding_ranks(&base, ranks.len(), &ranks);
+                assert!(System::from_checkpoint(&bytes).is_none());
+                world.sweep.mesh_tree.as_mut().unwrap().binding_ranks = ranks;
+                assert!(world.checkpoint().is_none());
+            }
+            world.sweep.mesh_tree = None;
+            let missing = world.checkpoint().unwrap();
+            for bytes in [
+                append_binding_ranks(&missing, 4, &valid),
+                append_binding_ranks(&saved, 4, &valid),
+                append_binding_ranks(&base, 0, &[]),
+                append_binding_ranks(&base, 4, &valid[..3]),
+                append_binding_ranks(&base, u32::MAX as usize, &valid),
+                append_filters(&saved, MESH_FILTER_EDITS_TAG, &[(0, 0, 0)]),
+            ] {
+                assert!(System::from_checkpoint(&bytes).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn pending_mesh_filters_require_unique_changed_leaves() {
+        let append = |base: &[u8], entries: &[(usize, u8, u16)]| {
+            append_filters(base, MESH_FILTER_TAG, entries)
+        };
+        let mut world = fixed_proxy_scene();
+        world.add_body(world.body(0).unwrap().clone());
+        let base = world.checkpoint().unwrap();
+        let first = (0, 15, 0);
+        let last = (3, 0, 0x1234);
+        let valid = append(&base, &[first, last]);
+        let restored = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), valid);
+        world.sweep.mesh_tree = None;
+        let missing = world.checkpoint().unwrap();
+        for bytes in [
+            append(&missing, &[first]),
+            append(&valid, &[first]),
+            append(&base, &[]),
+            append(&base, &[first, (0, 1, 0)]),
+            append(&base, &[last, first]),
+            append(&base, &[(0, 0, u16::MAX)]),
+            append(&base, &[(0, 16, 1)]),
+            append(&base, &[(4, 1, 0)]),
+            append(&base, &[first; 5]),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn fixed_dispatch_interleaves_children_and_survives_release() {
+        for faces in [2, 3] {
+            let mut world = fixed_proxy_scene();
+            world.body_mut(0).unwrap().mesh = Some(fan_mesh(faces));
+            world.sweep.mesh_tree.as_mut().unwrap().fixed_slots = vec![(1, 0, 2)];
+            world.child_pairs.entry((0, 2)).or_default().single =
+                vec![(1, Default::default()), (0, Default::default())];
+            world.sweep.dispatch_order = vec![(0, 2), (1, 3)];
+            world.sweep.manifold_order = vec![((0, 2), 1), ((1, 3), 0), ((0, 2), 0)];
+            let saved = world.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(replay.sweep.dispatch_order, world.sweep.dispatch_order);
+            assert_eq!(replay.sweep.manifold_order, world.sweep.manifold_order);
+            assert_eq!(replay.checkpoint().unwrap(), saved);
+
+            // The fixed tree alone can account for every dispatcher slot.
+            replay.body_mut(1).unwrap().fixed = true;
+            replay.add_body(replay.body(0).unwrap().clone());
+            let mut partial = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
+            assert!(partial.sweep.mesh_order.is_empty());
+            assert_eq!(partial.sweep.manifold_order, world.sweep.manifold_order);
+            partial.body_mut(2).unwrap().fixed = false;
+            let released = System::from_checkpoint(&partial.checkpoint().unwrap()).unwrap();
+            assert_eq!(released.sweep.dispatch_order, [(2, 0), (1, 3)]);
+            assert_eq!(
+                released.sweep.manifold_order,
+                [((2, 0), 1), ((1, 3), 0), ((2, 0), 0)]
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_dispatch_requires_unique_canonical_tree_proxies() {
+        let mut world = fixed_proxy_scene();
+        world.body_mut(0).unwrap().mesh = Some(fan_mesh(2));
+        let tree = world.sweep.mesh_tree.take().unwrap();
+        let base = world.checkpoint().unwrap();
+        world.sweep.mesh_tree = Some(tree);
+        world.sweep.mesh_tree.as_mut().unwrap().fixed_slots = vec![(1, 0, 2)];
+        let section = |pairs: &[(usize, usize)], include_tree| {
+            let mut w = append_to_checkpoint(&base);
+            write_order(&mut w, DISPATCH_ORDER_TAG, pairs.iter().copied()).unwrap();
+            if include_tree {
+                write_mesh_tree(&mut w, &world).unwrap();
+            }
+            System::from_checkpoint(&w.finish())
+        };
+        assert!(section(&[(0, 2)], true).is_some());
+        assert!(section(&[(0, 2)], false).is_none());
+        assert!(section(&[(0, 2), (0, 2)], true).is_none());
+        for pair in [(2, 3), (2, 0), (0, 0), (0, 1), (0, 99)] {
+            assert!(section(&[pair], true).is_none(), "{pair:?}");
+        }
+    }
+
+    #[test]
+    fn partial_mesh_tree_roundtrips_pending_appends_with_or_without_fixed_slots() {
+        for fixed in [vec![], vec![(1, 0, 2), (4, 2, 3)]] {
+            let mut world = fixed_proxy_scene();
+            let mut tree = world.sweep.mesh_tree.take().unwrap();
+            tree.fixed_slots = fixed.clone();
+            let old = tree.snapshot();
+            world.add_body(world.body(0).unwrap().clone());
+            world.add_body(world.body(1).unwrap().clone());
+            let base = world.checkpoint().unwrap();
+            world.sweep.mesh_tree = Some(tree);
+            let saved = world.checkpoint().unwrap();
+            assert_eq!(&saved[base.len() - 4..base.len()], b"MT03");
+            let restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            let tree = restored.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(tree.leaf_count(), 4);
+            assert_eq!(restored.bodies.len(), 6);
+            assert_eq!(tree.snapshot(), old);
+            assert_eq!(tree.fixed_slots, fixed);
+            assert_eq!(tree.cleanup, 5);
+        }
+    }
+
+    #[test]
+    fn partial_mesh_tree_rejects_references_to_pending_bodies() {
+        let mut world = fixed_proxy_scene();
+        let tree = world.sweep.mesh_tree.take().unwrap();
+        let full = world.checkpoint().unwrap();
+        let id = world.add_body(world.body(0).unwrap().clone());
+        let prefix = world.checkpoint().unwrap();
+        world.sweep.mesh_tree = Some(tree);
+        let valid = world.checkpoint().unwrap();
+        let record = |base: &[u8], tag: [u8; 4], cleanup: usize, pair: Option<(usize, usize)>| {
+            let mut w = append_to_checkpoint(base);
+            for byte in tag {
+                w.u8(byte).unwrap();
+            }
+            w.usize(9).unwrap();
+            w.usize(cleanup).unwrap();
+            // Copy just the node count and nodes, excluding path, cursor,
+            // and trailing empty fixed-slot count and checksum.
+            for &byte in &valid[prefix.len() + 8..valid.len() - 8] {
+                w.u8(byte).unwrap();
+            }
+            w.usize(usize::from(pair.is_some())).unwrap();
+            if let Some((a, b)) = pair {
+                w.usize(0).unwrap();
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+            }
+            w.finish()
+        };
+        let partial = PARTIAL_MESH_TREE_TAG;
+        assert_eq!(valid, record(&prefix, partial, 5, None));
+        world.sweep.mesh_tree = None;
+        world.sweep.mesh_order.push((1, id));
+        let bad_proxy = world.checkpoint().unwrap();
+        world.sweep.mesh_order.pop();
+        world.body_mut(id).unwrap().mesh = Some(fan_mesh(2));
+        world.child_pairs.entry((1, id)).or_default().single = vec![(0, Default::default())];
+        let bad_history = world.checkpoint().unwrap();
+        for bytes in [
+            record(&full, partial, 5, None),
+            record(&prefix, FIXED_MESH_TREE_TAG, 5, Some((0, 2))),
+            record(&prefix, partial, 6, None),
+            record(&prefix, partial, 5, Some((0, id))),
+            record(&bad_proxy, partial, 5, None),
+            record(&bad_history, partial, 5, None),
+            record(&valid, partial, 5, None),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn fixed_slots_preserve_global_indices_after_role_edits() {
+        let mut world = fixed_proxy_scene();
+        let old = world.checkpoint().unwrap();
+        let fixed = vec![(0, 2, 3), (2, 0, 2), (5, 0, 3)];
+        world.sweep.mesh_tree.as_mut().unwrap().fixed_slots = fixed.clone();
+        let saved = world.checkpoint().unwrap();
+        assert_eq!(saved.len(), old.len() + 4 + 12 * fixed.len());
+        let mut replay = System::from_checkpoint(&saved).unwrap();
+        let tree = replay.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(tree.fixed_slots, fixed);
+        assert_eq!(tree.cleanup, 5);
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+
+        // Keep delayed mask changes until the broadphase cleanup pass.
+        replay.body_mut(0).unwrap().mask = 2;
+        let masked = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
+        assert_eq!(masked.sweep.mesh_tree.unwrap().fixed_slots, fixed);
+
+        // Releasing body 2 promotes two pairs and reverses (1, 2).
+        replay.body_mut(2).unwrap().fixed = false;
+        let partial = System::from_checkpoint(&replay.checkpoint().unwrap()).unwrap();
+        assert_eq!(
+            partial.sweep.mesh_order,
+            [(2, 3), (1, 0), (2, 0), (2, 1), (1, 3)]
+        );
+        let tree = partial.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(tree.fixed_slots, [(5, 0, 3)]);
+        assert_eq!(tree.cleanup, 5);
+
+        replay.body_mut(0).unwrap().fixed = false;
+        let saved = replay.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        assert_eq!(restored.sweep.mesh_order.last(), Some(&(0, 3)));
+        assert!(restored.sweep.mesh_tree.unwrap().fixed_slots.is_empty());
+    }
+
+    #[test]
+    fn release_fixed_meshes_preserves_bullet_slots_across_checkpoints() {
+        let mut world = mesh_tree_scene();
+        world.gravity = Vec3::ZERO;
+        world.body_mut(1).unwrap().fixed = true;
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        // mesh-proxies.sh records cache slots 01, 12, 02 on every pass.
+        for (id, expected) in [
+            (2, &[(2, 1), (2, 0)][..]),
+            (0, &[(0, 1), (2, 1), (2, 0)]),
+            (1, &[(1, 0), (2, 1), (2, 0)]),
+        ] {
+            world.body_mut(id).unwrap().fixed = false;
+            let saved = world.checkpoint().unwrap();
+            let mut restored = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(restored.sweep.mesh_order, expected);
+            assert_eq!(restored.checkpoint().unwrap(), saved);
+            world.step(dt).unwrap();
+            restored.step(dt).unwrap();
+            assert_eq!(world.sweep.mesh_order, expected);
+            assert_eq!(world.checkpoint().unwrap(), restored.checkpoint().unwrap());
+        }
+    }
+
+    #[test]
+    fn fixed_slots_reject_noncanonical_or_incomplete_cache_records() {
+        let mut world = fixed_proxy_scene();
+        let old = world.checkpoint().unwrap();
+        let tree = world.sweep.mesh_tree.take().unwrap();
+        let base = world.checkpoint().unwrap();
+        let section = |prefix: &[u8], count, slots: &[(usize, usize, usize)]| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in FIXED_MESH_TREE_TAG {
+                w.u8(byte).unwrap();
+            }
+            // Copy the unmodified MT01 tree fields, excluding tag and checksum.
+            for &byte in &old[base.len()..old.len() - 4] {
+                w.u8(byte).unwrap();
+            }
+            w.usize(count).unwrap();
+            for &(index, a, b) in slots {
+                w.usize(index).unwrap();
+                w.usize(a).unwrap();
+                w.usize(b).unwrap();
+            }
+            w.finish()
+        };
+        let good = [(0, 2, 3), (4, 0, 2)];
+        let saved = section(&base, 2, &good);
+        let replay = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(
+            replay.sweep.mesh_tree.as_ref().unwrap().snapshot(),
+            tree.snapshot()
+        );
+        assert_eq!(replay.checkpoint().unwrap(), saved);
+        for bytes in [
+            section(&base, 0, &[]),
+            section(&base, 1, &[(4, 0, 2)]),
+            section(&base, 1, &[(0, 2, 0)]),
+            section(&base, 1, &[(0, 2, 2)]),
+            section(&base, 1, &[(0, 1, 2)]),
+            section(&base, 1, &[(0, 0, 1)]),
+            section(&base, 1, &[(0, 0, 4)]),
+            section(&base, 2, &[(0, 0, 3), (1, 0, 3)]),
+            section(&base, 2, &[(2, 0, 3), (2, 0, 2)]),
+            section(&base, 2, &[(2, 0, 3), (1, 0, 2)]),
+            section(&base, 3, &good),
+            section(&base, MeshTree::MAX_FIXED_SLOTS + 1, &good),
+            section(&old, 2, &good),
+            section(&saved, 2, &good),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
+        }
+    }
+
+    #[test]
+    fn mesh_tree_requires_complete_compatible_topology_and_valid_leaves() {
+        let mut world = mesh_tree_scene();
+        let base = world.checkpoint().unwrap();
+        let record = |prefix: &[u8], tags: &[u8], ids: &[usize], max: f64| {
+            let mut w = append_to_checkpoint(prefix);
+            for byte in MESH_TREE_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(7).unwrap();
+            w.usize(0).unwrap();
+            w.usize(tags.len()).unwrap();
+            let mut leaves = ids.iter();
+            for &tag in tags {
+                w.u8(tag).unwrap();
+                if tag == 1 {
+                    w.usize(*leaves.next().unwrap()).unwrap();
+                    w.vec3(Vec3::new(-1., -1., -1.)).unwrap();
+                    w.vec3(Vec3::new(max, 2., 1.)).unwrap();
+                }
+            }
+            w.finish()
+        };
+        let tags = &[0, 0, 1, 1, 1];
+        let ids = &[1, 0, 2];
+        let valid = record(&base, tags, ids, 2.);
+        let restored = System::from_checkpoint(&valid).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), valid);
+        // Same body count, but the moving collider is no longer a triangle.
+        let body = world.body_mut(1).unwrap();
+        body.mesh = None;
+        body.mesh_sweep_radius = 0.;
+        let incompatible = world.checkpoint().unwrap();
+        for bytes in [
+            record(&base, &[], &[], 2.),
+            record(&base, &[0, 1, 1], ids, 2.),
+            record(&base, &[2, 0, 1, 1, 1], ids, 2.),
+            record(&base, &[0, 1, 1, 0, 1], ids, 2.),
+            record(&base, tags, &[0, 1, 1], 2.),
+            record(&base, tags, &[0, 1, 3], 2.),
+            record(&base, tags, ids, -2.),
+            record(&base, tags, ids, f64::MAX),
+            record(&incompatible, tags, ids, 2.),
+            record(&valid, tags, ids, 2.),
+        ] {
+            assert!(System::from_checkpoint(&bytes).is_none());
         }
     }
 

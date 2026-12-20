@@ -16,7 +16,7 @@ subject to the following restrictions:
 //! Single-point refresh for scalar Bullet contact manifolds.
 //! Coordinates are in metres. The normal points from B toward A and stays
 //! in world axes, even when the local witnesses move with their bodies.
-use super::scalar::V;
+use super::scalar::{Transform, V};
 use crate::math::{Frame, Vec3};
 
 /// A cached pair of witnesses in the respective collision object frames.
@@ -40,63 +40,6 @@ pub struct RefreshedPoint {
     pub retained: bool,
     /// Retained and strictly inside Chrono's combined safe margin.
     pub reported: bool,
-}
-
-struct Transform {
-    origin: V,
-    rows: [V; 3],
-}
-
-impl Transform {
-    fn new(frame: Frame) -> Option<Self> {
-        let q = frame.rotation;
-        if !q.is_finite() || (q.norm() - 1.).abs() > 1e-9 {
-            return None;
-        }
-        // ChCollisionModelBullet::SyncPosition casts ChMatrix33 entries
-        // individually. Even a tiny difference matters at a zero threshold.
-        let (w, x, y, z) = (q.w, q.x, q.y, q.z);
-        let rows = [
-            Vec3::new(
-                2. * (w * w + x * x) - 1.,
-                2. * (x * y - w * z),
-                2. * (x * z + w * y),
-            ),
-            Vec3::new(
-                2. * (x * y + w * z),
-                2. * (w * w + y * y) - 1.,
-                2. * (y * z - w * x),
-            ),
-            Vec3::new(
-                2. * (x * z - w * y),
-                2. * (y * z + w * x),
-                2. * (w * w + z * z) - 1.,
-            ),
-        ]
-        .map(V::narrow);
-        Some(Self {
-            origin: V::narrow(frame.position),
-            rows,
-        })
-    }
-
-    fn world(&self, local: Vec3) -> V {
-        let v = V::narrow(local);
-        let [x, y, z] = self.rows;
-        V(x.dot(v), y.dot(v), z.dot(v)) + self.origin
-    }
-
-    fn local(&self, world: Vec3) -> V {
-        let v = V::narrow(world) - self.origin;
-        let [x, y, z] = self.rows;
-        x * v.0 + y * v.1 + z * v.2
-    }
-}
-
-impl V {
-    fn widened(self) -> Vec3 {
-        Vec3::new(self.0.into(), self.1.into(), self.2.into())
-    }
 }
 
 impl ManifoldPoint {
@@ -164,10 +107,276 @@ impl ManifoldPoint {
     }
 }
 
+/// A geometric contact and the signed distance from its last detection or
+/// refresh. Bullet uses this stored distance before projecting the next frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CachedContact {
+    pub point: ManifoldPoint,
+    pub distance: f64,
+}
+
+impl CachedContact {
+    fn scalar(self) -> Option<Self> {
+        let distance = self.distance as f32;
+        let point = ManifoldPoint {
+            local_a: V::narrow(self.point.local_a).widened(),
+            local_b: V::narrow(self.point.local_b).widened(),
+            normal_on_b: V::narrow(self.point.normal_on_b).widened(),
+        };
+        (point.valid() && distance.is_finite()).then_some(Self {
+            point,
+            distance: distance.into(),
+        })
+    }
+}
+
+/// The geometric portion of a persistent Bullet manifold, in slot order.
+/// Keep one per ordered collider pair. Chrono clears triangle-versus-convex
+/// manifolds on each pass, so those pairs do not use persistent history.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContactManifold {
+    points: Vec<CachedContact>,
+}
+
+impl ContactManifold {
+    /// Change which collider owns each local frame without refreshing the
+    /// stored separations or disturbing the order of the contact points.
+    pub(super) fn reverse_pair(&mut self) {
+        for contact in &mut self.points {
+            let point = &mut contact.point;
+            std::mem::swap(&mut point.local_a, &mut point.local_b);
+            point.normal_on_b = -point.normal_on_b;
+        }
+    }
+
+    /// Restore up to four contacts, rounding each component to scalar precision.
+    pub fn from_points(points: &[CachedContact]) -> Option<Self> {
+        if points.len() > 4 {
+            return None;
+        }
+        Some(Self {
+            points: points
+                .iter()
+                .copied()
+                .map(CachedContact::scalar)
+                .collect::<Option<_>>()?,
+        })
+    }
+
+    pub fn points(&self) -> &[CachedContact] {
+        &self.points
+    }
+
+    /// Insert or replace one candidate, then refresh all retained points.
+    /// Pass None to refresh without insertion. Invalid input leaves the
+    /// manifold unchanged. The breaking threshold is in metres.
+    pub fn update(
+        &mut self,
+        a: Frame,
+        b: Frame,
+        candidate: Option<CachedContact>,
+        threshold: f64,
+    ) -> Option<()> {
+        let t = threshold as f32;
+        if threshold < 0. || !(t * t).is_finite() {
+            return None;
+        }
+        for pose in [a, b] {
+            if !Transform::new(pose)?.origin.widened().is_finite() {
+                return None;
+            }
+        }
+        let mut next = self.clone();
+        if let Some(candidate) = candidate {
+            let candidate = candidate.scalar()?;
+            if candidate.distance <= f64::from(t) {
+                next.insert(candidate, t * t)?;
+            }
+        }
+        next.refresh_slots(a, b, threshold, 0.)?;
+        *self = next;
+        Some(())
+    }
+
+    // Reverse traversal makes swap_remove safe. Keep the corresponding
+    // refreshed witnesses in the same slot order for immediate reporting.
+    fn refresh_slots(
+        &mut self,
+        a: Frame,
+        b: Frame,
+        threshold: f64,
+        margin: f64,
+    ) -> Option<[Option<RefreshedPoint>; 4]> {
+        let mut slots = [None; 4];
+        for i in (0..self.points.len()).rev() {
+            let hit = self.points[i].point.refresh(a, b, threshold, margin)?;
+            if hit.retained {
+                self.points[i].distance = hit.distance;
+                slots[i] = Some(hit);
+            } else {
+                self.points.swap_remove(i);
+                slots.swap(i, self.points.len());
+            }
+        }
+        Some(slots)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.points.clear();
+    }
+
+    // Retain refreshed slots even when the reporting margin excludes them.
+    pub(super) fn report_pair(
+        &mut self,
+        a: Frame,
+        b: Frame,
+        threshold: f64,
+        margin: f64,
+    ) -> Option<impl Iterator<Item = (Vec3, RefreshedPoint)> + '_> {
+        let slots = self.refresh_slots(a, b, threshold, margin)?;
+        Some(
+            self.points
+                .iter()
+                .zip(slots.into_iter().flatten())
+                .filter(|(_, hit)| hit.reported)
+                .map(|(entry, hit)| (entry.point.normal_on_b, hit)),
+        )
+    }
+
+    pub(super) fn insert(&mut self, candidate: CachedContact, mut shortest: f32) -> Option<()> {
+        let anchor = |p: CachedContact| V::narrow(p.point.local_a);
+        let p = anchor(candidate);
+        let mut nearest = None;
+        for (i, &old) in self.points.iter().enumerate() {
+            let d = (anchor(old) - p).sq();
+            if d < shortest {
+                shortest = d;
+                nearest = Some(i);
+            }
+        }
+        if let Some(i) = nearest {
+            self.points[i] = candidate;
+        } else if self.points.len() < 4 {
+            self.points.push(candidate);
+        } else {
+            // cbtPersistentManifold::sortCachedPoints with the default
+            // three-point area approximation. Tied scores favor slot zero
+            // even when all four scores vanish on a collinear patch.
+            let mut deepest = candidate.distance;
+            let mut protected = None;
+            for (i, old) in self.points.iter().enumerate() {
+                if old.distance < deepest {
+                    deepest = old.distance;
+                    protected = Some(i);
+                }
+            }
+            let mut best = 0.;
+            let mut slot = 0;
+            for (i, [j, k, l]) in [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]
+                .into_iter()
+                .enumerate()
+            {
+                if protected == Some(i) {
+                    continue;
+                }
+                let area = (p - anchor(self.points[j]))
+                    .cross(anchor(self.points[l]) - anchor(self.points[k]))
+                    .sq();
+                if !area.is_finite() {
+                    return None;
+                }
+                if area > best {
+                    best = area;
+                    slot = i;
+                }
+            }
+            self.points[slot] = candidate;
+        }
+        Some(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::math::Quat;
+
+    fn entry(p: Vec3, distance: f64) -> CachedContact {
+        CachedContact {
+            point: ManifoldPoint {
+                local_a: p,
+                local_b: p,
+                normal_on_b: Vec3::Z,
+            },
+            distance,
+        }
+    }
+
+    #[test]
+    fn reporting_a_triangle_pair_preserves_swapped_slots_and_filters_margin() {
+        let mut points = [entry(Vec3::ZERO, 0.); 4];
+        for (i, p) in points.iter_mut().enumerate() {
+            p.point.local_a = Vec3::X * i as f64;
+            p.point.local_b = p.point.local_a;
+        }
+        // Remove slot 0 for transverse slip. Slot 3 moves to the front.
+        // Slot 2 survives the cache threshold but fails the strict margin.
+        points[0].point.local_a += Vec3::Y;
+        points[2].point.local_a += Vec3::Z * 0.125;
+        points[3].point.normal_on_b = Vec3::Y;
+        let mut m = ContactManifold::from_points(&points).unwrap();
+        let hits: Vec<_> = m
+            .report_pair(Frame::IDENTITY, Frame::IDENTITY, 0.25, 0.125)
+            .unwrap()
+            .map(|(n, p)| (n, p.point_a))
+            .collect();
+        assert_eq!(hits, [(Vec3::Y, 3. * Vec3::X), (Vec3::Z, Vec3::X)]);
+        assert_eq!(m.points().len(), 3);
+        m.clear();
+        assert!(m.points().is_empty());
+    }
+
+    #[test]
+    fn cache_uses_strict_nearest_and_inclusive_depth_limits() {
+        let f = Frame::IDENTITY;
+        let mut m = ContactManifold::default();
+        for x in [0., 0.25, 0.125] {
+            m.update(f, f, Some(entry(x * Vec3::X, 0.25)), 0.25)
+                .unwrap();
+        }
+        // The second point is exactly one threshold away. The third
+        // replaces the first of its two equidistant neighbors.
+        assert_eq!(
+            m.points(),
+            &[entry(0.125 * Vec3::X, 0.), entry(0.25 * Vec3::X, 0.)]
+        );
+        let before = m.clone();
+        m.update(f, f, Some(entry(Vec3::Y, 0.5)), 0.25).unwrap();
+        assert_eq!(m, before);
+        assert!(m
+            .update(f, f, Some(entry(Vec3::Y, f64::NAN)), 0.25)
+            .is_none());
+        assert_eq!(m, before);
+        assert!(ContactManifold::from_points(&[entry(Vec3::X, 0.); 5]).is_none());
+    }
+
+    #[test]
+    fn cache_protects_previous_depth_before_refreshing() {
+        let f = Frame::IDENTITY;
+        let square = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y];
+        let mut points = square.map(|p| entry(p, 0.));
+        points[3].distance = -1.;
+        let mut m = ContactManifold::from_points(&points).unwrap();
+        m.update(f, f, Some(entry(-Vec3::X - Vec3::Y, -0.5)), 0.)
+            .unwrap();
+        // Slot three would produce the highest area. Protect it and
+        // choose the first of the remaining three equal scores.
+        assert_eq!(m.points()[3], entry(Vec3::X + Vec3::Y, 0.));
+        assert_eq!(m.points()[0], entry(-Vec3::X - Vec3::Y, 0.));
+        let moved = Frame::new(Vec3::X, crate::math::Quat::IDENTITY);
+        m.update(moved, f, None, 0.).unwrap();
+        assert!(m.points().is_empty());
+    }
 
     #[test]
     fn inclusive_breaking_threshold_and_strict_reporting_margin() {

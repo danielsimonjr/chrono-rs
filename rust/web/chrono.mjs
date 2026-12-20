@@ -47,6 +47,46 @@ function loadCheckpoint(wasm, kind, bytes) {
     return count;
 }
 
+// Solve contact blocks independently of the live world's bodies and solver.
+// Jacobians are dense in generalized velocity order. Each N,U,V block gains
+// spin,roll-U,roll-V rows when either angular coefficient is nonzero.
+function solveContactRows(wasm, inverseMass, freeVelocity, rows, friction, options) {
+    check(typeof wasm.solve_contact_rows === "function" &&
+        Object.prototype.toString.call(options) === "[object Object]");
+    const { maxIterations = 300, tolerance = 1e-11, warmStart = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && Number.isInteger(maxIterations) &&
+        maxIterations >= 1 && maxIterations <= 10000 &&
+        Number.isFinite(tolerance) && tolerance >= 0 && typeof warmStart === "boolean");
+    const dense = (values, size) => (Array.isArray(values) || ArrayBuffer.isView(values)) &&
+        values.length === size;
+    const d = inverseMass?.length;
+    check(Number.isInteger(d) && d >= 1 && d <= 4096 && dense(inverseMass, d) &&
+        dense(freeVelocity, d) && Array.isArray(rows) && rows.length >= 1 &&
+        rows.length <= 4096 && d * rows.length <= 1048576 &&
+        Array.isArray(friction) && friction.length >= 1 && 3 * friction.length <= rows.length);
+    const input = [inverseMass, freeVelocity];
+    for (const row of rows) {
+        check(Object.prototype.toString.call(row) === "[object Object]");
+        const { jacobian, bias = 0, compliance = 0, lambda = 0, cohesion = 0, ...other } = row;
+        check(!Object.keys(other).length && dense(jacobian, d));
+        input.push(jacobian, [bias, compliance, lambda, cohesion]);
+    }
+    let required = 0;
+    for (const triple of friction) {
+        check(dense(triple, 3));
+        required += triple[1] || triple[2] ? 6 : 3;
+        input.push(triple);
+    }
+    check(required === rows.length);
+    writeVectors(wasm, wasm.mesh_values, ...input);
+    const size = wasm.solve_contact_rows(d, rows.length, friction.length, maxIterations, tolerance, warmStart);
+    check(size === d + rows.length + 3);
+    const data = geometryResult(wasm, size);
+    const [iterations, relativeResidual, converged] = data.subarray(size - 3);
+    return { velocity: data.slice(0, d), impulses: data.slice(d, size - 3),
+        iterations, relativeResidual, converged: Boolean(converged) };
+}
+
 function nscParameters(material) {
     check(material && typeof material === "object" && !Array.isArray(material));
     const { friction = 0.5, restitution = 0, bounceThreshold = 0.1,
@@ -58,7 +98,7 @@ function nscParameters(material) {
 
 const smcModels = [null, "hooke", "hertz", "plainCoulomb", "flores"];
 const smcAdhesions = ["constant", "dmt", "perko"];
-const meshContactModes = ["auto", "patch", "per-triangle"];
+const meshContactModes = ["auto", "patch", "per-triangle", "scalar"];
 
 function smcParameters(options) {
     if (options === null) return [0, 0, 0, 0, 0, 0, 0];
@@ -291,9 +331,36 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         return [p, q];
     }
-    function manifoldInput(pointA, pointB, normalOnB, a, b) {
-        writeVectors(wasm, wasm.mesh_values, vector(pointA), vector(pointB), vector(normalOnB),
+    function contactInput(first, second, third, a, b) {
+        writeVectors(wasm, wasm.mesh_values, vector(first), vector(second), vector(third),
             ...manifoldPose(a), ...manifoldPose(b));
+    }
+    function manifoldVectors(point, cached) {
+        check(Object.prototype.toString.call(point) === "[object Object]");
+        const { localA, localB, normalOnB, distance, ...unknown } = point;
+        check(Object.keys(unknown).length === 0);
+        if (cached || "distance" in point) check(Number.isFinite(distance));
+        const vectors = [vector(localA), vector(localB), vector(normalOnB)];
+        if (cached) vectors.push([distance]);
+        return vectors;
+    }
+    function manifoldPoint(data, i = 0) {
+        return { localA: data.slice(i, i + 3), localB: data.slice(i + 3, i + 6), normalOnB: data.slice(i + 6, i + 9) };
+    }
+    function triangleContact(query, options) {
+        check(typeof query === "function" && Object.prototype.toString.call(options) === "[object Object]");
+        const { triangle, meshFrame = {}, primitiveFrame = {}, half, cylinder = false, meshFirst = true,
+            meshMargin = 0, primitiveMargin = 0, threshold = 0, ...unknown } = options;
+        check(Object.keys(unknown).length === 0 && Array.isArray(triangle) && triangle.length === 3 &&
+            typeof cylinder === "boolean" && typeof meshFirst === "boolean" &&
+            [meshMargin, primitiveMargin, threshold].every(Number.isFinite));
+        const dimensions = vector(half);
+        contactInput(triangle[0], triangle[1], triangle[2], meshFrame, primitiveFrame);
+        const size = query(...dimensions, cylinder, meshFirst, meshMargin, primitiveMargin, threshold);
+        if (size === 0) return null;
+        check(size === 10);
+        const data = Array.from(geometryResult(wasm, size));
+        return { pointA: data.slice(0, 3), pointB: data.slice(3, 6), normalOnB: data.slice(6, 9), distance: data[9] };
     }
     function transformFrame(body, kind, frame) {
         check(typeof wasm.moving_frame === "function");
@@ -492,6 +559,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(q?.length === 4 && Array.from(q).every(Number.isFinite));
             check(wasm.orientation(id(i), ...q));
         },
+        // Change the body's fixed status in place, preserving its stored motion.
+        setFixed(body, fixed) {
+            check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
+        },
         setVelocity: (i, v) => set(i, 0, v),
         setAngularVelocity: (i, v) => set(i, 1, v),
         setAcceleration: (i, v) => set(i, 6, v),
@@ -674,7 +745,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
-        // Rounding radius in metres for box contacts with triangle meshes.
+        // Rounding radius in metres for boxes against meshes and cylinders in the scalar mesh tree.
         setMeshBoxMargin(body, metres) {
             check(Number.isFinite(metres) && wasm.set_mesh_box_margin?.(id(body), metres));
         },
@@ -683,7 +754,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
-        // Rounding radius in metres for cylinder rims against triangle meshes.
+        // Rounding radius in metres for cylinders against meshes, boxes and cylinders in the scalar mesh tree.
         setMeshCylinderMargin(body, metres) {
             check(Number.isFinite(metres) && wasm.set_mesh_cylinder_margin?.(id(body), metres));
         },
@@ -707,6 +778,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // World-space contact force and torque about the body center from the last successful step.
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
+        solveContactRows: (inverseMass, freeVelocity, rows, friction, options = {}) =>
+            solveContactRows(wasm, inverseMass, freeVelocity, rows, friction, options),
         contactSolveStats() {
             const count = wasm.contact_solve_stats?.();
             if (count === 0) return null;
@@ -778,25 +851,42 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [hits, patches, active] = geometryResult(wasm, 3);
             return { hits, patches, active };
         },
+        // Mesh-local triangle against a box or local-Z cylinder. Half sizes
+        // describe the core before either margin is applied.
+        separatedTriangleContact: options => triangleContact(wasm.separated_triangle_contact, options),
+        scalarTriangleContact: options => triangleContact(wasm.scalar_triangle_contact, options),
         // A cached point has two body-local anchors and a world-space normal
-        // pointing from B toward A. Neither query changes the simulation.
+        // pointing from B toward A. These queries leave the simulation unchanged.
         manifoldPointFromWorld(pointA, pointB, normalOnB, a, b) {
             check(typeof wasm.manifold_point_from_world === "function");
-            manifoldInput(pointA, pointB, normalOnB, a, b);
+            contactInput(pointA, pointB, normalOnB, a, b);
             check(wasm.manifold_point_from_world() === 9);
-            const data = Array.from(geometryResult(wasm, 9));
-            return { localA: data.slice(0, 3), localB: data.slice(3, 6), normalOnB: data.slice(6, 9) };
+            return manifoldPoint(Array.from(geometryResult(wasm, 9)));
         },
         refreshManifoldPoint(point, a, b, threshold, reportMargin) {
             check(typeof wasm.refresh_manifold_point === "function" && Number.isFinite(threshold) &&
-                Number.isFinite(reportMargin) && Object.prototype.toString.call(point) === "[object Object]");
-            const { localA, localB, normalOnB, ...unknown } = point;
-            check(Object.keys(unknown).length === 0);
-            manifoldInput(localA, localB, normalOnB, a, b);
+                Number.isFinite(reportMargin));
+            writeVectors(wasm, wasm.mesh_values, ...manifoldVectors(point, false), ...manifoldPose(a), ...manifoldPose(b));
             check(wasm.refresh_manifold_point(threshold, reportMargin) === 10);
             const data = Array.from(geometryResult(wasm, 10));
             return { pointA: data.slice(0, 3), pointB: data.slice(3, 6), distance: data[6],
                 transverseSquared: data[7], retained: Boolean(data[8]), reported: Boolean(data[9]) };
+        },
+        // The old distances select which point to replace before refresh.
+        // A null candidate refreshes only the existing contacts.
+        updateContactManifold(points, a, b, candidate, threshold) {
+            check(typeof wasm.update_contact_manifold === "function" && Number.isFinite(threshold) &&
+                Array.isArray(points) && points.length <= 4);
+            const count = points.length, vectors = [];
+            for (let i = 0; i < count; i++) vectors.push(...manifoldVectors(points[i], true));
+            if (candidate !== null) vectors.push(...manifoldVectors(candidate, true));
+            writeVectors(wasm, wasm.mesh_values, ...vectors, ...manifoldPose(a), ...manifoldPose(b));
+            const size = wasm.update_contact_manifold(count, candidate !== null, threshold);
+            check(size >= 0 && size <= 40 && size % 10 === 0);
+            if (size === 0) return [];
+            const data = Array.from(geometryResult(wasm, size));
+            return Array.from({ length: size / 10 }, (_, i) =>
+                ({ ...manifoldPoint(data, 10 * i), distance: data[10 * i + 9] }));
         },
         contacts() {
             const count = wasm.contact_geometry();

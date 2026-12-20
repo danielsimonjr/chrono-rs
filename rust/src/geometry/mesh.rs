@@ -7,12 +7,15 @@ use crate::{
 use std::{collections::BTreeMap, sync::Arc};
 
 mod capsule;
+mod capsule_box;
 mod cuboid;
 mod cylinder;
-mod epa;
+pub(super) mod epa;
 mod gjk;
 mod mesh_pair;
 mod patch;
+mod rounded;
+mod scalar_query;
 mod sphere;
 
 #[derive(Debug, PartialEq)]

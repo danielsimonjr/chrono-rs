@@ -8,7 +8,8 @@ use super::{finite, initialize, Constraint, InitialState, Solution, SolveError};
 #[derive(Clone, Copy, Debug)]
 pub struct Bb {
     pub max_iterations: usize,
-    /// Absolute maximum projected violation, measured as for [super::Psor].
+    /// Absolute maximum projected violation for [Self::solve], or relative
+    /// projected gradient tolerance for [Self::solve_contacts] with contacts.
     pub tolerance: f64,
     pub warm_start: bool,
     /// Scale each gradient entry by the inverse Schur diagonal.
@@ -26,6 +27,44 @@ impl Default for Bb {
     }
 }
 
+// Eigen reduces a dynamic double vector in two alternating pairs on the
+// reference SSE2 build. Preserve that order even on Wasm. A one-bit change
+// in the BB2 denominator can change a later single-precision support point.
+fn dot(values: &[f64], other: &[f64]) -> f64 {
+    debug_assert_eq!(values.len(), other.len());
+    let mut lanes = [0.; 4];
+    let (groups, mut tail) = values.as_chunks::<4>();
+    let (rhs, mut rest) = other.as_chunks::<4>();
+    for (group, r) in groups.iter().zip(rhs) {
+        for ((lane, x), y) in lanes.iter_mut().zip(group).zip(r) {
+            *lane += x * y;
+        }
+    }
+    let mut even = lanes[0] + lanes[2];
+    let mut odd = lanes[1] + lanes[3];
+    if tail.len() >= 2 {
+        even += tail[0] * rest[0];
+        odd += tail[1] * rest[1];
+        tail = &tail[2..];
+        rest = &rest[2..];
+    }
+    tail.iter()
+        .zip(rest)
+        .fold(even + odd, |sum, (x, y)| sum + x * y)
+}
+
+// Each rigid body contributes a fixed-size six-component row. Eigen
+// reduces these in pairs with a different order from a dynamic vector.
+fn rigid_product(c: &Constraint, velocity: &[f64]) -> f64 {
+    let (blocks, tail) = c.jacobian.as_chunks::<6>();
+    let mut result = 0.;
+    for block in blocks {
+        let [a, b, c, d, e, f] = block.map(|(i, j)| velocity[i] * j);
+        result += (a + (c + e)) + (b + (d + f));
+    }
+    result + tail.iter().map(|&(i, j)| velocity[i] * j).sum::<f64>()
+}
+
 impl Bb {
     /// Minimize the dual quadratic over the constraint impulse bounds.
     /// Returns the best feasible iterate if the iteration budget is exhausted.
@@ -37,12 +76,39 @@ impl Bb {
         constraints: &mut [Constraint],
     ) -> Result<Solution, SolveError> {
         let count = constraints.len();
-        self.iterate(inverse_mass, free_velocity, constraints, count, &[])
+        self.iterate(inverse_mass, free_velocity, constraints, count, None)
     }
 
-    /// Use the unscaled impulse metric for coupled friction cones. Scaling
-    /// components separately would change the slope of each cone.
-    pub(crate) fn solve_contacts(
+    /// Solve joint rows followed by coupled friction cones.
+    ///
+    /// Each entry in `friction` gives [sliding, rolling, spinning] coefficients.
+    /// After the first `joint_rows` constraints, supply a unilateral normal
+    /// and two bilateral tangents per contact. If rolling or spinning is
+    /// nonzero, append three bilateral torque rows in spin, roll, roll order.
+    /// A normal lower bound of `-cohesion` allows tensile impulse. All contact
+    /// upper bounds must be infinite. The solver disables preconditioning so
+    /// that scaling the components separately cannot change the cone slope.
+    ///
+    /// With contacts, [Solution::max_violation] is the best projected gradient
+    /// norm relative to the initial gradient norm (denominator at least 1e-10).
+    /// Check [Solution::converged] even on success. The best impulses are
+    /// returned in [Constraint::lambda]. Errors preserve all input impulses.
+    ///
+    /// ```
+    /// use chrono_rs::solver::{Bb, Constraint};
+    /// let mut rows = [
+    ///     Constraint::unilateral(vec![(0, 1.)], 0.),
+    ///     Constraint::bilateral(vec![(1, 1.)], 0.),
+    ///     Constraint::bilateral(vec![(2, 1.)], 0.),
+    /// ];
+    /// let result = Bb::default().solve_contacts(
+    ///     &[1.; 3], &[-1., 0.2, 0.], &mut rows, 0, &[[0.5, 0., 0.]],
+    /// ).unwrap();
+    /// assert!(result.converged);
+    /// assert!((rows[0].lambda - 1.).abs() < 1e-9);
+    /// assert!(result.velocity[1].abs() < 1e-9);
+    /// ```
+    pub fn solve_contacts(
         &self,
         inverse_mass: &[f64],
         free_velocity: &[f64],
@@ -87,7 +153,7 @@ impl Bb {
             free_velocity,
             constraints,
             joint_rows,
-            friction,
+            Some(friction),
         )
     }
 
@@ -97,11 +163,16 @@ impl Bb {
         free_velocity: &[f64],
         constraints: &mut [Constraint],
         joint_rows: usize,
-        friction: &[[f64; 3]],
+        contacts: Option<&[[f64; 3]]>,
     ) -> Result<Solution, SolveError> {
         if self.max_iterations == 0 || !self.tolerance.is_finite() || self.tolerance < 0.0 {
             return Err(SolveError::InvalidSettings);
         }
+        // ChSolverBB checks convergence after the first cold contact
+        // iteration, even when free flight leaves the descriptor empty.
+        // Joint-only problems keep the scalar convergence criterion.
+        let friction = contacts.unwrap_or_default();
+        let coupled = !friction.is_empty() || (contacts.is_some() && constraints.is_empty());
         let InitialState { mut velocity, rows } =
             initialize(inverse_mass, free_velocity, constraints, self.warm_start)?;
         let (diagonal, mut lambda): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
@@ -137,19 +208,41 @@ impl Bb {
         let mut history = [0.0_f64; 10];
         let mut objective = 0.0;
         let metric = |i: usize| if self.precondition { diagonal[i] } else { 1.0 };
-        let coupled = !friction.is_empty();
         // Subtraction at a shifted cone tip is sensitive to rounding.
-        // Preserve the existing matrix-product path on noncohesive
-        // trajectories, including contacts at the rolling limit.
         let cohesive = constraints[joint_rows..]
             .iter()
             .any(|c| c.lower.is_finite() && c.lower < 0.);
+        // ChSolverBB forms the free right-hand side separately from
+        // N*lambda. Cancellation in J*v can change the best iterate.
+        // Sliding and rolling contacts both use six DOFs per rigid body.
+        // The extra torque rows have zero translational coefficients, but
+        // still need the same per-body products and BB gradient differences.
+        let split = coupled && joint_rows == 0;
+        let difference_gradients = cohesive || split;
+        let mut change = vec![
+            0.;
+            if difference_gradients {
+                constraints.len()
+            } else {
+                0
+            }
+        ];
+        let mut free_gradient = Vec::new();
+        if split {
+            for c in constraints.iter() {
+                free_gradient.push(finite(rigid_product(c, free_velocity) + c.bias)?);
+            }
+        }
         let mut initial_norm = 1.0;
         loop {
             let mut violation = 0.0_f64;
-            if !cohesive || iterations == 0 {
+            if !difference_gradients || iterations == 0 {
                 for (i, c) in constraints.iter().enumerate() {
-                    gradient[i] = c.residual(&velocity, lambda[i])?;
+                    gradient[i] = if split && !self.warm_start {
+                        free_gradient[i]
+                    } else {
+                        c.residual(&velocity, lambda[i])?
+                    };
                     if !coupled {
                         violation = violation.max(c.violation(gradient[i], diagonal[i], lambda[i]));
                     }
@@ -161,8 +254,7 @@ impl Bb {
                 // this distance can change which iterate is retained.
                 const GDIFF: f64 = 1e-6;
                 if iterations == 0 {
-                    initial_norm =
-                        finite(gradient.iter().map(|g| g * g).sum::<f64>().sqrt())?.max(1e-10);
+                    initial_norm = finite(dot(&gradient, &gradient).sqrt())?.max(1e-10);
                 }
                 for (i, c) in constraints.iter().enumerate() {
                     let trial = finite(lambda[i] - GDIFF * gradient[i])?;
@@ -173,11 +265,10 @@ impl Bb {
                     };
                 }
                 project_contacts(&mut direction)?;
-                let squared = direction
-                    .iter()
-                    .zip(&lambda)
-                    .map(|(p, x)| ((p - x) / GDIFF).powi(2))
-                    .sum::<f64>();
+                for (p, x) in direction.iter_mut().zip(&lambda) {
+                    *p = (*p - x) / GDIFF;
+                }
+                let squared = dot(&direction, &direction);
                 violation = finite(squared.sqrt() / initial_norm)?;
             }
             if (!coupled || iterations > 0 || self.warm_start) && violation < max_violation {
@@ -238,10 +329,14 @@ impl Bb {
 
             // Reconstruct the primal velocity at each trial to avoid
             // accumulating drift when an impulse lands exactly at a bound.
-            velocity.copy_from_slice(free_velocity);
+            if split {
+                velocity.fill(0.);
+            } else {
+                velocity.copy_from_slice(free_velocity);
+            }
             for (i, c) in constraints.iter().enumerate() {
                 let trial = finite(lambda[i] + step * direction[i])?;
-                if cohesive {
+                if difference_gradients {
                     direction[i] = trial - lambda[i];
                 }
                 // Contact endpoints were already projected as a block.
@@ -252,22 +347,24 @@ impl Bb {
                 };
                 c.increment(&mut velocity, inverse_mass, lambda[i])?;
             }
-            if cohesive {
+            if difference_gradients {
                 // ChSolverBB differences the accepted iterates and their
                 // gradients. Applying the Schur matrix to the direction
                 // instead can choose a different branch at the cone tip.
-                d_metric_d = 0.;
-                curvature = 0.;
-                y_inverse_metric_y = 0.;
                 for (i, c) in constraints.iter().enumerate() {
-                    let next = c.residual(&velocity, lambda[i])?;
+                    let next = if split {
+                        let schur = rigid_product(c, &velocity) + c.compliance * lambda[i];
+                        finite(schur + free_gradient[i])?
+                    } else {
+                        c.residual(&velocity, lambda[i])?
+                    };
                     let y = finite(next - gradient[i])?;
                     gradient[i] = next;
-                    let s = direction[i];
-                    d_metric_d += s * s;
-                    curvature += s * y;
-                    y_inverse_metric_y += y * y;
+                    change[i] = y;
                 }
+                d_metric_d = dot(&direction, &direction);
+                curvature = dot(&direction, &change);
+                y_inverse_metric_y = dot(&change, &change);
                 finite(curvature)?;
             }
             alpha = if iterations % 2 == 0 {
@@ -303,6 +400,26 @@ impl Bb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cold_contact_solve_checks_convergence_after_one_free_flight_iteration() {
+        let solver = Bb {
+            warm_start: false,
+            ..Bb::default()
+        };
+        let free = [1., -2., 3.];
+        let result = solver
+            .solve_contacts(&[1.; 3], &free, &mut [], 0, &[])
+            .unwrap();
+        assert_eq!(result.iterations, 1);
+        assert!(result.converged);
+        assert_eq!(result.max_violation, 0.);
+        assert_eq!(result.velocity, free);
+        assert_eq!(
+            solver.solve(&[1.; 3], &free, &mut []).unwrap().iterations,
+            0
+        );
+    }
 
     #[test]
     fn coupled_equalities_match_analytic_velocities_with_and_without_scaling() {
@@ -387,6 +504,54 @@ mod tests {
         let mut rows = vec![Constraint::unilateral(vec![(0, 1.)], 0.)];
         rows.extend((1..6).map(|i| Constraint::bilateral(vec![(i, 1.)], 0.)));
         rows
+    }
+
+    #[test]
+    fn rolling_blocks_keep_rigid_reductions_in_a_mixed_contact_solve() {
+        // In the angular row, the two large terms cancel within the odd
+        // lane, leaving -1 in the even lane. A sequential sum loses it.
+        // Two six-DOF bodies each contribute one block to every contact row.
+        let row = |axis: usize, normal: bool| {
+            let mut jacobian = (0..12).map(|i| (i, 0.)).collect::<Vec<_>>();
+            jacobian[axis].1 = 1.;
+            jacobian[axis + 6].1 = -1.;
+            if normal {
+                Constraint::unilateral(jacobian, 0.)
+            } else {
+                Constraint::bilateral(jacobian, 0.)
+            }
+        };
+        let mut rows = vec![row(0, true), row(1, false), row(2, false)];
+        rows.extend((0..6).map(|i| row(i, i == 0)));
+        rows[6].jacobian[4].1 = 1.;
+        rows[6].jacobian[5].1 = 1.;
+        // Only excite the spin row, not either rolling tangent.
+        rows[7].jacobian[4].1 = 0.;
+        rows[8].jacobian[5].1 = 0.;
+        let mut free = [0.; 12];
+        free[0] = -1.;
+        free[3..6].copy_from_slice(&[2f64.powi(54), -1., -2f64.powi(54)]);
+        let result = Bb {
+            max_iterations: 1,
+            ..Bb::default()
+        }
+        .solve_contacts(
+            &[1.; 12],
+            &free,
+            &mut rows,
+            0,
+            &[[0.5, 0., 0.], [0.5, 0.25, 0.5]],
+        )
+        .unwrap();
+        // The cold BB step starts at 1e-4. Clipping spin changes only the
+        // second contact's normal. Rolling lies inside its cone.
+        let projected = (1e-4 + 0.5 * 1e-4) / 1.25;
+        assert_eq!(result.iterations, 1);
+        assert_eq!(rows[0].lambda, 1e-4);
+        assert_eq!(rows[3].lambda, projected);
+        // The cone rescales the trial spin by projected torque over trial magnitude.
+        assert_eq!(rows[6].lambda, (0.5 * projected / 1e-4) * 1e-4);
+        assert_eq!([rows[7].lambda, rows[8].lambda], [0., 0.]);
     }
 
     #[test]

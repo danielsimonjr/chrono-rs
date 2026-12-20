@@ -62,6 +62,9 @@ pub struct Body {
     /// Use a unit rotation. Identity makes REF and COM coincide.
     pub reference_to_com: Frame,
     pub angular_velocity: Vec3,
+    // Unrounded ChFrameMoving state after a sliding contact. Public body
+    // fields remain authoritative if the caller changes either value.
+    pub(crate) rotation_state: Option<(Quat, Quat)>,
     /// Center acceleration in world axes (m/s²), updated on each accepted step.
     pub acceleration: Vec3,
     /// Angular acceleration in world axes (rad/s²) at the updated pose.
@@ -94,11 +97,13 @@ pub struct Body {
     /// Additional NSC collision detection distance in metres.
     pub collision_envelope: f64,
     /// Internal Bullet rounding margin in metres for box contacts with
-    /// triangle meshes. Must be smaller than every box half-length.
+    /// triangle meshes and direct pairs in the scalar BB mesh tree.
+    /// Must be smaller than every box half-length.
     /// Zero disables rounding and is required on other shapes.
     pub mesh_box_margin: f64,
     /// Internal Bullet rounding margin in metres for cylinder contacts with
-    /// triangle meshes. Must be smaller than the radius and half-height.
+    /// triangle meshes and direct pairs in the scalar BB mesh tree.
+    /// Must be smaller than the radius and half-height.
     /// Zero disables rounding and is required on other shapes.
     pub mesh_cylinder_margin: f64,
     /// Per-surface overrides of the world's contact parameters.
@@ -136,6 +141,7 @@ impl Body {
             orientation: Quat::IDENTITY,
             reference_to_com: Frame::IDENTITY,
             angular_velocity: Vec3::ZERO,
+            rotation_state: None,
             acceleration: Vec3::ZERO,
             angular_acceleration: Vec3::ZERO,
             limit_speed: false,
@@ -344,7 +350,12 @@ impl Body {
         }
     }
 
-    fn advance(&mut self, gravity: Vec3, dt: f64) -> Result<(), Error> {
+    fn advance(
+        &mut self,
+        gravity: Vec3,
+        dt: f64,
+        local_spin: Option<(&Body, &mut Vec3)>,
+    ) -> Result<(), Error> {
         if !self.fixed {
             // ChBody::IntLoadResidual_F sums world forces and local torques.
             let q = self.orientation;
@@ -353,6 +364,9 @@ impl Body {
             for slot in &self.accumulators {
                 force += slot.force;
                 torque += slot.torque;
+            }
+            if let Some((old, out)) = local_spin {
+                *out = old.free_contact_spin(self.angular_velocity, torque, dt);
             }
             self.velocity += (gravity + force / self.mass) * dt;
             self.position += self.velocity * dt;
@@ -534,6 +548,8 @@ pub struct ContactSolveStats {
 
 #[derive(Clone, Debug)]
 pub struct System {
+    // Only accepted steps advance Bullet's compound child allocation order.
+    child_pairs: contact::ChildPairs,
     contact_stats: Option<ContactSolveStats>,
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
@@ -582,6 +598,7 @@ impl System {
             joint_solver: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
+            child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
             contact_stiffness: 1e4,
             contact_damping: 10.0,
@@ -758,6 +775,35 @@ impl System {
         self.bodies.get_mut(id)
     }
 
+    /// Set the collision family and allowed family mask. Bound scalar mesh
+    /// proxies are rebound in call order on the next collision pass, even
+    /// for repeated values. Returns false without modifying the body for an
+    /// invalid ID, family above 15 or more than 65,536 pending rebindings.
+    pub fn set_collision_filter(&mut self, id: usize, family: u8, mask: u16) -> bool {
+        let Some(body) = self.bodies.get_mut(id) else {
+            return false;
+        };
+        if family >= 16 {
+            return false;
+        }
+        if let Some(tree) = self
+            .sweep
+            .mesh_tree
+            .as_mut()
+            .filter(|t| id < t.leaf_count())
+        {
+            if tree.filter_edits.len() >= crate::broadphase::MeshTree::MAX_FILTER_EDITS
+                || tree.filter_edits.try_reserve(1).is_err()
+            {
+                return false;
+            }
+            tree.filter_edits.push((id, family, mask));
+        }
+        body.family = family;
+        body.mask = mask;
+        true
+    }
+
     /// Number of translational springs, including [Self::add_tsda] links.
     pub fn spring_count(&self) -> usize {
         self.springs.len()
@@ -929,6 +975,7 @@ impl System {
             &mut self.hits,
             self.nsc.as_ref().map(|_| self.joint_solver),
             self.mesh_contact_mode,
+            &self.child_pairs,
         )?;
         Ok(&self.hits)
     }
@@ -1082,6 +1129,7 @@ impl System {
         self.next.clone_from(&self.bodies);
         for body in &mut self.next {
             body.validate()?;
+            body.rotation_state = None;
             body.orientation = body.orientation.normalized();
             if body.fixed {
                 body.velocity = Vec3::ZERO;
@@ -1126,12 +1174,13 @@ impl System {
             .as_ref()
             .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
             .transpose()?;
-        contact::detect(
+        let child_pairs = contact::detect(
             &mut self.sweep,
             &self.next,
             &mut self.hits,
             self.nsc.as_ref().map(|_| self.joint_solver),
             self.mesh_contact_mode,
+            &self.child_pairs,
         )?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
@@ -1143,15 +1192,23 @@ impl System {
         if self.nsc.is_none() {
             self.apply_contacts(dt)?;
         }
-        for body in &mut self.next {
-            body.advance(self.gravity, dt)?;
+        let material = self.nsc.filter(|_| !self.hits.is_empty());
+        let mut local_spins = Vec::new();
+        if material.is_some()
+            && self.mesh_contact_mode == MeshContactMode::Scalar
+            && self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact
+        {
+            local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
-        let contacts = self.nsc.filter(|_| !self.hits.is_empty()).map(|m| {
-            (
-                m,
-                self.hits.as_slice(),
-                self.trial_contact_loads.as_mut_slice(),
-            )
+        for (id, body) in self.next.iter_mut().enumerate() {
+            let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
+            body.advance(self.gravity, dt, spin)?;
+        }
+        let contacts = material.map(|material| crate::joints::ContactStep {
+            material,
+            hits: &self.hits,
+            loads: &mut self.trial_contact_loads,
+            local_spins: &local_spins,
         });
         let (reactions, contact_stats) =
             if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
@@ -1170,7 +1227,30 @@ impl System {
                 }
                 reactions
             } else {
-                (Vec::new(), None)
+                // A separating body can spend many unconstrained steps in
+                // flight before the next impact. Preserve qdot on that path.
+                let coupled = self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact
+                    && self.nsc.is_some();
+                if coupled {
+                    for (body, old) in self.next.iter_mut().zip(&self.bodies) {
+                        if !old.fixed
+                            && (old.rotation_state.is_some() || old.mesh.is_some())
+                            && body.angular_velocity == old.angular_velocity
+                        {
+                            old.continue_rotation(body, dt);
+                            body.validate()?;
+                        }
+                    }
+                }
+                // The empty projected gradient is exactly zero. ChSolverBB
+                // checks it after one iteration. Keep the free-flight fast
+                // path without allocating rows or round-tripping velocities.
+                let stats = coupled.then_some(ContactSolveStats {
+                    iterations: 1,
+                    relative_residual: 0.,
+                    converged: true,
+                });
+                (Vec::new(), stats)
             };
         // ChBody::IntStateScatter updates the pose before ClampSpeed.
         // Keep solved displacements and impulses, then cap the stored rates.
@@ -1215,6 +1295,8 @@ impl System {
         }
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         self.reactions = reactions;
+        self.child_pairs = child_pairs;
+        self.sweep.commit_order();
         self.contact_stats = contact_stats;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {

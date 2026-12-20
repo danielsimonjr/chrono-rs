@@ -17,6 +17,8 @@ target=${CARGO_TARGET_DIR:-target}
 cargo build --locked --offline --lib --release --target wasm32-unknown-unknown --target-dir "$target"
 mkdir -p "$out"
 cp "$target/wasm32-unknown-unknown/release/chrono_rs.wasm" LICENSE "$out/"
+printf "\nlibccd (scalar intersection test)\n\n" >> "$out/LICENSE"
+cat rust/libccd-LICENSE >> "$out/LICENSE"
 if [ "$runtime" = true ]; then
     # Static imports, plus the lazy particle emitter and WebGPU solver.
     cp rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs \

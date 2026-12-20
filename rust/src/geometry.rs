@@ -4,20 +4,74 @@
 use crate::math::{Frame, Vec3};
 use std::f64::consts::PI;
 
+mod box_detector;
 mod capsule;
 mod capsule_box;
 mod capsule_pair;
 mod convex;
 mod cylinder;
+mod intersection;
 mod manifold;
+
+/// Persistent scalar slots for one ordered pair in the mesh dispatcher.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ChildHistory {
+    /// Box and cylinder witnesses in Bullet proxy order.
+    pub(crate) direct: ContactManifold,
+    /// Primitive slots and single-triangle slots survive different shape tests.
+    pub(crate) primitive: bool,
+    /// Compound against a single face or primitive, in dispatcher order.
+    pub(crate) single: Vec<(usize, ContactManifold)>,
+    /// Larger compound pairs use sparse face IDs in dispatcher order.
+    pub(crate) multiple: Vec<((usize, usize), ContactManifold)>,
+    /// Two two-leaf trees use twice the first face ID plus the second.
+    pub(crate) order: Vec<u8>,
+    pub(crate) manifolds: [ContactManifold; 4],
+}
+impl ChildHistory {
+    /// Reverse a compound pair while keeping each dispatcher slot in place.
+    /// A compound against a single face always dispatches compound-first.
+    pub(crate) fn transpose_compounds(&mut self) {
+        // In the compact 2×2 layout only the off-diagonal indices move.
+        for id in &mut self.order {
+            *id = (*id % 2) * 2 + *id / 2;
+        }
+        self.manifolds.swap(1, 2);
+        for manifold in &mut self.manifolds {
+            manifold.reverse_pair();
+        }
+        for ((a, b), manifold) in &mut self.multiple {
+            std::mem::swap(a, b);
+            manifold.reverse_pair();
+        }
+    }
+
+    // Preserve the compact legacy IDs for two-by-two meshes. Larger
+    // compound pairs use the two face indices in query order.
+    pub(crate) fn child_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.order
+            .iter()
+            .copied()
+            .map(u64::from)
+            .chain(self.single.iter().map(|(id, _)| *id as u64))
+            .chain(
+                self.multiple
+                    .iter()
+                    .map(|&((a, b), _)| ((a as u64) << 32) | b as u64),
+            )
+    }
+}
 mod mesh;
 mod pair;
 mod scalar;
+mod separated;
+mod simplex;
 pub use capsule::Capsule;
 pub use cylinder::Cylinder;
-pub use manifold::{ManifoldPoint, RefreshedPoint};
+pub use manifold::{CachedContact, ContactManifold, ManifoldPoint, RefreshedPoint};
 pub use mesh::CollisionMesh;
 pub(crate) use pair::Primitive;
+pub use separated::{ScalarContact, TrianglePair};
 
 /// Offsets for triangle contacts with boxes and cylinders. Only the envelope is nonphysical.
 #[derive(Default, Clone, Copy)]
@@ -474,6 +528,65 @@ pub fn sphere_sphere(a: Vec3, ra: f64, b: Vec3, rb: f64, separation: f64) -> Opt
 mod tests {
     use super::*;
     use crate::math::Quat;
+
+    fn cached_face(x: f64) -> ContactManifold {
+        ContactManifold::from_points(&[CachedContact {
+            point: ManifoldPoint {
+                local_a: x * Vec3::X,
+                local_b: Vec3::Y,
+                normal_on_b: Vec3::Z,
+            },
+            distance: -x,
+        }])
+        .unwrap()
+    }
+
+    #[test]
+    fn compact_compound_transpose_preserves_slots_and_separations() {
+        let mut cache = ChildHistory {
+            order: vec![3, 1, 2, 0],
+            manifolds: [1., 2., 3., 4.].map(cached_face),
+            ..Default::default()
+        };
+        let original = cache.clone();
+        cache.transpose_compounds();
+        assert_eq!(cache.order, [3, 2, 1, 0]);
+        for (manifold, x) in cache.manifolds.iter().zip([1., 3., 2., 4.]) {
+            let contact = manifold.points()[0];
+            assert_eq!(contact.point.local_a, Vec3::Y);
+            assert_eq!(contact.point.local_b, x * Vec3::X);
+            assert_eq!(contact.point.normal_on_b, -Vec3::Z);
+            assert_eq!(contact.distance, -x);
+        }
+        cache.transpose_compounds();
+        assert_eq!(cache, original);
+    }
+
+    #[test]
+    fn sparse_compound_transpose_keeps_empty_slots_and_single_face_order() {
+        let mut cache = ChildHistory {
+            multiple: vec![((0, 257), cached_face(2.)), ((9, 7), Default::default())],
+            ..Default::default()
+        };
+        let original = cache.clone();
+        cache.transpose_compounds();
+        assert_eq!(
+            cache.child_ids().collect::<Vec<_>>(),
+            [257u64 << 32, (7u64 << 32) | 9]
+        );
+        assert_eq!(cache.multiple[0].1.points()[0].point.normal_on_b, -Vec3::Z);
+        assert!(cache.multiple[1].1.points().is_empty());
+        cache.transpose_compounds();
+        assert_eq!(cache, original);
+
+        let mut single = ChildHistory {
+            single: vec![(7, cached_face(1.))],
+            ..Default::default()
+        };
+        let original = single.clone();
+        single.transpose_compounds();
+        assert_eq!(single, original);
+    }
 
     #[test]
     fn half_open_region() {

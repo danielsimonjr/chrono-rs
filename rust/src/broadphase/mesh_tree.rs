@@ -1,0 +1,891 @@
+//! Incremental scalar broadphase for mesh bodies.
+//! The sweep still decides which narrow phases to run.
+use super::{Aabb, Body, Vec3};
+
+const NONE: usize = usize::MAX;
+
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    bounds: Aabb,
+    parent: usize,
+    children: [usize; 2],
+}
+
+impl Node {
+    fn leaf(bounds: Aabb) -> Self {
+        Self {
+            bounds,
+            parent: NONE,
+            children: [NONE; 2],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MeshTree {
+    // Leaf indices are body IDs. The other n-1 slots hold branches.
+    nodes: Vec<Node>,
+    root: usize,
+    path: u32,
+    pub(crate) cleanup: usize,
+    // Filters at the last committed collision pass, indexed by body ID.
+    pub(crate) filters: Vec<(u8, u16)>,
+    // Relative Bullet proxy IDs by body. Empty denotes insertion order.
+    pub(crate) binding_ranks: Vec<usize>,
+    // Ordered setter calls made after binding, including repeated IDs.
+    pub(crate) filter_edits: Vec<(usize, u8, u16)>,
+    // Fixed pairs participate in cleanup and dispatch but not the solver.
+    pub(crate) fixed_slots: Vec<(usize, usize, usize)>,
+}
+
+pub(super) fn intersects(a: Aabb, b: Aabb) -> bool {
+    a.min.x <= b.max.x
+        && a.max.x >= b.min.x
+        && a.min.y <= b.max.y
+        && a.max.y >= b.min.y
+        && a.min.z <= b.max.z
+        && a.max.z >= b.min.z
+}
+
+fn contains(a: Aabb, b: Aabb) -> bool {
+    a.min.x <= b.min.x
+        && a.max.x >= b.max.x
+        && a.min.y <= b.min.y
+        && a.max.y >= b.max.y
+        && a.min.z <= b.min.z
+        && a.max.z >= b.max.z
+}
+
+fn proximity(a: Aabb, b: Aabb) -> f32 {
+    let delta =
+        |x: f64, y: f64, u: f64, v: f64| ((x as f32 + y as f32) - (u as f32 + v as f32)).abs();
+    delta(a.min.x, a.max.x, b.min.x, b.max.x)
+        + delta(a.min.y, a.max.y, b.min.y, b.max.y)
+        + delta(a.min.z, a.max.z, b.min.z, b.max.z)
+}
+
+fn expand(bounds: Aabb) -> Aabb {
+    // Chrono disables the extra contact-threshold padding in updateSingleAabb.
+    let pad = |v: Vec3, d: f32| {
+        Vec3::new(
+            f64::from(v.x as f32 + d),
+            f64::from(v.y as f32 + d),
+            f64::from(v.z as f32 + d),
+        )
+    };
+    Aabb {
+        min: pad(bounds.min, -0.05),
+        max: pad(bounds.max, 0.05),
+    }
+}
+
+impl MeshTree {
+    pub(crate) fn order_faces(body: &Body) -> usize {
+        body.mesh.as_ref().map_or_else(
+            || {
+                usize::from(
+                    body.cuboid.is_some()
+                        || body.cylinder.is_some()
+                        || body.capsule.is_some()
+                        || body.radius > 0.,
+                )
+            },
+            |mesh| mesh.faces().len(),
+        )
+    }
+
+    pub(super) fn rounded(body: &Body) -> bool {
+        body.capsule.is_some() || body.radius > 0.
+    }
+
+    pub(crate) fn direct_pair(a: &Body, b: &Body) -> bool {
+        let valid = |body: &Body| body.mesh.is_none() && Self::order_faces(body) == 1;
+        valid(a) && valid(b)
+    }
+
+    pub(crate) fn supports(bodies: &[Body]) -> bool {
+        bodies.iter().all(|body| body.family < 16) && Self::supported_scene(bodies)
+    }
+
+    pub(crate) fn supports_filters(bodies: &[Body], filters: &[(u8, u16)]) -> bool {
+        filters.len() == bodies.len()
+            && filters.iter().all(|&(family, _)| family < 16)
+            && Self::supported_scene(bodies)
+    }
+
+    // Every pair of supported shapes has a scalar dispatcher. Filters
+    // affect which proxies overlap, but no longer restrict tree membership.
+    fn supported_scene(bodies: &[Body]) -> bool {
+        let mut meshes = 0;
+        for body in bodies {
+            if Self::order_faces(body) == 0 {
+                return false;
+            }
+            meshes += usize::from(body.mesh.is_some());
+        }
+        bodies.len() >= 2 && (bodies.len() >= 3 || meshes != 1 || bodies.iter().any(Self::rounded))
+    }
+
+    pub(super) fn binding_rank(&self, id: usize) -> usize {
+        self.binding_ranks.get(id).copied().unwrap_or(id)
+    }
+
+    // A new Bullet proxy ID follows every surviving proxy. Compact IDs
+    // after the pass to keep the checkpoint independent of elapsed time.
+    fn update_ranks(&mut self, existing: usize, rebound: &[usize], changes: usize) {
+        if changes != 0 {
+            let mut order = vec![NONE; existing + changes];
+            for (id, &edit) in rebound.iter().enumerate() {
+                let rank = if edit == 0 {
+                    self.binding_rank(id)
+                } else {
+                    existing + edit - 1
+                };
+                order[rank] = id;
+            }
+            self.binding_ranks.resize(existing, 0);
+            for (rank, id) in order.into_iter().filter(|&id| id != NONE).enumerate() {
+                self.binding_ranks[id] = rank;
+            }
+            if self.binding_ranks.iter().copied().eq(0..existing) {
+                self.binding_ranks.clear();
+            }
+        }
+        if !self.binding_ranks.is_empty() {
+            self.binding_ranks.extend(existing..self.leaf_count());
+        }
+    }
+
+    pub(crate) fn filter_changed(&self, id: usize, body: &Body) -> bool {
+        self.filters
+            .get(id)
+            .is_some_and(|&old| old != (body.family, body.mask))
+    }
+
+    pub(super) fn bounds(b: &Body) -> Option<Aabb> {
+        let envelope = b.collision_envelope as f32;
+        if let Some(mesh) = &b.mesh {
+            return mesh.scalar_proxy_bounds(
+                b.collision_frame(),
+                envelope,
+                b.mesh_sweep_radius as f32,
+            );
+        }
+        let (shape, frame) = b.primitive()?;
+        shape.scalar_proxy_bounds(frame, envelope, b.scalar_margin() as f32)
+    }
+
+    pub(crate) fn compatible(&self, bodies: &[Body]) -> bool {
+        self.nodes.len() + 1 == 2 * bodies.len()
+            && Self::supports(bodies)
+            // Pending edits replay against the previously committed filters.
+            && (self.filters.is_empty() || Self::supports_filters(bodies, &self.filters))
+    }
+
+    pub(crate) fn leaf_count(&self) -> usize {
+        self.nodes.len() / 2 + 1
+    }
+
+    pub(crate) fn can_extend(&self, bodies: &[Body]) -> bool {
+        self.leaf_count() < bodies.len()
+            && self.compatible(&bodies[..self.leaf_count()])
+            && Self::supports(bodies)
+    }
+
+    // Appended bodies need contiguous leaf IDs. Move only the branches,
+    // preserving topology, fat bounds, optimization path and cleanup cursor.
+    fn grow(&mut self, n: usize) -> Option<()> {
+        let old = self.leaf_count();
+        let extra = n.checked_sub(old)?;
+        if extra == 0 {
+            return Some(());
+        }
+        let shift = |i: usize| if i >= old && i != NONE { i + extra } else { i };
+        self.root = shift(self.root);
+        for node in &mut self.nodes {
+            node.parent = shift(node.parent);
+            node.children = node.children.map(shift);
+        }
+        self.nodes.try_reserve_exact(2 * extra).ok()?;
+        self.nodes.resize(2 * n - 1, Node::leaf(Aabb::default()));
+        self.nodes.copy_within(old..2 * old - 1, n);
+        self.nodes[old..n].fill(Node::leaf(Aabb::default()));
+        Some(())
+    }
+
+    fn branch(&self, i: usize) -> bool {
+        i > self.nodes.len() / 2
+    }
+
+    fn replace(&mut self, parent: usize, old: usize, new: usize) {
+        if parent == NONE {
+            self.root = new;
+        } else {
+            let side = usize::from(self.nodes[parent].children[1] == old);
+            self.nodes[parent].children[side] = new;
+        }
+        self.nodes[new].parent = parent;
+    }
+
+    fn refit(&mut self, mut i: usize) {
+        while i != NONE {
+            let [a, b] = self.nodes[i].children;
+            self.nodes[i].bounds = self.nodes[a].bounds.union(self.nodes[b].bounds);
+            i = self.nodes[i].parent;
+        }
+    }
+
+    fn insert(&mut self, leaf: usize, slot: usize, budget: &mut usize) -> Option<()> {
+        let mut i = self.root;
+        let bounds = self.nodes[leaf].bounds;
+        while self.branch(i) {
+            *budget = budget.checked_sub(1)?;
+            let [a, b] = self.nodes[i].children;
+            i = if proximity(bounds, self.nodes[a].bounds) < proximity(bounds, self.nodes[b].bounds)
+            {
+                a
+            } else {
+                b
+            };
+        }
+        self.replace(self.nodes[i].parent, i, slot);
+        self.nodes[slot].children = [i, leaf];
+        self.nodes[i].parent = slot;
+        self.nodes[leaf].parent = slot;
+        self.refit(slot);
+        Some(())
+    }
+
+    fn reinsert(&mut self, leaf: usize, budget: &mut usize) -> Option<()> {
+        let parent = self.nodes[leaf].parent;
+        let [a, b] = self.nodes[parent].children;
+        let sibling = if a == leaf { b } else { a };
+        let grand = self.nodes[parent].parent;
+        self.replace(grand, parent, sibling);
+        self.refit(grand);
+        self.insert(leaf, parent, budget)
+    }
+
+    // cbtDbvt::optimizeIncremental follows consecutive bits of a path
+    // counter, even on steps where no proxy has moved outside its bounds.
+    fn optimize(&mut self, budget: &mut usize) -> Option<()> {
+        let mut i = self.root;
+        let mut bits = self.path;
+        while self.branch(i) {
+            i = self.nodes[i].children[(bits & 1) as usize];
+            bits = bits.rotate_right(1);
+        }
+        self.path = self.path.wrapping_add(1);
+        self.reinsert(i, budget)
+    }
+
+    fn allowed(&self, a: usize, b: usize) -> bool {
+        let (fa, ma) = self.filters[a];
+        let (fb, mb) = self.filters[b];
+        ma & (1 << fb) != 0 && mb & (1 << fa) != 0
+    }
+
+    pub(crate) const MAX_FILTER_EDITS: usize = 1 << 16;
+
+    pub(crate) const MAX_FIXED_SLOTS: usize = 1 << 20;
+
+    // Bullet keeps the same proxy slot when SetFixed changes either role.
+    // Only the Rust lookup key changes. Child IDs use ascending body IDs.
+    pub(crate) fn pair_key(bodies: &[Body], a: usize, b: usize) -> (usize, usize) {
+        match (bodies[a].fixed, bodies[b].fixed) {
+            (true, true) => (a.min(b), a.max(b)),
+            (false, false) => (a.max(b), a.min(b)),
+            (false, true) => (a, b),
+            (true, false) => (b, a),
+        }
+    }
+
+    pub(crate) fn retained_pairs<'a>(
+        &'a self,
+        bodies: &'a [Body],
+        previous: &'a [(usize, usize)],
+    ) -> impl Iterator<Item = (usize, usize)> + 'a {
+        let mut fixed = self.fixed_slots.iter().peekable();
+        let mut moving = previous.iter().copied();
+        (0..previous.len() + self.fixed_slots.len()).filter_map(move |slot| {
+            let (a, b) = match fixed.next_if(|entry| entry.0 == slot) {
+                Some(&(_, a, b)) => (a, b),
+                None => moving.next()?,
+            };
+            // Drop pairs invalidated by collider replacements.
+            let (first, second) = (bodies.get(a)?, bodies.get(b)?);
+            (first.mesh.is_some() || second.mesh.is_some() || Self::direct_pair(first, second))
+                .then(|| Self::pair_key(bodies, a, b))
+        })
+    }
+
+    pub(crate) fn retained_fixed_slots(
+        &self,
+        bodies: &[Body],
+        previous: &[(usize, usize)],
+    ) -> Vec<(usize, usize, usize)> {
+        self.retained_pairs(bodies, previous)
+            .enumerate()
+            .filter_map(|(slot, (a, b))| bodies[a].fixed.then_some((slot, a, b)))
+            .collect()
+    }
+
+    pub(super) fn advance(
+        prior: Option<&Self>,
+        bodies: &[Body],
+        previous: &[(usize, usize)],
+        order: &mut Vec<(usize, usize)>,
+        removed: &mut Vec<(usize, usize)>,
+    ) -> Option<Self> {
+        let n = bodies.len();
+        let mut budget = 1usize << 24;
+        // Charge each referenced face, even when bodies share a mesh.
+        for b in bodies {
+            budget = budget.checked_sub(Self::order_faces(b))?;
+        }
+        let prior = prior.filter(|tree| tree.compatible(bodies) || tree.can_extend(bodies));
+        let existing = prior.map_or(0, Self::leaf_count);
+        let mut tree = prior.cloned().unwrap_or_else(|| Self {
+            nodes: vec![Node::leaf(Aabb::default()); 2 * n - 1],
+            root: 0,
+            path: 0,
+            cleanup: 0,
+            binding_ranks: Vec::new(),
+            filters: Vec::new(),
+            filter_edits: Vec::new(),
+            fixed_slots: Vec::new(),
+        });
+        tree.grow(n)?;
+        order.extend(tree.retained_pairs(bodies, previous));
+        let mut fixed_count = order.iter().filter(|pair| bodies[pair.0].fixed).count();
+        let mut callbacks = 1;
+        let mut stack = Vec::new();
+        // Each moving pair may be discovered from either leaf. Index
+        // existing pairs once instead of scanning every slot per mover.
+        let mut cached: std::collections::BTreeSet<_> = order.iter().copied().collect();
+        let mut changed = false;
+        // Replay setters with the filter values in effect at each call.
+        // Direct field edits have no recorded order, so reconcile remaining
+        // differences by ID before appending leaves and updating poses.
+        let edits = std::mem::take(&mut tree.filter_edits);
+        tree.filters.extend(
+            bodies[tree.filters.len()..]
+                .iter()
+                .map(|b| (b.family, b.mask)),
+        );
+        let mut rebound = vec![0; existing];
+        let mut changes = 0;
+        enum Update {
+            Set(u8, u16),
+            Reconcile,
+            Pose,
+        }
+        let setters = edits.into_iter().map(|(id, f, m)| (id, Update::Set(f, m)));
+        let reconcile = (0..existing).map(|id| (id, Update::Reconcile));
+        let poses = (existing..n)
+            .chain(0..existing)
+            .map(|id| (id, Update::Pose));
+        for (id, update) in setters.chain(reconcile).chain(poses) {
+            let b = &bodies[id];
+            let filter = match update {
+                Update::Set(f, m) => Some((f, m)),
+                Update::Reconcile if tree.filter_changed(id, b) => Some((b.family, b.mask)),
+                Update::Reconcile => continue,
+                Update::Pose if id < existing && rebound[id] != 0 => continue,
+                Update::Pose => None,
+            };
+            let rebind = filter.is_some();
+            if let Some(filter) = filter {
+                if rebound[id] != 0 {
+                    budget = budget.checked_sub(Self::order_faces(b))?;
+                }
+                changes += 1;
+                rebound[id] = changes;
+                tree.filters[id] = filter;
+            }
+            let added = id >= existing || rebind;
+            let new = Self::bounds(b)?;
+            // createProxy queries the tree immediately after insertion.
+            // Later leaves can change traversal order even among older pairs.
+            if rebind {
+                // Bullet fills each removed pair's slot from the tail.
+                // Recheck the replacement before advancing the cursor.
+                budget = budget.checked_sub(order.len())?;
+                let mut slot = 0;
+                while slot < order.len() {
+                    let (a, b) = order[slot];
+                    if a == id || b == id {
+                        cached.remove(&(a, b));
+                        fixed_count -= usize::from(bodies[a].fixed);
+                        removed.push(order.swap_remove(slot));
+                    } else {
+                        slot += 1;
+                    }
+                }
+                tree.nodes[id].bounds = new;
+                tree.reinsert(id, &mut budget)?;
+            } else if added {
+                tree.nodes[id].bounds = new;
+                if id > 0 {
+                    tree.insert(id, n + id - 1, &mut budget)?;
+                }
+            }
+            let old = tree.nodes[id].bounds;
+            let moved = !contains(old, new);
+            if moved {
+                changed = true;
+                tree.nodes[id].bounds = if intersects(old, new) {
+                    expand(new)
+                } else {
+                    new
+                };
+                tree.reinsert(id, &mut budget)?;
+            }
+            // A fixed body may be repositioned between steps. Query its
+            // updated proxy even if earlier movers have already run.
+            if b.fixed && !moved && !added {
+                continue;
+            }
+            // Query before updating the next mover. Its reinsertion
+            // can change the order in which this mover sees the floor.
+            let region = tree.nodes[id].bounds;
+            stack.push(tree.root);
+            while let Some(i) = stack.pop() {
+                budget = budget.checked_sub(1)?;
+                let node = tree.nodes[i];
+                if !intersects(region, node.bounds) {
+                    continue;
+                }
+                if tree.branch(i) {
+                    stack.extend(node.children);
+                } else if i != id {
+                    callbacks += usize::from(moved || added);
+                    if tree.allowed(id, i) {
+                        let pair = Self::pair_key(bodies, id, i);
+                        if cached.insert(pair) {
+                            if bodies[pair.0].fixed {
+                                fixed_count += 1;
+                                if fixed_count > Self::MAX_FIXED_SLOTS {
+                                    return None;
+                                }
+                            }
+                            order.push(pair);
+                        }
+                    }
+                }
+            }
+        }
+        let present = |(m, f): (usize, usize)| {
+            intersects(tree.nodes[m].bounds, tree.nodes[f].bounds) && tree.allowed(m, f)
+        };
+        if changed {
+            // cbtDbvtBroadphase::collide checks a cyclic slice of the pair
+            // cache on updates. A separated pair retains its slot until the
+            // cursor reaches it. The last slot fills each vacancy, even
+            // when one of those slots belongs to a fixed pair.
+            let mut size = order.len();
+            let mut count = size.min(callbacks.max(size / 10));
+            let mut i = 0;
+            while i < count {
+                let slot = (tree.cleanup % size + i) % size;
+                if present(order[slot]) {
+                    i += 1;
+                } else {
+                    order.swap_remove(slot);
+                    size -= 1;
+                    count -= 1;
+                }
+            }
+            tree.cleanup = if size == 0 {
+                0
+            } else {
+                (tree.cleanup % size + count) % size
+            };
+        }
+        tree.fixed_slots.clear();
+        let mut index = 0;
+        order.retain(|&(a, b)| {
+            let fixed = bodies[a].fixed;
+            if fixed {
+                tree.fixed_slots.push((index, a, b));
+            }
+            index += 1;
+            !fixed
+        });
+        tree.update_ranks(existing, &rebound, changes);
+        tree.optimize(&mut budget)?;
+        Some(tree)
+    }
+}
+
+type Snapshot = Vec<Option<(usize, Aabb)>>;
+
+impl MeshTree {
+    pub(crate) fn snapshot(&self) -> (u32, Snapshot) {
+        let mut stack = vec![self.root];
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        while let Some(i) = stack.pop() {
+            if self.branch(i) {
+                nodes.push(None);
+                stack.extend(self.nodes[i].children.into_iter().rev());
+            } else {
+                nodes.push(Some((i, self.nodes[i].bounds)));
+            }
+        }
+        (self.path, nodes)
+    }
+
+    pub(crate) fn restore(path: u32, entries: Snapshot) -> Option<Self> {
+        // Reverse preorder makes both children available before a branch.
+        // Avoid recursion even for a malformed or skewed tree.
+        let n = entries.len() / 2 + 1;
+        if n < 2 || entries.len() != 2 * n - 1 {
+            return None;
+        }
+        let mut nodes = vec![Node::leaf(Aabb::default()); n];
+        let mut stack = Vec::<usize>::new();
+        for entry in entries.into_iter().rev() {
+            if let Some((id, bounds)) = entry {
+                if id >= n
+                    || !nodes[id].bounds.is_inverted()
+                    || bounds.is_inverted()
+                    || [bounds.min, bounds.max]
+                        .iter()
+                        .any(|p| [p.x, p.y, p.z].iter().any(|v| !(*v as f32).is_finite()))
+                {
+                    return None;
+                }
+                nodes[id].bounds = bounds;
+                stack.push(id);
+            } else {
+                let a = stack.pop()?;
+                let b = stack.pop()?;
+                let parent = nodes.len();
+                nodes[a].parent = parent;
+                nodes[b].parent = parent;
+                nodes.push(Node {
+                    bounds: nodes[a].bounds.union(nodes[b].bounds),
+                    parent: NONE,
+                    children: [a, b],
+                });
+                stack.push(parent);
+            }
+        }
+        if stack.len() != 1 || nodes.len() != 2 * n - 1 {
+            return None;
+        }
+        Some(Self {
+            nodes,
+            root: stack[0],
+            path,
+            cleanup: 0,
+            binding_ranks: Vec::new(),
+            filters: Vec::new(),
+            filter_edits: Vec::new(),
+            fixed_slots: Vec::new(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{geometry::CollisionMesh, surface::TriangleMesh};
+
+    fn triangles(heights: [f64; 3]) -> [Body; 3] {
+        let face = TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap();
+        let mesh = CollisionMesh::new(face).unwrap();
+        heights.map(|z| {
+            let mut body = Body::new(1., Vec3::Z * z).unwrap();
+            body.mesh = Some(mesh.clone());
+            body.mesh_sweep_radius = 1. / 32.;
+            body
+        })
+    }
+
+    fn primitive(cylinder: bool) -> Body {
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        if cylinder {
+            body.cylinder = crate::geometry::Cylinder::new(0.25, 1.);
+            body.mesh_cylinder_margin = 0.0625;
+        } else {
+            body.cuboid = crate::geometry::Cuboid::new(Vec3::new(0.5, 0.5, 1.));
+            body.mesh_box_margin = 0.0625;
+        }
+        body.family = 15;
+        body.mask = 1;
+        body
+    }
+
+    #[test]
+    fn mixed_support_checks_every_primitive_pair_and_committed_filters() {
+        let [mesh, ..] = triangles([0.; 3]);
+        let mut bodies = [mesh, primitive(false), primitive(true), primitive(false)];
+        assert!(MeshTree::supports(&bodies));
+        assert!(MeshTree::supports(&bodies[1..]));
+        assert!(MeshTree::supports(&bodies[1..3]));
+        assert!(!MeshTree::supports(&bodies[1..2]));
+        assert!(!MeshTree::supports(&bodies[..2]));
+        bodies[1].mask = u16::MAX;
+        bodies[3].family = 7;
+        assert!(MeshTree::supports(&bodies));
+        // Enabling two matching boxes should allocate a direct slot.
+        bodies[3].mask |= 1 << 15;
+        assert!(MeshTree::supports(&bodies));
+        let mut order = Vec::new();
+        MeshTree::advance(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
+        assert!(order.contains(&(3, 1)));
+        let old = [(0, u16::MAX), (15, 1), (15, 1), (7, 1)];
+        assert!(MeshTree::supports_filters(&bodies, &old));
+        assert!(!MeshTree::supports_filters(&bodies, &old[..3]));
+        bodies[3].mask = 0;
+        assert!(MeshTree::supports(&bodies));
+        bodies[3].family = 16;
+        assert!(!MeshTree::supports(&bodies));
+        bodies[3] = Body::new(1., Vec3::ZERO).unwrap();
+        bodies[3].radius = 1.;
+        assert!(MeshTree::supports(&bodies));
+    }
+
+    #[test]
+    fn rounded_tree_checks_both_masks_in_either_insertion_order() {
+        let [mesh, ..] = triangles([0.; 3]);
+        let mut sphere = Body::new(1., Vec3::ZERO).unwrap();
+        sphere.radius = 0.25;
+        sphere.family = 1;
+        sphere.mask = 1;
+        let capsule = Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap();
+        for probe in [&sphere, &capsule] {
+            for other in [
+                primitive(false),
+                primitive(true),
+                capsule.clone(),
+                sphere.clone(),
+            ] {
+                assert!(MeshTree::direct_pair(probe, &other));
+                for reverse in [false, true] {
+                    let mut bodies = [mesh.clone(), probe.clone(), other.clone()];
+                    bodies[1].family = 1;
+                    bodies[1].mask = 1;
+                    bodies[2].family = 15;
+                    bodies[2].mask = 1 | (1 << 1);
+                    if reverse {
+                        bodies.swap(1, 2);
+                    }
+                    let mut order = Vec::new();
+                    let mut tree = None;
+                    for (mask1, mask2, expected) in
+                        [(1, 3, false), (0x8001, 3, true), (0x8001, 1, false)]
+                    {
+                        bodies[if reverse { 2 } else { 1 }].mask = mask1;
+                        bodies[if reverse { 1 } else { 2 }].mask = mask2;
+                        assert!(MeshTree::supports(&bodies));
+                        let mut updated = Vec::new();
+                        tree = Some(
+                            MeshTree::advance(
+                                tree.as_ref(),
+                                &bodies,
+                                &order,
+                                &mut updated,
+                                &mut Vec::new(),
+                            )
+                            .unwrap(),
+                        );
+                        order = updated;
+                        assert_eq!(order.contains(&(2, 1)), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bullet_primitive_proxy_rotates_the_enlarged_box_in_the_reference_frame() {
+        for cylinder in [false, true] {
+            let mut body = primitive(cylinder);
+            body.reference_to_com.position = Vec3::X;
+            body.reference_to_com.rotation =
+                crate::math::Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_4);
+            body.collision_envelope = 0.125;
+            let extent = 0.75_f32 * std::f32::consts::FRAC_1_SQRT_2;
+            let bounds = MeshTree::bounds(&body).unwrap();
+            assert_eq!(
+                bounds.min,
+                Vec3::new((1. - extent).into(), (-extent).into(), -0.625)
+            );
+            assert_eq!(
+                bounds.max,
+                Vec3::new((1. + extent).into(), extent.into(), 0.625)
+            );
+            body.position = Vec3::X * f64::MAX;
+            assert!(MeshTree::bounds(&body).is_none());
+        }
+    }
+
+    #[test]
+    fn invalid_committed_family_prevents_tree_reuse() {
+        let mut bodies = triangles([0.; 3]).to_vec();
+        let mut tree =
+            MeshTree::advance(None, &bodies, &[], &mut Vec::new(), &mut Vec::new()).unwrap();
+        tree.filters[1].0 = 16;
+        bodies[1] = primitive(false);
+        bodies[2] = primitive(false);
+        assert!(MeshTree::supports(&bodies));
+        assert!(!tree.compatible(&bodies));
+        bodies.push(bodies[0].clone());
+        assert!(!tree.can_extend(&bodies));
+    }
+
+    #[test]
+    fn mixed_tree_rebinds_before_appending_and_drops_transient_pairs() {
+        let mut bodies = triangles([0.; 3]);
+        let mut order = Vec::new();
+        let mut tree =
+            MeshTree::advance(None, &bodies[..2], &[], &mut order, &mut Vec::new()).unwrap();
+        bodies[2] = primitive(true);
+        assert!(tree.can_extend(&bodies));
+        bodies.swap(1, 2);
+        assert!(!tree.can_extend(&bodies));
+        bodies.swap(1, 2);
+        let mut next = Vec::new();
+        tree = MeshTree::advance(Some(&tree), &bodies, &order, &mut next, &mut Vec::new()).unwrap();
+        assert_eq!(next.len(), 3);
+        let mut bodies = bodies.to_vec();
+        bodies.push(primitive(false));
+        let mut previous = Vec::new();
+        tree =
+            MeshTree::advance(Some(&tree), &bodies, &next, &mut previous, &mut Vec::new()).unwrap();
+        assert_eq!(previous.len(), 5);
+        bodies[3].mask = u16::MAX;
+        tree.filter_edits = vec![(3, 15, u16::MAX), (2, 15, u16::MAX), (2, 15, 1)];
+        let mut removed = Vec::new();
+        let mut final_order = Vec::new();
+        let tree = MeshTree::advance(
+            Some(&tree),
+            &bodies,
+            &previous,
+            &mut final_order,
+            &mut removed,
+        )
+        .unwrap();
+        assert!(removed.contains(&(3, 2)));
+        assert!(!final_order.contains(&(3, 2)));
+        assert_eq!(final_order.len(), 5);
+        assert!(MeshTree::supports_filters(&bodies, &tree.filters));
+    }
+
+    #[test]
+    fn last_rebinding_precedes_new_leaves_and_can_restore_id_order() {
+        let mut bodies = triangles([0.; 3]).to_vec();
+        let mut previous = Vec::new();
+        let mut tree =
+            MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        bodies.push(bodies[0].clone());
+        for (edits, expected) in [
+            (&[0, 1, 0][..], &[2, 1, 0, 3][..]),
+            (&[][..], &[2, 1, 0, 3][..]),
+            (&[0, 1, 2, 3][..], &[][..]),
+        ] {
+            tree.filter_edits
+                .extend(edits.iter().map(|&id| (id, 0, u16::MAX)));
+            let mut order = Vec::new();
+            tree = MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new())
+                .unwrap();
+            assert_eq!(tree.binding_ranks, expected);
+            previous = order;
+        }
+    }
+
+    #[test]
+    fn appended_mover_keeps_prior_topology_and_fixed_slot() {
+        let mut bodies = triangles([0.; 3]).to_vec();
+        bodies[1].fixed = true;
+        bodies[2].fixed = true;
+        let mut previous = Vec::new();
+        let mut tree =
+            MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        bodies.push(bodies[0].clone());
+        // mesh-proxies.sh appends the fourth triangle after the first
+        // optimization pass. A fresh tree would visit leaf 2 before 0.
+        for (z, expected) in [
+            (0., &[(0, 1), (0, 2), (3, 0), (3, 2), (3, 1)][..]),
+            (2., &[(3, 1), (0, 2), (3, 0), (3, 2)][..]),
+            (0., &[(3, 1), (0, 2), (3, 0), (3, 2), (0, 1)][..]),
+        ] {
+            bodies[0].position = Vec3::Z * z;
+            let mut order = Vec::new();
+            tree = MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new())
+                .unwrap();
+            assert_eq!(order, expected);
+            assert_eq!(tree.fixed_slots, [(1, 1, 2)]);
+            previous = order;
+        }
+    }
+
+    #[test]
+    fn fixed_pair_keeps_its_slot_while_the_mover_leaves_and_returns() {
+        let mut bodies = triangles([0.; 3]);
+        bodies[1].fixed = true;
+        bodies[2].fixed = true;
+        let mut prior = None;
+        let mut previous = Vec::new();
+        // mesh-proxies.sh records all three stages in the Bullet cache.
+        for (z, expected) in [
+            (0., &[(0, 1), (0, 2)][..]),
+            (2., &[(0, 2)][..]),
+            (0., &[(0, 2), (0, 1)][..]),
+        ] {
+            bodies[0].position = Vec3::Z * z;
+            let mut order = Vec::new();
+            let tree = MeshTree::advance(
+                prior.as_ref(),
+                &bodies,
+                &previous,
+                &mut order,
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(order, expected);
+            assert_eq!(tree.fixed_slots, [(1, 1, 2)]);
+            prior = Some(tree);
+            previous = order;
+        }
+    }
+
+    #[test]
+    fn moved_fixed_proxy_queries_earlier_movers_on_the_same_step() {
+        let mut bodies = triangles([0., 3. / 32., 2.]);
+        bodies[2].fixed = true;
+        let mut previous = Vec::new();
+        let tree = MeshTree::advance(None, &bodies, &[], &mut previous, &mut Vec::new()).unwrap();
+        assert!(previous.is_empty());
+
+        // Both movers are queried before the last leaf changes position.
+        // Bullet's setAabb queries that leaf on reinsertion. The first
+        // optimization pass put leaf 0 to the right of 1, so the stack
+        // visits 0 first. Both keys keep the moving body first.
+        bodies[2].position = Vec3::Z * (3. / 64.);
+        let mut order = Vec::new();
+        MeshTree::advance(Some(&tree), &bodies, &previous, &mut order, &mut Vec::new()).unwrap();
+        assert_eq!(order, [(0, 2), (1, 2)]);
+    }
+
+    #[test]
+    fn initial_proxy_pairs_follow_each_insertion_query() {
+        let mut bodies = triangles([0., 1. / 64., 2. / 64.]);
+
+        // cbtDbvtBroadphase::createProxy runs collideTV after each insert.
+        // Leaf 1 finds 0 first. Leaf 2 splits its nearer neighbor 1, so the
+        // LIFO traversal visits 2 (self), 1, 0. Sorting by the larger ID
+        // after querying all movers would put (2, 0) before (2, 1).
+        let mut order = Vec::new();
+        MeshTree::advance(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
+        assert_eq!(order, [(1, 0), (2, 1), (2, 0)]);
+
+        // A newly inserted fixed proxy also queries earlier movers.
+        bodies[2].fixed = true;
+        order.clear();
+        MeshTree::advance(None, &bodies, &[], &mut order, &mut Vec::new()).unwrap();
+        assert_eq!(order, [(1, 0), (1, 2), (0, 2)]);
+    }
+}

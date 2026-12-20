@@ -1,0 +1,236 @@
+//! Set CHRONO_ROUNDED_TRACE to save the full replay. Each native.csv row
+//! contains post-step motion and the ordered pre-step contact witnesses.
+use chrono_rs::{
+    geometry::CollisionMesh,
+    joints::Solver,
+    math::Vec3,
+    physics::{Body, ContactResistance, MeshContactMode, Nsc, System},
+    surface::TriangleMesh,
+};
+use std::{
+    fs::File,
+    io::{self, BufWriter, Write},
+};
+
+const DT: f64 = 1. / 256.;
+const SWEEP: f64 = 1. / 32.;
+const OVERLAP: f64 = 1. / 1024.;
+
+fn floor() -> Body {
+    let corner = Vec3::X + Vec3::Y;
+    let surface = TriangleMesh::new(
+        vec![Vec3::ZERO, Vec3::X, Vec3::Y, corner, 0.5 * corner],
+        vec![[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]],
+    )
+    .unwrap();
+    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    body.mesh = Some(CollisionMesh::new(surface).unwrap());
+    body.mesh_sweep_radius = SWEEP;
+    body.fixed = true;
+    body
+}
+
+fn probe(kind: &str, upper: bool) -> (Body, f64) {
+    let (radius, segment) = if upper { (0.1875, 0.5) } else { (0.125, 0.375) };
+    let (mut body, half) = match kind {
+        "sphere" => {
+            let mut body = Body::new(2., Vec3::ZERO).unwrap();
+            body.radius = radius;
+            (body, radius)
+        }
+        "capsule" => (
+            Body::capsule(2., Vec3::ZERO, radius, segment).unwrap(),
+            radius + segment / 2.,
+        ),
+        "box" => {
+            let mut body = Body::cuboid(2., Vec3::ZERO, Vec3::new(0.5, 0.375, 0.5)).unwrap();
+            body.mesh_box_margin = 1. / 128.;
+            (body, 0.25)
+        }
+        "cylinder" => {
+            let mut body = Body::cylinder(2., Vec3::ZERO, 0.25, 0.5).unwrap();
+            body.mesh_cylinder_margin = 1. / 128.;
+            (body, 0.25)
+        }
+        _ => unreachable!(),
+    };
+    body.inertia = Vec3::new(1., 1., 1.);
+    (body, half)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Resistance {
+    None,
+    Both,
+    FloorOnly,
+}
+
+fn run(out: &mut impl Write, fixture: &str, mode: Resistance) -> io::Result<()> {
+    let mut fields = fixture.split(',');
+    let pair = fields.next().unwrap();
+    let friction: f64 = fields.next().unwrap().parse().unwrap();
+    let reverse = match fields.next().unwrap() {
+        "0" => false,
+        "1" => true,
+        _ => panic!("invalid insertion order"),
+    };
+    let mut schedule = fields.next().unwrap().split_whitespace();
+    let mut final_state = fields.map(|v| v.parse::<f64>().unwrap());
+    let gravity = Vec3::new(0., 0., -9.81);
+    let mut world = System::new(gravity);
+    world.mesh_contact_mode = MeshContactMode::Scalar;
+    world.joint_solver = Solver::BarzilaiBorweinContact;
+    assert!(world.set_nsc(Some(Nsc {
+        friction,
+        recovery: 1.,
+        max_recovery_speed: 8.,
+        ..Nsc::default()
+    })));
+    let (first, second) = pair.split_once('-').unwrap();
+    let (mut a, ha) = probe(first, false);
+    let (mut b, hb) = probe(second, true);
+    a.position = Vec3::new(0.5, 0.5, ha + SWEEP - OVERLAP);
+    a.velocity = Vec3::new(0.125, 0., -0.375);
+    b.position = a.position + Vec3::Z * (ha + hb - OVERLAP);
+    b.velocity = Vec3::new(0., 0., -0.75);
+    let mut bodies = [floor(), a, b];
+    let resistance = ContactResistance {
+        rolling: 1. / 128.,
+        spinning: 1. / 256.,
+    };
+    if mode != Resistance::None {
+        bodies[0].resistance = resistance;
+        bodies[1].resistance = resistance;
+        if mode == Resistance::Both {
+            bodies[2].resistance = resistance;
+        }
+    }
+    if reverse {
+        bodies.reverse();
+    }
+    let layer = |id: usize| if reverse { 2 - id } else { id };
+    for mut body in bodies {
+        body.mask = 0x7fff;
+        world.add_body(body);
+    }
+    let ids = [layer(1), layer(2)];
+    let mut replay = world.clone();
+    for step in 0..128 {
+        let before = ids.map(|id| world.body(id).unwrap().velocity);
+        let hits = world.contacts().unwrap().to_vec();
+        world.step(DT).unwrap();
+        replay.step(DT).unwrap();
+        let saved = world.checkpoint().unwrap();
+        assert!(
+            saved == replay.checkpoint().unwrap(),
+            "{pair} mu={friction} reverse={reverse} step={step}"
+        );
+        if matches!(step + 1, 1 | 32 | 64 | 96) {
+            replay = System::from_checkpoint(&saved).unwrap();
+            assert!(replay.checkpoint().unwrap() == saved);
+        }
+
+        write!(out, "{pair},{friction},{},{step}", u8::from(reverse))?;
+        let xyz = |v: Vec3| [v.x, v.y, v.z];
+        for id in ids {
+            let body = world.body(id).unwrap();
+            let q = body.orientation;
+            for (component, value) in xyz(body.position)
+                .into_iter()
+                .chain([q.w, q.x, q.y, q.z])
+                .chain(xyz(body.velocity))
+                .chain(xyz(body.angular_velocity))
+                .enumerate()
+            {
+                if step == 127 {
+                    let expected = final_state.next().unwrap();
+                    if (3..7).contains(&component) {
+                        // Chrono exports its unnormalized quaternion.
+                        assert!((value - expected).abs() < 1e-14, "{pair} orientation");
+                    } else {
+                        assert_eq!(value, expected, "{pair} body {id} component {component}");
+                    }
+                }
+                write!(out, ",{value}")?;
+            }
+        }
+        for (id, velocity) in ids.into_iter().zip(before) {
+            let impulse = DT * world.contact_load(id).unwrap().force;
+            let change = 2. * (world.body(id).unwrap().velocity - velocity - DT * gravity);
+            assert!((impulse - change).norm() < 1e-9);
+            for value in xyz(impulse) {
+                write!(out, ",{value}")?;
+            }
+        }
+        let iterations = world.contact_solve_stats().map_or(0, |s| s.iterations);
+        let mut record = format!("{iterations}:");
+        write!(out, ",{},{}", hits.len(), iterations)?;
+        for hit in hits {
+            let (i, j) = (layer(hit.a), layer(hit.b));
+            assert_eq!(i.abs_diff(j), 1);
+            record.push(if i.min(j) == 0 { '0' } else { '1' });
+            let c = hit.contact;
+            // Chrono's reported contact plane normalizes the collision normal.
+            let normal = c.normal * c.normal.norm_squared().sqrt().recip();
+            let witnesses = if i < j {
+                [c.point_a, c.point_b, normal]
+            } else {
+                [c.point_b, c.point_a, -normal]
+            };
+            write!(out, ",{},{},{}", i.min(j), i.max(j), c.depth)?;
+            for value in witnesses.into_iter().flat_map(xyz) {
+                write!(out, ",{value}")?;
+            }
+        }
+        assert_eq!(
+            record,
+            schedule.next().unwrap(),
+            "{pair} mu={friction} reverse={reverse} step={step}"
+        );
+        writeln!(out)?;
+    }
+    assert!(schedule.next().is_none() && final_state.next().is_none());
+    Ok(())
+}
+
+fn replay(fixtures: &str, mode: Resistance, trace: &str) -> io::Result<()> {
+    let sink: Box<dyn Write> = match std::env::var_os(trace) {
+        Some(path) => Box::new(File::create(path)?),
+        None => Box::new(io::sink()),
+    };
+    let mut out = BufWriter::new(sink);
+    let mut cases = std::collections::BTreeSet::new();
+    for fixture in fixtures.lines() {
+        assert!(cases.insert(fixture.split(',').take(3).collect::<Vec<_>>()));
+        run(&mut out, fixture, mode)?;
+    }
+    assert_eq!(cases.len(), 28);
+    out.flush()
+}
+
+#[test]
+fn rounded_stacks_match_chrono_and_restart() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop.csv"),
+        Resistance::None,
+        "CHRONO_ROUNDED_TRACE",
+    )
+}
+
+#[test]
+fn resistance_at_both_interfaces() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop-resistance.csv"),
+        Resistance::Both,
+        "CHRONO_RESISTANCE_TRACE",
+    )
+}
+
+#[test]
+fn sliding_before_rolling_in_mixed_stacks() -> io::Result<()> {
+    replay(
+        include_str!("mesh-rounded-drop-mixed-resistance.csv"),
+        Resistance::FloorOnly,
+        "CHRONO_MIXED_TRACE",
+    )
+}

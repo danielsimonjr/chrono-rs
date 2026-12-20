@@ -20,7 +20,7 @@ misrepresented as being the original software.
 */
 
 //! Altered Rust scalar vector arithmetic shared by Bullet-compatible collision routines.
-use crate::math::Vec3;
+use crate::math::{Frame, Vec3};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct V(pub(super) f32, pub(super) f32, pub(super) f32);
@@ -74,5 +74,134 @@ impl V {
     }
     pub(super) fn unit(self) -> V {
         self * self.len().recip()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Core {
+    Triangle([V; 3]),
+    Sphere,
+    Capsule { half_height: f32 },
+    Box(V),
+    Cylinder { radius: f32, half_height: f32 },
+}
+
+impl Core {
+    pub(super) fn support(self, d: V) -> V {
+        let sign = |x: f32, y: f32| if x >= 0. { y } else { -y };
+        match self {
+            Self::Triangle([mut p, b, c]) => {
+                // cbtChTriangleShape selects the last tied vertex.
+                for q in [b, c] {
+                    if q.dot(d) >= p.dot(d) {
+                        p = q;
+                    }
+                }
+                p
+            }
+            Self::Sphere => V::default(),
+            Self::Capsule { half_height } => {
+                // Nonvirtual Bullet support normalizes before comparing
+                // endpoints. Tiny directions become +X, and ties choose +Z.
+                let z = if d.sq() < f32::EPSILON * f32::EPSILON {
+                    0.
+                } else {
+                    d.unit().2 * half_height
+                };
+                V(0., 0., sign(z, half_height))
+            }
+            Self::Box(h) => V(sign(d.0, h.0), sign(d.1, h.1), sign(d.2, h.2)),
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => {
+                // CylinderLocalSupportZ picks the positive X rim on axial
+                // queries, and the upper cap if the axial component is zero.
+                let z = sign(d.2, half_height);
+                let length = (d.0 * d.0 + d.1 * d.1).sqrt();
+                if length == 0. {
+                    V(radius, 0., z)
+                } else {
+                    let scale = radius / length;
+                    V(d.0 * scale, d.1 * scale, z)
+                }
+            }
+        }
+    }
+}
+
+pub(super) struct Transform {
+    pub(super) origin: V,
+    pub(super) rows: [V; 3],
+}
+
+impl Transform {
+    pub(super) fn new(frame: Frame) -> Option<Self> {
+        let q = frame.rotation;
+        if !q.is_finite() || (q.norm() - 1.).abs() > 1e-9 {
+            return None;
+        }
+        // ChCollisionModelBullet::SyncPosition casts ChMatrix33 entries
+        // individually. Even a tiny difference matters at a zero threshold.
+        let (w, x, y, z) = (q.w, q.x, q.y, q.z);
+        let rows = [
+            Vec3::new(
+                2. * (w * w + x * x) - 1.,
+                2. * (x * y - w * z),
+                2. * (x * z + w * y),
+            ),
+            Vec3::new(
+                2. * (x * y + w * z),
+                2. * (w * w + y * y) - 1.,
+                2. * (y * z - w * x),
+            ),
+            Vec3::new(
+                2. * (x * z - w * y),
+                2. * (y * z + w * x),
+                2. * (w * w + z * z) - 1.,
+            ),
+        ]
+        .map(V::narrow);
+        Some(Self {
+            origin: V::narrow(frame.position),
+            rows,
+        })
+    }
+
+    // Match cbtTransform::inverse() * other, including the rounding of
+    // each rotated origin before addition.
+    pub(super) fn inverse_product(&self, other: &Self) -> Self {
+        let [x, y, z] = self.rows;
+        let [a, b, c] = other.rows;
+        Self {
+            origin: self.inverse_rotate(other.origin) + self.inverse_rotate(-self.origin),
+            rows: [
+                a * x.0 + b * y.0 + c * z.0,
+                a * x.1 + b * y.1 + c * z.1,
+                a * x.2 + b * y.2 + c * z.2,
+            ],
+        }
+    }
+
+    pub(super) fn world(&self, local: Vec3) -> V {
+        self.apply(V::narrow(local))
+    }
+    pub(super) fn apply(&self, v: V) -> V {
+        let [x, y, z] = self.rows;
+        V(x.dot(v), y.dot(v), z.dot(v)) + self.origin
+    }
+
+    pub(super) fn local(&self, world: Vec3) -> V {
+        self.inverse_rotate(V::narrow(world) - self.origin)
+    }
+    pub(super) fn inverse_rotate(&self, v: V) -> V {
+        let [x, y, z] = self.rows;
+        x * v.0 + y * v.1 + z * v.2
+    }
+}
+
+impl V {
+    pub(super) fn widened(self) -> Vec3 {
+        Vec3::new(self.0.into(), self.1.into(), self.2.into())
     }
 }

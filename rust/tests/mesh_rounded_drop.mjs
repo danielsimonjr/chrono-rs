@@ -1,0 +1,135 @@
+// Set CHRONO_ROUNDED_TRACE to save full rows for mesh-rounded-drop.py.
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { createSystem } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const world = await createSystem(module);
+const replay = await createSystem(module);
+const dt = 1 / 256;
+const gravity = [0, 0, -9.81];
+const floor = { fixed: true, mesh: {
+    vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0.5, 0.5, 0]],
+    triangles: [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]], sweepRadius: 1 / 32,
+} };
+const lower = { sphere: { radius: 0.125 }, capsule: { capsule: [0.125, 0.375] } };
+const upper = {
+    sphere: { radius: 0.1875 }, capsule: { capsule: [0.1875, 0.5] },
+    box: { box: [0.5, 0.375, 0.5] }, cylinder: { cylinder: [0.25, 0.5] },
+};
+const pairs = ["sphere-box", "sphere-cylinder", "capsule-cylinder", "sphere-sphere",
+    "sphere-capsule", "capsule-capsule", "capsule-box"];
+
+function halfHeight(shape) {
+    if (shape.radius) return shape.radius;
+    if (shape.capsule) return shape.capsule[0] + shape.capsule[1] / 2;
+    return (shape.box?.[2] ?? shape.cylinder[1]) / 2;
+}
+
+function setup(pair, friction, reverse, mode) {
+    world.reset(gravity);
+    world.setJointSolver("bb-contact");
+    world.setNsc({ friction, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
+    world.setMeshContactMode("scalar");
+    const [first, second] = pair.split("-");
+    const a = lower[first], b = upper[second];
+    const za = halfHeight(a) + floor.mesh.sweepRadius - 1 / 1024;
+    const zb = za + halfHeight(a) + halfHeight(b) - 1 / 1024;
+    const layers = [floor, { ...a, mass: 2, position: [0.5, 0.5, za] },
+        { ...b, mass: 2, position: [0.5, 0.5, zb] }];
+    const ids = [];
+    for (const layer of reverse ? [2, 1, 0] : [0, 1, 2]) {
+        const shape = layers[layer];
+        const id = world.addBody(shape);
+        ids[layer] = id;
+        world.setCollisionFilter(id, 0, 0x7fff);
+        if (mode === "both" || (mode === "floor" && layer < 2)) {
+            world.setContactResistance(id, { rolling: 1 / 128, spinning: 1 / 256 });
+        }
+        if (!layer) continue;
+        world.setInertia(id, [1, 1, 1]);
+        if (shape.box) world.setMeshBoxMargin(id, 1 / 128);
+        if (shape.cylinder) world.setMeshCylinderMargin(id, 1 / 128);
+        world.setVelocity(id, layer === 1 ? [0.125, 0, -0.375] : [0, 0, -0.75]);
+    }
+    return ids;
+}
+
+function appendHit(row, hit, ids) {
+    const a = ids.indexOf(hit.a), b = ids.indexOf(hit.b);
+    assert.ok(a >= 0 && b >= 0 && a !== b);
+    const [x, y, z] = hit.normal;
+    // Match Chrono's second normalization when constructing the contact plane.
+    const scale = 1 / Math.sqrt(x * x + y * y + z * z);
+    const normal = hit.normal.map(v => v * scale);
+    if (a < b) row.push(a, b, hit.depth, ...hit.pointA, ...hit.pointB, ...normal);
+    else row.push(b, a, hit.depth, ...hit.pointB, ...hit.pointA, ...normal.map(v => -v));
+}
+
+async function compare(mode, suffix, trace) {
+    const file = new URL(`./mesh-rounded-drop${suffix}.csv`, import.meta.url);
+    const fixtures = (await readFile(file, "utf8")).trim().split("\n");
+    const rows = [];
+    let scene = 0;
+    for (const pair of pairs) {
+        for (const friction of [0, 0.5]) {
+            for (const reverse of [0, 1]) {
+                const [name, mu, order, schedule, ...state] = fixtures[scene++].split(",");
+                assert.deepEqual([name, Number(mu), Number(order)], [pair, friction, reverse]);
+                const expected = schedule.split(" ");
+                assert.equal(expected.length, 128);
+                assert.equal(state.length, 26);
+                const ids = setup(pair, friction, reverse, mode);
+                const movers = ids.slice(1);
+                for (let step = 0; step < 128; step++) {
+                    const row = [pair, friction, reverse, step];
+                    const key = row.join("/");
+                    const hits = world.contacts();
+                    const before = movers.map(id => world.state(id).velocity);
+                    replay.restore(world.checkpoint());
+                    assert.deepEqual(replay.contacts(), hits, key);
+                    world.step(dt);
+                    replay.step(dt);
+                    assert.deepEqual(replay.checkpoint(), world.checkpoint(), key);
+                    for (const id of movers) {
+                        const s = world.state(id);
+                        row.push(...s.position, ...s.orientation, ...s.velocity, ...s.angularVelocity);
+                    }
+                    for (const [i, id] of movers.entries()) {
+                        const velocity = world.state(id).velocity;
+                        const impulse = world.contactLoad(id).force.map(f => dt * f);
+                        impulse.forEach((v, j) => assert.ok(
+                            Math.abs(v - 2 * (velocity[j] - before[i][j] - gravity[j] * dt)) < 1e-10, key));
+                        row.push(...impulse);
+                    }
+                    row.push(hits.length, world.contactSolveStats()?.iterations ?? 0);
+                    for (const hit of hits) appendHit(row, hit, ids);
+                    assert.equal(row.length, 38 + 12 * hits.length, key);
+                    assert.ok(row.slice(1).every(Number.isFinite), key);
+                    const sequence = hits.map(hit => {
+                        const a = ids.indexOf(hit.a), b = ids.indexOf(hit.b);
+                        assert.equal(Math.abs(a - b), 1, key);
+                        return Math.min(a, b);
+                    }).join("");
+                    assert.equal(row[37] + ":" + sequence, expected[step], key);
+                    if (step === 127) {
+                        state.forEach((value, i) => {
+                            const delta = Math.abs(row[i + 4] - Number(value));
+                            // Chrono exports its unnormalized quaternion.
+                            if (i % 13 >= 3 && i % 13 <= 6) assert.ok(delta < 1e-14, key);
+                            else assert.equal(delta, 0, key);
+                        });
+                    }
+                    if (trace) rows.push(row.join(","));
+                }
+            }
+        }
+    }
+    assert.equal(scene, fixtures.length);
+    if (trace) await writeFile(trace, rows.join("\n") + "\n");
+}
+
+await compare("none", "", process.env.CHRONO_ROUNDED_TRACE);
+await compare("both", "-resistance", process.env.CHRONO_RESISTANCE_TRACE);
+await compare("floor", "-mixed-resistance", process.env.CHRONO_MIXED_TRACE);

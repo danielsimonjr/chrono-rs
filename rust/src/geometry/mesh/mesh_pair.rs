@@ -2,8 +2,17 @@
 //! Each vertex and undirected edge belongs to its first triangle, with
 //! the neighboring triangle's opposite vertex defining the edge's wing.
 use super::{checked_frame, patch, Aabb, CollisionMesh, Contact, Frame, Vec3};
+use crate::geometry::{
+    scalar::{Transform, V},
+    CachedContact, ChildHistory, ContactManifold, ManifoldPoint,
+};
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
+
+mod compound;
+pub(super) use compound::{query_bounds, slots_for_bounds};
+mod dispatcher;
+mod local;
 
 const EDGE_TOL: f64 = 1e-3;
 
@@ -80,6 +89,25 @@ fn prepare(mesh: &CollisionMesh, vertices: &[Vec3]) -> Option<Vec<Face>> {
 }
 
 impl Face {
+    // ChUtilsGeometry::PointTrianglePlaneDistance tests these rounded
+    // barycentric coordinates without a tolerance. A projected vertex
+    // one ulp past an edge can otherwise add a second manifold point.
+    fn scalar_contains(&self, p: Vec3) -> bool {
+        let [a, b, c] = self.points;
+        let dx = b - a;
+        let dy = c - a;
+        let wp = p - a;
+        let d00 = dx.dot(dx);
+        let d01 = dx.dot(dy);
+        let d11 = dy.dot(dy);
+        let d20 = wp.dot(dx);
+        let d21 = wp.dot(dy);
+        let denom = d00 * d11 - d01 * d01;
+        let u = (d11 * d20 - d01 * d21) / denom;
+        let v = (d00 * d21 - d01 * d20) / denom;
+        u >= 0. && v >= 0. && u + v <= 1.
+    }
+
     fn contains(&self, p: Vec3) -> bool {
         (0..3).all(|i| {
             let a = self.points[i];
@@ -121,22 +149,123 @@ fn replacement(cache: &[Contact], new: &Contact) -> usize {
     slot
 }
 
+// Connected triangles use double vertices with the individual entries of
+// Bullet's scalar world transform widened before matrix multiplication.
+fn world_faces(mesh: &CollisionMesh, frame: Frame) -> Option<Vec<Face>> {
+    let transform = Transform::new(frame)?;
+    let [x, y, z] = transform.rows.map(V::widened);
+    let vertices: Vec<_> = mesh
+        .vertices()
+        .iter()
+        .map(|&v| transform.origin.widened() + Vec3::new(x.dot(v), y.dot(v), z.dot(v)))
+        .collect();
+    prepare(mesh, &vertices)
+}
+
+struct ScalarPair {
+    frames: [Frame; 2],
+    threshold: f32,
+    margin: f64,
+    manifold: ContactManifold,
+}
+
+impl ScalarPair {
+    // _add_contact narrows the unswept B witness before offsetting it.
+    // Bullet reconstructs A from B and the scalar gap, not from vertex A.
+    fn insert(&mut self, a: Vec3, b: Vec3, offset_b: f64, depth: f64) -> Option<()> {
+        let delta = a - b;
+        let length = delta.norm_squared().sqrt();
+        let normal = V::narrow(if length < f64::MIN_POSITIVE {
+            Vec3::X
+        } else {
+            delta * length.recip()
+        });
+        let pb = V::narrow(b) + normal * offset_b as f32;
+        let distance = depth as f32;
+        let pa = pb + normal * distance;
+        let [fa, fb] = self.frames;
+        let point =
+            ManifoldPoint::from_world(fa, fb, pa.widened(), pb.widened(), normal.widened())?;
+        self.manifold.insert(
+            CachedContact {
+                point,
+                distance: distance.into(),
+            },
+            self.threshold * self.threshold,
+        )
+    }
+
+    fn report(&mut self, hits: &mut Vec<Contact>) -> Option<()> {
+        let [a, b] = self.frames;
+        let threshold = self.threshold.into();
+        for (normal_on_b, hit) in self.manifold.report_pair(a, b, threshold, self.margin)? {
+            let n = -normal_on_b;
+            hits.push(Contact {
+                point_a: hit.point_a,
+                point_b: hit.point_b,
+                normal: n * n.norm_squared().sqrt().recip(),
+                depth: hit.distance,
+                effective_radius: 0.1,
+            });
+        }
+        Some(())
+    }
+}
+
 struct Contacts {
     radius: f64,
     other_radius: f64,
     cache: Vec<Contact>,
+    scalar: Option<ScalarPair>,
 }
 
 impl Contacts {
+    fn process(
+        &mut self,
+        a: &Face,
+        b: &Face,
+        frame: Frame,
+        remaining: &mut usize,
+        hits: &mut Vec<Contact>,
+    ) -> Option<()> {
+        if let Some(scalar) = &mut self.scalar {
+            scalar.manifold.clear();
+        }
+        self.vertex_face(a, b, false)?;
+        self.vertex_face(b, a, true)?;
+        self.edge_edge(a, b)?;
+        // Separate pairs may contribute identical seam contacts.
+        if let Some(scalar) = &mut self.scalar {
+            scalar.report(hits)?;
+        }
+        if hits.len() + self.cache.len() > CollisionMesh::MAX_ELEMENTS {
+            *remaining = 0;
+            return None;
+        }
+        for hit in self.cache.drain(..) {
+            hits.push(patch::to_world(hit, frame)?);
+        }
+        Some(())
+    }
+
     fn new(radius: f64, other_radius: f64) -> Self {
         Self {
             radius,
             other_radius,
             cache: Vec::with_capacity(4),
+            scalar: None,
         }
     }
 
     fn push(&mut self, a: Vec3, b: Vec3, normal: Vec3, distance: f64) -> Option<()> {
+        if let Some(scalar) = &mut self.scalar {
+            return scalar.insert(
+                a,
+                b,
+                self.other_radius,
+                distance - (self.radius + self.other_radius),
+            );
+        }
         let new = Contact {
             normal,
             point_a: a + normal * self.radius,
@@ -186,7 +315,12 @@ impl Contacts {
             let distance = (p - target.points[0]).dot(n);
             if distance > 0. && distance < self.radius + self.other_radius {
                 let plane = p - n * distance;
-                if target.contains(plane) {
+                let inside = if self.scalar.is_some() {
+                    target.scalar_contains(plane)
+                } else {
+                    target.contains(plane)
+                };
+                if inside {
                     if flip {
                         self.push(plane, p, n, distance)?;
                     } else {
@@ -206,6 +340,28 @@ impl Contacts {
                 let Some(wb) = wb else { continue };
                 let y = b.points[(j + 1) % 3] - b.points[j];
                 let delta = b.points[j] - a.points[i];
+                if let Some(scalar) = &mut self.scalar {
+                    let Some((u, v)) = edge_parameters(x, y, -delta) else {
+                        continue;
+                    };
+                    let pa = a.points[i] + x * u;
+                    let pb = b.points[j] + y * v;
+                    let d = pb - pa;
+                    let distance = d.norm_squared().sqrt();
+                    if distance > 0.
+                        && distance < self.radius + self.other_radius
+                        && wa.accepts(d, a.normal)
+                        && wb.accepts(-d, b.normal)
+                    {
+                        scalar.insert(
+                            pa,
+                            pb,
+                            self.other_radius,
+                            distance - (self.radius + self.other_radius),
+                        )?;
+                    }
+                    continue;
+                }
                 // ClosestLinesPoints with cross products to avoid subtraction
                 // of nearly equal squared lengths for near-parallel edges.
                 let cross = x.cross(y);
@@ -235,6 +391,29 @@ impl Contacts {
         }
         Some(())
     }
+}
+
+// Match ChUtilsGeometry::ClosestLinesPoints in scalar mode. The two
+// reconstructed witnesses determine Bullet's normal. Reordering the dot
+// products can change the friction solve even for perpendicular edges.
+fn edge_parameters(x: Vec3, y: Vec3, offset: Vec3) -> Option<(f64, f64)> {
+    const EPS: f64 = 1e-20;
+    let short = |d: Vec3| d.x.abs() < EPS && d.y.abs() < EPS && d.z.abs() < EPS;
+    if short(x) || short(y) {
+        return None;
+    }
+    let oy = offset.dot(y);
+    let yx = y.dot(x);
+    let ox = offset.dot(x);
+    let yy = y.dot(y);
+    let xx = x.dot(x);
+    let denom = xx * yy - yx * yx;
+    if denom.abs() < EPS {
+        return None;
+    }
+    let u = (oy * yx - ox * yy) / denom;
+    let v = (oy + yx * u) / yy;
+    ((0. ..=1.).contains(&u) && (0. ..=1.).contains(&v)).then_some((u, v))
 }
 
 impl Wing {
@@ -344,6 +523,99 @@ impl Tree {
     }
 }
 
+// cbtChTriangleShape::getAabb narrows local vertices *before* the
+// transform. The narrow phase instead uses the full precision vertices.
+fn face_bounds(
+    mesh: &CollisionMesh,
+    id: usize,
+    transform: &Transform,
+    [e, r]: [f32; 2],
+) -> Option<Aabb> {
+    let envelope = V(e, e, e);
+    let sweep = V(r, r, r);
+    let mut bound = Aabb::default();
+    for &vertex in &mesh.faces()[id] {
+        let point = transform.world(mesh.vertices()[vertex]);
+        let min = (point - envelope - sweep).widened();
+        let max = (point + envelope + sweep).widened();
+        if !min.is_finite() || !max.is_finite() {
+            return None;
+        }
+        bound.include(min);
+        bound.include(max);
+    }
+    Some(bound)
+}
+
+impl CollisionMesh {
+    pub(crate) fn scalar_proxy_bounds(
+        &self,
+        frame: Frame,
+        envelope: f32,
+        sweep: f32,
+    ) -> Option<Aabb> {
+        let margins = [envelope, sweep];
+        let transform = Transform::new(frame)?;
+        if self.faces().len() == 1 {
+            return face_bounds(self, 0, &transform, margins);
+        }
+        // Bullet rotates the compound's local bounding box as a unit.
+        let identity = Transform::new(Frame::IDENTITY)?;
+        let mut bounds = Aabb::default();
+        for id in 0..self.faces().len() {
+            bounds = bounds.union(face_bounds(self, id, &identity, margins)?);
+        }
+        // InjectTriangleProxy sets the compound margin to envelope plus sweep.
+        local::transformed_with_margin(bounds, &transform, envelope + sweep)
+    }
+}
+
+fn child_bounds(mesh: &CollisionMesh, frame: Frame, margins: [f32; 2]) -> Option<[Aabb; 2]> {
+    let transform = Transform::new(frame)?;
+    Some([
+        face_bounds(mesh, 0, &transform, margins)?,
+        face_bounds(mesh, 1, &transform, margins)?,
+    ])
+}
+
+// For two leaves per tree, MycollideTT's stack pops 11, 01, 10, 00.
+// Bullet allocates a manifold even for an empty narrow-phase result.
+// It adds new pairs first, then releases stale slots in prior cache order.
+fn child_order(old: &[u8], a: [Aabb; 2], b: [Aabb; 2], visited: [bool; 4]) -> Option<Vec<u8>> {
+    if old.len() > 4
+        || old
+            .iter()
+            .enumerate()
+            .any(|(i, &id)| id >= 4 || old[..i].contains(&id))
+    {
+        return None;
+    }
+    let mut order = Vec::with_capacity(4);
+    order.extend_from_slice(old);
+    let overlaps = |id: u8| {
+        let x = a[usize::from(id / 2)];
+        let y = b[usize::from(id % 2)];
+        // Bullet's test includes touching bounds on both sides.
+        x.min.x <= y.max.x
+            && y.min.x <= x.max.x
+            && x.min.y <= y.max.y
+            && y.min.y <= x.max.y
+            && x.min.z <= y.max.z
+            && y.min.z <= x.max.z
+    };
+    for id in [3, 1, 2, 0] {
+        if visited[usize::from(id)] && overlaps(id) && !order.contains(&id) {
+            order.push(id);
+        }
+    }
+    for &id in old {
+        if !overlaps(id) {
+            order.swap_remove(order.iter().position(|&item| item == id)?);
+        }
+    }
+    Some(order)
+}
+
 impl CollisionMesh {
     /// Chrono connected triangle contacts with nonnegative sphere sweeps.
     /// Face winding is outward. Only positive gaps strictly below the sum
@@ -378,13 +650,36 @@ impl CollisionMesh {
         other_radius: f64,
         remaining: &mut usize,
     ) -> Option<Vec<Contact>> {
+        self.mesh_pair_query(
+            other,
+            [frame, other_frame],
+            [radius, other_radius],
+            None,
+            remaining,
+            None,
+        )
+    }
+
+    pub(crate) fn mesh_pair_query(
+        &self,
+        other: &CollisionMesh,
+        frames: [Frame; 2],
+        [radius, other_radius]: [f64; 2],
+        scalar_margins: Option<[[f32; 2]; 2]>,
+        remaining: &mut usize,
+        output: Option<(&mut ChildHistory, &mut Vec<usize>)>,
+    ) -> Option<Vec<Contact>> {
+        let (history, mut counts) = output.unzip();
+        let [frame, other_frame] = frames;
         let frame = checked_frame(frame)?;
         let other_frame = checked_frame(other_frame)?;
         let reach = radius + other_radius;
         if radius < 0. || other_radius < 0. || !reach.is_finite() {
             return None;
         }
-        if reach == 0. {
+        let two_by_two =
+            scalar_margins.is_some() && self.faces().len() == 2 && other.faces().len() == 2;
+        if reach == 0. && !two_by_two {
             return Some(Vec::new());
         }
         charge(
@@ -394,9 +689,115 @@ impl CollisionMesh {
                 + self.faces().len()
                 + other.faces().len(),
         )?;
-        let vertices = patch::local_vertices(other, other_frame, frame)?;
-        let first = prepare(self, self.vertices())?;
-        let second = prepare(other, &vertices)?;
+        let mut pair = Contacts::new(radius, other_radius);
+        let (first, second) = if let Some([[_, a], [_, b]]) = scalar_margins {
+            let margin = f64::from(a) + f64::from(b);
+            let threshold = 0.3 * radius.min(other_radius) as f32;
+            if !(threshold * threshold).is_finite() || !margin.is_finite() {
+                return None;
+            }
+            pair.scalar = Some(ScalarPair {
+                frames: [frame, other_frame],
+                threshold,
+                margin,
+                manifold: ContactManifold::default(),
+            });
+            (world_faces(self, frame)?, world_faces(other, other_frame)?)
+        } else {
+            let vertices = patch::local_vertices(other, other_frame, frame)?;
+            (prepare(self, self.vertices())?, prepare(other, &vertices)?)
+        };
+        if two_by_two {
+            charge(remaining, 4)?;
+            let [ma, mb] = scalar_margins?;
+            // The local tree controls dispatch. World bounds independently
+            // control eviction, so an unvisited pair may still report points.
+            let visited = local::overlaps(self, other, [frame, other_frame], [ma, mb])?;
+            let mut next = ChildHistory {
+                order: child_order(
+                    history.as_ref().map_or(&[], |h| h.order.as_slice()),
+                    child_bounds(self, frame, ma)?,
+                    child_bounds(other, other_frame, mb)?,
+                    visited,
+                )?,
+                ..ChildHistory::default()
+            };
+            let mut hits = Vec::new();
+            for &id in &next.order {
+                let start = hits.len();
+                let index = usize::from(id);
+                if visited[index] {
+                    pair.process(
+                        &first[index / 2],
+                        &second[index % 2],
+                        frame,
+                        remaining,
+                        &mut hits,
+                    )?;
+                } else {
+                    let scalar = pair.scalar.as_mut()?;
+                    scalar.manifold = history.as_ref()?.manifolds[index].clone();
+                    scalar.report(&mut hits)?;
+                }
+                if let Some(n) = counts.as_mut() {
+                    n.push(hits.len() - start);
+                }
+                next.manifolds[index] = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
+            }
+            if let Some(history) = history {
+                *history = next;
+            }
+            return Some(hits);
+        }
+        if let Some(offsets) = scalar_margins.filter(|_| first.len() > 1) {
+            let frames = [frame, other_frame];
+            let single = second.len() == 1;
+            let mut next = ChildHistory::default();
+            let mut hits = Vec::new();
+            let slots = if single {
+                let old = history.as_ref().map_or(&[][..], |h| h.single.as_slice());
+                compound::slots(self, other, frames, offsets, old, remaining)?
+                    .into_iter()
+                    .map(|(id, old)| ((id, 0), old))
+                    .collect()
+            } else {
+                let old = history.as_ref().map_or(&[][..], |h| h.multiple.as_slice());
+                dispatcher::slots(self, other, frames, offsets, old, remaining)?
+            };
+            for ((a, b), old) in slots {
+                let start = hits.len();
+                if let Some(index) = old {
+                    let previous = history.as_ref()?;
+                    let scalar = pair.scalar.as_mut()?;
+                    scalar.manifold = if single {
+                        &previous.single[index].1
+                    } else {
+                        &previous.multiple[index].1
+                    }
+                    .clone();
+                    scalar.report(&mut hits)?;
+                    if hits.len() > Self::MAX_ELEMENTS {
+                        *remaining = 0;
+                        return None;
+                    }
+                } else {
+                    pair.process(&first[a], &second[b], frame, remaining, &mut hits)?;
+                }
+                let manifold = std::mem::take(&mut pair.scalar.as_mut()?.manifold);
+                if let Some(n) = counts.as_mut() {
+                    n.push(hits.len() - start);
+                }
+                if single {
+                    next.single.push((a, manifold));
+                } else {
+                    next.multiple.push(((a, b), manifold));
+                }
+            }
+            if let Some(history) = history {
+                *history = next;
+            }
+            return Some(hits);
+        }
         let margin = Vec3::new(reach, reach, reach);
         // Direct scanning costs less for small inputs. Keep the tree on B
         // for large queries so we never transpose Bullet's local-A cache.
@@ -410,7 +811,6 @@ impl CollisionMesh {
             }
             Some(tree)
         };
-        let mut pair = Contacts::new(radius, other_radius);
         let mut hits = Vec::new();
         let mut candidates = Vec::new();
         for a in &first {
@@ -433,18 +833,7 @@ impl CollisionMesh {
             }
             for &i in &candidates {
                 let b = &second[i];
-                pair.vertex_face(a, b, false)?;
-                pair.vertex_face(b, a, true)?;
-                pair.edge_edge(a, b)?;
-                // Bullet clears the manifold for each triangle pair.
-                // Separate pairs may contribute identical seam contacts.
-                if hits.len() + pair.cache.len() > Self::MAX_ELEMENTS {
-                    *remaining = 0;
-                    return None;
-                }
-                for hit in pair.cache.drain(..) {
-                    hits.push(patch::to_world(hit, frame)?);
-                }
+                pair.process(a, b, frame, remaining, &mut hits)?;
             }
         }
         Some(hits)
@@ -456,11 +845,35 @@ mod tests {
     use super::*;
     use crate::{math::Quat, surface::TriangleMesh};
 
+    #[test]
+    fn scalar_edge_parameters_include_endpoints_and_reject_parallel_lines() {
+        let (x, y) = (Vec3::X, Vec3::Y);
+        assert_eq!(edge_parameters(x, y, -x), Some((1., 0.)));
+        assert_eq!(
+            edge_parameters(x, y, y - x * 0.5 + Vec3::Z),
+            Some((0.5, 1.))
+        );
+        assert!(edge_parameters(x, y, -2. * x).is_none());
+        assert!(edge_parameters(x, x, Vec3::Z).is_none());
+        assert!(edge_parameters(1e-21 * x, 1e20 * y, Vec3::ZERO).is_none());
+    }
+
     const I: Frame = Frame::IDENTITY;
     const D: f64 = 1. / 32.;
 
     fn triangle(p: [Vec3; 3]) -> CollisionMesh {
         CollisionMesh::new(TriangleMesh::new(p.to_vec(), vec![[0, 1, 2]]).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn scalar_projection_distinguishes_a_boundary_from_one_ulp_outside() {
+        let points = [Vec3::Y, Vec3::X + Vec3::Y, Vec3::ZERO];
+        let face = prepare(&triangle(points), &points).unwrap().remove(0);
+        let outside = Vec3::new(0.5, 1. + f64::EPSILON, 0.);
+        assert!(face.scalar_contains(0.5 * Vec3::X + Vec3::Y));
+        assert!(face.scalar_contains(0.5 * (Vec3::X + Vec3::Y)));
+        assert!(!face.scalar_contains(outside));
+        assert!(face.contains(outside));
     }
 
     fn point() -> CollisionMesh {
@@ -631,6 +1044,69 @@ mod tests {
             faces.push([n, n + 1, n + 2]);
         }
         CollisionMesh::new(TriangleMesh::new(points, faces).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn scalar_compounds_keep_slots_even_at_tangency() {
+        let floor = copies(
+            &[
+                Vec3::new(-2., -2., 0.),
+                Vec3::new(2., -2., 0.),
+                Vec3::Y * 2.,
+            ],
+            [Vec3::ZERO, Vec3::Z * (D / 4.)].into_iter(),
+        );
+        let probes = copies(
+            point().vertices(),
+            [-Vec3::X * 0.5, Vec3::X * 0.5].into_iter(),
+        );
+        let mut order = ChildHistory::default();
+        let query = |z, order: &mut ChildHistory, remaining: &mut usize| {
+            floor.mesh_pair_query(
+                &probes,
+                [I, Frame::new(Vec3::Z * z, Quat::IDENTITY)],
+                [D, D],
+                Some([[0., D as f32]; 2]),
+                remaining,
+                Some((order, &mut Vec::new())),
+            )
+        };
+        let hits = query(D, &mut order, &mut 100).unwrap();
+        assert_eq!(order.order, [3, 1, 2, 0]);
+        assert_eq!(hits.len(), 4);
+        for (hit, &id) in hits.iter().zip(&order.order) {
+            assert_eq!(hit.point_a.x, f64::from(id % 2) - 0.5);
+            assert_eq!(hit.point_a.z, D + f64::from(id / 2) * D / 4.);
+        }
+        assert!(query(D * 2.25, &mut order, &mut 100).unwrap().is_empty());
+        assert_eq!(order.order, [3, 2]);
+        let mut budget = 19;
+        assert!(query(D, &mut order, &mut budget).is_none());
+        assert_eq!(budget, 0);
+        assert_eq!(order.order, [3, 2]);
+        let hits = query(D, &mut order, &mut 100).unwrap();
+        assert_eq!(order.order, [3, 2, 1, 0]);
+        assert_eq!(hits[1].point_a.x, -0.5);
+        assert!(query(2., &mut order, &mut 100).unwrap().is_empty());
+        assert!(order.order.is_empty());
+    }
+
+    #[test]
+    fn scalar_compounds_append_before_evicting_by_id() {
+        let x = Aabb {
+            min: Vec3::ZERO,
+            max: Vec3::X,
+        };
+        let y = Aabb {
+            min: Vec3::X * 2.,
+            max: Vec3::X * 3.,
+        };
+        assert_eq!(
+            child_order(&[3, 0], [x, y], [y, x], [true; 4]).unwrap(),
+            [2, 1]
+        );
+        assert!(child_order(&[3, 3], [x, y], [y, x], [true; 4]).is_none());
+        assert!(child_order(&[4], [x, y], [y, x], [true; 4]).is_none());
     }
 
     #[test]

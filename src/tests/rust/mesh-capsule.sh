@@ -8,6 +8,7 @@
 # Append --measure to quantify an older runtime without requiring parity.
 # Isolated one-step NSC contacts. Report per-triangle Bullet manifolds,
 # analytic segment witnesses, and impulse differences for parallel capsules.
+# With Wasm, check the analytic and scalar modes independently against C++.
 set -euo pipefail
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
@@ -168,7 +169,9 @@ const distance=(a,b)=>Math.hypot(...plus(a,b,-1));
 const cross=([x,y,z],[u,v,w])=>[y*w-z*v,z*u-x*w,x*v-y*u];
 const lines=(await readFile(out+"/mesh-capsule.csv","utf8")).trim().split(/\r?\n/).slice(1);
 const results=["pose,reverse,sweep,em,ec,bare,cppCount,wasmCount,cppAxial,wasmAxial,cppDepth,wasmDepth,cppJ,wasmJ,angularDifference"];
+const scalarResults=["pose,reverse,sweep,em,ec,bare,cppCount,scalarCount,cppAxial,scalarAxial,cppDepth,scalarDepth,cppJ,scalarJ,speedDifference,angularDifference"];
 const stats={}, max={}, failures={};
+let scalarHits=0;
 function check(key,value,tolerance,pose) {
     max[key]=Math.max(max[key]??0,value);
     if (!(value<=tolerance)) {
@@ -217,28 +220,33 @@ for(const line of lines){
     }
     validate("cpp",ref,J,speed,omega,2e-6);
     if(!world) continue;
-    world.reset();
-    world.setJointSolver("bb-contact");
-    world.setNsc({friction:0,restitution:0,recovery:1,maxRecoverySpeed:8});
-    const mesh={vertices:[[0,0,0],[2,0,0],[0,2,0],[2,2,0]],
-        triangles:seam?[[0,1,2],[1,3,2]]:[[0,1,2]],sweepRadius:sweep};
-    const floor=()=>world.addBody({fixed:true,mesh});
-    const capsule=()=>world.addBody({mass:2,capsule:[radius,2*half],position:center});
-    const [m,c]=reverse?[capsule(),floor()].reverse():[floor(),capsule()];
-    world.setCollisionEnvelope(m,em);
-    world.setCollisionEnvelope(c,ec);
-    world.setOrientation(c,q);
-    world.setInertia(c,[1,1,1]);
-    world.setVelocity(c,n.map(x=>-2*x));
-    const hits=world.contacts().map(h=>{
-        const forward=h.b===c;
-        const [a,b]=forward?[h.pointA,h.pointB]:[h.pointB,h.pointA];
-        const normal=h.normal.map(v=>forward?v:-v);
-        return {...h,normal,a,b,t:dot(plus(plus(b,normal,radius),center,-1),axis)};
-    }).sort((a,b)=>a.t-b.t);
-    world.step(dt);
-    const state=world.state(c);
-    const j=dt*dot(world.contactLoad(c).force,n);
+    function run(scalar) {
+        world.reset();
+        if(scalar) world.setMeshContactMode("scalar");
+        world.setJointSolver("bb-contact");
+        world.setNsc({friction:0,restitution:0,recovery:1,maxRecoverySpeed:8});
+        const mesh={vertices:[[0,0,0],[2,0,0],[0,2,0],[2,2,0]],
+            triangles:seam?[[0,1,2],[1,3,2]]:[[0,1,2]],sweepRadius:sweep};
+        const floor=()=>world.addBody({fixed:true,mesh});
+        const capsule=()=>world.addBody({mass:2,capsule:[radius,2*half],position:center});
+        const [m,c]=reverse?[capsule(),floor()].reverse():[floor(),capsule()];
+        world.setCollisionEnvelope(m,em);
+        world.setCollisionEnvelope(c,ec);
+        world.setOrientation(c,q);
+        world.setInertia(c,[1,1,1]);
+        world.setVelocity(c,n.map(x=>-2*x));
+        const hits=world.contacts().map(h=>{
+            const forward=h.b===c;
+            const [a,b]=forward?[h.pointA,h.pointB]:[h.pointB,h.pointA];
+            const normal=h.normal.map(v=>forward?v:-v);
+            return {...h,normal,a,b,t:dot(plus(plus(b,normal,radius),center,-1),axis)};
+        }).sort((a,b)=>a.t-b.t);
+        world.step(dt);
+        const state=world.state(c);
+        const j=dt*dot(world.contactLoad(c).force,n);
+        return {hits,state,j,floorImpulse:dt*dot(world.contactLoad(m).force,n)};
+    }
+    const {hits,state,j}=run(false);
     const w=distance(omega,state.angularVelocity);
     key.wasm+=hits.length;
     if (!!hits.length !== !!count) key.presence++;
@@ -259,9 +267,40 @@ for(const line of lines){
     const axial=list=>list.map(h=>h.t).join(";");
     results.push([pose,reverse,sweep,em,ec,bare,count,hits.length,axial(ref),axial(hits),
         ref[0]?.depth??0,hits[0]?.depth??0,J,j,w].join(","));
+
+    // Both runs use fresh bodies. Compare sorted axial witnesses because
+    // seam contacts can come from either triangle in the dispatcher.
+    if(mode && !world.setMeshContactMode) continue;
+    const scalar=run(true);
+    const label=[pose,reverse,sweep,em,ec,bare].join(",");
+    scalarHits+=scalar.hits.length;
+    check("scalarCount",Math.abs(scalar.hits.length-count),0,label);
+    for(let i=0;i<Math.min(ref.length,scalar.hits.length);i++) {
+        const a=ref[i], b=scalar.hits[i];
+        check("scalarDepth",Math.abs(a.depth-b.depth),1e-12,label);
+        check("scalarRadius",Math.abs(a.effectiveRadius-b.effectiveRadius),1e-12,label);
+        check("scalarAxial",Math.abs(a.t-b.t),1e-12,label);
+        check("scalarMesh",distance(a.a,b.a),1e-12,label);
+        check("scalarCapsule",distance(a.b,b.b),1e-12,label);
+        check("scalarNormal",distance(a.normal,b.normal),1e-12,label);
+    }
+    const dv=Math.abs(dot(scalar.state.velocity,n)-speed);
+    const dw=distance(omega,scalar.state.angularVelocity);
+    check("scalarImpulse",Math.abs(scalar.j-J),1e-9,label);
+    check("scalarBalance",Math.abs(scalar.j+scalar.floorImpulse),1e-12,label);
+    check("scalarSpeed",dv,1e-9,label);
+    check("scalarSpin",dw,1e-9,label);
+    scalarResults.push([pose,reverse,sweep,em,ec,bare,count,scalar.hits.length,
+        axial(ref),axial(scalar.hits),ref[0]?.depth??0,scalar.hits[0]?.depth??0,
+        J,scalar.j,dv,dw].join(","));
 }
 assert.equal(lines.length,1120);
 if(world) await writeFile(out+"/mesh-capsule-comparison.csv",results.join("\n")+"\n");
+if(scalarResults.length>1) {
+    assert.equal(scalarResults.length,lines.length+1);
+    await writeFile(out+"/mesh-capsule-scalar.csv",scalarResults.join("\n")+"\n");
+    console.log({scalarCases:lines.length,scalarHits});
+}
 console.table(stats);
 console.log({max,failures});
 JS

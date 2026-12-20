@@ -318,7 +318,10 @@ fn coupled_mixed_contact_reports_best_iterate_and_resets_on_separation() {
     assert_eq!(world.contact_solve_stats(), Some(stats));
     world.body_mut(id).unwrap().position = 2. * Vec3::Z;
     world.step(0.001).unwrap();
-    assert_eq!(world.contact_solve_stats(), None);
+    let flight = world.contact_solve_stats().unwrap();
+    assert_eq!(flight.iterations, 1);
+    assert_eq!(flight.relative_residual, 0.);
+    assert!(flight.converged);
 }
 
 #[test]
