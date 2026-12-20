@@ -2582,6 +2582,18 @@ both traces with explicit pairs and automatic selection. Analytical
 checks cover shared edge and vertex ownership, face order and duplicate
 rejection. The selection policy follows the connected Rust sphere query.
 
+### Rebound from a deforming face
+
+Run `bash src/tests/rust/fea-node-face.sh BUILD OUT --rebound` at
+`3ea686e` with the updated script. Compare `OUT/cpp.csv` with
+`rust/tests/fea-node-rebound.csv` using the same columns as above.
+Restitution is 0.5 and minimum bounce speed is 1/256 m/s. For both
+friction values, the first outgoing relative normal speed is 1/64 m/s.
+Each 64-step trace contains 13 contacts, 12 carrying load. The final
+contact on step 34 carries no force. Replay with explicit and automatically
+selected pairs. Check the threshold separately with a stationary tip
+and moving support.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

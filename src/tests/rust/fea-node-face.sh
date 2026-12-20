@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Usage: bash fea-node-face.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# Usage: bash fea-node-face.sh BUILD OUT [--rebound] (FEA-enabled shared Chrono_core)
+# --rebound sets restitution 0.5 and minimum bounce speed 1/256.
 # OUT/cpp.csv, no header: mu, step, time, four position/velocity
 # pairs in free node order, contact count, world force on node 0.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
+if (( $# > 3 )) || [[ $# == 3 && $3 != --rebound ]]; then
+    echo "Usage: $0 BUILD OUT [--rebound]" >&2
+    exit 2
+fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -99,11 +104,13 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu) {
+void run(double mu, bool rebound) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
     sys.SetGravitationalAcceleration(VNULL);
+    if (rebound)
+        sys.SetMinBounceSpeed(1./256.);
     auto integrator = std::make_shared<ChTimestepperEulerSemiImplicit>(&sys);
     auto projected = std::make_shared<ChTimestepperExplicitProjected>(&sys, integrator);
     projected->SetStabilizationFactor(.75);
@@ -141,6 +148,8 @@ void run(double mu) {
     }
     sys.Add(mesh);
     auto contact = std::make_shared<NodeFace>(mesh.get(), nodes, mu);
+    if (rebound)
+        contact->material->SetRestitution(.5f);
     sys.RegisterCustomCollisionCallback(contact);
 
     bool tangential = false, separated = false;
@@ -160,6 +169,15 @@ void run(double mu) {
         if (report->count != contact->active || sys.GetNumContacts() != report->count || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
         const auto& f = report->force;
+        if (rebound && step == 1) {
+            // After the free update the node approaches at 8 dt / 2.
+            // Check the outgoing velocity relative to the moving face.
+            double relative = 0.;
+            for (int i = 0; i < 4; ++i)
+                relative += contact->weights[i] * nodes[i]->GetPosDt().z();
+            if (std::abs(relative - 2. * dt) > 1e-12)
+                throw std::runtime_error("Unexpected first rebound");
+        }
         tangential |= report->ft > 1e-8;
         separated |= step > 32 && !contact->active;
         if (!(report->fn >= 0. && report->ft <= mu * report->fn + 1e-12))
@@ -180,13 +198,13 @@ void run(double mu) {
         throw std::runtime_error("Unexpected friction or release");
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu);
+        run(mu, argc == 2);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/node-face.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/node-face"
-"$out/node-face" > "$out/cpp.csv"
+"$out/node-face" "${@:3}" > "$out/cpp.csv"

@@ -1,7 +1,10 @@
 //! Mesh and rigid body worlds have separate clocks and lifetimes.
 use super::geometry::{index, DATA};
 use crate::{
-    fea::{ExplicitMethod, Mesh, NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection},
+    fea::{
+        ExplicitMethod, FaceContact, Mesh, NodeFace, NodePlane, NodeTriangle, PlaneContact,
+        Projection,
+    },
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -164,6 +167,7 @@ enum ContactKind {
     Surface,
     Triangle,
     Face,
+    FaceImpact,
 }
 
 macro_rules! projection_export {
@@ -208,11 +212,31 @@ macro_rules! projection_export {
 // (node, nx, ny, nz, offset, friction). Triangle records are
 // (node, vertex A xyz, vertex B xyz, vertex C xyz, radius, friction).
 // Face records replace the three xyz positions with three mesh node IDs.
-// Surface records append (vx, vy, vz, restitution, bounce threshold).
+// Face impacts append (restitution, bounce threshold) to face records.
+// Surfaces append (vx, vy, vz, restitution, bounce threshold) to plane records.
 projection_export!(mesh_step_projected_contacts, Plane);
 projection_export!(mesh_step_projected_surfaces, Surface);
 projection_export!(mesh_step_projected_triangles, Triangle);
 projection_export!(mesh_step_projected_faces, Face);
+projection_export!(mesh_step_projected_face_impacts, FaceImpact);
+
+fn face_contact(record: &[f64]) -> Option<FaceContact> {
+    let pair = NodeFace {
+        node: index(record[0])?,
+        face: [index(record[1])?, index(record[2])?, index(record[3])?],
+        radius: record[4],
+        friction: record[5],
+    };
+    match &record[6..] {
+        [] => Some(FaceContact::from(pair)),
+        &[restitution, bounce_threshold] => Some(FaceContact {
+            pair,
+            restitution,
+            bounce_threshold,
+        }),
+        _ => None,
+    }
+}
 
 fn plane_contact(record: &[f64]) -> Option<PlaneContact> {
     let plane = NodePlane {
@@ -264,6 +288,7 @@ fn project(
         // Reserve the entire return buffer before the native step commits.
         let width = match kind {
             ContactKind::Plane | ContactKind::Face => 6,
+            ContactKind::FaceImpact => 8,
             ContactKind::Surface => 11,
             ContactKind::Triangle => 12,
         };
@@ -281,23 +306,16 @@ fn project(
             links.push([a, b]);
         }
         let result = match kind {
-            ContactKind::Face => {
-                let mut faces = Vec::with_capacity(contact_count);
-                for &[id, a, b, c, radius, friction] in records.as_chunks::<6>().0 {
-                    let (Some(node), Some(a), Some(b), Some(c)) =
-                        (index(id), index(a), index(b), index(c))
-                    else {
-                        return -1;
-                    };
-                    faces.push(NodeFace {
-                        node,
-                        face: [a, b, c],
-                        radius,
-                        friction,
-                    });
-                }
+            ContactKind::Face | ContactKind::FaceImpact => {
+                let Some(faces) = records
+                    .chunks_exact(width)
+                    .map(face_contact)
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return -1;
+                };
                 MESH.with_borrow_mut(|mesh| {
-                    mesh.step_projected_faces(dt, method, &links, &faces, settings)
+                    mesh.step_projected_face_impacts(dt, method, &links, &faces, settings)
                 })
             }
             ContactKind::Triangle => {

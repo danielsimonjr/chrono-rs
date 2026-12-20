@@ -5,14 +5,11 @@ import { createMesh } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const csv = await readFile(new URL("fea-node-face.csv", import.meta.url), "utf8");
-const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 const dt = 1 / 128, radius = 1 / 8;
 const initial = [[0, 0, radius], [-1, -1, 0], [1, -1, 0], [0, 1, 0]];
 const material = { area: 0.25, density: 16, young: 400, damping: 1 / 64 };
 const contact = { node: 0, face: [1, 2, 3], radius, friction: 0 };
 const options = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4 };
-assert.equal(rows.length, 128);
 
 async function truss(pinned = []) {
     const mesh = await createMesh(module);
@@ -38,7 +35,10 @@ function projection([point, a, b, c]) {
     return { distance, weights: [1 - s - t, s, t] };
 }
 
-async function replay(select) {
+async function replay(file, select, impact = {}) {
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 128);
     for (const [id, friction] of [0, 0.5].entries()) {
         const mesh = await truss();
         const fixed = initial.map((_, i) => mesh.node(i + 4));
@@ -51,11 +51,12 @@ async function replay(select) {
             const before = initial.map((_, i) => mesh.node(i));
             const bars = initial.map((_, i) => mesh.bar(i));
             const { distance, weights } = projection(before.map(n => n.position));
-            const label = `${select ? "detected" : "explicit"} mu=${mu}, step ${step}`;
+            const label = `${file}, ${select ? "detected" : "explicit"} mu=${mu}, step ${step}`;
             assert.equal(Number(distance <= radius), data[24], label);
             const active = select ? mesh.nodeFaceContacts([0], [contact.face], radius, friction) : faces;
             assert.deepEqual(active, select && !data[24] ? [] : faces, label);
-            const reactions = mesh.stepProjectedFaces(dt, [], active, options);
+            const pairs = active.map(pair => ({ ...pair, ...impact }));
+            const reactions = mesh.stepProjectedFaces(dt, [], pairs, options);
             assert.equal(mesh.time, time);
             assert.deepEqual(initial.map((_, i) => mesh.node(i + 4)), fixed);
             assert.ok(Array.isArray(reactions) && reactions.length === active.length);
@@ -83,8 +84,24 @@ async function replay(select) {
     }
 }
 
-await replay(false);
-await replay(true);
+for (const select of [false, true]) {
+    await replay("fea-node-face.csv", select);
+    await replay("fea-node-rebound.csv", select, { restitution: 0.5, bounceThreshold: 1 / 256 });
+}
+
+// The approaching velocity comes entirely from the face. The free prediction
+// gives all three vertices +2 dt, so the relative rebound speed is dt.
+// At exact threshold, the node should settle onto the moving face.
+for (const [bounceThreshold, rebound] of [[dt / 2, dt], [dt, 0]]) {
+    const moving = await truss();
+    for (const i of contact.face) moving.setLoad(i, [0, 0, 4]);
+    const pair = { ...contact, restitution: 0.5, bounceThreshold };
+    const [force] = moving.stepProjectedFaces(dt, [], [pair], options);
+    const vz = i => moving.node(i).velocity[2];
+    const faceSpeed = (vz(1) + vz(2) + 2 * vz(3)) / 4;
+    assert.ok(Math.abs(vz(0) - faceSpeed - rebound) < 1e-13);
+    assert.ok(Math.abs(force[2] * dt * (11 / 16) - (2 * dt + rebound)) < 1e-13);
+}
 
 const mesh = await truss([1, 2]);
 mesh.setLoad(0, [0, 0, -8]);
@@ -94,6 +111,8 @@ for (const invalid of [
     { node: 4 }, { node: 8 }, { node: 1.5 }, { face: [0, 2, 3] }, { face: [1, 2, 2] },
     { face: [1, 2] }, { face: [1, 2, 3, 4] }, { face: [-1, 2, 3] }, { face: [1, 2, 8] },
     { radius: 0 }, { radius: -1 }, { radius: NaN }, { friction: Infinity }, { friction: -1 },
+    { restitution: -1 }, { restitution: 1.1 }, { restitution: NaN },
+    { bounceThreshold: -1 }, { bounceThreshold: Infinity }, { bounceThreshold: null },
     ...Object.keys(contact).map(key => ({ [key]: undefined })),
 ]) {
     assert.throws(() => mesh.stepProjectedFaces(dt, [], [contact, { ...contact, ...invalid }]), RangeError);

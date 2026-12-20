@@ -1327,6 +1327,12 @@ function meshApi(wasm, gravity) {
         check(a !== b && b !== c && a !== c);
         return [a, b, c];
     }
+    function writeBounce(records, start, restitution = 0, bounceThreshold = 0.1) {
+        check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
+        check(Number.isFinite(bounceThreshold) && bounceThreshold >= 0);
+        records[start] = restitution;
+        records[start + 1] = bounceThreshold;
+    }
     function project(dt, links, contacts, options, kind) {
         check(Number.isFinite(dt) && dt > 0);
         check(Array.isArray(links) && Array.isArray(contacts));
@@ -1340,14 +1346,15 @@ function meshApi(wasm, gravity) {
         checkSweepSettings(maxIterations, omega, sharpness, tolerance);
         const linkCount = links.length, contactCount = contacts.length, count = linkCount + contactCount;
         check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
-        // The six-field plane ABI remains available on earlier modules.
+        // The six-field plane and face ABIs remain available on earlier modules.
         // Never discard a requested surface velocity or bounce setting.
-        const extended = kind === "planes" && contacts.some(p => p?.velocity !== undefined ||
-            p?.restitution !== undefined || p?.bounceThreshold !== undefined);
+        const extended = (kind === "planes" || kind === "faces") && contacts.some(p =>
+            p?.restitution !== undefined || p?.bounceThreshold !== undefined ||
+            (kind === "planes" && p?.velocity !== undefined));
         let operation = wasm.mesh_step_projected, stride = 0;
         if (kind === "faces") {
-            operation = wasm.mesh_step_projected_faces;
-            stride = 6;
+            operation = extended ? wasm.mesh_step_projected_face_impacts : wasm.mesh_step_projected_faces;
+            stride = extended ? 8 : 6;
         } else if (kind === "triangles") {
             operation = wasm.mesh_step_projected_triangles;
             stride = 12;
@@ -1373,11 +1380,12 @@ function meshApi(wasm, gravity) {
             const start = 2 * linkCount + stride * i;
             records[start] = index(node, nodes);
             if (kind === "faces") {
-                const { face, radius, ...extra } = geometry;
+                const { face, radius, restitution, bounceThreshold, ...extra } = geometry;
                 check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
                 const ids = faceIds(face);
                 check(!ids.includes(node));
                 records.set([...ids, radius, friction], start + 1);
+                if (extended) writeBounce(records, start + 6, restitution, bounceThreshold);
                 continue;
             }
             if (kind === "triangles") {
@@ -1389,14 +1397,12 @@ function meshApi(wasm, gravity) {
                 records[start + 11] = friction;
                 continue;
             }
-            const { normal, offset, velocity = [0, 0, 0],
-                restitution = 0, bounceThreshold = 0.1, ...extra } = geometry;
+            const { normal, offset, velocity = [0, 0, 0], restitution, bounceThreshold, ...extra } = geometry;
             check(Object.keys(extra).length === 0 && Number.isFinite(offset));
             records.set([...vector(normal), offset, friction], start + 1);
             if (extended) {
-                check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
-                check(Number.isFinite(bounceThreshold) && bounceThreshold >= 0);
-                records.set([...vector(velocity), restitution, bounceThreshold], start + 6);
+                records.set(vector(velocity), start + 6);
+                writeBounce(records, start + 9, restitution, bounceThreshold);
             }
         }
         writeVectors(wasm, wasm.mesh_values, records);
