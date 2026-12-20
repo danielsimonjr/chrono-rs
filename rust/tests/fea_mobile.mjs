@@ -1,0 +1,124 @@
+// ChSolverLumpedPSOR with a free rigid triangle below a three-bar patch.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createMesh } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("fea-bullet-mobile.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rows.length, 128);
+
+const dt = 1 / 128, faces = [[0, 1, 2]], radii = [3 / 32, 1 / 32];
+const options = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4 };
+const initial = {
+    vertices: [[-1, -1, 0], [2, -1, 0], [-1, 2, 0]],
+    mass: 8, inertia: [2, 2, 2],
+};
+
+async function truss() {
+    const mesh = await createMesh(module);
+    const points = [[0, 0, 1 / 8], [1 / 4, 0, 1 / 8], [0, 1 / 4, 1 / 8]];
+    points.forEach(p => mesh.addNode(p));
+    points.forEach(([x, y, z], i) => {
+        const anchor = mesh.addNode([x, y, z + 1], true);
+        mesh.addBar(i, anchor, { area: 0.25, density: 16, young: 400, damping: 1 / 64 });
+    });
+    return mesh;
+}
+
+const cross = ([x, y, z], [a, b, c]) => [y * c - z * b, z * a - x * c, x * b - y * a];
+function toLocal([w, ...axis], v) {
+    const t = cross(axis, v);
+    return cross(axis, t).map((u, i) => v[i] + 2 * (u - w * t[i]));
+}
+
+for (const [id, friction] of [0, 0.5].entries()) {
+    const mesh = await truss();
+    let body = structuredClone(initial);
+    let count = 0, loaded = 0;
+    for (let step = 1; step <= 64; step++) {
+        const row = rows[id * 64 + step - 1];
+        const label = `mu=${friction}, step ${step}`;
+        const end = 22 + 13 * row[21];
+        assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 19, friction, step, step * dt]);
+        const compare = (column, values, tolerance) => values.forEach((x, i) => {
+            const expected = row[column + i];
+            assert.ok(Math.abs(x - expected) < tolerance,
+                `${label}, field ${column + i}: ${x} vs ${expected}`);
+        });
+
+        for (const i of faces[0]) mesh.setLoad(i, step <= 32 ? [1, 0, -8] : [0, 0, 8]);
+        const before = structuredClone(body);
+        const { body: next, contacts } = mesh.stepRigidTriangle(dt, body, faces, radii, friction, options);
+        assert.deepEqual(body, before);
+        assert.equal(mesh.time, row[2]);
+        assert.equal(contacts.length, row[21], label);
+        count += contacts.length;
+        for (const i of faces[0]) {
+            const node = mesh.node(i);
+            compare(3 + 6 * i, [...node.position, ...node.velocity], 1e-13);
+        }
+        for (const [i, hit] of contacts.entries()) {
+            assert.deepEqual(hit.face, faces[0]);
+            const offset = 22 + 13 * i;
+            assert.equal(hit.force.length, 3);
+            if (Math.hypot(...hit.force) > 0) loaded++;
+            compare(offset, hit.force, 2e-12);
+            compare(offset + 3, [hit.distance, ...hit.normal, ...hit.pointA, ...hit.pointB], 1e-13);
+        }
+        assert.deepEqual([next.vertices, next.mass, next.inertia], [initial.vertices, initial.mass, initial.inertia]);
+        compare(end + 6, [...next.position, ...next.rotation, ...next.velocity, ...next.angularVelocity], 1e-13);
+
+        // Chrono reports torque about the updated center. Angular impulse
+        // uses the incoming lever arm and the incoming body orientation.
+        const forces = contacts.map(hit => hit.force);
+        const [floor] = mesh.triangleReactions(contacts, forces, next.position);
+        compare(end, [...floor.force, ...floor.torque], 2e-12);
+        const [incoming] = mesh.triangleReactions(contacts, forces, body.position);
+        const local = toLocal(body.rotation ?? [1, 0, 0, 0], incoming.torque);
+        for (let j = 0; j < 3; j++) {
+            const dv = next.velocity[j] - (body.velocity?.[j] ?? 0);
+            const dw = next.angularVelocity[j] - (body.angularVelocity?.[j] ?? 0);
+            assert.ok(Math.abs(body.mass * dv - dt * floor.force[j]) < 1e-12, label);
+            assert.ok(Math.abs(body.inertia[j] * dw - dt * local[j]) < 1e-12, label);
+        }
+        body = next;
+    }
+    assert.deepEqual([count, loaded], id === 0 ? [86, 84] : [89, 87]);
+}
+
+// Fail after the first free step, when the triangles already overlap.
+const mesh = await truss();
+for (const i of faces[0]) mesh.setLoad(i, [1, 0, -8]);
+const { body } = mesh.stepRigidTriangle(dt, initial, faces, radii, 0, options);
+const state = () => [mesh.time, ...faces[0].map(i => mesh.node(i)), ...faces[0].map(i => mesh.bar(i)), body];
+const before = structuredClone(state());
+for (const invalid of [
+    { mass: 0 }, { mass: Infinity }, { inertia: [0, 2, 2] }, { inertia: [1, 2] },
+    { position: [0, 1, NaN] }, { rotation: [0, 0, 0, 0] },
+    { velocity: [0, Infinity, 0] }, { angularVelocity: [0, 0] },
+    { vertices: initial.vertices.slice(1) }, { vertices: [[0, 0, 0], [1, 0, 0], [2, 0, 0]] },
+]) {
+    assert.throws(() => mesh.stepRigidTriangle(dt, { ...body, ...invalid }, faces, radii, 0), RangeError);
+    assert.deepEqual(state(), before);
+}
+for (const args of [
+    [0, body, faces, radii, 0], [Number.MAX_VALUE, body, faces, radii, 0],
+    [dt, body, [[0, 1, 6]], radii, 0], [dt, body, [[0, 0, 1]], radii, 0],
+    [dt, body, faces, [0, 0], 0], [dt, body, faces, [-1, 2], 0],
+    [dt, body, faces, radii, -1], [dt, body, faces, radii, 0, { method: "rk4" }],
+    [dt, body, faces, radii, 0, { maxIterations: 0 }],
+]) {
+    assert.throws(() => mesh.stepRigidTriangle(...args), RangeError);
+    assert.deepEqual(state(), before);
+}
+const retry = mesh.stepRigidTriangle(dt, body, faces, radii, 0, options);
+assert.equal(retry.contacts.length, rows[1][21]);
+assert.equal(mesh.time, 2 * dt);
+
+const control = await truss();
+for (const i of faces[0]) control.setLoad(i, [1, 0, -8]);
+const first = control.stepRigidTriangle(dt, initial, faces, radii, 0, options);
+assert.deepEqual(retry, control.stepRigidTriangle(dt, first.body, faces, radii, 0, options));
+for (const i of faces[0]) assert.deepEqual(mesh.node(i), control.node(i));

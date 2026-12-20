@@ -1,0 +1,194 @@
+//! Joint velocity projection of a free rigid triangle and an XYZ surface.
+use super::{
+    bullet, face_weights, Error, ExplicitMethod, Hit, Mesh, Participants, Projection, Target, Vec3,
+    NO_EDGES,
+};
+use crate::{
+    geometry::CollisionMesh,
+    math::{Frame, Quat},
+};
+use std::collections::BTreeSet;
+
+/// The body frame is at the center of mass and aligned with the principal axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigidTriangle {
+    /// Body-local coordinates, in outward winding order.
+    pub vertices: [Vec3; 3],
+    pub mass: f64,
+    pub inertia: Vec3,
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub velocity: Vec3,
+    /// Body-local radians per second.
+    pub angular_velocity: Vec3,
+}
+
+/// Incoming swept witnesses and the projected world force on the XYZ face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigidContact {
+    pub face: [usize; 3],
+    pub point_a: Vec3,
+    pub point_b: Vec3,
+    pub normal: Vec3,
+    pub distance: f64,
+    pub force: Vec3,
+}
+
+struct Pair {
+    hit: RigidContact,
+    frame: Frame,
+    friction: f64,
+}
+
+impl Target for Pair {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        let h = self.hit;
+        let weights = face_weights(h.face.map(|id| mesh.nodes[id].position), h.point_b)?;
+        let [a, b, c] = h.face;
+        let [x, y, z] = weights;
+        Ok(Some(Hit {
+            participants: Participants::Rigid {
+                face: [(a, x), (b, y), (c, z)],
+                arm: self
+                    .frame
+                    .rotation
+                    .conjugate()
+                    .rotate(h.point_a - self.frame.position),
+                rotation: self.frame.rotation,
+            },
+            axes: crate::math::contact_axes(h.normal),
+            gap: h.distance,
+            velocity: Vec3::ZERO,
+            friction: self.friction,
+            restitution: 0.,
+            bounce_threshold: 0.,
+        }))
+    }
+}
+
+// Match ChBody::IntStateIncrement, including the small-angle branch.
+fn increment(v: Vec3) -> Quat {
+    let theta2 = v.norm_squared();
+    let (w, k) = if theta2 > 1e-30 {
+        let theta = theta2.sqrt();
+        let (s, c) = (0.5 * theta).sin_cos();
+        (c, s / theta)
+    } else {
+        (1., 0.5)
+    };
+    Quat::new(w, v.x * k, v.y * k, v.z * k)
+}
+
+impl RigidTriangle {
+    fn validate(&self) -> Result<(), Error> {
+        let i = self.inertia;
+        if [self.mass, i.x, i.y, i.z]
+            .iter()
+            .any(|&m| !m.is_finite() || m <= 0.)
+            || !self.rotation.is_finite()
+            || (self.rotation.norm() - 1.).abs() > 1e-10
+            || !self.position.is_finite()
+            || !self.velocity.is_finite()
+            || !self.angular_velocity.is_finite()
+            || self.vertices.iter().any(|v| !v.is_finite())
+        {
+            return Err(Error::InvalidProjection);
+        }
+        face_weights(self.vertices, self.vertices[0])?;
+        Ok(())
+    }
+
+    fn predict(&mut self, dt: f64, gravity: Vec3) -> Result<(), Error> {
+        let i = self.inertia;
+        let w = self.angular_velocity;
+        let gyro = w.cross(Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z));
+        self.angular_velocity -= Vec3::new(gyro.x / i.x, gyro.y / i.y, gyro.z / i.z) * dt;
+        self.velocity += gravity * dt;
+        self.position += self.velocity * dt;
+        self.rotation = self.rotation * increment(self.angular_velocity * dt);
+        self.validate()
+    }
+
+    pub(super) fn pack(&self, mass: &mut Vec<f64>, rhs: &mut Vec<f64>) {
+        let i = self.inertia;
+        let w = self.angular_velocity;
+        let p = self.velocity * self.mass;
+        mass.extend([self.mass, self.mass, self.mass, i.x, i.y, i.z]);
+        rhs.extend([p.x, p.y, p.z, i.x * w.x, i.y * w.y, i.z * w.z]);
+    }
+
+    pub(super) fn correct(&mut self, dt: f64, values: &[f64]) -> Result<(), Error> {
+        let v = Vec3::new(values[0], values[1], values[2]);
+        let w = Vec3::new(values[3], values[4], values[5]);
+        self.position += (v - self.velocity) * dt;
+        self.rotation = self.rotation * increment((w - self.angular_velocity) * dt);
+        self.velocity = v;
+        self.angular_velocity = w;
+        self.validate()
+    }
+}
+
+impl Mesh {
+    /// Advance both systems with semi-implicit Euler and one coupled
+    /// projected solve. Sweep radii are in rigid, deformable order.
+    /// The body experiences mesh gravity and contact, with zero restitution.
+    pub fn step_rigid_triangle(
+        &mut self,
+        dt: f64,
+        body: &mut RigidTriangle,
+        faces: &[[usize; 3]],
+        radii: [f64; 2],
+        friction: f64,
+        settings: Projection,
+    ) -> Result<Vec<RigidContact>, Error> {
+        body.validate()?;
+        if radii.iter().any(|&r| r < 0. || !(r as f32).is_finite())
+            || radii[0] + radii[1] <= 0.
+            || !friction.is_finite()
+            || friction < 0.
+        {
+            return Err(Error::InvalidProjection);
+        }
+        let rigid = CollisionMesh::from_nodes(body.vertices.to_vec(), vec![[0, 1, 2]])
+            .ok_or(Error::InvalidProjection)?;
+        let skin = bullet::surface(self, faces, &mut BTreeSet::new())?;
+        let frame = Frame {
+            position: body.position,
+            rotation: body.rotation,
+        };
+        let hits = rigid
+            .rigid_xyz_contacts(&skin, frame, radii)
+            .ok_or(Error::InvalidProjection)?;
+        let pairs: Vec<_> = hits
+            .into_iter()
+            .map(|([_, id], hit)| Pair {
+                frame,
+                friction,
+                hit: RigidContact {
+                    face: faces[id],
+                    point_a: hit.point_a,
+                    point_b: hit.point_b,
+                    normal: hit.normal,
+                    distance: hit.depth,
+                    force: Vec3::ZERO,
+                },
+            })
+            .collect();
+        let mut next = *body;
+        next.predict(dt, self.gravity)?;
+        let forces = self.project_coupled(
+            dt,
+            ExplicitMethod::SemiImplicit,
+            &[],
+            (&pairs, NO_EDGES),
+            settings,
+            Some(&mut next),
+        )?;
+        *body = next;
+        Ok(pairs
+            .into_iter()
+            .zip(forces)
+            .map(|(pair, force)| RigidContact { force, ..pair.hit })
+            .collect())
+    }
+}

@@ -2354,6 +2354,44 @@ cancel across the pair. The moments can differ in magnitude when
 tangential forces act at separated points. The helper reports loads
 without advancing a rigid body.
 
+### Coupling a freely moving rigid triangle to a deformable mesh
+
+Use `Mesh::step_rigid_triangle` in Rust or `stepRigidTriangle` in
+JavaScript to advance both the mesh and one rigid triangle in the same
+semi-implicit step. Pass the rigid sweep radius first. For a mesh with
+a deformable face on nodes 0, 1 and 2, a movable support can be defined
+as follows.
+
+```js
+let support = {
+    vertices: [[-1, -1, 0], [2, -1, 0], [-1, 2, 0]],
+    mass: 8,
+    inertia: [2, 2, 2],
+};
+const result = mesh.stepRigidTriangle(
+    1 / 128, support, [[0, 1, 2]], [3 / 32, 1 / 32], 0.5,
+    { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4 },
+);
+support = result.body;
+```
+
+Vertices are in the body's local principal frame centered on its mass.
+Inertia contains three positive principal moments in kg·m².
+Position and velocity are world vectors. Rotation is the local-to-world
+unit quaternion in w, x, y, z order. Angular velocity is local in rad/s.
+The JavaScript defaults are the identity rotation and zero vectors.
+Pass the returned body into the next step. Rust updates the supplied
+`fea::RigidTriangle` in place. Failed steps preserve both states.
+
+Each contact supplies the mesh face IDs, incoming rigid and deformable
+points, normal toward the mesh, signed gap and force on the mesh.
+To obtain the reported rigid load, use
+`mesh.triangleReactions(result.contacts, result.contacts.map(h => h.force), support.position)[0]`.
+Use the incoming center for the angular impulse. Mesh gravity applies
+to both systems. This step uses zero envelopes and restitution, with
+no additional body loads or links. WebAssembly accepts up to 8,333
+deformable faces subject to the solver iteration limit.
+
 ### Tracking contact order across frames
 
 For a pair of deforming surfaces that separate and return, keep one

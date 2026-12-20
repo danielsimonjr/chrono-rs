@@ -3,7 +3,8 @@
 # OUT/cpp.csv has no header. Rows contain mu, step, time, three position
 # and velocity pairs, contact count, and 13 fields per hit in solver order:
 # force on the upper triangle, gap, lower-to-upper normal, lower and upper witnesses.
-# Six trailing fields give net force and torque on the floor about the world origin.
+# Six more fields give world force and torque on the floor about its updated center.
+# OUT/mobile.csv appends floor position, rotation wxyz, velocity and local spin.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -19,6 +20,7 @@ cat > "$out/rigid.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
@@ -49,6 +51,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     ChContactTriangleXYZ* upper;
     ChBody* lower;
     std::vector<Hit> hits;
+    double witness_tolerance = 2e-8;
     bool OnReportContact(const ChVector3d& a, const ChVector3d& b, const ChMatrix33<>& plane,
                          double distance, double, const ChVector3d& reaction, const ChVector3d&,
                          ChContactable* first, ChContactable* second, int offset) override {
@@ -63,14 +66,14 @@ struct Report : ChContactContainer::ReportContactCallback {
         hit.normal = plane.GetAxisX();
         hit.force = plane * reaction;
         if (!(distance <= 0. && hit.normal.z() > 0. &&
-              (hit.high - hit.low - distance * hit.normal).Length() < 2e-8))
+              (hit.high - hit.low - distance * hit.normal).Length() < witness_tolerance))
             throw std::runtime_error("Unexpected contact witnesses");
         hits.push_back(hit);
         return true;
     }
 };
 
-void run(double mu) {
+void run(double mu, bool mobile) {
     ChSystemNSC sys;
     ChCollisionModel::SetDefaultSuggestedEnvelope(0.);
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
@@ -93,8 +96,10 @@ void run(double mu) {
     auto ground = std::make_shared<ChTriangleMeshConnected>();
     ground->AddTriangle({-1., -1., 0.}, {2., -1., 0.}, {-1., 2., 0.});
     auto floor = std::make_shared<ChBody>();
-    floor->SetFixed(true);
-    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, true, false, 3./32.));
+    floor->SetFixed(!mobile);
+    floor->SetMass(8.);
+    floor->SetInertiaXX({2., 2., 2.});
+    floor->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material, ground, !mobile, false, 3./32.));
     floor->EnableCollision(true);
     sys.AddBody(floor);
 
@@ -148,25 +153,40 @@ void run(double mu) {
             const auto axis = (nodes[i+n]->GetPos() - nodes[i]->GetPos()).GetNormalized();
             applied[i] = nodes[i]->GetForce() + axis * (step == 1 ? 0. : bars[i]->GetCurrentForce());
         }
+        const auto center = floor->GetPos();
+        const auto rotation = floor->GetRot();
+        const auto speed = floor->GetPosDt();
+        const auto spin = floor->GetAngVelLocal();
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
         report->upper = triangle.get();
         report->lower = floor.get();
+        // Refreshing the floor witness through a rotating single-precision
+        // transform adds a second rounding error to the separation check.
+        if (mobile)
+            report->witness_tolerance = 6e-8;
         sys.GetContactContainer()->ReportAllContacts(report);
         const auto& hits = report->hits;
         if (sys.GetNumContacts() != hits.size() || solver->GetIterations() != 4)
             throw std::runtime_error("Unexpected contact or sweep count");
-        if (hits.size() != (step >= 2 && step <= 33 ? 3 : 0))
+        if ((!hits.empty()) != (step >= 2 && step <= 33) || (!mobile && !hits.empty() && hits.size() != n))
             throw std::runtime_error("Unexpected collision timing");
         std::array<ChVector3d, n> loads{};
-        ChVector3d force = VNULL, torque = VNULL;
-        for (size_t i = 0; i < hits.size(); ++i) {
-            const auto& hit = hits[i];
-            if ((hit.fn > 0.) != (step <= 32) || (hit.high + hit.normal / 32. - position[i]).Length() > 3e-8)
+        ChVector3d force = VNULL, torque = VNULL, incoming = VNULL;
+        // A rotating support may touch only a subset of corners, still in
+        // node order. Reconstruct each corner from its swept witness.
+        int corner = 0;
+        for (const auto& hit : hits) {
+            const auto point = hit.high + hit.normal / 32.;
+            while (corner < n && (point - position[corner]).Length() > 3e-8)
+                ++corner;
+            if (corner == n || (hit.fn > 0.) != (step <= 32))
                 throw std::runtime_error("Unexpected load or corner order");
+            ++corner;
             force -= hit.force;
-            torque -= Vcross(hit.low, hit.force);
+            torque -= Vcross(hit.low - floor->GetPos(), hit.force);
+            incoming -= Vcross(hit.low - center, hit.force);
             tangential |= hit.ft > 1e-8;
             if (!(hit.fn >= 0. && hit.ft <= mu * hit.fn + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
@@ -201,19 +221,33 @@ void run(double mu) {
             throw std::runtime_error("Unexpected rigid contact resultant");
         for (const auto& v : {floor_force, floor_torque})
             std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        if (mobile) {
+            // The solver uses the incoming lever arm and local angular velocities.
+            const auto dp = 8. * (floor->GetPosDt() - speed);
+            const auto dl = 2. * (floor->GetAngVelLocal() - spin);
+            if (!((dp - dt * force).Length() < 1e-11 && (dl - dt * rotation.RotateBack(incoming)).Length() < 1e-11))
+                throw std::runtime_error("Unexpected floor impulse");
+            const auto p = floor->GetPos();
+            const auto q = floor->GetRot();
+            std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z()
+                      << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+            for (const auto& v : {floor->GetPosDt(), floor->GetAngVelLocal()})
+                std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        }
         std::cout << '\n';
     }
     if (tangential != (mu > 0.))
         throw std::runtime_error("Unexpected friction");
 }
 
-int main() {
+int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu);
+        run(mu, argc == 2 && std::string(argv[1]) == "--mobile");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/rigid.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/rigid"
 "$out/rigid" > "$out/cpp.csv"
+"$out/rigid" --mobile > "$out/mobile.csv"

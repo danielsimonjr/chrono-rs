@@ -143,7 +143,7 @@ impl Target for TriangleContact {
 }
 
 // Compact by node identity, preserving distinct coincident vertices.
-fn surface(
+pub(super) fn surface(
     mesh: &Mesh,
     faces: &[[usize; 3]],
     used: &mut BTreeSet<usize>,
