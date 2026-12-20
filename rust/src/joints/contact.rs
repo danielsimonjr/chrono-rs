@@ -157,13 +157,7 @@ fn axes(n: Vec3, coupled: bool) -> [Vec3; 3] {
         let [u, v] = perpendiculars(n);
         return [n, u, v];
     }
-    let n = n * n.norm_squared().sqrt().recip();
-    let mut z = n.cross(Vec3::Y);
-    if z.norm_squared() == 0. {
-        z = n.cross(Vec3::X + Vec3::Y);
-    }
-    let z = z * z.norm_squared().sqrt().recip();
-    [n, z.cross(n), z]
+    crate::math::contact_axes(n)
 }
 
 // Rows of ChMatrix33::SetFromQuaternion for a world-to-body rotation.
