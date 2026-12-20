@@ -2718,6 +2718,24 @@ and cover coincident feature ownership, exact tangency with decimal
 radii, and two unswept segments. The C++ trajectories cover interior
 contacts. The shared-vertex ownership rules are tested analytically.
 
+### Two deforming triangle surfaces
+
+Run `bash src/tests/rust/fea-surface-pair.sh BUILD OUT` against an FEA
+build at `5ec35c3`. Compare `OUT/cpp.csv` with
+`rust/tests/fea-surface-pair.csv`. Each row contains friction, step,
+time, six XYZ position and velocity pairs, contact count and XYZ
+reaction on the upper triangle. Six vertical bars support the two
+triangles. Their exposed edges cross with 1/16 m sweep radii.
+
+The C++ callback checks the supporting planes of both triangles and
+submits the two centerline witnesses to `ChContactTriangleXYZ`. The
+generator checks all six nodal impulses. At friction 0 and 0.5 the
+contact carries load on steps 1–32 and unloads on step 33. Replay
+both 64-step traces from triangle connectivity in both surface orders.
+The query uses free vertex probes and exposed interior edge pairs.
+This comparison covers the projected dynamics for an isolated crossing.
+It does not verify Bullet manifold generation or continuous collision.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build
