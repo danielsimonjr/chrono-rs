@@ -1,6 +1,6 @@
 //! Two-way smooth contact between deformable triangles and rigid primitives or triangle meshes.
 use super::{smc, CollisionFilter, CollisionMesh, Error, Mesh, SelfContact, ShellContact, Vec3};
-use crate::physics::System;
+use crate::physics::{MeshContactMode, System};
 
 /// A contact between shell face A and rigid sphere or capsule B, in world coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +93,8 @@ impl Mesh {
     }
 
     /// Report only shell–capsule contacts, with one face ID per witness.
+    /// [MeshContactMode::Scalar] uses Bullet-compatible support points for
+    /// nearly parallel capsules. Other modes use analytical closest features.
     /// Use [Self::step_with_rigid_bodies] to apply these loads.
     pub fn capsule_contacts(
         &self,
@@ -183,6 +185,9 @@ impl Mesh {
                     .ok_or(Error::ContactLimit)?;
                 let frame = body.collision_frame();
                 let hits = match capsule {
+                    Some(c) if world.mesh_contact_mode == MeshContactMode::Scalar => {
+                        mesh.scalar_shell_capsule(frame, c, settings.sweep_radius, budget)
+                    }
                     Some(c) => mesh.indexed_capsule_contacts(frame, c, settings.sweep_radius),
                     None => mesh.indexed_sphere_contacts(
                         frame.position,

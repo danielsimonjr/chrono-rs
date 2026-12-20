@@ -522,6 +522,26 @@ mod indexed_tests {
     }
 
     #[test]
+    fn scalar_shell_capsule_keeps_independent_faces_and_rejects_separation() {
+        let mesh = shell();
+        let pose = Frame::new(Vec3::new(0.5, 0.5, 0.4375), Quat::IDENTITY);
+        let capsule = Capsule::new(0.125, 0.5).unwrap();
+        let mut remaining = 1 << 24;
+        let hits = mesh
+            .scalar_shell_capsule(pose, capsule, 0.125, &mut remaining)
+            .unwrap();
+        assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), [1, 2]);
+        for (_, hit) in hits {
+            assert!((hit.depth + 0.0625).abs() < 1e-6);
+            assert!((hit.normal - Vec3::Z).norm() < 1e-6);
+        }
+        assert!(mesh
+            .scalar_shell_capsule(pose, capsule, 0.05, &mut remaining)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn swept_end_on_shared_edge_preserves_both_face_ids() {
         let mesh = shell();
         let pose = Frame::new(Vec3::new(0.5, 0.5, 0.4375), Quat::IDENTITY);

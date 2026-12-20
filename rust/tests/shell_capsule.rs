@@ -1,7 +1,7 @@
 //! Motion and contact impulses of a rigid capsule on a swept BST shell.
 use chrono_rs::{
     math::{Quat, Vec3},
-    physics::{Body, Smc, SmcMaterial, SmcModel, System},
+    physics::{Body, MeshContactMode, Smc, SmcMaterial, SmcModel, System},
     shell::{Error, Mesh, SelfContact},
     shell_material::Material,
 };
@@ -55,15 +55,22 @@ fn momentum(mesh: &Mesh, first: usize) -> Vec3 {
     })
 }
 
-#[test]
-fn sliding_capsule_matches_chrono_and_transfers_both_impulses() {
+fn replay(csv: &str, horizontal: bool) {
     let (mut mesh, mut world, settings) = scene();
-    let csv = include_str!("shell-capsule.csv");
+    if horizontal {
+        world.mesh_contact_mode = MeshContactMode::Scalar;
+        let body = world.body_mut(0).unwrap();
+        body.position.z = 0.125;
+        body.orientation = Quat::from_axis_angle(Vec3::X, -std::f64::consts::FRAC_PI_2);
+    }
+    let position_tolerance = if horizontal { 1.5e-8 } else { 1e-8 };
+    // The scalar algorithm rounds the two witnesses independently to f32.
+    let gap_tolerance = if horizontal { 5e-9 } else { 1e-12 };
     assert_eq!(csv.lines().count(), 256);
     let mut active = 0;
     for (step, line) in csv.lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        assert_eq!(row.len(), 36);
+        assert_eq!(row.len(), if horizontal { 39 } else { 36 });
         assert_eq!(row[0], step as f64);
         let p = momentum(&mesh, 0);
         let body = world.body(0).unwrap();
@@ -77,7 +84,10 @@ fn sliding_capsule_matches_chrono_and_transfers_both_impulses() {
             assert_eq!(hit.effective_radius, 0.1);
             assert!((hit.normal.norm() - 1.).abs() < 1e-12);
             let gap = (hit.point_b - hit.point_a).dot(hit.normal);
-            assert!(hit.depth < 0. && (gap - hit.depth).abs() < 1e-12);
+            assert!(hit.depth < 0. && (gap - hit.depth).abs() < gap_tolerance);
+            if horizontal {
+                assert_eq!(hit.force == Vec3::ZERO, (160..168).contains(&step));
+            }
             force += hit.force;
             torque += (hit.point_b - body.position).cross(hit.force);
         }
@@ -87,7 +97,8 @@ fn sliding_capsule_matches_chrono_and_transfers_both_impulses() {
             assert_eq!(hits[0].point_a, Vec3::Z * D);
             assert_eq!(hits[0].point_b, Vec3::ZERO);
             assert_eq!(force, Vec3::new(-1.125, 0., 4.125));
-            assert_eq!(torque, Vec3::Y * 0.28125);
+            let arm = if horizontal { 0.125 } else { 0.25 };
+            assert_eq!(torque, Vec3::Y * (arm * 1.125));
         }
         let count = mesh
             .step_with_rigid_bodies(&mut world, DT, settings, false)
@@ -112,10 +123,10 @@ fn sliding_capsule_matches_chrono_and_transfers_both_impulses() {
         };
         for id in 0..3 {
             let n = mesh.node(id).unwrap();
-            compare(2 + 6 * id, n.position, 1e-8);
+            compare(2 + 6 * id, n.position, position_tolerance);
             compare(5 + 6 * id, n.velocity, 1e-7);
         }
-        compare(20, body.position, 1e-8);
+        compare(20, body.position, position_tolerance);
         compare(23, body.velocity, 1e-7);
         compare(26, body.angular_velocity, 2e-7);
         let q = body.orientation;
@@ -126,8 +137,21 @@ fn sliding_capsule_matches_chrono_and_transfers_both_impulses() {
             );
         }
         compare(33, force, 1e-5);
+        if horizontal {
+            compare(36, hits.first().map_or(Vec3::ZERO, |hit| hit.point_b), 3e-7);
+        }
     }
-    assert_eq!(active, 167);
+    assert_eq!(active, if horizontal { 168 } else { 167 });
+}
+
+#[test]
+fn sliding_capsule_matches_chrono_and_transfers_both_impulses() {
+    replay(include_str!("shell-capsule.csv"), false);
+}
+
+#[test]
+fn scalar_horizontal_capsule_preserves_witnesses_during_unloading() {
+    replay(include_str!("shell-horizontal.csv"), true);
 }
 
 #[test]

@@ -29,10 +29,14 @@ function capsule(world, position) {
     return id;
 }
 
-async function scene(count = 1, index = 0, factory = createShellRigidGroup) {
+async function scene({ count = 1, index = 0, factory = createShellRigidGroup, horizontal = false } = {}) {
     const group = await factory(module, count);
     group.world.setSmc(smc);
-    capsule(group.world, [0, 0, 0.25]);
+    const id = capsule(group.world, [0, 0, horizontal ? 0.125 : 0.25]);
+    if (horizontal) {
+        group.world.setMeshContactMode("scalar");
+        group.world.setOrientation(id, [Math.cos(Math.PI / 4), -Math.sin(Math.PI / 4), 0, 0]);
+    }
     panel(group.shells[index], 0);
     return group;
 }
@@ -51,16 +55,20 @@ function near(actual, expected) {
     actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-12, actual + " vs " + expected));
 }
 
-{
-    const group = await scene();
+for (const horizontal of [false, true]) {
+    const group = await scene({ horizontal });
     const { world, shells: [shell] } = group;
-    const csv = await readFile(new URL("./shell-capsule.csv", import.meta.url), "utf8");
+    const file = horizontal ? "./shell-horizontal.csv" : "./shell-capsule.csv";
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const positionTolerance = horizontal ? 1.5e-8 : 1e-8;
+    // The scalar algorithm rounds the two witnesses independently to f32.
+    const gapTolerance = horizontal ? 5e-9 : 1e-12;
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
     let active = 0;
     for (const [step, line] of rows.entries()) {
         const row = line.split(",").map(Number);
-        assert.equal(row.length, 36);
+        assert.equal(row.length, horizontal ? 39 : 36);
         assert.equal(row[0], step);
         const p = momentum(shell), before = world.state(0);
         const hits = group.capsuleContacts(0, dt, settings);
@@ -73,7 +81,8 @@ function near(actual, expected) {
             assert.equal(hit.effectiveRadius, 0.1);
             assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-12);
             const gap = normal.reduce((s, n, i) => s + n * (pointB[i] - pointA[i]), 0);
-            assert.ok(depth < 0 && Math.abs(depth - gap) < 1e-12);
+            assert.ok(depth < 0 && Math.abs(depth - gap) < gapTolerance);
+            if (horizontal) assert.equal(hit.force.every(v => v === 0), step >= 160 && step < 168);
             const arm = pointB.map((v, i) => v - before.position[i]);
             hit.force.forEach((f, i) => {
                 const j = (i + 1) % 3, k = (i + 2) % 3;
@@ -87,7 +96,8 @@ function near(actual, expected) {
             near(hits[0].pointA, [0, 0, d]);
             near(hits[0].pointB, [0, 0, 0]);
             near(force, [-1.125, 0, 4.125]);
-            near(torque, [0, 0.28125, 0]);
+            const arm = horizontal ? 0.125 : 0.25;
+            near(torque, [0, 1.125 * arm, 0]);
         }
         assert.equal(group.step(dt, [settings], [false]), hits.length);
         active += hits.length;
@@ -107,22 +117,23 @@ function near(actual, expected) {
         }
         for (let i = 0; i < 3; i++) {
             const n = shell.node(i);
-            compare(n.position, 1e-8);
+            compare(n.position, positionTolerance);
             compare(n.velocity, 1e-7);
         }
-        compare(body.position, 1e-8);
+        compare(body.position, positionTolerance);
         compare(body.velocity, 1e-7);
         compare(body.angularVelocity, 2e-7);
         compare(body.orientation, 2e-8);
         compare(force, 1e-5);
+        if (horizontal) compare(hits[0]?.pointB ?? [0, 0, 0], 3e-7);
         assert.equal(column, row.length);
     }
-    assert.equal(active, 167);
+    assert.equal(active, horizontal ? 168 : 167);
 }
 
 {
     // The capsule axis (0.6,0,0.8) shifts the center of the lower cap 0.075 m left.
-    const group = await scene(2, 1);
+    const group = await scene({ count: 2, index: 1 });
     const { world, shells } = group;
     panel(shells[1], 4);
     world.addBody({ position: [0, 4, 0] });
@@ -145,7 +156,7 @@ function near(actual, expected) {
 }
 
 {
-    const legacy = await scene(1, 0, createShellSphereGroup);
+    const legacy = await scene({ factory: createShellSphereGroup });
     assert.deepEqual(legacy.sphereContacts(0, dt, settings), []);
     assert.equal(legacy.step(dt, [settings], [false]), 0);
     const group = await scene();
@@ -164,7 +175,7 @@ function near(actual, expected) {
 }
 
 {
-    const group = await scene(2);
+    const group = await scene({ count: 2 });
     const { world, shells } = group;
     shells[1].addNode([0, 0, 1]);
     const before = world.checkpoint();

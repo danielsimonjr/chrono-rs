@@ -236,7 +236,43 @@ impl Primitive {
     }
 }
 
+// Shell triangles are independent world-space proxies. Their vertices move
+// between steps, so no rigid child-tree traversal or saved anchors apply.
+enum TriangleSource<'a> {
+    Rigid(Option<(&'a mut ChildHistory, &'a mut Vec<u64>)>),
+    Shell(&'a mut Vec<u64>),
+}
+
 impl CollisionMesh {
+    pub(crate) fn scalar_shell_capsule(
+        &self,
+        pose: Frame,
+        capsule: crate::geometry::Capsule,
+        sweep: f64,
+        remaining: &mut usize,
+    ) -> Option<Vec<(usize, Contact)>> {
+        let mut ids = Vec::new();
+        let contacts = self.scalar_triangles(
+            Frame::IDENTITY,
+            pose,
+            Primitive::Capsule(capsule),
+            MeshContactOptions {
+                sweep,
+                mesh_first: Some(true),
+                ..Default::default()
+            },
+            remaining,
+            TriangleSource::Shell(&mut ids),
+        )?;
+        Some(
+            ids.into_iter()
+                .zip(contacts)
+                .filter(|(_, hit)| hit.depth < 0.)
+                .map(|(face, hit)| (face as usize, hit))
+                .collect(),
+        )
+    }
+
     pub(crate) fn scalar_query(
         &self,
         mesh_frame: Frame,
@@ -246,8 +282,34 @@ impl CollisionMesh {
         remaining: &mut usize,
         history: Option<(&mut ChildHistory, &mut Vec<u64>)>,
     ) -> Option<Vec<Contact>> {
+        self.scalar_triangles(
+            mesh_frame,
+            primitive_frame,
+            shape,
+            options,
+            remaining,
+            TriangleSource::Rigid(history),
+        )
+    }
+
+    fn scalar_triangles(
+        &self,
+        mesh_frame: Frame,
+        primitive_frame: Frame,
+        shape: Primitive,
+        options: MeshContactOptions,
+        remaining: &mut usize,
+        source: TriangleSource<'_>,
+    ) -> Option<Vec<Contact>> {
+        let (history, mut reported, shell) = match source {
+            TriangleSource::Rigid(pair) => {
+                let (history, ids) = pair.unzip();
+                (history, ids, false)
+            }
+            TriangleSource::Shell(ids) => (None, Some(ids), true),
+        };
         if self.faces().is_empty() {
-            if let Some((history, _)) = history {
+            if let Some(history) = history {
                 *history = ChildHistory::default();
             }
             return Some(Vec::new());
@@ -282,7 +344,7 @@ impl CollisionMesh {
         // cbtCompoundCollisionAlgorithm first queries the local child tree,
         // then tests each candidate in world space. Single faces dispatch
         // directly to the convex solver and do not use either child test.
-        let compound = if self.faces().len() > 1 {
+        let compound = if !shell && self.faces().len() > 1 {
             let local = core.bounds(&mesh.inverse_product(&primitive), primitive_margin)?;
             let world = core.bounds(&primitive, primitive_margin)?;
             Some((mesh, local, world))
@@ -299,7 +361,6 @@ impl CollisionMesh {
         }) {
             return None;
         }
-        let (history, mut reported) = history.unzip();
         let previous = history.as_ref().map_or(&[][..], |h| h.single.as_slice());
         let slots = if let Some((mesh, local, world)) = &compound {
             let ids = if self.faces().len() == 2 {
@@ -335,6 +396,14 @@ impl CollisionMesh {
                     remaining,
                 )?
             }
+        } else if shell {
+            let bounds = core.bounds(&primitive, primitive_margin)?;
+            self.faces()
+                .iter()
+                .enumerate()
+                .filter(|(_, face)| bounds.overlaps_triangle(triangle(**face), em, sweep))
+                .map(|(id, _)| (id, None))
+                .collect()
         } else {
             vec![(0, None)]
         };
