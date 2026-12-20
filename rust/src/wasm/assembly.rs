@@ -1019,6 +1019,22 @@ pub extern "C" fn body_contact_load(id: usize) -> usize {
     })
 }
 
+/// Return the persistent settings even when another solver is active.
+#[no_mangle]
+pub extern "C" fn jacobi_settings() -> usize {
+    let settings = WORLD.with_borrow(|world| world.jacobi_settings());
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            settings.max_iterations as f64,
+            settings.omega,
+            settings.sharpness,
+            settings.tolerance,
+        ]);
+        out.len()
+    })
+}
+
 /// Projected Jacobi diagnostics from the last successful step, or zero fields.
 #[no_mangle]
 pub extern "C" fn jacobi_solve_stats() -> usize {

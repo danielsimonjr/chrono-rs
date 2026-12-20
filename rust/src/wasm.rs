@@ -434,6 +434,24 @@ pub extern "C" fn mesh_contact_mode() -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn set_jacobi_settings(
+    max_iterations: usize,
+    omega: f64,
+    sharpness: f64,
+    tolerance: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world.set_jacobi_settings(crate::solver::PJacobi {
+            max_iterations,
+            omega,
+            sharpness,
+            tolerance,
+            warm_start: false,
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn set_pjacobi_solver() {
     WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::PJacobi);
 }

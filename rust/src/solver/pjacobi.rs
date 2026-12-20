@@ -3,7 +3,7 @@
 use super::{finite, prepare_rows, Constraint, InitialState, SolveError};
 
 /// Simultaneous projected updates for scalar constraints with diagonal inverse mass.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PJacobi {
     pub max_iterations: usize,
     /// Stop after a sweep when its incoming violation is strictly below this
@@ -56,6 +56,16 @@ fn violation(row: &Constraint, lambda: f64, residual: f64) -> f64 {
 }
 
 impl PJacobi {
+    pub(crate) fn valid(&self) -> bool {
+        self.max_iterations > 0
+            && self.tolerance.is_finite()
+            && self.tolerance >= 0.
+            && 0. < self.omega
+            && self.omega < 2.
+            && 0. < self.sharpness
+            && self.sharpness <= 1.
+    }
+
     /// Solve bilateral, unilateral and boxed scalar rows. Every row sees the
     /// same velocity throughout a sweep. Failure leaves all multipliers intact.
     pub fn solve(
@@ -115,12 +125,7 @@ impl PJacobi {
         friction: &[[f64; 3]],
     ) -> Result<JacobiSolution, SolveError> {
         super::cone::validate_layout(constraints, joint_rows, friction)?;
-        if self.max_iterations == 0
-            || !self.tolerance.is_finite()
-            || self.tolerance < 0.
-            || !(0. < self.omega && self.omega < 2.)
-            || !(0. < self.sharpness && self.sharpness <= 1.)
-        {
+        if !self.valid() {
             return Err(SolveError::InvalidSettings);
         }
         let InitialState {

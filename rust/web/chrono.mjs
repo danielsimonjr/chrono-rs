@@ -555,6 +555,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(["psor", "bb"].includes(name));
             wasm.set_solver(name === "bb");
         },
+        // Configure future Jacobi solves without switching the active solver.
+        setJacobiSettings(options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { maxIterations = 50, omega = 0.2, sharpness = 1, tolerance = 0, ...unknown } = options;
+            check(Object.keys(unknown).length === 0);
+            checkJacobiSettings(maxIterations, omega, sharpness, tolerance);
+            check(wasm.set_jacobi_settings?.(maxIterations, omega, sharpness, tolerance));
+        },
+        jacobiSettings() {
+            check(wasm.jacobi_settings?.() === 4);
+            const [maxIterations, omega, sharpness, tolerance] = geometryResult(wasm, 4);
+            return { maxIterations, omega, sharpness, tolerance };
+        },
         setMeshContactMode(name) {
             const mode = meshContactModes.indexOf(name);
             check(mode >= 0 && wasm.set_mesh_contact_mode?.(mode));
@@ -1559,6 +1572,12 @@ function sparseCount(count) {
     return count;
 }
 
+function checkJacobiSettings(maxIterations, omega, sharpness, tolerance) {
+    check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
+    check([tolerance, omega, sharpness].every(Number.isFinite) &&
+        tolerance >= 0 && omega > 0 && omega < 2 && sharpness > 0 && sharpness <= 1);
+}
+
 // Projected Jacobi with a diagonal inverse mass matrix. Sparse
 // Jacobians contain [degree of freedom, coefficient] pairs. Supply
 // unilateral: true or finite lower/upper bounds to project the impulse.
@@ -1569,9 +1588,7 @@ export async function solvePJacobi(source, inverseMass, freeVelocity, rows, opti
     const { maxIterations = 50, tolerance = 0, omega = 0.2, sharpness = 1,
         warmStart = false, friction = [], ...unknown } = options;
     check(Object.keys(unknown).length === 0 && typeof warmStart === "boolean");
-    check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
-    check([tolerance, omega, sharpness].every(Number.isFinite) &&
-        tolerance >= 0 && omega > 0 && omega < 2 && sharpness > 0 && sharpness <= 1);
+    checkJacobiSettings(maxIterations, omega, sharpness, tolerance);
     const n = inverseMass?.length;
     check(Number.isInteger(n) && n > 0 && n <= 100000 && freeVelocity?.length === n);
     check(Array.isArray(rows) && rows.length <= 100000);

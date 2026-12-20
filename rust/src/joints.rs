@@ -273,7 +273,7 @@ pub enum Solver {
     BarzilaiBorwein,
     /// Also solve non-smooth contacts with Chrono's coupled cone projection.
     BarzilaiBorweinContact,
-    /// 50 simultaneous sweeps with relaxation 0.2 for scalar and NSC contact rows.
+    /// Simultaneous sweeps for scalar and NSC contact rows using the world’s Jacobi settings.
     PJacobi,
 }
 
@@ -383,7 +383,7 @@ pub(crate) struct ContactStep<'a> {
 
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
 pub(crate) fn project(
-    solver: Solver,
+    (solver, jacobi): (Solver, crate::solver::PJacobi),
     (joints, previous_reactions): (&[Joint], &[f64]),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<ContactStep<'_>>,
@@ -615,7 +615,7 @@ pub(crate) fn project(
         return Ok((reactions, None));
     }
     let (velocity, stats) = if solver == Solver::PJacobi {
-        let result = crate::solver::PJacobi::default()
+        let result = jacobi
             .solve_resistance(&inv, &free, &mut constraints, contact_start, &friction)
             .map_err(|_| ())?;
         let stats = JacobiSolveStats {

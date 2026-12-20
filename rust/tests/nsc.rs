@@ -454,3 +454,63 @@ fn projected_jacobi_transfers_rolling_and_spinning_couples_to_the_support() {
         assert_eq!(world.jacobi_solve_stats().unwrap().iterations, 50);
     }
 }
+
+#[test]
+fn jacobi_joint_stopping_uses_the_incoming_residual_and_strict_tolerance() {
+    use chrono_rs::{joints::Solver, solver::PJacobi};
+    let mut world = system(Vec3::ZERO, 0., 0.);
+    let settings = PJacobi {
+        max_iterations: 12,
+        omega: 1.,
+        sharpness: 0.5,
+        tolerance: 0.25,
+        warm_start: false,
+    };
+    assert!(world.set_jacobi_settings(settings));
+    assert_eq!(world.joint_solver, Solver::Psor);
+    for invalid in [
+        PJacobi {
+            warm_start: true,
+            ..settings
+        },
+        PJacobi {
+            max_iterations: 0,
+            ..settings
+        },
+        PJacobi {
+            max_iterations: 100_001,
+            ..settings
+        },
+        PJacobi {
+            omega: 2.,
+            ..settings
+        },
+        PJacobi {
+            sharpness: f64::NAN,
+            ..settings
+        },
+        PJacobi {
+            tolerance: -1.,
+            ..settings
+        },
+    ] {
+        assert!(!world.set_jacobi_settings(invalid));
+        assert_eq!(world.jacobi_settings(), settings);
+    }
+    world.joint_solver = Solver::PJacobi;
+    let mut body = sphere(1., Vec3::ZERO);
+    body.velocity = Vec3::Y;
+    let id = world.add_body(body);
+    world.joints.push(Joint::Guide {
+        body: id,
+        origin: Vec3::ZERO,
+        axis: Vec3::X,
+    });
+    world.step(1. / 1024.).unwrap();
+    // Residuals entering the sweeps are 1, 1/2, 1/4 and 1/8.
+    let stats = world.jacobi_solve_stats().unwrap();
+    assert_eq!(stats.iterations, 4);
+    assert_eq!(stats.max_violation, 0.125);
+    assert_eq!(stats.max_delta, 0.0625);
+    assert_eq!(world.body(id).unwrap().velocity, Vec3::Y * 0.0625);
+}

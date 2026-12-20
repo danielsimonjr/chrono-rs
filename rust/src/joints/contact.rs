@@ -617,7 +617,7 @@ mod tests {
             let mut trial = previous.clone();
             let mut loads = [ContactLoad::default(); 2];
             project(
-                solver,
+                (solver, Default::default()),
                 (&[], &[]),
                 None,
                 Some(crate::joints::ContactStep {
@@ -695,7 +695,7 @@ mod tests {
         let mut loads = [ContactLoad::default(); 4];
         let dt = 0.05;
         project(
-            Solver::Psor,
+            (Solver::Psor, Default::default()),
             (&[guide], &[]),
             None,
             Some(crate::joints::ContactStep {
@@ -769,7 +769,7 @@ mod tests {
         };
         let dt = 0.1;
         project(
-            Solver::Psor,
+            (Solver::Psor, Default::default()),
             (&[], &[]),
             None,
             Some(crate::joints::ContactStep {
@@ -833,7 +833,7 @@ mod tests {
         };
         let dt = 0.1;
         project(
-            Solver::Psor,
+            (Solver::Psor, Default::default()),
             (&[], &[]),
             None,
             Some(crate::joints::ContactStep {
@@ -871,7 +871,7 @@ mod tests {
             let mut trial = previous.clone();
             let mut loads = [ContactLoad::default(); 2];
             project(
-                solver,
+                (solver, Default::default()),
                 (&[], &[]),
                 None,
                 Some(crate::joints::ContactStep {

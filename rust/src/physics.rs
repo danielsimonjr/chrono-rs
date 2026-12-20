@@ -15,6 +15,7 @@ use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
 use crate::hydraulic::{Actuator, Mount, Response, State};
 use crate::loads::{BodyLoad, Bushing};
 use crate::math::{Frame, Quat, Vec3};
+use crate::solver::PJacobi;
 use crate::tsda::ForceLaw;
 pub use contact::{ContactLoad, Hit, MeshContactMode};
 
@@ -546,7 +547,7 @@ pub struct ContactSolveStats {
     pub converged: bool,
 }
 
-/// Final sweep diagnostics for the fixed-budget projected Jacobi solver.
+/// Final sweep diagnostics for the projected Jacobi solver.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JacobiSolveStats {
     pub iterations: usize,
@@ -568,6 +569,7 @@ pub struct System {
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
+    jacobi_settings: PJacobi,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
@@ -610,6 +612,7 @@ impl System {
             gravity,
             mesh_contact_mode: MeshContactMode::Auto,
             joint_solver: Default::default(),
+            jacobi_settings: PJacobi::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
@@ -678,6 +681,21 @@ impl System {
 
     pub fn nsc(&self) -> Option<Nsc> {
         self.nsc
+    }
+
+    /// Configure projected Jacobi independently of the selected joint solver.
+    /// Rigid steps rebuild the constraint rows, so they always start cold.
+    /// Accept up to 100,000 sweeps. Invalid settings leave the world unchanged.
+    pub fn set_jacobi_settings(&mut self, settings: PJacobi) -> bool {
+        if !settings.valid() || settings.max_iterations > 100_000 || settings.warm_start {
+            return false;
+        }
+        self.jacobi_settings = settings;
+        true
+    }
+
+    pub fn jacobi_settings(&self) -> PJacobi {
+        self.jacobi_settings
     }
 
     /// Set global sliding friction for penalty contacts (disabled by default).
@@ -1239,7 +1257,7 @@ impl System {
         let (reactions, contact_stats) =
             if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
                 let reactions = crate::joints::project(
-                    self.joint_solver,
+                    (self.joint_solver, self.jacobi_settings),
                     (&self.joints, &self.reactions),
                     shafts,
                     contacts,
