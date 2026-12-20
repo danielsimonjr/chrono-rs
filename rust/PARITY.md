@@ -2775,8 +2775,27 @@ refreshes to a zero gap and still carries load. Chrono's
 The Rust XYZ query applies the combined margin during reporting.
 Dropping these contacts changes subsequent motion.
 
-Both fixtures use zero envelope and zero restitution. Multiple
-simultaneous triangle pairs, nonzero envelopes and implicit coupled
+### Simultaneous contacts across a deforming seam
+
+The same generator writes `OUT/seam.csv` for
+`rust/tests/fea-bullet-seam.csv`. Seven vertical bars support one
+upper triangle and a lower patch of two faces. The lower faces
+`[3, 4, 5]` and `[4, 6, 5]` share nodes 4 and 5. Their reactions
+interact through these nodes during each of four PSOR iterations.
+The first 46 columns include all seven node states and the contact
+count. Each 14-column record adds the lower face index ahead of the
+usual reaction and geometry fields.
+
+The C++ reference reports 190 contacts across 128 steps, with 184
+carrying load. On steps 2 through 33, the lower face indices appear
+in order 0, 1, 1 except on frictionless steps 19 and 27, when only
+1, 1 remain. Both replays compare the ordered contacts and every
+node's position and velocity. The generator independently checks each
+node's impulse against the applied loads and the sum of its weighted
+contact forces.
+
+These fixtures use zero envelope and zero restitution. More general
+pair ordering on large meshes, nonzero envelopes and implicit coupled
 dynamics remain unverified here.
 
 ### Crossing a deforming seam

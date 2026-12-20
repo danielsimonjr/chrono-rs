@@ -2271,6 +2271,12 @@ own triangle and distributes the impulse using all six barycentric weights.
 Link reactions come first, followed by the force on each second triangle.
 Restitution is zero.
 
+Adjacent triangles on one side may share nodes. For example, a lower
+patch `[[3, 4, 5], [4, 6, 5]]` receives contributions from both faces
+at nodes 4 and 5. Query the patch together and pass all returned
+contacts to one step. Stepping each face separately advances time twice
+and prevents the solver from coupling the reactions.
+
 For self-contact, pass one list of faces and a common positive sweep
 radius to `Mesh::bullet_self_contacts` or its JavaScript equivalent.
 
