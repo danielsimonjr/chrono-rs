@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Usage: bash pjacobi-multiple.sh BUILD OUT [--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first]
+# Usage: bash pjacobi-multiple.sh BUILD OUT [--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first|--psor|--psor-mixed|--psor-mixed-wall]
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
-usage() { echo "Usage: $0 BUILD OUT [--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first]" >&2; exit 2; }
+usage() { echo "Usage: $0 BUILD OUT [--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first|--psor|--psor-mixed|--psor-mixed-wall]" >&2; exit 2; }
 (( $# <= 3 )) || usage
 case ${3:-} in
-    ''|--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first) ;;
+    ''|--custom|--early|--mixed|--mixed-wall|--apgd|--apgd-mixed|--apgd-mixed-wall|--apgd-first|\
+    --psor|--psor-mixed|--psor-mixed-wall) ;;
     *) usage ;;
 esac
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -16,6 +17,7 @@ compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/pjacobi.cpp" <<'CPP'
 #include "chrono/solver/ChSolverPJacobi.h"
+#include "chrono/solver/ChSolverPSOR.h"
 #include "chrono/solver/ChSolverAPGD.h"
 #include "chrono/collision/ChCollisionShapeSphere.h"
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
@@ -102,9 +104,10 @@ int main(int argc, char** argv) {
     const bool custom = early || (argc == 2 && std::string(argv[1]) == "--custom");
     const std::string mode = argc == 2 ? argv[1] : "";
     const bool apgd = mode.find("--apgd") == 0;
+    const bool psor = mode.find("--psor") == 0;
     const bool first = mode == "--apgd-first";
-    const size_t sliding = (mode == "--mixed" || mode == "--apgd-mixed") ? 0 :
-                           (mode == "--mixed-wall" || mode == "--apgd-mixed-wall") ? 1 : 2;
+    const size_t sliding = (mode == "--mixed" || mode == "--apgd-mixed" || mode == "--psor-mixed") ? 0 :
+                           (mode == "--mixed-wall" || mode == "--apgd-mixed-wall" || mode == "--psor-mixed-wall") ? 1 : 2;
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -116,8 +119,13 @@ int main(int argc, char** argv) {
     if (apgd) {
         solver = std::make_shared<ChSolverAPGD>();
     } else {
-        solver = std::make_shared<ChSolverPJacobi>();
-        solver->SetOmega(custom ? .4 : .2);
+        if (psor) {
+            solver = std::make_shared<ChSolverPSOR>();
+            solver->SetOmega(1.);
+        } else {
+            solver = std::make_shared<ChSolverPJacobi>();
+            solver->SetOmega(custom ? .4 : .2);
+        }
         solver->SetSharpnessLambda(custom ? .75 : 1.);
         solver->SetRecordViolation(true);
     }
@@ -189,7 +197,7 @@ int main(int argc, char** argv) {
         V angular = dt * report->torque[2];
         V mismatch = excess;
         if (!apgd) {
-            // PJacobi records the linear deltas before rotational projection.
+            // Both relaxation solvers apply linear deltas before rotational projection.
             // Remove any excess normal impulse and its moment. APGD instead
             // applies the final multipliers directly to both velocity blocks.
             const auto& n = report->normal;

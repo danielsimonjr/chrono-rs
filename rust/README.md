@@ -226,7 +226,7 @@ world's joint solver.
 
 ### Sequential projected SOR in a rigid world
 
-Use `world.setChronoPsorSettings({maxIterations: 20, omega: 0.875, sharpness: 0.75, tolerance: 0.01})` and read back `world.chronoPsorSettings()`. Omitted fields reset to 50 sweeps, omega 1, sharpness 1 and tolerance 0. Rust accepts a `solver::ChronoPsor` through `set_chrono_psor_settings` and exposes `chrono_psor_settings()`. Rigid steps always start with zero impulses. Warm starts are unsupported.
+Use `world.setChronoPsorSettings({maxIterations: 20, omega: 0.875, sharpness: 0.75, tolerance: 0.01})` and read back `world.chronoPsorSettings()`. Omitted fields reset to 50 sweeps, omega 1, sharpness 1 and tolerance 0. Rust accepts a `solver::ChronoPsor` through `set_chrono_psor_settings` and exposes `chrono_psor_settings()`. For rolling and spinning contacts, see [how reported loads differ from applied impulses](#projected-jacobi-with-angular-resistance). Rigid steps always start with zero impulses. Warm starts are unsupported.
 
 Each sweep updates velocities immediately for the next constraint. The solver stops when maximum violation falls strictly below tolerance or accepts the last iterate at the sweep limit. Zero tolerance runs the whole budget even during NSC flight. Read iterations, maximum violation and maximum multiplier change with `chronoPsorSolveStats()` or `chrono_psor_solve_stats()`. Diagnostics are absent after checkpoint restore. Settings persist independently of projected Jacobi. Older readers reject the new solver tag 5 or the optional `PS01` section used for nondefault settings.
 
@@ -335,7 +335,7 @@ spin about the normal first, then rolling about U and V. The example
 uses nine contact rows in total.
 
 **Reported and applied normal impulses can differ.** Chrono's Jacobi
-solver records the velocity increment for the force rows before the
+and sequential PSOR solvers record the velocity increment for the force rows before the
 torque projection can revise their normal multiplier. The revised value
 feeds the next sweep and the reported load. Rust and Wasm follow this
 order. For momentum checks, use the body's change in momentum after
