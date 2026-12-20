@@ -1,5 +1,6 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
 use super::{Error, ExplicitMethod, Mesh, Vec3};
+use crate::geometry::{triangle_projection, TriangleProjection};
 use crate::solver::{ChronoPsor, Constraint, SolveError};
 
 /// Velocity projection after an unconstrained explicit structural step.
@@ -66,7 +67,18 @@ pub struct NodeTriangle {
     pub friction: f64,
 }
 
+/// Spherical contact with a face defined by three other nodes of this mesh.
+/// Free face nodes participate in the impulse solve. Fixed vertices act as supports.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NodeFace {
+    pub node: usize,
+    pub face: [usize; 3],
+    pub radius: f64,
+    pub friction: f64,
+}
+
 struct Hit {
+    support: Option<[(usize, f64); 3]>,
     node: usize,
     axes: [Vec3; 3],
     gap: f64,
@@ -110,6 +122,7 @@ impl Target for PlaneContact {
             return Err(Error::NonFinite);
         }
         Ok((gap <= 0.).then_some(Hit {
+            support: None,
             node: plane.node,
             axes,
             gap,
@@ -123,10 +136,16 @@ impl Target for PlaneContact {
 
 impl Target for NodeTriangle {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        Ok(self.query(mesh)?.map(|(hit, _)| hit))
+    }
+}
+
+impl NodeTriangle {
+    fn query(&self, mesh: &Mesh) -> Result<Option<(Hit, Vec3)>, Error> {
         let node = mesh.node(self.node).ok_or(Error::InvalidNode)?;
         let [a, b, c] = self.vertices;
         let cross = (b - a).cross(c - a);
-        let length = cross.norm();
+        let length = super::chrono_length(cross);
         if node.fixed
             || !length.is_finite()
             || length == 0.
@@ -137,30 +156,80 @@ impl Target for NodeTriangle {
         {
             return Err(Error::InvalidProjection);
         }
-        let face = cross / length;
-        let delta = crate::geometry::triangle_displacement(&self.vertices, node.position, face)
-            .ok_or(Error::NonFinite)?;
-        let distance = super::chrono_length(delta);
+        let face = super::direction(cross, length);
+        let projection =
+            triangle_projection(&self.vertices, node.position, face).ok_or(Error::NonFinite)?;
+        let (distance, normal, delta) = match projection {
+            TriangleProjection::Face(h) => (h.abs(), if h < 0. { -face } else { face }, face * h),
+            TriangleProjection::Boundary(delta) => {
+                let d = super::chrono_length(delta);
+                let normal = if d == 0. {
+                    face
+                } else {
+                    super::direction(delta, d)
+                };
+                (d, normal, delta)
+            }
+        };
         if !distance.is_finite() {
             return Err(Error::NonFinite);
         }
         if distance > self.radius {
             return Ok(None);
         }
-        let normal = if distance == 0. {
-            face
-        } else {
-            super::direction(delta, distance)
-        };
-        Ok(Some(Hit {
+        Ok(Some((
+            Hit {
+                support: None,
+                node: self.node,
+                axes: crate::math::contact_axes(normal),
+                gap: distance - self.radius,
+                friction: self.friction,
+                velocity: Vec3::ZERO,
+                restitution: 0.,
+                bounce_threshold: 0.,
+            },
+            node.position - delta,
+        )))
+    }
+}
+
+impl Target for NodeFace {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        let [i, j, k] = self.face;
+        if self.face.contains(&self.node) || i == j || j == k || i == k {
+            return Err(Error::InvalidProjection);
+        }
+        let [a, b, c] = self
+            .face
+            .map(|id| mesh.node(id).map(|n| n.position).ok_or(Error::InvalidNode));
+        let vertices = [a?, b?, c?];
+        let [a, b, c] = vertices;
+        let cross = (b - a).cross(c - a);
+        let length = super::chrono_length(cross);
+        // ChUtilsGeometry::PointTrianglePlaneDistance rejects smaller faces.
+        if length < 1e-10 {
+            return Err(Error::InvalidProjection);
+        }
+        let triangle = NodeTriangle {
             node: self.node,
-            axes: crate::math::contact_axes(normal),
-            gap: distance - self.radius,
+            vertices,
+            radius: self.radius,
             friction: self.friction,
-            velocity: Vec3::ZERO,
-            restitution: 0.,
-            bounce_threshold: 0.,
-        }))
+        };
+        let Some((mut hit, witness)) = triangle.query(mesh)? else {
+            return Ok(None);
+        };
+        // ChContactTriangleXYZ projects the collision witness onto the
+        // incoming face before computing the three Jacobian weights.
+        let normal = super::direction(cross, length);
+        let point = witness - normal * (witness - a).dot(normal);
+        let [u, v] = crate::geometry::triangle_uv(vertices, point);
+        let weights = [1. - u - v, u, v];
+        if weights.iter().any(|w| !w.is_finite()) {
+            return Err(Error::InvalidProjection);
+        }
+        hit.support = Some([(i, weights[0]), (j, u), (k, v)]);
+        Ok(Some(hit))
     }
 }
 
@@ -220,6 +289,20 @@ impl Mesh {
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
         self.project(dt, method, links, triangles, settings)
+    }
+
+    /// Project spherical contacts against deforming mesh faces. Supply the
+    /// candidate pairs each step. Returns the force on the first node of
+    /// each link followed by the force on each spherical node in input order.
+    pub fn step_projected_faces(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        faces: &[NodeFace],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, faces, settings)
     }
 
     fn project<P: Target>(
@@ -298,7 +381,19 @@ impl Mesh {
         for (_, surface) in &contacts {
             let base = offsets[surface.node].ok_or(Error::InvalidProjection)?;
             let gap = surface.gap;
-            let jacobian = |v: Vec3| vec![(base, v.x), (base + 1, v.y), (base + 2, v.z)];
+            let jacobian = |v: Vec3| {
+                let mut row = Vec::with_capacity(if surface.support.is_some() { 12 } else { 3 });
+                row.extend([(base, v.x), (base + 1, v.y), (base + 2, v.z)]);
+                if let Some(support) = surface.support {
+                    for (id, weight) in support {
+                        if let Some(index) = offsets[id] {
+                            let w = -v * weight;
+                            row.extend([(index, w.x), (index + 1, w.y), (index + 2, w.z)]);
+                        }
+                    }
+                }
+                row
+            };
             // ChContactNSC uses the velocity after prediction, but retains
             // the gap from collision detection at the start of the step.
             let [n, u, v] = surface.axes;

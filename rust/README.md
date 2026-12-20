@@ -2017,6 +2017,32 @@ constraint if touching or overlapping. Shared features are not merged.
 Results list link forces first and then one force on the node for each
 triangle, with zero for a miss. The triangles have no motion or restitution.
 
+### Contact with a deforming structural face
+
+Use `stepProjectedFaces` when the three corners are nodes in the same
+structural mesh. For example, a spherical node 0 can press on a face
+formed by nodes 1, 2 and 3.
+
+```js
+const pair = { node: 0, face: [1, 2, 3], radius: 1 / 8, friction: 0.5 };
+const [tipForce] = mesh.stepProjectedFaces(1 / 128, [], [pair], {
+    stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations: 4,
+});
+```
+
+Use `Mesh::step_projected_faces` with `fea::NodeFace` in Rust. Supply
+candidate pairs every step, using four distinct node IDs per pair.
+The spherical node must be free. Each face node may be free or fixed.
+The solver uses the incoming face shape to find the contact point and
+its barycentric coordinates. Those weights determine how much of the
+opposite contact force acts on each corner. The moving corners also
+contribute to relative velocity and effective mass. The returned array
+lists link reactions followed by forces on the spherical nodes.
+
+Use a positive radius and a nondegenerate triangle. Faces with twice
+their area below 10⁻¹⁰ m² are rejected. Contacts are two-sided, with
+zero restitution. Neighboring faces are evaluated independently.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.

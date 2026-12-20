@@ -5,7 +5,7 @@
 use crate::math::Vec3;
 
 mod projection;
-pub use projection::{NodePlane, NodeTriangle, PlaneContact, Projection};
+pub use projection::{NodeFace, NodePlane, NodeTriangle, PlaneContact, Projection};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

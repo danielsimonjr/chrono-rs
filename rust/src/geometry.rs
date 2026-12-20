@@ -86,8 +86,8 @@ mod simplex;
 pub use capsule::Capsule;
 pub use cylinder::Cylinder;
 pub use manifold::{CachedContact, ContactManifold, ManifoldPoint, RefreshedPoint};
-pub(crate) use mesh::triangle_displacement;
 pub use mesh::CollisionMesh;
+pub(crate) use mesh::{triangle_projection, TriangleProjection};
 pub(crate) use pair::Primitive;
 pub use separated::{ScalarContact, TrianglePair};
 

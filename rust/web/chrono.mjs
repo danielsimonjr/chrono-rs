@@ -1339,7 +1339,10 @@ function meshApi(wasm, gravity) {
         const extended = kind === "planes" && contacts.some(p => p?.velocity !== undefined ||
             p?.restitution !== undefined || p?.bounceThreshold !== undefined);
         let operation = wasm.mesh_step_projected, stride = 0;
-        if (kind === "triangles") {
+        if (kind === "faces") {
+            operation = wasm.mesh_step_projected_faces;
+            stride = 6;
+        } else if (kind === "triangles") {
             operation = wasm.mesh_step_projected_triangles;
             stride = 12;
         } else if (kind === "planes") {
@@ -1363,6 +1366,15 @@ function meshApi(wasm, gravity) {
             check(Number.isFinite(friction) && friction >= 0);
             const start = 2 * linkCount + stride * i;
             records[start] = index(node, nodes);
+            if (kind === "faces") {
+                const { face, radius, ...extra } = geometry;
+                check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
+                check((Array.isArray(face) || ArrayBuffer.isView(face)) && face.length === 3);
+                const a = index(face[0], nodes), b = index(face[1], nodes), c = index(face[2], nodes);
+                check(new Set([node, a, b, c]).size === 4);
+                records.set([a, b, c, radius, friction], start + 1);
+                continue;
+            }
             if (kind === "triangles") {
                 const { vertices, radius, ...extra } = geometry;
                 check(Object.keys(extra).length === 0 && Number.isFinite(radius) && radius > 0);
@@ -1446,6 +1458,9 @@ function meshApi(wasm, gravity) {
         },
         stepProjectedTriangles(dt, links, triangles, options = {}) {
             return project(dt, links, triangles, options, "triangles");
+        },
+        stepProjectedFaces(dt, links, faces, options = {}) {
+            return project(dt, links, faces, options, "faces");
         },
     };
 }
