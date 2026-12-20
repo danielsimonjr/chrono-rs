@@ -2193,8 +2193,25 @@ diagonal when the initial displacement to the all-ones vector or its
 Schur product vanishes. It stops shrinking the trial step at floating
 point resolution. These safeguards avoid division by zero and overflow
 at stationary points. The warm cohesive cases exercise the latter guard.
-Rigid world integration, C++ angular resistance trajectories and
-multicore APGD remain open.
+Multicore APGD remains open.
+
+### Sequential APGD rigid contacts
+
+Run `bash src/tests/rust/apgd-rigid.sh BUILD OUT` against shared
+Chrono_core at `ea0a979` and compare `OUT/cpp.csv` with
+`rust/tests/apgd-rigid.csv`. Repeat with `--resistance` for
+`rust/tests/apgd-rigid-resistance.csv`. A 2 kg sphere slides on a
+swept triangle with friction 0.5 for 128 steps of 1/512 s. The second
+run starts with world spin (0, 1, 0.5) rad/s and adds rolling and
+spinning resistance of 1/64 m and 1/128 m. Both runs use 50 cold-start
+iterations with zero tolerance.
+
+Compare pre-step witnesses, gap and normal, post-step state, force,
+torque and best projected gradient norm. The resistance case keeps a
+contact on all steps but produces no load on odd steps 5 through 127
+(zero-based). The maximum residual is about 0.075. Matching Chrono's
+best trial does not imply convergence. Check restart after 64 steps.
+Multiple mesh contacts still need a separate APGD trajectory.
 
 ### Projected Jacobi for scalar rows
 

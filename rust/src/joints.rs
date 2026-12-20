@@ -3,7 +3,10 @@
 //! keeping the principal inertia block diagonal even for rotated bodies.
 use crate::{
     math::{Frame, Quat, Vec3},
-    physics::{Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Nsc, SolveStats},
+    physics::{
+        ApgdSolveStats, Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Nsc,
+        SolveStats,
+    },
     solver::{Bb, Constraint, Psor},
 };
 
@@ -275,11 +278,16 @@ pub enum Solver {
     BarzilaiBorweinContact,
     /// Simultaneous sweeps for scalar and NSC contact rows using the world’s Jacobi settings.
     PJacobi,
+    /// Sequential accelerated projected gradient descent for joint and NSC rows.
+    Apgd,
 }
 
 impl Solver {
     pub(crate) fn coupled_contacts(self) -> bool {
-        matches!(self, Self::BarzilaiBorweinContact | Self::PJacobi)
+        matches!(
+            self,
+            Self::BarzilaiBorweinContact | Self::PJacobi | Self::Apgd
+        )
     }
 }
 
@@ -614,7 +622,17 @@ pub(crate) fn project(
     if constraints.is_empty() {
         return Ok((reactions, None));
     }
-    let (velocity, stats) = if solver == Solver::PJacobi {
+    let (velocity, stats) = if solver == Solver::Apgd {
+        let result = crate::solver::Apgd::default()
+            .solve_rigid(&inv, &free, &mut constraints, contact_start, &friction)
+            .map_err(|_| ())?;
+        let stats = ApgdSolveStats {
+            iterations: result.iterations,
+            residual: result.residual,
+            converged: result.converged,
+        };
+        (result.velocity, Some(SolveStats::Apgd(stats)))
+    } else if solver == Solver::PJacobi {
         let result = jacobi
             .solve_resistance(&inv, &free, &mut constraints, contact_start, &friction)
             .map_err(|_| ())?;

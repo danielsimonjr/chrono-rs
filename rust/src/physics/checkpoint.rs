@@ -1532,6 +1532,7 @@ impl System {
             Solver::BarzilaiBorwein => 1,
             Solver::BarzilaiBorweinContact => 2,
             Solver::PJacobi => 3,
+            Solver::Apgd => 4,
         })?;
         w.usize(self.bodies.len())?;
         for body in &self.bodies {
@@ -1878,6 +1879,7 @@ impl System {
             1 => Solver::BarzilaiBorwein,
             2 => Solver::BarzilaiBorweinContact,
             3 => Solver::PJacobi,
+            4 => Solver::Apgd,
             _ => return None,
         };
 
@@ -2384,7 +2386,7 @@ mod tests {
     }
 
     #[test]
-    fn pjacobi_and_legacy_solver_tags_round_trip() {
+    fn apgd_and_legacy_solver_tags_round_trip() {
         // Construct the version-one payload independently of the current
         // solver encoder, including a valid checksum for unknown tags.
         let archive = |tag| {
@@ -2405,14 +2407,16 @@ mod tests {
             (1, Solver::BarzilaiBorwein),
             (2, Solver::BarzilaiBorweinContact),
             (3, Solver::PJacobi),
+            (4, Solver::Apgd),
         ] {
             let bytes = archive(tag);
             let restored = System::from_checkpoint(&bytes).unwrap();
             assert_eq!(restored.joint_solver, solver);
             assert_eq!(restored.jacobi_settings(), PJacobi::default());
+            assert!(restored.apgd_solve_stats().is_none());
             assert_eq!(restored.checkpoint().unwrap(), bytes);
         }
-        for tag in [4, u8::MAX] {
+        for tag in [5, u8::MAX] {
             assert!(System::from_checkpoint(&archive(tag)).is_none());
         }
     }
@@ -2426,7 +2430,7 @@ mod tests {
             sharpness: 0.625,
             warm_start: false,
         };
-        for solver in [Solver::PJacobi, Solver::Psor] {
+        for solver in [Solver::PJacobi, Solver::Psor, Solver::Apgd] {
             let mut world = System::new(Vec3::ZERO);
             world.joint_solver = solver;
             world.nsc = Some(MATERIAL);

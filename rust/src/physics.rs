@@ -547,6 +547,14 @@ pub struct ContactSolveStats {
     pub converged: bool,
 }
 
+/// Best projected gradient norm from the last sequential APGD solve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ApgdSolveStats {
+    pub iterations: usize,
+    pub residual: f64,
+    pub converged: bool,
+}
+
 /// Final sweep diagnostics for the projected Jacobi solver.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JacobiSolveStats {
@@ -559,6 +567,7 @@ pub struct JacobiSolveStats {
 pub(crate) enum SolveStats {
     Bb(ContactSolveStats),
     Jacobi(JacobiSolveStats),
+    Apgd(ApgdSolveStats),
 }
 
 #[derive(Clone, Debug)]
@@ -1021,6 +1030,15 @@ impl System {
         }
     }
 
+    /// APGD diagnostics for the last successful step. NSC free flight
+    /// reports an empty solve. A restored checkpoint has no diagnostics.
+    pub fn apgd_solve_stats(&self) -> Option<ApgdSolveStats> {
+        match self.contact_stats {
+            Some(SolveStats::Apgd(stats)) => Some(stats),
+            _ => None,
+        }
+    }
+
     /// Jacobi diagnostics for the last successful constraint solve.
     /// NSC free flight reports empty sweeps. Restoring clears diagnostics.
     pub fn jacobi_solve_stats(&self) -> Option<JacobiSolveStats> {
@@ -1254,59 +1272,66 @@ impl System {
             loads: &mut self.trial_contact_loads,
             local_spins: &local_spins,
         });
-        let (reactions, contact_stats) =
-            if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
-                let reactions = crate::joints::project(
-                    (self.joint_solver, self.jacobi_settings),
-                    (&self.joints, &self.reactions),
-                    shafts,
-                    contacts,
-                    &self.bodies,
-                    &mut self.next,
-                    dt,
-                )
-                .map_err(|_| Error::ConstraintFailure)?;
-                for body in &self.next {
-                    body.validate()?;
-                }
-                reactions
-            } else {
-                // A separating body can spend many unconstrained steps in
-                // flight before the next impact. Preserve qdot on that path.
-                let coupled = self.joint_solver.coupled_contacts() && self.nsc.is_some();
-                if coupled {
-                    for (body, old) in self.next.iter_mut().zip(&self.bodies) {
-                        if !old.fixed
-                            && (old.rotation_state.is_some() || old.mesh.is_some())
-                            && body.angular_velocity == old.angular_velocity
-                        {
-                            old.continue_rotation(body, dt);
-                            body.validate()?;
-                        }
+        let (reactions, contact_stats) = if !self.joints.is_empty()
+            || contacts.is_some()
+            || shafts.is_some()
+        {
+            let reactions = crate::joints::project(
+                (self.joint_solver, self.jacobi_settings),
+                (&self.joints, &self.reactions),
+                shafts,
+                contacts,
+                &self.bodies,
+                &mut self.next,
+                dt,
+            )
+            .map_err(|_| Error::ConstraintFailure)?;
+            for body in &self.next {
+                body.validate()?;
+            }
+            reactions
+        } else {
+            // A separating body can spend many unconstrained steps in
+            // flight before the next impact. Preserve qdot on that path.
+            let coupled = self.joint_solver.coupled_contacts() && self.nsc.is_some();
+            if coupled {
+                for (body, old) in self.next.iter_mut().zip(&self.bodies) {
+                    if !old.fixed
+                        && (old.rotation_state.is_some() || old.mesh.is_some())
+                        && body.angular_velocity == old.angular_velocity
+                    {
+                        old.continue_rotation(body, dt);
+                        body.validate()?;
                     }
                 }
-                // Reproduce the empty solve without round-tripping velocities.
-                // Jacobi stops on strict violation < tolerance, so a zero
-                // violation still exhausts the budget at zero tolerance.
-                let stats = match self.joint_solver {
-                    crate::joints::Solver::BarzilaiBorweinContact if coupled => {
-                        Some(SolveStats::Bb(ContactSolveStats {
-                            iterations: 1,
-                            relative_residual: 0.,
-                            converged: true,
-                        }))
-                    }
-                    crate::joints::Solver::PJacobi if coupled => {
-                        Some(SolveStats::Jacobi(JacobiSolveStats {
-                            iterations: self.jacobi_settings.empty_iterations(),
-                            max_violation: 0.,
-                            max_delta: 0.,
-                        }))
-                    }
-                    _ => None,
-                };
-                (Vec::new(), stats)
+            }
+            // Reproduce the empty solve without round-tripping velocities.
+            // Jacobi stops on strict violation < tolerance, so a zero
+            // violation still exhausts the budget at zero tolerance.
+            let stats = match self.joint_solver {
+                crate::joints::Solver::BarzilaiBorweinContact if coupled => {
+                    Some(SolveStats::Bb(ContactSolveStats {
+                        iterations: 1,
+                        relative_residual: 0.,
+                        converged: true,
+                    }))
+                }
+                crate::joints::Solver::Apgd if coupled => Some(SolveStats::Apgd(ApgdSolveStats {
+                    iterations: 0,
+                    residual: 0.,
+                    converged: true,
+                })),
+                crate::joints::Solver::PJacobi if coupled => {
+                    Some(SolveStats::Jacobi(JacobiSolveStats {
+                        iterations: self.jacobi_settings.empty_iterations(),
+                        max_violation: 0.,
+                        max_delta: 0.,
+                    }))
+                }
+                _ => None,
             };
+            (Vec::new(), stats)
+        };
         // ChBody::IntStateScatter updates the pose before ClampSpeed.
         // Keep solved displacements and impulses, then cap the stored rates.
         for (body, old) in self.next.iter_mut().zip(&self.bodies) {

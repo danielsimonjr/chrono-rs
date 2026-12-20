@@ -69,6 +69,31 @@ impl Apgd {
         joint_rows: usize,
         friction: &[[f64; 3]],
     ) -> Result<ApgdSolution, SolveError> {
+        self.iterate(inv, free, rows, joint_rows, friction, |row, velocity| {
+            row.jacobian.iter().map(|&(i, j)| velocity[i] * j).sum()
+        })
+    }
+
+    pub(crate) fn solve_rigid(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+    ) -> Result<ApgdSolution, SolveError> {
+        self.iterate(inv, free, rows, joint_rows, friction, super::rigid_product)
+    }
+
+    fn iterate(
+        &self,
+        inv: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        joint_rows: usize,
+        friction: &[[f64; 3]],
+        jacobian_product: impl Fn(&Constraint, &[f64]) -> f64,
+    ) -> Result<ApgdSolution, SolveError> {
         if self.max_iterations == 0 || !self.tolerance.is_finite() || self.tolerance < 0. {
             return Err(SolveError::InvalidSettings);
         }
@@ -98,14 +123,14 @@ impl Apgd {
                 row.increment(&mut velocity, inv, lambda)?;
             }
             for ((r, &lambda), dest) in rows.iter().zip(x).zip(out) {
-                let jv: f64 = r.jacobian.iter().map(|&(i, j)| velocity[i] * j).sum();
+                let jv = jacobian_product(r, &velocity);
                 *dest = finite(jv + r.compliance * lambda)?;
             }
             Ok::<_, SolveError>(())
         };
         let rhs: Vec<_> = rows
             .iter()
-            .map(|r| r.residual(free, 0.).map(|v| -v))
+            .map(|r| finite(-(jacobian_product(r, free) + r.bias)))
             .collect::<Result<_, _>>()?;
         let mut current: Vec<_> = initial.rows.iter().map(|r| r.1).collect();
         let mut y = current.clone();
