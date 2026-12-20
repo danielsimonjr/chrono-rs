@@ -2241,6 +2241,31 @@ on iteration 2. Rust uses a zero step when a rejected retry stalls at
 machine precision, preserving projection and acceleration without
 introducing a nonfinite value.
 
+### Sequential APGD with two mesh supports
+
+Run `bash src/tests/rust/pjacobi-multiple.sh BUILD OUT --apgd` against
+Chrono_core at `70e694d`. Compare `OUT/cpp.csv` with
+`rust/tests/apgd-multiple.csv`. The sphere touches a triangle floor
+and a triangle wall throughout 128 steps of 1/512 s. All four APGD
+runs start cold and take 50 iterations with zero tolerance.
+
+| Generator option | Reference in `rust/tests` | Contact order in Chrono |
+| --- | --- | --- |
+| `--apgd` | `apgd-multiple.csv` | Wall then floor, both resisting rotation |
+| `--apgd-mixed` | `apgd-mixed.csv` | Sliding-only floor then resisting wall |
+| `--apgd-mixed-wall` | `apgd-mixed-wall.csv` | Sliding-only wall then resisting floor |
+| `--apgd-first` | `apgd-first.csv` | Sphere first in both pairs, floor then wall |
+
+The public mesh query always reports witnesses from the mesh toward
+the sphere. For a single face, APGD builds its rows in collision proxy
+order. The fourth case inserts the sphere first. That changes the
+first residual from about 0.14770 to 0.02388 because the initial scale
+depends on the signs of the tangent rows. A compound mesh still goes
+first against a primitive. Compare sphere state, the three bodies'
+loads, contact counts and residuals, then replay from step 64.
+The APGD impulses must account for the full linear and angular
+momentum changes without the projected Jacobi load correction.
+
 ### Projected Jacobi for scalar rows
 
 Run `bash src/tests/rust/pjacobi.sh BUILD OUT` against a shared Chrono_core
