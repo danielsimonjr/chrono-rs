@@ -789,12 +789,17 @@ impl CollisionMesh {
                     [[ea as f32, rigid as f32], [eb as f32, xyz as f32]],
                 )?;
                 next.proxies = previous.proxies.clone();
+                next.order.extend(
+                    next.proxies
+                        .advance(&bounds)?
+                        .iter()
+                        .map(|&(a, b)| (a, b, 0)),
+                );
                 let ranks: BTreeMap<_, _> = next
-                    .proxies
-                    .advance(&bounds)?
+                    .order
                     .iter()
                     .enumerate()
-                    .filter_map(|(rank, &(a, b))| (a == 0).then_some((b, rank)))
+                    .filter_map(|(rank, &(a, b, _))| (a == 0).then_some((b, rank)))
                     .collect();
                 hits.retain(|([_, j], _)| ranks.contains_key(&(*j + 1)));
                 hits.sort_by_key(|([_, j], _)| ranks[&(*j + 1)]);

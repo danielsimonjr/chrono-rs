@@ -40,6 +40,52 @@ pub(crate) struct RigidXyzHistory {
     slots: Vec<Vec<(usize, ContactManifold)>>,
 }
 
+pub(crate) enum SurfacePair {
+    Rigid(usize, usize),
+    Internal(usize, usize),
+}
+
+impl RigidXyzHistory {
+    /// Merge both narrow phases in dispatcher order. Proxy zero is the
+    /// rigid body. Each remaining proxy corresponds to one XYZ face.
+    pub(crate) fn ordered_contacts(
+        &self,
+        rigid: Vec<([usize; 2], Contact)>,
+        internal: Vec<([usize; 2], Contact)>,
+    ) -> Vec<(SurfacePair, Contact)> {
+        if internal.is_empty() {
+            return rigid
+                .into_iter()
+                .map(|([i, j], hit)| (SurfacePair::Rigid(i, j), hit))
+                .collect();
+        }
+        let ranks: std::collections::BTreeMap<_, _> = self
+            .order
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(rank, key)| (key, rank))
+            .collect();
+        let mut hits: Vec<_> = rigid
+            .into_iter()
+            .map(|([i, j], hit)| (SurfacePair::Rigid(i, j), hit))
+            .chain(
+                internal
+                    .into_iter()
+                    .filter(|([i, j], _)| ranks.contains_key(&(i + 1, j + 1, 0)))
+                    .map(|([i, j], hit)| (SurfacePair::Internal(i, j), hit)),
+            )
+            .collect();
+        hits.sort_by_key(|(pair, _)| {
+            ranks[&match pair {
+                SurfacePair::Rigid(i, j) => (0, j + 1, *i),
+                SurfacePair::Internal(i, j) => (i + 1, j + 1, 0),
+            }]
+        });
+        hits
+    }
+}
+
 /// Persistent scalar slots for one ordered pair in the mesh dispatcher.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ChildHistory {
