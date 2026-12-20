@@ -352,8 +352,25 @@ capsule is (−1.125, 0, 4.125) N and the torque is (0, 0.28125, 0) N·m.
 Rust and Wasm check each component within 1e-8 m for position, 1e-7 m/s
 for velocity, 2e-7 rad/s for spin, 2e-8 for quaternion components and
 1e-5 N for force. The largest measured force difference was 5.46e-6 N.
-The tilted test checks geometry separately. Persistent contact across
-shell edges still needs C++ comparisons.
+The tilted test checks geometry separately.
+
+### Upright capsule crossing a flexible seam
+
+Run `bash src/tests/rust/shell-cylinder-pair.sh BUILD OUT --capsule` with
+the FEA-enabled C++ sources at `e040e05`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-capsule-seam.csv`. The 52 columns use the same layout
+as the two-face cylinder test. A 1 kg capsule starts at (−1/64, 0, 1/4) m
+and moves at (1/4, 0, −1/8) m/s. Its lower cap initially presses on
+the diagonal edge of face 012 and the interior of face 023.
+
+The center crosses the original diagonal in plan view at the end of
+step 81. Both faces carry load through step 107. Steps 108–115 still
+have two geometric contacts each, with zero force. From step 116 through
+255 both contacts are absent. Native Rust and Wasm use scalar mode and
+compare each of the 232 capsule witnesses and forces, the four moving
+nodes and the capsule state. Check linear and angular impulse about
+the pre-step center and total momentum including the panel. This covers
+smooth Hooke contact on a bending panel with a shared diagonal.
 
 ### Horizontal capsule sliding on a shell
 

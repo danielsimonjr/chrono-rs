@@ -3177,6 +3177,10 @@ opposite load at `pointA`. Queries leave both clocks unchanged. Use the
 mixed group step even for a single capsule. The sphere-only and triangle
 mesh-only steps exclude capsules from shell contact.
 
+At a shared edge, both shell faces can report a contact for one capsule.
+Use each face's force and witness when computing the net force and torque.
+During separation, a contact can remain in the report with zero force.
+
 For a capsule sliding on its side, several points along its axis may
 be almost equally close to the same face. Their different moment arms
 affect spin. To reproduce Chrono's choice, set

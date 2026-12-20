@@ -1,4 +1,4 @@
-// Motion and contact impulses of a cylinder on a swept BST shell.
+// Motion and contact impulses of cylinders and a capsule on a swept BST shell.
 import assert from "node:assert/strict";
 import { filteredGroup, near, replay, rollback, sweep } from "./common/shell_primitive.mjs";
 
@@ -90,3 +90,20 @@ await replay(horizontal, new URL("./shell-cylinder-two.csv", import.meta.url), [
     tolerance: 1e-13,
     bodies: [-0.25, 0.25].map(x => ({ x, y: x, speed: [-x, 0, -0.125] })),
 });
+
+// The upright capsule starts over face 1, close enough to also load the
+// diagonal edge of face 0. Both contacts persist for eight unloaded steps.
+const capsule = {
+    create(world, x) {
+        world.setMeshContactMode("scalar");
+        return world.addBody({ mass: 1, capsule: [0.125, 0.25], position: [x, 0, 0.25] });
+    },
+    contacts: (group, ...args) => group.capsuleContacts(...args),
+};
+const edge = await replay(capsule, new URL("./shell-capsule-seam.csv", import.meta.url), [[108, 108]], 232, {
+    pairedPanel, bodies: [{ x: -1 / 64 }], gapTolerance: 6e-9, tolerance: 1e-12,
+});
+assert.equal(edge.face, 0);
+const distance = Math.hypot(1 / 128, 1 / 128, 1 / 8);
+near(edge.normal, [-1 / 128, 1 / 128, 1 / 8].map(v => v / distance), 1e-7);
+assert.ok(Math.abs(edge.depth - (distance - 1 / 8 - sweep)) < 1e-8);
