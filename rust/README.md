@@ -1946,7 +1946,7 @@ In Rust use `fea::Mesh::step_projected(dt, method, &links, settings)`
 with `fea::ExplicitMethod` and `fea::Projection`. Invalid inputs or failed
 steps preserve the accepted mesh and time.
 
-### Sliding structural nodes on stationary planes
+### Sliding structural nodes on planes
 
 Use `stepProjectedContacts` to keep a free node above a floor. Here
 the floor acts on node 1 at z = 0.125 m, with sliding friction 0.5.
@@ -1970,7 +1970,26 @@ Each solver sweep processes the node links first, then active contacts
 in input order. A contact projects the normal and both tangential impulses
 together onto the Coulomb cone. The result lists the link reactions followed
 by the world force on each specified node, with zero for inactive planes.
-The planes are fixed and have no restitution or adhesion.
+By default the planes are stationary and impacts have zero restitution.
+
+For a moving belt, add a prescribed world velocity to the plane.
+The following belt travels along X at 0.5 m/s.
+
+```js
+const belt = { ...floor, velocity: [0.5, 0, 0], restitution: 0.4, bounceThreshold: 0.1 };
+const [beltForce] = mesh.stepProjectedContacts(1 / 128, [], [belt]);
+```
+
+Use `Mesh::step_projected_surfaces` and `PlaneContact::from(floor)` in
+Rust. The plane velocity affects both friction and the relative normal
+speed. Set the offset at the start of each step. For a rising floor with
+normal +Z, increase the next offset by its vertical speed times the step
+duration. The mesh does not advance the plane or apply reactions to it.
+
+Restitution ranges from 0 to 1. The predicted closing speed relative to
+the plane times restitution must strictly exceed `bounceThreshold`
+(default 0.1 m/s) to trigger a bounce. Otherwise the recovery settings
+apply. The friction cone can change the final normal impulse during slip.
 
 ### Solids, heat transfer and beams
 

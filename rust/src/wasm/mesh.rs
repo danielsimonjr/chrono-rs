@@ -1,7 +1,7 @@
 //! Mesh and rigid body worlds have separate clocks and lifetimes.
 use super::geometry::{index, DATA};
 use crate::{
-    fea::{ExplicitMethod, Mesh, NodePlane, Projection},
+    fea::{ExplicitMethod, Mesh, NodePlane, PlaneContact, Projection},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -110,25 +110,56 @@ pub extern "C" fn mesh_step_projected(
     )
 }
 
-/// DATA holds node pairs then (node, nx, ny, nz, offset, friction) records.
+macro_rules! projection_export {
+    ($name:ident, $width:literal) => {
+        #[no_mangle]
+        pub extern "C" fn $name(
+            dt: f64,
+            method: u32,
+            link_count: usize,
+            plane_count: usize,
+            stabilization: f64,
+            max_recovery_speed: f64,
+            max_iterations: usize,
+            omega: f64,
+            sharpness: f64,
+            tolerance: f64,
+        ) -> i32 {
+            let settings = Projection {
+                stabilization,
+                max_recovery_speed,
+                solver: ChronoPsor {
+                    max_iterations,
+                    omega,
+                    sharpness,
+                    tolerance,
+                    warm_start: false,
+                },
+            };
+            project(dt, method, link_count, plane_count, $width, settings)
+        }
+    };
+}
+
+// DATA holds node pairs then (node, nx, ny, nz, offset, friction) records.
+// Surface records append (vx, vy, vz, restitution, bounce threshold).
+projection_export!(mesh_step_projected_contacts, 6);
+projection_export!(mesh_step_projected_surfaces, 11);
+
 /// Return xyz forces in the same order, including inactive plane contacts.
-#[no_mangle]
-pub extern "C" fn mesh_step_projected_contacts(
+fn project(
     dt: f64,
     method: u32,
     link_count: usize,
     plane_count: usize,
-    stabilization: f64,
-    max_recovery_speed: f64,
-    max_iterations: usize,
-    omega: f64,
-    sharpness: f64,
-    tolerance: f64,
+    width: usize,
+    settings: Projection,
 ) -> i32 {
     // Each link or active contact imposes three scalar constraints.
     let Some(count) = link_count.checked_add(plane_count) else {
         return -1;
     };
+    let max_iterations = settings.solver.max_iterations;
     if count > 100_000 / 3
         || !(1..=100_000).contains(&max_iterations)
         || 3 * count > 100_000_000 / max_iterations
@@ -142,20 +173,9 @@ pub extern "C" fn mesh_step_projected_contacts(
             None => return -1,
         },
     };
-    let settings = Projection {
-        stabilization,
-        max_recovery_speed,
-        solver: ChronoPsor {
-            max_iterations,
-            omega,
-            sharpness,
-            tolerance,
-            warm_start: false,
-        },
-    };
     DATA.with_borrow_mut(|data| {
         // Reserve the entire return buffer before the native step commits.
-        let input_len = 2 * link_count + 6 * plane_count;
+        let input_len = 2 * link_count + width * plane_count;
         let extra = (3 * count).saturating_sub(input_len);
         if data.len() != input_len || data.try_reserve_exact(extra).is_err() {
             return -1;
@@ -169,19 +189,29 @@ pub extern "C" fn mesh_step_projected_contacts(
             links.push([a, b]);
         }
         let mut planes = Vec::with_capacity(plane_count);
-        for &[id, x, y, z, offset, friction] in records.as_chunks::<6>().0 {
-            let Some(node) = index(id) else {
+        for record in records.chunks_exact(width) {
+            let Some(node) = index(record[0]) else {
                 return -1;
             };
-            planes.push(NodePlane {
+            let plane = NodePlane {
                 node,
-                normal: Vec3::new(x, y, z),
-                offset,
-                friction,
+                normal: Vec3::new(record[1], record[2], record[3]),
+                offset: record[4],
+                friction: record[5],
+            };
+            planes.push(match &record[6..] {
+                [] => PlaneContact::from(plane),
+                &[x, y, z, restitution, bounce_threshold] => PlaneContact {
+                    plane,
+                    velocity: Vec3::new(x, y, z),
+                    restitution,
+                    bounce_threshold,
+                },
+                _ => return -1,
             });
         }
         let Ok(forces) = MESH.with_borrow_mut(|mesh| {
-            mesh.step_projected_contacts(dt, method, &links, &planes, settings)
+            mesh.step_projected_surfaces(dt, method, &links, &planes, settings)
         }) else {
             return -1;
         };

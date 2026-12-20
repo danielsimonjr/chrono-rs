@@ -1,6 +1,7 @@
-//! Explicit projection of a bar tip against a fixed plane, from fea-plane.sh.
+//! Explicit projection of a bar tip against fixed and moving planes.
+//! The stationary reference trajectories come from fea-plane.sh with and without --rebound.
 use chrono_rs::{
-    fea::{Error, ExplicitMethod, Mesh, NodePlane, Projection},
+    fea::{Error, ExplicitMethod, Mesh, NodePlane, PlaneContact, Projection},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -39,9 +40,31 @@ fn bar() -> Mesh {
 
 #[test]
 fn sliding_sticking_and_release_match_chrono() {
-    let mut rows = include_str!("fea-plane.csv").lines();
-    for (friction, expected) in [(0., (61, 60)), (0.5, (7, 7)), (2., (65, 64))] {
+    replay_chrono(
+        include_str!("fea-plane.csv"),
+        0.,
+        [(61, 60), (7, 7), (65, 64)],
+    );
+}
+
+#[test]
+fn rebound_with_friction_matches_chrono() {
+    replay_chrono(
+        include_str!("fea-rebound.csv"),
+        0.5,
+        [(22, 20), (6, 6), (22, 22)],
+    );
+}
+
+fn replay_chrono(csv: &str, restitution: f64, counts: [(usize, usize); 3]) {
+    let mut rows = csv.lines();
+    for (friction, expected) in [0., 0.5, 2.].into_iter().zip(counts) {
         let mut mesh = bar();
+        let surface = PlaneContact {
+            restitution,
+            bounce_threshold: 1. / 256.,
+            ..plane(friction).into()
+        };
         let (mut contacts, mut loaded) = (0, 0);
         mesh.set_load(1, Vec3::new(3., 4., -4.)).unwrap();
         for step in 1..=128 {
@@ -60,9 +83,12 @@ fn sliding_sticking_and_release_match_chrono() {
             assert_eq!(row[9], f64::from(touching));
             let mut free = mesh.clone();
             free.step_with(DT, METHOD).unwrap();
-            let reactions = mesh
-                .step_projected_contacts(DT, METHOD, &[], &[plane(friction)], settings())
-                .unwrap();
+            let reactions = if restitution == 0. {
+                mesh.step_projected_contacts(DT, METHOD, &[], &[surface.plane], settings())
+            } else {
+                mesh.step_projected_surfaces(DT, METHOD, &[], &[surface], settings())
+            }
+            .unwrap();
             assert_eq!(reactions.len(), 1);
             assert_eq!(mesh.time(), row[2]);
             let tip = mesh.node(1).unwrap();
@@ -94,6 +120,62 @@ fn sliding_sticking_and_release_match_chrono() {
         assert_eq!((contacts, loaded), expected);
     }
     assert!(rows.next().is_none());
+}
+
+#[test]
+fn belt_motion_drives_tangential_slip_and_sticking() {
+    // The belt speed corresponds to 3 N and 4 N on the two tangential axes.
+    let velocity = Vec3::new(3., 4., 0.) * (DT / 2.);
+    for (mu, expected) in [
+        (0., Vec3::Z * 4.),
+        (0.5, Vec3::new(1.56, 2.08, 5.2)),
+        (2., Vec3::new(3., 4., 4.)),
+    ] {
+        let mut mesh = bar();
+        mesh.set_load(1, -Vec3::Z * 4.).unwrap();
+        let belt = PlaneContact {
+            velocity,
+            ..plane(mu).into()
+        };
+        let force = mesh
+            .step_projected_surfaces(DT, METHOD, &[], &[belt], settings())
+            .unwrap()[0];
+        assert!((force - expected).norm() < 1e-13);
+        let tip = mesh.node(1).unwrap();
+        assert!((tip.velocity - (expected + tip.load) * (DT / tip.mass)).norm() < 1e-14);
+        if mu == 2. {
+            assert_eq!(tip.velocity, velocity);
+        }
+    }
+}
+
+#[test]
+fn rising_plane_uses_supplied_offset_and_strict_predicted_rebound_threshold() {
+    let mut mesh = bar();
+    let mut lift = PlaneContact {
+        plane: NodePlane {
+            offset: HEIGHT - DT * DT,
+            ..plane(0.)
+        },
+        velocity: Vec3::Z * DT,
+        restitution: 0.5,
+        bounce_threshold: DT,
+    };
+    let step = |m: &mut Mesh, surface| {
+        m.step_projected_surfaces(DT, METHOD, &[], &[surface], settings())
+            .unwrap()[0]
+    };
+    assert_eq!(step(&mut mesh, lift), Vec3::ZERO);
+    lift.plane.offset += lift.velocity.z * DT;
+    mesh.set_load(1, -Vec3::Z * 2.).unwrap();
+    // The free velocity is -DT and the lift rises at DT. The predicted
+    // relative rebound is DT, so equality settles at the lift's speed.
+    let mut settling = mesh.clone();
+    assert_eq!(step(&mut settling, lift), Vec3::Z * 4.);
+    assert_eq!(settling.node(1).unwrap().velocity, lift.velocity);
+    lift.bounce_threshold = DT / 2.;
+    assert_eq!(step(&mut mesh, lift), Vec3::Z * 6.);
+    assert_eq!(mesh.node(1).unwrap().velocity, lift.velocity * 2.);
 }
 
 #[test]
@@ -193,6 +275,40 @@ fn unchanged(mesh: &Mesh, before: &Mesh) {
             (a.position, a.velocity, a.load),
             (b.position, b.velocity, b.load)
         );
+    }
+}
+
+#[test]
+fn invalid_surface_data_is_rejected_even_for_separated_planes() {
+    let mut mesh = bar();
+    mesh.set_load(1, -Vec3::Z * 2.).unwrap();
+    let before = mesh.clone();
+    let gap: PlaneContact = NodePlane {
+        offset: 0.,
+        ..plane(0.)
+    }
+    .into();
+    let mut reject = |bad| {
+        assert_eq!(
+            mesh.step_projected_surfaces(DT, METHOD, &[], &[plane(0.).into(), bad], settings()),
+            Err(Error::InvalidProjection)
+        );
+        unchanged(&mesh, &before);
+    };
+    for velocity in [
+        Vec3::new(0., f64::NAN, 0.),
+        Vec3::new(0., 0., f64::INFINITY),
+    ] {
+        reject(PlaneContact { velocity, ..gap });
+    }
+    for restitution in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+        reject(PlaneContact { restitution, ..gap });
+    }
+    for bounce_threshold in [-0.1, f64::NAN, f64::INFINITY] {
+        reject(PlaneContact {
+            bounce_threshold,
+            ..gap
+        });
     }
 }
 

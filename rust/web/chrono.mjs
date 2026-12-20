@@ -1322,8 +1322,7 @@ function meshApi(wasm, gravity) {
     let nodes, bars, solids;
     const explicitMethods = ["euler", "heun", "rk4", "explicit"];
     function project(dt, links, planes, options, contacts) {
-        const operation = contacts ? wasm.mesh_step_projected_contacts : wasm.mesh_step_projected;
-        check(typeof operation === "function" && Number.isFinite(dt) && dt > 0);
+        check(Number.isFinite(dt) && dt > 0);
         check(Array.isArray(links) && Array.isArray(planes));
         check(Object.prototype.toString.call(options) === "[object Object]");
         const { method = "explicit", stabilization = 0.8, maxRecoverySpeed = 0,
@@ -1335,7 +1334,15 @@ function meshApi(wasm, gravity) {
         checkSweepSettings(maxIterations, omega, sharpness, tolerance);
         const linkCount = links.length, planeCount = planes.length, count = linkCount + planeCount;
         check(3 * count <= 100000 && 3 * count * maxIterations <= 100000000);
-        const records = new Float64Array(2 * linkCount + 6 * planeCount);
+        // The six-field plane ABI remains available on earlier modules.
+        // Never discard a requested surface velocity or bounce setting.
+        const extended = planes.some(p => p?.velocity !== undefined ||
+            p?.restitution !== undefined || p?.bounceThreshold !== undefined);
+        const operation = extended ? wasm.mesh_step_projected_surfaces :
+            contacts ? wasm.mesh_step_projected_contacts : wasm.mesh_step_projected;
+        check(typeof operation === "function");
+        const stride = extended ? 11 : 6;
+        const records = new Float64Array(2 * linkCount + stride * planeCount);
         for (let i = 0; i < linkCount; i++) {
             const link = links[i];
             check((Array.isArray(link) || ArrayBuffer.isView(link)) && link.length === 2);
@@ -1347,10 +1354,17 @@ function meshApi(wasm, gravity) {
         for (let i = 0; i < planeCount; i++) {
             const plane = planes[i];
             check(Object.prototype.toString.call(plane) === "[object Object]");
-            const { node, normal, offset, friction, ...extra } = plane;
+            const { node, normal, offset, friction, velocity = [0, 0, 0],
+                restitution = 0, bounceThreshold = 0.1, ...extra } = plane;
             check(Object.keys(extra).length === 0 && Number.isFinite(offset));
             check(Number.isFinite(friction) && friction >= 0);
-            records.set([index(node, nodes), ...vector(normal), offset, friction], 2 * linkCount + 6 * i);
+            const start = 2 * linkCount + stride * i;
+            records.set([index(node, nodes), ...vector(normal), offset, friction], start);
+            if (extended) {
+                check(Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
+                check(Number.isFinite(bounceThreshold) && bounceThreshold >= 0);
+                records.set([...vector(velocity), restitution, bounceThreshold], start + 6);
+            }
         }
         writeVectors(wasm, wasm.mesh_values, records);
         const counts = contacts ? [linkCount, planeCount] : [linkCount];
