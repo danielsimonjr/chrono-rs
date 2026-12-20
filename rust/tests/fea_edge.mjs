@@ -35,7 +35,7 @@ function witnesses([a, b, c, d]) {
     return { distance, weights: [1 - s, s, t - 1, -t] };
 }
 
-async function replay(file, select, impact = {}) {
+async function replay(file, select, { radii, ...impact } = {}) {
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 128);
@@ -43,7 +43,8 @@ async function replay(file, select, impact = {}) {
         const mesh = await truss(initial);
         const fixed = initial.map((_, i) => mesh.node(i + 4));
         const nodes = () => initial.map((_, i) => mesh.node(i));
-        const edges = [{ ...pair, friction }];
+        const segments = [pair.first, pair.second];
+        const edges = radii ? [{ first: pair.first, second: pair.second, radii, friction }] : [{ ...pair, friction }];
         for (let step = 1; step <= 64; step++) {
             const [mu, index, time, ...data] = rows[id * 64 + step - 1];
             assert.deepEqual([mu, index, time, data.length], [friction, step, dt * step, 28]);
@@ -54,11 +55,13 @@ async function replay(file, select, impact = {}) {
             const { distance, weights } = witnesses(before.map(n => n.position));
             const label = `${file}, ${select ? "detected" : "explicit"} mu=${mu}, step ${step}`;
             assert.equal(Number(distance <= radius), data[24], label);
-            const active = select ? mesh.edgeContacts([pair.first, pair.second], radius, friction) : edges;
-            assert.deepEqual(active, select && !data[24] ? [] : edges, label);
-            const pairs = active.map(e => impact.radii
-                ? { first: e.first, second: e.second, friction: e.friction, ...impact }
-                : { ...e, ...impact });
+            let active = edges;
+            if (select) {
+                active = radii ? mesh.sweptEdgeContacts(segments, radii, friction)
+                    : mesh.edgeContacts(segments, radius, friction);
+                assert.deepEqual(active, data[24] ? edges : [], label);
+            }
+            const pairs = active.map(e => ({ ...e, ...impact }));
             const reactions = mesh.stepProjectedEdges(dt, [], pairs, options);
             assert.equal(mesh.time, time);
             assert.ok(Array.isArray(reactions) && reactions.length === active.length);
@@ -189,6 +192,14 @@ for (const [r, mu] of [[0, 0], [-1, 0], [Infinity, 0], [radius, -1], [radius, Na
     assert.throws(() => mesh.edgeContacts([pair.first, pair.second], r, mu), RangeError);
     assert.deepEqual(snapshot(), before);
 }
+// Zero reach suppresses the pair before a coincident witness needs a normal.
+assert.deepEqual(mesh.sweptEdgeContacts([pair.first, crossing], [0, 0], 0), []);
+for (const invalid of [null, [radius], [0, 0, 0], [-1, 2], [2, -1], [Infinity, 0], [0, NaN],
+    [Number.MAX_VALUE, Number.MAX_VALUE]]) {
+    assert.throws(() => mesh.sweptEdgeContacts([pair.first, pair.second], invalid, 0), RangeError);
+}
+assert.throws(() => mesh.sweptEdgeContacts([pair.first, pair.second], [0, radius], -1), RangeError);
+assert.deepEqual(snapshot(), before);
 assert.throws(() => mesh.stepProjectedEdges(Number.MAX_VALUE, [], [pair]), RangeError);
 assert.deepEqual(snapshot(), before);
 assert.ok(mesh.stepProjectedEdges(dt, [], [pair])[0][2] > 0);
@@ -214,6 +225,14 @@ assert.ok(mesh.stepProjectedEdges(dt, [], [pair])[0][2] > 0);
     assert.deepEqual(detect([touching, right, left]), [hit(touching, right)]);
     assert.deepEqual(detect([left, right, shifted]), [hit(right, shifted)]);
     assert.deepEqual(detect([shifted, left, right]), [hit(shifted, right)]);
+
+    // At a shared endpoint, greater combined radius takes priority over list order.
+    const swept = (edges, radii) => joint.sweptEdgeContacts(edges, new Float64Array(radii), 0.25);
+    const split = (first, second, radii) => ({ first, second, radii, friction: 0.25 });
+    const small = 3 / 32, bar = 1 / 32;
+    assert.deepEqual(swept([left, right, touching], [small, radius, bar]), [split(right, touching, [radius, bar])]);
+    assert.deepEqual(swept([touching, left, right], [bar, small, radius]), [split(touching, right, [bar, radius])]);
+    assert.deepEqual(swept([left, right, touching], [small, small, bar]), [split(left, touching, [small, bar])]);
 }
 
 // Three independent edges at different heights produce exactly three
@@ -225,4 +244,18 @@ assert.ok(mesh.stepProjectedEdges(dt, [], [pair])[0][2] > 0);
     const edges = [c, a, b];
     const expected = [[c, a], [c, b], [a, b]].map(([first, second]) => ({ first, second, radius, friction: 0 }));
     assert.deepEqual(group.edgeContacts(edges, radius, 0), expected);
+    // Only the middle edge has a radius. Both touching pairs keep their
+    // input orientation, while the two zero-radius edges never interact.
+    assert.deepEqual(group.sweptEdgeContacts(edges, [0, radius, 0], 0), [
+        { first: c, second: a, radii: [0, radius], friction: 0 },
+        { first: a, second: b, radii: [radius, 0], friction: 0 },
+    ]);
+}
+
+// A subtraction at the AABB boundary rounds differently from the sum of
+// the sweep radii. Keep the exact tangent, then reject a slightly wider gap.
+for (const z of [0.1 + 0.2, 0.1 + 0.2 + Number.EPSILON]) {
+    const mesh = await truss([[-1, 0, 0], [1, 0, 0], [0, -1, z], [0, 1, z]]);
+    const hits = mesh.sweptEdgeContacts([[0, 1], [2, 3]], [0.1, 0.2], 0);
+    assert.equal(hits.length, z === 0.1 + 0.2 ? 1 : 0);
 }

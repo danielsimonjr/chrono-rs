@@ -11,6 +11,7 @@ use chrono_rs::{
 
 const DT: f64 = 1. / 128.;
 const RADIUS: f64 = 1. / 8.;
+const RADII: [f64; 2] = [1. / 32., 3. / 32.];
 const WIDER: f64 = RADIUS + 1. / 1024.;
 const METHOD: ExplicitMethod = ExplicitMethod::SemiImplicit;
 
@@ -141,7 +142,7 @@ impl Replay {
         if matches!(self, Self::Radii) {
             let swept: Vec<_> = impacts
                 .map(|impact| SweptEdgeContact {
-                    radii: [1. / 32., 3. / 32.],
+                    radii: RADII,
                     ..impact.into()
                 })
                 .collect();
@@ -230,8 +231,42 @@ fn replay(csv: &str, mode: Replay) {
             let mask = selected.faces.len() + 2 * selected.edges.len();
             assert_eq!(row[45], mask as f64, "friction {mu}, step {index}");
             masks[mask] += 1;
-            let faces: Vec<_> = selected.faces.into_iter().map(FaceContact::from).collect();
-            let active = mode.step(&mut automatic, &faces, &selected.edges);
+            let faces: Vec<_> = selected
+                .faces
+                .iter()
+                .copied()
+                .map(FaceContact::from)
+                .collect();
+            let active = if matches!(mode, Replay::Radii) {
+                let mut swept = automatic
+                    .swept_mixed_contacts(
+                        &[0],
+                        &[[1, 2, 3]],
+                        &[[0, 4], [5, 6]],
+                        &RADII,
+                        face_material,
+                        mu,
+                    )
+                    .unwrap();
+                assert_eq!(swept.faces, selected.faces);
+                assert_eq!(swept.edges.len(), selected.edges.len());
+                for hit in &mut swept.edges {
+                    assert_eq!(
+                        *hit,
+                        SweptEdgeContact {
+                            radii: RADII,
+                            ..EdgeContact::from(line_pair).into()
+                        }
+                    );
+                    hit.restitution = 0.5;
+                    hit.bounce_threshold = 1. / 256.;
+                }
+                automatic
+                    .step_projected_swept_mixed(DT, METHOD, &[], &faces, &swept.edges, settings())
+                    .unwrap()
+            } else {
+                mode.step(&mut automatic, &faces, &selected.edges)
+            };
             let mut free = mesh.clone();
             free.step(DT).unwrap();
             let forces = mode.step(&mut mesh, &[face(mu)], &[line_pair]);
@@ -430,7 +465,78 @@ fn separate_radii_activate_face_and_edge_independently() {
                 hits.edges.as_slice(),
                 edge_active.then_some(edge(0.75)).as_slice()
             );
+            let swept = mesh
+                .swept_mixed_contacts(
+                    &[0],
+                    &[[1, 2, 3]],
+                    &[[0, 4], [5, 6]],
+                    &[0., radius(edge_active)],
+                    material(radius(face_active), 0.125),
+                    0.75,
+                )
+                .unwrap();
+            assert_eq!(swept.faces, hits.faces);
+            assert_eq!(swept.edges.len(), hits.edges.len());
         }
+    }
+}
+
+#[test]
+fn swept_edges_compete_with_each_other_and_the_face_at_one_witness() {
+    for y in [-1., 0.] {
+        let mut mesh = junction(0., y);
+        let left = mesh.add_node(Vec3::new(-1., 0., RADIUS), true).unwrap();
+        let edges = [[0, 4], [1, 2], [left, 0]];
+        // The first segment only touches. The last penetrates slightly
+        // deeper against the same lower segment at the same vertex.
+        let radii = [RADII[0], RADII[1], WIDER - RADII[1]];
+        for face_radius in [RADIUS, WIDER, WIDER + 1. / 1024.] {
+            let hits = mesh
+                .swept_mixed_contacts(
+                    &[0],
+                    &[[1, 2, 3]],
+                    &edges,
+                    &radii,
+                    material(face_radius, 0.125),
+                    0.75,
+                )
+                .unwrap();
+            if WIDER > face_radius {
+                assert!(hits.faces.is_empty());
+                assert_eq!(
+                    hits.edges,
+                    [SweptEdgeContact {
+                        first: edges[1],
+                        second: edges[2],
+                        radii: [radii[1], radii[2]],
+                        friction: 0.75,
+                        restitution: 0.,
+                        bounce_threshold: 0.1,
+                    }]
+                );
+            } else {
+                assert!(hits.edges.is_empty());
+                assert_eq!(
+                    hits.faces,
+                    [NodeFace {
+                        radius: face_radius,
+                        ..face(0.125).pair
+                    }]
+                );
+            }
+        }
+        let hits = mesh
+            .swept_mixed_contacts(
+                &[0],
+                &[[1, 2, 3]],
+                &edges,
+                &[0.; 3],
+                material(RADIUS, 0.),
+                0.,
+            )
+            .unwrap();
+        assert_eq!(hits.faces, [face(0.).pair]);
+        assert!(hits.edges.is_empty());
     }
 }
 
@@ -531,12 +637,29 @@ fn mixed_selection_validates_both_lists_and_the_contact_parameters() {
         );
         let valid = material(RADIUS, 0.5);
         let bad = material(radius, mu);
+        assert_eq!(
+            mesh.swept_mixed_contacts(&[0], &faces, &edges, &RADII, bad, 0.)
+                .unwrap_err(),
+            Error::InvalidProjection
+        );
         for (node, line) in [(valid, bad), (bad, valid)] {
             assert_eq!(
                 mesh.mixed_contacts_with(&[0], &faces, &edges, node, line),
                 Err(Error::InvalidProjection)
             );
         }
+    }
+    for radii in [
+        &[0.][..],
+        &[-0.01, RADIUS],
+        &[f64::NAN, RADIUS],
+        &[f64::MAX; 2],
+    ] {
+        assert_eq!(
+            mesh.swept_mixed_contacts(&[0], &faces, &edges, radii, material(RADIUS, 0.), 0.)
+                .unwrap_err(),
+            Error::InvalidProjection
+        );
     }
     same_state(&mesh, &before);
 }

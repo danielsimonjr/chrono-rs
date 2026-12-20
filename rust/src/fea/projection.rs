@@ -1,5 +1,6 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
 mod edge_selection;
+pub use edge_selection::SweptMixedContacts;
 mod selection;
 use super::{Error, ExplicitMethod, Mesh, Vec3};
 use crate::geometry::{triangle_projection, TriangleProjection};

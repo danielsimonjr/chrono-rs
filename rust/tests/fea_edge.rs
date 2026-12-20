@@ -7,6 +7,7 @@ use chrono_rs::{
 
 const DT: f64 = 1. / 128.;
 const RADIUS: f64 = 1. / 8.;
+const RADII: [f64; 2] = [1. / 32., 3. / 32.];
 const CROSSED: [Vec3; 4] = [
     Vec3::new(-0.375, 0., RADIUS),
     Vec3::new(0.625, 0., RADIUS),
@@ -69,7 +70,7 @@ fn rebound(pair: EdgePair) -> EdgeContact {
 
 fn swept(pair: EdgePair) -> SweptEdgeContact {
     SweptEdgeContact {
-        radii: [1. / 32., 3. / 32.],
+        radii: RADII,
         ..rebound(pair).into()
     }
 }
@@ -151,7 +152,18 @@ fn replay_chrono(mode: Replay) {
             };
             let forces = match mode {
                 Replay::Radii => {
-                    let impacts: Vec<_> = pairs.iter().copied().map(swept).collect();
+                    let mut impacts = mesh
+                        .swept_edge_contacts(&[[0, 1], [2, 3]], &RADII, mu)
+                        .unwrap();
+                    for hit in &mut impacts {
+                        assert_eq!((hit.restitution, hit.bounce_threshold), (0., 0.1));
+                        hit.restitution = 0.5;
+                        hit.bounce_threshold = 1. / 256.;
+                    }
+                    assert_eq!(
+                        impacts.as_slice(),
+                        touching.then_some(swept(pair(mu))).as_slice()
+                    );
                     swept_step(&mut mesh, &impacts)
                 }
                 Replay::Rebound => {
@@ -381,9 +393,13 @@ fn sweep_matches_exhaustive_search_in_input_order_across_all_axes() {
             edges.push(edge);
         }
         edges.reverse();
+        let radii: Vec<_> = (0..edges.len())
+            .map(|i| ((i * 7) % 11) as f64 / 64.)
+            .collect();
         let mut expected = Vec::new();
+        let mut varying = Vec::new();
         for (i, &first) in edges.iter().enumerate() {
-            for &second in &edges[i + 1..] {
+            for (j, &second) in edges.iter().enumerate().skip(i + 1) {
                 let positions = |edge: [usize; 2]| edge.map(|id| mesh.node(id).unwrap().position);
                 let distance = separation(positions(first), positions(second));
                 assert!(distance > 1e-10 && (distance - RADIUS).abs() > 1e-10);
@@ -394,10 +410,55 @@ fn sweep_matches_exhaustive_search_in_input_order_across_all_axes() {
                         ..pair(0.375)
                     });
                 }
+                let combined = radii[i] + radii[j];
+                assert!((distance - combined).abs() > 1e-10);
+                if distance < combined {
+                    varying.push(SweptEdgeContact {
+                        first,
+                        second,
+                        radii: [radii[i], radii[j]],
+                        friction: 0.375,
+                        restitution: 0.,
+                        bounce_threshold: 0.1,
+                    });
+                }
             }
         }
         assert!(expected.len() > 100);
         assert_eq!(mesh.edge_contacts(&edges, RADIUS, 0.375).unwrap(), expected);
+        assert!(varying.len() > 100);
+        assert_eq!(
+            mesh.swept_edge_contacts(&edges, &radii, 0.375).unwrap(),
+            varying
+        );
+    }
+}
+
+#[test]
+fn unequal_sweeps_choose_the_largest_combined_radius_at_a_shared_vertex_pair() {
+    let top = Vec3::Z * RADIUS;
+    let mut mesh = bars([top, top + Vec3::X, -Vec3::Y, Vec3::ZERO], [false; 4]);
+    let left = mesh.add_node(top - Vec3::X, true).unwrap();
+    let far = mesh.add_node(Vec3::Y, true).unwrap();
+    let edges = [[0, 1], [2, 3], [left, 0], [3, far]];
+    // Four candidates use witness nodes 0 and 3. Equal depth keeps input order.
+    for (radii, i, j) in [
+        ([2., 2., 3., 4.], 2, 3),
+        ([2., 2., 3., 2.], 1, 2),
+        ([2.; 4], 0, 1),
+    ] {
+        let radii = radii.map(|x| x / 32.);
+        assert_eq!(
+            mesh.swept_edge_contacts(&edges, &radii, 0.).unwrap(),
+            [SweptEdgeContact {
+                first: edges[i],
+                second: edges[j],
+                radii: [radii[i], radii[j]],
+                friction: 0.,
+                restitution: 0.,
+                bounce_threshold: 0.1,
+            }]
+        );
     }
 }
 
@@ -411,6 +472,14 @@ fn sweep_includes_tangency_and_excludes_incident_and_fixed_pairs() {
         ..pair(0.)
     };
     assert_eq!(mesh.edge_contacts(&edges, RADIUS, 0.).unwrap(), [expected]);
+    let radii = [0., RADIUS, RADIUS];
+    assert_eq!(
+        mesh.swept_edge_contacts(&edges, &radii, 0.).unwrap(),
+        [SweptEdgeContact {
+            radii: [0., RADIUS],
+            ..EdgeContact::from(expected).into()
+        }]
+    );
     assert!(mesh
         .edge_contacts(&edges, RADIUS.next_down(), 0.)
         .unwrap()
@@ -422,6 +491,10 @@ fn sweep_includes_tangency_and_excludes_incident_and_fixed_pairs() {
         .is_empty());
     let fixed = bars(CROSSED, [true; 4]);
     assert!(fixed.edge_contacts(&edges, RADIUS, 0.).unwrap().is_empty());
+    assert!(fixed
+        .swept_edge_contacts(&edges, &radii, 0.)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -481,6 +554,19 @@ fn closer_interior_contact_displaces_a_shared_endpoint() {
             }]
         );
     }
+    // A thinner sloping neighbour may have the closer centre line yet
+    // miss the opposite edge. It cannot suppress the thicker segment.
+    for (neighbor_radius, owner) in [(0., level), (RADII[0], slope)] {
+        let hits = mesh
+            .swept_edge_contacts(
+                &[level, slope, lower],
+                &[RADII[0], neighbor_radius, RADII[1]],
+                0.,
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].first, hits[0].second), (owner, lower));
+    }
 }
 
 #[test]
@@ -509,6 +595,45 @@ fn sweep_rejects_invalid_edge_lists_and_coincident_witnesses() {
     points[1] = points[0];
     let collapsed = bars(points, [false; 4]);
     assert_eq!(collapsed.edge_contacts(&edges[..1], RADIUS, 0.), invalid);
+}
+
+#[test]
+fn swept_selection_validates_each_radius_and_skips_two_zero_radii() {
+    let mesh = bars(CROSSED, [false; 4]);
+    let edges = [[0, 1], [2, 3]];
+    let invalid = Err(Error::InvalidProjection);
+    for radii in [
+        &[0.][..],
+        &[0.; 3],
+        &[-0.01, RADIUS],
+        &[RADIUS, -0.01],
+        &[f64::NAN, RADIUS],
+        &[RADIUS, f64::INFINITY],
+        &[f64::MAX; 2],
+    ] {
+        assert_eq!(mesh.swept_edge_contacts(&edges, radii, 0.), invalid);
+    }
+    for mu in [-1., f64::NAN, f64::INFINITY] {
+        assert_eq!(mesh.swept_edge_contacts(&edges, &RADII, mu), invalid);
+    }
+    assert_eq!(
+        mesh.swept_edge_contacts(&[[0, 1], [1, 0]], &RADII, 0.),
+        invalid
+    );
+    assert_eq!(
+        mesh.swept_edge_contacts(&[[0, 8]], &[0.], 0.),
+        Err(Error::InvalidNode)
+    );
+    assert!(mesh.swept_edge_contacts(&[], &[], 0.).unwrap().is_empty());
+    let mut points = CROSSED;
+    points[0].z = 0.;
+    points[1].z = 0.;
+    let crossing = bars(points, [false; 4]);
+    assert_eq!(crossing.swept_edge_contacts(&edges, &RADII, 0.), invalid);
+    assert!(crossing
+        .swept_edge_contacts(&edges, &[0.; 2], 0.)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -683,5 +808,19 @@ fn degenerate_segments_and_immobile_witnesses_cannot_project() {
         let before = mesh.clone();
         assert_eq!(step(&mut mesh, &[pair(0.)]), Err(Error::InvalidProjection));
         unchanged(&mesh, &before);
+    }
+}
+
+#[test]
+fn independently_rounded_bounds_preserve_decimal_tangency() {
+    let radii = [0.1_f64, 0.2];
+    let gap = radii[0] + radii[1];
+    for distance in [gap, gap.next_up()] {
+        let h = Vec3::Z * distance;
+        let mesh = bars([-Vec3::X, Vec3::X, h - Vec3::Y, h + Vec3::Y], [false; 4]);
+        let hits = mesh
+            .swept_edge_contacts(&[[0, 1], [2, 3]], &radii, 0.)
+            .unwrap();
+        assert_eq!(hits.len(), usize::from(distance == gap));
     }
 }

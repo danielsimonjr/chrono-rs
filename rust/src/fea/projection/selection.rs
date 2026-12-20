@@ -114,38 +114,24 @@ impl Mesh {
         edge_settings: ContactSettings,
         limit: usize,
     ) -> Result<MixedContacts, Error> {
-        let mut owned = Features::new();
-        let find_faces = |budget, owned: &mut Features| {
-            self.select_faces(
-                nodes,
-                faces,
-                face_settings.radius,
-                face_settings.friction,
-                budget,
-                Some(owned),
-            )
-        };
-        let find_edges = |budget, ownership| {
-            self.select_edges(
-                edges,
-                edge_settings.radius,
-                edge_settings.friction,
-                budget,
-                ownership,
-            )
-        };
-        // At identical witnesses the larger radius gives the deeper gap.
-        // Let that family claim features first, without changing solver order.
-        use super::edge_selection::Ownership;
-        let (faces, edges) = if edge_settings.radius > face_settings.radius {
-            let edges = find_edges(limit, Ownership::Claim(&mut owned))?;
-            let faces = find_faces(limit - edges.len(), &mut owned)?;
-            (faces, edges)
-        } else {
-            let faces = find_faces(limit, &mut owned)?;
-            let edges = find_edges(limit - faces.len(), Ownership::Exclude(&owned))?;
-            (faces, edges)
-        };
+        let (faces, indices) = self.select_mixed(
+            nodes,
+            faces,
+            edges,
+            super::edge_selection::Radii::Combined(edge_settings.radius),
+            face_settings,
+            edge_settings.friction,
+            limit,
+        )?;
+        let edges = indices
+            .into_iter()
+            .map(|[i, j]| EdgePair {
+                first: edges[i],
+                second: edges[j],
+                radius: edge_settings.radius,
+                friction: edge_settings.friction,
+            })
+            .collect();
         Ok(MixedContacts { faces, edges })
     }
 
@@ -174,7 +160,7 @@ impl Mesh {
         self.select_faces(nodes, faces, radius, friction, limit, None)
     }
 
-    fn select_faces(
+    pub(super) fn select_faces(
         &self,
         nodes: &[usize],
         faces: &[[usize; 3]],
