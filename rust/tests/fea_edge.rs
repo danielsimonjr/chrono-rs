@@ -1,6 +1,6 @@
-//! Projected edge contact against src/tests/rust/fea-edge.sh with and without --rebound.
+//! Projected edge contact against src/tests/rust/fea-edge.sh, including --rebound and --radii.
 use chrono_rs::{
-    fea::{EdgeContact, EdgePair, Error, ExplicitMethod, Mesh, Projection},
+    fea::{EdgeContact, EdgePair, Error, ExplicitMethod, Mesh, Projection, SweptEdgeContact},
     math::Vec3,
     solver::ChronoPsor,
 };
@@ -55,10 +55,30 @@ fn impact(mesh: &mut Mesh, edges: &[EdgeContact]) -> Result<Vec<Vec3>, Error> {
     mesh.step_projected_edge_impacts(DT, ExplicitMethod::SemiImplicit, &[], edges, settings())
 }
 
+fn swept_step(mesh: &mut Mesh, edges: &[SweptEdgeContact]) -> Result<Vec<Vec3>, Error> {
+    mesh.step_projected_swept_edges(DT, ExplicitMethod::SemiImplicit, &[], edges, settings())
+}
+
+fn rebound(pair: EdgePair) -> EdgeContact {
+    EdgeContact {
+        pair,
+        restitution: 0.5,
+        bounce_threshold: 1. / 256.,
+    }
+}
+
+fn swept(pair: EdgePair) -> SweptEdgeContact {
+    SweptEdgeContact {
+        radii: [1. / 32., 3. / 32.],
+        ..rebound(pair).into()
+    }
+}
+
 enum Replay {
     Explicit,
     Selected,
     Rebound,
+    Radii,
 }
 
 #[test]
@@ -76,12 +96,17 @@ fn selected_impacts_match_chrono_rebound_and_release() {
     replay_chrono(Replay::Rebound);
 }
 
+#[test]
+fn unequal_radii_match_chrono_rebound_and_release() {
+    replay_chrono(Replay::Radii);
+}
+
 fn replay_chrono(mode: Replay) {
-    let rebound = matches!(mode, Replay::Rebound);
-    let csv = if rebound {
-        include_str!("fea-edge-rebound.csv")
-    } else {
-        include_str!("fea-edge.csv")
+    let bounces = matches!(mode, Replay::Rebound | Replay::Radii);
+    let csv = match mode {
+        Replay::Radii => include_str!("fea-edge-radii.csv"),
+        Replay::Rebound => include_str!("fea-edge-rebound.csv"),
+        _ => include_str!("fea-edge.csv"),
     };
     let mut rows = csv.lines();
     for mu in [0., 0.5] {
@@ -111,7 +136,7 @@ fn replay_chrono(mode: Replay) {
             let gap = (a - c).dot(normal) - RADIUS;
             let mut free = mesh.clone();
             free.step(DT).unwrap();
-            let touching = if rebound {
+            let touching = if bounces {
                 matches!(index, 1 | 34) || (index <= 33 && index % 3 == 0)
             } else {
                 index <= 33
@@ -124,18 +149,16 @@ fn replay_chrono(mode: Replay) {
                 assert_eq!(hits.as_slice(), touching.then_some(pair(mu)).as_slice());
                 hits
             };
-            let forces = if rebound {
-                let impacts: Vec<_> = pairs
-                    .iter()
-                    .map(|&pair| EdgeContact {
-                        pair,
-                        restitution: 0.5,
-                        bounce_threshold: 1. / 256.,
-                    })
-                    .collect();
-                impact(&mut mesh, &impacts)
-            } else {
-                step(&mut mesh, &pairs)
+            let forces = match mode {
+                Replay::Radii => {
+                    let impacts: Vec<_> = pairs.iter().copied().map(swept).collect();
+                    swept_step(&mut mesh, &impacts)
+                }
+                Replay::Rebound => {
+                    let impacts: Vec<_> = pairs.iter().copied().map(rebound).collect();
+                    impact(&mut mesh, &impacts)
+                }
+                _ => step(&mut mesh, &pairs),
             }
             .unwrap();
             assert_eq!(forces.len(), pairs.len());
@@ -152,7 +175,7 @@ fn replay_chrono(mode: Replay) {
                 }
             };
             compare(28, force, 1e-12);
-            let release = if rebound { 34 } else { 33 };
+            let release = if bounces { 34 } else { 33 };
             assert_eq!(force != Vec3::ZERO, touching && index < release);
             if touching {
                 assert!(gap <= 1e-14);
@@ -178,6 +201,59 @@ fn replay_chrono(mode: Replay) {
         }
     }
     assert!(rows.next().is_none());
+}
+
+#[test]
+fn swapping_edges_and_radii_reverses_force_and_preserves_node_motion() {
+    let mut mesh = bars(CROSSED, [false; 4]);
+    mesh.set_load(0, Vec3::new(1., 0., -8.)).unwrap();
+    let pair = swept(pair(0.5));
+    for radii in [pair.radii, [0., RADIUS], [RADIUS, 0.]] {
+        let mut forward = mesh.clone();
+        let mut swapped = mesh.clone();
+        let reverse = SweptEdgeContact {
+            first: pair.second,
+            second: pair.first,
+            radii: [radii[1], radii[0]],
+            ..pair
+        };
+        let force = swept_step(&mut forward, &[SweptEdgeContact { radii, ..pair }]).unwrap()[0];
+        let other = swept_step(&mut swapped, &[reverse]).unwrap()[0];
+        assert!(force.z > 0. && (force + other).norm() < 1e-13);
+        for id in 0..4 {
+            let a = forward.node(id).unwrap();
+            let b = swapped.node(id).unwrap();
+            assert!((a.position - b.position).norm() < 1e-13);
+            assert!((a.velocity - b.velocity).norm() < 1e-13);
+        }
+    }
+}
+
+#[test]
+fn invalid_sweep_radii_reject_even_separated_pairs_without_advancing() {
+    let mut mesh = bars(CROSSED, [false; 4]);
+    mesh.set_load(0, -Vec3::Z * 8.).unwrap();
+    let before = mesh.clone();
+    let active = swept(pair(0.));
+    for radii in [
+        [0., 0.],
+        [-0.01, RADIUS],
+        [RADIUS, -0.01],
+        [f64::NAN, RADIUS],
+        [RADIUS, f64::INFINITY],
+        [f64::MAX; 2],
+    ] {
+        let bad = SweptEdgeContact {
+            second: [6, 7],
+            radii,
+            ..active
+        };
+        assert_eq!(
+            swept_step(&mut mesh, &[active, bad]),
+            Err(Error::InvalidProjection)
+        );
+        unchanged(&mesh, &before);
+    }
 }
 
 #[test]

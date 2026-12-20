@@ -13,9 +13,9 @@ const options = { stabilization: 0.75, maxRecoverySpeed: 1 / 256, maxIterations:
 
 async function truss(points, fixedLower = false) {
     const mesh = await createMesh(module);
-    points.forEach((p, i) => mesh.addNode(p, fixedLower && i >= 2));
-    points.forEach(([x, y, z], i) => mesh.addNode([x, y, z + (i < 2 ? 1 : -1)], true));
-    points.forEach((_, i) => mesh.addBar(i, i + 4, material));
+    points.forEach((p, i) => mesh.addNode(p, fixedLower && i % 4 >= 2));
+    points.forEach(([x, y, z], i) => mesh.addNode([x, y, z + (i % 4 < 2 ? 1 : -1)], true));
+    points.forEach((_, i) => mesh.addBar(i, i + points.length, material));
     return mesh;
 }
 
@@ -56,7 +56,9 @@ async function replay(file, select, impact = {}) {
             assert.equal(Number(distance <= radius), data[24], label);
             const active = select ? mesh.edgeContacts([pair.first, pair.second], radius, friction) : edges;
             assert.deepEqual(active, select && !data[24] ? [] : edges, label);
-            const pairs = active.map(edge => ({ ...edge, ...impact }));
+            const pairs = active.map(e => impact.radii
+                ? { first: e.first, second: e.second, friction: e.friction, ...impact }
+                : { ...e, ...impact });
             const reactions = mesh.stepProjectedEdges(dt, [], pairs, options);
             assert.equal(mesh.time, time);
             assert.ok(Array.isArray(reactions) && reactions.length === active.length);
@@ -83,9 +85,43 @@ async function replay(file, select, impact = {}) {
     }
 }
 
+const impact = { restitution: 0.5, bounceThreshold: 1 / 256 };
 for (const select of [false, true]) {
     await replay("fea-edge.csv", select);
-    await replay("fea-edge-rebound.csv", select, { restitution: 0.5, bounceThreshold: 1 / 256 });
+    await replay("fea-edge-rebound.csv", select, impact);
+    await replay("fea-edge-radii.csv", select, { ...impact, radii: [1 / 32, 3 / 32] });
+}
+
+// Tilt only the upper edge during prediction. The offset of its surface
+// point affects rebound, and must follow that edge when order is reversed.
+async function strike(radii, reverse) {
+    const mesh = await truss(initial);
+    mesh.setLoad(0, [1, 0, -8]);
+    const [first, second] = reverse ? [pair.second, pair.first] : [pair.first, pair.second];
+    const split = { first, second, radii, friction: 0.5, ...impact };
+    const [miss, force] = mesh.stepProjectedEdges(dt, [], [{ ...pair, radius: radius / 2 }, split], options);
+    assert.equal(Math.hypot(...miss), 0);
+    return { force, motion: initial.flatMap((_, i) => mesh.node(i).velocity) };
+}
+for (const radii of [[1 / 32, 3 / 32], [0, radius], [radius, 0]]) {
+    const direct = await strike(radii, false);
+    const reversed = await strike(new Float64Array([...radii].reverse()), true);
+    direct.force.forEach((x, j) => assert.ok(Math.abs(x + reversed.force[j]) < 1e-12));
+    direct.motion.forEach((x, j) => assert.ok(Math.abs(x - reversed.motion[j]) < 1e-13));
+}
+
+// Two independent contacts in one call. A combined radius must still
+// give equal surface offsets when another pair uses asymmetric radii.
+{
+    const twin = await truss([...initial, ...initial.map(([x, y, z]) => [x + 4, y, z])]);
+    for (const i of [0, 4]) twin.setLoad(i, [1, 0, -8]);
+    const split = { first: [4, 5], second: [6, 7], radii: [1 / 32, 3 / 32], friction: 0.5, ...impact };
+    const [equal, unequal] = twin.stepProjectedEdges(dt, [], [{ ...pair, friction: 0.5, ...impact }, split], options);
+    for (const [force, radii] of [[equal, [1 / 16, 1 / 16]], [unequal, split.radii]]) {
+        const single = await strike(radii, false);
+        force.forEach((x, j) => assert.ok(Math.abs(x - single.force[j]) < 1e-12));
+    }
+    assert.notEqual(equal[2], unequal[2]);
 }
 
 // The lower edge translates without tilting, so every point approaches
@@ -134,6 +170,9 @@ for (const invalid of [
     { friction: NaN }, { friction: -1 }, { unknown: true },
     { restitution: -1 }, { restitution: 1.01 }, { restitution: Infinity },
     { bounceThreshold: -1 }, { bounceThreshold: NaN }, { bounceThreshold: null },
+    { radii: [0, radius] },
+    ...[null, [radius], [0, radius, 0], [0, 0], [-1, 2], [2, -1], [NaN, 1], [1, Infinity],
+        [Number.MAX_VALUE, Number.MAX_VALUE]].map(radii => ({ radius: undefined, radii })),
     ...Object.keys(pair).map(key => ({ [key]: undefined })),
 ]) {
     assert.throws(() => mesh.stepProjectedEdges(dt, [], [pair, { ...pair, ...invalid }]), RangeError);

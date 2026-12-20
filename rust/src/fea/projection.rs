@@ -120,9 +120,62 @@ impl From<EdgePair> for EdgeContact {
     }
 }
 
+/// A contact between two segments with independently specified sweep radii.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SweptEdgeContact {
+    pub first: [usize; 2],
+    pub second: [usize; 2],
+    /// Radii in metres, ordered like the segments. One may be zero.
+    pub radii: [f64; 2],
+    pub friction: f64,
+    /// Restitution coefficient in [0, 1].
+    pub restitution: f64,
+    /// Minimum outgoing normal speed required to trigger bounce.
+    pub bounce_threshold: f64,
+}
+
+impl From<EdgeContact> for SweptEdgeContact {
+    fn from(contact: EdgeContact) -> Self {
+        let EdgePair {
+            first,
+            second,
+            radius,
+            friction,
+        } = contact.pair;
+        let half = radius * 0.5;
+        Self {
+            first,
+            second,
+            radii: [half, radius - half],
+            friction,
+            restitution: contact.restitution,
+            bounce_threshold: contact.bounce_threshold,
+        }
+    }
+}
+
+impl Target for SweptEdgeContact {
+    fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
+        let [a, b] = self.radii;
+        if a < 0. || b < 0. {
+            return Err(Error::InvalidProjection);
+        }
+        let pair = EdgePair {
+            first: self.first,
+            second: self.second,
+            radius: a + b,
+            friction: self.friction,
+        };
+        impact(
+            || pair.query_with_radii(mesh, false, self.radii),
+            self.restitution,
+            self.bounce_threshold,
+        )
+    }
+}
+
 fn impact(
-    pair: &impl Target,
-    mesh: &Mesh,
+    query: impl FnOnce() -> Result<Option<Hit>, Error>,
     restitution: f64,
     bounce_threshold: f64,
 ) -> Result<Option<Hit>, Error> {
@@ -130,7 +183,7 @@ fn impact(
     {
         return Err(Error::InvalidProjection);
     }
-    Ok(pair.contact(mesh)?.map(|mut hit| {
+    Ok(query()?.map(|mut hit| {
         hit.restitution = restitution;
         hit.bounce_threshold = bounce_threshold;
         hit
@@ -139,13 +192,21 @@ fn impact(
 
 impl Target for FaceContact {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
-        impact(&self.pair, mesh, self.restitution, self.bounce_threshold)
+        impact(
+            || self.pair.contact(mesh),
+            self.restitution,
+            self.bounce_threshold,
+        )
     }
 }
 
 impl Target for EdgeContact {
     fn contact(&self, mesh: &Mesh) -> Result<Option<Hit>, Error> {
-        impact(&self.pair, mesh, self.restitution, self.bounce_threshold)
+        impact(
+            || self.pair.contact(mesh),
+            self.restitution,
+            self.bounce_threshold,
+        )
     }
 }
 
@@ -195,6 +256,16 @@ impl Target for EdgePair {
 
 impl EdgePair {
     fn query(&self, mesh: &Mesh, skip_immobile: bool) -> Result<Option<Hit>, Error> {
+        let half = self.radius * 0.5;
+        self.query_with_radii(mesh, skip_immobile, [half, self.radius - half])
+    }
+
+    fn query_with_radii(
+        &self,
+        mesh: &Mesh,
+        skip_immobile: bool,
+        radii: [f64; 2],
+    ) -> Result<Option<Hit>, Error> {
         let [i, j] = self.first;
         let [k, l] = self.second;
         if i == j
@@ -235,9 +306,8 @@ impl EdgePair {
         let normal = super::direction(delta, distance);
         // ChContactSegmentXYZ::ComputeUfromP projects the surface witness
         // back onto each segment. For interior pairs the normal is orthogonal
-        // to both axes. Split the combined sweep equally as in the reference.
-        let shift = normal * (self.radius * 0.5);
-        let witnesses = [p - shift, q + shift];
+        // to both axes. Preserve each offset for the predicted speed query.
+        let witnesses = [p - normal * radii[0], q + normal * radii[1]];
         let (u, v) = if u > 0. && u < 1. && v > 0. && v < 1. {
             let parameter = |axis: Vec3, offset: Vec3, original: f64| {
                 let length = super::chrono_length(axis);
@@ -604,6 +674,33 @@ impl Mesh {
         links: &[[usize; 2]],
         faces: &[FaceContact],
         edges: &[EdgeContact],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.project(dt, method, links, faces, edges, settings)
+    }
+
+    /// Like [Self::step_projected_edge_impacts] with a radius per segment.
+    pub fn step_projected_swept_edges(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        edges: &[SweptEdgeContact],
+        settings: Projection,
+    ) -> Result<Vec<Vec3>, Error> {
+        self.step_projected_swept_mixed(dt, method, links, &[], edges, settings)
+    }
+
+    /// Like [Self::step_projected_mixed_impacts] with a radius per segment.
+    /// The sum determines contact activation. Each radius locates its own
+    /// surface point for the predicted relative speed.
+    pub fn step_projected_swept_mixed(
+        &mut self,
+        dt: f64,
+        method: ExplicitMethod,
+        links: &[[usize; 2]],
+        faces: &[FaceContact],
+        edges: &[SweptEdgeContact],
         settings: Projection,
     ) -> Result<Vec<Vec3>, Error> {
         self.project(dt, method, links, faces, edges, settings)

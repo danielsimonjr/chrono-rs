@@ -2693,6 +2693,21 @@ uses interior contacts and equal sweep radii.
 Native Rust and Wasm matched all 9,600 C++ motion and force components
 across the two rebound traces in local tests.
 
+### Unequal sweep radii on deforming edges
+
+Run `bash src/tests/rust/fea-edge.sh BUILD OUT --radii` and
+`bash src/tests/rust/fea-mixed.sh BUILD OUT2 --radii` against the FEA
+build at `532c3ca`. Compare with `fea-edge-radii.csv` and
+`fea-mixed-radii.csv` in `rust/tests`. Keep the rebound test settings
+and columns. Assign 1/32 m to the upper edge and 3/32 m to the lower
+edge. The sum stays at 1/8 m. Relative to equal radii, the C++ traces
+have the same contact timing but different reactions from step 1.
+The peak force component differences are about 0.00336 N for the
+edge pair and 0.000637 N for the mixed case.
+Native Rust and Wasm matched all 9,600 motion and force components.
+Swapping the two segments and their radii preserves motion and reverses
+the reaction on the first edge in the analytical test.
+
 ### Crossing a deforming seam
 
 Run `bash src/tests/rust/fea-seam.sh BUILD OUT` against the FEA build

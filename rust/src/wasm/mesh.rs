@@ -3,7 +3,7 @@ use super::geometry::{index, DATA};
 use crate::{
     fea::{
         ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace,
-        NodePlane, NodeTriangle, PlaneContact, Projection,
+        NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -273,6 +273,7 @@ enum ContactKind {
     Edge,
     Mixed(usize),
     MixedImpacts(usize),
+    SweptMixed(usize),
 }
 
 macro_rules! projection_export {
@@ -322,6 +323,7 @@ macro_rules! projection_export {
 // Edge records are (first A, first B, second A, second B, radius, friction).
 // Mixed input counts face impacts and edge pairs separately, in that order.
 // Mixed impacts also append (restitution, bounce threshold) to each edge.
+// Swept mixed replaces the combined radius with first and second radii.
 // Surfaces append (vx, vy, vz, restitution, bounce threshold) to plane records.
 projection_export!(mesh_step_projected_contacts, Plane);
 projection_export!(mesh_step_projected_surfaces, Surface);
@@ -331,11 +333,24 @@ projection_export!(mesh_step_projected_face_impacts, FaceImpact);
 projection_export!(mesh_step_projected_edges, Edge);
 projection_export!(mesh_step_projected_mixed, Mixed, edge_count);
 projection_export!(mesh_step_projected_mixed_impacts, MixedImpacts, edge_count);
+projection_export!(mesh_step_projected_swept_mixed, SweptMixed, edge_count);
 
-fn edge_contact(record: &[f64]) -> Option<EdgeContact> {
+fn edge_contact(record: &[f64]) -> Option<SweptEdgeContact> {
+    let first = [index(record[0])?, index(record[1])?];
+    let second = [index(record[2])?, index(record[3])?];
+    if let &[a, b, friction, restitution, bounce_threshold] = &record[4..] {
+        return Some(SweptEdgeContact {
+            first,
+            second,
+            radii: [a, b],
+            friction,
+            restitution,
+            bounce_threshold,
+        });
+    }
     let pair = EdgePair {
-        first: [index(record[0])?, index(record[1])?],
-        second: [index(record[2])?, index(record[3])?],
+        first,
+        second,
         radius: record[4],
         friction: record[5],
     };
@@ -348,6 +363,7 @@ fn edge_contact(record: &[f64]) -> Option<EdgeContact> {
         }),
         _ => None,
     }
+    .map(SweptEdgeContact::from)
 }
 
 fn face_contact(record: &[f64]) -> Option<FaceContact> {
@@ -400,6 +416,7 @@ fn project(
     let (extra_edges, edge_width) = match kind {
         ContactKind::Mixed(n) => (n, 6),
         ContactKind::MixedImpacts(n) => (n, 8),
+        ContactKind::SweptMixed(n) => (n, 9),
         _ => (0, 6),
     };
     let count = link_count
@@ -423,7 +440,10 @@ fn project(
         // Reserve the entire return buffer before the native step commits.
         let width = match kind {
             ContactKind::Plane | ContactKind::Face | ContactKind::Edge => 6,
-            ContactKind::FaceImpact | ContactKind::Mixed(_) | ContactKind::MixedImpacts(_) => 8,
+            ContactKind::FaceImpact
+            | ContactKind::Mixed(_)
+            | ContactKind::MixedImpacts(_)
+            | ContactKind::SweptMixed(_) => 8,
             ContactKind::Surface => 11,
             ContactKind::Triangle => 12,
         };
@@ -445,7 +465,8 @@ fn project(
             | ContactKind::Face
             | ContactKind::FaceImpact
             | ContactKind::Mixed(_)
-            | ContactKind::MixedImpacts(_) => {
+            | ContactKind::MixedImpacts(_)
+            | ContactKind::SweptMixed(_) => {
                 let face_count = if matches!(kind, ContactKind::Edge) {
                     0
                 } else {
@@ -467,7 +488,7 @@ fn project(
                     return -1;
                 };
                 MESH.with_borrow_mut(|mesh| {
-                    mesh.step_projected_mixed_impacts(dt, method, &links, &faces, &edges, settings)
+                    mesh.step_projected_swept_mixed(dt, method, &links, &faces, &edges, settings)
                 })
             }
             ContactKind::Triangle => {

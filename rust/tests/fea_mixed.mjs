@@ -51,7 +51,9 @@ async function replay(file, select, { edgeSettings, impact = {} } = {}) {
                     : mesh.mixedContacts(...inputs, radius, friction);
                 assert.deepEqual(active, expected, label);
             }
-            const pairs = active.edges.map(edge => ({ ...edge, ...impact }));
+            const pairs = active.edges.map(e => impact.radii
+                ? { first: e.first, second: e.second, friction: e.friction, ...impact }
+                : { ...e, ...impact });
             const reactions = mesh.stepProjectedMixed(dt, [], active.faces, pairs, options);
             assert.equal(mesh.time, time);
             assert.equal(reactions.length, active.faces.length + active.edges.length);
@@ -76,10 +78,26 @@ const impact = { restitution: 0.5, bounceThreshold: 1 / 256 };
 for (const select of [false, true]) {
     await replay("fea-mixed.csv", select);
     await replay("fea-mixed-rebound.csv", select, { impact });
+    await replay("fea-mixed-radii.csv", select, { impact: { ...impact, radii: [1 / 32, 3 / 32] } });
 }
 await replay("fea-materials.csv", true, {
     edgeSettings: mu => ({ radius: radius + 1 / 1024, friction: 0.5 - mu }),
 });
+
+// A split pair and a combined-radius pair can share the same solve.
+// The inactive pair keeps its output slot even when it precedes the hit.
+{
+    const combined = await truss(), split = await truss();
+    const miss = { ...edge, radius: radius / 2 };
+    const direct = { first: edge.first, second: edge.second, friction: 0, radii: [0, radius], ...impact };
+    const swapped = { ...direct, first: edge.second, second: edge.first, radii: [radius, 0] };
+    const [tip, upper, absent] = combined.stepProjectedMixed(dt, [], [face], [direct, miss], options);
+    const [otherTip, gap, lower] = split.stepProjectedMixed(dt, [], [face], [miss, swapped], options);
+    assert.equal(Math.hypot(...absent, ...gap), 0);
+    assert.ok(upper[2] > 0);
+    tip.forEach((x, j) => assert.ok(Math.abs(x - otherTip[j]) < 1e-12));
+    upper.forEach((x, j) => assert.ok(Math.abs(x + lower[j]) < 1e-12));
+}
 
 // A vertical segment ends just above the boundary of a horizontal face.
 // The same witness is found by both queries. Shifting it slightly into
@@ -202,6 +220,9 @@ for (const args of [
     [links, [face], [edge, { ...edge, first: [7, 8], second: [9, 10] }]],
     [links, [face], [{ ...edge, restitution: 1.1 }]], [links, [face], [{ ...edge, restitution: NaN }]],
     [links, [face], [{ ...edge, bounceThreshold: -1 }]], [links, [face], [{ ...edge, bounceThreshold: Infinity }]],
+    [links, [face], [edge, { ...edge, radii: [0, radius] }]],
+    ...[[0, 0], [2, -1], [Infinity, 0], [Number.MAX_VALUE, Number.MAX_VALUE], [radius]]
+        .map(radii => [links, [face], [edge, { first: edge.first, second: edge.second, friction: 0, radii }]]),
     [links, [face], [edge], { maxIterations: 0 }],
 ]) {
     assert.throws(() => mesh.stepProjectedMixed(dt, ...args), RangeError);
