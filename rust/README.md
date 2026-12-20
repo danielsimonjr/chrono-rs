@@ -2246,6 +2246,30 @@ query uses the current geometry and does not detect tunnelling between
 steps. WebAssembly accepts at most 100,000 triangles per surface,
 666,666 possible triangle pairs and 33,333 returned contacts.
 
+### Bullet contact points on deformable triangles
+
+For two disjoint sets of XYZ nodes, recompute the contacts before each step.
+
+```js
+const contacts = mesh.bulletSurfaceContacts(
+    upper, lower, [1 / 16, 1 / 16], 0.5,
+);
+const reactions = mesh.stepProjectedMeshContacts(1 / 128, [], contacts);
+```
+
+The Rust equivalents are `Mesh::bullet_surface_contacts` and
+`Mesh::step_projected_mesh_contacts`. The Rust implementation uses
+Bullet's scalar precision for contact geometry and requires no Bullet
+library. With zero envelope, exact tangency produces no contact.
+At least one sweep radius must be positive.
+
+Each record contains two node triples (`first`, `second`), swept world
+points (`pointA`, `pointB`), a unit `normal` directed from first to second,
+signed `distance` and `friction`. The solver projects each point onto its
+own triangle and distributes the impulse using all six barycentric weights.
+Link reactions come first, followed by the force on each second triangle.
+Restitution is zero.
+
 ### Solids, heat transfer and beams
 
 All factories accept the same Wasm bytes or compiled module as `createSystem`. Node and element IDs start at zero. The linear mesh and heat solvers use four distinct, noncoplanar nodes per tetrahedron.

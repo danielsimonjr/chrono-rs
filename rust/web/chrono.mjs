@@ -1321,6 +1321,7 @@ function barState(data) {
 function meshApi(wasm, gravity) {
     let nodes, bars, solids;
     const explicitMethods = ["euler", "heun", "rk4", "explicit"];
+    const meshContactWidth = 17;
     function edgeIds(edge) {
         check((Array.isArray(edge) || ArrayBuffer.isView(edge)) && edge.length === 2);
         const a = index(edge[0], nodes), b = index(edge[1], nodes);
@@ -1412,6 +1413,19 @@ function meshApi(wasm, gravity) {
         check(Number.isFinite(a + b) && a + b > 0);
         return [a, b];
     }
+    function surfaceContacts(operation, first, second, radii, friction) {
+        check(typeof operation === "function");
+        check(Array.isArray(first) && Array.isArray(second));
+        const n = first.length, m = second.length;
+        check(n <= 100000 && m <= 100000 && 15 * n * m <= 10000000);
+        const [a, b] = edgeRadii(undefined, radii);
+        check(Number.isFinite(friction) && friction >= 0);
+        const ids = new Float64Array(3 * (n + m));
+        for (let i = 0; i < n; i++) ids.set(faceIds(first[i]), 3 * i);
+        for (let i = 0; i < m; i++) ids.set(faceIds(second[i]), 3 * (n + i));
+        writeVectors(wasm, wasm.mesh_values, ids);
+        return operation(n, m, a, b, friction);
+    }
     function project(dt, links, contacts, options, kind, edges) {
         check(Number.isFinite(dt) && dt > 0);
         check(Array.isArray(links) && Array.isArray(contacts));
@@ -1449,6 +1463,9 @@ function meshApi(wasm, gravity) {
         } else if (kind === "triangles") {
             operation = wasm.mesh_step_projected_triangles;
             stride = 12;
+        } else if (kind === "meshContacts") {
+            operation = wasm.mesh_step_projected_mesh_contacts;
+            stride = meshContactWidth;
         } else if (kind === "planes") {
             operation = extended ? wasm.mesh_step_projected_surfaces : wasm.mesh_step_projected_contacts;
             stride = extended ? 11 : 6;
@@ -1460,9 +1477,19 @@ function meshApi(wasm, gravity) {
         for (let i = 0; i < contactCount; i++) {
             const contact = contacts[i];
             check(Object.prototype.toString.call(contact) === "[object Object]");
+            const start = 2 * linkCount + stride * i;
+            if (kind === "meshContacts") {
+                const { first, second, pointA, pointB, normal, distance, friction, ...extra } = contact;
+                check(Object.keys(extra).length === 0 && Number.isFinite(distance) && distance <= 0);
+                check(Number.isFinite(friction) && friction >= 0);
+                const a = faceIds(first), b = faceIds(second);
+                check(!a.some(id => b.includes(id)));
+                records.set([...a, ...b, ...vector(pointA), ...vector(pointB), ...vector(normal),
+                    distance, friction], start);
+                continue;
+            }
             const { node, friction, ...geometry } = contact;
             check(Number.isFinite(friction) && friction >= 0);
-            const start = 2 * linkCount + stride * i;
             records[start] = index(node, nodes);
             if (kind === "faces" || kind === "mixed") {
                 const { face, radius, restitution, bounceThreshold, ...extra } = geometry;
@@ -1606,17 +1633,26 @@ function meshApi(wasm, gravity) {
         },
         // Detect only contacts between the two triangle lists.
         surfacePairContacts(first, second, radii, friction) {
-            check(typeof wasm.mesh_surface_pair_contacts === "function");
-            check(Array.isArray(first) && Array.isArray(second));
-            const n = first.length, m = second.length;
-            check(n <= 100000 && m <= 100000 && 15 * n * m <= 10000000);
-            const [a, b] = edgeRadii(undefined, radii);
-            check(Number.isFinite(friction) && friction >= 0);
-            const ids = new Float64Array(3 * (n + m));
-            for (let i = 0; i < n; i++) ids.set(faceIds(first[i]), 3 * i);
-            for (let i = 0; i < m; i++) ids.set(faceIds(second[i]), 3 * (n + i));
-            writeVectors(wasm, wasm.mesh_values, ids);
-            return readContactRecords("mixed", wasm.mesh_surface_pair_contacts(n, m, a, b, friction), true);
+            const size = surfaceContacts(wasm.mesh_surface_pair_contacts, first, second, radii, friction);
+            return readContactRecords("mixed", size, true);
+        },
+        // Recompute witnesses on the current triangles before each projected step.
+        bulletSurfaceContacts(first, second, radii, friction) {
+            const size = surfaceContacts(wasm.mesh_bullet_surface_contacts, first, second, radii, friction);
+            const count = size / meshContactWidth;
+            check(Number.isInteger(count) && count >= 0 && count <= 33333);
+            if (!count) return [];
+            const data = geometryResult(wasm, size);
+            const triple = i => [data[i], data[i + 1], data[i + 2]];
+            return Array.from({ length: count }, (_, i) => {
+                const j = i * meshContactWidth;
+                return { first: triple(j), second: triple(j + 3), pointA: triple(j + 6),
+                    pointB: triple(j + 9), normal: triple(j + 12), distance: data[j + 15], friction: data[j + 16] };
+            });
+        },
+        // Link forces first, then the reaction on the second triangle of each contact.
+        stepProjectedMeshContacts(dt, links, contacts, options = {}) {
+            return project(dt, links, contacts, options, "meshContacts");
         },
         // Solve together and return link, face, then edge forces.
         stepProjectedMixed(dt, links, faces, edges, options = {}) {

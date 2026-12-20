@@ -3,7 +3,7 @@ use super::geometry::{index, DATA};
 use crate::{
     fea::{
         ContactSettings, EdgeContact, EdgePair, ExplicitMethod, FaceContact, Mesh, NodeFace,
-        NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact,
+        NodePlane, NodeTriangle, PlaneContact, Projection, SweptEdgeContact, TriangleContact,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -115,6 +115,7 @@ pub extern "C" fn mesh_step_projected(
 
 const MAX_PROJECTED_CONTACTS: usize = 100_000 / 3;
 const MAX_CANDIDATES: usize = 10_000_000;
+const TRIANGLE_CONTACT_WIDTH: usize = 17;
 
 enum ContactQuery {
     Faces(ContactSettings),
@@ -157,7 +158,7 @@ fn contact_records(
     );
     let id_count = node_count + 3 * face_count + 2 * edge_count;
     let radius_count = if swept { edge_count } else { 0 };
-    query_contacts(id_count, radius_count, header, |mesh, ids, radii| {
+    query_contacts(id_count, radius_count, |mesh, ids, radii| {
         let (nodes, rest) = ids.split_at(node_count);
         let (faces, edges) = rest.split_at(3 * face_count);
         let faces = faces.as_chunks::<3>().0;
@@ -181,25 +182,26 @@ fn contact_records(
                 .map(|hits| (hits.faces, EdgeHits::Swept(hits.edges))),
         }
     })
+    .map_or(-1, |(faces, edges)| write_contacts(header, faces, edges))
 }
 
-fn query_contacts(
+fn query_contacts<T>(
     id_count: usize,
     radius_count: usize,
-    header: bool,
-    select: impl FnOnce(&Mesh, &[usize], &[f64]) -> Result<(Vec<NodeFace>, EdgeHits), crate::fea::Error>,
-) -> i32 {
-    DATA.with_borrow_mut(|data| {
+    select: impl FnOnce(&Mesh, &[usize], &[f64]) -> Result<T, crate::fea::Error>,
+) -> Option<T> {
+    DATA.with_borrow(|data| {
         if data.len() != id_count + radius_count {
-            return -1;
+            return None;
         }
         let (ids, radii) = data.split_at(id_count);
-        let Some(ids) = ids.iter().copied().map(index).collect::<Option<Vec<_>>>() else {
-            return -1;
-        };
-        let Ok((faces, edges)) = MESH.with_borrow(|mesh| select(mesh, &ids, radii)) else {
-            return -1;
-        };
+        let ids = ids.iter().copied().map(index).collect::<Option<Vec<_>>>()?;
+        MESH.with_borrow(|mesh| select(mesh, &ids, radii)).ok()
+    })
+}
+
+fn write_contacts(header: bool, faces: Vec<NodeFace>, edges: EdgeHits) -> i32 {
+    DATA.with_borrow_mut(|data| {
         let edge_len = match &edges {
             EdgeHits::Combined(hits) => 6 * hits.len(),
             EdgeHits::Swept(hits) => 7 * hits.len(),
@@ -343,9 +345,26 @@ pub extern "C" fn mesh_swept_mixed_contacts(
     )
 }
 
+// Each triangle pair has six vertex-face and nine edge-edge candidates.
+fn query_surfaces<T>(
+    first_count: usize,
+    second_count: usize,
+    select: impl FnOnce(&Mesh, &[[usize; 3]], &[[usize; 3]]) -> Result<T, crate::fea::Error>,
+) -> Option<T> {
+    if first_count > 100_000
+        || second_count > 100_000
+        || first_count.saturating_mul(second_count) > MAX_CANDIDATES / 15
+    {
+        return None;
+    }
+    query_contacts(3 * (first_count + second_count), 0, |mesh, ids, _| {
+        let (first, second) = ids.as_chunks::<3>().0.split_at(first_count);
+        select(mesh, first, second)
+    })
+}
+
 /// Read two consecutive lists of triangle triples and return the same layout
-/// as mesh_swept_mixed_contacts. Each triangle pair has six vertex-face and
-/// nine edge-edge candidates.
+/// as mesh_swept_mixed_contacts.
 #[no_mangle]
 pub extern "C" fn mesh_surface_pair_contacts(
     first_count: usize,
@@ -354,14 +373,7 @@ pub extern "C" fn mesh_surface_pair_contacts(
     second_radius: f64,
     friction: f64,
 ) -> i32 {
-    if first_count > 100_000
-        || second_count > 100_000
-        || first_count.saturating_mul(second_count) > MAX_CANDIDATES / 15
-    {
-        return -1;
-    }
-    query_contacts(3 * (first_count + second_count), 0, true, |mesh, ids, _| {
-        let (first, second) = ids.as_chunks::<3>().0.split_at(first_count);
+    query_surfaces(first_count, second_count, |mesh, first, second| {
         mesh.surface_pair_contacts_limited(
             first,
             second,
@@ -369,7 +381,47 @@ pub extern "C" fn mesh_surface_pair_contacts(
             friction,
             MAX_PROJECTED_CONTACTS,
         )
-        .map(|hits| (hits.faces, EdgeHits::Swept(hits.edges)))
+    })
+    .map_or(-1, |hits| {
+        write_contacts(true, hits.faces, EdgeHits::Swept(hits.edges))
+    })
+}
+
+/// Output two face ID triples, both world witnesses, the A-to-B normal,
+/// signed gap and friction per contact. Return the number of doubles.
+#[no_mangle]
+pub extern "C" fn mesh_bullet_surface_contacts(
+    first_count: usize,
+    second_count: usize,
+    first_radius: f64,
+    second_radius: f64,
+    friction: f64,
+) -> i32 {
+    let Some(hits) = query_surfaces(first_count, second_count, |mesh, first, second| {
+        mesh.bullet_surface_contacts(first, second, [first_radius, second_radius], friction)
+    }) else {
+        return -1;
+    };
+    if hits.len() > MAX_PROJECTED_CONTACTS {
+        return -1;
+    }
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        if data
+            .try_reserve_exact(TRIANGLE_CONTACT_WIDTH * hits.len())
+            .is_err()
+        {
+            return -1;
+        }
+        for hit in hits {
+            data.extend(hit.first.map(|id| id as f64));
+            data.extend(hit.second.map(|id| id as f64));
+            for v in [hit.point_a, hit.point_b, hit.normal] {
+                data.extend([v.x, v.y, v.z]);
+            }
+            data.extend([hit.distance, hit.friction]);
+        }
+        data.len() as i32
     })
 }
 
@@ -377,6 +429,7 @@ enum ContactKind {
     Plane,
     Surface,
     Triangle,
+    MeshContact,
     Face,
     FaceImpact,
     Edge,
@@ -437,12 +490,25 @@ macro_rules! projection_export {
 projection_export!(mesh_step_projected_contacts, Plane);
 projection_export!(mesh_step_projected_surfaces, Surface);
 projection_export!(mesh_step_projected_triangles, Triangle);
+projection_export!(mesh_step_projected_mesh_contacts, MeshContact);
 projection_export!(mesh_step_projected_faces, Face);
 projection_export!(mesh_step_projected_face_impacts, FaceImpact);
 projection_export!(mesh_step_projected_edges, Edge);
 projection_export!(mesh_step_projected_mixed, Mixed, edge_count);
 projection_export!(mesh_step_projected_mixed_impacts, MixedImpacts, edge_count);
 projection_export!(mesh_step_projected_swept_mixed, SweptMixed, edge_count);
+
+fn triangle_contact(record: &[f64]) -> Option<TriangleContact> {
+    Some(TriangleContact {
+        first: [index(record[0])?, index(record[1])?, index(record[2])?],
+        second: [index(record[3])?, index(record[4])?, index(record[5])?],
+        point_a: Vec3::new(record[6], record[7], record[8]),
+        point_b: Vec3::new(record[9], record[10], record[11]),
+        normal: Vec3::new(record[12], record[13], record[14]),
+        distance: record[15],
+        friction: record[16],
+    })
+}
 
 fn edge_contact(record: &[f64]) -> Option<SweptEdgeContact> {
     let first = [index(record[0])?, index(record[1])?];
@@ -555,6 +621,7 @@ fn project(
             | ContactKind::SweptMixed(_) => 8,
             ContactKind::Surface => 11,
             ContactKind::Triangle => 12,
+            ContactKind::MeshContact => TRIANGLE_CONTACT_WIDTH,
         };
         let input_len = 2 * link_count + width * contact_count + edge_width * extra_edges;
         let extra = (3 * count).saturating_sub(input_len);
@@ -598,6 +665,18 @@ fn project(
                 };
                 MESH.with_borrow_mut(|mesh| {
                     mesh.step_projected_swept_mixed(dt, method, &links, &faces, &edges, settings)
+                })
+            }
+            ContactKind::MeshContact => {
+                let Some(contacts) = records
+                    .chunks_exact(width)
+                    .map(triangle_contact)
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return -1;
+                };
+                MESH.with_borrow_mut(|mesh| {
+                    mesh.step_projected_mesh_contacts(dt, method, &links, &contacts, settings)
                 })
             }
             ContactKind::Triangle => {

@@ -1,4 +1,6 @@
 //! ChTimestepperExplicitProjected with node links and prescribed surfaces.
+mod bullet;
+pub use bullet::TriangleContact;
 mod edge_selection;
 pub use edge_selection::SweptMixedContacts;
 mod selection;
@@ -357,6 +359,7 @@ impl EdgePair {
 }
 
 enum Participants {
+    Triangles([(usize, f64); 6]),
     Node(usize),
     Face {
         node: usize,
@@ -794,6 +797,7 @@ impl Mesh {
             let jacobian = |v: Vec3| {
                 let mut row = Vec::with_capacity(match surface.participants {
                     Participants::Node(_) => 3,
+                    Participants::Triangles(_) => 18,
                     _ => 12,
                 });
                 let mut add = |id: usize, w: Vec3| {
@@ -803,6 +807,11 @@ impl Mesh {
                 };
                 match surface.participants {
                     Participants::Node(id) => add(id, v),
+                    Participants::Triangles(nodes) => {
+                        for (id, weight) in nodes {
+                            add(id, v * weight);
+                        }
+                    }
                     Participants::Face { node, support, .. } => {
                         add(node, v);
                         for (id, weight) in support {
@@ -825,6 +834,9 @@ impl Mesh {
             } else {
                 let relative = match surface.participants {
                     Participants::Node(id) => self.next[id].velocity - surface.velocity,
+                    Participants::Triangles(nodes) => nodes
+                        .into_iter()
+                        .fold(Vec3::ZERO, |sum, (id, w)| sum + self.next[id].velocity * w),
                     Participants::Face {
                         node,
                         support,
