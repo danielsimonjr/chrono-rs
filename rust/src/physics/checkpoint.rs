@@ -59,6 +59,7 @@ const WIDE_MANIFOLD_ORDER_TAG: [u8; 4] = *b"MD03";
 const MESH_TREE_TAG: [u8; 4] = *b"MT01";
 const FIXED_MESH_TREE_TAG: [u8; 4] = *b"MT02";
 const PARTIAL_MESH_TREE_TAG: [u8; 4] = *b"MT03";
+const SPARSE_MESH_TREE_TAG: [u8; 4] = *b"MT04";
 const MESH_FILTER_TAG: [u8; 4] = *b"MF01";
 const MESH_FILTER_EDITS_TAG: [u8; 4] = *b"MF02";
 const MESH_BINDING_TAG: [u8; 4] = *b"MB01";
@@ -524,6 +525,8 @@ fn valid_mesh_pair(bodies: &[Body], pair @ (a, b): (usize, usize), supported: bo
     };
     a != b
         && !first.fixed
+        && MeshTree::order_faces(first) > 0
+        && MeshTree::order_faces(second) > 0
         && MeshTree::pair_key(bodies, a, b) == pair
         && match (first.mesh.is_some(), second.mesh.is_some()) {
             (true, true) => true,
@@ -765,7 +768,11 @@ fn read_dispatch_order(
     pending: &mut std::collections::BTreeSet<(usize, usize)>,
 ) -> Option<()> {
     let count = r.count(2 * 4)?;
-    let fixed = system.bodies.iter().filter(|b| b.fixed).count() as u64;
+    let fixed = system
+        .bodies
+        .iter()
+        .filter(|b| b.fixed && MeshTree::order_faces(b) > 0)
+        .count() as u64;
     let limit = (fixed * fixed.saturating_sub(1) / 2).min(MeshTree::MAX_FIXED_SLOTS as u64);
     if count == 0
         || count > system.sweep.mesh_order.len().checked_add(limit as usize)?
@@ -785,6 +792,8 @@ fn read_dispatch_order(
             if a >= b
                 || !system.bodies.get(a)?.fixed
                 || !system.bodies.get(b)?.fixed
+                || MeshTree::order_faces(&system.bodies[a]) == 0
+                || MeshTree::order_faces(&system.bodies[b]) == 0
                 || pending.len() >= limit as usize
                 || !pending.insert(pair)
             {
@@ -946,7 +955,16 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
     let fixed = tree.retained_fixed_slots(&system.bodies, &system.sweep.mesh_order);
     // MT03 stores only the pre-existing tree. Appended bodies have
     // not been inserted yet and must be queried in order on the next step.
-    let tag = if tree.leaf_count() < system.bodies.len() {
+    // MT04 uses compact leaf indices in the snapshot, while the pair
+    // and filter records continue to use logical body IDs. The collider
+    // prefix is implicit, even if more colliders await insertion.
+    let tag = if system
+        .bodies
+        .iter()
+        .any(|body| MeshTree::order_faces(body) == 0)
+    {
+        SPARSE_MESH_TREE_TAG
+    } else if tree.leaf_count() < system.bodies.len() {
         PARTIAL_MESH_TREE_TAG
     } else if fixed.is_empty() {
         MESH_TREE_TAG
@@ -982,10 +1000,10 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
         return None;
     }
     let pending = tree
-        .filters
+        .body_ids
         .iter()
         .copied()
-        .enumerate()
+        .zip(tree.filters.iter().copied())
         .filter(|&(id, _)| tree.filter_changed(id, &system.bodies[id]));
     let count = pending.clone().count();
     if count != 0 {
@@ -1008,9 +1026,7 @@ fn write_mesh_tree(w: &mut Writer, system: &System) -> Option<()> {
         }
         w.usize(tree.filter_edits.len())?;
         for &entry in &tree.filter_edits {
-            if entry.0 >= tree.leaf_count() {
-                return None;
-            }
+            tree.leaf_index(entry.0)?;
             write_filter(w, entry)?;
         }
     }
@@ -1079,7 +1095,7 @@ fn read_mesh_filter_edits(r: &mut Reader<'_>, system: &mut System) -> Option<()>
         let id = r.usize()?;
         let family = r.u8()?;
         let mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
-        if id >= tree.leaf_count() || family >= 16 {
+        if tree.leaf_index(id).is_none() || family >= 16 {
             return None;
         }
         tree.filter_edits.push((id, family, mask));
@@ -1088,9 +1104,9 @@ fn read_mesh_filter_edits(r: &mut Reader<'_>, system: &mut System) -> Option<()>
 }
 
 fn read_mesh_filters(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
-    let filters = &mut system.sweep.mesh_tree.as_mut()?.filters;
+    let tree = system.sweep.mesh_tree.as_mut()?;
     let count = r.count(4 + 1 + 2)?;
-    if count == 0 || count > filters.len() {
+    if count == 0 || count > tree.filters.len() {
         return None;
     }
     let mut previous = None;
@@ -1098,26 +1114,28 @@ fn read_mesh_filters(r: &mut Reader<'_>, system: &mut System) -> Option<()> {
         let id = r.usize()?;
         let family = r.u8()?;
         let mask = u16::from_le_bytes([r.u8()?, r.u8()?]);
-        let filter = filters.get_mut(id)?;
+        let leaf = tree.leaf_index(id)?;
+        let filter = tree.filters.get_mut(leaf)?;
         if previous.is_some_and(|last| last >= id) || family >= 16 || *filter == (family, mask) {
             return None;
         }
         *filter = (family, mask);
         previous = Some(id);
     }
-    MeshTree::supports_filters(&system.bodies[..filters.len()], filters).then_some(())
+    let prefix = system.bodies.get(..=*tree.body_ids.last()?)?;
+    MeshTree::supports_filters(prefix, &tree.filters).then_some(())
 }
 
 fn read_fixed_slots(
     r: &mut Reader<'_>,
     system: &System,
     tree: &mut MeshTree,
-    partial: bool,
+    allow_empty: bool,
 ) -> Option<()> {
     let count = r.count(3 * 4)?;
-    let bodies = system.bodies.get(..tree.leaf_count())?;
-    let fixed = bodies.iter().filter(|b| b.fixed).count() as u64;
-    if (!partial && count == 0)
+    let bodies = &system.bodies;
+    let fixed = tree.body_ids.iter().filter(|&&id| bodies[id].fixed).count() as u64;
+    if (!allow_empty && count == 0)
         || count > MeshTree::MAX_FIXED_SLOTS
         || count as u64 > fixed * fixed.saturating_sub(1) / 2
     {
@@ -1136,6 +1154,8 @@ fn read_fixed_slots(
         if index >= total
             || previous.is_some_and(|prev| index <= prev)
             || a >= b
+            || tree.leaf_index(a).is_none()
+            || tree.leaf_index(b).is_none()
             || !bodies.get(a)?.fixed
             || !bodies.get(b)?.fixed
             || (bodies[a].mesh.is_none()
@@ -1162,11 +1182,19 @@ fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opti
     // exactly 2 * leaf_count - 1 nodes, including in a partial checkpoint.
     let count = r.count(1 + (4 + 6 * 8) / 2)?;
     let leaves = count / 2 + 1;
-    let partial = tag == PARTIAL_MESH_TREE_TAG;
+    let colliders = system
+        .bodies
+        .iter()
+        .enumerate()
+        .filter_map(|(id, body)| (MeshTree::order_faces(body) > 0).then_some(id));
+    let total = colliders.clone().count();
+    let sparse = total < system.bodies.len();
+    let partial = leaves < total;
     if count.is_multiple_of(2)
         || leaves < 2
-        || leaves > system.bodies.len()
-        || partial != (leaves < system.bodies.len())
+        || leaves > total
+        || sparse != (tag == SPARSE_MESH_TREE_TAG)
+        || (!sparse && partial != (tag == PARTIAL_MESH_TREE_TAG))
     {
         return None;
     }
@@ -1174,21 +1202,6 @@ fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opti
     // it cannot point past the pair capacity of the original tree.
     let n = leaves as u64;
     if cleanup as u64 >= n * (n - 1) / 2 {
-        return None;
-    }
-    // Dispatch and manifold records are validated subsets of mesh_order.
-    // Child histories are stored separately and need their own prefix check.
-    if partial
-        && (system
-            .sweep
-            .mesh_order
-            .iter()
-            .any(|&(a, b)| a >= leaves || b >= leaves)
-            || system
-                .child_pairs
-                .keys()
-                .any(|&(a, b)| a >= leaves || b >= leaves))
-    {
         return None;
     }
     let mut nodes = Vec::new();
@@ -1208,21 +1221,38 @@ fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opti
     }
     let mut tree = MeshTree::restore(path, nodes)?;
     tree.cleanup = cleanup;
+    if sparse {
+        tree.body_ids.clear();
+        tree.body_ids.extend(colliders.take(leaves));
+    }
+    // Dispatch and manifold slots are subsets of the validated proxy
+    // records. Child histories can also reference inactive pairs.
     if partial {
-        if !tree.can_extend(&system.bodies) {
+        if !tree.can_extend(&system.bodies)
+            || system
+                .sweep
+                .mesh_order
+                .iter()
+                .chain(system.child_pairs.keys())
+                .any(|&(a, b)| tree.leaf_index(a).is_none() || tree.leaf_index(b).is_none())
+        {
             return None;
         }
     } else if !tree.compatible(&system.bodies) {
         return None;
     }
     if tag != MESH_TREE_TAG {
-        read_fixed_slots(r, system, &mut tree, partial)?;
+        read_fixed_slots(r, system, &mut tree, partial || sparse)?;
     }
-    // MT01–03 alone mean all leaf filters are current. Appended bodies
+    // MT01–04 alone mean all leaf filters are current. Appended bodies
     // do not have old proxies and cannot be referenced by MF01.
-    tree.filters = system.bodies[..leaves]
+    tree.filters = tree
+        .body_ids
         .iter()
-        .map(|b| (b.family, b.mask))
+        .map(|&id| {
+            let b = &system.bodies[id];
+            (b.family, b.mask)
+        })
         .collect();
     system.sweep.mesh_tree = Some(tree);
     Some(())
@@ -1900,6 +1930,7 @@ impl System {
             MESH_TREE_TAG,
             FIXED_MESH_TREE_TAG,
             PARTIAL_MESH_TREE_TAG,
+            SPARSE_MESH_TREE_TAG,
             MESH_FILTER_TAG,
             MESH_FILTER_EDITS_TAG,
             MESH_BINDING_TAG,
@@ -2183,9 +2214,10 @@ impl System {
                 MANIFOLD_ORDER_TAG | WIDE_MANIFOLD_ORDER_TAG => {
                     read_manifold_order(&mut r, &mut system, tag)?
                 }
-                MESH_TREE_TAG | FIXED_MESH_TREE_TAG | PARTIAL_MESH_TREE_TAG => {
-                    read_mesh_tree(&mut r, &mut system, tag)?
-                }
+                MESH_TREE_TAG
+                | FIXED_MESH_TREE_TAG
+                | PARTIAL_MESH_TREE_TAG
+                | SPARSE_MESH_TREE_TAG => read_mesh_tree(&mut r, &mut system, tag)?,
                 MESH_FILTER_TAG => read_mesh_filters(&mut r, &mut system)?,
                 MESH_FILTER_EDITS_TAG => read_mesh_filter_edits(&mut r, &mut system)?,
                 MESH_BINDING_TAG => read_mesh_bindings(&mut r, &mut system)?,
@@ -4183,9 +4215,13 @@ mod tests {
         assert_eq!(replay.checkpoint().unwrap(), saved);
 
         world.add_body(Body::new(1., Vec3::ZERO).unwrap());
-        let stale = world.checkpoint().unwrap();
-        world.sweep.mesh_tree = None;
-        assert_eq!(world.checkpoint().unwrap(), stale);
+        let sparse = world.checkpoint().unwrap();
+        let replay = System::from_checkpoint(&sparse).unwrap();
+        assert_eq!(
+            replay.sweep.mesh_tree.as_ref().unwrap().snapshot(),
+            world.sweep.mesh_tree.as_ref().unwrap().snapshot()
+        );
+        assert_eq!(replay.checkpoint().unwrap(), sparse);
     }
 
     fn fixed_proxy_scene() -> System {
@@ -4468,15 +4504,15 @@ mod tests {
         world.bodies[1].mask = u16::MAX;
         world.bodies[2].mask = u16::MAX;
         assert!(record(&world, (1, 2)).is_some());
-        // All primitives can participate without a mesh. A body with
-        // no collider prevents use of the tree even if it is not in MP01.
+        // A body without a collider has no leaf but does not exclude other pairs.
         world.bodies.truncate(3);
         assert!(record(&world, (1, 2)).is_some());
         let mesh = world.bodies[0].clone();
         world.bodies[0] = world.bodies[2].clone();
         assert!(record(&world, (1, 2)).is_some());
         world.bodies[0] = Body::new(1., Vec3::ZERO).unwrap();
-        assert!(record(&world, (1, 2)).is_none());
+        assert!(record(&world, (1, 2)).is_some());
+        assert!(record(&world, (1, 0)).is_none());
         // A single mesh and cylinder also retain their scalar tree.
         world.bodies[0] = mesh;
         world.bodies.truncate(2);
@@ -4535,6 +4571,82 @@ mod tests {
             }
             assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
         }
+    }
+
+    #[test]
+    fn sparse_tree_replays_logical_filter_edits_and_appended_colliders() {
+        let mut world = System::new(Vec3::ZERO);
+        world.mesh_contact_mode = MeshContactMode::Scalar;
+        world.joint_solver = Solver::BarzilaiBorweinContact;
+        assert!(world.set_nsc(Some(Nsc::default())));
+        let mut empty = Body::new(1., Vec3::ZERO).unwrap();
+        empty.fixed = true;
+        let mut ball = empty.clone();
+        ball.radius = 0.25;
+        for x in [0., 0.25] {
+            world.add_body(empty.clone());
+            ball.position = x * Vec3::X;
+            world.add_body(ball.clone());
+        }
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        let bytes = world.checkpoint().unwrap();
+        assert!(bytes.windows(4).any(|w| w == b"MT04"));
+        let restored = System::from_checkpoint(&bytes).unwrap();
+        let tree = restored.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(tree.body_ids, [1, 3]);
+        assert_eq!(tree.fixed_slots, [(0, 1, 3)]);
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+
+        // Keep the checksum valid while substituting an incompatible tag,
+        // a non-collider endpoint or a filter edit on a missing leaf.
+        let corrupt = |tag: &[u8; 4], offset: usize, replacement: [u8; 4], source: &[u8]| {
+            let index = source.windows(4).position(|w| w == tag).unwrap() + offset;
+            let mut w = Writer::new(TAG);
+            for &byte in &source[12..index] {
+                w.u8(byte).unwrap();
+            }
+            for byte in replacement {
+                w.u8(byte).unwrap();
+            }
+            for &byte in &source[index + 4..source.len() - 4] {
+                w.u8(byte).unwrap();
+            }
+            assert!(System::from_checkpoint(&w.finish()).is_none());
+        };
+        corrupt(b"MT04", 0, PARTIAL_MESH_TREE_TAG, &bytes);
+        // MT04 header, one internal node, two leaf records, fixed count,
+        // index and first endpoint. The second endpoint must be body 3.
+        corrupt(b"MT04", 16 + 1 + 2 * 53 + 12, 2u32.to_le_bytes(), &bytes);
+
+        assert!(world.set_collision_filter(3, 1, 1));
+        world.add_body(empty);
+        ball.fixed = false;
+        ball.position = 0.75 * Vec3::X;
+        world.add_body(ball);
+        let pending = world.checkpoint().unwrap();
+        for tag in [b"MF01", b"MF02"] {
+            for id in [2u32, 5] {
+                corrupt(tag, 8, id.to_le_bytes(), &pending);
+            }
+        }
+        let mut replay = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        let tree = replay.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(tree.body_ids, [1, 3]);
+        assert_eq!(tree.filter_edits, [(3, 1, 1)]);
+        assert_eq!(
+            tree.filters,
+            world.sweep.mesh_tree.as_ref().unwrap().filters
+        );
+        for scene in [&mut world, &mut replay] {
+            scene.step(dt).unwrap();
+            let tree = scene.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(tree.body_ids, [1, 3, 5]);
+            assert_eq!(tree.filters[1], (1, 1));
+            assert!(tree.filter_edits.is_empty());
+        }
+        assert_eq!(world.checkpoint().unwrap(), replay.checkpoint().unwrap());
     }
 
     #[test]

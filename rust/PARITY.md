@@ -481,8 +481,8 @@ orientation check uses unit quaternions within 1e−15 and bounds raw
 C++ norm drift separately at 1.25e−14.
 
 The global tree runs in scalar `bb-contact` scenes with at least two
-bodies, even if all are fixed. Each body in the mesh-only case has a nonempty
-collision mesh. Scenes made entirely of spheres, capsules, boxes and
+colliders, even if all are fixed. Bodies without collision geometry do not
+occupy leaves. Each mesh collider has a nonempty collision mesh. Scenes made entirely of spheres, capsules, boxes and
 cylinders also use this tree. Older readers reject primitive-only tree
 records. [Mixed scenes](#a-box-and-cylinder-sharing-one-mesh) can also include boxes and cylinders. Face counts can differ. A zero collision mask excludes
 the mesh from contact generation while retaining its tree leaf.
@@ -1539,11 +1539,21 @@ absolute tolerance 1e−14 for the scalar components. They repeat from
 checkpoints after each step. These checks prescribe the poses and rates.
 They do not measure long-term motion or primitive-to-primitive impacts.
 
-For scalar BB contact, the global tree accepts two or more bodies when
-each has a nonempty mesh, sphere, capsule, box or cylinder and a valid
-collision family. A mesh with one box or cylinder now retains its tree
+For scalar BB contact, the global tree requires at least two colliders with valid
+collision families. A collider can be a nonempty mesh, sphere, capsule, box
+or cylinder. A mesh with one box or cylinder now retains its tree
 before a third body joins. Checkpoints written at this stage require
 a reader that supports these two-body tree records.
+
+Adding fixed bodies without shapes before, between and after the three
+colliders leaves all 3,204 C++ reference rows byte-identical. Run
+`bash src/tests/rust/mesh-mixed-direct.sh BUILD OUT` to compare the four
+traces with and without these anchors. The independent Rust and Wasm
+tests in `sparse_collision.rs` and `sparse_collision.mjs` compare each
+runtime with its own dense control during insertion, filter changes and
+checkpoint replay. Sparse trees use the `MT04` checkpoint record. Leaves
+use compact indices while contact pairs and filter edits use public body
+IDs. Older readers reject this record.
 
 The insertion probes in `mesh-mixed-repeat.sh` and `mesh_contact_mode.mjs`
 start with one mover on a two-triangle sheet and then add another
