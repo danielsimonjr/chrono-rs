@@ -22,7 +22,7 @@ class Layout:
 
 def cases(filtered):
     for pair, mu in itertools.product(PAIRS, (0, 0.5)):
-        for variant in range(12 if filtered and pair == "sphere-capsule" else 2):
+        for variant in range(12 if filtered else 2):
             yield pair, mu, variant
 
 

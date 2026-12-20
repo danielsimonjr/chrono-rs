@@ -1328,26 +1328,28 @@ The same seven shape combinations as the mobile stacks start side by
 side, 0.25 m apart. Both probes belong to family 1 and exclude their own
 family. Their shapes can overlap while each contacts the free four-face
 mesh independently. All three bodies have rolling and spinning resistance.
-Each combination runs with two friction settings and both forward and
-reverse insertion at zero envelope. The sphere and capsule also run in
-the other four insertion orders. All six orders for that pair repeat with
-a 1/512 m mesh envelope and 1/256 m probe envelopes. This gives 48
-trajectories of 128 steps at 1/256 s.
+Each combination runs with two friction settings, six insertion orders
+and two envelope settings. This gives 168 trajectories of 128 steps at
+1/256 s. The padded runs use a 1/512 m mesh envelope and 1/256 m probe
+envelopes.
 
-For the sphere and capsule, positive envelopes increase the contact count
-from 144 to 300. The count with positive gaps rises from 120 to 276. Comparing
-C++ positions at the same step, friction and insertion order, the largest
-displacement between envelope settings is below 3.27e−8 m. With envelopes
-held constant, changing insertion order from forward to any other order
-changes positions by less than 2.23e−16 m.
+| Envelopes | Contacts | Positive gaps | Steps with contact | Steps with both probes in contact | BB iterations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Zero | 1,482 | 1,062 | 810 | 288 | 27,756 |
+| Padded | 3,696 | 3,276 | 1,326 | 954 | 27,756 |
+
+In C++, changing the envelopes shifts body positions by less than
+3.71e−8 m at matching steps, shapes, friction and insertion order. With
+envelopes held constant, changing from forward insertion to any other
+order shifts positions by less than 7.14e−15 m.
 
 Native Rust and Wasm match the C++ positions, velocities, spins, impulses,
-ordered contact geometry and iteration counts over 6,144 steps. The
+ordered contact geometry and iteration counts over 21,504 steps. The
 orientation tolerance is 1e−15 after normalizing the C++ quaternion.
-There are 890 contacts across 542 steps. Both probes contact the mesh
-on 220 steps and both receive vertical impulses above 1e−9 N·s on 48.
-The solver uses 14,992 iterations. Twenty-eight solves reach the 300-iteration
-cap, so matching results do not establish convergence for those solves.
+Both probes receive vertical impulses above 1e−9 N·s on the first step
+of each trajectory. In each envelope setting 54 solves reach the
+300-iteration cap, so matching results do not establish convergence
+for those solves.
 
 ```sh
 out="$PWD/out/filtered"

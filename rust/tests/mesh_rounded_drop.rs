@@ -75,11 +75,6 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
     let pair = fields.next().unwrap();
     let friction: f64 = fields.next().unwrap().parse().unwrap();
     let variant: usize = fields.next().unwrap().parse().unwrap();
-    let extended = mode == Mode::Filtered && pair == "sphere-capsule";
-    assert!(
-        variant < if extended { 12 } else { 2 },
-        "invalid variant {variant}"
-    );
     let mut schedule = fields.next().unwrap().split_whitespace();
     let mut final_state = fields.map(|v| v.parse::<f64>().unwrap());
     let gravity = Vec3::new(0., 0., -9.81);
@@ -254,12 +249,27 @@ fn replay(fixtures: &str, mode: Mode, trace: &str) -> io::Result<()> {
         None => Box::new(io::sink()),
     };
     let mut out = BufWriter::new(sink);
-    let mut cases = std::collections::BTreeSet::new();
-    for fixture in fixtures.lines() {
-        assert!(cases.insert(fixture.split(',').take(3).collect::<Vec<_>>()));
-        run(&mut out, fixture, mode)?;
+    let mut rows = fixtures.lines();
+    let variants = if mode == Mode::Filtered { 12 } else { 2 };
+    for pair in [
+        "sphere-box",
+        "sphere-cylinder",
+        "capsule-cylinder",
+        "sphere-sphere",
+        "sphere-capsule",
+        "capsule-capsule",
+        "capsule-box",
+    ] {
+        for friction in [0., 0.5] {
+            for variant in 0..variants {
+                let key = format!("{pair},{friction},{variant},");
+                let row = rows.next().expect("missing scenario");
+                assert!(row.starts_with(&key), "expected {key}");
+                run(&mut out, row, mode)?;
+            }
+        }
     }
-    assert_eq!(cases.len(), if mode == Mode::Filtered { 48 } else { 28 });
+    assert!(rows.next().is_none(), "unexpected scenario");
     out.flush()
 }
 
