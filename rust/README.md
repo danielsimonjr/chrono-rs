@@ -3227,6 +3227,11 @@ const boxHits = boxes.boxContacts(0, dt, options);
 const boxCount = boxes.step(dt, [options], [false]);
 ```
 
+For a box resting across two triangles, the contact point on either
+triangle can move from one corner to another as the panel bends.
+Recompute the moment arm for each report at each step. Use the box
+center at the time of the query with the reported world-space `pointB`.
+
 #### Cylinder contact on a shell
 
 Use `shell.cylinder_contacts(&world, dt, settings)` to inspect the force

@@ -1,4 +1,6 @@
-//! Motion and contact impulses of a tilted, rounded box on a swept BST shell.
+//! Motion and contact impulses of rounded boxes on a swept BST shell.
+#[path = "common/shell_panel.rs"]
+mod shell_panel;
 #[path = "common/shell_primitive.rs"]
 mod shell_primitive;
 use chrono_rs::{
@@ -6,6 +8,7 @@ use chrono_rs::{
     physics::Body,
     shell::Mesh,
 };
+use shell_panel::replay_bending_panel;
 use shell_primitive::{filtered_group, replay, rollback, MARGIN, SWEEP};
 
 fn tilted_box(margin: f64) -> Body {
@@ -15,6 +18,32 @@ fn tilted_box(margin: f64) -> Body {
     body.mesh_box_margin = margin;
     body.orientation = Quat::new(2., 1., 1., 0.).normalized();
     body
+}
+
+#[test]
+fn flat_box_loads_both_faces_of_a_bending_panel() {
+    let mut body = tilted_box(MARGIN);
+    body.position.z = 0.125;
+    body.orientation = Quat::IDENTITY;
+    let count = replay_bending_panel(
+        include_str!("shell-box-flat-seam.csv"),
+        body,
+        [(0., 0., 0.25)],
+        [[109, 109]],
+    );
+    assert_eq!(count, 2 * 117);
+}
+
+#[test]
+fn tilted_box_unloads_the_two_panel_faces_at_different_times() {
+    let count = replay_bending_panel(
+        include_str!("shell-box-tilted-seam.csv"),
+        tilted_box(MARGIN),
+        [(9. / 128., 0., 0.25)],
+        [[95, 100]],
+    );
+    // The lower face loses its witness five steps before the upper face.
+    assert_eq!(count, 103 + 108);
 }
 
 #[test]

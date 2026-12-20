@@ -4,12 +4,13 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--capsule]
+# Usage: bash shell-cylinder-pair.sh BUILD OUT [--two|--capsule|--box|--box-tilted]
 # Copy OUT/cpp.csv to rust/tests/shell-cylinder-pair.csv (default),
-# rust/tests/shell-cylinder-two.csv (--two, repeats the body block), or
-# rust/tests/shell-capsule-seam.csv (--capsule, upright capsule).
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --two && $3 != --capsule ]]; then
-    echo "Usage: $0 BUILD OUT [--two|--capsule]" >&2
+# rust/tests/shell-cylinder-two.csv (--two, repeats the body block),
+# rust/tests/shell-capsule-seam.csv (--capsule, upright capsule), or
+# rust/tests/shell-box-{flat,tilted}-seam.csv (--box, --box-tilted).
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --two && $3 != --capsule && $3 != --box && $3 != --box-tilted ]]; then
+    echo "Usage: $0 BUILD OUT [--two|--capsule|--box|--box-tilted]" >&2
     exit 2
 fi
 # Rows contain step, contact count, four node (position, velocity) pairs,
@@ -31,6 +32,7 @@ cat > "$out/pair.cpp" <<'CPP'
 #include <vector>
 
 #include "chrono/collision/ChCollisionShapeCylinder.h"
+#include "chrono/collision/ChCollisionShapeBox.h"
 #include "chrono/collision/ChCollisionShapeCapsule.h"
 #include "chrono/core/ChRotation.h"
 #include "chrono/fea/ChContactSurfaceMesh.h"
@@ -82,8 +84,11 @@ struct ContactReport : ChContactContainer::ReportContactCallback {
 int main(int argc, char** argv) {
     if (argc != 3)
         return 1;
-    const bool capsule = std::string(argv[2]) == "--capsule";
-    const bool two = std::string(argv[2]) == "--two";
+    const std::string mode = argv[2];
+    const bool tilted = mode == "--box-tilted";
+    const bool box = tilted || mode == "--box";
+    const bool capsule = mode == "--capsule";
+    const bool two = mode == "--two";
     constexpr double margin = 1. / 128.;
     constexpr double sweep = 1. / 32.;
     std::ofstream csv(argv[1]);
@@ -156,7 +161,18 @@ int main(int argc, char** argv) {
         auto body = std::make_shared<ChBody>();
         body->SetMass(1.);
         body->SetInertiaXX(ChVector3d(inertia, inertia, inertia));
-        if (capsule) {
+        if (box) {
+            if (tilted) {
+                // The core corner lies 5/3 of a core half-edge below the COM.
+                // With its rounded margin the support height is exactly 13/64.
+                body->SetPos({9./128., 0., 13./64.});
+                body->SetRot(ChQuaternion<>(2., 1., 1., 0.).GetNormalized());
+            } else {
+                body->SetPos({0., 0., 0.125});
+            }
+            body->AddCollisionShape(std::make_shared<ChCollisionShapeBox>(contact, ChVector3d(0.25)));
+            body->GetCollisionModel()->SetSafeMargin(margin);
+        } else if (capsule) {
             body->SetPos({-1./64., 0., 0.25});
             body->AddCollisionShape(std::make_shared<ChCollisionShapeCapsule>(contact, 0.125, 0.25));
         } else {
