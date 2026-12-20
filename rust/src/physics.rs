@@ -1298,11 +1298,7 @@ impl System {
                     }
                     crate::joints::Solver::PJacobi if coupled => {
                         Some(SolveStats::Jacobi(JacobiSolveStats {
-                            iterations: if self.jacobi_settings.tolerance > 0. {
-                                1
-                            } else {
-                                self.jacobi_settings.max_iterations
-                            },
+                            iterations: self.jacobi_settings.empty_iterations(),
                             max_violation: 0.,
                             max_delta: 0.,
                         }))

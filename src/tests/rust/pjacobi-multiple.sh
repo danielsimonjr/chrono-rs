@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: bash pjacobi-multiple.sh BUILD OUT [--custom|--early]
+# Usage: bash pjacobi-multiple.sh BUILD OUT [--custom|--early|--mixed|--mixed-wall]
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --custom && $3 != --early ]]; then
-    echo "Usage: $0 BUILD OUT [--custom|--early]" >&2
+if (( $# > 3 )) || [[ -n ${3:-} && $3 != --custom && $3 != --early && $3 != --mixed && $3 != --mixed-wall ]]; then
+    echo "Usage: $0 BUILD OUT [--custom|--early|--mixed|--mixed-wall]" >&2
     exit 2
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -48,14 +48,26 @@ struct Report : ChContactContainer::ReportContactCallback {
     std::array<V,3> force{VNULL,VNULL,VNULL}, torque{VNULL,VNULL,VNULL};
     V center;
     unsigned mask = 0;
+    size_t sliding = 2;  // index of sliding-only support, or 2 if neither
+    double couple = 0.;
     bool OnReportContact(const V& a, const V& b, const ChMatrix33<>& plane, double d, double,
-                         const V& reaction, const V& moment, ChContactable* first, ChContactable* second, int) override {
+                         const V& reaction, const V& moment, ChContactable* first, ChContactable* second, int offset) override {
         for (size_t i = 0; i < 2; ++i) {
             const bool forward = second == sphere && first == supports[i];
             if (!forward && !(first == sphere && second == supports[i]))
                 continue;
             if (mask & (1u << i))
                 throw std::runtime_error("duplicate support");
+            if (sliding < 2) {
+                // ChContactContainerNSC emits the three sliding rows first,
+                // followed by the other support's six resistance rows.
+                if ((mask == 0) != (i == sliding) || offset != (i == sliding ? 0 : 3))
+                    throw std::runtime_error("unexpected constraint order");
+                if (i == sliding && moment.Length() != 0.)
+                    throw std::runtime_error("couple at sliding-only support");
+                if (i != sliding)
+                    couple = moment.Length();
+            }
             mask |= 1u << i;
             const double sign = forward ? 1. : -1.;
             normal[i] = sign * plane.GetAxisX();
@@ -78,6 +90,8 @@ struct Report : ChContactContainer::ReportContactCallback {
 int main(int argc, char** argv) {
     const bool early = argc == 2 && std::string(argv[1]) == "--early";
     const bool custom = early || (argc == 2 && std::string(argv[1]) == "--custom");
+    const std::string mode = argc == 2 ? argv[1] : "";
+    const size_t sliding = mode == "--mixed" ? 0 : mode == "--mixed-wall" ? 1 : 2;
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetNumThreads(1, 1, 1);
@@ -98,19 +112,23 @@ int main(int argc, char** argv) {
     material->SetRestitution(0.);
     material->SetRollingFriction(1./64.);
     material->SetSpinningFriction(1./128.);
-    auto support = [&](V a, V b) {
+    auto plain = std::make_shared<ChContactMaterialNSC>(*material);
+    plain->SetRollingFriction(0.);
+    plain->SetSpinningFriction(0.);
+    auto support = [&](size_t index, V a, V b) {
+        auto surface = index == sliding ? plain : material;
         auto mesh = std::make_shared<ChTriangleMeshConnected>();
         mesh->GetCoordsVertices() = {VNULL, a, b};
         mesh->GetIndicesVertices() = {{0,1,2}};
         auto fixed = std::make_shared<ChBody>();
         fixed->SetFixed(true);
-        fixed->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(material,mesh,true,false,sweep));
+        fixed->AddCollisionShape(std::make_shared<ChCollisionShapeTriangleMesh>(surface,mesh,true,false,sweep));
         fixed->EnableCollision(true);
         sys.AddBody(fixed);
         return fixed;
     };
-    auto floor = support(2.*VECT_X, 2.*VECT_Y);
-    auto wall = support(2.*VECT_Z, 2.*VECT_X);
+    auto floor = support(0, 2.*VECT_X, 2.*VECT_Y);
+    auto wall = support(1, 2.*VECT_Z, 2.*VECT_X);
     auto ball = std::make_shared<ChBody>();
     ball->SetMass(mass);
     ball->SetInertiaXX({inertia,inertia,inertia});
@@ -130,6 +148,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 128; ++i) {
         auto report = std::make_shared<Report>();
         report->sphere = ball.get();
+        report->sliding = sliding;
         report->supports = {floor.get(), wall.get()};
         report->center = ball->GetPos();
         const auto v = ball->GetPosDt();
@@ -150,6 +169,9 @@ int main(int argc, char** argv) {
         const double dot = Vdot(n[0], n[1]);
         const double a = (Vdot(n[0], excess) - dot * Vdot(n[1], excess)) / (1. - dot*dot);
         const double b = Vdot(n[1], excess) - a * dot;
+        if ((sliding == 0 && std::abs(a) > 1e-10) || (sliding == 1 && std::abs(b) > 1e-10) ||
+            (sliding < 2 && i == 0 && !(report->couple > 0.)))
+            throw std::runtime_error("unexpected mixed resistance response");
         const auto angular = dt * report->torque[2] - Vcross(report->arm[0], a*n[0])
                              - Vcross(report->arm[1], b*n[1]);
         if (a < -1e-10 || b < -1e-10 || (excess - a*n[0] - b*n[1]).Length() > 1e-10 ||

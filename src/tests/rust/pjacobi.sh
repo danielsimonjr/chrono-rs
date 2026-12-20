@@ -90,6 +90,26 @@ void run(int budget, double omega, double sharp, bool warm, double tolerance,
 }
 
 int main(int argc, char**) {
+    // No constraint rows. The free velocity is still scattered, and the
+    // strict stopping test determines how many empty sweeps are reported.
+    for (double tolerance : {0., 1e-12}) {
+        ChSystemDescriptor sys;
+        ChVariablesGeneric v(1);
+        sys.BeginInsertion();
+        v.GetMass()(0,0) = 2.;
+        v.GetInvMass()(0,0) = .5;
+        v.Force()(0) = 6.;
+        sys.InsertVariables(&v);
+        sys.EndInsertion();
+        ChSolverPJacobi solver;
+        solver.SetMaxIterations(7);
+        solver.SetTolerance(tolerance);
+        solver.SetRecordViolation(true);
+        const int expected = tolerance > 0. ? 1 : 7;
+        if (solver.Solve(sys) != 0. || solver.GetIterations() != expected ||
+            solver.GetDeltalambdaHistory().at(expected - 1) != 0. || v.State()(0) != 3.)
+            throw std::runtime_error("Unexpected empty PJacobi solve");
+    }
     std::cout << std::setprecision(17);
     if (argc == 2) {
         for (double sign : {-1., 1.}) {

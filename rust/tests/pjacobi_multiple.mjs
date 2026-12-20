@@ -10,8 +10,9 @@ const defaults = { maxIterations: 50, omega: 0.2, sharpness: 1, tolerance: 0 };
 const custom = { maxIterations: 12, omega: 0.4, sharpness: 0.75, tolerance: 0.001 };
 const cross = ([a, b, c], [x, y, z]) => [b * z - c * y, c * x - a * z, a * y - b * x];
 
-async function replayFixture(file, settings) {
-    const world = await createSystem(module, [0, -10, -10]);
+async function replayFixture(file, { settings, slidingOnly } = {}) {
+    const gravity = [0, -10, -10];
+    const world = await createSystem(module, gravity);
     const { maxIterations, tolerance } = settings ?? defaults;
     world.setJointSolver("pjacobi");
     world.setMeshContactMode("scalar");
@@ -27,7 +28,11 @@ async function replayFixture(file, settings) {
     world.setVelocity(ball, [0.5, 0, 0]);
     world.setAngularVelocity(ball, [0, 1, -1]);
     const ids = [floor, wall, ball];
-    for (const id of ids) world.setContactResistance(id, { rolling: 1 / 64, spinning: 1 / 128 });
+    for (const [name, id] of Object.entries({ floor, wall, ball })) {
+        if (name !== slidingOnly) world.setContactResistance(id, { rolling: 1 / 64, spinning: 1 / 128 });
+    }
+    // Chrono places a sliding-only contact's three rows before a six-row contact.
+    const order = slidingOnly === "floor" ? [floor, wall] : [wall, floor];
 
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const lines = csv.trim().split("\n").slice(1);
@@ -45,10 +50,10 @@ async function replayFixture(file, settings) {
             assert.equal(replay.jacobiSolveStats(), null);
             assert.deepEqual(replay.checkpoint(), saved);
         }
-        const center = world.state(ball).position;
+        const before = world.state(ball);
         const hits = world.contacts();
-        assert.equal(hits.length, 2);
         assert.equal(hits.length, row[1]);
+        assert.deepEqual(hits.map(({ a, b }) => [a, b]), order.map(id => [id, ball]));
         world.step(dt);
         const stats = world.jacobiSolveStats();
         assert.equal(stats.iterations, row[2]);
@@ -68,12 +73,16 @@ async function replayFixture(file, settings) {
         // Resolve the direct couple at each support before summing the
         // moments about the sphere center used to assemble the solver rows.
         const moment = [0, 0, 0];
-        for (const { a, b, pointA, pointB } of hits) {
-            assert.ok((a === floor || a === wall) && b === ball);
+        for (const { a, pointA, pointB } of hits) {
             const { force, torque } = loads[a];
             const armTorque = cross(pointA, force);
-            const opposite = cross(pointB.map((x, i) => x - center[i]), force);
-            for (let i = 0; i < 3; i++) moment[i] -= opposite[i] + torque[i] - armTorque[i];
+            const couple = torque.map((x, i) => x - armTorque[i]);
+            if (slidingOnly) {
+                if (a === order[0]) assert.ok(Math.hypot(...couple) < 1e-10);
+                else assert.ok(Math.hypot(...couple) > 0);
+            }
+            const opposite = cross(pointB.map((x, i) => x - before.position[i]), force);
+            for (let i = 0; i < 3; i++) moment[i] -= opposite[i] + couple[i];
         }
         for (let i = 0; i < 3; i++) {
             assert.ok(Math.abs(loads[floor].force[i] + loads[wall].force[i] + loads[ball].force[i]) < 1e-10);
@@ -81,6 +90,21 @@ async function replayFixture(file, settings) {
         }
 
         const { position, orientation, velocity, angularVelocity } = world.state(ball);
+        if (slidingOnly) {
+            // Angular projection can still change the reported impulse along
+            // the second normal after the linear increment has been applied.
+            const { normal, pointB } = hits[1];
+            const { force, torque } = loads[ball];
+            const excess = force.map((f, i) => f * dt - 2 * (velocity[i] - before.velocity[i] - dt * gravity[i]));
+            const along = excess.reduce((sum, x, i) => sum + x * normal[i], 0);
+            const correction = cross(pointB.map((x, i) => x - before.position[i]), excess);
+            assert.ok(along > 0);
+            for (let i = 0; i < 3; i++) {
+                assert.ok(Math.abs(excess[i] - along * normal[i]) < 1e-10);
+                const angular = 0.05 * (angularVelocity[i] - before.angularVelocity[i]);
+                assert.ok(Math.abs(angular - dt * torque[i] + correction[i]) < 1e-10);
+            }
+        }
         const actual = [stats.maxViolation, stats.maxDelta, ...position, ...orientation, ...velocity,
             ...angularVelocity, ...loads.flatMap(({ force, torque }) => [...force, ...torque])];
         assert.equal(actual.length, row.length - 3);
@@ -90,5 +114,7 @@ async function replayFixture(file, settings) {
 }
 
 await replayFixture("./pjacobi-multiple.csv");
-await replayFixture("./pjacobi-custom.csv", custom);
-await replayFixture("./pjacobi-early.csv", { ...custom, tolerance: 0.9 });
+await replayFixture("./pjacobi-custom.csv", { settings: custom });
+await replayFixture("./pjacobi-early.csv", { settings: { ...custom, tolerance: 0.9 } });
+await replayFixture("./pjacobi-mixed.csv", { slidingOnly: "floor" });
+await replayFixture("./pjacobi-mixed-wall.csv", { slidingOnly: "wall" });

@@ -274,3 +274,19 @@ fn overflow_after_successful_sweeps_is_atomic() {
         SolveError::NumericalOverflow,
     );
 }
+
+#[test]
+fn empty_sweeps_follow_chrono_strict_tolerance() {
+    for (tolerance, iterations) in [(0., 7), (1e-12, 1)] {
+        let solver = PJacobi {
+            max_iterations: 7,
+            tolerance,
+            ..PJacobi::default()
+        };
+        let free = solver.solve(&[0.5], &[3.], &mut []).unwrap();
+        assert_eq!(free.velocity, [3.]);
+        assert_eq!(free.iterations, iterations);
+        assert_eq!((free.max_violation, free.max_delta), (0., 0.));
+        assert_eq!(free.converged, tolerance > 0.);
+    }
+}

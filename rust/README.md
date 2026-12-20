@@ -224,7 +224,9 @@ The result includes velocities, multipliers, `iterations`, `maxDelta`
 `converged`. Rust writes multipliers into the rows on success. Chrono
 measures violation before each sweep and stops after that sweep if
 the value is strictly below tolerance. Zero tolerance runs the full
-budget and leaves `converged` false. This standalone API leaves the
+budget and leaves `converged` false. This also applies to an empty row
+list, which returns the free velocity unchanged. With positive tolerance
+an empty solve converges after one sweep. This standalone API leaves the
 world's joint and friction solvers unchanged.
 
 #### Projected Jacobi with sliding friction
