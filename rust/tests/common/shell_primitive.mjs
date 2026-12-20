@@ -1,4 +1,4 @@
-// Replay the box and cylinder fixtures from shell-rigid-mesh.sh.
+// Replay rigid body fixtures on single triangles and two-face panels.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShellRigidGroup } from "../../web/chrono.mjs";
@@ -19,6 +19,14 @@ function panel(shell, x) {
     const vertices = [[x - 1, -1, 0], [x + 1, -1, 0], [x, 1, 0]];
     shell.addTriangle(vertices.map(p => shell.addNode(p)),
         { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
+}
+
+export function pairedPanel(shell) {
+    shell.setBendingModel("chrono");
+    for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) shell.addNode([x, y, 0]);
+    for (const ids of [[0, 1, 2], [0, 2, 3]]) {
+        shell.addTriangle(ids, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
+    }
 }
 
 function addBody(create, world, x, margin, y = 0, speed = velocity) {

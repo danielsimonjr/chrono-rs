@@ -402,8 +402,32 @@ unloaded. Steps 153–255 have no contact.
 Bullet processes the rigid box first in this fixture. Tests check the
 pre-step box contact point, forces and post-step motion with absolute
 component tolerances of 1e-10. Separate tests exercise sharp corners,
-face IDs and collision masks. Flat support and transitions between
-corners still need C++ trajectory comparisons.
+face IDs and collision masks.
+
+### Flat and tilted boxes across a bending shell seam
+
+Run `bash src/tests/rust/shell-cylinder-pair.sh BUILD OUT --box` with
+the FEA-enabled C++ sources at `fb2240c`. Compare `OUT/cpp.csv` with
+`rust/tests/shell-box-flat-seam.csv`. Repeat with `--box-tilted` for
+`rust/tests/shell-box-tilted-seam.csv`. Both use the two-face panel's
+52-column layout and a 1 kg cube with 0.25 m sides and a 1/128 m margin.
+The initial velocity is (0.25, 0, −0.125) m/s. Each trace spans 256 steps
+of 1/1024 s.
+
+- The flat cube starts at (0, 0, 1/8) m. The contact on face 012 moves
+  from near the positive X, negative Y corner at step 17 to near the
+  negative X, negative Y corner at step 21 in box coordinates. Both
+  faces carry load through step 108 and remain in contact through
+  step 116, giving 234 contacts.
+- The tilted cube starts at (9/128, 0, 13/64) m with normalized
+  quaternion (2, 1, 1, 0) in wxyz order. Face 012 unloads at step 95
+  and separates at 103. Face 023 unloads at 100 and separates at 108,
+  giving 211 contacts.
+
+Compare each box witness and force before integration, then the four
+nodes and rigid motion after integration. Sum the moments about the
+pre-step box center to check angular impulse. These tests cover rounded
+corners with smooth Hooke contact.
 
 ### Tilted cylinder on a deformable shell
 

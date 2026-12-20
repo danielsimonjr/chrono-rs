@@ -1,6 +1,6 @@
 // Motion and contact impulses of cylinders and a capsule on a swept BST shell.
 import assert from "node:assert/strict";
-import { filteredGroup, near, replay, rollback, sweep } from "./common/shell_primitive.mjs";
+import { filteredGroup, near, pairedPanel, replay, rollback, sweep } from "./common/shell_primitive.mjs";
 
 function cylinderAt(orientation, coreSupport = 1, spin = 0) {
     return {
@@ -68,14 +68,6 @@ for (const [name, angle, spin, total] of [
             }
         },
     });
-}
-
-function pairedPanel(shell) {
-    shell.setBendingModel("chrono");
-    for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) shell.addNode([x, y, 0]);
-    for (const ids of [[0, 1, 2], [0, 2, 3]]) {
-        shell.addTriangle(ids, { young: 1000, poisson: 0, density: 60, thickness: 0.1 });
-    }
 }
 
 // The two faces unload on consecutive steps. Keep their force arms separate.
