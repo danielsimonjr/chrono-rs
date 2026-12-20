@@ -47,16 +47,46 @@ function momentum(nodes) {
     return p;
 }
 
-async function replay(file, filtered) {
-    const csv = await readFile(new URL(file, import.meta.url), "utf8");
-    const rows = csv.trim().split("\n");
-    assert.equal(rows.length, 256);
+async function fixture(name, count) {
+    const csv = await readFile(new URL(`shell-${name}.csv`, import.meta.url), "utf8");
+    const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, count);
+    return rows;
+}
+
+// The C++ callback always reports the world force on the higher panel ID.
+// Restore that convention before comparing a reversed insertion order.
+function checkCallback(hit, order, step, row, scalar) {
+    const [a, b] = hit.meshes.map(slot => order[slot]);
+    const reverse = a > b;
+    const points = reverse ? [...hit.pointB, ...hit.pointA] : [...hit.pointA, ...hit.pointB];
+    const vectors = [...hit.force, ...hit.normal].map(x => reverse ? -x : x);
+    assert.equal(row.length, 17);
+    assert.deepEqual([step, Math.min(a, b), Math.max(a, b)], row.slice(0, 3));
+    assert.ok(hit.depth < 0 && Math.abs(hit.depth - row[15]) <= (scalar ? 1e-12 : 5e-8));
+    assert.equal(hit.effectiveRadius, row[16]);
+    // Both tips remain in geometric contact after their normal force clips to zero.
+    assert.equal(hit.force.some(v => v !== 0), step <= (row[2] === 1 ? 56 : 48));
+    assert.ok(Math.abs(Math.hypot(...hit.normal) - 1) < 1e-12);
+    [...points, ...vectors].forEach((value, i) => {
+        const tolerance = scalar ? 1e-12 : i < 6 ? 5e-8 : i < 9 ? 2e-6 : 1e-7;
+        assert.ok(Math.abs(value - row[i + 3]) <= tolerance,
+            `step ${step}, callback field ${i + 3}, ${value} vs ${row[i + 3]}`);
+    });
+}
+
+async function replay(filtered, scalar) {
     // The moving tip's lower friction coefficient caps its slip force at
     // 0.125 times the 6.25 N normal force. The stationary tip receives 4 N unless masked.
     const left = filtered ? 0 : 4;
     const forces = [[0.78125, 0, -6.25 - left], [0, 0, left], [-0.78125, 0, 6.25]];
     for (const order of [[0, 1, 2], [2, 1, 0]]) {
+        const name = (filtered ? "filtered" : "group") + (order[0] === 0 ? "" : "-reverse");
+        const rows = await fixture(name, 256);
+        const callbacks = filtered ? [] : await fixture(name + "-forces", 126);
+        let cursor = 0, total = 0;
         const { group, options } = await scene(order);
+        if (scalar) for (const shell of group.shells) shell.setScalarContacts(true);
         if (filtered) {
             order.forEach((panel, i) => group.shells[i].setCollisionFilter(
                 panel + 1, panel === 1 ? 0xfffd : 0xffff));
@@ -64,8 +94,7 @@ async function replay(file, filtered) {
         const initial = group.shells.map(m => momentum(state(m).nodes));
         const flags = [false, false, false];
         const snapshot = () => group.shells.map(m => state(m));
-        for (const [step, line] of rows.entries()) {
-            const row = line.split(",").map(Number);
+        for (const [step, row] of rows.entries()) {
             assert.equal(row.length, 56);
             assert.equal(row[0], step);
             const before = snapshot();
@@ -91,6 +120,13 @@ async function replay(file, filtered) {
                 });
             }
             assert.equal(hits.length, row[1]);
+            total += hits.length;
+            if (!filtered) {
+                // Slots are ascending. Reversing insertion puts panel 2 before panel 1.
+                for (const hit of order[0] === 0 ? hits : [...hits].reverse()) {
+                    checkCallback(hit, order, step, callbacks[cursor++], scalar);
+                }
+            }
             assert.equal(group.step(dt, options, flags), hits.length);
             const change = [0, 0, 0];
             for (const [i, mesh] of group.shells.entries()) {
@@ -107,7 +143,8 @@ async function replay(file, filtered) {
                 });
                 let column = 2 + 18 * panel;
                 for (const { position, velocity } of nodes) {
-                    for (const [v, tolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
+                    for (const [v, geometricTolerance] of [[position, 3e-9], [velocity, 1.5e-8]]) {
+                        const tolerance = scalar ? 1e-13 : geometricTolerance;
                         for (const value of v) {
                             assert.ok(Math.abs(value - row[column]) <= tolerance,
                                 `step ${step}, field ${column}, ${value} vs ${row[column]}`);
@@ -118,10 +155,14 @@ async function replay(file, filtered) {
             }
             assert.ok(Math.hypot(...change) < 1e-12);
         }
+        assert.equal(cursor, callbacks.length);
+        assert.equal(total, filtered ? 61 : 126);
     }
 }
-await replay("./shell-group.csv", false);
-await replay("./shell-filtered.csv", true);
+for (const scalar of [false, true]) {
+    await replay(false, scalar);
+    await replay(true, scalar);
+}
 
 {
     // A lift below one float32 ulp disappears only when both shells opt in.
@@ -261,31 +302,4 @@ await assert.rejects(createShellGroup(module, 1, [[0, Infinity, 0]]), RangeError
     const before = snapshot();
     assert.throws(() => group.step(dt, options, [true, true, true]), RangeError);
     assert.deepEqual(snapshot(), before);
-}
-
-{
-    const csv = await readFile(new URL("shell-group-forces.csv", import.meta.url), "utf8");
-    const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 126);
-    const { group, options } = await scene();
-    const flags = [false, false, false];
-    let cursor = 0;
-    for (let step = 0; step < 256; step++) {
-        for (const hit of group.contacts(dt, options, flags)) {
-            const row = rows[cursor++];
-            assert.equal(row.length, 17);
-            assert.deepEqual([step, ...hit.meshes], row.slice(0, 3));
-            assert.ok(hit.depth < 0 && Math.abs(hit.depth - row[15]) <= 5e-8);
-            assert.equal(hit.effectiveRadius, row[16]);
-            assert.ok(Math.abs(Math.hypot(...hit.normal) - 1) < 1e-12);
-            const values = [...hit.pointA, ...hit.pointB, ...hit.force, ...hit.normal];
-            values.forEach((value, i) => {
-                const tolerance = i < 6 ? 5e-8 : i < 9 ? 2e-6 : 1e-7;
-                assert.ok(Math.abs(value - row[i + 3]) <= tolerance,
-                    `step ${step}, ${value} vs ${row[i + 3]}`);
-            });
-        }
-        group.step(dt, options, flags);
-    }
-    assert.equal(cursor, rows.length);
 }

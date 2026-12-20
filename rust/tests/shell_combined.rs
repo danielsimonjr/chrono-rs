@@ -101,7 +101,18 @@ fn flags_select_the_self_contact_side_in_either_order() {
 
 #[test]
 fn simultaneous_self_and_cross_mesh_contacts_match_chrono() {
+    replay(false);
+}
+
+#[test]
+fn scalar_self_and_cross_mesh_contacts_match_chrono() {
+    replay(true);
+}
+
+fn replay(scalar: bool) {
     let (mut a, mut b) = pair();
+    a.set_scalar_contacts(scalar);
+    b.set_scalar_contacts(scalar);
     let rows = include_str!("shell-combined.csv");
     assert_eq!(rows.lines().count(), 256);
     let s = settings();
@@ -127,7 +138,8 @@ fn simultaneous_self_and_cross_mesh_contacts_match_chrono() {
             assert_eq!(mesh.time(), (step + 1) as f64 * DT);
             for id in 0..mesh.node_count() {
                 let node = mesh.node(id).unwrap();
-                for (v, tol) in [(node.position, 3e-9), (node.velocity, 1.5e-8)] {
+                for (v, geometric) in [(node.position, 3e-9), (node.velocity, 1.5e-8)] {
+                    let tol = if scalar { 1e-13 } else { geometric };
                     for value in [v.x, v.y, v.z] {
                         let expected = fields.next().unwrap().parse::<f64>().unwrap();
                         assert!(

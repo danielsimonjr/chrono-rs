@@ -4,10 +4,15 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
-if (( $# > 3 )) || [[ -n ${3:-} && $3 != --slide && $3 != --fold && $3 != --multi && $3 != --pair && $3 != --materials && $3 != --combined && $3 != --group && $3 != --filtered ]]; then
-    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair|--materials|--combined|--group|--filtered]" >&2
+usage() {
+    echo "Usage: $0 BUILD OUT [--slide|--fold|--multi|--pair|--materials|--combined|--group|--filtered|--group-reverse|--filtered-reverse]" >&2
     exit 2
-fi
+}
+(( $# <= 3 )) || usage
+case ${3:-} in
+    ""|--slide|--fold|--multi|--pair|--materials|--combined|--group|--filtered|--group-reverse|--filtered-reverse) ;;
+    *) usage ;;
+esac
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -34,7 +39,7 @@ cat > "$out/self.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::fea;
 
-// --group also records one row for each contact in forces.csv. The SMC
+// Each unfiltered group records one row for each contact in forces.csv. The SMC
 // reaction in the contact frame acts on B. Emit the world force on the
 // higher numbered mesh. Swap witnesses and flip the A-to-B normal when
 // reversing a pair. Distance is signed and negative on penetration.
@@ -84,14 +89,16 @@ struct Report : ChContactContainer::ReportContactCallback {
 int main(int argc, char** argv) {
     if (argc != 4)
         return 1;
-    const bool filtered = std::string(argv[2]) == "--filtered";
-    const bool group = filtered || std::string(argv[2]) == "--group";
-    const bool combined = group || std::string(argv[2]) == "--combined";
-    const bool materials = std::string(argv[2]) == "--materials";
-    const bool pair = materials || std::string(argv[2]) == "--pair";
-    const bool multi = pair || std::string(argv[2]) == "--multi";
-    const bool slide = combined || multi || std::string(argv[2]) == "--slide";
-    const bool fold = std::string(argv[2]) == "--fold";
+    const std::string mode = argv[2];
+    const bool reverse = mode == "--group-reverse" || mode == "--filtered-reverse";
+    const bool filtered = mode == "--filtered" || mode == "--filtered-reverse";
+    const bool group = filtered || reverse || mode == "--group";
+    const bool combined = group || mode == "--combined";
+    const bool materials = mode == "--materials";
+    const bool pair = materials || mode == "--pair";
+    const bool multi = pair || mode == "--multi";
+    const bool slide = combined || multi || mode == "--slide";
+    const bool fold = mode == "--fold";
     std::ofstream csv(argv[1]);
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv << std::setprecision(17);
@@ -194,7 +201,8 @@ int main(int argc, char** argv) {
             }
         }
         mesh->AddContactSurface(skin);
-        sys.Add(mesh);
+        if (!reverse)
+            sys.Add(mesh);
         if (skin->GetTrianglesXYZ().size() != faces)
             throw std::runtime_error("Unexpected number of contact triangles");
         for (size_t i = 0; i < faces; ++i)
@@ -206,6 +214,12 @@ int main(int argc, char** argv) {
         attach(base, 0, 1, d);
         attach(stationary, 1, 1, d);
         attach(top, 2, 1, d);
+        if (reverse) {
+            // Change only system insertion, preserving canonical node and mesh IDs.
+            sys.Add(top);
+            sys.Add(stationary);
+            sys.Add(base);
+        }
     } else if (combined) {
         attach(base, 0, 2, d);
         attach(top, 2, 1, d);
@@ -249,7 +263,9 @@ int main(int argc, char** argv) {
             const double folded[] = {4., 4. + wall, 4. + 2.*wall, 2.*wall + tip, wall + tip, tip};
             const double upper = combined ? 3. / 16. : (multi ? 0.25 : std::sqrt(3.) / 4.);
             for (int i = 0; i < mass.size(); ++i) {
-                double expected = fold ? folded[i / 3] : (i < 9 ? 4. : upper);
+                // Unlike the CSV, the mass vector is in system insertion order.
+                const bool base_dof = reverse ? i >= 18 : i < 9;
+                double expected = fold ? folded[i / 3] : (base_dof ? 4. : upper);
                 if (!(std::abs(mass(i) - expected) < 1e-12))
                     throw std::runtime_error("Unexpected shell mass");
             }

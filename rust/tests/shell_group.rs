@@ -8,6 +8,16 @@ use chrono_rs::{
 
 const DT: f64 = 1. / 1024.;
 const D: f64 = 1. / 32.;
+const FORWARD: [usize; 3] = [0, 1, 2];
+const REVERSE: [usize; 3] = [2, 1, 0];
+const GROUP: [&str; 2] = [
+    include_str!("shell-group.csv"),
+    include_str!("shell-group-reverse.csv"),
+];
+const FILTERED: [&str; 2] = [
+    include_str!("shell-filtered.csv"),
+    include_str!("shell-filtered-reverse.csv"),
+];
 const PANELS: [[Vec3; 3]; 3] = [
     [Vec3::new(-1., -1., 0.), Vec3::new(1., -1., 0.), Vec3::Y],
     [
@@ -61,6 +71,14 @@ fn mesh(panel: usize) -> Mesh {
     m
 }
 
+fn group(order: [usize; 3], scalar: bool) -> [Mesh; 3] {
+    order.map(|panel| {
+        let mut m = mesh(panel);
+        m.set_scalar_contacts(scalar);
+        m
+    })
+}
+
 fn momentum(mesh: &Mesh) -> Vec3 {
     (0..mesh.node_count()).fold(Vec3::ZERO, |p, i| {
         let n = mesh.node(i).unwrap();
@@ -81,15 +99,16 @@ fn same(mesh: &Mesh, old: &Mesh) {
     }
 }
 
-fn check_trajectory(csv: &str, filtered: bool) {
-    assert_eq!(csv.lines().count(), 256);
+fn check_trajectory(filtered: bool, scalar: bool) {
+    let fixtures = if filtered { FILTERED } else { GROUP };
     // Unless masked, the left tip has a purely elastic force. The right tip uses the
     // mixed normal coefficients and its lower friction caps the slip.
     let left = if filtered { Vec3::ZERO } else { Vec3::Z * 4. };
     let right = Vec3::new(-0.78125, 0., 6.25);
     let forces = [-left - right, left, right];
-    for order in [[0, 1, 2], [2, 1, 0]] {
-        let mut meshes = order.map(mesh);
+    for (order, csv) in [FORWARD, REVERSE].into_iter().zip(fixtures) {
+        assert_eq!(csv.lines().count(), 256);
+        let mut meshes = group(order, scalar);
         if filtered {
             for (m, panel) in meshes.iter_mut().zip(order) {
                 let mask = if panel == 1 { 0xfffd } else { u16::MAX };
@@ -148,12 +167,13 @@ fn check_trajectory(csv: &str, filtered: bool) {
                 let mut column = 2 + panel * 18;
                 for id in 0..3 {
                     let n = m.node(id).unwrap();
-                    for (v, tol) in [(n.position, 3e-9), (n.velocity, 1.5e-8)] {
+                    for (v, geometric) in [(n.position, 3e-9), (n.velocity, 1.5e-8)] {
+                        let tol = if scalar { 1e-11 } else { geometric };
                         for value in [v.x, v.y, v.z] {
                             let expected = row[column];
                             assert!(
                                 (value - expected).abs() <= tol,
-                                "step {step}, panel {panel}, node {id}, {value} vs {expected}"
+                                "order {order:?}, step {step}, panel {panel}, node {id}, {value} vs {expected}"
                             );
                             column += 1;
                         }
@@ -167,12 +187,22 @@ fn check_trajectory(csv: &str, filtered: bool) {
 
 #[test]
 fn three_meshes_match_chrono_in_both_orders() {
-    check_trajectory(include_str!("shell-group.csv"), false);
+    check_trajectory(false, false);
+}
+
+#[test]
+fn scalar_three_meshes_match_chrono_in_both_orders() {
+    check_trajectory(false, true);
 }
 
 #[test]
 fn one_sided_mask_matches_chrono_in_both_orders() {
-    check_trajectory(include_str!("shell-filtered.csv"), true);
+    check_trajectory(true, false);
+}
+
+#[test]
+fn scalar_one_sided_mask_matches_chrono_in_both_orders() {
+    check_trajectory(true, true);
 }
 
 #[test]
@@ -305,34 +335,68 @@ fn massless_node_in_last_mesh_rolls_back_the_whole_group() {
 
 #[test]
 fn group_report_matches_chrono_contact_callback() {
-    let mut meshes = [0, 1, 2].map(mesh);
-    let surfaces = [0, 1, 2].map(settings);
-    let mut rows = include_str!("shell-group-forces.csv").lines();
+    check_report(FORWARD, false);
+    check_report(REVERSE, false);
+}
+
+#[test]
+fn scalar_group_report_matches_chrono_contact_callback() {
+    check_report(FORWARD, true);
+    check_report(REVERSE, true);
+}
+
+fn check_report(order: [usize; 3], scalar: bool) {
+    let mut meshes = group(order, scalar);
+    let surfaces = order.map(settings);
+    // In scalar mode the depth and world-space witnesses round separately.
+    let gap_tolerance = if scalar { 1e-10 } else { 1e-12 };
+    let mut rows = match order {
+        FORWARD => include_str!("shell-group-forces.csv"),
+        REVERSE => include_str!("shell-group-reverse-forces.csv"),
+        _ => unreachable!(),
+    }
+    .lines();
     assert_eq!(rows.clone().count(), 126);
     for step in 0..256 {
-        let hits = Mesh::group_contacts(&meshes, DT, &surfaces, &[false; 3]).unwrap();
+        let mut hits = Mesh::group_contacts(&meshes, DT, &surfaces, &[false; 3]).unwrap();
+        assert!(hits.windows(2).all(|pair| pair[0].meshes < pair[1].meshes));
+        // The C++ callback sorts by physical panel ID and reports the force
+        // on the higher ID, even when the base was inserted last.
+        if order == REVERSE {
+            hits.reverse();
+        }
         for hit in hits {
             let mut fields = rows.next().unwrap().split(',');
-            for index in [step, hit.meshes[0], hit.meshes[1]] {
+            let [a, b] = hit.meshes.map(|slot| order[slot]);
+            for index in [step, a.min(b), a.max(b)] {
                 assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), index);
             }
-            let c = hit.contact;
-            for (v, tolerance) in [
+            let mut c = hit.contact;
+            if a > b {
+                std::mem::swap(&mut c.point_a, &mut c.point_b);
+                c.normal = -c.normal;
+                c.force = -c.force;
+            }
+            for (v, geometric) in [
                 (c.point_a, 5e-8),
                 (c.point_b, 5e-8),
                 (c.force, 2e-6),
                 (c.normal, 1e-7),
             ] {
+                let tolerance = if scalar { 1e-11 } else { geometric };
                 for actual in [v.x, v.y, v.z] {
                     let expected = fields.next().unwrap().parse::<f64>().unwrap();
                     assert!(
                         (actual - expected).abs() <= tolerance,
-                        "step {step}, {actual} vs {expected}"
+                        "order {order:?}, step {step}, {actual} vs {expected}"
                     );
                 }
             }
             let depth = fields.next().unwrap().parse::<f64>().unwrap();
-            assert!(c.depth < 0. && (c.depth - depth).abs() <= 5e-8);
+            let depth_tolerance = if scalar { 1e-11 } else { 5e-8 };
+            assert!(c.depth < 0. && (c.depth - depth).abs() <= depth_tolerance);
+            let gap = (c.point_b - c.point_a).dot(c.normal);
+            assert!((gap - c.depth).abs() <= gap_tolerance);
             assert_eq!(
                 c.effective_radius,
                 fields.next().unwrap().parse::<f64>().unwrap()
