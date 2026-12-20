@@ -8,7 +8,7 @@ mod edge;
 mod projection;
 pub use projection::{
     ContactSettings, EdgeContact, EdgePair, FaceContact, MixedContacts, NodeFace, NodePlane,
-    NodeTriangle, PlaneContact, Projection,
+    NodeTriangle, PlaneContact, Projection, SweptEdgeContact,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

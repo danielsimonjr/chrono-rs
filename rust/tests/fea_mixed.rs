@@ -1,9 +1,9 @@
 //! Simultaneous node/face and edge/edge projection
-//! (src/tests/rust/fea-mixed.sh, including --materials and --rebound).
+//! (src/tests/rust/fea-mixed.sh, including --materials, --rebound and --radii).
 use chrono_rs::{
     fea::{
         ContactSettings, EdgeContact, EdgePair, Error, ExplicitMethod, FaceContact, Mesh, NodeFace,
-        Projection,
+        Projection, SweptEdgeContact,
     },
     math::Vec3,
     solver::ChronoPsor,
@@ -124,19 +124,31 @@ enum Replay {
     Shared,
     Materials,
     Rebound,
+    Radii,
 }
 
 impl Replay {
+    fn bounces(&self) -> bool {
+        matches!(self, Self::Rebound | Self::Radii)
+    }
+
     fn step(&self, mesh: &mut Mesh, faces: &[FaceContact], edges: &[EdgePair]) -> Vec<Vec3> {
-        if matches!(self, Self::Rebound) {
-            let impacts: Vec<_> = edges
-                .iter()
-                .map(|&pair| EdgeContact {
-                    pair,
-                    restitution: 0.5,
-                    bounce_threshold: 1. / 256.,
+        let impacts = edges.iter().map(|&pair| EdgeContact {
+            pair,
+            restitution: 0.5,
+            bounce_threshold: 1. / 256.,
+        });
+        if matches!(self, Self::Radii) {
+            let swept: Vec<_> = impacts
+                .map(|impact| SweptEdgeContact {
+                    radii: [1. / 32., 3. / 32.],
+                    ..impact.into()
                 })
                 .collect();
+            mesh.step_projected_swept_mixed(DT, METHOD, &[], faces, &swept, settings())
+                .unwrap()
+        } else if matches!(self, Self::Rebound) {
+            let impacts: Vec<_> = impacts.collect();
             mesh.step_projected_mixed_impacts(DT, METHOD, &[], faces, &impacts, settings())
                 .unwrap()
         } else {
@@ -159,6 +171,11 @@ fn distinct_face_and_edge_materials_match_chrono() {
 #[test]
 fn mixed_contacts_with_rebounding_edges_match_chrono() {
     replay(include_str!("fea-mixed-rebound.csv"), Replay::Rebound);
+}
+
+#[test]
+fn mixed_contacts_with_unequal_radii_match_chrono() {
+    replay(include_str!("fea-mixed-radii.csv"), Replay::Radii);
 }
 
 fn replay(csv: &str, mode: Replay) {
@@ -230,7 +247,7 @@ fn replay(csv: &str, mode: Replay) {
             same_state(&automatic, &mesh);
             loaded[0] += usize::from(tip != Vec3::ZERO);
             loaded[1] += usize::from(line != Vec3::ZERO);
-            if matches!(mode, Replay::Rebound) {
+            if mode.bounces() {
                 let impacts = if mu == 0. {
                     [1, 3, 10, 16, 22, 29]
                 } else {
@@ -269,7 +286,7 @@ fn replay(csv: &str, mode: Replay) {
             }
             assert!(total.norm() < 1e-13);
         }
-        if matches!(mode, Replay::Rebound) {
+        if mode.bounces() {
             assert_eq!(masks, [34, 24, 0, 6]);
             assert_eq!(loaded, [28, 6]);
         } else if !separate {
@@ -647,6 +664,15 @@ fn invalid_pair_or_post_projection_collapse_rolls_back_every_node() {
             &[invalid_impact],
             settings()
         ),
+        Err(Error::InvalidProjection)
+    );
+    same_state(&mesh, &before);
+    let invalid_sweep = SweptEdgeContact {
+        radii: [0., 0.],
+        ..EdgeContact::from(edge(0.)).into()
+    };
+    assert_eq!(
+        mesh.step_projected_swept_mixed(DT, METHOD, &[], &[face(0.)], &[invalid_sweep], settings()),
         Err(Error::InvalidProjection)
     );
     same_state(&mesh, &before);

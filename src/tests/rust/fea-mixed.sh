@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Usage: bash fea-mixed.sh BUILD OUT [--materials|--rebound] (FEA-enabled shared Chrono_core)
+# Usage: bash fea-mixed.sh BUILD OUT [--materials|--rebound|--radii] (FEA-enabled shared Chrono_core)
 # OUT/cpp.csv, no header: mu, step, time, seven position/velocity
 # pairs in free node order, mask (node-face=1, edge-edge=2), world
 # force on node 0 from face 123, world force on edge 04 from edge 56.
 # --materials uses edge friction .5 - mu and increases the total edge radius by 1/1024.
 # --rebound gives only the edge contact restitution .5 at minimum bounce speed 1/256.
+# --radii also offsets the edge witnesses using upper radius 1/32 and lower radius 3/32.
 set -euo pipefail
-if (( $# > 3 )) || [[ $# == 3 && $3 != --materials && $3 != --rebound ]]; then
-    echo "Expected BUILD OUT [--materials|--rebound]" >&2
+if (( $# > 3 )) || [[ $# == 3 && $3 != --materials && $3 != --rebound && $3 != --radii ]]; then
+    echo "Expected BUILD OUT [--materials|--rebound|--radii]" >&2
     exit 2
 fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -101,11 +102,12 @@ struct Edges : ChSystem::CustomCollisionCallback {
     std::array<double, 7> weights;
     bool active = false;
 
-    const double radius;
+    const double upper_radius, lower_radius;
 
-    Edges(ChMesh* mesh, const Nodes& nodes, double mu, double radius, bool rebound)
+    Edges(ChMesh* mesh, const Nodes& nodes, double mu, double radius, bool rebound, bool unequal)
         : material(std::make_shared<ChContactMaterialNSC>()), skin(material, mesh),
-          upper(nodes[0], nodes[4], &skin), lower(nodes[5], nodes[6], &skin), radius(radius) {
+          upper(nodes[0], nodes[4], &skin), lower(nodes[5], nodes[6], &skin),
+          upper_radius(unequal ? 1./32. : radius), lower_radius(unequal ? 3./32. : radius) {
         material->SetFriction(mu);
         material->SetRestitution(rebound ? .5f : 0.f);
         bottom.SetContactable(&lower);
@@ -121,16 +123,17 @@ struct Edges : ChSystem::CustomCollisionCallback {
             throw std::runtime_error("Expected two interior segment witnesses");
         weights = {1. - u, 0., 0., 0., u, -(1. - v), -v};
         const double distance = (p - q).Length();
-        active = distance <= 2. * radius;
+        const double radius = upper_radius + lower_radius;
+        active = distance <= radius;
         if (!active)
             return;
         ChCollisionInfo info;
         info.modelA = &bottom;
         info.modelB = &top;
-        info.distance = distance - 2. * radius;
+        info.distance = distance - radius;
         info.vN = (p - q).GetNormalized();
-        info.vpA = q + radius * info.vN;
-        info.vpB = p - radius * info.vN;
+        info.vpA = q + lower_radius * info.vN;
+        info.vpB = p - upper_radius * info.vN;
         sys->GetContactContainer()->AddContact(info, material, material);
     }
 };
@@ -171,7 +174,7 @@ struct Report : ChContactContainer::ReportContactCallback {
     }
 };
 
-void run(double mu, bool materials, bool rebound) {
+void run(double mu, bool materials, bool rebound, bool unequal) {
     ChSystemNSC sys;
     if (rebound)
         sys.SetMinBounceSpeed(1./256.);
@@ -220,7 +223,7 @@ void run(double mu, bool materials, bool rebound) {
     auto face = std::make_shared<NodeFace>(mesh.get(), nodes, mu);
     const double edge_mu = materials ? .5 - mu : mu;
     const double edge_radius = 1./16. + (materials ? 1./2048. : 0.);
-    auto edges = std::make_shared<Edges>(mesh.get(), nodes, edge_mu, edge_radius, rebound);
+    auto edges = std::make_shared<Edges>(mesh.get(), nodes, edge_mu, edge_radius, rebound, unequal);
     sys.RegisterCustomCollisionCallback(face);
     sys.RegisterCustomCollisionCallback(edges);
 
@@ -267,7 +270,7 @@ int main(int argc, char** argv) {
     const std::string mode = argc == 2 ? argv[1] : "";
     std::cout << std::setprecision(17);
     for (double mu : {0., .5})
-        run(mu, mode == "--materials", mode == "--rebound");
+        run(mu, mode == "--materials", mode == "--rebound" || mode == "--radii", mode == "--radii");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

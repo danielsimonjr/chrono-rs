@@ -2096,9 +2096,26 @@ use `fea::EdgeContact` with `Mesh::step_projected_edge_impacts` or
 `EdgeContact::from` for the defaults.
 
 Restitution ranges from 0 to 1. The outgoing relative normal speed must
-exceed the threshold (default 0.1 m/s). The solver divides the combined
-radius equally between segments to locate the two surface points. It
-projects these points onto the predicted lines to measure relative speed.
+exceed the threshold (default 0.1 m/s). A single `radius` splits the total
+equally between segments. For different segment thicknesses, supply
+`radii` in the order of the two edges.
+
+```js
+const contact = {
+    first: [0, 1], second: [2, 3], radii: [1 / 32, 3 / 32],
+    friction: 0.5, restitution: 0.5, bounceThreshold: 1 / 256,
+};
+const [upperForce] = mesh.stepProjectedEdges(1 / 128, [], [contact]);
+```
+
+Each record accepts exactly one of `radius` and `radii`. Both radii must
+be nonnegative and their sum must be positive and finite. In Rust use
+`fea::SweptEdgeContact` with `Mesh::step_projected_swept_edges` or
+`Mesh::step_projected_swept_mixed`. For automatic selection, query with
+the sum and replace the returned radius with the ordered radii before
+stepping. The sum determines contact activation. The solver uses each
+radius to locate its surface point and projects both points onto the
+predicted lines to measure relative speed.
 A collapsed predicted segment rejects an active rebound step.
 
 For parallel overlaps the first eligible point along the first edge
