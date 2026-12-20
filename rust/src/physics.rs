@@ -1022,7 +1022,7 @@ impl System {
     }
 
     /// Jacobi diagnostics for the last successful constraint solve.
-    /// Free flight and checkpoint restore clear these diagnostics.
+    /// NSC free flight reports empty sweeps. Restoring clears diagnostics.
     pub fn jacobi_solve_stats(&self) -> Option<JacobiSolveStats> {
         match self.contact_stats {
             Some(SolveStats::Jacobi(stats)) => Some(stats),
@@ -1285,16 +1285,30 @@ impl System {
                         }
                     }
                 }
-                // The empty projected gradient is exactly zero. ChSolverBB
-                // checks it after one iteration. Keep the free-flight fast
-                // path without allocating rows or round-tripping velocities.
-                let stats = (coupled
-                    && self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact)
-                    .then_some(SolveStats::Bb(ContactSolveStats {
-                        iterations: 1,
-                        relative_residual: 0.,
-                        converged: true,
-                    }));
+                // Reproduce the empty solve without round-tripping velocities.
+                // Jacobi stops on strict violation < tolerance, so a zero
+                // violation still exhausts the budget at zero tolerance.
+                let stats = match self.joint_solver {
+                    crate::joints::Solver::BarzilaiBorweinContact if coupled => {
+                        Some(SolveStats::Bb(ContactSolveStats {
+                            iterations: 1,
+                            relative_residual: 0.,
+                            converged: true,
+                        }))
+                    }
+                    crate::joints::Solver::PJacobi if coupled => {
+                        Some(SolveStats::Jacobi(JacobiSolveStats {
+                            iterations: if self.jacobi_settings.tolerance > 0. {
+                                1
+                            } else {
+                                self.jacobi_settings.max_iterations
+                            },
+                            max_violation: 0.,
+                            max_delta: 0.,
+                        }))
+                    }
+                    _ => None,
+                };
                 (Vec::new(), stats)
             };
         // ChBody::IntStateScatter updates the pose before ClampSpeed.
