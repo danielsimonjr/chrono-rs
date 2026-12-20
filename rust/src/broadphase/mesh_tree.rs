@@ -123,7 +123,7 @@ impl MeshTree {
             }
             meshes += usize::from(body.mesh.is_some());
         }
-        meshes > 0 && (bodies.len() >= 3 || meshes == 2 || bodies.iter().any(Self::rounded))
+        bodies.len() >= 2 && (bodies.len() >= 3 || meshes != 1 || bodies.iter().any(Self::rounded))
     }
 
     pub(super) fn binding_rank(&self, id: usize) -> usize {
@@ -622,7 +622,9 @@ mod tests {
         let [mesh, ..] = triangles([0.; 3]);
         let mut bodies = [mesh, primitive(false), primitive(true), primitive(false)];
         assert!(MeshTree::supports(&bodies));
-        assert!(!MeshTree::supports(&bodies[1..]));
+        assert!(MeshTree::supports(&bodies[1..]));
+        assert!(MeshTree::supports(&bodies[1..3]));
+        assert!(!MeshTree::supports(&bodies[1..2]));
         assert!(!MeshTree::supports(&bodies[..2]));
         bodies[1].mask = u16::MAX;
         bodies[3].family = 7;

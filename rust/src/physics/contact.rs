@@ -16,7 +16,8 @@ pub enum MeshContactMode {
     /// Test independent triangle children with Chrono's 0.1 m effective radius.
     PerTriangle,
     /// Refresh scalar Bullet contacts between meshes and with rigid primitives.
-    /// The coupled BB mesh tree also refreshes direct box and cylinder pairs.
+    /// Coupled BB also refreshes direct pairs of spheres, capsules, boxes
+    /// and cylinders in scenes without meshes.
     Scalar,
 }
 

@@ -4,14 +4,21 @@
 #   cmake -S . -B build -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF \
 #       -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_ENABLE_MODULE_FEA=OFF
 #   cmake --build build --target Chrono_core
-#   bash nsc-mixed.sh /path/to/chrono-build /path/to/output [/path/to/wasm-runtime]
+#   bash nsc-mixed.sh /path/to/chrono-build /path/to/output [/path/to/wasm-runtime [--scalar]]
 # Rolling and spinning sphere under gravity, with simultaneous sliding resistance.
 # The primary reference keeps Bullet witnesses. A separate callback supplies
 # exact sphere/plane witnesses to measure the effect of Bullet rounding.
+# With --scalar, comparison.csv also includes a scalar Wasm replay of
+# the unmodified Bullet rows. The original Wasm comparisons use the
+# analytical sphere-box detector. The reference file stays unchanged.
 # The sticking case must converge. The high-speed stress case diagnoses BB
 # iteration exhaustion and the best available iterates, without assuming
 # that trajectories from unconverged steps are physically accurate.
 set -euo pipefail
+if (( $# > 4 )) || [[ ${3:-} == --scalar ]] || [[ $# == 4 && ( $4 != --scalar || -z $3 ) ]]; then
+    echo "Usage: bash nsc-mixed.sh BUILD OUT [RUNTIME [--scalar]]" >&2
+    exit 2
+fi
 build=$(realpath "${1:?Provide a configured Chrono_core build directory}")
 mkdir -p "${2:?Provide a scratch output directory}"
 out=$(realpath "$2")
@@ -126,6 +133,13 @@ void simulate(bool stick,bool exact) {
         ball->EmptyAccumulator(accumulator);
         if (stick) ball->AccumulateTorque(accumulator,V(0,0,.05),false);
         if (!sys.DoStepDynamics(dt)) throw std::runtime_error("integration failed");
+        // Bullet sets the sphere safe margin to its radius during setup.
+        // The box keeps Chrono's single-precision NSC default.
+        if (i==1 && (floor->GetCollisionModel()->GetSafeMargin()!=.01f ||
+                     ball->GetCollisionModel()->GetSafeMargin()!=radius ||
+                     floor->GetCollisionModel()->GetEnvelope()!=0 ||
+                     ball->GetCollisionModel()->GetEnvelope()!=0))
+            throw std::runtime_error("Unexpected sphere-box margins or envelopes");
         auto report=std::make_shared<Report>(ball.get());
         sys.GetContactContainer()->ReportAllContacts(report);
         if (report->count>1) throw std::runtime_error("unexpected extra contact");
@@ -155,17 +169,20 @@ CPP
     "$out/mixed.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -pthread -o "$out/mixed"
 "$out/mixed" > "$out/contacts.csv"
 
-node --input-type=module - "$out/contacts.csv" "${3:-}" <<'JS' | tee "$out/comparison.csv"
+node --input-type=module - "$out/contacts.csv" "${3:-}" "${4:-}" <<'JS' | tee "$out/comparison.csv"
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const [file,dir]=process.argv.slice(2);
+const [file,dir,option]=process.argv.slice(2);
 const api=dir?await import(pathToFileURL(resolve(dir,'chrono.mjs'))):null;
 const module=api?await WebAssembly.compile(readFileSync(resolve(dir,'chrono_rs.wasm'))):null;
 const norm=a=>Math.hypot(...a),sub=(a,b)=>a.map((x,i)=>x-b[i]);
+const cross=([x,y,z],[u,v,w])=>[y*w-z*v,z*u-x*w,x*v-y*u];
 const error=(a,b)=>norm(sub(a,b));
 const fields=['position','velocity','omega','force','torque','couple'];
+const scalarLimits={gap:0,residual:1e-14,position:0,velocity:0,omega:0,
+                    force:0,torque:0,couple:1e-12};
 // First impulse stops the low-speed sphere. Thereafter contact balances
 // both the diagonal gravity vector and the constant applied spin torque.
 // The total torque here includes the moment of tangential contact force.
@@ -184,12 +201,16 @@ function checkStats(state) {
     assert.equal(state.converged,state.relativeResidual<=1e-11);
     if(!state.converged) assert.equal(state.iterations,300);
 }
-async function simulate(stick) {
+async function simulate(stick,scalar=false) {
     const world=await api.createSystem(module,stick?[.05,-.025,-10]:[0,0,-10]);
     world.setNsc({friction:.5,restitution:0,recovery:0,maxRecoverySpeed:0});
     world.setJointSolver('bb-contact');
     const floor=world.addBody({fixed:true,box:[4,4,.25],position:[0,0,-.125]});
     const ball=world.addBody({mass:2,position:[0,0,.499],radius:.5});
+    if(scalar) {
+        world.setMeshContactMode('scalar');
+        world.setMeshBoxMargin(floor,Math.fround(.01));
+    }
     world.setInertia(ball,[.2,.2,.2]);
     world.setVelocity(ball,stick?[-.002,.001,0]:[1,0,0]);
     world.setAngularVelocity(ball,stick?[.005,.01,.00001]:[0,2,.5]);
@@ -198,12 +219,14 @@ async function simulate(stick) {
     for(let step=1;step<=100;++step) {
         const hits=world.contacts();
         assert.equal(hits.length,1);
+        // Scalar contacts retain Bullet's rounded witness on the sphere.
+        // Compute the moment using its offset before integration.
+        const arm=scalar?sub(hits[0].a===ball?hits[0].pointA:hits[0].pointB,world.state(ball).position):[0,0,-.5];
         if(stick) world.applyTorque(ball,[0,0,.05]);
         world.step(.001);
         const {position,velocity,angularVelocity:omega}=world.state(ball);
         const {force,torque}=world.contactLoad(ball);
-        // Subtract the moment of the force through the bottom of the sphere.
-        const couple=sub(torque,[.5*force[1],-.5*force[0],0]);
+        const couple=sub(torque,cross(arm,force));
         const stats=world.contactSolveStats();
         assert(stats);
         const state={position,velocity,omega,force,torque,couple,gap:hits[0].depth,...stats};
@@ -218,14 +241,18 @@ assert.equal(rows.length,400);
 console.log('case,mode,step,cpp_iterations,cpp_relative_residual,cpp_converged,cpp_z,cpp_Fz,wasm_iterations,wasm_relative_residual,wasm_converged,wasm_z,wasm_Fz,delta_gap,delta_residual,delta_position,delta_velocity,delta_omega,delta_force,delta_torque,delta_couple');
 for(const name of ['stick','stress']) {
     const stick=name==='stick';
-    const run=api?await simulate(stick):null;
-    for(const mode of ['bullet','exact']) {
+    const analytical=api?await simulate(stick):null;
+    const modes=['bullet','exact'];
+    if(option==='--scalar') modes.push('scalar');
+    for(const mode of modes) {
+        const scalar=mode==='scalar';
+        const run=scalar?await simulate(stick,true):analytical;
         const stats={name,mode,cppExhausted:0,maxCppResidual:0};
         if(run) Object.assign(stats,{wasmExhausted:0,maxWasmResidual:0,iterationDifferences:0,convergenceDifferences:0,maxErrors:{}});
         let i=0;
         for(const row of rows) {
             const [scenario,witness,...rest]=row.split(',');
-            if(scenario!==name||witness!==mode) continue;
+            if(scenario!==name||witness!==(scalar?'bullet':mode)) continue;
             const values=rest.map(Number);
             assert(values.length===23 && values.every(Number.isFinite));
             const [step,count,gap,iterations,relativeResidual]=values;
@@ -240,6 +267,10 @@ for(const name of ['stick','stress']) {
             const record=[name,mode,step,iterations,relativeResidual,cpp.converged,cpp.position[2],cpp.force[2]];
             if(run) {
                 const wasm=run[step-1];
+                if(scalar) {
+                    assert.equal(wasm.iterations,cpp.iterations,name+' step '+step+' iterations');
+                    assert.equal(wasm.converged,cpp.converged,name+' step '+step+' convergence');
+                }
                 if(!wasm.converged) stats.wasmExhausted++;
                 if(cpp.iterations!==wasm.iterations) stats.iterationDifferences++;
                 if(cpp.converged!==wasm.converged) stats.convergenceDifferences++;
@@ -248,6 +279,7 @@ for(const name of ['stick','stress']) {
                 for(const key of fields) deltas[key]=error(cpp[key],wasm[key]);
                 for(const [key,diff] of Object.entries(deltas)) {
                     stats.maxErrors[key]=Math.max(stats.maxErrors[key]??0,diff);
+                    if(scalar) assert(diff<=scalarLimits[key],name+' step '+step+' '+key+' error '+diff);
                     if(stick) assert(diff<(key==='gap'||key==='couple'?1e-6:1e-8),key+' error '+diff);
                 }
                 record.push(wasm.iterations,wasm.relativeResidual,wasm.converged,wasm.position[2],wasm.force[2],...Object.values(deltas));

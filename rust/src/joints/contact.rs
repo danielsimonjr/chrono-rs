@@ -109,6 +109,20 @@ fn parent_rate(q: Quat, derivative: Quat) -> Vec3 {
 }
 
 impl Body {
+    // ChTimestepperEulerImplicitLinearized assembles the local momentum
+    // before applying inverse inertia. A world-space round trip here changes
+    // which iterate the contact solver retains near its iteration limit.
+    pub(crate) fn free_contact_spin(&self, spin: Vec3, mut torque: Vec3, dt: f64) -> Vec3 {
+        let w = local_spin(self, spin);
+        let i = self.inertia;
+        let momentum = Vec3::new(i.x * w.x, i.y * w.y, i.z * w.z);
+        if self.use_gyro_torque {
+            torque -= w.cross(momentum);
+        }
+        let t = momentum + dt * torque;
+        Vec3::new(t.x * i.x.recip(), t.y * i.y.recip(), t.z * i.z.recip())
+    }
+
     pub(crate) fn rotation_state(&self) -> Option<(Quat, Quat)> {
         let (q, d) = self.rotation_state?;
         let norm = d.norm();
@@ -604,7 +618,12 @@ mod tests {
                 solver,
                 (&[], &[]),
                 None,
-                Some((material(), &[hit()], &mut loads)),
+                Some(crate::joints::ContactStep {
+                    material: material(),
+                    hits: &[hit()],
+                    loads: &mut loads,
+                    local_spins: &[],
+                }),
                 &previous,
                 &mut trial,
                 dt,
@@ -677,7 +696,12 @@ mod tests {
             Solver::Psor,
             (&[guide], &[]),
             None,
-            Some((material(), &hits, &mut loads)),
+            Some(crate::joints::ContactStep {
+                material: material(),
+                hits: &hits,
+                loads: &mut loads,
+                local_spins: &[],
+            }),
             &previous,
             &mut trial,
             dt,
@@ -746,7 +770,12 @@ mod tests {
             Solver::Psor,
             (&[], &[]),
             None,
-            Some((material, &hits, &mut loads)),
+            Some(crate::joints::ContactStep {
+                material,
+                hits: &hits,
+                loads: &mut loads,
+                local_spins: &[],
+            }),
             &previous,
             &mut trial,
             dt,
@@ -805,7 +834,12 @@ mod tests {
             Solver::Psor,
             (&[], &[]),
             None,
-            Some((material, &[hit()], &mut loads)),
+            Some(crate::joints::ContactStep {
+                material,
+                hits: &[hit()],
+                loads: &mut loads,
+                local_spins: &[],
+            }),
             &previous,
             &mut trial,
             dt,
@@ -838,7 +872,12 @@ mod tests {
                 solver,
                 (&[], &[]),
                 None,
-                Some((material, &[hit()], &mut loads)),
+                Some(crate::joints::ContactStep {
+                    material,
+                    hits: &[hit()],
+                    loads: &mut loads,
+                    local_spins: &[],
+                }),
                 &previous,
                 &mut trial,
                 dt,

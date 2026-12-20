@@ -366,12 +366,19 @@ fn angular_rows(
     Ok(())
 }
 
+pub(crate) struct ContactStep<'a> {
+    pub material: Nsc,
+    pub hits: &'a [Hit],
+    pub loads: &'a mut [ContactLoad],
+    pub local_spins: &'a [Vec3],
+}
+
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
 pub(crate) fn project(
     solver: Solver,
     (joints, previous_reactions): (&[Joint], &[f64]),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
-    contacts: Option<(Nsc, &[Hit], &mut [ContactLoad])>,
+    contacts: Option<ContactStep<'_>>,
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
@@ -384,14 +391,18 @@ pub(crate) fn project(
     let coupled = contacts.is_some() && solver == Solver::BarzilaiBorweinContact;
     let mut free = Vec::with_capacity(6 * bodies.len());
     let initial = |id: usize| previous.get(id).map(|body| body.position).ok_or(());
-    for (body, old) in bodies.iter().zip(previous) {
+    for (id, (body, old)) in bodies.iter().zip(previous).enumerate() {
         if body.fixed {
             free.extend([0.; 6]);
             inv.extend([0.; 6]);
         } else {
             let v = body.velocity;
             let w = if coupled {
-                contact::local_spin(old, body.angular_velocity)
+                contacts
+                    .as_ref()
+                    .and_then(|c| c.local_spins.get(id))
+                    .copied()
+                    .unwrap_or_else(|| contact::local_spin(old, body.angular_velocity))
             } else {
                 old.frame()
                     .rotation
@@ -575,7 +586,7 @@ pub(crate) fn project(
     let contact_start = constraints.len();
     let mut friction = Vec::new();
     let mut contact_bodies = Vec::new();
-    let solution = if let Some(&(material, hits, _)) = contacts.as_ref() {
+    let solution = if let Some(&ContactStep { material, hits, .. }) = contacts.as_ref() {
         // Keep joint row indices stable so motor reactions still address
         // their original rows in the combined solve.
         friction.reserve(hits.len());
@@ -709,7 +720,7 @@ pub(crate) fn project(
         }
         reactions[index] = effort;
     }
-    if let Some((_, hits, loads)) = contacts {
+    if let Some(ContactStep { hits, loads, .. }) = contacts {
         contact::accumulate(
             hits,
             &friction,

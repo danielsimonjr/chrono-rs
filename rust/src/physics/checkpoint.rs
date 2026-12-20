@@ -517,7 +517,7 @@ fn read_dispatch_history(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) 
 // (moving, fixed). MP02 adds (higher ID, lower ID) when both move. MP03
 // supports two faces, and MP04 carries pairs with larger meshes.
 // Legacy MP sections may cover a mesh subset of a larger unsupported scene.
-// A primitive pair has a direct proxy only in a supported mixed tree.
+// A primitive pair has a direct proxy only in a supported scalar tree.
 fn valid_mesh_pair(bodies: &[Body], pair @ (a, b): (usize, usize), supported: bool) -> bool {
     let (Some(first), Some(second)) = (bodies.get(a), bodies.get(b)) else {
         return false;
@@ -4468,16 +4468,86 @@ mod tests {
         world.bodies[1].mask = u16::MAX;
         world.bodies[2].mask = u16::MAX;
         assert!(record(&world, (1, 2)).is_some());
-        // At least one mesh is required. Neither a primitive-only scene
-        // nor an isolated mesh/primitive pair uses this tree.
+        // All primitives can participate without a mesh. A body with
+        // no collider prevents use of the tree even if it is not in MP01.
         world.bodies.truncate(3);
         assert!(record(&world, (1, 2)).is_some());
         let mesh = world.bodies[0].clone();
         world.bodies[0] = world.bodies[2].clone();
+        assert!(record(&world, (1, 2)).is_some());
+        world.bodies[0] = Body::new(1., Vec3::ZERO).unwrap();
         assert!(record(&world, (1, 2)).is_none());
+        // A lone mesh with a cylinder still uses the fallback sweep.
         world.bodies[0] = mesh;
         world.bodies.truncate(2);
         assert!(record(&world, (1, 0)).is_none());
+    }
+
+    #[test]
+    fn primitive_only_tree_restores_direct_slots_across_fixed_and_moving_roles() {
+        let mut world = System::new(Vec3::ZERO);
+        world.mesh_contact_mode = MeshContactMode::Scalar;
+        world.joint_solver = Solver::BarzilaiBorweinContact;
+        assert!(world.set_nsc(Some(Nsc::default())));
+        for center in [Vec3::ZERO, Vec3::X * 0.5] {
+            let mut body = Body::capsule(1., center, 0.25, 0.5).unwrap();
+            body.fixed = true;
+            world.add_body(body);
+        }
+        let dt = 1. / 256.;
+        world.step(dt).unwrap();
+        // Tangency creates a stable cached anchor even for two fixed bodies.
+        let anchor = world.child_pairs[&(0, 1)].direct.clone();
+        assert_eq!(anchor.points().len(), 1);
+        for (fixed, key) in [
+            ([true, true], None),
+            ([false, true], Some((0, 1))),
+            ([true, false], Some((1, 0))),
+            ([false, false], Some((1, 0))),
+        ] {
+            // Change roles immediately before saving, while committed
+            // proxy slots still reflect the previous roles.
+            for (body, value) in world.bodies.iter_mut().zip(fixed) {
+                body.fixed = value;
+            }
+            let bytes = world.checkpoint().unwrap();
+            let mut replay = System::from_checkpoint(&bytes).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), bytes);
+            let tree = replay.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(tree.leaf_count(), 2);
+            assert_eq!(tree.fixed_slots.len(), usize::from(key.is_none()));
+            assert_eq!(replay.sweep.mesh_order.as_slice(), key.as_slice());
+            assert_eq!(replay.child_pairs[&(0, 1)].direct, anchor);
+            assert_eq!(replay.contacts().unwrap().len(), usize::from(key.is_some()));
+            replay.step(dt).unwrap();
+            world.step(dt).unwrap();
+            assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
+        }
+
+        // Rebind an old leaf before growing the tree. The previous direct
+        // contact must survive the save, then disappear on the masked step.
+        assert!(world.set_collision_filter(0, 15, 0));
+        let mut third = Body::new(1., Vec3::Z * 4.).unwrap();
+        third.radius = 0.25;
+        world.add_body(third);
+        let pending = world.checkpoint().unwrap();
+        let mut replay = System::from_checkpoint(&pending).unwrap();
+        assert_eq!(replay.checkpoint().unwrap(), pending);
+        let tree = replay.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(tree.leaf_count(), 2);
+        assert_eq!(tree.filter_edits, [(0, 15, 0)]);
+        assert_eq!(replay.child_pairs[&(0, 1)].direct, anchor);
+        for scene in [&mut world, &mut replay] {
+            scene.step(dt).unwrap();
+            let grown = scene.sweep.mesh_tree.as_ref().unwrap();
+            assert_eq!(grown.leaf_count(), 3);
+            assert!(scene.sweep.mesh_order.is_empty());
+            assert!(scene.child_pairs.is_empty());
+            assert!(scene.set_collision_filter(0, 15, u16::MAX));
+            scene.step(dt).unwrap();
+            assert_eq!(scene.contacts().unwrap().len(), 1);
+        }
+        assert_eq!(replay.checkpoint().unwrap(), world.checkpoint().unwrap());
     }
 
     #[test]

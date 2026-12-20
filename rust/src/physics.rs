@@ -350,7 +350,12 @@ impl Body {
         }
     }
 
-    fn advance(&mut self, gravity: Vec3, dt: f64) -> Result<(), Error> {
+    fn advance(
+        &mut self,
+        gravity: Vec3,
+        dt: f64,
+        local_spin: Option<(&Body, &mut Vec3)>,
+    ) -> Result<(), Error> {
         if !self.fixed {
             // ChBody::IntLoadResidual_F sums world forces and local torques.
             let q = self.orientation;
@@ -359,6 +364,9 @@ impl Body {
             for slot in &self.accumulators {
                 force += slot.force;
                 torque += slot.torque;
+            }
+            if let Some((old, out)) = local_spin {
+                *out = old.free_contact_spin(self.angular_velocity, torque, dt);
             }
             self.velocity += (gravity + force / self.mass) * dt;
             self.position += self.velocity * dt;
@@ -1184,15 +1192,23 @@ impl System {
         if self.nsc.is_none() {
             self.apply_contacts(dt)?;
         }
-        for body in &mut self.next {
-            body.advance(self.gravity, dt)?;
+        let material = self.nsc.filter(|_| !self.hits.is_empty());
+        let mut local_spins = Vec::new();
+        if material.is_some()
+            && self.mesh_contact_mode == MeshContactMode::Scalar
+            && self.joint_solver == crate::joints::Solver::BarzilaiBorweinContact
+        {
+            local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
-        let contacts = self.nsc.filter(|_| !self.hits.is_empty()).map(|m| {
-            (
-                m,
-                self.hits.as_slice(),
-                self.trial_contact_loads.as_mut_slice(),
-            )
+        for (id, body) in self.next.iter_mut().enumerate() {
+            let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
+            body.advance(self.gravity, dt, spin)?;
+        }
+        let contacts = material.map(|material| crate::joints::ContactStep {
+            material,
+            hits: &self.hits,
+            loads: &mut self.trial_contact_loads,
+            local_spins: &local_spins,
         });
         let (reactions, contact_stats) =
             if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {

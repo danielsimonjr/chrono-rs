@@ -482,7 +482,9 @@ C++ norm drift separately at 1.25e−14.
 
 The global tree runs in scalar `bb-contact` scenes with at least two
 bodies, even if all are fixed. Each body in the mesh-only case has a nonempty
-collision mesh. [Mixed scenes](#a-box-and-cylinder-sharing-one-mesh) can also include boxes and cylinders. Face counts can differ. A zero collision mask excludes
+collision mesh. Scenes made entirely of spheres, capsules, boxes and
+cylinders also use this tree. Older readers reject primitive-only tree
+records. [Mixed scenes](#a-box-and-cylinder-sharing-one-mesh) can also include boxes and cylinders. Face counts can differ. A zero collision mask excludes
 the mesh from contact generation while retaining its tree leaf.
 
 In `mesh-proxies.sh`, two fixed unit triangles sit at x = 0 and 1/8 m,
@@ -974,9 +976,21 @@ The same script also checks the default fixed-normal projection against its own 
 
 ### Sustained mixed friction
 
-Run `bash src/tests/rust/nsc-mixed.sh build out/mixed dist-runtime`. The unpreconditioned coupled solver uses separate contact witnesses, a projected-gradient probe of 1e-6 and a relative tolerance of 1e-11. Both implementations use the best available iterate after at most 300 iterations. Inspect `contactSolveStats()` before relying on the loads.
+Run `bash src/tests/rust/nsc-mixed.sh build out/mixed dist-runtime --scalar`. The unpreconditioned coupled solver uses separate contact witnesses, a projected-gradient probe of 1e-6 and a relative tolerance of 1e-11. Both implementations use the best available iterate after at most 300 iterations. Inspect `contactSolveStats()` before relying on the loads.
 
-In a 100-step sticking test, oblique gravity and an external torque simultaneously load the sliding, rolling and spinning rows. Every step converged. With the original single-precision Bullet witnesses the maximum differences were below 1.21 × 10⁻¹³ N in force and 4.37 × 10⁻¹⁵ N m in total torque. Both implementations also matched the force and torque needed to stop the initial motion and balance the applied loads.
+The scalar replay uses a 0.01 m box margin rounded to single precision,
+a 0.5 m sphere radius and zero envelopes. The solver assembles angular
+momentum and applied torque in the body frame before multiplying by
+inverse inertia. In both 100-step cases native Rust and Wasm reproduce
+the C++ Bullet gaps, positions, linear and angular velocities, forces,
+total torques, iteration counts and convergence flags exactly. The tests
+allow 1e-12 N m for the direct couple and 1e-14 for the relative residual.
+All sticking steps converge. During fast rolling and sliding, all three
+runs reach the 300-iteration limit without convergence on the same 94
+steps. These comparisons measure replay fidelity.
+
+For comparison, the following results use automatic contact selection
+in Wasm. In a 100-step sticking test, oblique gravity and an external torque simultaneously load the sliding, rolling and spinning rows. Every step converged. With the original single-precision Bullet witnesses the maximum differences were below 1.21 × 10⁻¹³ N in force and 4.37 × 10⁻¹⁵ N m in total torque. Both implementations also matched the force and torque needed to stop the initial motion and balance the applied loads.
 
 A second 100-step test starts at 1 m/s with 2 rad/s of rolling and 0.5 rad/s of spin. C++ exhausted the iteration budget on 94 steps and Wasm on 88. The convergence flags differ on 18 steps. The peak position difference is 0.00882 m. This run diagnoses solver behavior and does not establish physical accuracy. A diagnostic C++ callback substituting exact sphere witnesses changed 19 convergence outcomes. The default fixed-normal solver retains its separate convergence and rollback rules.
 
@@ -1153,7 +1167,7 @@ Across the 7,168 additional steps, native Rust and Wasm match C++
 positions, velocities, angular velocities, linear impulses, ordered
 contact geometry and iteration counts exactly. Normalized quaternion
 errors stay below 1e−15. In 844 steps the solver reaches its iteration
-limit. The agreement on these stacks does not extend to the
+limit. The scalar solver also reproduces the iteration counts for the
 [high-speed sphere on a box](#sustained-mixed-friction).
 
 The coupled solver uses Chrono's global Y reference to construct the
