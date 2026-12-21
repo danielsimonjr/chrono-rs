@@ -468,6 +468,7 @@ mod scm;
 mod sensors;
 mod shaft_powertrain;
 mod shafts;
+mod slew;
 mod steering;
 mod timer;
 mod urdf;

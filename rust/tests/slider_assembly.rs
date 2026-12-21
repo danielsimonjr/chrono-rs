@@ -1,7 +1,10 @@
 //! Full Chrono LinkLock and LinkMate assemblies with a moving support.
 //! Generate with src/tests/rust/slider-assembly.sh and Chrono_core.
 use chrono_rs::{
-    constrained_hht::{AdaptiveHht, SliderAssembly, SliderJoint, SliderPendulum, StepControl},
+    constrained_hht::{
+        AdaptiveHht, HhtCounts, JacobianUpdate, SliderAssembly, SliderJoint, SliderPendulum,
+        StepControl,
+    },
     linear::LinearError,
 };
 
@@ -15,9 +18,23 @@ fn settings() -> AdaptiveHht {
 
 #[test]
 fn compare_every_accepted_endpoint_and_retry_at_two_step_sizes() {
-    let mut records = include_str!("slider-assembly.csv").lines();
-    assert_eq!(records.clone().count(), 856);
-    let mut totals = [0; 3];
+    replay(
+        JacobianUpdate::EveryIteration,
+        include_str!("slider-assembly.csv"),
+        [856, 20, 3509, 3509],
+    );
+    replay(
+        JacobianUpdate::EveryStep,
+        include_str!("slider-assembly-step.csv"),
+        [764, 20, 2866, 784],
+    );
+}
+
+fn replay(update: JacobianUpdate, csv: &str, reference: [usize; 4]) {
+    let reuse = update == JacobianUpdate::EveryStep;
+    let mut records = csv.lines();
+    assert_eq!(records.clone().count(), reference[0]);
+    let mut totals = [0; 4];
     for hz in [32, 64] {
         let dt = 1. / f64::from(hz);
         let mut worst = [0_f64; 4];
@@ -35,6 +52,13 @@ fn compare_every_accepted_endpoint_and_retry_at_two_step_sizes() {
                 )
                 .unwrap();
                 assert_eq!(assembly.removed_constraints(), usize::from(duplicate));
+                assert_eq!(assembly.jacobian_update().name(), "EVERY_STEP");
+                if !reuse {
+                    assembly.set_jacobian_update(update);
+                    assert_eq!(assembly.jacobian_update().name(), "EVERY_ITERATION");
+                }
+                assert_eq!(assembly.counts(), HhtCounts::default());
+                assert_eq!(assembly.step_counts(), HhtCounts::default());
                 let mut control = StepControl {
                     relative_tolerance: 1e-5,
                     ..Default::default()
@@ -60,11 +84,13 @@ fn compare_every_accepted_endpoint_and_retry_at_two_step_sizes() {
                             ..control
                         };
                         let before = (*assembly.state(), limited);
+                        let counts = (assembly.step_counts(), assembly.counts());
                         assert_eq!(
                             assembly.step_controlled(dt, stiffness, settings(), &mut limited),
                             Err(LinearError::NoConvergence)
                         );
                         assert_eq!((*assembly.state(), limited), before);
+                        assert_eq!((assembly.step_counts(), assembly.counts()), counts);
                     }
                     let trace = assembly
                         .step_controlled(dt, stiffness, settings(), &mut control)
@@ -76,6 +102,15 @@ fn compare_every_accepted_endpoint_and_retry_at_two_step_sizes() {
                     totals[0] += report.accepted;
                     totals[1] += report.rejected;
                     totals[2] += report.iterations;
+                    let step = assembly.step_counts();
+                    let total = assembly.counts();
+                    totals[3] += step.setup_calls as usize;
+                    assert_eq!(step.iterations as usize, report.iterations);
+                    assert_eq!(step.solve_calls, step.iterations);
+                    if !reuse {
+                        assert_eq!(step.setup_calls, step.iterations);
+                        assert_eq!(total.setup_calls, total.iterations);
+                    }
                     for state in trace.substeps {
                         let r: Vec<f64> = records
                             .next()
@@ -83,7 +118,20 @@ fn compare_every_accepted_endpoint_and_retry_at_two_step_sizes() {
                             .split(',')
                             .map(|v| v.parse().unwrap())
                             .collect();
-                        assert_eq!(r.len(), 58);
+                        assert_eq!(r.len(), if reuse { 63 } else { 58 });
+                        if reuse {
+                            assert_eq!(
+                                r[58..],
+                                [
+                                    step.setup_calls,
+                                    step.solve_calls,
+                                    total.iterations,
+                                    total.setup_calls,
+                                    total.solve_calls
+                                ]
+                                .map(|x| x as f64)
+                            );
+                        }
                         assert_eq!(
                             r[..12],
                             [
@@ -121,9 +169,9 @@ fn compare_every_accepted_endpoint_and_retry_at_two_step_sizes() {
                 }
             }
         }
-        eprintln!("{hz} Hz maximum absolute errors for position, velocity, acceleration and reactions {worst:?}");
+        eprintln!("{update:?} {hz} Hz maximum absolute errors for position, velocity, acceleration and reactions {worst:?}");
     }
-    assert_eq!(totals, [856, 20, 3509]);
+    assert_eq!(totals, reference);
     assert!(records.next().is_none());
 }
 
@@ -176,4 +224,51 @@ fn invalid_assembly_and_overflow_leave_previous_state_intact() {
         Err(LinearError::NumericalBreakdown)
     );
     assert_eq!((*a.state(), control), original);
+}
+
+#[test]
+fn switching_update_policy_keeps_cumulative_counts() {
+    let mut assembly = SliderAssembly::new(
+        SliderPendulum::default(),
+        SliderJoint::Lock,
+        0.,
+        0.,
+        0.,
+        0.,
+        false,
+    )
+    .unwrap();
+    let mut control = StepControl::default();
+    for policy in [
+        JacobianUpdate::EveryStep,
+        JacobianUpdate::EveryIteration,
+        JacobianUpdate::EveryStep,
+    ] {
+        let previous = assembly.counts();
+        assembly.set_jacobian_update(policy);
+        let trace = assembly
+            .step_controlled(1. / 64., 10., settings(), &mut control)
+            .unwrap();
+        let step = assembly.step_counts();
+        assert_eq!(
+            step.setup_calls,
+            if policy == JacobianUpdate::EveryStep {
+                1
+            } else {
+                trace.report.iterations as u64
+            }
+        );
+        assert_eq!(
+            assembly.counts().setup_calls,
+            previous.setup_calls + step.setup_calls
+        );
+        assert_eq!(
+            assembly.counts().solve_calls,
+            previous.solve_calls + step.solve_calls
+        );
+        assert_eq!(
+            assembly.counts().iterations,
+            previous.iterations + step.iterations
+        );
+    }
 }

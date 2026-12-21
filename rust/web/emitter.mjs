@@ -108,7 +108,7 @@ function configure({
 export async function createEmitter(source, config = {}) {
     // Family balancing uses a local ChRandom stream. It is independent
     // of count vs mass scheduling and of Chrono's inclusive step quota.
-    const { seed = 1, chronoFlow = false, familyMode = "independent", remover, trigger } = config;
+    const { seed = 1, chronoFlow = false, familyMode = "independent", remover, trigger, collector } = config;
     const mode = code(["independent", "count", "mass"], familyMode, "family mode");
     flag(chronoFlow, "chronoFlow");
     requireValue(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff, "seed");
@@ -134,6 +134,24 @@ export async function createEmitter(source, config = {}) {
             ...dimensions(remover.size, 3)];
         new Float64Array(wasm.memory.buffer, buffer, box.length).set(box);
         requireValue(wasm.emitter_removed_mass && wasm.emitter_set_box_remover?.(outside, margin), "box remover");
+    }
+    if (collector !== undefined) {
+        // The tray is a freely moving NSC body outside all particle counts.
+        requireValue(collector && typeof collector === "object" && !Array.isArray(collector) &&
+            !ArrayBuffer.isView(collector) && Object.keys(collector).every(k => [
+                "mass", "size", "position", "rotation", "velocity", "angularVelocity", "margin",
+                "friction", "restitution", "bounceThreshold", "maxRecoverySpeed", "recovery",
+            ].includes(k)), "collector");
+        const { mass, size, position = zero, rotation: q = identity, velocity = zero,
+            angularVelocity = zero, margin = 0, friction = .5, restitution = 0,
+            bounceThreshold = .1, maxRecoverySpeed = .6, recovery = 1 } = collector;
+        const values = [mass, ...dimensions(size, 3), ...vector(position, "collector position"),
+            ...rotation(q), ...vector(velocity, "collector velocity"),
+            ...vector(angularVelocity, "collector angular velocity"), margin, friction,
+            restitution, bounceThreshold, maxRecoverySpeed, recovery];
+        requireValue(values.every(Number.isFinite) && wasm.emitter_collector_data, "collector");
+        new Float64Array(wasm.memory.buffer, buffer, values.length).set(values);
+        requireValue(wasm.emitter_set_collector?.(), "collector");
     }
     return {
         // With an owner, config.position and config.rotation are local
@@ -178,6 +196,22 @@ export async function createEmitter(source, config = {}) {
             if (remover !== undefined) {
                 result.removedCount = totalCount - count;
                 result.removedMass = wasm.emitter_removed_mass();
+            }
+            if (collector !== undefined) {
+                const ptr = wasm.emitter_collector_data() >>> 0;
+                if (!ptr) throw new RangeError("Collector snapshot allocation failed");
+                const base = 19 + 4 * data[41];
+                const state = new Float64Array(wasm.memory.buffer, ptr, base + count);
+                const take = (at, n = 3) => Array.from(state.subarray(at, at + n));
+                result.collector = {
+                    position: take(0), velocity: take(3), angularVelocity: take(6),
+                    force: take(9), torque: take(12), orientation: take(15, 4),
+                };
+                result.families = Array.from({length: data[41]}, (_, i) => {
+                    const [totalCount, totalMass, activeCount, activeMass] = take(19 + 4 * i, 4);
+                    return { totalCount, totalMass, activeCount, activeMass };
+                });
+                particles.forEach((p, i) => { p.family = state[base + i]; });
             }
             return result;
         },

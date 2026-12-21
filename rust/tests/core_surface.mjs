@@ -21,22 +21,48 @@ const patches = await Promise.all([plane, {
     knotsU: [-1, -1, 2, 7, 7],
     knotsV: [2, 2, 2, 2, 7, 10, 10, 10, 10],
     weights: grid(3, 5, (i, j) => 1 + ((i+2*j) % 4)/8),
+}, {
+    degreeU: 2, degreeV: 1,
+    points: grid(4, 3, (i, j) => [[0, 0.4, 8/7, 2][i], [0, 12/11, 2][j], [0, 0.8, 12/7, 0][i]]),
+    knotsU: [-2, -2, -2, 0, 6, 6, 6],
+    knotsV: [2, 2, 5, 10, 10],
+    weights: grid(4, 3, (i, j) => [1, 1.25, 1.75, 1][i] * [1, 1.375, 2][j]),
 }].map(options => createNurbsSurface(module, options)));
 
+const variants = await Promise.all(patches.map(async p => {
+    const [u, v] = await Promise.all([p.elevateDegree("u"), p.elevateDegree("v")]);
+    const uv = await u.elevateDegree("v");
+    assert.equal(uv.degreeU, p.degreeU + 1);
+    assert.equal(uv.degreeV, p.degreeV + 1);
+    return [p, u, v, uv, await v.elevateDegree("u")];
+}));
+for (const [a, b] of [["u", "v"], ["v", "u"]]) {
+    const knot = { u: 0, v: 5 };
+    const first = await patches[3].removeKnot(a, knot[a]);
+    const both = await first.removeKnot(b, knot[b]);
+    assert.deepEqual(both.size, [3, 2]);
+    variants[3].push(first, both);
+}
+await assert.rejects(patches[2].removeKnot("u", 2), RangeError);
+await assert.rejects(patches[2].removeKnot("v", 7), RangeError);
+await assert.rejects(patches[3].removeKnot("u", NaN), RangeError);
+await assert.rejects(patches[3].elevateDegree("x"), RangeError);
+
 const rows = csv.trim().split("\n");
-assert.equal(rows.length, 75);
+assert.equal(rows.length, 100);
 for (const line of rows) {
     const [id, u, v, ...ref] = line.split(",").map(Number);
-    const patch = patches[id];
-    const { du, dv, duu, duv, dvv } = patch.derivatives(u, v);
-    const actual = [patch.evaluate(u, v), patch.normal(u, v), du, dv, duu, duv, dvv];
-    const tolerance = [1e-13, 1e-7, 3e-9, 3e-9, 6e-6, 6e-6, 6e-6];
-    assert.equal(ref.length, 21);
-    actual.forEach((xyz, k) => {
-        assert.equal(xyz.length, 3);
-        xyz.forEach((x, i) => assert.ok(Math.abs(x - ref[3*k+i]) < tolerance[k],
-            `case ${id} at ${u},${v}, field ${k}, axis ${i}`));
-    });
+    for (const patch of variants[id]) {
+        const { du, dv, duu, duv, dvv } = patch.derivatives(u, v);
+        const actual = [patch.evaluate(u, v), patch.normal(u, v), du, dv, duu, duv, dvv];
+        const tolerance = [1e-13, 1e-7, 3e-9, 3e-9, 6e-6, 6e-6, 6e-6];
+        assert.equal(ref.length, 21);
+        actual.forEach((xyz, k) => {
+            assert.equal(xyz.length, 3);
+            xyz.forEach((x, i) => assert.ok(Math.abs(x - ref[3*k+i]) < tolerance[k],
+                `case ${id} at ${u},${v}, field ${k}, axis ${i}`));
+        });
+    }
 }
 const collapsed = await createNurbsSurface(module, {
     ...plane, points: grid(2, 2, () => [0, 0, 0]),
@@ -52,4 +78,9 @@ for (const invalid of [
 ]) {
     await assert.rejects(createNurbsSurface(module, { ...plane, ...invalid }), RangeError);
 }
-console.log("NURBS surfaces matched 75 C++ samples");
+const kink = await createNurbsSurface(module, {
+    ...plane, points: grid(2, 3, (i, j) => [i, j, i === 1 && j === 1 ? 1e-12 : 0]),
+});
+await assert.rejects(kink.removeKnot("v", 0.5), RangeError);
+assert.deepEqual(kink.evaluate(1, 0.5), [1, 1, 1e-12]);
+console.log("NURBS surfaces matched 100 C++ samples");

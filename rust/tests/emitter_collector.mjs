@@ -1,0 +1,48 @@
+// Compare the moving receiver and per-family creation/removal statistics
+// against ChParticleEmitter, ChParticleProcessor and ChSystemNSC.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createEmitter } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("emitter-collector.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rows.length, 320);
+
+const config = {
+    gravity: [0, 0, 0], velocity: [0, 0, -2], seed: 19,
+    chronoFlow: true, rate: 4, countLimit: 8,
+    trigger: { shape: "rectangle", position: [0, 0, .25], size: [2, 1], margin: .125 },
+    remover: { shape: "outsideBox", size: [4, 2, 1] },
+    families: [1/32, 3/64].map(radius => ({ shape: "sphere", radius, density: 2048 })),
+    collector: { mass: 64, size: [2, 1, .25], position: [0, 0, -.125], velocity: [0, 0, .125],
+        margin: 1/128, friction: 0, restitution: .5 },
+};
+const x = [.5, -.5, 1.375, .25, -.25, -1.375, .75, -.75];
+for (const [id, familyMode] of ["count", "mass"].entries()) {
+    const emitter = await createEmitter(module, { ...config, familyMode });
+    let count = 0, impacts = 0;
+    for (let step = 1; step <= 160; step++) {
+        if (step === 25) assert.throws(() => emitter.step(Number.MAX_VALUE), RangeError);
+        const s = emitter.step(1/64, {position: [x[count % 8], 0, .375]});
+        const b = s.collector;
+        count = s.totalCount;
+        if (b.force[2]) impacts++;
+        const values = [id, step, count, s.totalMass, s.eventCount, s.eventMass, s.removedCount,
+            ...s.families.flatMap(f => [f.totalCount, f.totalMass, f.activeCount, f.activeMass]),
+            ...b.position, ...b.velocity, ...b.angularVelocity, ...b.force, ...b.torque];
+        const expected = rows[160 * id + step - 1];
+        assert.equal(expected.length, values.length);
+        values.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) <= 1e-12,
+            [familyMode, step, i, v, expected[i]].join(" ")));
+        assert.equal(s.time, step/64);
+        for (const p of s.particles) assert.equal(p.family, Number(p.mass > .5));
+        assert.ok(Math.abs(Math.hypot(...b.orientation) - 1) < 1e-14);
+    }
+    assert.equal(impacts, 6);
+}
+for (const invalid of [{ mass: 0 }, { position: [0, 0, NaN] }, { size: [1, 1] },
+    { rotation: [0, 0, 0, 0] }, { friction: -1 }, { restitution: 2 }, { fixed: true }, { margin: -1 }]) {
+    await assert.rejects(createEmitter(module, { ...config, collector: { ...config.collector, ...invalid } }), RangeError);
+}

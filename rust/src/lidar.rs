@@ -144,6 +144,54 @@ impl Lidar {
         Some(points)
     }
 
+    /// Single-ray snapshot with Chrono's Vulkan host LiDAR clipping and output
+    /// conventions. Here `far` is the configured sensor maximum. The renderer
+    /// traces up to 1.5 times that range and then rejects a closest surface
+    /// closer than `near`. Such a surface still occludes objects behind it.
+    ///
+    /// Uses the same two-sided collision geometry as [Self::scan]. Angular
+    /// settings, distances and intensity follow the host's float sensor buffers.
+    /// Body IDs are the corresponding indices in `system`.
+    pub fn scan_host(
+        &self,
+        system: &System,
+        pose: Frame,
+        ignore: Option<usize>,
+    ) -> Option<Vec<Return>> {
+        let near = self.near as f32;
+        let max = self.far as f32;
+        if !max.is_finite() || near >= max {
+            return None;
+        }
+        let scene = Scene::new(system, pose, ignore)?;
+        let mut points = Vec::new();
+        points.try_reserve_exact(self.width * self.height).ok()?;
+        let fov = f64::from(self.h_fov as f32);
+        let low = self.min_elevation as f32;
+        let span = f64::from(self.max_elevation as f32 - low);
+        for row in 0..self.height {
+            let v = row as f64 / (self.height - 1).max(1) as f64;
+            let el = f64::from(low) + v * span;
+            for column in 0..self.width {
+                let u = column as f64 / (self.width - 1).max(1) as f64;
+                let direction = ray(u * fov - 0.5 * fov, el);
+                let mut hit = scene.trace(direction, 1e-6, 1.5 * f64::from(max));
+                if hit.range < f64::from(near) {
+                    hit = Return::default();
+                } else {
+                    hit.range = f64::from(hit.range as f32);
+                    if !hit.range.is_finite() {
+                        return None;
+                    }
+                    hit.intensity = f64::from(hit.intensity as f32);
+                    hit.point = direction * hit.range;
+                }
+                points.push(hit);
+            }
+        }
+        Some(points)
+    }
+
     /// Trace the closest visible surface for each pixel at a world-space
     /// sensor pose. Optionally skip the mounting body. Output is indexed by
     /// `row * width + column`, starting at minimum elevation and azimuth.

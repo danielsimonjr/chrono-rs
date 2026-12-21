@@ -1,13 +1,24 @@
 //! Planar specialization of the LinkLock and LinkMate slider assemblies in
 //! utest_CH_slider_pend.cpp. Retain the complete correction and multiplier
 //! vectors, including the out-of-plane zero entries used by the WRMS tests.
-use super::{AdaptiveHht, Constraint, ControlledStep, Model, SliderPendulum, State, StepControl};
+use super::{
+    AdaptiveHht, Constraint, ControlledStep, JacobianUpdate, Model, SliderPendulum, State,
+    StepControl,
+};
 use crate::linear::{LinearError, SparseQr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliderJoint {
     Lock,
     Mate,
+}
+
+/// Newton solver work including any rejected trials.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HhtCounts {
+    pub iterations: u64,
+    pub setup_calls: u64,
+    pub solve_calls: u64,
 }
 
 /// A horizontal prismatic guide, revolute pendulum and zero-rest-length
@@ -18,6 +29,9 @@ pub struct SliderAssembly {
     model: AssemblyModel,
     state: State<12, 10>,
     removed: usize,
+    update: JacobianUpdate,
+    last: HhtCounts,
+    total: HhtCounts,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -96,6 +110,9 @@ impl SliderAssembly {
             model,
             state,
             removed,
+            update: JacobianUpdate::default(),
+            last: HhtCounts::default(),
+            total: HhtCounts::default(),
         })
     }
 
@@ -109,6 +126,25 @@ impl SliderAssembly {
 
     pub fn removed_constraints(&self) -> usize {
         self.removed
+    }
+
+    /// The default matches ChTimestepperImplicit (EVERY_STEP).
+    pub fn jacobian_update(&self) -> JacobianUpdate {
+        self.update
+    }
+
+    pub fn set_jacobian_update(&mut self, update: JacobianUpdate) {
+        self.update = update;
+    }
+
+    /// Counts over the most recent completed interval.
+    pub fn step_counts(&self) -> HhtCounts {
+        self.last
+    }
+
+    /// Counts over all completed intervals.
+    pub fn counts(&self) -> HhtCounts {
+        self.total
     }
 
     /// The supplied spring stiffness applies to both ends of this interval.
@@ -125,7 +161,22 @@ impl SliderAssembly {
         }
         let mut model = self.model;
         model.slider.stiffness = stiffness;
-        let trace = self.state.step_controlled(&model, dt, settings, control)?;
+        let trace =
+            self.state
+                .step_controlled_with_jacobian(&model, dt, settings, control, self.update)?;
+        let iterations = trace.report.iterations as u64;
+        let setup_calls = match self.update {
+            JacobianUpdate::EveryIteration => iterations,
+            JacobianUpdate::EveryStep => (trace.report.accepted + trace.report.rejected) as u64,
+        };
+        self.last = HhtCounts {
+            iterations,
+            setup_calls,
+            solve_calls: iterations,
+        };
+        self.total.iterations = self.total.iterations.saturating_add(iterations);
+        self.total.setup_calls = self.total.setup_calls.saturating_add(setup_calls);
+        self.total.solve_calls = self.total.solve_calls.saturating_add(iterations);
         self.model = model;
         Ok(trace)
     }

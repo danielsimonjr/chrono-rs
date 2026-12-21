@@ -3,6 +3,7 @@
 
 use crate::{bspline::Basis, line_spline::Line, math::Vec3, quadrature::GaussLegendre};
 
+mod elevate;
 mod split;
 
 /// A bounded ChLine projection, including the estimated point even if the

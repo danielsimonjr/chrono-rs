@@ -32,10 +32,12 @@ export async function createSliderPendulum(source, {
 // then bob. The first five multipliers are the guide reactions. The next
 // five use the revolute frame fixed to the pendulum. The anchor's prescribed
 // horizontal position is amplitude * (1 - cos(angularFrequency * time)).
+// EVERY_STEP reuses the predictor matrix within one attempted substep.
+// EVERY_ITERATION reloads it on every correction. Counts include retries.
 export async function createSliderAssembly(source, {
     cartMass = 1, pendulumMass = 1, inertia = 1, arm = 0.5, stiffness = 10, gravity = 10,
     cartX = 0, angle = 0, alpha = -0.2, joint = "mate", amplitude = 0, angularFrequency = 0,
-    redundantGuide = false, ...unknown
+    redundantGuide = false, jacobianUpdate = "EVERY_STEP", ...unknown
 } = {}) {
     check(!Object.keys(unknown).length && (joint === "lock" || joint === "mate"));
     check(typeof redundantGuide === "boolean");
@@ -45,6 +47,18 @@ export async function createSliderAssembly(source, {
     const wasm = await instantiate(source);
     const removedConstraints = wasm.slider_assembly_init(...input);
     check(removedConstraints >= 0);
+    const updates = ["EVERY_ITERATION", "EVERY_STEP"];
+    function setJacobianUpdate(method) {
+        const id = updates.indexOf(method);
+        check(id >= 0 && wasm.slider_assembly_set_jacobian(id));
+    }
+    if (jacobianUpdate !== "EVERY_STEP") setJacobianUpdate(jacobianUpdate);
+    function counts() {
+        const data = geometryResult(wasm, wasm.slider_assembly_counts());
+        check(data.length === 7);
+        const work = i => ({ iterations: data[i], setupCalls: data[i + 1], solveCalls: data[i + 2] });
+        return { jacobianUpdate: updates[data[0]], step: work(1), total: work(4) };
+    }
     function decode(data) {
         check(data.length === 47);
         return {
@@ -53,7 +67,7 @@ export async function createSliderAssembly(source, {
         };
     }
     return {
-        removedConstraints,
+        removedConstraints, setJacobianUpdate, counts,
         state: () => decode(geometryResult(wasm, wasm.slider_assembly_state())),
         stepControlled: sliderControl(wasm, wasm.slider_assembly_controlled, decode, 47, stiffness),
     };
@@ -1601,6 +1615,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const size = multi ? wasm.scan_beam(...args) : wasm.scan(...args);
             check(size === count);
             return lidarFrame(wasm, geometryResult(wasm, size), geometry, returnsPerBeam);
+        },
+        // Vulkan host conventions: trace to 1.5 * far, then clip the nearest
+        // hit. Objects inside near still block farther surfaces.
+        scanHost(options) {
+            const { args, geometry, count, multi } = lidarArgs(options);
+            check(!multi && typeof wasm.scan_host === "function");
+            const size = wasm.scan_host(...args);
+            check(size === count);
+            return lidarFrame(wasm, geometryResult(wasm, size), geometry, 1);
         },
         // Advance the world between beginScan and finish. Body IDs and
         // collision shapes must remain stable. Multiple windows can overlap.
@@ -6687,6 +6710,57 @@ export async function parseMesh(source, format, text, elements) {
             if (capacity > 0) solution.thermalEnergy = solved[2 * n + 1];
             return solution;
         },
+        // Backward Euler on a shared linear tetrahedral mesh. Reuse the
+        // returned state as previous. Reactions and flux use SI units.
+        // Stress is mean PK2 in Chrono order [xx, yy, zz, yz, xz, xy].
+        stepThermoelastic({ density, young, poisson, expansion, referenceTemperature,
+            conductivity, specificHeat, dt, previous, fixed = [], prescribed = new Map(),
+            heat, forces, tolerance = 1e-9, maxIterations = 40 } = {}) {
+            check(order === 4 && nt > 0 && nt <= 16384 && n <= 4096);
+            const args = [density, young, poisson, expansion, referenceTemperature,
+                conductivity, specificHeat, dt, tolerance];
+            check(args.every(Number.isFinite) && Number.isInteger(maxIterations)
+                && maxIterations > 0 && maxIterations <= 256);
+            check(previous?.temperature?.length === n && prescribed instanceof Map && Array.isArray(fixed));
+            const data = new Float64Array(14 * n);
+            for (const id of fixed) {
+                const flag = 14 * index(id, n) + 7;
+                check(!data[flag]);
+                data[flag] = 1;
+            }
+            for (const [id, value] of prescribed) {
+                const offset = 14 * index(id, n);
+                check(Number.isFinite(value));
+                data[offset + 8] = 1;
+                data[offset + 9] = value;
+            }
+            check(heat === undefined || heat?.length === n);
+            for (let i = 0; i < n; ++i) {
+                const t = previous.temperature[i], q = heat === undefined ? 0 : heat[i];
+                check(Number.isFinite(t) && Number.isFinite(q));
+                data[14 * i] = t;
+                data[14 * i + 10] = q;
+            }
+            for (const [field, start] of [[previous.displacement, 1], [previous.velocity, 4], [forces, 11]]) {
+                if (field === undefined) continue;
+                check(field?.length === n);
+                for (let i = 0; i < n; ++i) data.set(vector(field[i]), 14 * i + start);
+            }
+            input(data);
+            const values = result(wasm.mesh_thermoelastic(...args, maxIterations));
+            const group = (start, end, width = 3) => rows(values.subarray(start, end), width);
+            return { iterations: values[0],
+                state: {
+                    temperature: values.subarray(1, n + 1),
+                    displacement: group(2*n + 1, 5*n + 1),
+                    velocity: group(5*n + 1, 8*n + 1)
+                },
+                heatReactions: values.subarray(n + 1, 2*n + 1),
+                reactions: group(8*n + 1, 11*n + 1),
+                flux: group(11*n + 1, 11*n + 3*nt + 1),
+                stress: group(11*n + 3*nt + 1, values.length, 6)
+            };
+        },
         solveElectrostatics({ permittivity, electrodes, tolerance = 1e-9, maxIterations = 5000 } = {}) {
             check(nt > 0 && Number.isFinite(permittivity) && permittivity > 0);
             check(Number.isFinite(tolerance) && tolerance > 0 && tolerance < 1);
@@ -7421,6 +7495,15 @@ function splineApi(wasm, module, rational) {
             const knots = Array.from(controls.subarray(3 * count, -count));
             return { degree, points, knots, weights };
         },
+        async elevateDegree() {
+            check(typeof wasm.nurbs_elevate_degree === "function");
+            return child(packedNurbs(geometryResult(wasm, wasm.nurbs_elevate_degree())));
+        },
+        // Remove one redundant occurrence of an exact knot coordinate.
+        async removeKnot(u) {
+            check(typeof wasm.nurbs_remove_knot === "function" && Number.isFinite(u));
+            return child(packedNurbs(geometryResult(wasm, wasm.nurbs_remove_knot(u))));
+        },
         // Parameters are normalized on the source. Each child's tangent
         // remains dP/du on its original (unscaled) knot interval.
         async split(t) {
@@ -7838,7 +7921,7 @@ export async function createDescriptor(source, options) {
     const integer = i => Number.isInteger(i) && i >= 0 && i <= 250000;
     const query = (kind, a = [], b = [], index = 0, scale = 1) => {
         check(integer(a?.length) && integer(b?.length) && integer(index) && Number.isFinite(scale));
-        if (kind >= 9 && kind <= 14) writeVectors(wasm, wasm.mesh_values, a, b);
+        if ((kind >= 9 && kind <= 14) || kind === 20 || kind === 21) writeVectors(wasm, wasm.mesh_values, a, b);
         return geometryResult(wasm, wasm.descriptor_vector(kind, scale, index, a.length)).subarray(1);
     };
     const set = (kind, v, scale = 1) => {
@@ -7849,7 +7932,24 @@ export async function createDescriptor(source, options) {
     const meta = query(0);
     return {
         activeDofs: meta[0], activeConstraints: meta[1], offsets: Array.from(meta.subarray(4)),
-        supportsSchur: Boolean(meta[3]), blockCount: blocks.length,
+        get supportsSchur() { return Boolean(query(0)[3]); },
+        get hasMassInverse() { return Boolean(query(16)[0]); },
+        blockCount: blocks.length,
+        setMassInverse: values => set(4, values),
+        feasibility() {
+            const [violation, complementarity] = query(17);
+            return {violation, complementarity};
+        },
+        schurDiagonal: () => query(18),
+        schurRhs: () => query(19),
+        schurProduct(lambda, inverseDiagonal = false) {
+            check(typeof inverseDiagonal === "boolean" && lambda?.length === meta[1]);
+            const data = query(inverseDiagonal ? 21 : 20, lambda);
+            return {product: data.subarray(0, meta[1]),
+                inverseDiagonal: inverseDiagonal ? data.subarray(meta[1]) : null};
+        },
+        schurIncrement: base => base === undefined ? set(5, []) : set(6, base),
+        schurIncrementBy: lambda => set(7, lambda),
         massFactor: () => query(0)[2],
         setMassFactor: factor => set(0, [], factor),
         state: () => query(1), multipliers: () => query(2), unknowns: () => query(3),
@@ -7987,15 +8087,41 @@ export async function createNurbsSurface(source, { degreeU, degreeV, points, kno
             }
         }
     }
-    const wasm = await instantiate(source);
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    const wasm = await instantiate(module);
     writeVectors(wasm, wasm.mesh_values, xyz, knotsU ?? [], knotsV ?? [], w);
     check(wasm.nurbs_surface_new(degreeU, degreeV, nu, nv,
         knotsU !== undefined, knotsV !== undefined, weights !== undefined));
+    return surfaceApi(wasm, module, degreeU, degreeV, nu, nv);
+}
+
+function surfaceApi(wasm, module, degreeU, degreeV, nu, nv) {
+    async function child(len) {
+        const data = geometryResult(wasm, len);
+        const [du, dv, rows, cols] = data;
+        check([du, dv, rows, cols].every(Number.isInteger) && rows > du && cols > dv);
+        check(data.length === 6 + 4 * rows * cols + rows + cols + du + dv);
+        const instance = await instantiate(module);
+        writeVectors(instance, instance.mesh_values, data.subarray(4));
+        check(instance.nurbs_surface_new(du, dv, rows, cols, true, true, true));
+        return surfaceApi(instance, module, du, dv, rows, cols);
+    }
     function sample(u, v, kind) {
         check(Number.isFinite(u) && Number.isFinite(v) && u >= 0 && u <= 1 && v >= 0 && v <= 1);
         return Array.from(geometryResult(wasm, wasm.nurbs_surface_query(u, v, kind)));
     }
     return {
+        degreeU, degreeV, size: [nu, nv],
+        async elevateDegree(axis) {
+            check(typeof wasm.nurbs_surface_elevate_degree === "function" && (axis === "u" || axis === "v"));
+            return child(wasm.nurbs_surface_elevate_degree(axis === "v"));
+        },
+        // Use an exact knot coordinate on the selected axis.
+        async removeKnot(axis, knot) {
+            check(typeof wasm.nurbs_surface_remove_knot === "function");
+            check((axis === "u" || axis === "v") && Number.isFinite(knot));
+            return child(wasm.nurbs_surface_remove_knot(axis === "v", knot));
+        },
         evaluate: (u, v) => sample(u, v, 0),
         normal: (u, v) => sample(u, v, 1),
         derivatives(u, v) {
@@ -11837,4 +11963,28 @@ export async function createLaneChangeMonitor(source, dt) {
             return { meanSpeed, lateralAcceleration, steeringAngle, steeringRate };
         },
     };
+}
+
+// Full-order, planar Euler cantilever driven by a prescribed hub angle.
+// Return every step including the initial state. Tip motion is hub-relative.
+export async function simulateSlewingBeam(source, {
+    length = 8, elements = 40, axialRigidity = 5.03e6, bendingRigidity = 566.6,
+    massPerLength = 0.2019, inertiaPerLength = massPerLength / 500, damping = 0.005,
+    hubInertia = 40 * 5 / 12, spinup = 15, speed = 1, dt = 0.01, steps = 2500,
+} = {}) {
+    check(Number.isInteger(elements) && elements >= 1 && elements <= 256 &&
+        Number.isInteger(steps) && steps >= 0 && steps <= 65536 && elements * steps <= 1000000);
+    const parameters = [length, axialRigidity, bendingRigidity, massPerLength, inertiaPerLength, damping,
+        hubInertia, spinup, speed, dt];
+    check(parameters.every(Number.isFinite));
+    const wasm = await instantiate(source);
+    const size = wasm.slewing_beam(elements, ...parameters, steps);
+    check(size === 6 * (steps + 1));
+    const data = geometryResult(wasm, size);
+    const samples = [];
+    for (let i = 0; i < size; i += 6) {
+        samples.push({ time: data[i], hubAngle: data[i + 1], axial: data[i + 2], transverse: data[i + 3],
+            rotation: data[i + 4], torque: data[i + 5] });
+    }
+    return samples;
 }

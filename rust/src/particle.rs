@@ -9,7 +9,7 @@ pub mod shape;
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Vec3},
-    physics::{Body, System},
+    physics::{Body, ContactLoad, MeshContactMode, Nsc, System},
 };
 use event::{Stats, Trigger};
 use flow::Flow;
@@ -76,13 +76,13 @@ impl Config {
         balance: Option<&mut Balance>,
         dt: f64,
         source: SourceMotion,
-    ) -> Option<Body> {
+    ) -> Option<(usize, Body)> {
         let q = source.frame.rotation;
         let offset = q.rotate(self.position.sample(rng)?);
         let orientation = q * self.alignment.sample(rng)?;
-        let mut body = match balance {
+        let (index, mut body) = match balance {
             Some(mix) => mix.sample(&self.families, rng)?,
-            None => shape::sample(&self.families, rng)?,
+            None => shape::sample_indexed(&self.families, rng)?,
         };
         body.orientation = orientation;
         body.position = source.frame.position + offset;
@@ -100,7 +100,7 @@ impl Config {
         (body.position.is_finite()
             && body.velocity.is_finite()
             && body.angular_velocity.is_finite())
-        .then_some(body)
+        .then_some((index, body))
     }
 }
 
@@ -116,7 +116,14 @@ struct BoxProcessor {
 }
 
 impl BoxProcessor {
-    fn process(&mut self, bodies: &[Body], trial: &mut System, events: &mut Stats) -> Option<()> {
+    fn process(
+        &mut self,
+        bodies: &[Body],
+        ids: &[usize],
+        trial: &mut System,
+        events: &mut Stats,
+    ) -> Option<Vec<usize>> {
+        let mut retained = Vec::with_capacity(ids.len());
         let mut next = Vec::with_capacity(bodies.len());
         for (i, body) in bodies.iter().enumerate() {
             let current = body.position;
@@ -134,15 +141,33 @@ impl BoxProcessor {
                 }
             }
             trial.add_body(body.clone());
+            retained.push(ids[i]);
             next.push(current);
         }
         self.sampled = next;
-        Some(())
+        Some(retained)
     }
+}
+
+/// Counts and kilograms by creator, independent of the shape or mass it produced.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FamilyStats {
+    pub emitted: Stats,
+    pub active: Stats,
+}
+
+#[derive(Clone, Debug)]
+struct Collector {
+    body: Body,
+    material: Nsc,
+    load: ContactLoad,
 }
 
 #[derive(Clone, Debug)]
 pub struct Emitter {
+    collector: Option<Collector>,
+    family_ids: Vec<usize>,
+    stats: Vec<FamilyStats>,
     config: Config,
     rng: Rng,
     balance: Option<Balance>,
@@ -193,6 +218,9 @@ impl Emitter {
             config.stationary_outlet(),
         )?;
         Some(Self {
+            collector: None,
+            family_ids: Vec::new(),
+            stats: vec![FamilyStats::default(); config.families.len()],
             config,
             rng,
             balance,
@@ -201,6 +229,44 @@ impl Emitter {
             time: 0.,
             events: Stats::default(),
         })
+    }
+
+    /// Configure a free rigid box before the first step. It participates in
+    /// gravity and all collisions but is excluded from detector, removal and
+    /// emission counters. This switches the whole batch to scalar NSC contacts
+    /// with Chrono PSOR (50 cold sweeps). Contact history is rebuilt each step.
+    pub fn set_collector(&mut self, mut body: Body, material: Nsc) -> bool {
+        if self.time != 0.
+            || body.fixed
+            || body.cuboid.is_none()
+            || body.validate().is_err()
+            || !body.orientation.norm().is_normal()
+            || !material.valid()
+        {
+            return false;
+        }
+        body.orientation = body.orientation.normalized();
+        self.collector = Some(Collector {
+            body,
+            material,
+            load: ContactLoad::default(),
+        });
+        true
+    }
+
+    /// Collector state and last world-space contact wrench about its current COM.
+    pub fn collector(&self) -> Option<(&Body, ContactLoad)> {
+        self.collector.as_ref().map(|c| (&c.body, c.load))
+    }
+
+    /// Zero-based family indices aligned with [Self::bodies].
+    pub fn family_ids(&self) -> &[usize] {
+        &self.family_ids
+    }
+
+    /// Cumulative births and current survivors in configuration order.
+    pub fn family_stats(&self) -> &[FamilyStats] {
+        &self.stats
     }
 
     pub fn time(&self) -> f64 {
@@ -296,36 +362,55 @@ impl Emitter {
         let mut trial = System::new(self.config.gravity);
         let mut processor = self.processor.clone();
         let mut events = self.events;
-        if let Some(processor) = &mut processor {
-            processor.process(&self.particles, &mut trial, &mut events)?;
+        let mut collector = self.collector.clone();
+        let offset = usize::from(collector.is_some());
+        if let Some(c) = &collector {
+            trial.mesh_contact_mode = MeshContactMode::Scalar;
+            trial.joint_solver = crate::joints::Solver::ChronoPsor;
+            if !trial.set_nsc(Some(c.material)) {
+                return None;
+            }
+            trial.add_body(c.body.clone());
+        }
+        let mut stats = self.stats.clone();
+        let mut family_ids = if let Some(processor) = &mut processor {
+            processor.process(&self.particles, &self.family_ids, &mut trial, &mut events)?
         } else {
             for body in &self.particles {
                 trial.add_body(body.clone());
             }
-        }
+            self.family_ids.clone()
+        };
         while flow.due() {
-            if trial.bodies().len() >= MAX_ACTIVE {
+            if family_ids.len() >= MAX_ACTIVE {
                 return None;
             }
-            let body = self
+            let (family, body) = self
                 .config
                 .generate(&mut rng, balance.as_mut(), dt, source)?;
             flow.record(body.mass())?;
+            stats[family].emitted.record(body.mass())?;
+            family_ids.push(family);
             trial.add_body(body);
         }
         let post = self.config.trigger.filter(|_| processor.is_none());
         let previous = post.map(|trigger| {
             (
                 trigger,
-                trial
-                    .bodies()
+                trial.bodies()[offset..]
                     .iter()
                     .map(|b| b.position)
                     .collect::<Vec<_>>(),
             )
         });
         trial.step(dt).ok()?;
+        if let Some(c) = &mut collector {
+            c.load = trial.contact_load_at(0, trial.body(0)?.position)?;
+        }
         let mut particles = trial.into_bodies();
+        if let Some(c) = &mut collector {
+            c.body = particles.remove(0);
+        }
         if let Some((trigger, previous)) = previous {
             let mut keep = 0;
             for (i, start) in previous.into_iter().enumerate() {
@@ -336,10 +421,21 @@ impl Emitter {
                     }
                 }
                 particles.swap(keep, i);
+                family_ids.swap(keep, i);
                 keep += 1;
             }
             particles.truncate(keep);
+            family_ids.truncate(keep);
         }
+        for s in &mut stats {
+            s.active = Stats::default();
+        }
+        for (body, &index) in particles.iter().zip(&family_ids) {
+            stats[index].active.record(body.mass())?;
+        }
+        self.stats = stats;
+        self.family_ids = family_ids;
+        self.collector = collector;
         self.time = time;
         self.config.flow = flow;
         self.events = events;

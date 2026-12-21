@@ -82,6 +82,26 @@ int main() {
     ku << -1., -1., 2., 7., 7.;
     kv << 2., 2., 2., 2., 7., 10., 10., 10., 10.;
     sample(2, ChSurfaceNurbs(1, 3, patch, &ku, &kv, &w));
+
+    // Redundant knots on both axes of an extruded rational quadratic.
+    // Sample this input directly. Rust performs the inverse knot insertions.
+    ChMatrixDynamic<ChVector3d> extruded(4, 3);
+    ChMatrixDynamic<> weights2(4, 3);
+    const double x[] = {0., .4, 8./7, 2.};
+    const double y[] = {0., 12./11, 2.};
+    const double z[] = {0., .8, 12./7, 0.};
+    const double wu[] = {1., 1.25, 1.75, 1.};
+    const double wv[] = {1., 1.375, 2.};
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            extruded(i, j) = ChVector3d(x[i], y[j], z[i]);
+            weights2(i, j) = wu[i] * wv[j];
+        }
+    }
+    ChVectorDynamic<> tu(7), tv(5);
+    tu << -2., -2., -2., 0., 6., 6., 6.;
+    tv << 2., 2., 5., 10., 10.;
+    sample(3, ChSurfaceNurbs(2, 1, extruded, &tu, &tv, &weights2));
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

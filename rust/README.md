@@ -1426,6 +1426,45 @@ step requests.
 - `createArchiveRegistry` looks up known Chrono tags and versions. Its
   immutable metadata does not provide dynamic C++ registration or casting.
 
+### Scalar Schur systems
+
+`createDescriptor` and Rust `SystemDescriptor` use each variable's local
+inverse when there are no extra blocks. For additional mass blocks, supply
+the entire active inverse in row-major order with `setMassInverse`. Blocks
+with stiffness or damping disable Schur operations. Check `supportsSchur`
+after setting the inverse.
+
+`schurRhs()` writes inverse mass times force into the state.
+`schurProduct(lambda, true)` returns the product and reciprocal diagonal.
+The local path overwrites the state with the correction when rows are active.
+The external inverse path leaves the state intact. `schurIncrement(base)`
+uses stored multipliers. Without a supplied base the local path starts at the
+current state and the external path starts at zero. `schurIncrementBy(lambda)`
+adds to the current state in either case. Supply one multiplier per active row.
+`feasibility()` follows Chrono by evaluating disabled constraints as well.
+
+### Curve and surface editing
+
+`elevateDegree()` and `removeKnot(u)` return new rational curves. Use the
+stored knot value for `u`. On a surface supply the axis first, for example
+`await patch.elevateDegree("u")`. Removal checks that reinsertion recovers
+the geometry. Strict tolerances can reject valid high-degree changes.
+The C++ reference evaluates the original geometry and derivatives.
+The edit algorithms are Rust extensions.
+
+### More simulation interfaces
+
+- `createSliderAssembly` reuses a Jacobian within each trial by default.
+  Specify `jacobianUpdate: "EVERY_ITERATION"` to rebuild at each correction.
+- `simulateSlewingBeam` models a planar, full-order Euler chain. It reports
+  motor torque and tip displacement during spin-up and steady rotation.
+- `stepThermoelastic` on a parsed mesh advances temperature and then solves
+  for displacement on linear tetrahedra. Deformation does not change heat flow.
+- `world.scanHost` uses the CPU renderer's nearest-hit and clipping order.
+  A surface closer than the near limit can hide a farther object.
+- `createEmitter` accepts a moving box `collector` and reports the reaction
+  and family counts. Dense packing with persistent contact is unverified.
+
 ### Inspecting collision assets
 
 `surface::ObjReport::from_obj` and `await inspectConnectedObj(source, bytes,

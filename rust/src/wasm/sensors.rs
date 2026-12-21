@@ -260,6 +260,35 @@ pub extern "C" fn scan(
     )
 }
 
+/// Single-ray host renderer output. The near test follows closest-hit selection.
+#[no_mangle]
+pub extern "C" fn scan_host(
+    width: usize,
+    height: usize,
+    fov: f64,
+    low: f64,
+    high: f64,
+    near: f64,
+    far: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    mount: i32,
+) -> usize {
+    WORLD
+        .with_borrow(|s| {
+            let lidar = Lidar::new(width, height, fov, low, high, near, far)?;
+            let (pose, id, _) =
+                sensor_pose(s, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))?;
+            write_lidar(lidar.scan_host(s, pose, id)?)
+        })
+        .unwrap_or(0)
+}
+
 /// Multi-sample lidar with the same six-value return layout as scan.
 /// A mixed-body mean uses body -1 and a nonzero range.
 #[no_mangle]

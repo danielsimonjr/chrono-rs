@@ -4,13 +4,13 @@ use super::{Basis, Nurbs, Vec3};
 // de Boor interpolation in homogeneous coordinates. Keep Euclidean points
 // and scale weights before blending to avoid ever forming a large w * xyz.
 #[derive(Clone, Copy)]
-struct Control {
-    point: Vec3,
-    weight: f64,
+pub(super) struct Control {
+    pub(super) point: Vec3,
+    pub(super) weight: f64,
 }
 
 impl Control {
-    fn blend(self, other: Self, lo: f64, u: f64, hi: f64) -> Option<Self> {
+    pub(super) fn blend(self, other: Self, lo: f64, u: f64, hi: f64) -> Option<Self> {
         let width = hi - lo;
         let scale = self.weight.max(other.weight);
         let left = (self.weight / scale) * ((hi - u) / width);
@@ -87,7 +87,7 @@ impl Nurbs {
         }
     }
 
-    fn split_at_knot(&self, u: f64) -> Option<(Self, Self)> {
+    pub(super) fn split_at_knot(&self, u: f64) -> Option<(Self, Self)> {
         let [start, end] = self.basis.domain();
         if !(start < u && u < end) {
             return None;

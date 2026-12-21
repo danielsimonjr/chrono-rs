@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+class ChParticleRemoverBox : public ChParticleProcessor	26	rust/src/particle.rs Emitter::set_box_remover	createEmitter.remover	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs
+ChParticleRemoverBox()	28	rust/src/particle.rs Emitter::set_box_remover	createEmitter.remover	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Explicit setup only.
+void SetBox(const ChVector3d& lengths, const ChFrame<>& frame)	35	rust/src/particle/event.rs Trigger::Box	createEmitter.remover.size	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs
+ChBox& GetBox()	43	missing	missing	missing — No mutable access to the box.
+void SetRemoveOutside(bool invert)	51	rust/src/particle/event.rs Trigger::Box	createEmitter.remover.shape	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Inside and outside configuration.
