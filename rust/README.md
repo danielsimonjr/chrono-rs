@@ -2,6 +2,8 @@
 
 This experimental port runs the same Rust simulation on native platforms and in a browser or Node.js. It builds without third-party Rust dependencies, CUDA, CMake, a C++ compiler or a JavaScript build step. Existing CMake builds and bindings are unchanged.
 
+See [port progress](PARITY.md#port-progress) for the developer inventory, paired C++ reference data and outstanding comparisons.
+
 ## Build and verify
 
 To get just the Rust workspace, examples and data, download the `chrono-rust-source` artifact from the [Rust and WebAssembly workflow](https://github.com/danielsimonjr/chrono_rs/actions/workflows/rust.yml). Unzip the artifact, extract `chrono-rust-src.tar.gz` and enter `chrono-rs`. From the root of a full Git checkout, `sh rust/package-source.sh > chrono-rust-src.tar.gz` creates this archive from the current commit. Choose `chrono-wasm-runtime` for the [JavaScript API](#javascript-users) alone or `chrono-wasm` for the API with the browser viewer, examples and sample data.
@@ -2541,6 +2543,35 @@ triangle's barycentric weights. Fixed corners contribute their retained
 speeds and absorb their share without redistributing it to free corners.
 Forces apply only to this step. Existing node loads persist. Empty hit
 lists advance the ordinary Chrono implicit step.
+
+For independent surface properties and a choice of contact law, use
+`stepSmcPair` with the hits from the same incoming mesh. Choose one step
+method per timestep.
+
+```js
+const surfaces = [
+    { restitution: 0.5, elasticity: { young: 8192, poisson: 0.25 } },
+    { restitution: 0.75, elasticity: { young: 16384, poisson: 0.375 } },
+];
+const reactions = mesh.stepSmcPair(1 / 128, hits, { model: "hertz" }, surfaces);
+```
+
+In Rust pass `physics::Smc` and two `truss::SmcSurface` records to
+`mesh.step_smc_pair(dt, &hits, settings, surfaces)?`. The surfaces must
+follow the order of the triangle lists used to query contacts. Each
+hit supplies the combined friction coefficient. Both APIs return forces
+on the second triangle of each hit.
+
+The default uses material-based Hertz contact. Set `useMaterialProperties`
+to false to use each surface's `coefficients` with `kn`, `kt`, `gn` and `gt`.
+Models are `"hertz"`, `"hooke"`, `"plainCoulomb"` and `"flores"`. Set
+`adhesion: "dmt"` in the settings to use `coefficients.adhesionDmt`
+(N/√m). Otherwise the constant attraction uses `coefficients.adhesion`
+(N). As in this C++ version, Flores follows Hooke and Perko follows
+constant adhesion. The default effective radius is 0.1 m, independent
+of the sweep radii. Override it with `effectiveRadius` in metres.
+Turning off `oneStep` suppresses tangential displacement while retaining
+damping. Plain Coulomb uses its own velocity law.
 
 ### Bullet contact points on deformable triangles
 
@@ -5310,10 +5341,11 @@ fn main() -> Result<(), chrono_rs::physics::Error> {
 | core, functions | Vectors, quaternions, frames, scalar time laws and interpolation | Double precision. Polynomial third derivatives use the analytic formula. |
 | geometry, collision | Primitive properties and queries, two-sided triangle surfaces against all four primitives | Linear penalty, smooth Hooke, Hertz, Plain Coulomb or non-smooth impulses with Coulomb friction. Mesh pairs use swept, oriented triangles and discrete contact tests. Dense overlaps may require quadratic storage. |
 | particlefactory | Seeded emission, count and mass reservoirs, box and plane detectors, removal | Spheres, boxes, capsules and cylinders with a fixed source pose. Up to 2,048 active particles. |
-| physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Diagonal local inertia. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
+| physics | Persistent loads, compliant bushings, rigid bodies, composite inertia, spring dampers, guides, distances, spherical joints, hinges, welds, sliding and compound joints, speed motors, gears and rack-and-pinion drives | Standalone rigid bodies use diagonal local inertia. Coupled mesh bodies support full tensors. Guides leave rotation free. Constraints use a linearized velocity solve, so large steps can cause drift. |
 | hydraulics | Two- and three-volume actuators, directional valve, throttle and cylinder end stops | Prescribed motion, one translating load or two rigid-body anchors. Explicit coupling requires small steps. |
-| solver | Projected SOR, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
-| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone Euclidean state methods. The rigid-body system uses semi-implicit Euler. |
+| solver | Projected SOR, projected Jacobi, APGD, Coulomb contact, projected Barzilai–Borwein, MINRES, restarted GMRES, BiCGSTAB, real and complex sparse LU, sparse QR | Rigid solvers use diagonal inverse mass. MINRES requires a symmetric matrix. |
+| timestepper | Explicit integrators and implicit Newmark and HHT for linear structures, cubic spring networks, 3D trusses and corotational solids | Standalone rigid bodies use semi-implicit Euler. XYZ meshes can use linearized implicit Euler with node, face or rigid-body links. |
+| fea, XYZ contact | [Smooth contact](#smooth-contact-between-deforming-triangles) and projected contact on swept triangles | The smooth solver accepts one material pair per step. No multi-step slip history. |
 | fea, linear | Bars, four- and ten-node solids, static and dynamic beams, layered triangular shells, thermal conduction and sparse assembly | New diagonal-preconditioned conjugate gradient solver for positive definite systems. Shell dynamics are explicit. |
 | modal | Natural frequencies, mode shapes, harmonic response, modal superposition and Craig–Bampton assemblies | Dense models allow 256 coordinates per component and assembly. Sparse harmonic analysis accepts up to 50,000 in Wasm subject to fill-in. No floating reference frames or nonlinear static correction. |
 | chrono_fsi | Weakly compressible SPH, periodic and open axes, four kernels, two pressure laws, laminar and unilateral artificial viscosity, adaptive explicit steps, Euler, midpoint RK2 and symplectic integration, consistent gradients and Laplacians, δ-SPH density diffusion, Shepard filtering, density summation, particle diagnostics and box queries, XSPH, PPST and diffusion shifting | CPU fluid solver with Adami boundaries and separate rigid-body or shell coupling. No implicit SPH or granular continuum solver. |

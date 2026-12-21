@@ -4,6 +4,7 @@ set -eu
 runtime=${1:-dist-runtime}
 wasm=$runtime/chrono_rs.wasm
 
+node rust/check-parity.mjs
 node rust/tests/runtime.mjs "$runtime"
 node rust/web/test.mjs "$wasm"
 for suite in rust/tests/*.mjs; do

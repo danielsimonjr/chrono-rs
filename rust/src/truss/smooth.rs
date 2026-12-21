@@ -3,8 +3,52 @@ use super::{AnalysisError, Error, Mesh, Vec3};
 use crate::{
     fea::TriangleContact,
     geometry::Contact,
-    physics::{smc, Material, Smc, SmcMaterial, SmcModel},
+    physics::{smc, HertzMaterial, Material, Smc, SmcMaterial, SmcModel},
 };
+
+/// Properties of one side of a deformable XYZ contact pair.
+/// Each contact supplies its own combined friction coefficient.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SmcSurface {
+    /// Coefficient of restitution in [0, 1].
+    pub restitution: f64,
+    /// Direct stiffness, damping and adhesion coefficients.
+    pub coefficients: SmcMaterial,
+    /// Young's modulus and Poisson's ratio for material-based contact.
+    pub elasticity: HertzMaterial,
+}
+
+impl Default for SmcSurface {
+    fn default() -> Self {
+        Self {
+            restitution: 0.4,
+            coefficients: SmcMaterial::default(),
+            elasticity: HertzMaterial::default(),
+        }
+    }
+}
+
+impl SmcSurface {
+    fn proxy(self) -> Result<smc::Surface, Error> {
+        if !(0.0..=1.).contains(&self.restitution)
+            || !self.coefficients.valid()
+            || !self.elasticity.valid()
+        {
+            return Err(Error::InvalidProjection);
+        }
+        Ok(smc::Surface {
+            // ChContactTriangleXYZ::GetContactableMass always returns 1 kg.
+            // The structural solve still uses the actual nodal masses.
+            mass: 1.,
+            material: Material {
+                restitution: Some(self.restitution),
+                ..Default::default()
+            },
+            smc_material: self.coefficients,
+            hertz_material: self.elasticity,
+        })
+    }
+}
 
 impl Mesh {
     /// Advance with ChSystemSMC Hooke coefficients, single-step tangential
@@ -20,6 +64,34 @@ impl Mesh {
         if !material.valid() || material.adhesion_dmt != 0. {
             return Err(Error::InvalidProjection.into());
         }
+        let settings = Smc {
+            model: SmcModel::Hooke,
+            use_material_properties: false,
+            ..Default::default()
+        };
+        let surface = SmcSurface {
+            coefficients: material,
+            ..Default::default()
+        };
+        self.step_smc_pair(dt, contacts, settings, [surface; 2])
+    }
+
+    /// Apply one smooth contact law to two XYZ surfaces and advance the mesh.
+    /// The ordered surfaces correspond to the first and second triangle of
+    /// every hit. The returned forces act on the second triangles. Contact
+    /// geometry uses Chrono's default 0.1 m curvature radius unless overridden.
+    pub fn step_smc_pair(
+        &mut self,
+        dt: f64,
+        contacts: &[TriangleContact],
+        settings: Smc,
+        surfaces: [SmcSurface; 2],
+    ) -> Result<Vec<Vec3>, AnalysisError> {
+        if !settings.valid() {
+            return Err(Error::InvalidProjection.into());
+        }
+        let [first, second] = surfaces.map(SmcSurface::proxy);
+        let (mut first, mut second) = (first?, second?);
         if !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidStep.into());
         }
@@ -27,11 +99,6 @@ impl Mesh {
             self.step_chrono_implicit(dt)?;
             return Ok(Vec::new());
         }
-        let settings = Smc {
-            model: SmcModel::Hooke,
-            use_material_properties: false,
-            ..Default::default()
-        };
         let mut loads = vec![Vec3::ZERO; self.nodes.len()];
         let mut forces = Vec::with_capacity(contacts.len());
         for hit in contacts {
@@ -39,24 +106,14 @@ impl Mesh {
             if !(hit.friction as f32).is_finite() {
                 return Err(Error::InvalidProjection.into());
             }
-            // ChContactTriangleXYZ returns one kilogram for each proxy.
-            // Only the structural solve uses the actual nodal masses.
-            let proxy = smc::Surface {
-                mass: 1.,
-                material: Material {
-                    friction: Some(hit.friction),
-                    ..Default::default()
-                },
-                smc_material: material,
-                hertz_material: Default::default(),
-            };
+            first.material.friction = Some(hit.friction);
+            second.material.friction = Some(hit.friction);
             let geometry = Contact {
                 normal: hit.normal,
                 point_a: hit.point_a,
                 point_b: hit.point_b,
                 depth: hit.distance,
-                // Direct Hooke coefficients and constant adhesion ignore radius.
-                effective_radius: 1.,
+                effective_radius: 0.1,
             };
             let mut relative = Vec3::ZERO;
             for (id, w) in weights {
@@ -65,7 +122,7 @@ impl Mesh {
             if !relative.is_finite() {
                 return Err(Error::NonFinite.into());
             }
-            let force = smc::surface_force(settings, &proxy, &proxy, geometry, relative, dt)
+            let force = smc::surface_force(settings, &first, &second, geometry, relative, dt)
                 .ok_or(Error::NonFinite)?;
             for (id, w) in weights {
                 if !self.nodes[id].fixed {
