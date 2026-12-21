@@ -100,6 +100,16 @@ pub extern "C" fn mesh_is_fixed(i: usize) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn mesh_set_corotated(enabled: bool) {
+    MESH.with_borrow_mut(|m| m.set_corotated(enabled));
+}
+
+#[no_mangle]
+pub extern "C" fn mesh_corotated() -> bool {
+    MESH.with_borrow(Mesh::corotated)
+}
+
+#[no_mangle]
 pub extern "C" fn mesh_force_to_rest() {
     MESH.with_borrow_mut(Mesh::force_to_rest);
 }

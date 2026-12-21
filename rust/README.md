@@ -1957,6 +1957,17 @@ order. The rotation uses the original shape gradients even after
 rejects collapsed or inverted elements. It leaves linear stress and
 the mesh stepping law unchanged.
 
+Call `mesh.setCorotated(true)` or Rust `Mesh::set_corotated(true)` to use
+those elastic forces for every tetrahedron at each explicit stage,
+including projected and coupled rigid contact steps. Read the setting
+with `mesh.corotated()`. New meshes default to linear forces. Relaxation
+preserves the setting. Pass `false` to return to linear forces.
+
+An invalid rotation at a trial stage or after contact projection rejects
+the step and preserves the accepted state. Position edits remain available
+to repair invalid geometry. Static and linearized implicit solves continue
+to use linear tetrahedra regardless of this explicit setting.
+
 Set a free node's current world velocity in m/s with
 `mesh.setVelocity(id, [vx, vy, vz])` or Rust `Mesh::set_velocity`.
 You can do this before assembly or between steps. The edit preserves
