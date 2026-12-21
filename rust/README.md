@@ -2654,6 +2654,25 @@ The normal points from A to B. Apply the reported world force to B at
 `pointB` and its negative to A at `pointA` when calculating net loads.
 Both impulses are already included in the updated motion.
 
+### Tying deformable nodes during a stack step
+
+Use `Mesh::step_rigid_stack_linked` or `mesh.stepRigidStackLinked` with the
+same arguments as the shared-radius stack step and a list of node pairs
+immediately after the deformable faces.
+
+```js
+const step = mesh.stepRigidStackLinked(dt, bodies, faces, [[0, 6]], radii, materials, options);
+const forceOnNodeZero = step.linkForces[0];
+```
+
+Each pair ties the XYZ positions of two distinct nodes. At least one
+endpoint must be free. Supply the pairs on every step in solver order.
+Each sweep processes the ties before contacts, so a finite number of
+sweeps can leave a residual. Each tie uses three Wasm solver rows.
+Rust returns `(StackContacts, Vec<Vec3>)`. JavaScript adds `linkForces` to
+the stack result. The vectors give world forces in newtons on the first
+endpoint of each pair, in input order. The second gets the opposite force.
+
 ### Different sweep radii and collision envelopes
 
 Use `Mesh::step_rigid_stack_with_margins` in Rust or

@@ -91,6 +91,8 @@ fn shared_margins(
     Ok(margins)
 }
 
+const DEFAULT_FILTERS: [(u8, u16); 257] = [(0, 0x7fff); 257];
+
 impl Mesh {
     /// Project up to 256 moving triangles against a common XYZ surface.
     /// Each contact carries its body index and the world force on the mesh.
@@ -164,6 +166,7 @@ impl Mesh {
                 dt,
                 bodies,
                 faces,
+                &[],
                 &margins,
                 material,
                 |_| material,
@@ -175,6 +178,7 @@ impl Mesh {
                 &[],
                 &[],
             )?
+            .0
             .surface
             .rigid)
     }
@@ -204,6 +208,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             &margins,
             material,
             |_| material,
@@ -215,7 +220,7 @@ impl Mesh {
             &[],
             &[],
         )
-        .map(|result| result.surface)
+        .map(|(result, _)| result.surface)
     }
 
     /// Supply one material per rigid mesh in body order, then the deformable material.
@@ -240,6 +245,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             &margins,
             skin,
             |i| rigid[i].compose(skin),
@@ -251,7 +257,7 @@ impl Mesh {
             &[],
             &[],
         )
-        .map(|result| result.surface)
+        .map(|(result, _)| result.surface)
     }
 
     /// Couple 1–256 rigid bodies with an XYZ surface and each other.
@@ -273,16 +279,58 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        let margins = shared_margins(bodies.len(), radii, envelopes)?;
-        self.step_rigid_stack_with_margins(
+        self.step_rigid_stack_linked(
             dt,
             bodies,
             faces,
-            &margins,
+            &[],
+            radii,
+            envelopes,
             materials,
             bounce_threshold,
             settings,
             history,
+        )
+        .map(|(contacts, _)| contacts)
+    }
+
+    /// As in [Self::step_rigid_stack], with bilateral XYZ node ties solved
+    /// before the contacts in every sweep. Each `[a, b]` ties the positions
+    /// of two distinct nodes, at least one of which must be free.
+    /// Returns contacts and the world force on node a in link input order.
+    /// Node b receives the opposite force.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_rigid_stack_linked(
+        &mut self,
+        dt: f64,
+        bodies: &mut [RigidMesh],
+        faces: &[[usize; 3]],
+        links: &[[usize; 2]],
+        radii: [f64; 2],
+        envelopes: [f64; 2],
+        materials: &[SurfaceMaterial],
+        bounce_threshold: f64,
+        settings: Projection,
+        history: &mut RigidTriangleHistory,
+    ) -> Result<(StackContacts, Vec<Vec3>), Error> {
+        let margins = shared_margins(bodies.len(), radii, envelopes)?;
+        let filters = &DEFAULT_FILTERS[..margins.len()];
+        if materials.len() != margins.len() {
+            return Err(Error::InvalidProjection);
+        }
+        self.filtered_batch(
+            SurfaceProperties::default(),
+            dt,
+            bodies,
+            faces,
+            links,
+            &margins,
+            materials,
+            filters,
+            bounce_threshold,
+            settings,
+            history,
+            &[],
         )
     }
 
@@ -301,11 +349,10 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
     ) -> Result<StackContacts, Error> {
-        const DEFAULTS: [(u8, u16); 257] = [(0, 0x7fff); 257];
         if !(1..=256).contains(&bodies.len()) {
             return Err(Error::InvalidProjection);
         }
-        let filters = &DEFAULTS[..=bodies.len()];
+        let filters = &DEFAULT_FILTERS[..=bodies.len()];
         self.step_rigid_stack_filtered(
             dt,
             bodies,
@@ -347,6 +394,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             margins,
             materials,
             filters,
@@ -355,6 +403,7 @@ impl Mesh {
             history,
             &[],
         )
+        .map(|(contacts, _)| contacts)
     }
 
     /// As in [Self::step_rigid_stack_filtered], with one filter for each
@@ -386,6 +435,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             margins,
             materials,
             filters,
@@ -394,6 +444,7 @@ impl Mesh {
             history,
             &[],
         )
+        .map(|(contacts, _)| contacts)
     }
 
     /// Supply one material and filter per rigid mesh, then one per XYZ
@@ -425,6 +476,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             margins,
             materials,
             filters,
@@ -433,6 +485,7 @@ impl Mesh {
             history,
             &[],
         )
+        .map(|(contacts, _)| contacts)
     }
 
     /// Supply one [sweep radius, envelope] in metres, material and filter
@@ -464,6 +517,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            &[],
             margins,
             materials,
             filters,
@@ -472,6 +526,7 @@ impl Mesh {
             history,
             &[],
         )
+        .map(|(contacts, _)| contacts)
     }
 
     /// As in [Self::step_rigid_stack_face_margins], with one fixed flag per
@@ -699,11 +754,12 @@ impl Mesh {
                 poses.push((i, position, rotation));
             }
         }
-        let result = self.filtered_batch(
+        let (result, _) = self.filtered_batch(
             properties,
             dt,
             bodies,
             faces,
+            &[],
             margins,
             materials,
             filters,
@@ -726,6 +782,7 @@ impl Mesh {
         dt: f64,
         bodies: &mut [RigidMesh],
         faces: &[[usize; 3]],
+        links: &[[usize; 2]],
         margins: &[[f64; 2]],
         materials: &[SurfaceMaterial],
         filters: &[(u8, u16)],
@@ -733,7 +790,7 @@ impl Mesh {
         settings: Projection,
         history: &mut RigidTriangleHistory,
         fixed: &[bool],
-    ) -> Result<StackContacts, Error> {
+    ) -> Result<(StackContacts, Vec<Vec3>), Error> {
         if !(1..=256).contains(&bodies.len())
             || filters
                 .iter()
@@ -765,6 +822,7 @@ impl Mesh {
             dt,
             bodies,
             faces,
+            links,
             margins,
             skin,
             |i| rigid[i],
@@ -787,6 +845,7 @@ impl Mesh {
         dt: f64,
         bodies: &mut [RigidMesh],
         faces: &[[usize; 3]],
+        links: &[[usize; 2]],
         margins: &[[f64; 2]],
         material: SurfaceMaterial,
         interface: impl Fn(usize) -> SurfaceMaterial,
@@ -797,7 +856,7 @@ impl Mesh {
         stack_materials: Option<StackLaws<'_>>,
         filters: &[(u8, u16)],
         fixed: &[bool],
-    ) -> Result<StackContacts, Error> {
+    ) -> Result<(StackContacts, Vec<Vec3>), Error> {
         if !(1..=256).contains(&bodies.len())
             || (margins.len() != bodies.len() + 1 && margins.len() != bodies.len() + faces.len())
         {
@@ -891,6 +950,7 @@ impl Mesh {
         };
         let mut pairs = self.surface_constraints(
             settings.solver.max_iterations,
+            links.len(),
             &skin,
             faces,
             skin_margins,
@@ -914,7 +974,7 @@ impl Mesh {
         let (forces, torques) = self.project_coupled_fixed(
             dt,
             ExplicitMethod::SemiImplicit,
-            &[],
+            links,
             (&pairs, NO_EDGES),
             settings,
             &mut next,
@@ -943,7 +1003,9 @@ impl Mesh {
         history.proxies = proxies;
         history.stack = stack_materials.is_some();
         let mut result = StackContacts::default();
-        for (index, (pair, force)) in pairs.into_iter().zip(forces).enumerate() {
+        // Link forces precede contact forces. Torques only index contacts.
+        let (link_forces, contact_forces) = forces.split_at(links.len());
+        for (index, (pair, &force)) in pairs.into_iter().zip(contact_forces).enumerate() {
             match pair {
                 ConstraintPair::Bodies(hit, ..) => result.pairs.push(RigidPairContact {
                     force,
@@ -959,6 +1021,6 @@ impl Mesh {
                 }
             }
         }
-        Ok(result)
+        Ok((result, link_forces.to_vec()))
     }
 }

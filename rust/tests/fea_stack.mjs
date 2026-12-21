@@ -94,7 +94,8 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
     const upper = bodies.at(-1), lower = bodies.slice(0, -1);
     const quad = compounds[1];
     const ids = [...new Set(faces.flat())];
-    const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)), bodies];
+    const snapshot = () => [mesh.time, ...ids.map(i => mesh.node(i)), ...ids.map(i => mesh.bar(i)),
+        ...(scene.linked ? [mesh.node(6), mesh.bar(3)] : []), bodies];
     const before = structuredClone(snapshot());
     if (fixed || kinematic) {
         const operation = prescribedStep(mesh, scene);
@@ -215,7 +216,7 @@ function checkRollback(mesh, bodies, materials, faces, margins, filters, advance
         [dt, bodies, faces, radii, materials, { restitution: 0 }],
         [Number.MAX_VALUE, bodies, faces, radii, materials, settings],
     ]) {
-        assert.throws(() => mesh.stepRigidStack(...args), RangeError);
+        assert.throws(() => advance(...args), RangeError);
         assert.deepEqual(snapshot(), before);
     }
 }
@@ -248,7 +249,13 @@ async function replay(rows, initial, trial, scene) {
     let advance = mesh.stepRigidStack;
     const prescribed = kinematic ?? fixed;
     const spin = initial[0].angularVelocity;
-    if (prescribed) {
+    if (scene.linked) {
+        const added = mesh.addNode(mesh.node(0).position);
+        const anchor = mesh.addNode(mesh.node(3).position, true);
+        mesh.addBar(added, anchor, { area: 0.25, density: 16, young: 400, damping: 1 / 64 });
+        advance = (step, input, skin, distances, surfaces, options) =>
+            mesh.stepRigidStackLinked(step, input, skin, [[0, added]], distances, surfaces, options);
+    } else if (prescribed) {
         const operation = prescribedStep(mesh, scene);
         advance = (step, input, skin, distances, surfaces, masks, options) =>
             operation(step, input, skin, distances, surfaces, masks, prescribed, options);
@@ -273,7 +280,7 @@ async function replay(rows, initial, trial, scene) {
     for (let step = 1; step <= 64; step++) {
         const row = rows[trial * 64 + step - 1], end = start + stride * row[start - 1];
         const label = `${n} supports, ${patches.length} patches, mu=${friction}, step ${step}`;
-        assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 19 * n, friction, step, dt * step]);
+        assert.deepEqual([row.length, ...row.slice(0, 3)], [end + 19 * n + (scene.linked ? 9 : 0), friction, step, dt * step]);
         function compare(column, values, tolerance = 1e-13) {
             values.forEach((value, i) => {
                 const expected = row[column + i];
@@ -287,8 +294,17 @@ async function replay(rows, initial, trial, scene) {
         const options = masks ? [masks, projection] : [margins ? projection : settings];
         if (step === 20) checkRollback(mesh, bodies, materials, patches, margins, masks, advance, scene);
         const before = structuredClone(bodies);
-        const { bodies: next, contacts, selfContacts, pairs } =
+        const { bodies: next, contacts, selfContacts, pairs, linkForces } =
             advance(dt, bodies, patches, margins ?? radii, materials, ...options);
+        if (scene.linked) {
+            // Node 6 shares node 0's initial position but carries no external
+            // load. Chrono reports the coincidence force on the first node.
+            const duplicate = mesh.node(6);
+            const offset = end + 19 * n;
+            assert.equal(linkForces.length, 1);
+            compare(offset, [...duplicate.position, ...duplicate.velocity]);
+            compare(offset + 6, linkForces[0], 3e-12);
+        }
         assert.deepEqual(bodies, before);
         assert.equal(mesh.time, row[2]);
         assert.equal(next.length, n);
@@ -484,6 +500,9 @@ async function replay(rows, initial, trial, scene) {
     } else if (split) {
         assert.deepEqual(counts, [0, 132, 192]);
         assert.deepEqual(loaded, [0, 96, trial === 0 ? 169 : 105]);
+    } else if (scene.linked) {
+        assert.deepEqual(counts, [0, 135, 192]);
+        assert.deepEqual(loaded, [0, 96, trial === 0 ? 165 : 103]);
     } else if (n === 1) {
         assert.deepEqual(counts, [0, 129]);
         assert.deepEqual(loaded, [0, 96]);
@@ -502,6 +521,7 @@ const surfaceSettings = {
 for (const [file, initial, scene = {}] of [
     ["fea-bullet-mobile-envelope.csv", [{ ...two[1], mass: 8, inertia: [2, 2, 2] }]],
     ["fea-bullet-stack.csv", two],
+    ["fea-bullet-stack-linked.csv", two, { linked: true }],
     ["fea-bullet-stack-three.csv", three],
     ["fea-bullet-stack-self.csv", two, { self: true }],
     ["fea-bullet-stack-seam.csv", two, { seam: true }],
@@ -890,4 +910,65 @@ for (const [i, row] of resistanceRows.entries()) {
     assert.equal(mesh.time, 0);
     const impact = step([law, law]);
     checkImpact(resistanceFile, row, impact);
+}
+
+// Nodes 6 and 7 coincide with skin nodes 0 and 1. Apply the loads only
+// to the extra nodes, so they must pass through the links to reach the plate.
+async function linkedPatch() {
+    const mesh = await truss();
+    for (const i of [0, 1]) {
+        const id = mesh.addNode(mesh.node(i).position);
+        mesh.addBar(id, 3 + i, { area: 0.25, density: 16, young: 400 });
+    }
+    mesh.setLoad(6, [4, 0, -12]);
+    mesh.setLoad(7, [0, 6, 0]);
+    return mesh;
+}
+
+{
+    const plate = [{ ...two[1], mass: 8 }];
+    const materials = [material, material];
+    const options = { ...settings, stabilization: 0, maxIterations: 100 };
+    const snapshot = m => [m.time, ...Array.from({ length: 8 }, (_, i) => m.node(i))];
+    const check = (actual, expected) => {
+        assert.equal(actual.length, 3);
+        actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-12, `${actual} vs ${expected}`));
+    };
+    const step = (m, bodies, links) => m.stepRigidStackLinked(dt, bodies, faces, links, radii, materials, options);
+
+    // An empty link list preserves the ordinary stack result and node state.
+    const plain = await linkedPatch(), empty = await linkedPatch();
+    const ordinary = plain.stepRigidStack(dt, plate, faces, radii, materials, options);
+    assert.deepEqual(step(empty, plate, []), { ...ordinary, linkForces: [] });
+    assert.deepEqual(snapshot(empty), snapshot(plain));
+
+    const links = [[0, 6], new Uint32Array([1, 7])];
+    const linked = await linkedPatch(), reversed = await linkedPatch();
+    const result = step(linked, plate, links);
+    const opposite = step(reversed, plate, [[6, 0], [7, 1]]);
+    assert.equal(result.linkForces.length, 2);
+    // Each tied pair shares horizontal load equally. The 12 N normal
+    // load accelerates the central pair (2 kg each) and 8 kg plate at
+    // -1 m/s². The other two skin corners separate without an impulse.
+    check(result.linkForces[0], [2, 0, -10]);
+    check(result.linkForces[1], [0, 3, 0]);
+    check(result.bodies[0].velocity, [0, 0, -dt]);
+    for (const i of [0, 6]) check(linked.node(i).velocity, [dt, 0, -dt]);
+    for (const i of [1, 7]) check(linked.node(i).velocity, [0, 1.5 * dt, 0]);
+    assert.equal(result.contacts.length, 3);
+    for (const { pointB: [x, y], force } of result.contacts) {
+        check(force, [0, 0, x === 0 && y === 0 ? 8 : 0]);
+    }
+    result.linkForces.forEach((f, i) => check(opposite.linkForces[i], f.map(x => -x)));
+    assert.deepEqual(snapshot(linked), snapshot(reversed));
+
+    const saved = snapshot(linked);
+    for (const invalid of [null, [0, 6], [[0]], [[0, 6, 7]], [[0, 0]], [[3, 4]], [[0, -1]],
+        [[0, 0.5]], [[0, 6], [1, 8]], [[0, 2 ** 32]]]) {
+        assert.throws(() => step(linked, result.bodies, invalid), RangeError);
+        assert.deepEqual(snapshot(linked), saved);
+    }
+    // A failed call with live contact history cannot change the next solve.
+    assert.deepEqual(step(linked, result.bodies, links), step(reversed, opposite.bodies, links));
+    assert.deepEqual(snapshot(linked), snapshot(reversed));
 }

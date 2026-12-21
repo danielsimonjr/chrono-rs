@@ -193,6 +193,79 @@ assert.deepEqual(step(input), first);
 assert.deepEqual(step(next), continued);
 assert.deepEqual(snapshot(), after);
 
+// The linked ABI inserts the pair count after the skin face count and
+// appends node IDs after the materials. No extra output header is needed.
+function stepLinked(packet, links, iterations = 4, tolerance = 0) {
+    return invoke(packet, wasm.mesh_step_rigid_stack_linked, dt, 2, 2, links,
+        3 / 32, 1 / 32, 1 / 64, 1 / 128, 1 / 256, 0.75, 1 / 256, iterations, 1, 1, tolerance);
+}
+setup();
+assert.deepEqual(stepLinked(input, 0), first);
+assert.deepEqual(snapshot(), before);
+{
+    // Pin two loaded vertices in opposite endpoint orders. Their reactions
+    // belong after all rigid, self and rigid-pair witnesses, in input order.
+    function withPins() {
+        setup();
+        assert.equal(wasm.mesh_node(...nodes[3], 1), 12);
+        assert.equal(wasm.mesh_node(...nodes[4], 1), 13);
+    }
+    withPins();
+    const saved = snapshot();
+    const packet = [...input, 3, 12, 13, 4];
+    for (const bad of [packet.slice(0, -1), [...packet, 0], packet.with(-1, 13), packet.with(-1, 12)]) {
+        assert.equal(stepLinked(bad, 2), -1);
+    }
+    for (const id of [-1, 0.5, 14, 2 ** 32, NaN, Infinity]) {
+        assert.equal(stepLinked(packet.with(-1, id), 2), -1);
+        assert.equal(stepLinked(packet.with(-4, id), 2), -1);
+    }
+    for (const n of [0, 1, 3, 33334, 0x80000002, 0xffffffff]) assert.equal(stepLinked(packet, n), -1);
+    assert.equal(stepLinked([...input, ...Array(33334).fill([3, 12]).flat()], 33334, 1), -1);
+    assert.deepEqual(snapshot(), saved);
+    const out = stepLinked(packet, 2);
+    assert.equal(out.length, first.length + 6);
+    assert.deepEqual(out.slice(start, start + 3), [3, 3, 3]);
+    assert.ok(out.at(-4) > 0 && out.at(-1) < 0);
+    for (let axis = 0; axis < 3; axis++) {
+        const velocity = i => wasm.mesh_read_node(i, 3 + axis);
+        const momentum = 2 * (velocity(3) + velocity(4) + velocity(5));
+        const force = i => out[start + 3 + 3 * 18 + i * 20 + 17 + axis];
+        const pins = out[first.length + axis] - out[first.length + 3 + axis];
+        const applied = axis === 2 ? -24 : 0;
+        assert.ok(Math.abs(momentum - dt * (force(0) + force(1) + force(2) + pins + applied)) < 1e-13);
+    }
+    const accepted = snapshot();
+    withPins();
+    const reversed = stepLinked([...input, 12, 3, 4, 13], 2);
+    assert.deepEqual(reversed.slice(0, first.length), out.slice(0, first.length));
+    assert.deepEqual(snapshot(), accepted);
+    reversed.slice(-6).forEach((v, i) => assert.ok(v === -out[first.length + i]));
+}
+
+// Each link and each of the nine actual contacts consumes three rows.
+// A loose tolerance stops early, but the full requested budget must fit.
+{
+    const count = 325;
+    const extra = Array.from({ length: count }, (_, i) => [i + 4, 0, 0]);
+    setup([...nodes, ...extra]);
+    const links = extra.flatMap((p, i) => [6 + i, wasm.mesh_node(...p, 1)]);
+    const packet = [...input, ...links], limit = Math.floor(1e8 / (3 * (count + 9)));
+    const saved = snapshot();
+    assert.equal(stepLinked(packet, count, limit + 1, 1e6), -1);
+    assert.deepEqual(snapshot(), saved);
+    const out = stepLinked(packet, count, limit, 1e6);
+    assert.equal(out.length, first.length + 3 * count);
+    assert.deepEqual(out.slice(start, start + 3), [3, 3, 3]);
+    assert.equal(wasm.mesh_time(), dt);
+    // Each isolated pin counters 8 N and recovers at the 1/256 m/s
+    // limit, adding 2 kg * (1/256 m/s) / dt = 1 N.
+    for (let i = first.length; i < out.length; i += 3) {
+        assert.equal(Math.hypot(out[i], out[i + 1]), 0);
+        assert.equal(out[i + 2], 9);
+    }
+}
+
 // Per-surface pairs go between the skin IDs and the material pairs.
 // Repeating the shared margins reproduces the original two steps exactly.
 const shared = [3 / 32, 1 / 64, 3 / 32, 1 / 64, 1 / 32, 1 / 128];

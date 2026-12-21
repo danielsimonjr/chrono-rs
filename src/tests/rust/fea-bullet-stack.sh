@@ -39,6 +39,8 @@
 # of 1/8 N s. The lift increases to 32 N per node after step 48.
 # OUT/resistance.csv appends the world couple on the higher object
 # to each fixed-case hit. Body torque records the force moment alone.
+# OUT/linked.csv appends the extra node's position, velocity and the
+# ChLinkNodeNode reaction force on the first skin node to the cpp layout.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -64,6 +66,7 @@ cat > "$out/stack.cpp" <<'CPP'
 #include "chrono/fea/ChContactSurfaceMesh.h"
 #include "chrono/fea/ChElementBar.h"
 #include "chrono/fea/ChElementShellBST.h"
+#include "chrono/fea/ChLinkNodeNode.h"
 #include "chrono/fea/ChMesh.h"
 #include "chrono/utils/ChUtilsGeometry.h"
 #include "chrono/physics/ChContactContainer.h"
@@ -155,6 +158,7 @@ void run(double mu, const std::string& mode) {
     const bool margins = mode == "--margins";
     const bool compliant = mode == "--compliance";
     const bool cohesive = mode == "--cohesion";
+    const bool linked = mode == "--linked";
     const bool resistance = mode == "--resistance";
     const bool fixed = mode == "--fixed" || compliant || cohesive || resistance;
     const bool rotating = mode == "--rotating";
@@ -250,7 +254,7 @@ void run(double mu, const std::string& mode) {
     mesh->SetAutomaticGravity(false);
     const ChVector3d initial[6] = {{0., 0., .125}, {.25, 0., .125}, {0., .25, .125},
                                    {1./32., 1./32., .1875}, {9./32., 1./32., .1875}, {1./32., 9./32., .1875}};
-    std::array<std::shared_ptr<ChNodeFEAxyz>, 2*n> nodes;
+    std::array<std::shared_ptr<ChNodeFEAxyz>, 2*n+2> nodes;
     for (int i = 0; i < 2*n; ++i) {
         auto position = seam && i % n == 3 ? ChVector3d(.25, .25, .125) : initial[i % n];
         // Preserve tangency to the rigid support and between the two patches.
@@ -263,17 +267,19 @@ void run(double mu, const std::string& mode) {
         nodes[i]->SetFixed(i >= n);
         mesh->AddNode(nodes[i]);
     }
-    std::array<std::shared_ptr<ChElementBar>, n> bars;
-    for (int i = 0; i < n; ++i) {
+    auto add_bar = [&](int i, int j) {
         auto bar = std::make_shared<ChElementBar>();
-        bar->SetNodes(nodes[i], nodes[i+n]);
+        bar->SetNodes(nodes[i], nodes[j]);
         bar->SetArea(.25);
         bar->SetDensity(16.);
         bar->SetYoungModulus(400.);
         bar->SetRayleighDamping(1./64.);
         mesh->AddElement(bar);
-        bars[i] = bar;
-    }
+        return bar;
+    };
+    std::array<std::shared_ptr<ChElementBar>, n> bars;
+    for (int i = 0; i < n; ++i)
+        bars[i] = add_bar(i, i+n);
     // Build collision connectivity from the live nodes without including
     // the temporary shell in the dynamic system. Only the bars carry mass.
     auto skin = std::make_shared<ChContactSurfaceMesh>(material);
@@ -324,7 +330,28 @@ void run(double mu, const std::string& mode) {
         model->SetFamily(2);
         model->DisallowCollisionsWith(1);
     }
+    auto& extra = nodes[2*n];
+    auto& anchor = nodes[2*n+1];
+    std::shared_ptr<ChElementBar> extra_bar;
+    std::shared_ptr<ChLinkNodeNode> link;
+    if (linked) {
+        // Duplicate the first bar, but only node 0 carries the applied load.
+        extra = std::make_shared<ChNodeFEAxyz>(initial[0]);
+        anchor = std::make_shared<ChNodeFEAxyz>(nodes[n]->GetPos());
+        extra->SetMass(0.);
+        anchor->SetMass(0.);
+        anchor->SetFixed(true);
+        mesh->AddNode(extra);
+        mesh->AddNode(anchor);
+        extra_bar = add_bar(2*n, 2*n+1);
+    }
     sys.Add(mesh);
+    if (linked) {
+        link = std::make_shared<ChLinkNodeNode>();
+        if (!link->Initialize(nodes[0], extra))
+            throw std::runtime_error("Unable to tie the extra node");
+        sys.AddLink(link);
+    }
 
     bool tangential = false;
     bool saturated[2]{};
@@ -355,9 +382,14 @@ void run(double mu, const std::string& mode) {
             spin[j] = supports[j]->GetAngVelLocal();
             rotation[j] = supports[j]->GetRot();
         }
+        const auto extra_velocity = linked ? extra->GetPosDt() : VNULL;
+        const auto extra_load = linked && step > 1 ?
+            (anchor->GetPos() - extra->GetPos()).GetNormalized() * extra_bar->GetCurrentForce() : VNULL;
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("Step failed");
         auto report = std::make_shared<Report>();
+        if (linked)
+            report->next_offset = 3;
         for (int i = 0; i < patches; ++i) {
             report->upper[i] = triangles.at(i).get();
             if (report->upper[i]->GetCollisionModel()->GetEnvelope() != node_envelope[i])
@@ -474,7 +506,9 @@ void run(double mu, const std::string& mode) {
         } else {
             const int last_node_hit = cohesive ? 55 : compliant ? 47 :
                                       fixed || kinematic ? 46 : active == 2 ? 44 : 45;
-            if (hits.size() != 3 * (active - 1) + (step <= last_node_hit ? 3 : 0))
+            // The tied corner stays within the contact envelope for three extra steps.
+            const int remaining = step <= last_node_hit ? 3 : (linked && step <= 47 ? 1 : 0);
+            if (hits.size() != 3 * (active - 1) + remaining)
                 throw std::runtime_error("Unexpected contact timing");
         }
         std::array<ChVector3d, n> loads{};
@@ -555,6 +589,12 @@ void run(double mu, const std::string& mode) {
             if (!(shifted >= -1e-12 && hit.ft <= limit * shifted + 1e-12))
                 throw std::runtime_error("Invalid contact cone");
         }
+        if (linked) {
+            const auto reaction = link->GetReactionOnNode1();
+            loads[0] += reaction;
+            if (!((2. * (extra->GetPosDt() - extra_velocity) + dt * (reaction - extra_load)).Length() < 1e-11))
+                throw std::runtime_error("Unexpected extra node impulse");
+        }
         std::cout << mu << ',' << step << ',' << sys.GetChTime();
         for (int i = 0; i < n; ++i) {
             // The bar contributes half of its 4 kg mass to the free node.
@@ -623,6 +663,9 @@ void run(double mu, const std::string& mode) {
             for (const auto& v : {floor->GetPosDt(), floor->GetAngVelLocal()})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
         }
+        if (linked)
+            for (const auto& v : {extra->GetPos(), extra->GetPosDt(), link->GetReactionOnNode1()})
+                std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
         std::cout << '\n';
     }
     // With unequal sweeps patch 1 exceeds the patch 0 friction limit
@@ -680,3 +723,4 @@ awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}
 "$out/stack" --compliance > "$out/compliance.csv"
 "$out/stack" --cohesion > "$out/cohesion.csv"
 "$out/stack" --resistance > "$out/resistance.csv"
+"$out/stack" --linked > "$out/linked.csv"

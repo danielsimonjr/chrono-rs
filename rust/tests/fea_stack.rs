@@ -1183,6 +1183,58 @@ fn assert_same_mesh(actual: &Mesh, expected: &Mesh) {
 }
 
 #[test]
+fn linked_nodes_and_the_rigid_support_share_the_load_in_one_solve() {
+    let tip = Vec3::Z * 0.125;
+    let points = [tip, tip + Vec3::X * 0.25, tip + Vec3::Y * 0.25, tip];
+    let mut initial = suspended_mesh(&points, points.len());
+    for id in 0..3 {
+        initial.set_load(id, Vec3::ZERO).unwrap();
+    }
+    // Only node 3 is loaded. It has no contact of its own and transfers
+    // its load to the center of the support through the link to node 0.
+    initial.set_load(3, Vec3::new(2., -4., -8.)).unwrap();
+    for (link, sign) in [([0, 3], 1.), ([3, 0], -1.)] {
+        let mut mesh = initial.clone();
+        let mut bodies = [support(1., 0., 4., 2.)];
+        let (contacts, reactions) = mesh
+            .step_rigid_stack_linked(
+                DT,
+                &mut bodies,
+                &FACES,
+                &[link],
+                RADII,
+                ENVELOPES,
+                &[material(0., 0.); 2],
+                0.,
+                Projection::default(),
+                &mut RigidTriangleHistory::default(),
+            )
+            .unwrap();
+
+        // The two 2 kg nodes share the lateral load. In Z they also
+        // accelerate the 4 kg support, giving -8 N / 8 kg = -1 m/s².
+        let velocity = Vec3::new(0.5, -1., -1.) * DT;
+        for id in [0, 3] {
+            let node = mesh.node(id).unwrap();
+            assert!((node.velocity - velocity).norm() < 1e-13);
+            assert!((node.position - tip - velocity * DT).norm() < 1e-13);
+        }
+        assert!((bodies[0].velocity + Vec3::Z * DT).norm() < 1e-13);
+        assert!(bodies[0].angular_velocity.norm() < 1e-13);
+        assert_eq!(reactions.len(), 1);
+        assert!((reactions[0] - Vec3::new(1., -2., -6.) * sign).norm() < 1e-12);
+        assert!(contacts.pairs.is_empty() && contacts.surface.internal.is_empty());
+        assert_eq!(contacts.surface.rigid.len(), 3);
+        for (i, (body, hit)) in contacts.surface.rigid.iter().enumerate() {
+            assert_eq!((*body, hit.face), (0, FACES[0]));
+            assert_eq!(hit.point_a, points[i] - Vec3::Z * RADII[1]);
+            let force = if i == 0 { Vec3::Z * 4. } else { Vec3::ZERO };
+            assert!((hit.force - force).norm() < 1e-12);
+        }
+    }
+}
+
+#[test]
 fn sparse_compounds_keep_the_single_centered_impact() {
     let radius = 1. / 16.;
     let floor = support(1., 0., 8., 2.);
@@ -1659,7 +1711,7 @@ fn a_single_swept_side_suffices_at_each_rigid_skin_interface() {
 }
 
 #[test]
-fn invalid_margins_preserve_the_stack_and_cached_skin_contacts() {
+fn invalid_margins_and_links_preserve_the_stack_and_cached_skin_contacts() {
     let (mut mesh, mut bodies) = scene();
     configure_compounds(&mut bodies, true);
     let laws = [material(0.5, 0.); 3];
@@ -1700,6 +1752,30 @@ fn invalid_margins_preserve_the_stack_and_cached_skin_contacts() {
         invalid[rigid][0] = 0.;
         invalid[2][0] = 0.;
         reject(&invalid);
+    }
+
+    // The linked API uses shared margins, which would invalidate this
+    // cache if it committed the trial before checking the second link.
+    for (bad, error) in [
+        ([0, 0], Error::InvalidProjection),
+        ([3, 4], Error::InvalidProjection),
+        ([1, 6], Error::InvalidNode),
+    ] {
+        let result = mesh.step_rigid_stack_linked(
+            DT,
+            &mut bodies,
+            &FACES,
+            &[[0, 3], bad],
+            RADII,
+            ENVELOPES,
+            &laws,
+            1. / 256.,
+            projection(),
+            &mut history,
+        );
+        assert_eq!(result.unwrap_err(), error);
+        assert_eq!(bodies, expected_bodies);
+        assert_same_mesh(&mesh, &expected_mesh);
     }
 
     // At step 44 the three XYZ contacts survive only in the cache.
