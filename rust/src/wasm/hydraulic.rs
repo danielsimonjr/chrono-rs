@@ -234,7 +234,9 @@ pub extern "C" fn hydraulic_step_implicit(dt: f64, iterations: usize, tolerance:
             .fold(world.hydraulics.len(), |size, b| {
                 size.saturating_add(1 + b.accumulator_count())
             });
-        if n.saturating_mul(iterations) > 100_000_000 {
+        // At most five rows per joint in the dense bilateral correction.
+        let work = n.saturating_add(world.joints.len().saturating_mul(5).saturating_pow(3));
+        if work.saturating_mul(iterations) > 100_000_000 {
             return -1;
         }
         world

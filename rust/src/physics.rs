@@ -661,6 +661,7 @@ pub struct System {
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
     distance_reactions: Vec<(usize, crate::joints::DistanceSample)>,
+    hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
     /// Normal Hooke penalty coefficients in N/m and N s/m.
@@ -712,6 +713,7 @@ impl System {
             joints: Vec::new(),
             reactions: Vec::new(),
             distance_reactions: Vec::new(),
+            hydraulic_reactions: Vec::new(),
             prismatic_reactions: Vec::new(),
             universal_reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
@@ -1779,6 +1781,7 @@ impl System {
             }
         }
         self.reactions = projection.drives;
+        self.hydraulic_reactions.clear();
         self.prismatic_reactions = projection.sliders;
         self.distance_reactions = projection.distances;
         self.universal_reactions = projection.universals;

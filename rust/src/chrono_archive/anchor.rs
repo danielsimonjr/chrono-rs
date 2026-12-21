@@ -275,7 +275,7 @@ impl Anchor {
         anchors: &mut [Self],
         bodies: &mut [Body],
         gravity: Vec3,
-        applied: &[super::force::Applied],
+        applied: &[Wrench],
         commands: Vec<Command>,
         recovery: f64,
         dt: f64,
@@ -294,7 +294,7 @@ impl Anchor {
             let m = rotor.mass().recip();
             let i = rotor.inertia;
             inv.extend([m, m, m, i.x.recip(), i.y.recip(), i.z.recip()]);
-            let load = applied.get(index)?.load;
+            let load = applied.get(index)?;
             let v = rotor.velocity + (gravity + load.force * m) * dt;
             let old = local.rotate(rotor.angular_velocity);
             let gyro = super::body::gyro(rotor) - load.torque;

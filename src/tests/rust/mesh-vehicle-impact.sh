@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash mesh-vehicle-impact.sh BUILD OUT
+# bash mesh-vehicle-impact.sh BUILD OUT [--edge]
 set -euo pipefail
 build=$(realpath "${1:?Supply a Chrono_core shared build directory}")
 mkdir -p "${2:?Supply an output directory}"
@@ -21,7 +21,8 @@ using V=ChVector3d;
 
 void print(V v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); }
 
-int main(){
+int main(int argc, char** argv){
+    const bool seam=argc==2 && std::string(argv[1])=="--edge";
     int id=0;
     std::string path;
     std::cout << std::setprecision(17);
@@ -36,7 +37,7 @@ int main(){
         V a=points[f[0]], b=points[f[1]], c=points[f[2]];
         V center=(a+b+c)/3;
         double radius=std::min(0.001,0.003*std::sqrt(area(f)));
-        for(int k=0;k<4;++k) {
+        for(int k=0;k<(seam?1:4);++k) {
             ChSystemNSC sys;
             sys.SetMaxPenetrationRecoverySpeed(.01);
             sys.SetSolverType(ChSolver::Type::PSOR);
@@ -65,19 +66,25 @@ int main(){
             probe->GetCoordsVertices()={VNULL,p1,p2};
             probe->GetIndicesVertices()={{0,1,2}};
             auto plate=make(mesh,true), tip=make(probe,false);
-            const V pos=center+n*((k==3?2.5:1.5)*radius);
-            const V vel=-n*.3+x*.02;
+            // Start inside the largest face and move toward the midpoint of its first edge.
+            const V pos=seam ? (a+b)*.5 + radius*(1.25*y+1.9*n)
+                             : center+n*((k==3?2.5:1.5)*radius);
+            const V vel=seam ? -512*radius*y-.05*n : -n*.3+x*.02;
+            if(seam) sys.SetGravitationalAcceleration(-4*n);
             tip->SetPos(pos); tip->SetPosDt(vel);
             sys.AddBody(k>=2?tip:plate);
             sys.AddBody(k>=2?plate:tip);
             const double dt=1./2048;
-            if (!sys.DoStepDynamics(dt)) throw std::runtime_error("integration failed");
-            std::cout<<id<<','<<k<<','<<(big-faces.begin())<<','<<radius;
-            print(p1);print(p2);print(pos);print(vel);
-            std::cout<<','<<sys.GetContactContainer()->GetNumContacts();
-            print(tip->GetPos());print(tip->GetPosDt());print(tip->GetAngVelParent());
-            print(tip->GetContactForce());
-            std::cout << '\n';
+            for(int step=1;step<=(seam?12:1);++step) {
+                if (!sys.DoStepDynamics(dt)) throw std::runtime_error("integration failed");
+                std::cout<<id<<','<<(seam?step:k)<<','<<(big-faces.begin())<<','<<radius;
+                print(p1);print(p2);print(pos);print(vel);
+                if(seam) print(-4*n);
+                std::cout<<','<<sys.GetContactContainer()->GetNumContacts();
+                print(tip->GetPos());print(tip->GetPosDt());print(tip->GetAngVelParent());
+                print(tip->GetContactForce());
+                std::cout << '\n';
+            }
         }
         ++id;
     }
@@ -86,4 +93,8 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
     "$out/impact.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/impact"
 cd "$root"
-"$out/impact" < rust/tests/mesh-vehicles.txt > "$out/cpp.csv"
+case "${3:-}" in
+    --edge) "$out/impact" --edge ;;
+    "") "$out/impact" ;;
+    *) echo "Expected --edge or no mode" >&2; exit 2 ;;
+esac < rust/tests/mesh-vehicles.txt > "$out/cpp.csv"

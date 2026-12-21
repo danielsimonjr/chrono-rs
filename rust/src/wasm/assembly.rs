@@ -56,6 +56,12 @@ pub extern "C" fn distance_reaction(id: usize) -> f64 {
     WORLD.with_borrow(|world| world.distance_reaction(id).unwrap_or(f64::NAN))
 }
 
+/// Reaction on the first body about its anchor after implicit hydraulics.
+#[no_mangle]
+pub extern "C" fn hydraulic_joint_reaction(id: usize) -> usize {
+    WORLD.with_borrow(|world| write_reaction(world.hydraulic_joint_reaction(id)))
+}
+
 /// World wrench on guide A about its anchor, in force then torque order.
 #[no_mangle]
 pub extern "C" fn prismatic_reaction(id: usize) -> usize {

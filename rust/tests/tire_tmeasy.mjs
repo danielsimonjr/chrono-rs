@@ -39,12 +39,15 @@ for (let pattern = 0; pattern < 2; pattern++) {
         world.setWheelRoad(wheel, [0, 0, world.state(id).position[2] - height], [0, 0, 1], mu);
         const saved = world.checkpoint();
         const state = world.wheelState(wheel);
+        const incoming = world.tmeasyKinematics(wheel);
+        assert.ok(Number.isFinite(incoming.longitudinalSlip));
         assert.deepEqual(world.wheelState(wheel), state);
         if (step === 9) assert.throws(() => world.step(Number.MAX_VALUE), RangeError);
         assert.deepEqual(world.checkpoint(), saved);
         world.step(dt);
         const next = world.checkpoint();
         world.restore(saved);
+        assert.deepEqual(world.tmeasyKinematics(wheel), incoming);
         world.step(dt);
         assert.deepEqual(world.checkpoint(), next);
         const actual = [state.depth, ...state.force, ...state.moment, ...world.tmeasyBristles(wheel)];

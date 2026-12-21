@@ -23,31 +23,44 @@ function advance(live, id, restart, step, rows, name) {
     }
     assert.deepEqual(live.appliedLoad(0), zero);
     assert.throws(() => live.appliedLoad(bodies.length));
-    if (name === "loads") {
+    if (name === "loads" || name === "spring") {
         const applied = live.appliedLoad(bodies.length - 1);
         actual.push(...applied.force, ...applied.torque);
     }
-    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49}[name]);
+    if (name === "spring") {
+        const { angle, deformation, speed, torque } = live.springState(0);
+        actual.push(angle, deformation, speed, torque);
+    }
+    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49, spring: 53}[name]);
     assert.equal(actual.length, row.length);
     actual.forEach((x, i) => assert.ok(Math.abs(x - row[i]) < 1e-10,
         `case ${id}, restart ${restart}, step ${step}, field ${i}: ${x} vs ${row[i]}`));
 }
-for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"], ["loads", "archive-loads.csv"]]) {
+for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"], ["loads", "archive-loads.csv"], ["spring", "archive-spring.csv"]]) {
     const rows = (await read(file)).trim().split("\n").map(row => row.split(",").map(Number));
     assert.equal(rows.length, 36);
     for (let id = 0; id < 3; ++id) {
         const text = await read(`archive-${name}-${id}.json`);
         const file = `archive-${name}-resume-${id}.json`;
         const raw = JSON.parse(text).sys.assembly.links;
-        const mate = raw[id === 1 ? 1 : 0];
+        const mate = raw.find(link => link._type === "ChLinkMateGeneric");
         const live = await loadSystemArchive(source, text);
         assert.deepEqual(live.hinges, [{
             id: mate._object_ID, first: mate.m_body1._reference_ID, second: mate.m_body2._reference_ID,
         }]);
+        const springs = raw.filter(link => link._type === "ChLinkRSDA");
+        assert.deepEqual(live.springs, springs.map(s => ({
+            id: s._object_ID, first: s.m_body1._reference_ID, second: s.m_body2._reference_ID,
+        })));
+        assert.throws(() => live.springState(-1));
+        assert.throws(() => live.springState(springs.length));
+        if (name === "spring" && id === 2) {
+            assert.ok(Math.abs(live.springState(0).angle + 2 * Math.PI) < 1e-13);
+        }
         assert.equal(live.motors.length, id ? 1 : 0);
         if (id) {
             assert.equal(live.motorKind(0), "speed");
-            assert.equal(live.motors[0].id, raw[id === 1 ? 0 : 1]._object_ID);
+            assert.equal(live.motors[0].id, raw.find(link => link.m_func)._object_ID);
         }
         assert.throws(() => live.hingeReaction(-1));
         assert.throws(() => live.hingeReaction(1));
@@ -65,6 +78,7 @@ for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-
                 await assert.rejects(loadSystemArchive(source, checkpoint));
                 const restored = await loadSystemCheckpoint(source, checkpoint);
                 assert.deepEqual(restored.hinges, live.hinges);
+                assert.deepEqual(restored.springs, live.springs);
                 assert.deepEqual(restored.hingeReaction(0), zero);
                 for (let k = 5; k <= 8; ++k) advance(restored, id, 1, k, rows, name);
                 restored.reset();
@@ -168,4 +182,18 @@ for (const edit of [
     assert.deepEqual(sim.appliedLoad(2).force, [0, 9.75, 0.75 * dt]);
     const restored = await loadSystemCheckpoint(source, sim.checkpointJson());
     assert.deepEqual(restored.appliedLoad(2).force, sim.appliedLoad(2).force);
+}
+
+for (const change of [
+    r => r.m_stiff = true,
+    r => r.m_k = -1,
+    r => r.m_csys1.rot = {e0: 1, e1: 0, e2: 0, e3: 0},
+    r => r.m_body2 = r.m_body1,
+    r => r.m_angle_dt += 0.125,
+    r => r.m_last_angle += 0.125,
+    r => r.m_turns = 0.5,
+]) {
+    const obj = JSON.parse(await read("archive-spring-resume-1.json"));
+    change(obj.sys.assembly.links.find(link => link._type === "ChLinkRSDA"));
+    await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(obj)));
 }

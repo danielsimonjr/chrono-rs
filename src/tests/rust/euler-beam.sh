@@ -6,6 +6,8 @@
 # on the beam from ChLinkMateFix to ground.
 # Sections: case, step, element, eta, local displacement and rotation,
 # world point and quaternion, local elastic force and moment.
+# Tangent comparisons repeat the Rayleigh case, appending the middle
+# member's 12x12 row-major M + dt R + dt^2 K for the next step.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono_core build}")
 mkdir -p "${2:?Provide an output directory}"
@@ -33,12 +35,12 @@ using namespace chrono;
 using namespace chrono::fea;
 
 int main(int argc, char** argv) {
-    if (argc!=4) return 1;
-    std::ofstream advanced(argv[1]), transverse(argv[2]), sections(argv[3]);
+    if (argc!=5) return 1;
+    std::ofstream advanced(argv[1]), transverse(argv[2]), sections(argv[3]), tangent(argv[4]);
     sections << std::setprecision(17);
-    if (!advanced || !transverse || !sections) return 1;
-    for (int trial : {0, 1, 2, 3, 4}) {
-        auto& out = trial<2 ? std::cout : (trial==4 ? transverse : advanced);
+    if (!advanced || !transverse || !sections || !tangent) return 1;
+    for (int trial=0; trial<=8; ++trial) {
+        auto& out = trial>=5 ? tangent : trial<2 ? std::cout : (trial==4 ? transverse : advanced);
         out << std::setprecision(17);
         auto xyz = [&](const ChVector3d& p) {
             out << ',' << p.x() << ',' << p.y() << ',' << p.z();
@@ -50,7 +52,7 @@ int main(int argc, char** argv) {
         sys.SetSolver(std::make_shared<ChSolverSparseQR>());
         auto mesh = std::make_shared<ChMesh>();
         std::shared_ptr<ChBeamSectionEuler> section;
-        if (trial == 4) {
+        if (trial >= 4) {
             const double mu=1.125, y=.007, z=-.004;
             auto rayleigh = std::make_shared<ChBeamSectionRayleighAdvancedGeneric>(
                 18000.,1.2,1.35,2.5,.37,.004,-.007,-.01,.003,mu,
@@ -108,7 +110,19 @@ int main(int argc, char** argv) {
             clamp->Initialize(nodes.front(),ground);
             sys.Add(clamp);
         }
-        if (trial==4) {
+        if (trial>=5) {
+            int index=0;
+            for (auto& e : builder.GetLastBeamElements()) {
+                // The last case mixes all three settings in the same assembly.
+                int mode=trial==8 ? 5+index : trial;
+                e->SetDisableCorotate(mode==5);
+                e->SetUseGeometricStiffness(mode!=6);
+                e->SetForceSymmetricStiffness(mode==6);
+                e->use_numerical_diff_for_KR=(mode==7);
+                ++index;
+            }
+        }
+        if (trial>=4) {
             auto loads=std::make_shared<ChLoadContainer>();
             auto point=std::make_shared<ChLoadBeamWrench>(builder.GetLastBeamElements()[1]);
             point->GetLoader()->SetApplication(-.375);
@@ -141,7 +155,7 @@ int main(int argc, char** argv) {
             }
             int index=0;
             for (auto& element : builder.GetLastBeamElements()) {
-                if (step%48==0) {
+                if (trial<=4 && step%48==0) {
                     for (double eta : {-1.,-.375,0.,.65,1.}) {
                         ChVector3d u,r,p,force,moment;
                         ChQuaternion<> q;
@@ -166,6 +180,12 @@ int main(int argc, char** argv) {
                 xyz(nodes.front()->GetRot().Rotate(wrench.force));
                 xyz(wrench.torque);
             }
+            if (trial>=5) {
+                ChMatrixDynamic<> H(12,12);
+                constexpr double dt=1./512;
+                builder.GetLastBeamElements()[1]->ComputeKRMmatricesGlobal(H,dt*dt,dt,1.);
+                for (int i=0;i<12;++i) for (int j=0;j<12;++j) out << ',' << H(i,j);
+            }
             out << '\n';
         }
     }
@@ -174,8 +194,9 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
-"$tmp/probe" "$out/euler-beam-offset.csv" "$out/euler-beam-rayleigh.csv" "$out/euler-beam-sections.csv" > "$out/euler-beam.csv"
+"$tmp/probe" "$out/euler-beam-offset.csv" "$out/euler-beam-rayleigh.csv" "$out/euler-beam-sections.csv" "$out/euler-beam-tangent.csv" > "$out/euler-beam.csv"
 awk -F, 'NF!=91 || /nan|inf/ {exit 1} END {if (NR!=30) exit 1}' "$out/euler-beam.csv"
 awk -F, 'NF!=97 || /nan|inf/ {exit 1} END {if (NR!=30) exit 1}' "$out/euler-beam-offset.csv"
 awk -F, 'NF!=97 || /nan|inf/ {exit 1} END {if (NR!=15) exit 1}' "$out/euler-beam-rayleigh.csv"
 awk -F, 'NF!=23 || /nan|inf/ {exit 1} END {if (NR!=225) exit 1}' "$out/euler-beam-sections.csv"
+awk -F, 'NF!=241 || /nan|inf/ {exit 1} END {if (NR!=60) exit 1}' "$out/euler-beam-tangent.csv"

@@ -1,6 +1,6 @@
 //! Chrono's load-estimated ChTMeasyTire (Rainer Gericke, Project Chrono,
 //! BSD-3-Clause). Includes the default trapezoidal Dahl bristle integrator.
-use super::WheelState;
+use super::{TMeasyState, WheelState};
 use crate::{math::Vec3, terrain::DiscContact, vehicle_json::Object};
 
 /// Estimated truck or passenger tire. The evolving bristles belong to each
@@ -31,6 +31,9 @@ pub struct TMeasyKinematics {
     pub effective_radius: f64,
     /// Tire spin about local Y in rad/s. ChTMeasyTire resets it in flight.
     pub omega: f64,
+    /// ChTire slip uses the last synchronized effective radius (initially
+    /// unloaded) and absolute forward speed. Zero below the reporting threshold.
+    pub longitudinal_slip: f64,
     /// Longitudinal slip used by the force law, positive when driving.
     pub internal_slip: f64,
     /// Slip angle using rolling transport speed, in radians.
@@ -122,6 +125,11 @@ impl TMeasyTire {
 
     fn slip(&self, depth: f64, vx: f64, vy: f64, omega: f64) -> Option<RollingSlip> {
         let radius = (2. * self.radius + (self.radius - depth)) * (1. / 3.);
+        if !radius.is_finite() || radius <= 0. {
+            return None;
+        }
+        // A grazing contact can round one ulp above the unloaded radius.
+        let radius = radius.min(self.radius);
         let transport = radius * omega.abs() + 0.01;
         let velocity = [vx - omega * radius, vy];
         let sx = -velocity[0] / transport;
@@ -139,13 +147,22 @@ impl TMeasyTire {
         state: &WheelState,
         patch: DiscContact,
         [forward, lateral, normal]: [Vec3; 3],
+        previous_radius: f64,
     ) -> Option<TMeasyKinematics> {
         let axle = state.orientation.rotate(Vec3::Y);
         let vx = state.velocity.dot(forward);
         let vy = state.velocity.dot(lateral);
         let slip = self.slip(patch.depth, vx, vy, state.omega)?;
-        Some(TMeasyKinematics {
+        // ChTMeasyTire::Synchronize calls ChTire::CalculateKinematics
+        // before updating R_eff for its internal transport speed.
+        let longitudinal_slip = if vx.abs() > 1e-4 {
+            (state.omega * previous_radius - vx) / vx.abs()
+        } else {
+            0.
+        };
+        longitudinal_slip.is_finite().then_some(TMeasyKinematics {
             in_contact: true,
+            longitudinal_slip,
             depth: patch.depth,
             effective_radius: slip.radius,
             omega: state.omega,
@@ -169,7 +186,7 @@ impl TMeasyTire {
         axes: [Vec3; 3],
         old: [f64; 2],
         dt: f64,
-    ) -> Option<[f64; 2]> {
+    ) -> Option<TMeasyState> {
         let depth = patch.depth;
         let axle = state.orientation.rotate(Vec3::Y);
         let [forward, lateral, normal] = axes;
@@ -182,16 +199,22 @@ impl TMeasyTire {
         if !fz.is_finite() {
             return None;
         }
-        // Geometric separation resets the bristles in Wheel. A negative
-        // damped load while still touching suppresses force but keeps them.
+        let RollingSlip {
+            radius,
+            velocity,
+            sx,
+            sy,
+        } = self.slip(depth, vx, vy, state.omega)?;
+        // A negative damped load while still touching advances R_eff
+        // and keeps the old bristles. Separation resets both in Wheel.
         if fz <= 0. {
-            return Some(old);
+            return Some(TMeasyState {
+                bristles: old,
+                radius,
+            });
         }
         let scale = patch.friction.clamp(f64::from(0.1_f32), 1.) / self.friction;
         let load = fz.min(3.5 * self.nominal_load);
-        let RollingSlip {
-            velocity, sx, sy, ..
-        } = self.slip(depth, vx, vy, state.omega)?;
         let (slow, next) = bristles(old, velocity, load * scale, dt)?;
         let q = load / self.nominal_load;
         let pattern = if self.passenger { &PASSENGER } else { &TRUCK };
@@ -216,7 +239,10 @@ impl TMeasyTire {
             + lateral * my
             + normal * mz
             + (patch.point - state.position).cross(state.force);
-        (state.force.is_finite() && state.moment.is_finite()).then_some(next)
+        (state.force.is_finite() && state.moment.is_finite()).then_some(TMeasyState {
+            bristles: next,
+            radius,
+        })
     }
 }
 

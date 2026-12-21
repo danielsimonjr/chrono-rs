@@ -1,15 +1,9 @@
 //! ChStaticNonLinearAnalysis for linked XYZ nodes
 //! and fixed supports. Each correction freezes the current polar frames.
 use super::{
-    assemble, frame::FrameRow, AnalysisError, CsrMatrix, Error, FaceLink, FrameLink, LinearError,
-    Mesh, StaticBody, Vec3,
+    assemble, frame::FrameRow, incremental::Finish, AnalysisError, CsrMatrix, Error, FaceLink,
+    FrameLink, LinearError, Mesh, StaticAnalysis, StaticBody, StaticTolerance, Vec3,
 };
-
-#[derive(Clone, Copy)]
-enum Convergence {
-    Residual(f64),
-    Correction { relative: f64, absolute: f64 },
-}
 
 impl Mesh {
     /// Solve for equilibrium from the current positions with corotated solids.
@@ -44,7 +38,7 @@ impl Mesh {
         }
         self.equilibrate(
             max_iterations,
-            Convergence::Residual(tolerance),
+            StaticTolerance::Residual(tolerance),
             links,
             &[],
             &[],
@@ -65,7 +59,7 @@ impl Mesh {
         }
         self.equilibrate(
             max_iterations,
-            Convergence::Residual(tolerance),
+            StaticTolerance::Residual(tolerance),
             &[],
             faces,
             &[],
@@ -86,7 +80,7 @@ impl Mesh {
         }
         self.equilibrate(
             max_iterations,
-            Convergence::Residual(tolerance),
+            StaticTolerance::Residual(tolerance),
             &[],
             &[],
             &frames.iter().map(|&link| (0, link)).collect::<Vec<_>>(),
@@ -132,7 +126,7 @@ impl Mesh {
         }
         let result = self.equilibrate(
             max_iterations,
-            Convergence::Residual(tolerance),
+            StaticTolerance::Residual(tolerance),
             &[],
             &[],
             frames,
@@ -157,7 +151,7 @@ impl Mesh {
         }
         self.equilibrate(
             max_iterations,
-            Convergence::Correction { relative, absolute },
+            StaticTolerance::Correction { relative, absolute },
             &[],
             &[],
             &[],
@@ -197,13 +191,38 @@ impl Mesh {
     fn equilibrate(
         &mut self,
         max_iterations: usize,
-        test: Convergence,
+        test: StaticTolerance,
         links: &[[usize; 2]],
         faces: &[FaceLink],
         frames: &[(usize, FrameLink)],
         bodies: &mut [StaticBody],
     ) -> Result<(usize, Vec<Vec3>), AnalysisError> {
-        if self.nodes.is_empty() || max_iterations == 0 {
+        let analysis = StaticAnalysis::Nonlinear {
+            max_iterations,
+            tolerance: test,
+        };
+        self.run_equilibrium(analysis, Finish::Strict, links, faces, frames, bodies)
+            .map(|(count, _, reactions)| (count, reactions))
+    }
+
+    pub(super) fn run_equilibrium(
+        &mut self,
+        analysis: StaticAnalysis,
+        mut finish: Finish<'_, '_>,
+        links: &[[usize; 2]],
+        faces: &[FaceLink],
+        frames: &[(usize, FrameLink)],
+        bodies: &mut [StaticBody],
+    ) -> Result<(usize, bool, Vec<Vec3>), AnalysisError> {
+        let commit_limit = !matches!(finish, Finish::Strict);
+        let (max_iterations, test) = match analysis {
+            StaticAnalysis::Linear => (1, None),
+            StaticAnalysis::Nonlinear {
+                max_iterations,
+                tolerance,
+            } => (max_iterations, Some(tolerance)),
+        };
+        if self.nodes.is_empty() || (!commit_limit && max_iterations == 0) {
             return Err(LinearError::InvalidInput.into());
         }
         if !self.gravity.is_finite() {
@@ -228,7 +247,10 @@ impl Mesh {
                 }
             })
             .collect();
-        let mut reactions = vec![Vec3::ZERO; links.len() + faces.len()];
+        let mut reactions = match &finish {
+            Finish::Increment(search) => search.initial.to_vec(),
+            _ => vec![Vec3::ZERO; links.len() + faces.len()],
+        };
         if reactions.len() > size / 3 {
             return Err(Error::InvalidProjection.into());
         }
@@ -346,9 +368,23 @@ impl Mesh {
             if !residual.iter().chain(&current).all(|v| v.is_finite()) {
                 return Err(Error::NonFinite.into());
             }
+            if let Finish::Increment(search) = &mut finish {
+                if count < max_iterations
+                    && !correction_passed
+                    && search.reduce(count, &residual[..size], &mut trial, &mut reactions)
+                {
+                    continue;
+                }
+            }
             // Validate the updated elements before accepting even a small correction.
             let converged = match test {
-                Convergence::Residual(tolerance) => {
+                None => count == 1 || size == 0,
+                // C++ checks the residual before each Newton correction,
+                // with no additional convergence test after the last solve.
+                Some(StaticTolerance::Residual(_)) if commit_limit && count == max_iterations => {
+                    false
+                }
+                Some(StaticTolerance::Residual(tolerance)) => {
                     let balanced = residual.iter().all(|v| v.abs() < tolerance);
                     // A changed normal derivative can leave a stale reaction
                     // balanced only in the preceding frame. Correct it before commit.
@@ -359,9 +395,9 @@ impl Mesh {
                         balanced
                     }
                 }
-                Convergence::Correction { .. } => size == 0 || correction_passed,
+                Some(StaticTolerance::Correction { .. }) => size == 0 || correction_passed,
             };
-            if converged {
+            if converged || (commit_limit && count == max_iterations) {
                 // Even a balanced initial state can hide dependent face constraints.
                 if count == 0 && (!faces.is_empty() || !bodies.is_empty()) {
                     CsrMatrix::from_triplets(residual.len(), entries)?.factor_lu()?;
@@ -380,15 +416,18 @@ impl Mesh {
                     return Err(Error::NonFinite.into());
                 }
                 self.nodes = trial.nodes;
-                return Ok((count, reactions));
+                return Ok((count, converged, reactions));
             }
             if count == max_iterations {
                 break;
             }
             // Compression can give a bar negative transverse stiffness.
-            let dx = CsrMatrix::from_triplets(residual.len(), std::mem::take(&mut entries))?
+            let mut dx = CsrMatrix::from_triplets(residual.len(), std::mem::take(&mut entries))?
                 .factor_lu()?
                 .solve(&residual)?;
+            if let Finish::Increment(search) = &mut finish {
+                search.apply(&mut dx);
+            }
             for (force, &[x, y, z]) in reactions
                 .iter_mut()
                 .zip(dx[size..frame_start].as_chunks::<3>().0)
@@ -415,7 +454,7 @@ impl Mesh {
                     if !node.position.is_finite() {
                         return Err(Error::NonFinite.into());
                     }
-                    if let Convergence::Correction { relative, absolute } = test {
+                    if let Some(StaticTolerance::Correction { relative, absolute }) = test {
                         let p = node.position;
                         for (new, previous) in [(p.x, old.x), (p.y, old.y), (p.z, old.z)] {
                             let scale = absolute + relative * new.abs();
@@ -435,7 +474,8 @@ impl Mesh {
                     }
                 }
             }
-            correction_passed = (squared / size as f64).sqrt() < 1.;
+            correction_passed = matches!(test, Some(StaticTolerance::Correction { .. }))
+                && (squared / size as f64).sqrt() < 1.;
         }
         Err(LinearError::NoConvergence.into())
     }

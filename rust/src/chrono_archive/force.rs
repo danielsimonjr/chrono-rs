@@ -23,6 +23,7 @@ struct Force {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Loads {
     items: Vec<Force>,
+    pub(super) springs: Vec<super::spring::Spring>,
     functions: Vec<u32>,
 }
 
@@ -152,7 +153,7 @@ impl Loads {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && self.springs.is_empty()
     }
 
     pub(super) fn evaluate(

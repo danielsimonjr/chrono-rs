@@ -431,7 +431,7 @@ fn nominal_and_patch_slip_use_different_speed_thresholds() {
 /// shaft speed, never the reference samples. The brake acts at each hub.
 #[test]
 fn lane_change_with_map_powertrain_and_four_brakes() {
-    drive_with_brakes(false);
+    drive_with_brakes(Maneuver::Lane);
 }
 
 /// vehicle-steering.sh --stop. Hold the brake through standstill on split
@@ -439,14 +439,29 @@ fn lane_change_with_map_powertrain_and_four_brakes() {
 /// to the subsequent launch.
 #[test]
 fn stop_and_restart_with_four_locking_hubs() {
-    drive_with_brakes(true);
+    drive_with_brakes(Maneuver::Stop);
 }
 
-fn drive_with_brakes(stop: bool) {
+/// vehicle-steering.sh --ramp. The left front climbs a low-grip ramp
+/// during an emergency stop. Both left wheels lose and regain contact.
+#[test]
+fn braking_over_ramp_with_four_locking_hubs() {
+    drive_with_brakes(Maneuver::Ramp);
+}
+
+enum Maneuver {
+    Lane,
+    Stop,
+    Ramp,
+}
+
+fn drive_with_brakes(maneuver: Maneuver) {
     use chrono_rs::{
         brake::{brake_speed, brake_state, set_braking, SimpleBrakeSpec},
         powertrain::{ConfiguredPowertrain, DriveMode},
     };
+    let locking = !matches!(maneuver, Maneuver::Lane);
+    let ramp = matches!(maneuver, Maneuver::Ramp);
     let (
         Bench {
             mut world,
@@ -457,7 +472,20 @@ fn drive_with_brakes(stop: bool) {
             corners,
         },
         hubs,
-    ) = vehicle_bench::vehicle_bench_with_hubs(true, stop);
+    ) = vehicle_bench::vehicle_bench_with_hubs(true, locking);
+    if ramp {
+        world
+            .wheel_terrain_mut()
+            .add_heightfield(
+                Vec3::new(2.25, 1., -0.466),
+                0.75,
+                2.,
+                3,
+                vec![0., 0.09375, 0.09375, 0., 0.09375, 0.09375],
+                0.375,
+            )
+            .unwrap();
+    }
     let dt = 0.002;
     let knots = [(0., 0.), (8., 0.), (24., 3.5), (60., 3.5)].map(|(x, y)| {
         let p = Vec3::new(x, y, 0.);
@@ -469,7 +497,7 @@ fn drive_with_brakes(stop: bool) {
         steering,
         7.5,
         [0.4, 0.125, 0.00005],
-        if stop { 0. } else { dt },
+        if locking { 0. } else { dt },
         0.03,
     )
     .unwrap();
@@ -506,10 +534,12 @@ fn drive_with_brakes(stop: bool) {
         .enumerate()
         .map(|(i, hub)| {
             let spec = if i < 2 { front } else { rear };
-            spec.install(&mut world, hub, stop).unwrap()
+            spec.install(&mut world, hub, locking).unwrap()
         })
         .collect();
-    let (steps, width, table) = if stop {
+    let (steps, width, table) = if ramp {
+        (380, 19, include_str!("vehicle-ramp.csv"))
+    } else if locking {
         (1400, 9, include_str!("vehicle-stop.csv"))
     } else {
         (3200, 5, include_str!("vehicle-lane.csv"))
@@ -518,10 +548,22 @@ fn drive_with_brakes(stop: bool) {
     let mut gears = std::collections::BTreeSet::new();
     let mut steering_range = [0_f64; 2];
     let mut last_torque = 0.;
-    let mut peaks = [0_f64; 4];
+    let mut peaks = [0_f64; 5];
+    let engagement = if ramp { 111 } else { 251 };
     for step in 1..=steps {
-        let hold = stop && (251..=900).contains(&step);
-        let desired = match (stop, step) {
+        if ramp && matches!(step, 110 | 131 | 165 | 193) {
+            // Restore the mechanical system under compression and while airborne.
+            // Keep driver and engine histories outside the mechanical checkpoint.
+            let saved = couplings.checkpoint(&world, &train).unwrap();
+            (couplings, world, train) = Couplings::restore(&saved).unwrap();
+            assert_eq!(saved, couplings.checkpoint(&world, &train).unwrap());
+        }
+        let hold = if ramp {
+            (engagement..=200).contains(&step)
+        } else {
+            locking && (engagement..=900).contains(&step)
+        };
+        let desired = match (locking, step) {
             (true, _) if hold => 0.,
             (true, _) => 6.,
             (false, 1..=2000) => 7.5,
@@ -554,23 +596,48 @@ fn drive_with_brakes(stop: bool) {
         for &brake in &brakes {
             assert!(set_braking(&mut world, brake, u.brake));
         }
-        let forces: Vec<_> = corners
+        let states: Vec<_> = corners
             .iter()
-            .map(|c| world.wheel_state(c.0).unwrap().force)
+            .map(|c| world.wheel_state(c.0).unwrap())
             .collect();
+        let incoming: Vec<_> = if ramp {
+            corners
+                .iter()
+                .map(|c| world.tmeasy_kinematics(c.0).unwrap())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let old = momentum(&world);
         couplings.step(&mut world, &mut train, dt).unwrap();
-        let external = forces.iter().fold(Vec3::ZERO, |v, &f| v + f)
+        let external = states.iter().fold(Vec3::ZERO, |v, state| v + state.force)
             - 9.81 * Vec3::Z * world.bodies().iter().map(|b| b.mass()).sum::<f64>();
         assert!((momentum(&world) - old - external * dt).norm() < 1e-7);
-        if stop {
+        if locking {
             for &brake in &brakes {
                 assert_eq!(brake_state(&world, brake).unwrap().locked, hold);
                 if hold {
                     assert!(brake_speed(&world, brake).unwrap() < 1e-9);
                 }
             }
-            if step > 4 && step % 20 != 0 && !matches!(step, 250..=252 | 901 | 902) {
+            if ramp {
+                for (i, k) in incoming.iter().enumerate() {
+                    let airborne = match i {
+                        0 => (156..=192).contains(&step),
+                        2 => (122..=182).contains(&step),
+                        _ => false,
+                    };
+                    assert_eq!(k.in_contact, !airborne, "step {step} corner {i}");
+                    if airborne {
+                        assert_eq!(world.tmeasy_bristles(corners[i].0).unwrap(), [0.; 2]);
+                    }
+                }
+                if step % 10 != 0
+                    && !matches!(step, 1 | 111 | 112 | 122 | 156 | 183 | 193 | 201 | 202)
+                {
+                    continue;
+                }
+            } else if step > 4 && step % 20 != 0 && !matches!(step, 250..=252 | 901 | 902) {
                 continue;
             }
         } else if step > 4 && step % 40 != 0 && !matches!(step, 2001 | 2002 | 2401) {
@@ -606,16 +673,42 @@ fn drive_with_brakes(stop: bool) {
             let torque = world.drive_reaction(brakes[i]).unwrap();
             if !hold {
                 assert!((torque.abs() - capacity).abs() < 1e-10);
-            } else if step == 251 {
+            } else if step == engagement {
                 // The new lock supplies the initial angular impulse.
                 assert!(torque.abs() > capacity);
             }
             data.extend([train.shafts[c.4].speed, capacity]);
-            data.extend(xyz(forces[i]));
-            if stop {
+            data.extend(xyz(states[i].force));
+            if locking {
                 data.push(f64::from(hold));
                 data.push(brake_speed(&world, brakes[i]).unwrap());
                 data.extend(world.tmeasy_bristles(c.0).unwrap());
+            }
+            if ramp {
+                let k = &incoming[i];
+                let shock = world.spring_state(c.2).unwrap();
+                let spindle = world.body(c.1).unwrap();
+                let shaft = couplings.reactions[c.5];
+                let spin = spindle
+                    .angular_velocity
+                    .dot(spindle.orientation.rotate(Vec3::Y));
+                // Isolate the complete hub torque including the lock impulse.
+                // HMMWV spindle, rim and tire have equal transverse inertias.
+                let hub = spindle.inertia.y * (spin - states[i].omega) / dt
+                    - states[i].moment.dot(states[i].orientation.rotate(Vec3::Y))
+                    - shaft;
+                data.extend([
+                    f64::from(k.in_contact),
+                    k.depth,
+                    k.effective_radius,
+                    k.longitudinal_slip,
+                    k.internal_slip,
+                    shock.length,
+                    shock.force,
+                    spindle.position.z,
+                    shaft,
+                    hub,
+                ]);
             }
         }
         let expected: Vec<f64> = rows
@@ -630,31 +723,37 @@ fn drive_with_brakes(stop: bool) {
             let group = match i {
                 0..=13 => 0,
                 14..=27 => 1,
-                j if j >= 32 && matches!((j - 32) % width, 2..=4) => 3,
-                j if j >= 32 && (j - 32) % width >= 5 => 1,
+                j if j >= 32 && matches!((j - 32) % width, 2..=4 | 15) => 3,
+                // Near wheel lock, TMeasy's internal slip exceeds 100.
+                j if j >= 32 && (j - 32) % width == 13 => 4,
+                j if j >= 32 && matches!((j - 32) % width, 5..=14 | 16) => 1,
                 _ => 2,
             };
             let error = (got - target).abs();
             peaks[group] = peaks[group].max(error);
             assert!(
-                error < [1e-9, 1e-9, 1e-6, 1e-4][group],
+                error < [1e-9, 1e-9, 1e-6, 1e-4, 1e-9 + target.abs() * 1e-10][group],
                 "step {step} field {i} got {got} expected {target}"
             );
         }
-        match (stop, step) {
-            (true, 251) => assert!(sample.forward_speed > 3.8),
-            (true, 252) => assert!(forces[0].x < forces[1].x - 1000.),
-            (true, 700) => assert!(sample.forward_speed < 0.),
-            (true, 900) => assert!(sample.forward_speed.abs() < 0.03),
-            (true, 901) => assert!(engine.gear() == 1 && u.throttle == 1.),
-            (true, 902) => assert!(engine_state.shaft_torque > 1800.),
-            (false, 2001) => assert!(u.brake > 0.7 && u.throttle == 0.),
-            (false, 2401) => assert!(u.brake == 0. && u.throttle > 0.6),
+        match (&maneuver, step) {
+            (Maneuver::Stop, 251) => assert!(sample.forward_speed > 3.8),
+            (Maneuver::Stop, 252) => assert!(states[0].force.x < states[1].force.x - 1000.),
+            (Maneuver::Stop, 700) => assert!(sample.forward_speed < 0.),
+            (Maneuver::Stop, 900) => assert!(sample.forward_speed.abs() < 0.03),
+            (Maneuver::Stop, 901) => assert!(engine.gear() == 1 && u.throttle == 1.),
+            (Maneuver::Stop, 902) => assert!(engine_state.shaft_torque > 1800.),
+            (Maneuver::Ramp, 201) => {
+                assert!((incoming[0].longitudinal_slip + 1.).abs() < 0.01);
+                assert!(incoming[0].internal_slip < -80.);
+            }
+            (Maneuver::Lane, 2001) => assert!(u.brake > 0.7 && u.throttle == 0.),
+            (Maneuver::Lane, 2401) => assert!(u.brake == 0. && u.throttle > 0.6),
             _ => {}
         }
     }
     assert!(rows.next().is_none());
-    if stop {
+    if locking {
         assert!(world.body(base).unwrap().velocity.x > 2.9);
     } else {
         assert_eq!(gears.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
@@ -662,5 +761,5 @@ fn drive_with_brakes(stop: bool) {
         let end = world.body(base).unwrap().position;
         assert!(end.x > 42. && (end.y - 3.5).abs() < 0.01);
     }
-    println!("lane errors for controls, chassis, driveline and tire forces: {peaks:?}");
+    println!("vehicle errors for controls, state, torques, forces and internal slip: {peaks:?}");
 }

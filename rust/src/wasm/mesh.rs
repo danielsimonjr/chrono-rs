@@ -1,4 +1,5 @@
 //! Mesh and rigid body worlds have separate clocks and lifetimes.
+mod incremental;
 use super::geometry::{index, read_geometry, DATA};
 use crate::{
     fea::{
@@ -11,7 +12,10 @@ use crate::{
     math::{Frame, Quat, Vec3},
     physics::{HertzMaterial, SmcMaterial},
     solver::ChronoPsor,
-    truss::{DynamicBody, FaceLink, FrameLink, SmcForces, SmcSurface, StaticBody},
+    truss::{
+        DynamicBody, FaceLink, FrameLink, SmcForces, SmcSurface, StaticAnalysis, StaticBody,
+        StaticTolerance,
+    },
 };
 use std::cell::RefCell;
 
@@ -2403,6 +2407,55 @@ fn mesh_face_links(
             data.extend([f.x, f.y, f.z]);
         }
         iterations as i32
+    })
+}
+
+/// Read node pairs and emit correction count, convergence status,
+/// active position count and the position and link reaction XYZ vectors.
+#[no_mangle]
+pub extern "C" fn mesh_static_analysis(
+    method: u32,
+    count: usize,
+    limit: i32,
+    relative: f64,
+    absolute: f64,
+) -> usize {
+    let Ok(max_iterations) = usize::try_from(limit) else {
+        return 0;
+    };
+    let analysis = match method {
+        0 => StaticAnalysis::Linear,
+        1 => StaticAnalysis::Nonlinear {
+            max_iterations,
+            tolerance: StaticTolerance::Correction { relative, absolute },
+        },
+        2 => StaticAnalysis::Nonlinear {
+            max_iterations,
+            tolerance: StaticTolerance::Residual(absolute),
+        },
+        _ => return 0,
+    };
+    DATA.with_borrow_mut(|data| {
+        if count.checked_mul(2) != Some(data.len()) {
+            return 0;
+        }
+        let Some(links) = read_node_links(data) else {
+            return 0;
+        };
+        let result = MESH.with_borrow_mut(|mesh| mesh.do_static_analysis(analysis, &links));
+        let Ok(report) = result else {
+            return 0;
+        };
+        data.clear();
+        data.extend([
+            report.iterations as f64,
+            f64::from(report.converged),
+            report.positions.len() as f64,
+        ]);
+        for v in report.positions.into_iter().chain(report.reactions) {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.len()
     })
 }
 

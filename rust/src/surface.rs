@@ -17,6 +17,8 @@ pub(crate) mod planar;
 pub use edit::{EdgeSplit, SplitValue};
 pub(crate) mod refine;
 pub use refine::RefinedMesh;
+mod hull;
+pub use hull::{ConvexHull, HullPoints};
 mod import;
 pub use import::{ConnectedAsset, ObjReport, ObjSurface};
 mod stl;

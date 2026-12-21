@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# bash hydraulic-crane.sh BUILD OUT
+# Hydraulic crane geometry and actuator from demo_MBS_hydraulic_crane.cpp.
+# Apply a shorter reversal program, then repeat with a transverse payload force.
+set -euo pipefail
+build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
+mkdir -p "${2:?Provide the output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/hydraulic-crane.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cat > "$tmp/reference.cpp" <<'CPP'
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkRevolute.h"
+#include "chrono/physics/ChLinkLock.h"
+#include "chrono/physics/ChHydraulicActuator.h"
+#include "chrono/physics/ChSystemSMC.h"
+#include "chrono/functions/ChFunctionConst.h"
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepperImplicit.h"
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+using namespace chrono;
+
+void xyz(ChVector3d v) {
+    std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+}
+
+void run(bool lateral) {
+    constexpr double dt = 5e-4;
+    ChSystemSMC sys;
+    sys.SetGravitationalAcceleration({0,0,-9.8});
+    sys.SetSolver(std::make_shared<ChSolverSparseQR>());
+    sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT);
+    auto solver = std::static_pointer_cast<ChTimestepperEulerImplicit>(sys.GetTimestepper());
+    solver->SetMaxIters(50);
+    solver->SetAbsTolerances(1e-4,1e2);
+    solver->AcceptTerminatedStep(false);
+    auto ground = std::make_shared<ChBody>();
+    auto boom = std::make_shared<ChBody>();
+    auto ball = std::make_shared<ChBody>();
+    const double angle = CH_PI/6;
+    const ChVector3d center(.5*std::cos(angle),0,.5*std::sin(angle));
+    ground->SetFixed(true);
+    boom->SetMass(500);
+    boom->SetPos(center);
+    boom->SetRot(QuatFromAngleY(-angle));
+    ball->SetMass(100);
+    ball->SetPos(2*center + ChVector3d(0,0,-.3));
+    for (auto body : {ground,boom,ball})
+        sys.AddBody(body);
+    auto pin = std::make_shared<ChLinkRevolute>();
+    pin->Initialize(ground,boom,ChFrame<>(VNULL,QuatFromAngleX(CH_PI_2)));
+    sys.AddLink(pin);
+    auto sphere = std::make_shared<ChLinkLockSpherical>();
+    sphere->Initialize(boom,ball,ChFrame<>(2*center,QUNIT));
+    sys.AddLink(sphere);
+
+    auto input = std::make_shared<ChFunctionConst>(0.);
+    auto actuator = std::make_shared<ChHydraulicActuator2>();
+    actuator->SetInputFunction(input);
+    actuator->Cylinder().SetInitialChamberLengths(.221,.221);
+    actuator->Cylinder().SetInitialChamberPressures(4.163e6,3.461e6);
+    actuator->DirectionalValve().SetInitialSpoolPosition(0);
+    ChVector3d base(std::sqrt(3.)/2,0,0);
+    const double initial = (center-base).Length();
+    actuator->SetActuatorInitialLength(initial);
+    actuator->Initialize(ground,boom,true,base,VNULL);
+    sys.Add(actuator);
+    auto slot = ball->AddAccumulator();
+    for (int step=1;step<=40;++step) {
+        const double command = step<=16 ? .6 : step<=36 ? -1 : 0;
+        input->SetConstant(command);
+        const double side = lateral ? (step<=20 ? 128. : -96.) : 0;
+        ball->EmptyAccumulator(slot);
+        ball->AccumulateForce(slot,{0,side,0},VNULL,true);
+        if (!sys.DoStepDynamics(dt))
+            throw std::runtime_error("failed actuator step");
+        auto delta = actuator->GetPoint2Abs()-actuator->GetPoint1Abs();
+        double speed = Vdot(delta.GetNormalized(),boom->GetPosDt());
+        auto pressure = actuator->GetCylinderPressures();
+        std::cout << lateral << ',' << step << ',' << command << ',' << side << ',' << solver->GetNumStepIterations()
+                  << ',' << actuator->GetValvePosition() << ',' << pressure[0] << ',' << pressure[1]
+                  << ',' << delta.Length()-initial << ',' << speed << ',' << actuator->GetActuatorForce();
+        for (auto body : {boom,ball}) {
+            xyz(body->GetPos());
+            const auto& q = body->GetRot();
+            std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+            xyz(body->GetPosDt());
+            xyz(body->GetAngVelParent());
+            xyz(body->GetAppliedForce());
+            xyz(body->GetAppliedTorque());
+        }
+        auto reaction = [](const auto& joint) {
+            auto first = joint->GetFrame1Abs();
+            auto load = joint->GetReaction1();
+            xyz(first.TransformDirectionLocalToParent(load.force));
+            xyz(first.TransformDirectionLocalToParent(load.torque));
+            if ((first.GetPos()-joint->GetFrame2Abs().GetPos()).Length() > 1e-8)
+                throw std::runtime_error("joint drift");
+        };
+        reaction(pin);
+        reaction(sphere);
+        std::cout << '\n';
+    }
+}
+
+int main() {
+    std::cout << std::setprecision(17);
+    run(false);
+    run(true);
+}
+CPP
+"$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
+    "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
+"$tmp/reference" > "$out/cpp.csv"

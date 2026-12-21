@@ -251,6 +251,7 @@ mod function_operator;
 mod gauss_rule;
 mod geometry;
 mod hmmwv;
+mod hull;
 mod hydraulic;
 mod image;
 mod independent;

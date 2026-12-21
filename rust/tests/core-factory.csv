@@ -18,6 +18,7 @@ ChLinkMate,0,1,0,1,0,1,0,1,1,1,1
 ChLinkMateGeneric,0,1,1,0,0,1,0,1,1,1,1
 ChLinkMotorRotationAngle,0,1,1,0,0,1,0,1,1,1,1
 ChLinkMotorRotationSpeed,0,1,1,0,0,1,0,1,1,1,1
+ChLinkRSDA,0,1,1,0,0,1,0,1,1,1,1
 ChPhysicsItem,0,1,1,0,0,1,0,1,1,1,1
 ChSolverADMM,0,1,1,0,0,1,0,1,0,0,0
 ChSolverAPGD,0,1,1,0,0,1,0,1,0,0,0

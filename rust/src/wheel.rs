@@ -19,6 +19,22 @@ pub use rig::{
 };
 pub use tmeasy::{TMeasyKinematics, TMeasyTire};
 
+/// Only committed after the complete mechanical step succeeds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TMeasyState {
+    bristles: [f64; 2],
+    radius: f64,
+}
+
+impl TMeasyState {
+    fn unloaded(tire: &TMeasyTire) -> Self {
+        Self {
+            bristles: [0.; 2],
+            radius: tire.radius,
+        }
+    }
+}
+
 /// Rim properties from a Chrono Wheel file. The dimensions are for display
 /// only and are both zero when the file omits visualization.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,7 +118,7 @@ pub(crate) struct Wheel {
 #[derive(Clone, Debug)]
 enum Tire {
     Fiala(FialaTire),
-    TMeasy(TMeasyTire, [f64; 2]),
+    TMeasy(TMeasyTire, TMeasyState),
 }
 
 impl Wheel {
@@ -159,7 +175,7 @@ impl Wheel {
         bodies: &[Body],
         terrain: &Terrain,
         dt: f64,
-    ) -> Option<(WheelState, Option<[f64; 2]>)> {
+    ) -> Option<(WheelState, Option<TMeasyState>)> {
         let (mut state, patch) = self.probe(bodies, terrain)?;
         let Some(tire) = &self.tire else {
             return Some((state, None));
@@ -184,10 +200,10 @@ impl Wheel {
                 &mut state,
                 patch,
                 contact_axes(axle, patch, self.method),
-                *old,
+                old.bristles,
                 dt,
             )?),
-            (Tire::TMeasy(..), None) => Some([0.; 2]),
+            (Tire::TMeasy(tire, _), None) => Some(TMeasyState::unloaded(tire)),
         };
         Some((state, next))
     }
@@ -197,7 +213,7 @@ impl Wheel {
         bodies: &mut [Body],
         terrain: &Terrain,
         dt: f64,
-    ) -> Option<Option<[f64; 2]>> {
+    ) -> Option<Option<TMeasyState>> {
         if self.tire.is_none() {
             return Some(None);
         }
@@ -209,7 +225,7 @@ impl Wheel {
         Some(next)
     }
 
-    pub(crate) fn commit_bristles(&mut self, next: [f64; 2]) {
+    pub(crate) fn commit_bristles(&mut self, next: TMeasyState) {
         if let Some(Tire::TMeasy(_, old)) = &mut self.tire {
             *old = next
         }
@@ -337,7 +353,12 @@ impl System {
         if !spec.valid() || !offset.is_finite() || !tire.valid() {
             return None;
         }
-        self.mount(spindle, spec, offset, Some(Tire::TMeasy(tire, [0.; 2])))
+        self.mount(
+            spindle,
+            spec,
+            offset,
+            Some(Tire::TMeasy(tire, TMeasyState::unloaded(&tire))),
+        )
     }
 
     /// Fit a bare rim, e.g. on a vehicle assembled from a manifest.
@@ -347,7 +368,7 @@ impl System {
         if !tire.valid() || wheel.tire.is_some() {
             return None;
         }
-        wheel.tire = Some(Tire::TMeasy(tire, [0.; 2]));
+        wheel.tire = Some(Tire::TMeasy(tire, TMeasyState::unloaded(&tire)));
         wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
         self.body_mut(wheel.spindle)?
             .add_mass_properties(tire.mass, tire.inertia)?;
@@ -358,7 +379,7 @@ impl System {
     /// Committed longitudinal and lateral tread deflections, in metres.
     pub fn tmeasy_bristles(&self, id: usize) -> Option<[f64; 2]> {
         match &self.wheels.get(id)?.tire {
-            Some(Tire::TMeasy(_, b)) => Some(*b),
+            Some(Tire::TMeasy(_, old)) => Some(old.bristles),
             _ => None,
         }
     }
@@ -481,11 +502,11 @@ impl System {
         })
     }
 
-    /// Sample current TMeasy slip without changing tread deflection.
+    /// Sample current TMeasy slip without advancing radius or bristle history.
     /// Returns None for an invalid handle, bare wheel or different tire model.
     pub fn tmeasy_kinematics(&self, id: usize) -> Option<TMeasyKinematics> {
         let wheel = self.wheels.get(id)?;
-        let Tire::TMeasy(tire, _) = wheel.tire.as_ref()? else {
+        let Tire::TMeasy(tire, old) = wheel.tire.as_ref()? else {
             return None;
         };
         let (state, patch) = wheel.probe(self.bodies(), &self.wheel_terrain)?;
@@ -496,7 +517,7 @@ impl System {
             });
         };
         let axes = contact_axes(state.orientation.rotate(Vec3::Y), hit, wheel.method);
-        tire.kinematics(&state, hit, axes)
+        tire.kinematics(&state, hit, axes, old.radius)
     }
 
     /// Compare ChTire::CalculateKinematics with the mounted Fiala force law.
