@@ -67,9 +67,24 @@ fn assembly(tracked: bool) -> System {
 
 #[test]
 fn compare_moving_support_and_redundant_reactions() {
-    let mut rows = include_str!("joint-driven-loop.csv").lines();
+    let mut original = include_str!("joint-driven-loop.csv").lines();
+    compare(&mut original, None);
+    assert!(original.next().is_none());
+}
+
+#[test]
+fn low_recovery_limits_clip_the_redundant_loop_and_marker_rows() {
+    let mut rows = include_str!("joint-limited-loop.csv").lines();
+    for cap in [1. / 32., 1. / 512.] {
+        compare(&mut rows, Some(cap));
+    }
+    assert!(rows.next().is_none());
+}
+
+fn compare(rows: &mut std::str::Lines<'_>, cap: Option<f64>) {
     for tracked in [false, true] {
         let mut world = assembly(tracked);
+        assert!(world.set_max_penetration_recovery_speed(cap));
         let mut target = 0.;
         for step in 1..=128 {
             let speed = match step {
@@ -105,17 +120,29 @@ fn compare_moving_support_and_redundant_reactions() {
                     p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
                 ]);
             }
+            if cap.is_some() {
+                let r = world.prismatic_reactions(0).unwrap()[0];
+                actual.extend([
+                    r.force.x, r.force.y, r.force.z, r.torque.x, r.torque.y, r.torque.z,
+                ]);
+            }
             let reference: Vec<f64> = rows
                 .next()
                 .unwrap()
                 .split(',')
                 .map(|x| x.parse().unwrap())
                 .collect();
+            let reference = if let Some(limit) = cap {
+                assert_eq!(reference[0], limit);
+                &reference[1..]
+            } else {
+                &reference[..]
+            };
             assert_eq!(reference.len(), actual.len());
             for (i, (x, y)) in actual.iter().zip(reference).enumerate() {
                 let tol = match i {
                     0..=3 => 0.,
-                    5..=7 => 1e-8,
+                    5..=7 | 47..=52 => 1e-8,
                     _ => 1e-10,
                 };
                 assert!(
@@ -127,6 +154,7 @@ fn compare_moving_support_and_redundant_reactions() {
                 let bytes = world.checkpoint().unwrap();
                 world = System::from_checkpoint(&bytes).unwrap();
                 assert_eq!(world.checkpoint().unwrap(), bytes);
+                assert_eq!(world.max_penetration_recovery_speed(), cap);
             }
             if step == 128 {
                 assert!(if tracked {
@@ -137,7 +165,6 @@ fn compare_moving_support_and_redundant_reactions() {
             }
         }
     }
-    assert!(rows.next().is_none());
 }
 
 #[test]
@@ -154,8 +181,13 @@ fn drift_uses_both_local_frames_clamps_only_the_correction_and_rolls_back() {
     let motor = drive(0.125).unwrap();
     world.joints.push(Joint::Drive(motor));
     world.body_mut(1).unwrap().position += Vec3::X;
-    world.step(0.25).unwrap();
-    assert!((world.bodies()[1].velocity.x - 1.875).abs() < 1e-10);
+    let displaced = world.checkpoint().unwrap();
+    for (cap, expected) in [(Some(0.), 2.), (Some(0.25), 1.75), (None, 1.875)] {
+        world = System::from_checkpoint(&displaced).unwrap();
+        assert!(world.set_max_penetration_recovery_speed(cap));
+        world.step(0.25).unwrap();
+        assert!((world.bodies()[1].velocity.x - expected).abs() < 1e-10);
+    }
     let Joint::Drive(motor) = world.joints[0] else {
         unreachable!()
     };
@@ -163,4 +195,75 @@ fn drift_uses_both_local_frames_clamps_only_the_correction_and_rolls_back() {
     let before = world.checkpoint().unwrap();
     assert!(world.step(f64::MAX).is_err());
     assert_eq!(world.checkpoint().unwrap(), before);
+}
+
+#[test]
+fn distance_limits_preserve_slack_while_bilateral_bias_clips_both_ways() {
+    for (mode, length, v, expected) in [
+        (Mode::MaxDistance, 2., 1., 1.), // Moving outward but still slack.
+        (Mode::MinDistance, 0.5, -1., -1.),
+        (Mode::MaxDistance, 0.5, 0., -0.125),
+        (Mode::MinDistance, 2., 0., 0.125),
+        (Mode::Rod, 0.5, 0., -0.125),
+        (Mode::Rod, 2., 0., 0.125),
+    ] {
+        let mut world = System::default();
+        let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+        ground.fixed = true;
+        world.add_body(ground);
+        let mut tip = Body::new(1., Vec3::X).unwrap();
+        tip.velocity = Vec3::X * v;
+        world.add_body(tip);
+        world.joints.push(Joint::Distance {
+            a: 0,
+            b: 1,
+            length,
+            mode,
+        });
+        assert!(world.set_max_penetration_recovery_speed(Some(0.125)));
+        world.step(0.125).unwrap();
+        assert!((world.bodies()[1].velocity.x - expected).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn temporary_override_preserves_local_settings_and_bounce() {
+    let mut world = System::default();
+    let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+    ground.fixed = true;
+    ground.radius = 0.5;
+    world.add_body(ground);
+    let mut tip = Body::new(1., Vec3::new(0.875, 0., 0.)).unwrap();
+    tip.radius = 0.5;
+    world.add_body(tip);
+    world.joint_solver = Solver::ChronoPsor;
+    let material = Nsc {
+        friction: 0.,
+        restitution: 0.5,
+        max_recovery_speed: 0.5,
+        recovery: 1.,
+        ..Nsc::default()
+    };
+    assert!(world.set_nsc(Some(material)));
+    let legacy = world.checkpoint().unwrap();
+    assert_eq!(world.max_penetration_recovery_speed(), None);
+    for (cap, incoming, expected) in [
+        (Some(0.125), 0., 0.125),
+        (Some(0.), 0., 0.),
+        (Some(0.), -2., 1.),
+        (None, 0., 0.5),
+    ] {
+        assert!(world.set_max_penetration_recovery_speed(cap));
+        for bad in [-1., f64::NAN, f64::INFINITY] {
+            assert!(!world.set_max_penetration_recovery_speed(Some(bad)));
+            assert_eq!(world.max_penetration_recovery_speed(), cap);
+        }
+        let mut replay = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        assert_eq!(replay.nsc(), Some(material));
+        assert_eq!(replay.max_penetration_recovery_speed(), cap);
+        replay.body_mut(1).unwrap().velocity.x = incoming;
+        replay.step(DT).unwrap();
+        assert!((replay.bodies()[1].velocity.x - expected).abs() < 1e-10);
+    }
+    assert_eq!(world.checkpoint().unwrap(), legacy);
 }

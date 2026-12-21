@@ -57,6 +57,14 @@ pub struct MeshGroupStep {
     pub impulses: Vec<MeshStepImpulse>,
 }
 
+/// A bounded discrete advance with variable speeds, without a free-flight prediction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedMeshGroupStep {
+    pub steps: usize,
+    /// Same ordering and impulse convention as [MeshGroupStep].
+    pub impulses: Vec<MeshStepImpulse>,
+}
+
 impl MeshGroupStep {
     pub const MAX_IMPULSES: usize = 1 << 16;
 }
@@ -64,18 +72,23 @@ impl MeshGroupStep {
 use std::collections::BTreeMap;
 use MeshStepError::*;
 
-fn extent(body: &Body) -> Result<f64, MeshStepError> {
+fn extent(body: &Body, loaded: bool) -> Result<f64, MeshStepError> {
     body.validate().map_err(Dynamics)?;
     let mesh = body.mesh.as_ref().ok_or(UnsupportedScene)?;
     let inertia = body.inertia;
-    if (!body.fixed && (inertia.x != inertia.y || inertia.y != inertia.z))
-        || body.force != Vec3::ZERO
-        || body.torque != Vec3::ZERO
-        || body
-            .accumulators
-            .iter()
-            .any(|slot| *slot != Default::default())
-        || body.collision_envelope != 0.
+    let anisotropic = !body.fixed && (inertia.x != inertia.y || inertia.y != inertia.z);
+    if !loaded
+        && (anisotropic
+            || body.force != Vec3::ZERO
+            || body.torque != Vec3::ZERO
+            || body
+                .accumulators
+                .iter()
+                .any(|slot| *slot != Default::default()))
+    {
+        return Err(UnsupportedScene);
+    }
+    if body.collision_envelope != 0.
         || body.mesh_sweep_radius <= 0.
         || body.cohesion_impulse != 0.
         || body.compliance != Default::default()
@@ -110,6 +123,29 @@ fn surface_speed(world: &System, extents: &[f64], ids: [usize; 2]) -> Result<f64
     bound.is_finite().then_some(bound).ok_or(InvalidInput)
 }
 
+// Bound the increase in a surface speed over this one semi-implicit
+// Euler update, before contact impulses. Shift I by its smallest moment
+// in w × Iw: this leaves the cross product unchanged and gives zero for
+// isotropic inertia. Include every persistent accumulator as well.
+fn acceleration_bound(body: &Body, extent: f64, gravity: Vec3) -> f64 {
+    if body.fixed {
+        return 0.;
+    }
+    let mut force = body.force.norm();
+    let mut moment = body.torque.norm();
+    for slot in &body.accumulators {
+        force += slot.force.norm();
+        moment += slot.torque.norm();
+    }
+    let i = body.inertia;
+    let min = i.x.min(i.y).min(i.z);
+    if body.use_gyro_torque {
+        let spin = body.limited_velocities().1.norm();
+        moment += (i.x.max(i.y).max(i.z) - min) * spin * spin;
+    }
+    gravity.norm() + force / body.mass + extent * (moment / min)
+}
+
 struct Pair {
     radius: f64,
     incoming: f64,
@@ -124,17 +160,20 @@ struct Candidates {
 }
 
 impl Candidates {
-    fn new(world: &System, max_steps: usize) -> Result<Self, MeshStepError> {
+    fn new(world: &System, max_steps: usize, loaded: bool) -> Result<Self, MeshStepError> {
         let extents = world
             .bodies
             .iter()
-            .map(extent)
+            .map(|body| extent(body, loaded))
             .collect::<Result<Vec<_>, _>>()?;
         let mut work = 0usize;
         let mut pairs = BTreeMap::new();
         for (i, a) in world.bodies.iter().enumerate() {
             let ma = a.mesh.as_ref().ok_or(UnsupportedScene)?;
             work = work.saturating_add(ma.vertices().len());
+            if loaded {
+                work = work.saturating_add(a.accumulator_count());
+            }
             for (j, b) in world.bodies.iter().enumerate().skip(i + 1) {
                 if (a.fixed && b.fixed)
                     || a.mask & (1 << b.family) == 0
@@ -204,11 +243,26 @@ impl Candidates {
         Ok(best)
     }
 
-    fn limit(&mut self, world: &System, mut h: f64) -> Result<f64, MeshStepError> {
+    fn limit(&mut self, world: &System, mut h: f64, loaded: bool) -> Result<f64, MeshStepError> {
+        let mut acceleration = [0.; 16];
+        if loaded {
+            for (i, body) in world.bodies.iter().enumerate() {
+                acceleration[i] = acceleration_bound(body, self.extents[i], world.gravity);
+            }
+        }
         for (&ids, pair) in &mut self.pairs {
             pair.incoming = surface_speed(world, &self.extents, ids)?;
-            if pair.incoming > 0. {
-                h = h.min(pair.radius / 8. / pair.incoming);
+            let a = acceleration[ids[0]] + acceleration[ids[1]];
+            if !a.is_finite() {
+                return Err(InvalidInput);
+            }
+            // Bound h*v + h²*a by one eighth of the summed sweep radius.
+            let distance = pair.radius / 8.;
+            if a > 0. {
+                let root = pair.incoming.hypot(2. * a.sqrt() * distance.sqrt());
+                h = h.min(distance / (0.5 * pair.incoming + 0.5 * root));
+            } else if pair.incoming > 0. {
+                h = h.min(distance / pair.incoming);
             }
         }
         Ok(h)
@@ -329,6 +383,44 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
     ) -> Result<MeshGroupStep, MeshStepError> {
+        self.advance_mesh_group(dt, max_contact_step, max_steps, false)
+    }
+
+    /// Bounded discrete stepping for 2 to 16 swept meshes under loads.
+    /// Allows anisotropic inertia, gravity, world forces and torques and
+    /// indexed accumulators. One-step loads are held for the whole call and
+    /// consumed only on success. Accumulators keep their usual lifetime.
+    /// Change the applied loads between calls for time-varying inputs.
+    /// Each accumulator slot counts towards the work budget like one vertex.
+    ///
+    /// Uses the same solver, geometry and work limits as [Self::step_mesh_group],
+    /// without assuming constant angular speed or skipping free flight.
+    /// For each eligible pair, restrict each substep to `max_contact_step`
+    /// and one eighth of the summed radii in predicted relative surface
+    /// travel, including applied and gyroscopic acceleration. Reject if
+    /// post-impulse travel exceeds one quarter of the summed radii.
+    /// These are bounds on the discrete motion, not continuous collision
+    /// detection. Grazing and one-sided features can still be missed.
+    pub fn step_loaded_mesh_group(
+        &mut self,
+        dt: f64,
+        max_contact_step: f64,
+        max_steps: usize,
+    ) -> Result<LoadedMeshGroupStep, MeshStepError> {
+        let result = self.advance_mesh_group(dt, max_contact_step, max_steps, true)?;
+        Ok(LoadedMeshGroupStep {
+            steps: result.steps,
+            impulses: result.impulses,
+        })
+    }
+
+    fn advance_mesh_group(
+        &mut self,
+        dt: f64,
+        max_contact_step: f64,
+        max_steps: usize,
+        loaded: bool,
+    ) -> Result<MeshGroupStep, MeshStepError> {
         let end = self.time + dt;
         if !end.is_finite()
             || end <= self.time
@@ -343,7 +435,7 @@ impl System {
             || self.mesh_contact_mode != MeshContactMode::Scalar
             || self.joint_solver != Solver::BarzilaiBorweinContact
             || self.nsc.is_none()
-            || self.gravity != Vec3::ZERO
+            || (!loaded && self.gravity != Vec3::ZERO)
             || self.scm.is_some()
             || !self.joints.is_empty()
             || !self.wheels.is_empty()
@@ -355,9 +447,17 @@ impl System {
         {
             return Err(UnsupportedScene);
         }
-        let mut candidates = Candidates::new(self, max_steps)?;
-        let first = candidates.first(self, dt)?;
-        let mut elapsed = first.map_or(dt, |hit| hit.prediction.upper);
+        let mut candidates = Candidates::new(self, max_steps, loaded)?;
+        let first = if loaded {
+            None
+        } else {
+            candidates.first(self, dt)?
+        };
+        let mut elapsed = if loaded {
+            0.
+        } else {
+            first.map_or(dt, |hit| hit.prediction.upper)
+        };
         let mut trial = self.clone();
         let mut report = MeshGroupStep {
             first,
@@ -384,8 +484,16 @@ impl System {
             if report.steps >= candidates.budget {
                 return Err(BudgetExceeded);
             }
+            if loaded && report.steps > 0 {
+                // The discrete step consumed these one-step loads. Restore
+                // the original world loads before estimating the next bound.
+                for (body, initial) in trial.bodies.iter_mut().zip(&self.bodies) {
+                    body.force = initial.force;
+                    body.torque = initial.torque;
+                }
+            }
             let remaining = (dt - elapsed) + lost;
-            let h = candidates.limit(&trial, remaining.min(max_contact_step))?;
+            let h = candidates.limit(&trial, remaining.min(max_contact_step), loaded)?;
             let corrected = h - lost;
             let next = if h == remaining {
                 dt

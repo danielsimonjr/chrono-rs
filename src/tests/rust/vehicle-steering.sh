@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-steering.sh BUILD OUT [--free|--road|--powered|--locking|--feedback]
+# Usage: bash vehicle-steering.sh BUILD OUT [--free|--road|--powered|--locking|--feedback|--driver]
 # Fixed HMMWV steering bench, using ChDoubleWishboneReduced.cpp geometry.
 # Headerless cpp.csv: step,time,input,rack Y, then for left and right
 # wheel center XYZ, yaw (rad), shock length and force, tie tension, shaft
@@ -28,7 +28,10 @@
 # --feedback drives the --road bench from its own chassis reference frame.
 # See vehicle-feedback.sh for the PID, telemetry and output layout.
 set -euo pipefail
-case ${3:-} in ""|--free|--road|--powered|--locking|--feedback) ;; *) echo "unknown mode: $3" >&2; exit 1;; esac
+# --driver uses the --powered assembly with closed-loop rack and shaft
+# inputs. driver.csv appends target speed, measured speed, throttle, braking,
+# sentinel xyz and target xyz (141 columns). Both points zero during hold.
+case ${3:-} in ""|--free|--road|--powered|--locking|--feedback|--driver) ;; *) echo "unknown mode: $3" >&2; exit 1;; esac
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -84,6 +87,42 @@ struct Steering : chrono::vehicle::ChPathSteeringControllerPID {
 using namespace chrono::vehicle;
 #endif
 using namespace chrono;
+
+#ifdef DRIVER_TEST
+#include "chrono_vehicle/utils/ChSpeedController.h"
+#include "chrono_vehicle/utils/ChSteeringController.h"
+
+// Supply the installed reference frame and current system time to the
+// original ChClosedLoopDriver::Advance body on a core-only build.
+struct Driver {
+    struct Vehicle {
+        ChFrameMoving<> frame;
+        double time;
+        double GetChTime() const {return time;}
+        const ChFrameMoving<>& GetRefFrame() const {return frame;}
+    } m_vehicle;
+    std::shared_ptr<ChPathSteeringControllerPID> m_steering_controller;
+    std::shared_ptr<ChSpeedControllerPID> m_speed_controller;
+    double m_target_speed=4.5, m_zero_duration=.002, m_ramp_duration=.03;
+    double m_steering=0, m_throttle=0, m_braking=0, m_throttle_threshold=.2;
+
+    Driver(const ChFrameMoving<>& reference) {
+        std::vector<ChVector3d> knots{{0,.6,0},{5.125,.025,0},{10,-.7,0}};
+        std::vector<ChVector3d> in{{0,.6,0},{4.125,.525,0},{9,-.7,0}};
+        std::vector<ChVector3d> out{{1,.6,0},{6.125,-.475,0},{10,-.7,0}};
+        auto path=std::make_shared<ChBezierCurve>(knots,in,out);
+        m_steering_controller=std::make_shared<ChPathSteeringControllerPID>(path);
+        m_steering_controller->SetLookAheadDistance(5);
+        m_steering_controller->SetGains(.5,.025,.001);
+        m_steering_controller->Reset(reference);
+        m_speed_controller=std::make_shared<ChSpeedControllerPID>();
+        m_speed_controller->SetGains(.4,.125,.00005);
+        m_speed_controller->Reset(reference);
+    }
+    void Advance(double step)
+#include "advance.inc"
+};
+#endif
 
 #ifdef ROAD_TEST
 class Road : public ChTerrain {
@@ -299,6 +338,10 @@ int main(int argc, char** argv) {
     utils::ChButterworthLowpass accel_filter(4, dt, 2.), steer_filter(4, dt, 2.);
     utils::ChFilterD ang_diff(dt);
 #else
+#ifdef DRIVER_TEST
+    auto reference=[&](){return chassis->GetFrameCOMToAbs()*ChFrameMoving<>(-com,QUNIT);};
+    Driver driver(reference());
+#endif
     const int steps = mobile ? 160 : 320;
 #endif
     for (int step = 1; step <= steps; ++step) {
@@ -322,6 +365,12 @@ int main(int argc, char** argv) {
         double u = std::sin(CH_2PI * step / steps);
         double input = amplitude * u * u * u;
 #endif
+#ifdef DRIVER_TEST
+        driver.m_vehicle={reference(),sys.GetChTime()};
+        driver.m_target_speed=step<=80 ? 4.5 : step<=120 ? .5 : 3.75;
+        driver.Advance(.0005);
+        input=driver.m_steering;
+#endif
         command->SetConstant(input * travel);
         const double torque[] = {-30, -50, -40, -45};
         const double brake[] = {10, 20, 15, 12};
@@ -344,6 +393,10 @@ int main(int argc, char** argv) {
         }
 #ifdef ROAD_TEST
         double command_torque = step <= steps / 2 ? 350. : -250.;
+#ifdef DRIVER_TEST
+        // Explicit shaft command map, no engine or mechanical brake model.
+        command_torque=500*driver.m_throttle-250*driver.m_braking;
+#endif
         if (powered) drive->SetAppliedLoad(command_torque);
         double modulation = step <= 16 ? 0. : step <= 48 ? .125 : step <= 128 ? 1. : 0.;
         double pre_angle = 0;
@@ -369,7 +422,11 @@ int main(int argc, char** argv) {
         std::cout << '\n';
         continue;
 #else
+#ifdef DRIVER_TEST
+        if (step>6 && step%8 && step!=81 && step!=82 && step!=121) continue;
+#else
         if (!locking && step != 1 && step % 8) continue;
+#endif
         std::cout << step << ',' << sys.GetChTime() << ',' << input << ','
                   << chassis->TransformPointParentToLocal(rack->GetPos()).y();
         if (mobile) {
@@ -423,13 +480,21 @@ int main(int argc, char** argv) {
             }
         }
 #endif
+#ifdef DRIVER_TEST
+        auto& frame=driver.m_vehicle.frame;
+        std::cout << ',' << driver.m_target_speed << ',' << Vdot(frame.GetPosDt(),frame.GetRotMat().GetAxisX())
+                  << ',' << driver.m_throttle << ',' << driver.m_braking;
+        bool hold=driver.m_vehicle.time<driver.m_zero_duration;
+        vec(hold ? VNULL : driver.m_steering_controller->GetSentinelLocation());
+        vec(hold ? VNULL : driver.m_steering_controller->GetTargetLocation());
+#endif
         std::cout << '\n';
 #endif
     }
 }
 CPP
 flags=()
-if [[ ${3:-} == --road || ${3:-} == --powered || ${3:-} == --locking || ${3:-} == --feedback ]]; then
+if [[ ${3:-} == --road || ${3:-} == --powered || ${3:-} == --locking || ${3:-} == --feedback || ${3:-} == --driver ]]; then
     # FialaTire uses the core JSON helpers only. Avoid pulling in the optional
     # vehicle output and tracked model headers on a core-only installation.
     sed "s@chrono_vehicle/utils/ChVehicleUtilsJSON.h@chrono/input_output/ChUtilsJSON.h@" \
@@ -442,15 +507,28 @@ if [[ ${3:-} == --feedback ]]; then
     flags+=(-DFEEDBACK_TEST -I"$tmp" -I"$root/src/chrono/collision/bullet"
             "$root/src/chrono_vehicle/utils/ChSteeringController.cpp")
 fi
+if [[ ${3:-} == --driver ]]; then
+    vehicle="$root/src/chrono_vehicle"
+    mkdir -p "$tmp/chrono_vehicle"
+    sed '/^@CHRONO_/d' "$vehicle/ChConfigVehicle.h.in" > "$tmp/chrono_vehicle/ChConfigVehicle.h"
+    sed -n '/^void ChClosedLoopDriver::Advance(double step) {/,/^}/{
+        s/^void ChClosedLoopDriver::Advance(double step) / /
+        p
+    }' "$vehicle/driver/ChPathFollowerDriver.cpp" > "$tmp/advance.inc"
+    flags+=(-DDRIVER_TEST -I"$tmp" -I"$root/src/chrono/collision/bullet"
+        "$vehicle/utils/ChSteeringController.cpp" "$vehicle/utils/ChSpeedController.cpp")
+fi
 "${CXX:-$compiler}" "${flags[@]}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 data="$root/data/vehicle/hmmwv"
 parts=("$data/steering/HMMWV_RackPinion.json" "$data/suspension/HMMWV_DoubleWishboneReducedFront.json" "$data/wheel/HMMWV_Wheel.json")
-if [[ ${3:-} == --road || ${3:-} == --powered || ${3:-} == --locking || ${3:-} == --feedback ]]; then
+if [[ ${3:-} == --road || ${3:-} == --powered || ${3:-} == --locking || ${3:-} == --feedback || ${3:-} == --driver ]]; then
     parts+=("$data/suspension/HMMWV_DoubleWishboneReducedRear.json" "$data/chassis/HMMWV_Chassis.json" .05 "$data/tire/HMMWV_FialaTire.json")
     if [[ $3 == --feedback ]]; then
         "$tmp/reference" "${parts[@]}" > "$out/cpp.csv"
+    elif [[ $3 == --driver ]]; then
+        "$tmp/reference" "${parts[@]}" "$data/driveline/HMMWV_Driveline2WD.json" > "$out/driver.csv"
     elif [[ $3 == --locking ]]; then
         "$tmp/reference" "${parts[@]}" "$data/driveline/HMMWV_Driveline2WD.json" --locking > "$out/locking.csv"
     elif [[ $3 == --powered ]]; then

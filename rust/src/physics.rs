@@ -8,7 +8,10 @@ mod contact;
 mod impact;
 mod mesh_step;
 pub use impact::{ImpactWitness, MeshImpactPrediction};
-pub use mesh_step::{MeshGroupImpact, MeshGroupStep, MeshPairStep, MeshStepError, MeshStepImpulse};
+pub use mesh_step::{
+    LoadedMeshGroupStep, MeshGroupImpact, MeshGroupStep, MeshPairStep, MeshStepError,
+    MeshStepImpulse,
+};
 pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 mod material;
@@ -197,6 +200,41 @@ impl Body {
         body.inertia = shape.gyration() * mass;
         body.capsule = Some(shape);
         body.validate()?;
+        Ok(body)
+    }
+
+    /// Rigid body with a full local inertia tensor at its mass center.
+    /// `reference` places the supplied centroidal axes in world coordinates.
+    /// `off_diagonal` holds the signed xy, xz and yz matrix entries.
+    /// Principal axes become the internal COM axes. Collision geometry remains
+    /// in the supplied reference axes. Use [Self::reference_moving_frame] to
+    /// recover the pose and [Self::set_reference_to_world] to move it.
+    pub fn from_local_inertia(
+        mass: f64,
+        reference: Frame,
+        diagonal: Vec3,
+        off_diagonal: Vec3,
+    ) -> Result<Self, Error> {
+        let Vec3 { x, y, z } = diagonal;
+        let Vec3 {
+            x: xy,
+            y: xz,
+            z: yz,
+        } = off_diagonal;
+        let properties = crate::composite::MassProperties {
+            mass,
+            com: reference.position,
+            inertia: [[x, xy, xz], [xy, y, yz], [xz, yz, z]],
+        };
+        let mut body = properties.principal_body().ok_or(Error::InvalidBody)?;
+        if ![mass, body.inertia.x, body.inertia.y, body.inertia.z]
+            .iter()
+            .all(|v| v.recip().is_finite())
+        {
+            return Err(Error::InvalidBody);
+        }
+        body.reference_to_com.rotation = body.orientation.conjugate();
+        body.set_reference_to_world(reference)?;
         Ok(body)
     }
 
@@ -720,6 +758,25 @@ impl System {
 
     pub fn nsc(&self) -> Option<Nsc> {
         self.nsc
+    }
+
+    /// Override the Euler linearized C/dt recovery clamp for ordinary
+    /// joint rows, tracked drives and rigid NSC contacts. This leaves the
+    /// prescribed velocity and restitution terms intact. Some(0.) disables
+    /// correction, while None restores legacy joint coordinates and the
+    /// configured local motor and NSC limits. The prismatic guide uses
+    /// marker coordinates for the per-row clamp, with local X as roll hint.
+    pub fn set_max_penetration_recovery_speed(&mut self, speed: Option<f64>) -> bool {
+        if speed.is_some_and(|s| !s.is_finite() || s < 0.) {
+            return false;
+        }
+        self.solver_settings.recovery_speed = speed;
+        true
+    }
+
+    /// The explicit system-wide recovery override, if any.
+    pub fn max_penetration_recovery_speed(&self) -> Option<f64> {
+        self.solver_settings.recovery_speed
     }
 
     /// Set the rigid APGD budget and strict projected gradient tolerance.
@@ -1473,7 +1530,10 @@ impl System {
         if self.nsc.is_none() {
             self.apply_contacts(dt)?;
         }
-        let material = self.nsc.filter(|_| !self.hits.is_empty());
+        let mut material = self.nsc.filter(|_| !self.hits.is_empty());
+        if let (Some(nsc), Some(limit)) = (&mut material, self.solver_settings.recovery_speed) {
+            nsc.max_recovery_speed = limit;
+        }
         let mut local_spins = Vec::new();
         if material.is_some()
             && self.mesh_contact_mode == MeshContactMode::Scalar

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash joint-driven-loop.sh BUILD OUT
+# Usage: bash joint-driven-loop.sh BUILD OUT [--limited]
 # Prescribed moving support for a loop closed twice by the same offset rod.
 # Guide and speed actuator are separate to expose their individual reactions.
 set -euo pipefail
@@ -20,12 +20,13 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 #include "chrono/physics/ChLinkMotorLinearSpeed.h"
 #include "chrono/functions/ChFunctionConst.h"
 using namespace chrono;
 
-void run(bool tracked) {
+void run(bool tracked, double recovery, bool report_guide) {
     constexpr double dt = 1. / 1024;
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(VNULL);
@@ -34,7 +35,7 @@ void run(bool tracked) {
     // Finite sweeps leave a measurable residual for the drift corrector.
     sys.GetSolver()->AsIterative()->SetMaxIterations(12);
     sys.GetSolver()->AsIterative()->SetTolerance(0);
-    sys.SetMaxPenetrationRecoverySpeed(.6);
+    sys.SetMaxPenetrationRecoverySpeed(recovery);
     auto body = [&](double mass, ChVector3d p, bool fixed = false) {
         auto b = chrono_types::make_shared<ChBody>();
         b->SetMass(mass);
@@ -92,17 +93,32 @@ void run(bool tracked) {
             std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
             vec(part->GetAngVelParent());
         }
+        if (report_guide) {
+            const auto w = guide->GetReaction2();
+            const auto q = guide->GetFrame2Abs().GetRot();
+            for (auto v : {q.Rotate(w.force), q.Rotate(w.torque)})
+                std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        }
         std::cout << '\n';
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
-    run(false);
-    run(true);
+    const double recovery = argc == 1 ? .6 : std::stod(argv[1]);
+    run(false, recovery, argc > 1);
+    run(true, recovery, argc > 1);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" >"$out/cpp.csv"
+case "${3:-}" in
+    "") "$tmp/reference" >"$out/cpp.csv" ;;
+    --limited)
+        for cap in 0.03125 0.001953125; do
+            "$tmp/reference" "$cap" | sed "s/^/$cap,/"
+        done >"$out/cpp.csv"
+        ;;
+    *) exit 2 ;;
+esac

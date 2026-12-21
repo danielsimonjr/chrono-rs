@@ -957,3 +957,93 @@ pub extern "C" fn hht_archive_write() -> usize {
         .to_json()
     }))
 }
+// The caller supplies the root names in ChArchiveInJSON extraction order.
+// DATA contains a table of motions followed by one slot list per name.
+// Zero means null. All other slot values index the table starting at one.
+#[no_mangle]
+pub extern "C" fn frame_archive_read() -> usize {
+    use crate::chrono_archive::{FrameArchive, MathValue};
+    let Some(archive) = INPUT.with_borrow(|bytes| {
+        let (names, json) = std::str::from_utf8(bytes).ok()?.rsplit_once('\0')?;
+        let names: Vec<_> = names.split('\0').take(257).collect();
+        FrameArchive::parse(json, &names)
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.push(archive.frames.len() as f64);
+        for frame in archive.frames {
+            let MathValue::MovingFrame {
+                position,
+                velocity,
+                acceleration,
+                rotation,
+            } = frame
+            else {
+                return 0;
+            };
+            for (v, q) in [
+                (position, rotation.rotation()),
+                (velocity, rotation.dt()),
+                (acceleration, rotation.dt2()),
+            ] {
+                out.extend([v.x, v.y, v.z, q.w, q.x, q.y, q.z]);
+            }
+        }
+        for group in archive.groups {
+            out.push(group.slots.len() as f64);
+            out.extend(
+                group
+                    .slots
+                    .into_iter()
+                    .map(|slot| slot.map_or(0., |i| (i + 1) as f64)),
+            );
+        }
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn frame_archive_write() -> usize {
+    use crate::chrono_archive::{FrameArchive, FrameGroup};
+    let json = INPUT.with_borrow(|bytes| {
+        DATA.with_borrow(|data| {
+            let mut data = data.as_slice();
+            fn take<'a>(data: &mut &'a [f64]) -> Option<&'a [f64]> {
+                let (&n, rest) = data.split_first()?;
+                let (head, tail) = rest.split_at_checked(index(n)?)?;
+                *data = tail;
+                Some(head)
+            }
+            let (&n, rest) = data.split_first()?;
+            data = rest;
+            let n = index(n)?;
+            (n <= 65536).then_some(())?;
+            let mut frames = Vec::with_capacity(n);
+            for _ in 0..n {
+                let fields = take(&mut data)?;
+                matches!(fields.len(), 19 | 21).then_some(())?;
+                frames.push(math_value(fields)?);
+            }
+            let mut groups = vec![];
+            let mut total = 0;
+            for name in std::str::from_utf8(bytes).ok()?.split('\0') {
+                let slots = take(&mut data)?;
+                total += slots.len();
+                (total <= 65536 && groups.len() < 256 && name.len() <= 1024).then_some(())?;
+                let slots = slots
+                    .iter()
+                    .map(|&v| Some(index(v)?.checked_sub(1)))
+                    .collect::<Option<Vec<_>>>()?;
+                groups.push(FrameGroup {
+                    name: name.into(),
+                    slots,
+                });
+            }
+            data.is_empty().then_some(())?;
+            FrameArchive { frames, groups }.to_json()
+        })
+    });
+    write_json(json)
+}

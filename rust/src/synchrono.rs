@@ -1,11 +1,15 @@
 //! In-process state exchange for wheeled vehicles. Follows SynChronoManager's
 //! heartbeat and SynWheeledVehicleAgent's absolute chassis and wheel frames.
-//! No FlatBuffers encoding, network transport, MPI ranks or DDS participants.
+//! Size-prefixed SynFlatBuffers state and quit messages can be exchanged
+//! through the in-process receiver or a caller-provided transport.
+
+mod wire;
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat},
     rotation_spline::{from_rot_vec, rot_vec},
 };
+pub use wire::{decode_messages, encode_messages, Message, WheeledReceiver};
 
 /// A local owner snapshot. The source is `[node_id, agent_id]` and time is in
 /// seconds. Use absolute reference frames and wheel poses in axle then wheel
@@ -45,9 +49,7 @@ impl WheeledChannel {
     /// wheels and nonnegative keys representable by Chrono's signed int
     /// pairing formula.
     pub fn new(source: [u32; 2], wheels: usize, heartbeat: f64) -> Option<Self> {
-        let [node, agent] = source.map(u64::from);
-        let key = node.max(agent).pow(2) + if node >= agent { node + agent } else { node };
-        if key > i32::MAX as u64
+        if !valid_source(source)
             || !(1..=256).contains(&wheels)
             || !heartbeat.is_finite()
             || heartbeat <= 0.
@@ -158,4 +160,10 @@ impl WheeledChannel {
         self.connected = true;
         self.next = 0.;
     }
+}
+
+fn valid_source(source: [u32; 2]) -> bool {
+    let [node, agent] = source.map(u64::from);
+    let key = node.max(agent).pow(2) + if node >= agent { node + agent } else { node };
+    key <= i32::MAX as u64
 }

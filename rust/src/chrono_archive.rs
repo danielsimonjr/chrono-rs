@@ -41,7 +41,7 @@ pub use bb::BbArchive;
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
 pub use hht::HhtArchive;
 pub use lumped::{LumpedArchive, LumpedPsorArchive};
-pub use math_archive::{MathArchive, MathValue};
+pub use math_archive::{FrameArchive, FrameGroup, MathArchive, MathValue};
 pub use sequence::SequenceArchive;
 pub use simulation::Simulation;
 use std::collections::{BTreeMap, BTreeSet};

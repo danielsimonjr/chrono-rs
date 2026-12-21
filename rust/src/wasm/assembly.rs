@@ -595,6 +595,19 @@ pub extern "C" fn drive_reaction(id: usize) -> f64 {
 }
 
 #[no_mangle]
+pub extern "C" fn set_max_penetration_recovery_speed(enable: u32, speed: f64) -> bool {
+    enable <= 1
+        && WORLD.with_borrow_mut(|world| {
+            world.set_max_penetration_recovery_speed((enable == 1).then_some(speed))
+        })
+}
+
+#[no_mangle]
+pub extern "C" fn max_penetration_recovery_speed() -> f64 {
+    WORLD.with_borrow(|world| world.max_penetration_recovery_speed().unwrap_or(-1.))
+}
+
+#[no_mangle]
 pub extern "C" fn set_nsc(
     enabled: bool,
     friction: f64,
